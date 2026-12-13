@@ -80,6 +80,7 @@ impl DocumentBuffer {
         if self.kind != BufferKind::Tex {
             return ranges;
         }
+        let mut preamble = None;
         let mut last_content = None;
         let mut banner_start = None;
         let mut comments = None;
@@ -148,6 +149,9 @@ impl DocumentBuffer {
                 .strip_prefix(r"\begin{")
                 .and_then(|s| s.split_once('}'))
             {
+                if name == "document" && preamble.is_none() {
+                    preamble = Some(line);
+                }
                 let base = name.trim_end_matches('*');
                 if (options.math && crate::snippets::context::display_math(name)
                     || options.figures
@@ -202,6 +206,9 @@ impl DocumentBuffer {
             if last > start {
                 ranges.insert(start, last);
             }
+        }
+        if let Some(line) = preamble.filter(|&line| line > 1) {
+            ranges.insert(0, line - 1);
         }
         ranges
     }
@@ -424,6 +431,20 @@ impl Projection {
                 .is_some_and(|g| g.preview && g.start.saturating_sub(1) <= i)
     }
 }
+#[test]
+fn preamble_ends_before_document() {
+    let mut b = DocumentBuffer::new(
+        None,
+        BufferKind::Tex,
+        "% \\begin{document}\n\\documentclass{article}\n\n\\begin{document}\nbody",
+    );
+    assert_eq!(b.folds().get(&0), Some(&2));
+    b.move_to(21, false);
+    b.toggle_fold();
+    assert!(b.collapsed.contains(&0));
+    assert_eq!(Projection::new(&mut b).display_line(3), 1);
+}
+
 #[test]
 fn nested_projection() {
     let mut b = DocumentBuffer::new(

@@ -522,7 +522,7 @@ mod tests {
         text: &str,
     ) {
         handle(
-            &mut StandardKeyHandler,
+            &mut StandardKeyHandler::default(),
             &egui::Event::Text(text.into()),
             b,
             &Config::default(),
@@ -542,7 +542,8 @@ mod tests {
         );
         for (input, expected) in [
             ("mk", "$$"),
-            ("  beg", "  beg"),
+            ("  beg", "  \\begin{}\n  \t\n  \\end{}"),
+            ("$a_", "$a_{}"),
             ("not beg", "not beg"),
             ("xsr", "xsr"),
             ("$xsr", "$x^2"),
@@ -672,7 +673,7 @@ endsnippet"#,
         assert_eq!(b.rope.to_string(), "$xsr$");
         config.snippets_enabled = false;
         handle(
-            &mut StandardKeyHandler,
+            &mut StandardKeyHandler::default(),
             &egui::Event::Text("sr".into()),
             &mut b,
             &config,

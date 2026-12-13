@@ -16,9 +16,12 @@ pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut U
     ui.add_space(6.);
 }
 
+pub fn key_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, crate::fonts::cheatsheet_family())
+}
+
 pub fn render_key_pill(ui: &mut Ui, text: &str) {
-    let size = egui::TextStyle::Monospace.resolve(ui.style()).size;
-    let font = egui::FontId::new(size, crate::fonts::cheatsheet_family());
+    let font = key_font(egui::TextStyle::Monospace.resolve(ui.style()).size);
     let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0')).max(1.);
     let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let count = text.chars().count();
@@ -95,23 +98,34 @@ pub fn guide(ui: &mut Ui, s: &Strings) {
         ui.label(&s.pdf_body);
     });
 }
-pub fn about(ui: &mut Ui, s: &Strings) {
+pub fn modal(id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).area(egui::Modal::default_area(id).fade_in(false))
+}
+
+pub fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let image = image::load_from_memory(include_bytes!("../../assets/logo/logo-small.jpeg"))
+        .or_else(|_| image::load_from_memory(include_bytes!("../../assets/logo/logo.jpeg")))
+        .expect("Invalid embedded logo")
+        .into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    ctx.load_texture(
+        "about_logo",
+        egui::ColorImage::from_rgba_unmultiplied(size, &image),
+        egui::TextureOptions::LINEAR,
+    )
+}
+
+pub fn about(ui: &mut Ui, s: &Strings, logo: &egui::TextureHandle) {
     ui.vertical_centered(|ui| {
         ui.add(
-            egui::Image::new(egui::include_image!("../../assets/logo/logo.jpeg"))
-                .max_size(egui::vec2(152., 152.))
+            egui::Image::new(logo)
+                .max_size(egui::vec2(128., 128.))
                 .corner_radius(8),
         );
-        ui.heading(format!(
-            "{}  {}",
-            env!("CARGO_PKG_NAME"),
-            env!("CARGO_PKG_VERSION")
-        ));
+        ui.heading(format!("{} {}", s.app_title, env!("CARGO_PKG_VERSION")));
         ui.add_space(8.);
-        ui.weak(&s.badges);
-        ui.add_space(12.);
-        ui.strong(&s.credit);
-        ui.hyperlink(&s.repository);
-        ui.add_space(16.);
+        ui.label(&s.about_body);
+        ui.add_space(8.);
+        ui.hyperlink_to(s.source_code.replace("{url}", &s.repository), &s.repository);
     });
 }

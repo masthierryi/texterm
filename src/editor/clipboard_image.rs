@@ -7,6 +7,24 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub fn image_root(b: &DocumentBuffer, project: &crate::project::Project) -> Option<PathBuf> {
+    let workspace = project.project_root.as_deref();
+    let Some(path) = b.path.as_deref() else {
+        return workspace.map(Path::to_owned);
+    };
+    let main = if b.dirty {
+        crate::project::resolve_source(
+            path,
+            workspace,
+            project.manual_main_tex.as_deref(),
+            Some(&b.rope.to_string()),
+        )
+    } else {
+        crate::project::resolve_main_tex(path, workspace, project.manual_main_tex.as_deref())
+    };
+    main.parent().map(Path::to_owned)
+}
+
 pub fn paste(b: &mut DocumentBuffer, root: &Path, c: &Config, s: &Strings) -> io::Result<Figure> {
     let data = arboard::Clipboard::new()
         .map_err(io::Error::other)?
@@ -21,13 +39,23 @@ pub struct Conflict {
 }
 impl Conflict {
     pub fn new(root: &Path, relative: String) -> io::Result<Self> {
+        Self::suggest(root, relative, false)
+    }
+    pub fn suggest(root: &Path, relative: String, folder: bool) -> io::Result<Self> {
         let path = Path::new(&relative);
+        let extension = if folder { None } else { path.extension() };
         let stem = path
-            .file_stem()
+            .file_name()
+            .filter(|_| folder)
+            .or_else(|| path.file_stem())
             .ok_or(io::ErrorKind::InvalidInput)?
             .to_string_lossy();
         for i in 1u64.. {
-            let filename = format!("{stem}_{i}.png");
+            let mut filename = format!("{stem}_{i}");
+            if let Some(ext) = extension {
+                filename.push('.');
+                filename.push_str(&ext.to_string_lossy());
+            }
             let candidate = root.join(path.with_file_name(&filename));
             if !candidate.try_exists()? && !candidate.is_symlink() {
                 return Ok(Self {

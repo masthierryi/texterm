@@ -396,6 +396,71 @@ impl Project {
     pub fn change(&mut self, op: Operation, path: &Path, name: &str) -> io::Result<PathBuf> {
         self.change_into(op, path, name, None)
     }
+    pub fn overwrite(&mut self, op: Operation, base: &Path, name: &str) -> io::Result<PathBuf> {
+        let target = base.join(name);
+        if !matches!(op, Operation::File | Operation::Folder)
+            || !self.entries.contains(&target)
+            || target.parent() != Some(base)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let previous_main = self.main_tex.clone();
+        let previous_pin = self.manual_main_tex.clone();
+        let backup = self.change_into(Operation::Delete, &target, "", None)?;
+        let result = self.change_into(op, base, name, None);
+        if result.is_err() {
+            // Restore the old entry unless a concurrent creator took its place.
+            if target.try_exists()? || target.is_symlink() {
+                return result;
+            }
+            fs::rename(backup, &target)?;
+        }
+        if result.is_err() || op == Operation::File && previous_pin.as_ref() == Some(&target) {
+            self.main_tex = previous_main;
+            self.manual_main_tex = previous_pin;
+        }
+        result
+    }
+
+    pub fn copy_into(&self, source: &Path, directory: &Path) -> io::Result<PathBuf> {
+        let root = self.project_root.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let base = root.canonicalize()?;
+        let original = source.canonicalize()?;
+        let destination = directory.canonicalize()?;
+        if !self.entries.iter().any(|entry| entry == source)
+            || !original.starts_with(&base)
+            || !destination.starts_with(&base)
+            || destination.starts_with(&original)
+            || directory.is_symlink()
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let file = source.is_file();
+        let name = source.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut target = directory.join(name);
+        let mut index = 0u64;
+        while target.try_exists()? || target.is_symlink() {
+            index += 1;
+            let mut copy = if file {
+                source.file_stem().unwrap()
+            } else {
+                name
+            }
+            .to_owned();
+            copy.push("_copy");
+            if index > 1 {
+                copy.push(index.to_string());
+            }
+            if file && let Some(extension) = source.extension() {
+                copy.push(".");
+                copy.push(extension);
+            }
+            target = directory.join(copy);
+        }
+        copy_entry(source, &target)?;
+        Ok(target)
+    }
+
     pub fn change_into(
         &mut self,
         op: Operation,
@@ -422,6 +487,9 @@ impl Project {
         let target = match op {
             Operation::File | Operation::Folder => {
                 let target = path.join(name);
+                if target.try_exists()? {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
                 if op == Operation::File {
                     fs::File::create_new(&target)?;
                 } else {
@@ -479,12 +547,61 @@ impl Project {
         Ok(target)
     }
 }
+fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
+    let metadata = source.symlink_metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    if metadata.is_file() {
+        let mut input = fs::File::open(source)?;
+        let mut output = fs::File::create_new(target)?;
+        io::copy(&mut input, &mut output)?;
+    } else if metadata.is_dir() {
+        fs::create_dir(target)?;
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            copy_entry(&entry.path(), &target.join(entry.file_name()))?;
+        }
+    } else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Operation {
     File,
     Folder,
     Rename,
     Delete,
+}
+
+#[test]
+fn recursive_copy_avoids_overwrite_and_descendants() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("chapters");
+    fs::create_dir_all(dir.join("nested")).unwrap();
+    let file = dir.join("nested/file.tex");
+    fs::write(&file, "sample").unwrap();
+    let project = Project::open(root.path().to_owned()).unwrap();
+    assert!(project.copy_into(&dir, &dir.join("nested")).is_err());
+    let copy = project.copy_into(&dir, root.path()).unwrap();
+    assert_eq!(
+        fs::read_to_string(copy.join("nested/file.tex")).unwrap(),
+        "sample"
+    );
+    for name in ["file_copy.tex", "file_copy2.tex"] {
+        let target = project.copy_into(&file, file.parent().unwrap()).unwrap();
+        assert_eq!(target.file_name().unwrap(), name);
+    }
+    assert_eq!(
+        project.copy_into(&file, root.path()).unwrap(),
+        root.path().join("file.tex")
+    );
 }
 
 #[test]

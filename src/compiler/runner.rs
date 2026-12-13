@@ -40,13 +40,72 @@ pub fn viewer_path(source: &Path, cache: Option<&Cache>) -> PathBuf {
         .unwrap_or_else(|| source.with_extension("pdf"))
 }
 
+fn build_directory(source: &Path) -> io::Result<PathBuf> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    crate::project::normalize(&std::path::absolute(source)?).hash(&mut hash);
+    Ok(dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("texterm")
+        .join("build")
+        .join(format!("{:016x}", hash.finish())))
+}
+
+pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
+    let cache = build_directory(main)?;
+    if cache.try_exists()? {
+        fs::remove_dir_all(cache)?;
+    }
+    let parent = main
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    for dir in std::iter::once(parent).chain(root.filter(|p| *p != parent)) {
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if [
+                ".aux",
+                ".log",
+                ".toc",
+                ".out",
+                ".lof",
+                ".lot",
+                ".bbl",
+                ".bcf",
+                ".blg",
+                ".fls",
+                ".fdb_latexmk",
+                ".synctex.gz",
+                ".nav",
+                ".snm",
+                ".vrb",
+            ]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Cache {
     pub fn synctex(&self, source: &Path) -> Option<PathBuf> {
         (self.source == source).then(|| self.output().with_extension("synctex.gz"))
     }
     pub fn new(source: PathBuf, mode: Run) -> io::Result<Self> {
+        let directory = build_directory(&source)?;
+        fs::create_dir_all(&directory)?;
         Ok(Self {
-            directory: Arc::new(tempfile::Builder::new().prefix("texterm-").tempdir()?),
+            directory: Arc::new(tempfile::tempdir_in(directory)?),
             source,
             mode,
         })
@@ -457,4 +516,37 @@ fn quoted_recipe_keeps_expanded_filenames_in_one_argument() {
     let source = Path::new("project/My Book.tex");
     assert_eq!(expand(&steps[0].args[1], source), "My Book.tex");
     assert_eq!(expand(&steps[1].args[0], source), "My Book");
+}
+
+#[test]
+fn cleanup_removes_only_build_artifacts_and_the_active_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sub = root.join("book");
+    fs::create_dir(&sub).unwrap();
+    let main = sub.join("main.tex");
+    fs::write(&main, "text").unwrap();
+    let cache = Cache::new(main.clone(), Run::Full).unwrap();
+    let bucket = build_directory(&main).unwrap();
+    fs::write(bucket.join("old.log"), "").unwrap();
+    cache.clear().unwrap();
+    for file in [
+        "main.pdf",
+        "main.synctex.gz",
+        "chap.AUX",
+        "main.vrb",
+        "other.log.bak",
+    ] {
+        fs::write(sub.join(file), "").unwrap();
+    }
+    fs::write(root.join("old.fdb_latexmk"), "").unwrap();
+    clean_build(&main, Some(root)).unwrap();
+    assert!(!bucket.exists());
+    assert!(!root.join("old.fdb_latexmk").exists());
+    for file in ["main.synctex.gz", "chap.AUX", "main.vrb"] {
+        assert!(!sub.join(file).exists());
+    }
+    for file in ["main.tex", "main.pdf", "other.log.bak"] {
+        assert!(sub.join(file).is_file());
+    }
 }

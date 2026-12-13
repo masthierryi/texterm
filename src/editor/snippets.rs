@@ -23,21 +23,20 @@ pub fn handle(
         && text.chars().nth(1).is_some()
         && c.snippets_enabled
     {
+        let mut outcome = Outcome::Handled;
         for ch in text.chars() {
             let next = if matches!(event, Event::Text(_)) {
                 Event::Text(ch.to_string())
             } else {
                 Event::Ime(egui::ImeEvent::Commit(ch.to_string()))
             };
-            if let result @ (Outcome::Action(_)
-            | Outcome::Copy(_)
-            | Outcome::UnknownCommand(_)
-            | Outcome::SearchMiss(_)) = handle_one(handler, &next, b, c, store, session)
-            {
-                return result;
+            match handle_one(handler, &next, b, c, store, session) {
+                result @ Outcome::Copy(_) => outcome = result,
+                Outcome::Handled | Outcome::Ignored => {}
+                result => return result,
             }
         }
-        return Outcome::Handled;
+        return outcome;
     }
     handle_one(handler, event, b, c, store, session)
 }

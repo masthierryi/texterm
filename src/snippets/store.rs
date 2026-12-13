@@ -143,6 +143,9 @@ fn upgrade_wrappers(source: &str) -> Vec<Definition> {
             .replace("${2:${VISUAL}}", "$2");
         let legacy = template.body.replace("${1:${VISUAL}}", "${VISUAL}$1");
         if entry.body == plain || entry.body == legacy || entry.body == template.body {
+            if entry.trigger == "beg" && entry.description == template.description {
+                entry.automatic = true;
+            }
             stock_root |= entry.trigger == "sq";
             entry.use_body(&template.body);
             if entry.category.is_empty() && entry.description == template.description {
@@ -150,13 +153,14 @@ fn upgrade_wrappers(source: &str) -> Vec<Definition> {
             }
         }
     }
-    if stock_root && !entries.iter().any(|d| d.trigger == "sq" && !d.automatic) {
-        entries.extend(
-            defaults
-                .into_iter()
-                .filter(|d| d.trigger == "sq" && !d.automatic),
-        );
-    }
+    let add_subscript = entries
+        .iter()
+        .any(|d| d.trigger == r"([A-Za-z])(\d)" && d.description == "Single digit subscript")
+        && !entries.iter().any(|d| d.trigger == "([A-Za-z])_");
+    let add_root = stock_root && !entries.iter().any(|d| d.trigger == "sq" && !d.automatic);
+    entries.extend(defaults.into_iter().filter(|d| {
+        add_root && d.trigger == "sq" && !d.automatic || add_subscript && d.trigger == "([A-Za-z])_"
+    }));
     entries
 }
 fn is_snippet(path: &Path) -> bool {

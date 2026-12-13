@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub enum Request {
     Main(Option<PathBuf>),
     Open(PathBuf),
+    CopyInto(PathBuf, PathBuf),
+    Overwrite(Operation, PathBuf, String),
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
     Folder,
@@ -16,10 +18,80 @@ pub struct Tree {
     expanded: std::collections::HashSet<PathBuf>,
     selected: Option<PathBuf>,
     focus: bool,
+    clipboard: Option<PathBuf>,
+    pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub query: Option<String>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
 impl Tree {
+    pub fn focus_id() -> egui::Id {
+        egui::Id::new("project_tree_focus")
+    }
+
+    fn transfer(&mut self, key: egui::Key, path: &Path, dir: bool, root: bool) -> Option<Request> {
+        let (source, destination) = match key {
+            egui::Key::C if !root => {
+                self.clipboard = Some(path.to_owned());
+                return None;
+            }
+            egui::Key::D if !root => (path.to_owned(), path.parent()?),
+            egui::Key::V => {
+                let source = self.clipboard.clone()?;
+                let destination = if dir && source != path {
+                    path
+                } else {
+                    path.parent()?
+                };
+                (source, destination)
+            }
+            _ => return None,
+        };
+        self.expanded.insert(destination.to_owned());
+        Some(Request::CopyInto(source, destination.to_owned()))
+    }
+
+    pub fn shortcut(&mut self, ctx: &egui::Context, project: &Project) -> Option<Request> {
+        use egui::{Event, Key};
+        if !ctx.memory(|m| m.has_focus(Self::focus_id())) {
+            return None;
+        }
+        let root = project.project_root.as_ref()?;
+        let mut request = None;
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let key = match event {
+                    Event::Copy => Key::C,
+                    Event::Paste(_) => Key::V,
+                    Event::Key {
+                        key: key @ (Key::C | Key::V | Key::D),
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if (modifiers.ctrl || modifiers.mac_cmd)
+                        && !modifiers.shift
+                        && !modifiers.alt =>
+                    {
+                        *key
+                    }
+                    _ => return true,
+                };
+                let path = self
+                    .selected
+                    .clone()
+                    .filter(|p| project.entries.contains(p))
+                    .unwrap_or_else(|| root.clone());
+                request = self.transfer(
+                    key,
+                    &path,
+                    &path == root || project.dirs.contains(&path),
+                    &path == root,
+                );
+                false
+            });
+        });
+        request
+    }
+
     fn actions(
         &mut self,
         ui: &mut Ui,
@@ -36,6 +108,9 @@ impl Tree {
                 &s.new_file,
                 &s.new_folder,
                 &s.rename,
+                &s.tree_copy,
+                &s.tree_paste,
+                &s.duplicate,
                 &s.delete,
                 &s.reveal_file,
                 &s.set_main,
@@ -66,6 +141,22 @@ impl Tree {
                 self.begin(op, base, name);
                 ui.close();
             }
+        }
+        for (key, label) in [
+            (egui::Key::C, &s.tree_copy),
+            (egui::Key::V, &s.tree_paste),
+            (egui::Key::D, &s.duplicate),
+        ] {
+            if root && key != egui::Key::V {
+                continue;
+            }
+            ui.add_enabled_ui(key != egui::Key::V || self.clipboard.is_some(), |ui| {
+                if super::widgets::item(ui, label).clicked() {
+                    *request = self.transfer(key, path, dir, root);
+                    ui.memory_mut(|m| m.request_focus(Self::focus_id()));
+                    ui.close();
+                }
+            });
         }
         if !dir && crate::project::tex(path) {
             if super::widgets::item(ui, &s.set_main).clicked() {
@@ -170,6 +261,15 @@ impl Tree {
             )
             .frame(false),
         );
+        let focus = ui.interact(
+            ui.max_rect(),
+            Self::focus_id(),
+            egui::Sense::focusable_noninteractive(),
+        );
+        if header.clicked() || header.secondary_clicked() {
+            self.selected = Some(root.clone());
+            focus.request_focus();
+        }
         self.drop_on(&header, root, &mut request);
         header.context_menu(|ui| self.actions(ui, s, root, true, true, false, &mut request));
         egui::Panel::bottom("tree_tools")
@@ -356,7 +456,7 @@ impl Tree {
                     match ext.as_str() {
                         "tex" => (&s.icon_tex, colors.command),
                         "bib" => (&s.icon_bib, colors.environment),
-                        "jpg" | "jpeg" | "png" | "svg" => (&s.icon_image, colors.string),
+                        "jpg" | "jpeg" | "png" | "webp" | "svg" => (&s.icon_image, colors.string),
                         "pdf" => (&s.icon_pdf, colors.error),
                         "sty" | "cls" => (&s.icon_style, colors.keyword),
                         _ => (&s.icon_other, colors.muted),
@@ -427,6 +527,7 @@ impl Tree {
                     {
                         self.edit = None;
                     }
+                    focus.request_focus();
                     self.selected = Some(path.clone());
                 }
                 if r.clicked() {
@@ -456,6 +557,16 @@ impl Tree {
     }
     pub fn modal(&mut self, ctx: &egui::Context, s: &Strings, p: &Project) -> Option<Request> {
         let mut request = None;
+        if let Some((_, _, conflict)) = &mut self.overwrite {
+            use crate::editor::clipboard_image::Decision;
+            let decision = super::image_conflict::show(ctx, conflict, s, &s.path_exists)?;
+            let (op, base, conflict) = self.overwrite.take()?;
+            return match decision {
+                Decision::Overwrite => Some(Request::Overwrite(op, base, conflict.relative)),
+                Decision::Rename(name) => Some(Request::Edit(op, base, name, None)),
+                Decision::Cancel => None,
+            };
+        }
         if let Some(query) = &mut self.query {
             let modal = egui::Modal::new("quick".into()).show(ctx, |ui| {
                 ui.heading(&s.quick);
@@ -510,6 +621,52 @@ impl Tree {
             }
         }
         request
+    }
+}
+
+#[test]
+fn tree_clipboard_requires_focus() {
+    use egui::{Event, Key, Modifiers};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("chapters");
+    std::fs::create_dir(&dir).unwrap();
+    let project = Project::open(root.path().into()).unwrap();
+    let mut tree = Tree {
+        selected: Some(dir.clone()),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let duplicate = Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::CTRL,
+    };
+    let mut frame = |focused, event| {
+        let mut result = None;
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ui| {
+                if focused {
+                    ui.memory_mut(|m| m.request_focus(Tree::focus_id()));
+                }
+                result = tree.shortcut(ui.ctx(), &project);
+            },
+        )
+        .textures_delta
+        .clear();
+        result
+    };
+    assert!(frame(false, duplicate.clone()).is_none());
+    assert!(frame(true, Event::Copy).is_none());
+    for event in [Event::Paste(String::new()), duplicate] {
+        assert!(
+            matches!(frame(true,event),Some(Request::CopyInto(source,dest)) if source == dir && dest == root.path())
+        );
     }
 }
 

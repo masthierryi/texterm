@@ -7,6 +7,7 @@ pub mod problems_panel;
 pub mod project_tree;
 pub mod settings_modal;
 pub mod snippets_modal;
+pub mod tabs;
 pub mod widgets;
 pub mod window_controls;
 use crate::i18n::Strings;

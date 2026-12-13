@@ -27,8 +27,8 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, quick: bool) {
         );
     };
     let gestures = |ui: &mut Ui| {
-        entry(ui, s, &s.drag_left, &s.pdf_pan);
-        entry(ui, s, &s.click_left, &s.quick_actions);
+        entry(ui, s, &s.pan_drag, &s.pdf_pan);
+        entry(ui, s, &s.click_right, &s.quick_actions);
     };
     let functions = |ui: &mut Ui| {
         for (a, label) in [
@@ -101,7 +101,8 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, quick: bool) {
                 gestures(ui);
                 entry(ui, s, &s.scroll_key, &s.scroll_pages);
                 for a in [
-                    Previous, Next, Width, Page, Reset, Recolor, Mode, ZoomIn, ZoomOut, Wheel,
+                    Previous, Next, Width, Page, Reset, Recolor, Invert, Mode, ZoomIn, ZoomOut,
+                    Wheel,
                 ] {
                     entry(ui, s, keys.pdf_chords(a), a.label(s));
                 }

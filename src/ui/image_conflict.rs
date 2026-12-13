@@ -6,7 +6,7 @@ use egui::{
     Context, Key,
     text::{CCursor, CCursorRange},
 };
-pub fn show(ctx: &Context, c: &mut Conflict, s: &Strings) -> Option<Decision> {
+pub fn show(ctx: &Context, c: &mut Conflict, s: &Strings, heading: &str) -> Option<Decision> {
     let frame = egui::Frame::new()
         .fill(ctx.global_style().visuals.window_fill)
         .inner_margin(14)
@@ -15,11 +15,11 @@ pub fn show(ctx: &Context, c: &mut Conflict, s: &Strings) -> Option<Decision> {
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width((ctx.viewport_rect().width() - 50.).clamp(230., 405.));
-            ui.heading(&s.image_exists);
+            ui.heading(heading);
             ui.monospace(&c.relative);
             ui.add_space(4.);
             ui.label(&s.rename_image);
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
+            let enter = !c.focus && ui.input(|i| i.key_pressed(Key::Enter));
             let mut field = egui::TextEdit::singleline(&mut c.filename)
                 .desired_width(ui.available_width())
                 .show(ui);

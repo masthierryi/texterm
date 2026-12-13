@@ -14,17 +14,29 @@ mod snippets;
 mod theme;
 mod ui;
 
+fn window_icon() -> egui::IconData {
+    let image = image::load_from_memory(include_bytes!("../assets/logo/logo.ico"))
+        .expect("Invalid embedded window icon")
+        .into_rgba8();
+    egui::IconData {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
+    }
+}
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(window_icon())
             .with_decorations(false)
             .with_transparent(true)
             .with_inner_size([900.0, 640.0])
             .with_min_inner_size([360.0, 240.0]),
         ..Default::default()
     };
-    let (mut config, config_error) = config::Config::start();
+    let (mut config, first_launch, config_error) = config::Config::start();
     let config_error =
         config_error.or_else(|| config.initialize_recipes().err().map(|e| e.to_string()));
     let config_error = config_error.or_else(|| keybinds::initialize().err().map(|e| e.to_string()));
@@ -55,12 +67,41 @@ fn main() -> eframe::Result {
             context
                 .egui_ctx
                 .tessellation_options_mut(|options| options.feathering = true);
+            // Font definitions become available at the beginning of the first pass.
+            let warm = std::sync::Once::new();
+            let key_size = config.ui_font_size;
+            context.egui_ctx.on_begin_pass(
+                "warm_key_pills",
+                std::sync::Arc::new(move |ui| {
+                    warm.call_once(|| {
+                        let font = ui::help_modals::key_font(key_size);
+                        ui.fonts_mut(|fonts| {
+                            for ch in (' '..='~').chain(['←', '↑', '→', '↓', '↵', '⇧', '⌫'])
+                            {
+                                fonts.layout_no_wrap(
+                                    ch.to_string(),
+                                    font.clone(),
+                                    egui::Color32::WHITE,
+                                );
+                            }
+                        });
+                    });
+                }),
+            );
             Ok(Box::new(app::Texterm::new(
                 context,
                 config,
                 strings,
                 config_error,
+                first_launch,
             )))
         }),
     )
+}
+
+#[test]
+fn embedded_window_icon_decodes() {
+    let icon = window_icon();
+    assert!(icon.width > 0 && icon.height > 0);
+    assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
 }

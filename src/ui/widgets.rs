@@ -257,3 +257,44 @@ fn popup_row_accepts_clicks_at_the_far_edge() {
     };
     assert!(run(vec![Event::PointerMoved(pos), button(true), button(false)]).1);
 }
+
+pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.floating = true;
+    scroll.floating_allocated_width = 0.;
+    scroll.bar_width = width;
+    scroll.floating_width = width;
+    scroll.dormant_background_opacity = 0.;
+    scroll.dormant_handle_opacity = 0.;
+    scroll.active_handle_opacity = 0.;
+    scroll.active_background_opacity = 0.;
+    scroll.interact_handle_opacity = 1.;
+}
+
+// Paint each background pixel once, leaving the vertically ordered cutouts transparent.
+pub fn background_around(
+    mut area: egui::Rect,
+    holes: impl IntoIterator<Item = egui::Rect>,
+    color: egui::Color32,
+) -> Shape {
+    let mut shapes = Vec::new();
+    let mut fill = |rect: egui::Rect| {
+        if rect.is_positive() {
+            shapes.push(Shape::rect_filled(rect, 0., color));
+        }
+    };
+    for hole in holes {
+        let hole = area.intersect(hole);
+        if !hole.is_positive() {
+            continue;
+        }
+        let (top, rest) = area.split_top_bottom_at_y(hole.top());
+        let (row, bottom) = rest.split_top_bottom_at_y(hole.bottom());
+        fill(top);
+        fill(row.split_left_right_at_x(hole.left()).0);
+        fill(row.split_left_right_at_x(hole.right()).1);
+        area = bottom;
+    }
+    fill(area);
+    Shape::Vec(shapes)
+}
