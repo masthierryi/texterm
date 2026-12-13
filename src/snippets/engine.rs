@@ -1,6 +1,6 @@
 use crate::{
     config::Config,
-    editor::{buffer::DocumentBuffer, clipboard_image, snippets::Tabstops},
+    editor::{buffer::DocumentBuffer, clipboard_image},
     i18n::Strings,
 };
 use std::{
@@ -9,6 +9,306 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use super::{
+    context::eval_context,
+    parser::{Definition, Expansion},
+};
+use crate::editor::buffer::BufferKind;
+
+// Occurrences stay in document order, even when adjacent empty fields share
+// the same position. Navigation uses the numeric index instead.
+struct Frame {
+    image_label: bool,
+    fields: Vec<(u32, Range<usize>)>,
+    order: Vec<usize>,
+    current: usize,
+    length: usize,
+}
+impl Frame {
+    fn active(&self) -> &Range<usize> {
+        &self.fields[self.order[self.current]].1
+    }
+    fn resize(&mut self, index: usize, delta: isize) {
+        self.fields[index].1.end = self.fields[index].1.end.saturating_add_signed(delta);
+        for (_, r) in &mut self.fields[index + 1..] {
+            r.start = r.start.saturating_add_signed(delta);
+            r.end = r.end.saturating_add_signed(delta);
+        }
+    }
+    fn sync(&mut self, b: &mut DocumentBuffer) -> bool {
+        let index = self.order[self.current];
+        let delta = b.len() as isize - self.length as isize;
+        let before = self.active();
+        let Some(end) = before.end.checked_add_signed(delta) else {
+            return false;
+        };
+        let selected = b.selected();
+        if selected.start < before.start || selected.end > end || end > b.len() {
+            return false;
+        }
+        self.resize(index, delta);
+        let number = self.fields[index].0;
+        let mut value = None;
+        for i in index + 1..self.fields.len() {
+            let label = self.image_label && number == 1 && self.fields[i].0 == 4;
+            if !label && self.fields[i].0 != number {
+                continue;
+            }
+            let mirror = self.fields[i].1.clone();
+            if mirror.end > b.len() {
+                return false;
+            }
+            let value =
+                value.get_or_insert_with(|| b.rope.slice(self.active().clone()).to_string());
+            let stem;
+            let value = if label {
+                stem = Path::new(&value.replace('\\', "/"))
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                &stem
+            } else {
+                &*value
+            };
+            if b.rope.slice(mirror.clone()) != value.as_str() {
+                let saved = (b.cursor, b.selection);
+                let change = value.chars().count() as isize - mirror.len() as isize;
+                // Join the originating edit's undo transaction.
+                b.edit(mirror, value);
+                (b.cursor, b.selection) = saved;
+                self.resize(i, change);
+            }
+        }
+        self.length = b.len();
+        true
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct SnippetSession {
+    pub stashed_visual: Option<String>,
+}
+pub struct Tabstops {
+    frames: Vec<Frame>,
+}
+impl Tabstops {
+    pub fn start(
+        b: &mut DocumentBuffer,
+        active: Range<usize>,
+        remaining: Vec<Range<usize>>,
+    ) -> Self {
+        let last = remaining.len();
+        let fields = std::iter::once(active)
+            .chain(remaining)
+            .enumerate()
+            .map(|(i, r)| (if i == last { 0 } else { i as u32 + 1 }, r))
+            .collect();
+        Self::new(b, fields)
+    }
+    fn new(b: &mut DocumentBuffer, mut fields: Vec<(u32, Range<usize>)>) -> Self {
+        if !fields.iter().any(|(n, _)| *n == 0) {
+            fields.push((0, b.cursor..b.cursor));
+        }
+        let mut order = std::collections::BTreeMap::new();
+        for (i, (n, _)) in fields.iter().enumerate() {
+            order.entry((*n == 0, *n)).or_insert(i);
+        }
+        let frame = Frame {
+            image_label: false,
+            fields,
+            order: order.into_values().collect(),
+            current: 0,
+            length: b.len(),
+        };
+        select(b, frame.active());
+        Self {
+            frames: vec![frame],
+        }
+    }
+    pub fn sync(&mut self, b: &mut DocumentBuffer) -> bool {
+        // Ancestor mirrors follow the child, so their edits never shift it.
+        // Each frame measures only changes inside its own active field.
+        for i in (0..self.frames.len()).rev() {
+            if !self.frames[i].sync(b) {
+                return false;
+            }
+        }
+        for f in &mut self.frames {
+            f.length = b.len();
+        }
+        true
+    }
+    pub fn finished(&self) -> bool {
+        self.frames.len() == 1 && self.frames[0].current + 1 == self.frames[0].order.len()
+    }
+    pub fn advance(&mut self, b: &mut DocumentBuffer) -> bool {
+        self.navigate(b, false)
+    }
+    pub fn navigate(&mut self, b: &mut DocumentBuffer, back: bool) -> bool {
+        if !self.sync(b) {
+            return false;
+        }
+        let f = self.frames.last_mut().unwrap();
+        if back {
+            f.current = f.current.saturating_sub(1);
+        } else if f.current + 1 < f.order.len() {
+            f.current += 1;
+        } else {
+            return false;
+        }
+        if f.fields[f.order[f.current]].0 == 4 {
+            f.image_label = false;
+        }
+        select(b, f.active());
+        if f.current + 1 == f.order.len() && self.frames.len() > 1 {
+            self.frames.pop();
+        }
+        true
+    }
+}
+fn select(b: &mut DocumentBuffer, r: &Range<usize>) {
+    b.move_to(r.start, false);
+    b.move_to(r.end, !r.is_empty());
+}
+fn fraction(prefix: &str, start: usize) -> Option<(usize, Expansion)> {
+    let numerator = prefix.strip_suffix('/')?;
+    if !numerator.ends_with(')') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (i, c) in numerator.char_indices().rev() {
+        if !matches!(c, '(' | ')')
+            || numerator[..i]
+                .bytes()
+                .rev()
+                .take_while(|b| *b == b'\\')
+                .count()
+                % 2
+                != 0
+        {
+            continue;
+        }
+        if c == ')' {
+            depth += 1;
+            continue;
+        }
+        depth = depth.checked_sub(1)?;
+        if depth == 0 {
+            let start = start + numerator[..i].chars().count();
+            let expr = &numerator[i + 1..numerator.len() - 1];
+            let text = format!(r"\frac{{{expr}}}{{}}");
+            let stop = start + text.chars().count() - 1;
+            return Some((
+                start,
+                Expansion {
+                    text,
+                    fields: vec![(1, stop..stop)],
+                },
+            ));
+        }
+    }
+    None
+}
+
+pub(super) fn expand(
+    defs: &[Definition],
+    b: &mut DocumentBuffer,
+    auto: bool,
+    limit: usize,
+) -> Option<Tabstops> {
+    let selected = b.selected();
+    if b.kind != BufferKind::Tex
+        || auto && (!selected.is_empty() || b.snippet_session.stashed_visual.is_some())
+    {
+        return None;
+    }
+    let line_start = b.rope.line_to_char(b.rope.char_to_line(selected.start));
+    let first = line_start.max(limit);
+    if first > selected.start {
+        return None;
+    }
+    let prefix = b.rope.slice(first..selected.start).to_string();
+    let balanced = if auto
+        && prefix.ends_with(")/")
+        && eval_context("math() and not comment()", &b.rope, selected.start - 1)
+    {
+        fraction(&prefix, first)
+    } else {
+        None
+    };
+    let mut image_label = false;
+    let (start, expansion) = if let Some(found) = balanced {
+        found
+    } else {
+        // Prefer the longest suffix, then the most recently loaded definition.
+        let (start, def, groups) = defs
+            .iter()
+            .rev()
+            .filter(|d| !auto || d.automatic)
+            .filter_map(|d| {
+                let (start, groups) = d.matches(&prefix, &b.rope, first)?;
+                Some((start, d, groups))
+            })
+            .min_by_key(|(start, _, _)| *start)?;
+        image_label = matches!(def.trigger.as_str(), "img" | "fig")
+            && def.body.contains(r"\label{fig:${4:image}}");
+        let indent: String = b
+            .rope
+            .slice(line_start..start)
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect();
+        let join = format!("{}{indent}", b.newline());
+        let visual = if def.body.contains("${VISUAL}") {
+            b.snippet_session
+                .stashed_visual
+                .take()
+                .unwrap_or_else(|| b.rope.slice(selected.clone()).to_string())
+        } else {
+            String::new()
+        };
+        (start, def.render(groups.as_ref(), &visual, &join, start))
+    };
+    b.replace(start..selected.end, &expansion.text);
+    let mut session = Tabstops::new(b, expansion.fields);
+    session.frames[0].image_label = image_label;
+    Some(session)
+}
+
+// Called exactly once per input character, never on generated text.
+pub(super) fn after_input(
+    defs: &[Definition],
+    b: &mut DocumentBuffer,
+    session: &mut Option<Tabstops>,
+    automatic: bool,
+) {
+    if session.as_mut().is_some_and(|s| !s.sync(b)) {
+        *session = None;
+    }
+    if !automatic {
+        return;
+    }
+    let limit = session
+        .as_ref()
+        .map_or(0, |s| s.frames.last().unwrap().active().start);
+    if let Some(mut child) = expand(defs, b, true, limit) {
+        if let Some(parent) = session.as_mut() {
+            if !parent.sync(b) {
+                *session = None;
+                return;
+            }
+            if !child.finished() {
+                // Parent mirrors can grow while installing the child.
+                child.frames[0].length = b.len();
+                parent.frames.extend(child.frames);
+            }
+        } else if !child.finished() {
+            *session = Some(child);
+        }
+    }
+}
 
 // The path precedes the ordinary tabstop session because leaving it commits a file.
 pub struct Figure {
@@ -204,6 +504,197 @@ impl Figure {
 mod tests {
     use super::*;
     use crate::editor::buffer::BufferKind;
+    use crate::editor::{
+        keymap::{StandardKeyHandler, VimKeyHandler, VimMode},
+        snippets::handle,
+    };
+    use crate::snippets::store::{DEFAULT, SnippetStore};
+
+    fn buffer(text: &str) -> DocumentBuffer {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        b.move_to(b.len(), false);
+        b
+    }
+    fn type_in(
+        store: &SnippetStore,
+        b: &mut DocumentBuffer,
+        session: &mut Option<Tabstops>,
+        text: &str,
+    ) {
+        handle(
+            &mut StandardKeyHandler,
+            &egui::Event::Text(text.into()),
+            b,
+            &Config::default(),
+            store,
+            session,
+        );
+    }
+    #[test]
+    fn default_pack_expands_literals_regex_and_postfix_commands() {
+        let store = SnippetStore::parse(DEFAULT);
+        assert_eq!(
+            store.reference().count(),
+            DEFAULT
+                .lines()
+                .filter(|l| l.starts_with("snippet "))
+                .count()
+        );
+        for (input, expected) in [
+            ("mk", "$$"),
+            ("  beg", "  beg"),
+            ("not beg", "not beg"),
+            ("xsr", "xsr"),
+            ("$xsr", "$x^2"),
+            ("$a12", "$a_{12}"),
+            ("$5/", "$\\frac{5}{}"),
+            ("$xbar", "$\\overline{x}"),
+            ("$xddot", "$\\ddot{x}"),
+            ("$<->", "$\\leftrightarrow "),
+            ("$dint", "$\\int_{a}^{b} \\,dx"),
+            ("% mk", "% mk"),
+            (r"$\text{xsr", r"$\text{xsr}"),
+        ] {
+            let mut b = buffer(if input.starts_with('$') { "$" } else { "" });
+            type_in(&store, &mut b, &mut None, input.trim_start_matches('$'));
+            assert_eq!(b.rope.to_string(), expected, "{input}");
+        }
+    }
+    #[test]
+    fn nested_fields_and_parent_mirrors_track_unicode_and_reverse_navigation() {
+        let store = SnippetStore::parse(&format!(
+            "{DEFAULT}\nsnippet wrap \"Outer\" bA\n[$1] $1 ($2)$0\nendsnippet"
+        ));
+        let mut b = buffer("");
+        let mut session = None;
+        type_in(&store, &mut b, &mut session, "wrapmk//xsr");
+        assert_eq!(b.rope.to_string(), r"[$\frac{x^2}{}$] $\frac{x^2}{}$ ()");
+        assert!(session.as_mut().unwrap().advance(&mut b));
+        type_in(&store, &mut b, &mut session, "β");
+        let stops = session.as_mut().unwrap();
+        assert!(stops.navigate(&mut b, true));
+        assert_eq!(b.rope.slice(b.selected()), "x^2");
+        assert!(stops.advance(&mut b));
+        assert_eq!(b.rope.slice(b.selected()), "β");
+        assert!(stops.advance(&mut b)); // Leave the fraction.
+        assert_eq!(b.rope.char(b.cursor), '$');
+        assert!(stops.advance(&mut b)); // Leave inline math.
+        assert_eq!(b.rope.char(b.cursor), ']');
+        assert!(stops.advance(&mut b));
+        type_in(&store, &mut b, &mut session, "δ");
+        assert_eq!(b.rope.to_string(), r"[$\frac{x^2}{β}$] $\frac{x^2}{β}$ (δ)");
+        let stops = session.as_mut().unwrap();
+        assert!(stops.advance(&mut b));
+        assert!(stops.finished());
+        assert_eq!(b.cursor, b.len());
+    }
+    #[test]
+    fn balanced_fraction_is_a_single_undo_transaction() {
+        let store = SnippetStore::parse(DEFAULT);
+        let mut b = buffer("$λ + (a + (b + c))");
+        let mut session = None;
+        type_in(&store, &mut b, &mut session, "/");
+        assert_eq!(b.rope.to_string(), r"$λ + \frac{a + (b + c)}{}");
+        assert_eq!(b.cursor, b.len() - 1);
+        b.undo();
+        assert_eq!(b.rope.to_string(), "$λ + (a + (b + c))/");
+        b.redo();
+        assert_eq!(b.rope.to_string(), r"$λ + \frac{a + (b + c)}{}");
+        for text in ["(x)/", "$x)/", "$a\n(b))/"] {
+            assert!(store.expand(&mut buffer(text), true).is_none());
+        }
+    }
+    #[test]
+    fn visual_defaults_mirrors_and_quoted_flags() {
+        let store = SnippetStore::parse(
+            r#"# outside
+snippet "wrap" "Wrap text" "w"
+# ${VISUAL} ${1:été}/$1/$0
+endsnippet"#,
+        );
+        let mut b = buffer("wrapαβ");
+        b.move_to(4, true);
+        let mut stops = store.expand(&mut b, false).unwrap();
+        assert_eq!(b.rope.to_string(), "# αβ été/été/");
+        b.insert("新", 4);
+        assert!(stops.sync(&mut b));
+        assert_eq!(b.rope.to_string(), "# αβ 新/新/");
+        b.undo();
+        assert_eq!(b.rope.to_string(), "# αβ été/été/");
+        b.undo();
+        assert_eq!(b.rope.to_string(), "wrapαβ");
+        assert!(store.expand(&mut buffer("xwrap"), false).is_none());
+        let mut b = buffer("wrap");
+        store.expand(&mut b, false).unwrap();
+        assert_eq!(b.rope.to_string(), "#  été/été/");
+    }
+    #[test]
+    fn vim_insert_and_escape_and_disabled_snippets() {
+        let store = SnippetStore::parse(DEFAULT);
+        let mut vim = VimKeyHandler::default();
+        let mut b = buffer("");
+        let mut session = None;
+        let mut config = Config::default();
+        handle(
+            &mut vim,
+            &egui::Event::Text("imkxsr".into()),
+            &mut b,
+            &config,
+            &store,
+            &mut session,
+        );
+        assert_eq!(b.rope.to_string(), "$x^2$");
+        assert!(session.is_some());
+        handle(
+            &mut vim,
+            &egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            &mut b,
+            &config,
+            &store,
+            &mut session,
+        );
+        assert_eq!(vim.mode, VimMode::Normal);
+        assert!(session.is_none());
+        handle(
+            &mut vim,
+            &egui::Event::Text("u".into()),
+            &mut b,
+            &config,
+            &store,
+            &mut session,
+        );
+        assert_eq!(b.rope.to_string(), "$xsr$");
+        config.snippets_enabled = false;
+        handle(
+            &mut StandardKeyHandler,
+            &egui::Event::Text("sr".into()),
+            &mut b,
+            &config,
+            &store,
+            &mut session,
+        );
+        assert_eq!(b.rope.to_string(), "$xsrsr$");
+    }
+    #[test]
+    fn image_path_initializes_an_editable_label() {
+        let mut b = buffer("img");
+        let mut session = SnippetStore::parse(DEFAULT).expand(&mut b, false).unwrap();
+        assert_eq!(b.rope.slice(b.selected()), "images/image.png");
+        b.replace(b.selected(), "images/plot.png");
+        for _ in 0..3 {
+            assert!(session.advance(&mut b));
+        }
+        assert_eq!(b.rope.slice(b.selected()), "plot");
+        b.replace(b.selected(), "alternate");
+        assert!(session.advance(&mut b));
+        assert!(b.rope.to_string().contains("images/plot.png"));
+    }
     fn pixels() -> arboard::ImageData<'static> {
         arboard::ImageData {
             width: 1,

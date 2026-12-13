@@ -13,6 +13,7 @@ pub enum BufferKind {
 
 #[derive(Clone)]
 pub struct DocumentBuffer {
+    pub snippet_session: crate::snippets::engine::SnippetSession,
     pub path: Option<PathBuf>,
     pub session_created_images: Vec<PathBuf>,
     image_versions: std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>)>,
@@ -24,6 +25,7 @@ pub struct DocumentBuffer {
     redo_stack: Vec<Snapshot>,
     saved: Rope,
     pub dirty: bool,
+    pub(super) fold_options: super::folding::FoldOptions,
     pub(super) fold_cache: Option<(
         Rope,
         std::sync::Arc<std::collections::BTreeMap<usize, usize>>,
@@ -36,12 +38,14 @@ struct Snapshot {
     rope: Rope,
     cursor: usize,
     selection: Option<usize>,
+    collapsed: std::collections::BTreeSet<usize>,
 }
 
 impl DocumentBuffer {
     pub fn new(path: Option<PathBuf>, kind: BufferKind, text: &str) -> Self {
         let rope = Rope::from_str(text);
         Self {
+            snippet_session: Default::default(),
             path,
             kind,
             session_created_images: vec![],
@@ -54,6 +58,7 @@ impl DocumentBuffer {
             redo_stack: Vec::new(),
             dirty: false,
             fold_cache: None,
+            fold_options: Default::default(),
             collapsed: Default::default(),
         }
     }
@@ -170,7 +175,7 @@ impl DocumentBuffer {
             .saturating_add_signed(offset)
             .min(self.rope.len_lines() - 1);
         if !self.collapsed.is_empty() {
-            let folds = self.folds();
+            let folds = self.cached_folds();
             for start in &self.collapsed {
                 if let Some(end) = folds.get(start)
                     && target > *start
@@ -196,6 +201,7 @@ impl DocumentBuffer {
             rope: self.rope.clone(),
             cursor: self.cursor,
             selection: self.selection,
+            collapsed: self.collapsed.clone(),
         }
     }
 
@@ -208,9 +214,11 @@ impl DocumentBuffer {
     }
 
     fn restore(&mut self, state: Snapshot) {
+        self.snippet_session = Default::default();
         self.rope = state.rope;
         self.cursor = state.cursor;
         self.selection = state.selection;
+        self.collapsed = state.collapsed;
         self.dirty = self.rope != self.saved;
     }
 
@@ -229,10 +237,43 @@ impl DocumentBuffer {
     }
 
     pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
+        let lines = self.rope.len_lines();
+        let last = self.rope.char_to_line(range.end);
+        let first = self.rope.char_to_line(range.start);
+        let at_start = self.rope.line_to_char(first) == range.start;
+        let ordinary = first == last
+            && self
+                .fold_cache
+                .as_ref()
+                .is_some_and(|(source, _)| self.same_revision(source))
+            && self.ordinary_line(first);
         self.cursor = range.start + text.chars().count();
         self.selection = None;
         self.rope.remove(range.clone());
         self.rope.insert(range.start, text);
+        if ordinary
+            && lines == self.rope.len_lines()
+            && self.ordinary_line(first)
+            && let Some((source, _)) = &mut self.fold_cache
+        {
+            *source = self.rope.clone();
+        }
+        if !self.collapsed.is_empty() && (lines != self.rope.len_lines() || first != last) {
+            let delta = self.rope.len_lines() as isize - lines as isize;
+            self.collapsed = self
+                .collapsed
+                .iter()
+                .filter_map(|&line| {
+                    if line < first || (line == first && !at_start) {
+                        Some(line)
+                    } else if line >= last {
+                        line.checked_add_signed(delta)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+        }
         self.dirty = self.rope != self.saved;
     }
 

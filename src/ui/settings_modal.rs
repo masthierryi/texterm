@@ -2,46 +2,69 @@ use super::widgets::toggle;
 use crate::{config::Config, i18n::Strings, theme};
 use egui::{Context, Ui};
 fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
-    ui.columns(2, |columns| {
-        columns[0].label(label);
-        let ui = &mut columns[1];
-        ui.spacing_mut().slider_width = (ui.available_width() - 55.).max(40.);
-        ui.spacing_mut().text_edit_width = ui.available_width();
-        control(ui);
+    let control_w = (ui.available_width() * 0.48).min(260.);
+    let label_w = ui.available_width() - control_w - ui.spacing().item_spacing.x;
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_w, ui.spacing().interact_size.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(label_w);
+                ui.add(egui::Label::new(label).wrap());
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(control_w, ui.spacing().interact_size.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(control_w);
+                ui.spacing_mut().text_edit_width = control_w;
+                control(ui);
+            },
+        );
     });
 }
+
+fn slider<T: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+) -> egui::Rect {
+    let control_w = ui.available_width();
+    let numeric_w = (ui.text_style_height(&egui::TextStyle::Button) * 3.).min(control_w * 0.55);
+    let height = ui.spacing().interact_size.y;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = control_w - numeric_w - ui.spacing().item_spacing.x;
+        let track = ui.add(egui::Slider::new(value, range.clone()).show_value(false));
+        let number = ui.add_sized(
+            [numeric_w, height],
+            egui::DragValue::new(value).range(range).max_decimals(2),
+        );
+        track.rect.union(number.rect)
+    })
+    .inner
+}
+
 fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
     row(ui, label, |ui| {
-        ui.horizontal(|ui| {
-            let text = items
-                .iter()
-                .find(|(id, _)| *id == value)
-                .map_or(value.as_str(), |x| x.1);
-            let button_width = ui.available_width();
-            let key = ui.make_persistent_id((
-                "choice_width",
-                label,
-                items,
-                egui::TextStyle::Button.resolve(ui.style()),
-                ui.ctx().pixels_per_point().to_bits(),
-            ));
-            let label_width = ui
-                .data(|data| data.get_temp::<f32>(key))
-                .unwrap_or_else(|| {
-                    let width =
-                        super::widgets::label_width(ui, items.iter().map(|(_, name)| *name), 32.);
-                    ui.data_mut(|data| data.insert_temp(key, width));
-                    width
-                });
-            let popup_width = label_width.max(button_width);
-            egui::ComboBox::from_id_salt(label)
-                .width(button_width)
-                .truncate()
-                .selected_text(text)
-                .show_ui(ui, |ui| {
-                    ui.set_width(popup_width);
+        let text = items
+            .iter()
+            .find(|(id, _)| *id == value)
+            .map_or(value.as_str(), |x| x.1);
+        let width = ui.available_width();
+        let button = super::widgets::dropdown_button(ui, text, width);
+        egui::Popup::menu(&button).width(width).show(|ui| {
+            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
+            ui.set_width(inner);
+            egui::ScrollArea::vertical()
+                .max_height(240.)
+                .show(ui, |ui| {
+                    ui.set_width((inner - 12.).max(32.));
                     for &(id, name) in items {
-                        if super::widgets::row(ui, name, "", Some(Some(value == id))).clicked() {
+                        if ui
+                            .add(egui::Button::selectable(value == id, name).truncate())
+                            .clicked()
+                        {
                             *value = id.into();
                             ui.close();
                         }
@@ -50,16 +73,58 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
         });
     });
 }
+fn theme_color(
+    ui: &mut Ui,
+    s: &Strings,
+    label: &str,
+    value: &mut Option<[u8; 4]>,
+    base: egui::Color32,
+) {
+    row(ui, label, |ui| {
+        ui.horizontal(|ui| {
+            let mut follow = value.is_none();
+            let mut rgba = base.to_srgba_unmultiplied();
+            if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed() {
+                *value = Some(rgba);
+                follow = false;
+            }
+            if ui.checkbox(&mut follow, &s.follow_theme).changed() {
+                *value = (!follow).then_some(rgba);
+            }
+        });
+    });
+}
+fn subsection(ui: &mut Ui, title: &str) {
+    ui.add_space(12.);
+    let accent = ui.visuals().selection.stroke.color;
+    let width = ui.available_width();
+    let response = egui::Frame::new()
+        .fill(accent.gamma_multiply(0.09))
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.set_width(width - 20.);
+            ui.label(egui::RichText::new(title).strong().color(accent));
+        })
+        .response;
+    let rect = response.rect;
+    ui.painter()
+        .line_segment([rect.left_top(), rect.left_bottom()], (3., accent));
+    ui.add_space(5.);
+}
+
 fn category(ui: &mut Ui, title: &str) {
+    ui.add_space(9.);
+    let color = ui.visuals().selection.stroke.color;
+    ui.label(egui::RichText::new(title).strong().size(16.).color(color));
     ui.separator();
-    ui.strong(title);
+    ui.add_space(3.);
 }
 pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<bool> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
     let modal = egui::Modal::new("settings".into()).show(ctx, |ui| {
         ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 560.));
-        ui.heading(&s.open_settings);
+        ui.add_space(4.);
         egui::ScrollArea::horizontal()
             .id_salt("settings_tabs")
             .show(ui, |ui| {
@@ -69,15 +134,27 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         &s.editor_tab,
                         &s.interface,
                         &s.latex_menu,
-                        &s.toggle_pdf,
+                        &s.pdf_viewer_tab,
                     ]
                     .iter()
                     .enumerate()
                     {
-                        ui.selectable_value(tab, index, *label);
+                        let active = *tab == index;
+                        let text = egui::RichText::new(label.as_str()).strong();
+                        if ui
+                            .add(
+                                egui::Button::new(text)
+                                    .selected(active)
+                                    .min_size(egui::vec2(0., 21.)),
+                            )
+                            .clicked()
+                        {
+                            *tab = index;
+                        }
                     }
                 });
             });
+        ui.separator();
         egui::ScrollArea::vertical()
             .id_salt(("settings_body", *tab))
             .max_height((ctx.viewport_rect().height() - 2. * c.padding - 160.).max(90.))
@@ -91,7 +168,10 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     category(ui, &s.discovery);
                     toggle(ui, &s.hints, &mut c.show_hint_popup);
                     row(ui, &s.language, |ui| {
-                        ui.text_edit_singleline(&mut c.language);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.language)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                 }
                 1 => {
@@ -100,10 +180,10 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         ui,
                         &s.mode,
                         &mut c.editor_mode,
-                        &[("normal", &s.normal_mode), ("vim", &s.vim_normal)],
+                        &[("standard", &s.standard_editor), ("vim", &s.vim_editor)],
                     );
                     row(ui, &s.indent, |ui| {
-                        ui.add(egui::Slider::new(&mut c.indent_width, 1..=32));
+                        slider(ui, &mut c.indent_width, 1..=32);
                     });
                     for (label, value) in [
                         (&s.wrap, &mut c.word_wrap),
@@ -113,18 +193,57 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     ] {
                         toggle(ui, label, value);
                     }
+                    category(ui, &s.caret_settings);
+                    toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
+                    let cursor = theme::palette(c).cursor;
+                    theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
+                    category(ui, &s.folding_options);
+                    for (label, value) in [
+                        (&s.fold_part, &mut c.fold_part),
+                        (&s.fold_chapter, &mut c.fold_chapter),
+                        (&s.fold_section, &mut c.fold_section),
+                        (&s.fold_subsection, &mut c.fold_subsection),
+                        (&s.fold_subsubsection, &mut c.fold_subsubsection),
+                        (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
+                        (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
+                        (&s.fold_comments, &mut c.fold_comments),
+                        (&s.fold_listings, &mut c.fold_listings),
+                        (&s.fold_tikz, &mut c.fold_tikz),
+                        (&s.fold_math, &mut c.fold_math),
+                        (&s.fold_figures, &mut c.fold_figures),
+                    ] {
+                        toggle(ui, label, value);
+                    }
+
                     category(ui, &s.typography);
+
                     row(ui, &s.gutter_width, |ui| {
-                        ui.add(egui::Slider::new(&mut c.line_number_min_width, 0.0..=160.0));
+                        slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
                     });
 
                     row(ui, &s.editor_font, |ui| {
-                        ui.text_edit_singleline(&mut c.editor_font_family);
-                        ui.add(egui::Slider::new(&mut c.editor_font_size, 8.0..=36.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.editor_font_family)
+                                .desired_width(ui.available_width()),
+                        );
+                        slider(ui, &mut c.editor_font_size, 8.0..=36.0);
                     });
                 }
                 2 => {
                     category(ui, &s.appearance);
+                    choice(
+                        ui,
+                        &s.tool_style,
+                        &mut c.toolbar_style,
+                        &[
+                            ("filled", &s.tool_filled),
+                            ("contour", &s.tool_contour),
+                            ("ascii", &s.tool_ascii),
+                        ],
+                    );
+                    row(ui, &s.rounding, |ui| {
+                        slider(ui, &mut c.corner_radius, 0..=12);
+                    });
                     let names = theme::names();
                     choice(
                         ui,
@@ -146,10 +265,10 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         ],
                     );
                     row(ui, &s.scroll_width, |ui| {
-                        ui.add(egui::Slider::new(&mut c.scrollbar_width, 2.0..=24.0));
+                        slider(ui, &mut c.scrollbar_width, 2.0..=24.0);
                     });
                     row(ui, &s.opacity, |ui| {
-                        ui.add(egui::Slider::new(&mut c.window_opacity, 0.35..=1.0));
+                        slider(ui, &mut c.window_opacity, 0.35..=1.0);
                     });
                     let p = theme::palette(c);
                     for (label, value, base) in [
@@ -157,31 +276,24 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         (&s.foreground, &mut c.fg_color, p.fg),
                         (&s.accent, &mut c.accent_color, p.accent),
                     ] {
-                        row(ui, label, |ui| {
-                            ui.horizontal(|ui| {
-                                let mut rgba = base.to_srgba_unmultiplied();
-                                if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed() {
-                                    *value = Some(rgba)
-                                }
-                                if value.is_some() && ui.small_button(&s.reset).clicked() {
-                                    *value = None;
-                                }
-                            });
-                        });
+                        theme_color(ui, s, label, value, base);
                     }
                     for (label, value, max) in [
                         (&s.padding, &mut c.padding, 48.),
                         (&s.border, &mut c.border_width, 8.),
                     ] {
                         row(ui, label, |ui| {
-                            ui.add(egui::Slider::new(value, 0.0..=max));
+                            slider(ui, value, 0.0..=max);
                         });
                     }
 
                     category(ui, &s.typography);
                     row(ui, &s.gui_font, |ui| {
-                        ui.text_edit_singleline(&mut c.ui_font_family);
-                        ui.add(egui::Slider::new(&mut c.ui_font_size, 8.0..=96.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.ui_font_family)
+                                .desired_width(ui.available_width()),
+                        );
+                        slider(ui, &mut c.ui_font_size, 8.0..=96.0);
                     });
                     category(ui, &s.discovery);
                     choice(
@@ -197,15 +309,21 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     toggle(ui, &s.always_on_top, &mut c.always_on_top);
                 }
                 3 => {
-                    category(ui, &s.compiler_category);
-                    toggle(ui, &s.toggle_preview, &mut c.inline_preview);
-                    toggle(ui, &s.render, &mut c.fast_render_enabled);
+                    category(ui, &s.latex_mode);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut c.inline_preview, false, &s.compiler_mode);
+                        ui.selectable_value(&mut c.inline_preview, true, &s.toggle_preview);
+                    });
+                    category(ui, &s.compiler_mode);
                     let mut items = vec![("last_used", s.last_used.as_str())];
                     items.extend(c.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
                     choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
-                    category(ui, &s.images);
+                    subsection(ui, &s.images);
                     row(ui, &s.image_default_dir, |ui| {
-                        ui.text_edit_singleline(&mut c.image_default_dir);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.image_default_dir)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                     choice(
                         ui,
@@ -214,10 +332,33 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         &["htbp", "H", "ht", "hb", "h!", "tbp", "p"].map(|v| (v, v)),
                     );
                     row(ui, &s.image_default_width, |ui| {
-                        ui.text_edit_singleline(&mut c.image_default_width);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.image_default_width)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                     toggle(ui, &s.image_include_caption, &mut c.image_include_caption);
                     toggle(ui, &s.image_include_label, &mut c.image_include_label);
+                    category(ui, &s.toggle_preview);
+                    toggle(ui, &s.render, &mut c.fast_render_enabled);
+                    subsection(ui, &s.alignment_settings);
+                    for (label, value) in [
+                        (&s.equation_alignment, &mut c.equation_alignment),
+                        (&s.title_alignment, &mut c.title_alignment),
+                        (&s.author_alignment, &mut c.author_alignment),
+                        (&s.date_alignment, &mut c.date_alignment),
+                        (&s.caption_alignment, &mut c.caption_alignment),
+                    ] {
+                        choice(
+                            ui,
+                            label,
+                            value,
+                            &[("left", &s.alignment_left), ("center", &s.alignment_center)],
+                        );
+                    }
+                    row(ui, &s.fast_comment_opacity, |ui| {
+                        slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
+                    });
                 }
                 _ => {
                     category(ui, &s.pdf_display);
@@ -233,9 +374,16 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     for (label, color) in [
                         (&s.foreground, &mut c.pdf_fg_color),
                         (&s.background, &mut c.pdf_bg_color),
+                        (&s.pdf_selection_color, &mut c.pdf_selection_color),
                     ] {
                         row(ui, label, |ui| {
                             ui.color_edit_button_srgba_unmultiplied(color);
+                        });
+                    }
+                    toggle(ui, &s.pdf_strip_match, &mut c.pdf_status_match_bg);
+                    if !c.pdf_status_match_bg {
+                        row(ui, &s.pdf_strip, |ui| {
+                            ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_status_color);
                         });
                     }
                     category(ui, &s.canvas);
@@ -247,7 +395,7 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     }
                 }
             });
-        ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !c.valid_width() {
                 ui.label(&s.width_error);
             }
@@ -264,4 +412,33 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
         });
     });
     result.or_else(|| modal.should_close().then_some(false))
+}
+
+#[test]
+fn settings_controls_share_horizontal_edges() {
+    let ctx = Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(480.);
+        let mut text = String::new();
+        let mut bounds = [egui::Rect::NOTHING; 3];
+        row(ui, "Dropdown", |ui| {
+            bounds[0] = super::widgets::dropdown_button(ui, "Option", ui.available_width()).rect;
+        });
+        row(ui, "Name", |ui| {
+            bounds[1] = ui
+                .add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+                .rect;
+        });
+        row(ui, "Numeric control", |ui| {
+            bounds[2] = slider(ui, &mut 96., 8.0..=96.0);
+        });
+        for rect in &bounds[1..] {
+            assert!((rect.left() - bounds[0].left()).abs() < 0.75, "{bounds:?}");
+            assert!(
+                (rect.right() - bounds[0].right()).abs() < 0.75,
+                "{bounds:?}"
+            );
+        }
+    });
+    output.textures_delta.clear();
 }

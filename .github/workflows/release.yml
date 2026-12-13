@@ -1,0 +1,54 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows binary with pinned PDFium runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist, pdfium_tmp | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-win-x64.tgz" -OutFile "pdfium.tgz"
+          if ((Get-FileHash pdfium.tgz -Algorithm SHA256).Hash -ne '6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489') { throw 'PDFium checksum mismatch' }
+          tar -xzf pdfium.tgz -C pdfium_tmp
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract PDFium' }
+          Copy-Item target/release/texterm.exe, pdfium_tmp/bin/pdfium.dll, LICENSE, README.md -Destination dist
+          Copy-Item pdfium_tmp/LICENSE -Destination dist/LICENSE-PDFium
+          Copy-Item assets -Recurse -Destination dist/assets
+          $zipName = "texterm-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive -Path dist/* -DestinationPath $zipName
+          $hash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            texterm-*.zip
+            SHA256SUMS.txt

@@ -1,60 +1,71 @@
-use super::help_modals::{card, pill};
+use super::help_modals::{columns, render_cheatsheet_card, render_key_pill};
 use crate::{i18n::Strings, snippets::store::SnippetStore};
 use egui::Ui;
-pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
-    let groups = [
-        (&s.math_group, &s.math_symbol),
-        (&s.structure_group, &s.text_symbol),
-        (&s.env_group, &s.env_symbol),
-        (&s.operators_group, &s.op_symbol),
-    ];
-    static EXAMPLES: std::sync::LazyLock<SnippetStore> =
-        std::sync::LazyLock::new(|| SnippetStore::parse(&Strings::default().snippet_template));
-    let examples = &*EXAMPLES;
-    let category = |body: &str| {
-        if body.contains(r"\begin") {
-            2
-        } else if body.contains('$') && body.contains("$$")
-            || body.contains(r"\(")
-            || body.contains(r"\[")
-        {
-            0
-        } else if [
-            r"\frac", r"\sum", r"\hat", r"\int", r"\bar", r"\sqrt", r"\vec", r"\dot", r"\lim",
-        ]
-        .iter()
-        .any(|a| body.contains(a))
-        {
-            3
-        } else {
-            1
+use std::borrow::Cow;
+
+fn context_label<'a>(s: &'a Strings, context: &'a str) -> Cow<'a, str> {
+    let expression = context
+        .strip_suffix(" and not comment()")
+        .unwrap_or(context);
+    let label = match expression {
+        "" => &s.snippet_any,
+        "math()" => &s.snippet_math,
+        "!math()" | "not math()" => &s.snippet_text,
+        "comment()" => &s.snippet_context_comment,
+        "not comment()" | "!comment()" => &s.snippet_both,
+        _ => {
+            if let Some(name) = expression
+                .strip_prefix("env(")
+                .and_then(|expr| expr.strip_suffix(')'))
+            {
+                let name = name.trim();
+                for quote in ['"', '\''] {
+                    if let Some(name) = name
+                        .strip_prefix(quote)
+                        .and_then(|name| name.strip_suffix(quote))
+                        && !name.contains(quote)
+                    {
+                        return s.snippet_context_env.replace("{environment}", name).into();
+                    }
+                }
+            }
+            return context.into();
         }
     };
-    let n = if ui.available_width() > 550. { 2 } else { 1 };
-    ui.columns(n, |cols| {
-        for (i, (title, symbol)) in groups.iter().enumerate() {
-            card(&mut cols[i % n], title, |ui| {
-                let mut entries: Vec<_> = store
-                    .reference()
-                    .filter(|item| category(item.2) == i)
-                    .collect();
-                if entries.is_empty() {
-                    ui.weak(&s.example);
-                    entries.extend(examples.reference().filter(|item| category(item.2) == i));
-                }
-                for (trigger, description, body, auto) in entries {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(symbol.as_str());
-                        pill(ui, trigger);
-                        ui.weak(if auto { &s.automatic } else { &s.tab_key });
-                        ui.label(description);
-                    })
-                    .response
-                    .on_hover_ui(|ui| {
-                        ui.code(body);
-                    });
-                }
-            });
+    label.as_str().into()
+}
+
+pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
+    let mut groups = std::collections::BTreeMap::new();
+    for entry in store.reference() {
+        let category = if entry.5.is_empty() {
+            &s.snippet_uncategorized
+        } else {
+            entry.5
+        };
+        groups.entry(category).or_insert_with(Vec::new).push(entry);
+    }
+    columns(ui, |cols| {
+        for (category, entries) in groups {
+            for chunk in entries.chunks(14) {
+                let shortest = (0..cols.len())
+                    .min_by(|&a, &b| cols[a].cursor().top().total_cmp(&cols[b].cursor().top()))
+                    .unwrap();
+                render_cheatsheet_card(&mut cols[shortest], category, |ui| {
+                    for &(trigger, description, body, auto, context, _) in chunk {
+                        ui.horizontal_wrapped(|ui| {
+                            render_key_pill(ui, trigger);
+                            ui.weak(context_label(s, context).as_ref());
+                            ui.weak(if auto { &s.automatic } else { &s.tab_key });
+                            ui.label(description);
+                        })
+                        .response
+                        .on_hover_ui(|ui| {
+                            ui.code(body);
+                        });
+                    }
+                });
+            }
         }
     });
 }

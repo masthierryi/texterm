@@ -1,2 +1,3 @@
+mod math;
 pub mod parser;
 pub mod renderer;

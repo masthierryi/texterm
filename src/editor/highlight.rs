@@ -7,12 +7,12 @@ use super::buffer::BufferKind;
 
 static TEX: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r#"(?P<comment>%[^\r\n]*)|(?P<envcommand>\\(?:begin|end))(?P<space>[ \t]*)\{(?P<name>[^{}\r\n]*)\}|(?P<math>\${1,2}|\\[()\[\]])|(?P<command>\\(?:[A-Za-z@]+\*?|[^\r\n]))|(?P<brace>[{}\[\]()])|(?P<number>\d+(?:\.\d+)?)|(?P<literal>"[^"\r\n]*")"#,
+        r#"(?P<comment>%[^\r\n]*)|(?P<envcommand>\\(?:begin|end))(?P<space>[ \t]*)\{(?P<name>[^{}%\r\n]*)\}|(?P<math>\${1,2}|\\[()\[\]])|(?P<command>\\(?:[A-Za-z@]+\*?|[^\r\n]))|(?P<brace>[{}\[\]()])|(?P<number>\d+(?:\.\d+)?)|(?P<literal>"(?:\\[^\r\n]|[^"\\%\r\n])*")"#,
     )
 });
 static SNIPPETS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r#"(?P<comment>^[ \t]*#[^\r\n]*)|(?P<tabstop>\$(?:[0-9]+|\{(?:VISUAL|[0-9]+)(?::[^}\r\n]*)?\}))|(?P<environment>\b(?:math|env)\([^)\r\n]*\))|(?P<keyword>^[ \t]*(?:context|snippet|endsnippet)\b)|(?P<literal>"(?:\\.|[^"\\\r\n])*")|(?P<flag>\s+[biwrAtmse!]+\s*$)"#,
+        r#"(?P<comment>^[ \t]*#[^\r\n]*)|(?P<tabstop>\$(?:[0-9]+|\{(?:VISUAL|[0-9]+)(?::[^}\r\n]*)?\}))|(?P<environment>\b(?:math|env|comment|tabular)\([^)\r\n]*\))|(?P<keyword>^[ \t]*(?:context|snippet|endsnippet)\b)|(?P<literal>"(?:\\.|[^"\\\r\n])*")|(?P<flag>\s+[biwrAtmse!]+\s*$)"#,
     )
 });
 static KEYS: LazyLock<Regex> = LazyLock::new(|| {
@@ -127,6 +127,8 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 #[derive(PartialEq)]
 struct LayoutKey {
+    comment_opacity: f32,
+    preview: bool,
     width_px: u32,
     font_size_bits: u32,
     family: egui::FontFamily,
@@ -135,17 +137,19 @@ struct LayoutKey {
     kind: BufferKind,
 }
 
-// Unmeasured lines occupy one row. Store only measured height differences in
-// a sparse Fenwick tree so changing the font does not visit the whole file.
+use crate::preview::renderer::HeightMap;
+
+// Unmeasured lines occupy one row. Shape only the visible window and overscan.
 #[derive(Default)]
 pub struct Viewport {
+    pub comment_opacity: Option<f32>,
+    active_line: usize,
     source: Option<ropey::Rope>,
     key: Option<LayoutKey>,
-    gaps: Vec<super::folding::Gap>,
+    gaps: Arc<Vec<super::folding::Gap>>,
     lines: usize,
     row: f32,
-    heights: HashMap<usize, f32>,
-    sums: HashMap<usize, f32>,
+    map: HeightMap,
     layouts: HashMap<usize, Arc<Galley>>,
     window: Option<(Range<usize>, Arc<Galley>)>,
     pub extent: f32,
@@ -162,7 +166,20 @@ impl Viewport {
         palette: crate::theme::Palette,
     ) -> Option<f32> {
         let scale = ui.ctx().pixels_per_point();
+        let comment_opacity = if view.preview {
+            self.comment_opacity.unwrap_or(0.45)
+        } else {
+            1.
+        };
+        if view.preview && self.active_line != b.line() {
+            self.layouts.remove(&view.display_line(self.active_line));
+            self.layouts.remove(&view.display_line(b.line()));
+            self.window = None;
+        }
+        self.active_line = b.line();
         let key = LayoutKey {
+            comment_opacity,
+            preview: view.preview,
             width_px: (width * scale).round() as u32,
             font_size_bits: font.size.to_bits(),
             family: font.family.clone(),
@@ -170,65 +187,68 @@ impl Viewport {
             palette,
             kind: b.kind,
         };
-        if self.key.as_ref() == Some(&key)
-            && self.source.as_ref().is_some_and(|s| b.same_revision(s))
-            && self.gaps == view.gaps
-        {
+        let same_style = self.key.as_ref() == Some(&key);
+        let lines = view.display_line(b.rope.len_lines());
+        let same_source = self.source.as_ref().is_some_and(|s| b.same_revision(s));
+        if same_style && same_source && self.gaps == view.gaps {
+            return None;
+        }
+        // Character offsets can shift without moving the displayed rows. Keep
+        // measured heights as estimates until those rows are visible again.
+        if same_style && self.lines == lines {
+            self.source = Some(b.rope.clone());
+            self.gaps.clone_from(&view.gaps);
+            self.window = None;
+            self.extent = 0.;
             return None;
         }
         let anchor = self.at(self.scroll);
+        let source_line = Projection::source_line_in(&self.gaps, anchor);
         let offset = (self.scroll - self.top(anchor)).max(0.) / self.row.max(1.);
-        let row = ui.fonts_mut(|f| f.row_height(font));
-        let lines = view.display_line(b.rope.len_lines());
+        let row = (ui.fonts_mut(|f| f.row_height(font)) * scale).round() / scale;
+        let anchor = view.display_line(source_line).min(lines - 1);
+        let layouts = if same_style {
+            std::mem::take(&mut self.layouts)
+        } else {
+            HashMap::new()
+        };
         *self = Self {
+            active_line: b.line(),
+            comment_opacity: self.comment_opacity,
             source: Some(b.rope.clone()),
             key: Some(key),
             gaps: view.gaps.clone(),
             lines,
             row,
-            scroll: (anchor.min(lines - 1) as f32 + offset.min(0.99)) * row,
+            map: HeightMap::new(lines, row),
+            layouts,
+            scroll: (anchor as f32 + offset) * row,
             ..Default::default()
         };
         Some(self.scroll)
     }
-    pub fn top(&self, mut line: usize) -> f32 {
-        let mut y = line as f32 * self.row;
-        while line != 0 {
-            y += self.sums.get(&line).copied().unwrap_or(0.);
-            line &= line - 1;
-        }
-        y
+    pub fn top(&self, line: usize) -> f32 {
+        self.map.top(line)
     }
     pub fn height(&self) -> f32 {
         self.top(self.lines)
     }
     pub fn at(&self, y: f32) -> usize {
-        let (mut lo, mut hi) = (0, self.lines);
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            if self.top(mid) <= y {
-                lo = mid
-            } else {
-                hi = mid
-            }
-        }
-        lo
+        self.map.at(y)
     }
-    fn measure(&mut self, line: usize, height: f32) {
-        let old = self.heights.get(&line).copied().unwrap_or(self.row);
-        if old == height {
-            return;
-        }
-        self.heights.insert(line, height);
-        let mut i = line + 1;
-        while i <= self.lines {
-            *self.sums.entry(i).or_default() += height - old;
-            i += i & i.wrapping_neg();
-        }
+    pub fn base_height(&self) -> f32 {
+        self.row
     }
     pub fn range(&self, viewport: Rect) -> Range<usize> {
-        self.at(viewport.top()).saturating_sub(10)
-            ..(self.at(viewport.bottom()) + 11).min(self.lines)
+        let first = self.at(viewport.top());
+        let last = self.at(viewport.bottom());
+        if let Some((range, _)) = &self.window
+            && range.start <= first.saturating_sub(2)
+            && range.end >= (last + 3).min(self.lines)
+        {
+            return range.clone();
+        }
+        first.saturating_sub(10)..(last + 11).min(self.lines)
     }
     pub fn layout(
         &mut self,
@@ -239,9 +259,38 @@ impl Viewport {
         font: &FontId,
         cards: &[crate::preview::renderer::Card],
     ) -> Arc<Galley> {
+        let mut changed = false;
+        for card in cards {
+            let start = view.display_line(card.start);
+            let end = view.display_line(card.end);
+            let height = self.map.block_line(end, start, end, card.height);
+            // A long block may enter the viewport halfway through. Discard
+            // wrapped source heights across its entire span on first entry.
+            if self
+                .window
+                .as_ref()
+                .is_none_or(|(old, _)| old.end <= start || old.start > end)
+            {
+                for line in start..end {
+                    self.map.set(line, self.row);
+                }
+            }
+            if self
+                .layouts
+                .get(&end)
+                .is_some_and(|g| g.job.sections[0].format.line_height != Some(height))
+            {
+                self.layouts.remove(&end);
+                changed = true;
+            }
+            self.map.set(end, height);
+            self.extent = self.extent.max(card.width());
+        }
         if let Some((old, galley)) = &self.window
             && old == &range
+            && !changed
         {
+            self.map.commit();
             return galley.clone();
         }
         let key = self.key.as_ref().unwrap();
@@ -256,20 +305,52 @@ impl Viewport {
         let mut paragraphs = Vec::with_capacity(range.len());
         let mut merged = LayoutJob::default();
         merged.wrap.max_width = width;
+        merged.keep_trailing_whitespace = true;
         for line in range.clone() {
             let source = view.source_line(line);
+            let height = cards
+                .get(cards.partition_point(|c| c.end < source))
+                .filter(|c| c.start <= source)
+                .map(|c| {
+                    self.map.block_line(
+                        line,
+                        view.display_line(c.start),
+                        view.display_line(c.end),
+                        c.height,
+                    )
+                });
+            let mut text = None;
+            if self.window.is_none()
+                && let Some(old) = self.layouts.get(&line)
+            {
+                let current = view.line_text(b, source);
+                if old.text() != current
+                    || old.job.sections[0].format.line_height != height.or(Some(self.row))
+                    || (old.job.sections[0].format.color == egui::Color32::TRANSPARENT)
+                        != height.is_some()
+                {
+                    self.layouts.remove(&line);
+                    text = Some(current);
+                }
+            }
             let galley = self
                 .layouts
                 .entry(line)
                 .or_insert_with(|| {
-                    let text = view.line_text(b, source);
-                    let mut job = layout(&text, b.kind, font, palette);
+                    let text = text.unwrap_or_else(|| view.line_text(b, source));
+                    let mut colors = palette;
+                    if source != self.active_line && key.preview {
+                        colors.comment = colors.comment.gamma_multiply(key.comment_opacity);
+                    }
+                    let mut job = layout(&text, b.kind, font, colors);
+                    job.keep_trailing_whitespace = true;
                     if text.is_empty() {
                         job.append("", 0., TextFormat::simple(font.clone(), palette.fg));
                     }
-                    if let Ok(index) = cards.binary_search_by_key(&source, |card| card.start) {
-                        for section in &mut job.sections {
-                            section.format.line_height = Some(cards[index].height);
+                    // Keep wrapped baselines stable when syntax spans and fallback glyphs change.
+                    for section in &mut job.sections {
+                        section.format.line_height = Some(height.unwrap_or(self.row));
+                        if height.is_some() {
                             section.format.color = egui::Color32::TRANSPARENT;
                         }
                     }
@@ -278,17 +359,90 @@ impl Viewport {
                 })
                 .clone();
             self.extent = self.extent.max(galley.size().x);
-            self.measure(line, galley.size().y);
-            if !paragraphs.is_empty() {
-                merged.text.push('\n');
+            self.map.set(line, height.unwrap_or(galley.size().y));
+            if line != range.start {
+                merged.append("\n", 0., TextFormat::simple(font.clone(), palette.fg));
             }
-            merged.text.push_str(galley.text());
+            for section in &galley.job.sections {
+                merged.append(
+                    &galley.text()[usize::from(section.byte_range.start)
+                        ..usize::from(section.byte_range.end)],
+                    section.leading_space,
+                    section.format.clone(),
+                );
+            }
             paragraphs.push(galley);
         }
+        self.map.commit();
         let galley = Arc::new(Galley::concat(Arc::new(merged), &paragraphs, scale));
         self.window = Some((range, galley.clone()));
         galley
     }
+}
+
+#[test]
+fn comments_start_at_any_unescaped_percent() {
+    let p = crate::theme::palette(&Default::default());
+    for line in [
+        r"%=====",
+        r"x%foo",
+        r"\%x%foo",
+        r"\\%foo",
+        r#""a%foo""#,
+        r"\begin{a%foo}",
+    ] {
+        let job = layout(line, BufferKind::Tex, &FontId::monospace(14.), p);
+        let comment = job
+            .sections
+            .iter()
+            .find(|s| s.format.color == p.comment)
+            .unwrap();
+        assert_eq!(
+            usize::from(comment.byte_range.start),
+            line.rfind('%').unwrap()
+        );
+        assert_eq!(usize::from(comment.byte_range.end), line.len());
+    }
+}
+
+#[test]
+fn typing_and_small_scroll_steps_reuse_wrapped_rows() {
+    let ctx = egui::Context::default();
+    let mut b = DocumentBuffer::new(
+        None,
+        BufferKind::Tex,
+        &"alpha beta gamma delta epsilon\n".repeat(90),
+    );
+    let mut cache = Viewport::default();
+    let palette = crate::theme::palette(&Default::default());
+    ctx.run_ui(Default::default(), |ui| {
+        let font = FontId::monospace(14.);
+        let view = Projection::new(&mut b);
+        cache.prepare(ui, &b, &view, 110., &font, palette);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(110., 200.));
+        let range = cache.range(rect);
+        let galley = cache.layout(ui, &b, &view, range.clone(), &font, &[]);
+        assert_eq!(
+            galley.rows.iter().filter(|r| r.ends_with_newline).count(),
+            range.len() - 1
+        );
+        let shifted = cache.range(rect.translate(egui::vec2(0., 30.)));
+        assert_eq!(shifted, range);
+        let old = cache.layouts[&1].clone();
+        cache.scroll = cache.top(3) + cache.row * 1.5;
+        let y = cache.scroll;
+        let pos = b.rope.line_to_char(4);
+        b.replace(pos..pos, "x");
+        let view = Projection::new(&mut b);
+        assert!(cache.prepare(ui, &b, &view, 110., &font, palette).is_none());
+        cache.layout(ui, &b, &view, range, &font, &[]);
+        assert_eq!(cache.scroll, y);
+        assert_eq!(cache.at(y), 3);
+        assert!(Arc::ptr_eq(&old, &cache.layouts[&1]));
+        assert!(cache.layouts[&4].text().starts_with("xalpha"));
+    })
+    .textures_delta
+    .clear();
 }
 
 #[test]

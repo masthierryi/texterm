@@ -1,7 +1,7 @@
 use super::buffer::{BufferKind, DocumentBuffer};
 use egui::{Event, Key};
-const COMMANDS: &str = "section subsection subsubsection textbf textit textcolor frac sqrt sum int lim usepackage label ref cite includegraphics begin end documentclass title author date maketitle item chapter paragraph left right times cdot infty partial nabla sin cos tan log exp alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega";
-const ENVS: &str = "equation equation* align align* gather gather* itemize enumerate tabular figure cases pmatrix bmatrix document table matrix array center";
+const COMMANDS: &str = "section{} subsection{} subsubsection{} textbf{} textit{} textcolor{}{} texttt{} underline{} emph{} frac{}{} sqrt{} sum int lim usepackage[]{} label{} ref{} eqref{} cite{} citep{} citet{} cref{} Cref{} includegraphics[]{} begin{} end{} documentclass[]{} title{} author{} date{} maketitle item chapter{} paragraph{} caption{} footnote{} href{}{} url{} input{} include{} newcommand{}{} part{} color{} SI{}{} qty{}{} left right times cdot infty partial nabla sin cos tan log exp alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega";
+const ENVS: &str = "equation equation* align align* gather gather* itemize tabular figure cases pmatrix bmatrix document table matrix array center alignat alignat* flalign flalign* eqnarray eqnarray* multline multline* subequations tikzpicture lstlisting algorithm algorithmic theorem proof minipage tabularx longtable enumerate description";
 pub struct Completion {
     start: usize,
     end: usize,
@@ -29,7 +29,11 @@ impl Completion {
         }
         let items: Vec<_> = (if env { ENVS } else { COMMANDS })
             .split_whitespace()
-            .filter(|v| v.starts_with(prefix))
+            .filter(|v| {
+                v.split(['{', '['])
+                    .next()
+                    .is_some_and(|name| name.starts_with(prefix))
+            })
             .collect();
         if items.is_empty() {
             return None;
@@ -41,6 +45,21 @@ impl Completion {
             env,
             index: 0,
         })
+    }
+    pub fn after_accept(b: &DocumentBuffer, event: &Event) -> Option<Self> {
+        if matches!(
+            event,
+            Event::Key {
+                key: Key::Escape,
+                ..
+            }
+        ) {
+            return None;
+        }
+        Self::environment(b)
+    }
+    pub fn environment(b: &DocumentBuffer) -> Option<Self> {
+        Self::detect(b).filter(|c| c.env)
     }
     pub fn handle(&mut self, event: &Event, b: &mut DocumentBuffer, width: usize) -> Option<bool> {
         let Event::Key {
@@ -95,7 +114,16 @@ impl Completion {
             );
             b.move_to(self.start + first.chars().count(), false);
         } else {
-            b.replace(self.start..self.end, item);
+            if let Some(i) = item.find(['{', '[']) {
+                let existing = matches!(b.rope.get_char(self.end), Some('{' | '['));
+                b.replace(
+                    self.start..self.end,
+                    if existing { &item[..i] } else { item },
+                );
+                b.move_to(self.start + i + 1, false);
+            } else {
+                b.replace(self.start..self.end, item);
+            }
         }
     }
     pub fn layer() -> egui::LayerId {
@@ -131,20 +159,55 @@ impl Completion {
                                 }
                             })
                             .collect();
-                        crate::ui::widgets::popup_width(
-                            ui,
-                            &labels.iter().map(String::as_str).collect::<Vec<_>>(),
-                        );
-                        for (offset, label) in labels.iter().enumerate() {
+                        let font =
+                            egui::FontId::monospace(egui::TextStyle::Body.resolve(ui.style()).size);
+                        let lines: Vec<_> = labels
+                            .into_iter()
+                            .map(|label| ui.painter().layout_no_wrap(label, font.clone(), p.fg))
+                            .collect();
+                        let width = lines.iter().map(|line| line.size().x).fold(0., f32::max) + 12.;
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        for (offset, line) in lines.into_iter().enumerate() {
                             let i = start + offset;
-                            if crate::ui::widgets::row(ui, label, "", Some(Some(i == self.index)))
-                                .clicked()
-                            {
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(width, line.size().y + 3.),
+                                egui::Sense::click(),
+                            );
+                            if i == self.index || response.hovered() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    0.,
+                                    p.accent.gamma_multiply(if i == self.index {
+                                        0.32
+                                    } else {
+                                        0.14
+                                    }),
+                                );
+                            }
+                            ui.painter()
+                                .galley(rect.min + egui::vec2(6., 1.), line, p.fg);
+                            if response.clicked() {
                                 chosen = Some(i);
                             }
                         }
                     });
             });
         chosen
+    }
+}
+
+#[test]
+fn command_templates_leave_the_cursor_in_the_first_argument() {
+    for (input, expected, column) in [
+        (r"\beg", r"\begin{}", 7),
+        (r"\textc", r"\textcolor{}{}", 11),
+        (r"\includegr", r"\includegraphics[]{}", 17),
+    ] {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, input);
+        b.move_to(b.len(), false);
+        Completion::detect(&b).unwrap().accept(&mut b, 4, 0);
+        assert_eq!(b.rope.to_string(), expected);
+        assert_eq!(b.cursor, column);
+        assert_eq!(Completion::environment(&b).is_some(), input == r"\beg");
     }
 }
