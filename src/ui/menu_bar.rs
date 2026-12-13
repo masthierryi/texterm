@@ -56,7 +56,11 @@ pub fn show(
         ),
         (
             &s.help_menu,
-            &[&[SnippetRef, KeyRef, PdfRef], &[Guide, About]],
+            &[
+                &[GettingStarted],
+                &[SnippetRef, KeyRef, PdfRef],
+                &[Guide, About],
+            ],
         ),
     ];
     egui::MenuBar::new()
@@ -186,6 +190,8 @@ pub fn show(
                                 );
                                 if a == TogglePreview {
                                     item.clone().on_hover_text(&s.workflow_help);
+                                } else if a == DraftRun {
+                                    item.clone().on_hover_text(&s.draft_help);
                                 }
                                 if item.clicked() && (a != TogglePreview || !c.inline_preview) {
                                     chosen = Some(a);
@@ -201,6 +207,7 @@ pub fn show(
                                             | PdfRef
                                             | KeyRef
                                             | SnippetRef
+                                            | GettingStarted
                                             | Guide
                                             | About
                                             | Quit
@@ -286,7 +293,7 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
             chosen = Some(ToggleRender);
         }
     } else {
-        for action in [Compile, DraftRun] {
+        for action in [Compile, DraftRun, TogglePdf] {
             let (rect, response) = outline(ui, size * 2.35);
             let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
             let filled = c.toolbar_style == "filled";
@@ -295,7 +302,9 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    if action == DraftRun {
+                    if action == TogglePdf {
+                        &s.pdf_ascii
+                    } else if action == DraftRun {
                         &s.draft_ascii
                     } else {
                         &s.run_ascii
@@ -303,6 +312,19 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
                     egui::FontId::monospace(size),
                     accent,
                 );
+            } else if action == TogglePdf {
+                glyph(vec![
+                    point(-6., -8.),
+                    point(2., -8.),
+                    point(6., -4.),
+                    point(6., 8.),
+                    point(-6., 8.),
+                ]);
+                let ink = if filled { palette.bg } else { accent };
+                for y in [-1., 3.] {
+                    ui.painter()
+                        .line_segment([point(-3., y), point(3., y)], (1.2, ink));
+                }
             } else if action == DraftRun && !filled {
                 glyph(vec![
                     point(3., -9.),
@@ -319,7 +341,11 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
                 glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
             }
             if response
-                .on_hover_text(tip(action, action.label(s)))
+                .on_hover_text(if action == DraftRun {
+                    format!("{}\n{}", tip(action, action.label(s)), s.draft_help)
+                } else {
+                    tip(action, action.label(s))
+                })
                 .clicked()
             {
                 chosen = Some(action);
@@ -384,7 +410,7 @@ fn view_stays_open_across_mode_changes() {
         out.shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Path(path) if path.points.len() == 3 && path.closed => {
+                egui::Shape::Path(path) if matches!(path.points.len(), 3 | 5) && path.closed => {
                     Some(s.shape.visual_bounding_rect().center())
                 }
                 _ => None,
@@ -403,7 +429,8 @@ fn view_stays_open_across_mode_changes() {
     c.toolbar_style = "filled".into();
     let (_, out) = frame(vec![], &c);
     let buttons = icons(&out);
-    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons.len(), 4);
+    assert_eq!(click(buttons[3], &c).1, Some(TogglePdf));
     assert_eq!(click(buttons[1], &c).1, Some(DraftRun));
     assert_eq!(click(buttons[0], &c).1, Some(Compile));
     click(locate(&out, &s.view_menu), &c);

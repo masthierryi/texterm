@@ -16,7 +16,7 @@ endsnippet
 
 # Category: Environments
 context "!math() and not comment()"
-snippet beg "Named environment" b
+snippet beg "Named environment" bA
 \begin{$1}
 	${2:${VISUAL}}
 \end{$1}$0
@@ -140,6 +140,11 @@ snippet "((\d+)|(\d*)(\\)?([A-Za-z]+)((\^|_)(\{\d+\}|\d))*)/" "Fraction with pre
 endsnippet
 
 # Category: Powers & Subscripts
+context "math() and not comment()"
+snippet "([A-Za-z])_" "Editable subscript" rA
+`!p snip.rv = match.group(1)`_{$1}$0
+endsnippet
+
 context "math() and not comment()"
 snippet "([A-Za-z])(\d)" "Single digit subscript" rA
 `!p snip.rv = match.group(1)`_`!p snip.rv = match.group(2)`

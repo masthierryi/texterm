@@ -422,12 +422,28 @@ impl Builder<'_> {
         self.text(job, bold).drawing
     }
     fn fallback(&self, raw: &str) -> Run {
-        let p = self.style.palette;
-        let mut job = highlight::layout(raw, BufferKind::Tex, &self.style.font, p);
-        for section in &mut job.sections {
-            section.format.color = section.format.color.lerp_to_gamma(p.comment, 0.6);
-        }
-        self.text(job, false)
+        let mut run = self.text(
+            math_fallback(raw, &self.style.font, self.style.palette),
+            false,
+        );
+        let step = (2. * self.ppp).round().max(1.) / self.ppp;
+        let amplitude = (self.ppp.round().max(1.)) / self.ppp;
+        let width = run.drawing.size.x;
+        let y = run.drawing.size.y + amplitude;
+        let points = (0..=(width / step).ceil() as usize)
+            .map(|i| {
+                pos2(
+                    (i as f32 * step).min(width),
+                    y + if i % 2 == 0 { -amplitude } else { amplitude },
+                )
+            })
+            .collect();
+        run.drawing.shape(Shape::line(
+            points,
+            Stroke::new(1.25 / self.ppp, self.style.palette.error),
+        ));
+        run.drawing.size.y += 2. * amplitude + 1. / self.ppp;
+        run
     }
     fn formula(&mut self, latex: &str, display: bool, color: C, limit: Vec2) -> Option<Run> {
         let formula = self.math.get(
@@ -652,7 +668,7 @@ impl Builder<'_> {
             drawing.place(run.drawing, x, top + y);
             x += w;
         }
-        drawing.size.y = top + height;
+        drawing.size.y = drawing.size.y.max(top + height);
     }
 
     fn body(&mut self, spans: &[InlineSpan], width: f32) -> Drawing {
@@ -946,6 +962,15 @@ impl Builder<'_> {
         d
     }
 }
+fn math_fallback(raw: &str, font: &FontId, palette: Palette) -> LayoutJob {
+    let mut job = highlight::layout(raw, BufferKind::Tex, font, palette);
+    for section in &mut job.sections {
+        section.format.color = section.format.color.to_opaque();
+        section.format.underline = Stroke::NONE;
+    }
+    job
+}
+
 fn code_job(code: &str, style: &Style) -> LayoutJob {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"//.*|#.*|%.*|--.*|"[^"]*"|'[^']*'|\b(?:if|else|for|while|in|let|var|fn|def|function|end|class|return|use|import|from|int|float|void|const|pub|struct|true|false|async|match|break|continue)\b"#).unwrap()
@@ -1005,6 +1030,59 @@ fn texture(ui: &Ui, style: &Style, file: &str) -> Option<egui::TextureHandle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_math_keeps_readable_syntax_colors() {
+        let palette = crate::theme::palette(&Default::default());
+        let raw = r"$\frac{1}{";
+        let job = math_fallback(raw, &FontId::monospace(14.), palette);
+        assert_eq!(job.text, raw);
+        assert!(
+            job.sections
+                .iter()
+                .all(|s| s.format.color.a() == 255 && s.format.underline == Stroke::NONE)
+        );
+        assert!(
+            job.sections
+                .iter()
+                .any(|s| s.format.color == palette.command.to_opaque())
+        );
+    }
+    #[test]
+    fn malformed_math_paints_a_wave_in_the_error_color() {
+        let ctx = egui::Context::default();
+        let strings = Strings::default();
+        let style = Style {
+            left: [false; 5],
+            comment_opacity: 0.45,
+            project_revision: 0,
+            files: &[],
+            palette: crate::theme::palette(&Default::default()),
+            font: FontId::monospace(14.),
+            strings: &strings,
+            root: None,
+            parent: None,
+            wrap: false,
+        };
+        ctx.run_ui(Default::default(), |ui| {
+            let mut builder = Builder {
+                alignment: None, ui, style: &style, base: 16., ppp: 2.,
+                math: &mut MathCache::default(), images: &mut HashMap::new(),
+                labels: &HashMap::new(), note: 1, bibliography: &mut HashMap::new(),
+            };
+            let raw = r"$\frac{1}{";
+            let drawing = builder.body(&[InlineSpan::RawMath(raw.into())], 300.);
+            let wave = drawing.parts.iter().find_map(|(_, part)| match part {
+                Part::Shape(Shape::Path(path)) => Some(path),
+                _ => None,
+            }).unwrap();
+            assert!(wave.points.len() >= 3);
+            assert_ne!(wave.points[0].y, wave.points[1].y);
+            assert_eq!(wave.points[0].y, wave.points[2].y);
+            assert!(matches!(wave.stroke.color, egui::epaint::ColorMode::Solid(c) if c == style.palette.error));
+            assert!(wave.points.iter().all(|point| point.y <= drawing.size.y));
+        }).textures_delta.clear();
+    }
 
     #[test]
     fn last_line_absorbs_only_the_excess_height() {

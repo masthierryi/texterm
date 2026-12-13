@@ -83,7 +83,7 @@ fn theme_color(
     row(ui, label, |ui| {
         ui.horizontal(|ui| {
             let mut follow = value.is_none();
-            let mut rgba = base.to_srgba_unmultiplied();
+            let mut rgba = value.unwrap_or_else(|| base.to_srgba_unmultiplied());
             if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed() {
                 *value = Some(rgba);
                 follow = false;
@@ -122,7 +122,11 @@ fn category(ui: &mut Ui, title: &str) {
 pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<bool> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
+    let available_rect = ctx.content_rect();
+    let frame = egui::Frame::popup(&ctx.global_style());
+    let height = (available_rect.height() - 32. - frame.total_margin().sum().y).max(0.);
     let modal = egui::Modal::new("settings".into()).show(ctx, |ui| {
+        ui.set_max_height(height);
         ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 560.));
         ui.add_space(4.);
         egui::ScrollArea::horizontal()
@@ -155,9 +159,14 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                 });
             });
         ui.separator();
+        let footer = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2. * ui.spacing().button_padding.y,
+        ) + ui.spacing().item_spacing.y;
+        super::widgets::hover_scrollbar(ui, c.scrollbar_width);
         egui::ScrollArea::vertical()
             .id_salt(("settings_body", *tab))
-            .max_height((ctx.viewport_rect().height() - 2. * c.padding - 160.).max(90.))
+            .min_scrolled_height(0.)
+            .max_height((ui.available_height() - footer).max(0.))
             .auto_shrink([false, false])
             .show(ui, |ui| match *tab {
                 0 => {
@@ -166,7 +175,7 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
                     toggle(ui, &s.remember, &mut c.remember_project_state);
                     category(ui, &s.discovery);
-                    toggle(ui, &s.hints, &mut c.show_hint_popup);
+                    toggle(ui, &s.hints, &mut c.show_hints_on_startup);
                     row(ui, &s.language, |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut c.language)
@@ -231,6 +240,19 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                 }
                 2 => {
                     category(ui, &s.appearance);
+                    toggle(ui, &s.editor_tabs, &mut c.enable_editor_tabs);
+                    toggle(ui, &s.viewer_tabs, &mut c.enable_viewer_tabs);
+                    row(ui, &s.tab_sizing, |ui| {
+                        use crate::config::TabSizing;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(&mut c.tab_sizing, TabSizing::FitText, &s.fit_text);
+                            ui.selectable_value(
+                                &mut c.tab_sizing,
+                                TabSizing::EqualWidth,
+                                &s.equal_width,
+                            );
+                        });
+                    });
                     choice(
                         ui,
                         &s.tool_style,
@@ -275,6 +297,11 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         (&s.background, &mut c.bg_color, p.bg),
                         (&s.foreground, &mut c.fg_color, p.fg),
                         (&s.accent, &mut c.accent_color, p.accent),
+                        (
+                            &s.vim_showcmd,
+                            &mut c.vim_showcmd_color,
+                            p.fg.gamma_multiply(0.55),
+                        ),
                     ] {
                         theme_color(ui, s, label, value, base);
                     }
@@ -369,26 +396,55 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
                     );
                     toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
+                    toggle(ui, &s.match_opacity, &mut c.pdf_match_interface_opacity);
+                    if !c.pdf_match_interface_opacity {
+                        row(ui, &s.pdf_opacity, |ui| {
+                            slider(ui, &mut c.pdf_opacity, 0.0..=1.);
+                        });
+                    }
+                    choice(
+                        ui,
+                        &s.pdf_strip,
+                        &mut c.pdf_status_mode,
+                        &[
+                            ("theme", &s.match_theme),
+                            ("canvas", &s.match_canvas),
+                            ("page", &s.pdf_match),
+                        ],
+                    );
                     category(ui, &s.pdf_colors);
                     toggle(ui, &s.recolor, &mut c.pdf_recolor_enabled);
-                    for (label, color) in [
-                        (&s.foreground, &mut c.pdf_fg_color),
-                        (&s.background, &mut c.pdf_bg_color),
-                        (&s.pdf_selection_color, &mut c.pdf_selection_color),
+                    toggle(ui, &s.invert_colors, &mut c.pdf_invert_colors);
+                    for (label, color, follow) in [
+                        (
+                            &s.foreground,
+                            &mut c.pdf_fg_color,
+                            &mut c.pdf_fg_match_theme,
+                        ),
+                        (
+                            &s.background,
+                            &mut c.pdf_bg_color,
+                            &mut c.pdf_bg_match_theme,
+                        ),
                     ] {
                         row(ui, label, |ui| {
-                            ui.color_edit_button_srgba_unmultiplied(color);
+                            ui.horizontal(|ui| {
+                                ui.add_enabled_ui(!*follow, |ui| {
+                                    ui.color_edit_button_srgba_unmultiplied(color);
+                                });
+                                ui.checkbox(follow, &s.match_theme);
+                            });
                         });
                     }
-                    toggle(ui, &s.pdf_strip_match, &mut c.pdf_status_match_bg);
-                    if !c.pdf_status_match_bg {
-                        row(ui, &s.pdf_strip, |ui| {
-                            ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_status_color);
-                        });
-                    }
+                    row(ui, &s.pdf_selection_color, |ui| {
+                        ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
+                    });
                     category(ui, &s.canvas);
-                    toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
-                    if !c.pdf_canvas_match_bg {
+                    toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
+                    if !c.pdf_canvas_match_theme {
+                        toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
+                    }
+                    if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
                         row(ui, &s.background, |ui| {
                             ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
                         });
@@ -441,4 +497,29 @@ fn settings_controls_share_horizontal_edges() {
         }
     });
     output.textures_delta.clear();
+}
+
+#[test]
+fn settings_tabs_fit_short_windows() {
+    let ctx = Context::default();
+    let mut config = Config::default();
+    let strings = Strings::default();
+    for mut tab in 0..5 {
+        for height in [640., 240., 240.] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640., height),
+                )),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |_| {
+                show(&ctx, &mut config, &strings, &mut tab);
+            })
+            .textures_delta
+            .clear();
+            let rect = ctx.memory(|m| m.area_rect("settings")).unwrap();
+            assert!(rect.height() <= height - 31., "{tab}: {rect:?}");
+        }
+    }
 }

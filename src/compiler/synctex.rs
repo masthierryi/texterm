@@ -36,37 +36,125 @@ fn same(a: &Path, b: &Path) -> bool {
                 .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
+// Build a fallback list only once, and only for stale or relocated input paths.
+fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = vec![parent.to_owned()];
+    if let Some(root) = root {
+        if parent.starts_with(root) {
+            dirs.clear();
+        }
+        if !root.starts_with(parent) || dirs.is_empty() {
+            dirs.push(root.to_owned());
+        }
+    }
+    let mut files = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() && entry.file_name() != ".git" && entry.file_name() != ".texterm-trash"
+            {
+                dirs.push(entry.path());
+            } else if kind.is_file() && crate::project::tex(&entry.path()) {
+                files.push(entry.path());
+            }
+        }
+    }
+    files
+}
+
+fn suffix_match(input: &Path, parent: &Path, files: &[PathBuf]) -> Option<PathBuf> {
+    let mut best = None;
+    let mut score = (0, false);
+    for file in files {
+        let count = file
+            .iter()
+            .rev()
+            .zip(input.iter().rev())
+            .take_while(|(a, b)| same(Path::new(a), Path::new(b)))
+            .count();
+        if count == 0 {
+            continue;
+        }
+        let rank = (count, file.starts_with(parent));
+        if rank > score {
+            score = rank;
+            best = Some(file.clone());
+        } else if rank == score {
+            // An ambiguous basename alone cannot identify a source buffer.
+            best = None;
+        }
+    }
+    best
+}
+
 impl Index {
-    pub fn load(main: &Path, cache: Option<&super::runner::Cache>) -> io::Result<Self> {
+    pub fn load(
+        main: &Path,
+        cache: Option<&super::runner::Cache>,
+        root: Option<&Path>,
+    ) -> io::Result<Self> {
         let file = cache
             .and_then(|c| c.synctex(main))
             .filter(|p| p.is_file())
             .unwrap_or_else(|| main.with_extension("synctex.gz"));
+        if !file.is_file() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let stream = BufReader::new(GzDecoder::new(std::fs::File::open(&file)?));
-        Self::parse(stream, main, &file)
+        Self::parse(stream, main, &file, root)
     }
-    fn parse(reader: impl BufRead, main: &Path, file: &Path) -> io::Result<Self> {
+    fn parse(
+        reader: impl BufRead,
+        main: &Path,
+        file: &Path,
+        root: Option<&Path>,
+    ) -> io::Result<Self> {
         let mut index = Self::default();
         let mut page = None;
         let mut last_y = None;
         let mut unit = 1f32;
         let mut mag = 1000f32;
         let mut offset = egui::Vec2::ZERO;
-        let parent = main.parent().unwrap_or(Path::new("."));
+        let parent = main
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let draft = file.with_extension("").with_extension("tex");
+        let mut fallback = None;
         for line in reader.lines() {
             let line = line?;
             if let Some(input) = line.strip_prefix("Input:") {
                 if let Some((tag, path)) = input.split_once(':')
                     && let Ok(tag) = tag.parse::<usize>()
                 {
-                    let mut path = crate::project::normalize(&parent.join(path.trim_matches('"')));
-                    if same(&path, &file.with_extension("").with_extension("tex"))
-                        || same(&path, main)
-                    {
-                        path = main.to_owned();
+                    let input = path.trim().trim_matches('"').replace('\\', "/");
+                    if !crate::project::tex(Path::new(&input)) {
+                        continue;
                     }
-                    if crate::project::tex(&path) {
-                        index.files.insert(tag, path);
+                    let input = crate::project::normalize(Path::new(&input));
+                    for base in std::iter::once(parent).chain(root) {
+                        let candidate = crate::project::normalize(&base.join(&input));
+                        let path = if same(&candidate, &draft) || same(&candidate, main) {
+                            main.to_owned()
+                        } else {
+                            candidate
+                        };
+                        if path.is_file() {
+                            index.files.insert(tag, path);
+                            break;
+                        }
+                    }
+                    if let std::collections::hash_map::Entry::Vacant(slot) = index.files.entry(tag)
+                    {
+                        let files = fallback.get_or_insert_with(|| tex_files(parent, root));
+                        if let Some(path) = suffix_match(&input, parent, files) {
+                            slot.insert(path);
+                        }
                     }
                 }
                 continue;
@@ -262,7 +350,7 @@ pub fn refine(
 ) -> std::ops::Range<usize> {
     let line = line.min(buffer.rope.len_lines() - 1);
     let mut choices = vec![];
-    for i in line.saturating_sub(6)..=(line + 6).min(buffer.rope.len_lines() - 1) {
+    for i in line.saturating_sub(2)..=(line + 2).min(buffer.rope.len_lines() - 1) {
         let start = buffer.rope.line_to_char(i);
         let text = buffer.rope.slice(start..buffer.line_end(i)).to_string();
         if word.is_empty() {
@@ -328,11 +416,12 @@ fn compressed_records_and_unicode_refinement() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tex");
+    std::fs::write(&path, "alpha").unwrap();
     let gzip = std::fs::File::create(path.with_extension("synctex.gz")).unwrap();
     let mut writer = flate2::write::GzEncoder::new(gzip, flate2::Compression::fast());
     writeln!(writer,"Input:1:./main.tex\nUnit:1\nMagnification:1000\n{{2\nx1,3,5:11162458,8865054\ng1,4:21582701,=\n}}2").unwrap();
     writer.finish().unwrap();
-    let index = Index::load(&path, None).unwrap();
+    let index = Index::load(&path, None, None).unwrap();
     let target = index.forward(&path, 2, 4, 20, "alpha".into()).unwrap();
     assert_eq!(target.page, 1);
     assert!((target.point - egui::pos2(169.69, 134.76)).length() < 0.1);
@@ -345,4 +434,60 @@ fn compressed_records_and_unicode_refinement() {
     let range = refine(&b, 2, None, "alpha", &Default::default());
     assert_eq!(range, 7..12);
     assert_eq!(word_at(&b, 9).unwrap().3, "alpha");
+}
+
+#[test]
+fn inputs_prefer_main_directory_then_project_root_and_skip_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sub = root.join("book");
+    std::fs::create_dir(&sub).unwrap();
+    let main = sub.join("main.tex");
+    for path in [
+        &main,
+        &sub.join("local.tex"),
+        &root.join("local.tex"),
+        &root.join("other.tex"),
+    ] {
+        std::fs::write(path, "text").unwrap();
+    }
+    let records = b"Input:1:.\\local.tex\nInput:2:./other.tex\nInput:3:missing/sub.tex\n";
+    let index = Index::parse(
+        &records[..],
+        &main,
+        &main.with_extension("synctex.gz"),
+        Some(root),
+    )
+    .unwrap();
+    assert_eq!(index.files[&1], sub.join("local.tex"));
+    assert_eq!(index.files[&2], root.join("other.tex"));
+    assert!(!index.files.contains_key(&3));
+}
+
+#[test]
+fn relocated_inputs_use_the_longest_unambiguous_suffix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let main = root.join("book/main.tex");
+    let intro = root.join("book/sections/intro.tex");
+    let other = root.join("book/appendix/intro.tex");
+    let chapter = root.join("extras/cap2.tex");
+    for path in [&main, &intro, &other, &chapter] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "text").unwrap();
+    }
+    let records = b"Input:1:old\\book\\sections\\intro.tex\nInput:2:./missing/../cap2.tex\nInput:3:intro.tex\nInput:4:../extras/cap2.tex\n{1\nx1,2:0,0\nx2,3:0,5000000\n}1\n";
+    let index = Index::parse(
+        &records[..],
+        &main,
+        &main.with_extension("synctex.gz"),
+        Some(root),
+    )
+    .unwrap();
+    assert!(!index.files.contains_key(&3));
+    assert_eq!(index.files[&4], chapter);
+    for (path, line) in [(intro, 1), (chapter, 2)] {
+        let target = index.forward(&path, line, 0, 4, "text".into()).unwrap();
+        assert_eq!(index.inverse(&target), Some((path, line, None)));
+    }
 }

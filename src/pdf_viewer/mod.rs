@@ -48,15 +48,17 @@ struct Position {
 use crate::compiler::synctex::Destination;
 pub enum ViewerEvent {
     Action(PdfAction),
-    Match,
-    External(bool),
+    Reload,
+    External,
     Inverse(Destination),
 }
 #[derive(Default)]
 pub struct PdfView {
     press: Option<selection::Press>,
     menu: Option<egui::Pos2>,
-    pending_menu: Option<(egui::Pos2, f64)>,
+    image: Option<egui::TextureHandle>,
+    next_check: Option<std::time::Instant>,
+    missing: bool,
     inverse: Option<Destination>,
     jump: Option<Destination>,
     pulse: Option<(usize, Rect, f64)>,
@@ -71,7 +73,8 @@ pub struct PdfView {
     displayed: Vec<(Rect, egui::TextureHandle, usize)>,
     text: HashMap<usize, Vec<Glyph>>,
     selection: Option<(TextPoint, TextPoint)>,
-    colors: Option<([u8; 4], [u8; 4])>,
+    colors: Colors,
+    invert: bool,
     error: Option<String>,
     motion: f32,
     raster_due: Option<std::time::Instant>,
@@ -79,12 +82,13 @@ pub struct PdfView {
 }
 
 type Colors = Option<([u8; 4], [u8; 4])>;
-const MAX_EDGE: i32 = 2200;
+const MAX_EDGE: i32 = 4096;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct RasterRequest {
     index: usize,
     width: i32,
     colors: Colors,
+    invert: bool,
 }
 mod selection;
 #[cfg(test)]
@@ -106,6 +110,14 @@ impl RasterWorker {
         std::thread::spawn(move || {
             while let Ok((request, need_text)) = requests.recv() {
                 let image = render(&doc, request.index, request.width, request.colors)
+                    .map(|mut image| {
+                        if request.invert {
+                            for pixel in &mut image.pixels {
+                                *pixel = inverted(*pixel);
+                            }
+                        }
+                        image
+                    })
                     .map_err(|e| e.to_string());
                 if results.send((request, image)).is_err() {
                     break;
@@ -129,6 +141,16 @@ impl RasterWorker {
         }
     }
 }
+fn inverted(color: Color32) -> Color32 {
+    let [r, g, b, a] = color.to_array();
+    Color32::from_rgba_premultiplied(
+        a.saturating_sub(r),
+        a.saturating_sub(g),
+        a.saturating_sub(b),
+        a,
+    )
+}
+
 fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
     // Compute the color ramp and premultiply alpha only once per shade.
     let ramp: [Color32; 256] = std::array::from_fn(|light| {
@@ -141,7 +163,7 @@ fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
         .chunks_exact(4)
         .map(|p| {
             let light = (54 * p[0] as usize + 183 * p[1] as usize + 19 * p[2] as usize + 128) >> 8;
-            ramp[light]
+            ramp[light].gamma_multiply(p[3] as f32 / 255.)
         })
         .collect()
 }
@@ -155,6 +177,9 @@ pub(crate) fn render(
     let page = document.pages().get(index as PdfPageIndex)?;
     let bitmap = page.render_with_config(
         &PdfRenderConfig::new()
+            .set_clear_color(PdfColor::new(0, 0, 0, 0))
+            .use_lcd_text_rendering(true)
+            .render_annotations(true)
             .set_target_width(width.clamp(1, MAX_EDGE))
             .set_maximum_width(MAX_EDGE)
             .set_maximum_height(MAX_EDGE),
@@ -187,6 +212,9 @@ impl PdfView {
     pub fn reload(&mut self) {
         self.motion = 0.;
         self.document = None;
+        self.image = None;
+        self.next_check = None;
+        self.missing = false;
         self.text.clear();
         self.press = None;
         self.menu = None;
@@ -199,6 +227,33 @@ impl PdfView {
         self.raster_due = None;
     }
     fn open(&mut self, path: &Path, ctx: &Context) -> Result<(), String> {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            let image = image::open(path).map_err(|e| e.to_string())?;
+            let size = vec2(image.width() as f32, image.height() as f32);
+            let limit = ctx.input(|i| i.max_texture_side).min(MAX_EDGE as usize) as u32;
+            let rgba = if image.width().max(image.height()) > limit {
+                image.thumbnail(limit, limit)
+            } else {
+                image
+            }
+            .into_rgba8();
+            self.image = Some(ctx.load_texture(
+                "viewer_image",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                ),
+                egui::TextureOptions::LINEAR,
+            ));
+            self.sizes = vec![size];
+            self.page_extent = size;
+            self.offsets = vec![0.];
+            self.position.page = 0;
+            return Ok(());
+        }
         let doc = load(path)?;
         let pages = doc.pages().page_sizes().map_err(|e| e.to_string())?;
         if pages.is_empty() {
@@ -256,6 +311,7 @@ impl PdfView {
                 p.fit = Fit::Manual;
                 p.zoom = (p.zoom * if a == ZoomIn { 1.15 } else { 1. / 1.15 }).clamp(0.05, 10.);
             }
+            Invert => c.pdf_invert_colors = !c.pdf_invert_colors,
             Recolor => c.pdf_recolor_enabled = !c.pdf_recolor_enabled,
             Mode => {
                 self.motion = 0.;
@@ -374,6 +430,7 @@ impl PdfView {
         area: Rect,
         continuous: bool,
         scale: f32,
+        limit: i32,
     ) -> Vec<RasterRequest> {
         let Some(&(first, _)) = visible.first() else {
             return vec![];
@@ -386,13 +443,14 @@ impl PdfView {
                 Fit::Page if !continuous => (area.width() / size.x).min(area.height() / size.y),
                 _ => self.position.zoom,
             };
-            let pixels = (size.x * zoom * scale).ceil() as i32;
-            let cap = ((MAX_EDGE as f32 * size.x / size.y).floor() as i32).clamp(1, MAX_EDGE);
-            let width = (((pixels.clamp(256, MAX_EDGE) + 255) / 256) * 256).min(cap);
+            let pixels = (size.x * zoom * scale * 2.).round() as i32;
+            let cap = ((limit as f32 * size.x / size.y).floor() as i32).clamp(1, limit);
+            let width = pixels.clamp(1, cap);
             RasterRequest {
                 index,
                 width,
                 colors: self.colors,
+                invert: self.invert,
             }
         };
         let mut requests: Vec<_> = visible.iter().map(|&(i, _)| request(i)).collect();
@@ -413,48 +471,91 @@ impl PdfView {
         requests
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        source: Option<PathBuf>,
-        path: Option<&Path>,
-        status_height: f32,
-        c: &Config,
-        s: &Strings,
-        keys: &Bindings,
-        resizing: bool,
-    ) -> (egui::Response, Option<ViewerEvent>) {
+    fn set_source(&mut self, source: Option<PathBuf>) {
         if self.source != source {
             *self = Self {
                 source,
                 ..Default::default()
             };
         }
-        if !resizing && self.document.is_none() && self.error.is_none() {
-            if let Some(path) = path.filter(|p| p.is_file()) {
-                if let Err(e) = self.open(path, ui.ctx()) {
-                    self.error = Some(message(&s.pdf_error, "error", &e));
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        source: Option<PathBuf>,
+        path: Option<&Path>,
+        project_root: Option<&Path>,
+        status_height: f32,
+        c: &Config,
+        s: &Strings,
+        keys: &Bindings,
+        resizing: bool,
+    ) -> (egui::Response, Option<ViewerEvent>) {
+        self.set_source(source);
+        if !resizing && let Some(path) = path {
+            let now = std::time::Instant::now();
+            let interval = std::time::Duration::from_secs(1);
+            if self.next_check.is_none_or(|next| next <= now) {
+                if !path.is_file() {
+                    if !self.missing {
+                        self.reload();
+                        self.displayed.clear();
+                        self.sizes.clear();
+                        self.missing = true;
+                        self.error = Some(s.pdf_missing.clone());
+                    }
+                } else if self.missing
+                    || (self.document.is_none() && self.image.is_none() && self.error.is_none())
+                {
+                    self.missing = false;
+                    self.error = self.open(path, ui.ctx()).err().map(|e| {
+                        self.displayed.clear();
+                        if path.is_file() {
+                            message(&s.pdf_error, "error", &e)
+                        } else {
+                            self.missing = true;
+                            s.pdf_missing.clone()
+                        }
+                    });
                 }
-            } else {
-                self.error = Some(s.pdf_missing.clone());
+                self.next_check = Some(now + interval);
             }
+            ui.ctx()
+                .request_repaint_after(self.next_check.unwrap().saturating_duration_since(now));
         }
-        let colors = c
-            .pdf_recolor_enabled
-            .then_some((c.pdf_fg_color, c.pdf_bg_color));
-        if colors != self.colors {
+        let theme = crate::theme::palette(c);
+        let fg = if c.pdf_fg_match_theme {
+            theme.fg.to_srgba_unmultiplied()
+        } else {
+            c.pdf_fg_color
+        };
+        let paper = if c.pdf_bg_match_theme {
+            theme.bg.to_srgba_unmultiplied()
+        } else {
+            c.pdf_bg_color
+        };
+        let colors = (c.pdf_recolor_enabled && self.image.is_none()).then_some((fg, paper));
+        let invert = c.pdf_invert_colors && self.image.is_none();
+        if (colors != self.colors || invert != self.invert) && !resizing {
+            self.invert = invert;
             self.textures.clear();
+            self.displayed.clear();
             self.colors = colors;
             if let Some(worker) = &mut self.document {
                 worker.failed.clear();
             }
         }
-        let rgba = if c.pdf_canvas_match_bg {
-            colors.map_or([255; 4], |(_, bg)| bg)
+        let color = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+        let page_bg = colors.map_or(Color32::WHITE, |(_, bg)| color(bg));
+        let page_bg = if invert { inverted(page_bg) } else { page_bg };
+        let bg = if c.pdf_canvas_match_theme {
+            theme.bg
+        } else if c.pdf_canvas_match_bg {
+            page_bg
         } else {
-            c.pdf_canvas_color
+            color(c.pdf_canvas_color)
         };
-        let bg = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
         let ink = if bg.intensity() > 0.5 {
             Color32::BLACK
         } else {
@@ -467,10 +568,6 @@ impl PdfView {
             area.max.y = (area.max.y - status_height).max(area.min.y);
         }
         let response = ui.interact(area, Self::id(), Sense::click_and_drag());
-        if response.clicked() || response.drag_started() {
-            response.request_focus();
-        }
-
         if response.has_focus() {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
@@ -483,16 +580,19 @@ impl PdfView {
                 )
             });
         }
-        let continuous = c.pdf_view_mode == "continuous";
+        let continuous = self.image.is_none() && c.pdf_view_mode == "continuous";
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 0., bg);
-        if self.document.is_some() && !self.sizes.is_empty() && area.is_positive() {
-            let (mut scroll, panning) = if resizing {
-                (Vec2::ZERO, false)
-            } else {
-                self.gesture(ui, &response)
-            };
-
+        let (mut scroll, panning) = if resizing {
+            self.press = None;
+            (Vec2::ZERO, false)
+        } else {
+            self.gesture(ui, &response)
+        };
+        if !resizing
+            && (self.document.is_some() || self.image.is_some())
+            && !self.sizes.is_empty()
+            && area.is_positive()
+        {
             let mut zoom_delta = 0.;
             let anchor = response.hover_pos().unwrap_or(area.center());
             if !resizing && response.hovered() {
@@ -552,116 +652,147 @@ impl PdfView {
                 scroll += self.center_word(ui, area, continuous);
             }
             let visible = self.layout(area, continuous, scroll, zoom_delta, anchor);
-            let deferred = if resizing {
-                true
-            } else if let Some(wait) = self
-                .raster_due
-                .and_then(|t| t.checked_duration_since(std::time::Instant::now()))
-            {
-                ui.ctx().request_repaint_after(wait);
-                true
+            if let Some(image) = &self.image {
+                self.displayed = visible
+                    .into_iter()
+                    .map(|(i, rect)| (rect, image.clone(), i))
+                    .collect();
             } else {
-                self.raster_due = None;
-                false
-            };
-            let requests = self.requests(&visible, area, continuous, ui.ctx().pixels_per_point());
-            let worker = self.document.as_mut().unwrap();
-            let wanted = |index| requests.iter().any(|r| r.index == index);
-            if !deferred {
-                self.textures.retain(|&index, _| wanted(index));
-                worker.failed.retain(|r, _| wanted(r.index));
-                self.text.retain(|&index, _| {
-                    wanted(index)
-                        || self
-                            .selection
-                            .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
-                });
-            }
-            for (index, glyphs) in worker.text.try_iter() {
-                if wanted(index) {
-                    self.text.insert(index, glyphs);
+                let deferred = if let Some(wait) = self
+                    .raster_due
+                    .and_then(|t| t.checked_duration_since(std::time::Instant::now()))
+                {
+                    ui.ctx().request_repaint_after(wait);
+                    true
+                } else {
+                    self.raster_due = None;
+                    false
+                };
+                let ppp = ui.ctx().pixels_per_point();
+                let limit = ui.input(|i| i.max_texture_side.min(MAX_EDGE as usize).max(1)) as i32;
+                let requests = self.requests(&visible, area, continuous, ppp, limit);
+                let worker = self.document.as_mut().unwrap();
+                let wanted = |index| requests.iter().any(|r| r.index == index);
+                if !deferred {
+                    self.textures.retain(|&index, _| wanted(index));
+                    worker.failed.retain(|r, _| wanted(r.index));
+                    self.text.retain(|&index, _| {
+                        wanted(index)
+                            || self
+                                .selection
+                                .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
+                    });
                 }
-            }
-            if !resizing && let Ok((request, result)) = worker.receive.try_recv() {
-                worker.busy = false;
-                if request.colors == colors && wanted(request.index) {
-                    match result {
-                        Ok(image) => {
-                            self.textures.insert(
-                                request.index,
-                                (
-                                    request.width,
-                                    ui.ctx().load_texture(
-                                        "pdf_page",
-                                        image,
-                                        egui::TextureOptions::LINEAR,
+                for (index, glyphs) in worker.text.try_iter() {
+                    if wanted(index) {
+                        self.text.insert(index, glyphs);
+                    }
+                }
+                if let Ok((request, result)) = worker.receive.try_recv() {
+                    worker.busy = false;
+                    if request.colors == colors && request.invert == invert && wanted(request.index)
+                    {
+                        match result {
+                            Ok(image) => {
+                                self.textures.insert(
+                                    request.index,
+                                    (
+                                        request.width,
+                                        ui.ctx().load_texture(
+                                            "pdf_page",
+                                            image,
+                                            egui::TextureOptions::LINEAR,
+                                        ),
                                     ),
-                                ),
-                            );
-                        }
-                        Err(error) => {
-                            worker.failed.insert(request, error);
+                                );
+                            }
+                            Err(error) => {
+                                worker.failed.insert(request, error);
+                            }
                         }
                     }
                 }
-            }
-            self.error = requests[..visible.len()]
-                .iter()
-                .find_map(|request| worker.failed.get(request))
-                .map(|error| message(&s.pdf_error, "error", error));
-            // Only one request in flight. Re-evaluate priorities after each
-            // result so rapid page jumps never enqueue a backlog.
-            if !deferred && !worker.busy {
-                let mut best = None;
-                for (slot, &target) in requests.iter().enumerate() {
-                    let current = self.textures.get(&target.index).map_or(0, |t| t.0);
-                    if current == target.width || (slot >= visible.len() && current > target.width)
-                    {
-                        continue;
-                    }
-                    let mut next = target;
-                    if current == 0 && target.width > 1024 {
-                        next.width = 512;
-                        if worker.failed.contains_key(&next) {
-                            next = target;
+                self.error = requests[..visible.len()]
+                    .iter()
+                    .find_map(|request| worker.failed.get(request))
+                    .map(|error| message(&s.pdf_error, "error", error));
+                // Only one request in flight. Re-evaluate priorities after each
+                // result so rapid page jumps never enqueue a backlog.
+                if !deferred && !worker.busy {
+                    let mut best = None;
+                    for (slot, &target) in requests.iter().enumerate() {
+                        let current = self.textures.get(&target.index).map_or(0, |t| t.0);
+                        if current == target.width
+                            || (slot >= visible.len() && current > target.width)
+                        {
+                            continue;
+                        }
+                        let mut next = target;
+                        if current == 0 && target.width > 1024 {
+                            next.width = 512;
+                            if worker.failed.contains_key(&next) {
+                                next = target;
+                            }
+                        }
+                        // Fill missing pages first within each tier, so both
+                        // directions have a preview before refining either one.
+                        let priority = (
+                            slot >= visible.len(),
+                            target.index.abs_diff(self.position.page) > 1,
+                            current != 0,
+                        );
+                        if !worker.failed.contains_key(&next)
+                            && best.is_none_or(|(old, _)| priority < old)
+                        {
+                            best = Some((priority, next));
                         }
                     }
-                    // Fill missing pages first within each tier, so both
-                    // directions have a preview before refining either one.
-                    let priority = (
-                        slot >= visible.len(),
-                        target.index.abs_diff(self.position.page) > 1,
-                        current != 0,
-                    );
-                    if !worker.failed.contains_key(&next)
-                        && best.is_none_or(|(old, _)| priority < old)
-                    {
-                        best = Some((priority, next));
+                    if let Some((_, next)) = best {
+                        worker.busy = worker
+                            .send
+                            .send((next, !self.text.contains_key(&next.index)))
+                            .is_ok();
                     }
                 }
-                if let Some((_, next)) = best {
-                    worker.busy = worker
-                        .send
-                        .send((next, !self.text.contains_key(&next.index)))
-                        .is_ok();
+                // Keep the previous page at its original position until the destination
+                // is ready. Never paint its contents into another page's rectangle.
+                if visible
+                    .first()
+                    .is_some_and(|(i, _)| self.textures.contains_key(i))
+                {
+                    self.displayed.clear();
+                    self.displayed
+                        .extend(visible.into_iter().filter_map(|(index, rect)| {
+                            self.textures.get(&index).map(|(_, texture)| {
+                                let rect = Rect::from_min_size(
+                                    (rect.min * ppp).round() / ppp,
+                                    rect.size(),
+                                );
+                                (rect, texture.clone(), index)
+                            })
+                        }));
                 }
-            }
-            // Keep the previous page at its original position until the destination
-            // is ready. Never paint its contents into another page's rectangle.
-            if visible
-                .first()
-                .is_some_and(|(i, _)| self.textures.contains_key(i))
-            {
-                self.displayed.clear();
-                self.displayed
-                    .extend(visible.into_iter().filter_map(|(index, rect)| {
-                        self.textures
-                            .get(&index)
-                            .map(|(_, texture)| (rect, texture.clone(), index))
-                    }));
             }
         }
+        let opacity = if c.pdf_match_interface_opacity {
+            c.window_opacity
+        } else {
+            c.pdf_opacity
+        };
+        let pages = self
+            .displayed
+            .iter()
+            .filter(|_| self.image.is_none())
+            .map(|(rect, _, _)| *rect);
+        painter.add(crate::ui::widgets::background_around(
+            area,
+            pages,
+            bg.gamma_multiply(opacity),
+        ));
         for (rect, texture, _) in &self.displayed {
+            if self.image.is_none() {
+                painter.rect_filled(*rect, 0., page_bg.gamma_multiply(opacity));
+            }
             painter.image(
                 texture.id(),
                 *rect,
@@ -682,16 +813,36 @@ impl PdfView {
             self.paint_pulse(ui, &painter);
         }
         let font = egui::TextStyle::Button.resolve(ui.style());
-        if let Some(error) = &self.error {
+        let mut reload = false;
+        if let Some(error) = self
+            .error
+            .as_ref()
+            .or_else(|| path.is_none().then_some(&s.pdf_missing))
+        {
             let text = painter.layout(
                 error.clone(),
                 font.clone(),
                 ink,
                 (area.width() - 24.).max(1.),
             );
-            painter.galley(area.center() - text.size() * 0.5, text, ink);
+            let mut origin = area.center() - text.size() * 0.5;
+            if self.missing {
+                let height = ui.spacing().interact_size.y;
+                origin.y -= (height + 8.) * 0.5;
+                let button = Rect::from_center_size(
+                    pos2(
+                        area.center().x,
+                        origin.y + text.size().y + 8. + height * 0.5,
+                    ),
+                    vec2(210_f32.min(area.width()), height),
+                );
+                reload = ui
+                    .put(button, egui::Button::new(&s.reload_viewer))
+                    .clicked();
+            }
+            painter.galley(origin, text, ink);
         }
-        let count = if self.document.is_some() {
+        let count = if self.document.is_some() || self.image.is_some() {
             self.sizes.len()
         } else {
             0
@@ -709,32 +860,75 @@ impl PdfView {
         if c.show_status_bar {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
-            let [r, g, b, a] = if c.pdf_status_match_bg {
-                colors.map_or([255; 4], |(_, bg)| bg)
-            } else {
-                c.pdf_status_color
+            let background = match c.pdf_status_mode.as_str() {
+                "canvas" => bg,
+                "page" => page_bg,
+                _ => theme.bg,
             };
-            let background = Color32::from_rgba_unmultiplied(r, g, b, a);
+            let ink = if c.pdf_status_mode == "theme" {
+                theme.fg
+            } else if background.intensity() > 0.5 {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
             painter.rect_filled(strip, 0., background);
-            painter.text(
-                strip.center(),
-                egui::Align2::CENTER_CENTER,
+            let counter = painter.text(
+                strip.right_center() - vec2(8., 0.),
+                egui::Align2::RIGHT_CENTER,
                 label,
-                font,
-                if background.intensity() > 0.5 {
-                    Color32::BLACK
-                } else {
-                    Color32::WHITE
-                },
+                font.clone(),
+                ink,
             );
+            if let Some(path) = self
+                .source
+                .as_ref()
+                .map(|p| {
+                    if crate::project::tex(p) {
+                        p.with_extension("pdf")
+                    } else {
+                        p.clone()
+                    }
+                })
+                .or_else(|| path.map(Path::to_owned))
+            {
+                let relative = project_root
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .unwrap_or(&path);
+                let mut clip = strip;
+                clip.max.x = counter.left() - 8.;
+                painter.with_clip_rect(clip).text(
+                    strip.left_center() + vec2(8., 0.),
+                    egui::Align2::LEFT_CENTER,
+                    relative.display().to_string(),
+                    font,
+                    ink,
+                );
+            }
         }
-        let event = if resizing {
+        let event = if reload {
+            Some(ViewerEvent::Reload)
+        } else if resizing {
             None
         } else {
             self.popup(&response, s, c)
         };
         (response, event)
     }
+}
+
+#[test]
+fn inversion_preserves_alpha_and_recolor_setting() {
+    let mut view = PdfView::default();
+    let mut config = Config::default();
+    view.action(PdfAction::Recolor, &mut config);
+    view.action(PdfAction::Invert, &mut config);
+    assert!(config.pdf_recolor_enabled && config.pdf_invert_colors);
+    view.action(PdfAction::Recolor, &mut config);
+    assert!(!config.pdf_recolor_enabled && config.pdf_invert_colors);
+    let color = Color32::from_rgb(20, 110, 90);
+    assert_eq!(inverted(color), Color32::from_rgb(235, 145, 165));
+    assert_eq!(inverted(Color32::TRANSPARENT), Color32::TRANSPARENT);
 }
 
 #[test]
@@ -784,12 +978,14 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
         let draw = |view: &mut PdfView, config: &Config, resizing| {
             ctx.run_ui(
                 egui::RawInput {
+                    max_texture_side: Some(4096),
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(500., 640.))),
                     ..Default::default()
                 },
                 |ui| {
                     view.show(
                         ui,
+                        None,
                         None,
                         None,
                         26.,
@@ -819,13 +1015,13 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
         }
         assert_eq!(view.textures.len(), 5);
         for i in 3..=5 {
-            assert_eq!(view.textures[&i].0, 1280);
+            assert_eq!(view.textures[&i].0, 2400);
         }
         let original = view.textures[&4].1.id();
         view.action(PdfAction::Next, &mut config);
         draw(&mut view, &config, false);
         assert_eq!(view.position.page, 5);
-        assert_eq!(view.textures[&5].0, 1280);
+        assert_eq!(view.textures[&5].0, 2400);
         assert_eq!(view.displayed[0].1.id(), view.textures[&5].1.id());
         assert_ne!(requests.try_recv().unwrap().0.index, 5);
         view.action(PdfAction::Previous, &mut config);
@@ -906,4 +1102,73 @@ fn jumps_align_even_short_last_pages_and_clamp_at_both_ends() {
         view.action(PdfAction::ZoomIn, &mut c);
         assert!(view.position.zoom > zoom && view.raster_due.is_some());
     }
+}
+
+#[test]
+fn images_share_zoom_pan_and_missing_file_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let mut config = Config::default();
+    let mut view = PdfView::default();
+    for ext in ["png", "jpg", "jpeg", "webp"] {
+        let path = dir.path().join(format!("image.{ext}"));
+        let image = image::RgbImage::new(240, 320);
+        image.save(&path).unwrap();
+        let draw = |view: &mut PdfView, config: &Config, resizing| {
+            ctx.run_ui(Default::default(), |ui| {
+                view.show(
+                    ui,
+                    Some(path.clone()),
+                    Some(&path),
+                    Some(dir.path()),
+                    24.,
+                    config,
+                    &Strings::default(),
+                    &keys,
+                    resizing,
+                );
+            })
+            .textures_delta
+            .clear();
+        };
+        draw(&mut view, &config, false);
+        assert_eq!(view.displayed.len(), 1);
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(120., 120.));
+        for (action, width) in [
+            (PdfAction::Width, 120.),
+            (PdfAction::Page, 90.),
+            (PdfAction::Reset, 240.),
+        ] {
+            view.action(action, &mut config);
+            let rect = view.layout(area, false, Vec2::ZERO, 0., area.center())[0].1;
+            assert_eq!(rect.width(), width);
+        }
+        view.layout(area, false, vec2(10., 20.), 0., area.center());
+        assert_eq!(view.position.pan, 10.);
+        assert!(view.position.ratio > 0.);
+        std::fs::remove_file(&path).unwrap();
+        view.next_check = None;
+        draw(&mut view, &config, true);
+        assert!(view.image.is_some());
+        draw(&mut view, &config, false);
+        assert!(view.missing && view.displayed.is_empty());
+        image.save(&path).unwrap();
+        view.next_check = None;
+        draw(&mut view, &config, false);
+        assert!(view.image.is_some() && view.error.is_none());
+    }
+}
+
+#[test]
+fn raster_requests_use_device_pixels_and_limit_both_axes() {
+    let size = vec2(600., 800.);
+    let view = PdfView {
+        sizes: vec![size],
+        ..Default::default()
+    };
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, size);
+    let width = |scale, limit| view.requests(&[(0, rect)], rect, false, scale, limit)[0].width;
+    assert_eq!(width(1.5, 4096), 1800);
+    assert_eq!(width(3., 1024), 768);
 }

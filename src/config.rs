@@ -11,6 +11,9 @@ pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded aft
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
 theme = "Gruvbox Material Dark"
 relative_line_numbers = false
+tab_sizing = "fit_text"
+enable_editor_tabs = true
+enable_viewer_tabs = true
 hide_build_files = false
 image_default_dir = "images"
 image_placement = "htbp"
@@ -30,8 +33,8 @@ problems_panel_height = 150.0
 project_tree_width = 220.0
 remember_project_state = true
 window_controls_style = "dots_9x9"
-show_status_bar = true
-show_menu_hint = true
+show_status_bar = false
+show_menu_hint = false
 border_width = 1.0
 ui_font_family = "Iosevka"
 ui_font_size = 14.0
@@ -45,8 +48,8 @@ line_numbers = true
 padding = 10.0
 
 # Menus and discovery.
-menu_bar_mode = "hover" # hover, always, or hidden
-show_hint_popup = false
+menu_bar_mode = "hidden" # hover, always, or hidden
+show_hints_on_startup = true
 
 # Editing and LaTeX.
 toolbar_style = "contour"
@@ -61,7 +64,14 @@ active_recipe = "LuaLaTeX"
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
 always_on_top = false
+pdf_opacity = 1.0
+pdf_match_interface_opacity = false
+pdf_canvas_match_theme = false
+pdf_fg_match_theme = false
+pdf_bg_match_theme = false
+pdf_status_mode = "theme"
 pdf_view_mode = "single"
+pdf_invert_colors = false
 pdf_recolor_enabled = false
 pdf_fg_color = [255, 255, 255, 255]
 pdf_bg_color = [0, 0, 0, 255]
@@ -83,8 +93,6 @@ fold_listings = true
 fold_tikz = true
 fold_math = false
 fold_figures = false
-pdf_status_match_bg = false
-pdf_status_color = [32, 34, 40, 255]
 equation_alignment = "center"
 title_alignment = "center"
 author_alignment = "center"
@@ -269,11 +277,22 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
         },
     ]
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabSizing {
+    #[default]
+    FitText,
+    EqualWidth,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: String,
     pub relative_line_numbers: bool,
+    pub tab_sizing: TabSizing,
+    pub enable_editor_tabs: bool,
+    pub enable_viewer_tabs: bool,
     pub hide_build_files: bool,
     pub image_default_dir: String,
     pub image_placement: String,
@@ -309,7 +328,9 @@ pub struct Config {
     pub line_numbers: bool,
     pub padding: f32,
     pub menu_bar_mode: String,
-    pub show_hint_popup: bool,
+    #[serde(alias = "show_hint_popup")]
+    pub show_hints_on_startup: bool,
+    #[serde(alias = "toolbar_button_style")]
     pub toolbar_style: String,
     pub corner_radius: u8,
     pub editor_mode: String,
@@ -321,7 +342,14 @@ pub struct Config {
     pub last_used_recipe: String,
     #[serde(skip_serializing)]
     pub recipes: Vec<CompileRecipe>,
+    pub pdf_opacity: f32,
+    pub pdf_match_interface_opacity: bool,
+    pub pdf_canvas_match_theme: bool,
+    pub pdf_fg_match_theme: bool,
+    pub pdf_bg_match_theme: bool,
+    pub pdf_status_mode: String,
     pub pdf_view_mode: String,
+    pub pdf_invert_colors: bool,
     pub pdf_recolor_enabled: bool,
     pub pdf_fg_color: [u8; 4],
     pub pdf_bg_color: [u8; 4],
@@ -330,6 +358,7 @@ pub struct Config {
     pub pdf_canvas_color: [u8; 4],
     pub fast_render_enabled: bool,
     pub fast_comment_opacity: f32,
+    pub vim_showcmd_color: Option<[u8; 4]>,
     pub cursor_color: Option<[u8; 4]>,
     pub cursor_blink: bool,
     pub fold_part: bool,
@@ -344,8 +373,6 @@ pub struct Config {
     pub fold_tikz: bool,
     pub fold_math: bool,
     pub fold_figures: bool,
-    pub pdf_status_match_bg: bool,
-    pub pdf_status_color: [u8; 4],
     pub equation_alignment: String,
     pub title_alignment: String,
     pub author_alignment: String,
@@ -359,6 +386,9 @@ impl Default for Config {
         Self {
             theme: "Gruvbox Material Dark".into(),
             relative_line_numbers: false,
+            tab_sizing: TabSizing::FitText,
+            enable_editor_tabs: true,
+            enable_viewer_tabs: true,
             hide_build_files: false,
             image_default_dir: "images".into(),
             image_placement: "htbp".into(),
@@ -392,7 +422,7 @@ impl Default for Config {
             line_numbers: true,
             padding: 10.0,
             menu_bar_mode: "hover".into(),
-            show_hint_popup: false,
+            show_hints_on_startup: true,
             toolbar_style: "contour".into(),
             corner_radius: 4,
             editor_mode: "standard".into(),
@@ -403,7 +433,14 @@ impl Default for Config {
             last_used_recipe: "LuaLaTeX".into(),
             active_recipe: "LuaLaTeX".into(),
             recipes: recipe_presets(),
+            pdf_opacity: 1.0,
+            pdf_match_interface_opacity: false,
+            pdf_canvas_match_theme: false,
+            pdf_fg_match_theme: false,
+            pdf_bg_match_theme: false,
+            pdf_status_mode: "theme".into(),
             pdf_view_mode: "single".into(),
+            pdf_invert_colors: false,
             pdf_recolor_enabled: false,
             pdf_fg_color: [255, 255, 255, 255],
             pdf_bg_color: [0, 0, 0, 255],
@@ -412,6 +449,7 @@ impl Default for Config {
             pdf_canvas_color: [36, 36, 40, 255],
             fast_render_enabled: true,
             fast_comment_opacity: 0.45,
+            vim_showcmd_color: None,
             cursor_color: None,
             cursor_blink: true,
             fold_part: true,
@@ -426,8 +464,6 @@ impl Default for Config {
             fold_tikz: true,
             fold_math: false,
             fold_figures: false,
-            pdf_status_match_bg: false,
-            pdf_status_color: [32, 34, 40, 255],
             equation_alignment: "center".into(),
             title_alignment: "center".into(),
             author_alignment: "center".into(),
@@ -524,6 +560,18 @@ impl Config {
         } else {
             0.45
         };
+        config.pdf_opacity = if config.pdf_opacity.is_finite() {
+            config.pdf_opacity.clamp(0., 1.)
+        } else {
+            1.
+        };
+        if !table.contains_key("pdf_status_mode")
+            && table.get("pdf_status_match_bg").and_then(|v| v.as_bool()) == Some(true)
+        {
+            config.pdf_status_mode = "page".into();
+        } else if !matches!(config.pdf_status_mode.as_str(), "canvas" | "page") {
+            config.pdf_status_mode = "theme".into();
+        }
         if config.pdf_view_mode != "continuous" {
             config.pdf_view_mode = "single".into();
         }
@@ -624,26 +672,30 @@ impl Config {
         self.install_recipes(parse_recipes(&fs::read_to_string(path)?)?);
         Ok(())
     }
-    pub fn start() -> (Self, Option<String>) {
+    pub fn start() -> (Self, bool, Option<String>) {
         match Self::load() {
-            Ok(config) => (config, None),
-            Err(error) => (Self::default(), Some(error.to_string())),
+            Ok((config, created)) => (config, created, None),
+            Err(error) => (Self::default(), false, Some(error.to_string())),
         }
     }
 
-    fn load() -> io::Result<Self> {
+    fn load() -> io::Result<(Self, bool)> {
         use std::io::Write;
         fs::create_dir_all(config_dir())?;
-        match fs::OpenOptions::new()
+        let created = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(config_path())
         {
-            Ok(mut file) => file.write_all(DEFAULT_CONFIG.as_bytes())?,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Ok(mut file) => {
+                file.write_all(DEFAULT_CONFIG.as_bytes())?;
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
             Err(error) => return Err(error),
-        }
-        Self::parse(&fs::read_to_string(config_path())?).map_err(io::Error::other)
+        };
+        let config = Self::parse(&fs::read_to_string(config_path())?).map_err(io::Error::other)?;
+        Ok((config, created))
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -669,9 +721,12 @@ impl Config {
         for name in [
             "recipes",
             "pdf_dark_invert",
+            "pdf_status_match_bg",
+            "pdf_status_color",
             "compiler_cmd",
             "compiler_args",
             "show_scrollbar",
+            "show_hint_popup",
             "bottom_hint_hover",
             "keybinds",
             "inline_math",
@@ -679,6 +734,8 @@ impl Config {
             "fold_environments",
             "fold_headings",
             "fold_subheadings",
+            "toolbar_button_style",
+            "vim_showcmd_color",
             "cursor_color",
             "cursor_width",
             "bg_color",
@@ -802,9 +859,14 @@ mod tests {
             Config::parse("editor_mode='normal'\nauthor_alignment='left'\ncursor_blink=false")
                 .unwrap();
         assert_eq!(config.editor_mode, "standard");
+        assert!(!config.inline_preview);
+        assert_eq!(config.tab_sizing, TabSizing::FitText);
+        config.tab_sizing = TabSizing::EqualWidth;
+        config.vim_showcmd_color = Some([33, 44, 55, 129]);
         config.cursor_color = Some([1, 2, 3, 255]);
         let updated = config.update_document("").unwrap();
         assert_eq!(Config::parse(&updated).unwrap(), config);
+        config.vim_showcmd_color = None;
         config.cursor_color = None;
         assert_eq!(
             Config::parse(&config.update_document(&updated).unwrap()).unwrap(),
@@ -914,4 +976,32 @@ fn quoted_commands_and_legacy_recipes() {
     })
     .unwrap();
     assert_eq!(parse_recipes(&legacy).unwrap(), recipe_presets());
+}
+
+#[test]
+fn startup_hints_and_first_launch_layout() {
+    assert!(Config::default().show_hints_on_startup);
+    let fresh = Config::parse(DEFAULT_CONFIG).unwrap();
+    assert!(fresh.show_hints_on_startup);
+    assert_eq!(fresh.menu_bar_mode, "hidden");
+    assert!(!fresh.show_status_bar && !fresh.show_project_tree && !fresh.show_problems_panel);
+    assert!(!fresh.show_menu_hint);
+
+    let legacy = "show_hint_popup = false";
+    let config = Config::parse(legacy).unwrap();
+    assert!(!config.show_hints_on_startup);
+    let updated = config.update_document(legacy).unwrap();
+    assert!(!updated.contains("show_hint_popup"));
+    assert!(updated.contains("show_hints_on_startup = false"));
+    assert!(!Config::parse(&updated).unwrap().show_hints_on_startup);
+}
+
+#[test]
+fn viewer_opacity_and_status_migration() {
+    let config = Config::parse("pdf_opacity = 0.1\npdf_status_match_bg = true").unwrap();
+    assert_eq!(config.pdf_opacity, 0.1);
+    assert!(!config.pdf_match_interface_opacity);
+    assert_eq!(config.pdf_status_mode, "page");
+    let config = Config::parse("pdf_opacity = nan").unwrap();
+    assert_eq!(config.pdf_opacity, 1.);
 }

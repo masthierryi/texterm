@@ -61,7 +61,8 @@ zoom_out = "Minus"
 fit_width = "F"
 fit_page = "H"
 reset_zoom = "R"
-toggle_recolor = "I"
+toggle_recolor = "Shift+I"
+invert_colors = "I | Ctrl+I"
 toggle_mode = "M"
 cheatsheet = "F11 | ?"
 zoom_wheel = "Ctrl+Wheel"
@@ -80,6 +81,7 @@ pub enum PdfAction {
     Page,
     Reset,
     Recolor,
+    Invert,
     Mode,
     Help,
     Wheel,
@@ -98,6 +100,7 @@ impl PdfAction {
             Self::Width => &s.fit_width,
             Self::Page => &s.fit_page,
             Self::Reset => &s.reset_zoom,
+            Self::Invert => &s.invert_colors,
             Self::Recolor => &s.recolor,
             Self::Mode => &s.pdf_switch,
             Self::Help => &s.pdf_ref,
@@ -117,6 +120,7 @@ const PDF_ACTIONS: &[(PdfAction, &str)] = &[
     (PdfAction::Width, "fit_width"),
     (PdfAction::Page, "fit_page"),
     (PdfAction::Reset, "reset_zoom"),
+    (PdfAction::Invert, "invert_colors"),
     (PdfAction::Recolor, "toggle_recolor"),
     (PdfAction::Mode, "toggle_mode"),
     (PdfAction::Help, "cheatsheet"),
@@ -413,6 +417,18 @@ fn upgrade(existing: &str) -> io::Result<String> {
         doc["pdf_viewer"] = defaults["pdf_viewer"].clone();
     }
     if let Some(table) = doc["pdf_viewer"].as_table_like_mut() {
+        if !table.contains_key("invert_colors") {
+            if table.get("toggle_recolor").and_then(|v| v.as_str()) == Some("I") {
+                table.insert(
+                    "toggle_recolor",
+                    defaults["pdf_viewer"]["toggle_recolor"].clone(),
+                );
+            }
+            table.insert(
+                "invert_colors",
+                defaults["pdf_viewer"]["invert_colors"].clone(),
+            );
+        }
         if remap && table.get("cheatsheet").and_then(|v| v.as_str()) == Some("F3 | ?") {
             table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
         }
@@ -617,6 +633,19 @@ fn pdf_shortcuts_are_scoped_and_configurable() {
             1.,
         )
     };
+    assert_eq!(press(Key::I, Modifiers::CTRL, false), None);
+    assert_eq!(
+        press(Key::I, Modifiers::CTRL, true),
+        Some(PdfAction::Invert)
+    );
+    assert_eq!(
+        press(Key::I, Modifiers::NONE, true),
+        Some(PdfAction::Invert)
+    );
+    assert_eq!(
+        press(Key::I, Modifiers::SHIFT, true),
+        Some(PdfAction::Recolor)
+    );
     assert_eq!(press(Key::J, Modifiers::NONE, false), None);
     assert_eq!(
         press(Key::J, Modifiers::NONE, true),

@@ -51,7 +51,6 @@ pub(super) struct Press {
     start: Pos2,
     last: Pos2,
     moved: bool,
-    selecting: bool,
 }
 fn bands(glyphs: &[Glyph], page: usize, start: TextPoint, end: TextPoint) -> Vec<Rect> {
     let mut lines = vec![];
@@ -115,106 +114,94 @@ impl PdfView {
     }
 
     pub(super) fn gesture(&mut self, ui: &Ui, r: &Response) -> (Vec2, bool) {
-        let now = ui.input(|i| i.time);
-        if ui.input(|i| i.pointer.any_pressed()) {
-            self.pending_menu = None;
-        } else if let Some((pos, deadline)) = self.pending_menu
-            && now >= deadline
-        {
-            self.menu = Some(pos);
-            self.pending_menu = None;
-        }
-        let button = self.press.as_ref().map_or_else(
-            || {
-                if ui.input(|i| i.pointer.secondary_pressed()) {
-                    PointerButton::Secondary
-                } else {
-                    PointerButton::Primary
-                }
-            },
-            |p| p.button,
-        );
-        let (pressed, down, point) = ui.input(|i| {
-            (
-                i.pointer.button_pressed(button),
-                i.pointer.button_down(button),
-                i.pointer.interact_pos(),
-            )
-        });
-        if pressed
-            && r.contains_pointer()
-            && let Some(pos) = point
-        {
-            self.press = Some(Press {
-                button,
-                start: pos,
-                last: pos,
-                moved: false,
-                selecting: button == PointerButton::Primary && ui.input(|i| i.modifiers.shift),
-            });
-        }
         let mut scroll = Vec2::ZERO;
         let mut pan = false;
-        if let Some(mut press) = self.press.take()
-            && let Some(pos) = point
-        {
-            press.moved |= pos.distance(press.start) * ui.ctx().pixels_per_point() >= 4.;
-            if press.moved {
-                r.request_focus();
-                self.motion = 0.;
-                self.jump = None;
-                if press.selecting {
-                    self.selection = self.text_point(press.start).zip(self.text_point(pos));
-                } else {
-                    scroll = press.last - pos;
-                    press.last = pos;
-                    pan = true;
+        let scale = ui.ctx().pixels_per_point();
+        let inside = r.contains_pointer();
+        ui.input(|input| {
+            for event in &input.events {
+                let (pos, released) = match *event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers,
+                    } if matches!(button, PointerButton::Primary | PointerButton::Secondary) => {
+                        if pressed {
+                            if self.press.is_none()
+                                && inside
+                                && r.rect.contains(pos)
+                                && (button == PointerButton::Primary || !modifiers.alt)
+                            {
+                                self.press = Some(Press {
+                                    button,
+                                    start: pos,
+                                    last: pos,
+                                    moved: false,
+                                });
+                            }
+                            continue;
+                        }
+                        if self.press.as_ref().is_none_or(|p| p.button != button) {
+                            continue;
+                        }
+                        (pos, true)
+                    }
+                    egui::Event::PointerMoved(pos) => (pos, false),
+                    egui::Event::PointerGone => {
+                        self.press = None;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let Some(mut press) = self.press.take() else {
+                    continue;
+                };
+                if press.button == PointerButton::Secondary && input.modifiers.alt {
+                    continue;
+                }
+                press.moved |= pos.distance(press.start) * scale >= 4.;
+                if press.moved {
+                    self.motion = 0.;
+                    self.jump = None;
+                    if press.button == PointerButton::Primary {
+                        self.selection = self.text_point(press.start).zip(self.text_point(pos));
+                    } else {
+                        scroll += press.last - pos;
+                        press.last = pos;
+                        pan = true;
+                    }
+                } else if released {
+                    if press.button == PointerButton::Secondary {
+                        self.menu = Some(pos);
+                    } else {
+                        self.selection = None;
+                        if input.pointer.button_double_clicked(PointerButton::Primary)
+                            && let Some((target, start)) = self.clicked_word(pos)
+                        {
+                            self.selection = Some((
+                                (target.page, start),
+                                (target.page, start + target.word.chars().count() - 1),
+                            ));
+                            self.inverse = Some(target);
+                        }
+                    }
+                }
+                if !released {
+                    self.press = Some(press);
                 }
             }
-            if !press.moved
-                && !down
-                && r.clicked_by(button)
-                && !r.double_clicked()
-                && ui.input(|i| i.modifiers.is_none())
-            {
-                if button == PointerButton::Secondary {
-                    self.menu = Some(pos);
-                } else {
-                    let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
-                    self.pending_menu = Some((pos, now + delay));
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_secs_f64(delay));
-                }
-                r.request_focus();
-            }
-            if down {
-                self.press = Some(press);
-            }
-        }
-        if (r.clicked() && (r.double_clicked() || ui.input(|i| i.modifiers.shift)))
-            || r.clicked_by(PointerButton::Middle)
-        {
-            self.selection = None;
-            if r.double_clicked()
-                && let Some(pos) = r.interact_pointer_pos()
-                && let Some((target, start)) = self.clicked_word(pos)
-            {
-                self.selection = Some((
-                    (target.page, start),
-                    (target.page, start + target.word.chars().count() - 1),
-                ));
-                self.inverse = Some(target);
-            }
+        });
+        if self.press.is_some() || pan || self.menu.is_some() || r.clicked() {
+            r.request_focus();
         }
         if r.hovered() || pan {
             ui.ctx().set_cursor_icon(if pan {
                 egui::CursorIcon::Grabbing
+            } else if self.image.is_some() {
+                egui::CursorIcon::Default
             } else {
-                if ui.input(|i| i.modifiers.shift) {
-                    egui::CursorIcon::Text
-                } else {
-                    egui::CursorIcon::Grab
-                }
+                egui::CursorIcon::Text
             });
         }
         (scroll, pan)
@@ -228,7 +215,7 @@ impl PdfView {
         let mut open = true;
         let mut action = None;
         egui::Popup::from_response(r)
-            .id(PdfView::id().with("middle_menu"))
+            .id(PdfView::id().with("viewer_menu"))
             .at_position(pos)
             .open_bool(&mut open)
             .show(|ui| {
@@ -238,8 +225,9 @@ impl PdfView {
                     &s.pdf_reset_zoom,
                     &s.pdf_mode_menu,
                     &s.pdf_match_menu,
+                    &s.invert_colors,
                     &s.pdf_copy,
-                    &s.zathura,
+                    &s.reload_viewer,
                     &s.pdf_external,
                     &s.source,
                 ];
@@ -269,8 +257,11 @@ impl PdfView {
                 if row(ui, &s.pdf_mode_menu, mode, None).clicked() {
                     action = Some(ViewerEvent::Action(PdfAction::Mode));
                 }
-                if row(ui, &s.pdf_match_menu, "", Some(Some(c.pdf_canvas_match_bg))).clicked() {
-                    action = Some(ViewerEvent::Match);
+                if row(ui, &s.pdf_match_menu, "", Some(Some(c.pdf_recolor_enabled))).clicked() {
+                    action = Some(ViewerEvent::Action(PdfAction::Recolor));
+                }
+                if row(ui, &s.invert_colors, "", Some(Some(c.pdf_invert_colors))).clicked() {
+                    action = Some(ViewerEvent::Action(PdfAction::Invert));
                 }
                 if let Some((a, b)) = self.selection
                     && row(ui, &s.pdf_copy, "", None).clicked()
@@ -284,10 +275,11 @@ impl PdfView {
                     action = Some(ViewerEvent::Inverse(target));
                 }
                 ui.separator();
-                for (label, zathura) in [(&s.zathura, true), (&s.pdf_external, false)] {
-                    if row(ui, label, "", None).clicked() {
-                        action = Some(ViewerEvent::External(zathura));
-                    }
+                if row(ui, &s.reload_viewer, "", None).clicked() {
+                    action = Some(ViewerEvent::Reload);
+                }
+                if self.document.is_some() && row(ui, &s.pdf_external, "", None).clicked() {
+                    action = Some(ViewerEvent::External);
                 }
             });
         if !open || action.is_some() {
@@ -387,7 +379,8 @@ impl PdfView {
             start,
         ))
     }
-    pub fn navigate(&mut self, target: Destination) {
+    pub fn navigate(&mut self, source: Option<PathBuf>, target: Destination) {
+        self.set_source(source);
         self.motion = 0.;
         self.menu = None;
         self.pulse = None;
@@ -548,7 +541,7 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
 }
 
 #[test]
-fn click_menu_double_click_sync_pan_and_shift_selection() {
+fn click_menu_double_click_sync_pan_and_selection() {
     let ctx = Context::default();
     let mut view = PdfView::default();
     let texture = ctx.load_texture(
@@ -573,10 +566,12 @@ fn click_menu_double_click_sync_pan_and_shift_selection() {
         PointerButton::Middle,
     ] {
         let run = |view: &mut PdfView, x: f32, press: Option<bool>, shift: bool| {
+            let alt = shift && button == PointerButton::Secondary;
             let shift = shift && button == PointerButton::Primary;
             let pos = pos2(x, 30.);
             let modifiers = egui::Modifiers {
                 shift,
+                alt,
                 ..Default::default()
             };
             let mut events = vec![
@@ -617,7 +612,7 @@ fn click_menu_double_click_sync_pan_and_shift_selection() {
         run(&mut view, 30., Some(false), false);
         assert_eq!(view.menu.is_some(), button == PointerButton::Secondary);
         if button == PointerButton::Primary {
-            assert!(view.pending_menu.is_some());
+            assert!(view.selection.is_none());
             run(&mut view, 30., Some(true), false);
             run(&mut view, 30., Some(false), false);
             assert_eq!(view.selection, Some(((0, 0), (0, 4))));
@@ -634,17 +629,34 @@ fn click_menu_double_click_sync_pan_and_shift_selection() {
         }
         run(&mut view, 30., Some(true), false);
         assert_eq!(run(&mut view, 33., None, false), Vec2::ZERO);
-        let delta = run(&mut view, 110., None, false);
-        run(&mut view, 110., Some(false), false);
+        let threshold = run(&mut view, 34., None, false);
         assert_eq!(
-            delta,
-            if button != PointerButton::Middle {
-                vec2(-80., 0.)
+            threshold,
+            if button == PointerButton::Secondary {
+                vec2(-4., 0.)
             } else {
                 Vec2::ZERO
             }
         );
-        assert!(view.selection.is_none());
+        let delta = run(&mut view, 110., None, false);
+        run(&mut view, 110., Some(false), false);
+        assert_eq!(
+            delta,
+            if button == PointerButton::Secondary {
+                vec2(-76., 0.)
+            } else {
+                Vec2::ZERO
+            }
+        );
+        assert_eq!(view.selection.is_some(), button == PointerButton::Primary);
+        if button == PointerButton::Secondary {
+            run(&mut view, 30., Some(true), true);
+            run(&mut view, 30., Some(false), true);
+            assert!(view.menu.is_none());
+            run(&mut view, 30., Some(true), true);
+            assert_eq!(run(&mut view, 100., None, true), Vec2::ZERO);
+            run(&mut view, 100., Some(false), true);
+        }
         assert!(view.menu.is_none());
     }
 }
@@ -667,11 +679,63 @@ fn copy_spans_pages_and_keeps_unicode() {
 }
 
 #[cfg(test)]
-pub(crate) fn verify_text(doc: &PdfDocument<'_>) {
-    let glyphs = extract(doc, 1).unwrap();
+pub(crate) fn verify_text(
+    doc: &PdfDocument<'_>,
+    target: &Destination,
+    index: &crate::compiler::synctex::Index,
+    path: &Path,
+) {
+    let glyphs = extract(doc, target.page).unwrap();
     let text: String = glyphs.iter().map(|g| g.ch).collect();
-    assert!(text.contains("Second page"), "{text}");
-    let first = glyphs.iter().find(|g| g.ch == 'S').unwrap();
+    assert!(text.contains(&target.word), "{text}");
+    let bounds = words(&glyphs)
+        .find(|(_, word, _)| word == &target.word)
+        .unwrap()
+        .0;
+    let page = doc.pages().get(target.page as PdfPageIndex).unwrap();
+    let size = vec2(page.width().value, page.height().value);
+    let ctx = Context::default();
+    let texture = ctx.load_texture(
+        "test",
+        egui::ColorImage::filled([1, 1], Color32::WHITE),
+        Default::default(),
+    );
+    let area = Rect::from_min_size(Pos2::ZERO, size);
+    let mut view = PdfView {
+        displayed: vec![(area, texture, target.page)],
+        sizes: vec![size; 2],
+        position: Position {
+            page: target.page,
+            zoom: 1.,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    view.text.insert(target.page, glyphs);
+    view.navigate(None, target.clone());
+    ctx.run_ui(Default::default(), |ui| {
+        view.center_word(ui, area, false);
+    })
+    .textures_delta
+    .clear();
+    assert_eq!(view.pulse.unwrap().1, bounds);
+    let clicked = view
+        .clicked_word((bounds.center().to_vec2() * size).to_pos2())
+        .unwrap()
+        .0;
+    assert_eq!(clicked.word, target.word);
+    let (source, line, column) = index.inverse(&clicked).unwrap();
+    assert_eq!(source, path);
+    let buffer =
+        crate::editor::buffer::DocumentBuffer::open(source, crate::editor::buffer::BufferKind::Tex)
+            .unwrap();
+    let span =
+        crate::compiler::synctex::refine(&buffer, line, column, &clicked.word, &clicked.neighbors);
+    assert_eq!(buffer.rope.slice(span), target.word.as_str());
+    let first = view.text[&target.page]
+        .iter()
+        .find(|g| target.word.starts_with(g.ch))
+        .unwrap();
     assert!(
         first.bounds.is_positive()
             && Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)).contains(first.bounds.center())
