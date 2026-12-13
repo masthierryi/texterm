@@ -5,6 +5,7 @@ use crate::{
 use egui::Ui;
 use std::path::{Path, PathBuf};
 pub enum Request {
+    Main(Option<PathBuf>),
     Open(PathBuf),
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
@@ -26,6 +27,7 @@ impl Tree {
         path: &Path,
         root: bool,
         dir: bool,
+        pinned: bool,
         request: &mut Option<Request>,
     ) {
         super::widgets::popup_width(
@@ -36,6 +38,8 @@ impl Tree {
                 &s.rename,
                 &s.delete,
                 &s.reveal_file,
+                &s.set_main,
+                &s.clear_main,
             ],
         );
         for (op, label) in [
@@ -60,6 +64,16 @@ impl Tree {
                     String::new()
                 };
                 self.begin(op, base, name);
+                ui.close();
+            }
+        }
+        if !dir && crate::project::tex(path) {
+            if super::widgets::item(ui, &s.set_main).clicked() {
+                *request = Some(Request::Main(Some(path.to_owned())));
+                ui.close();
+            }
+            if pinned && super::widgets::item(ui, &s.clear_main).clicked() {
+                *request = Some(Request::Main(None));
                 ui.close();
             }
         }
@@ -157,67 +171,137 @@ impl Tree {
             .frame(false),
         );
         self.drop_on(&header, root, &mut request);
-        header.context_menu(|ui| self.actions(ui, s, root, true, true, &mut request));
+        header.context_menu(|ui| self.actions(ui, s, root, true, true, false, &mut request));
         egui::Panel::bottom("tree_tools")
+            .exact_size(
+                ui.spacing()
+                    .interact_size
+                    .y
+                    .max(c.ui_font_size + 6.)
+                    .max(c.ui_font_size * 1.4 + 2.),
+            )
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.;
+                    let button_width = c.ui_font_size * 2.9;
                     for (op, label) in [
                         (Operation::File, &s.new_file),
                         (Operation::Folder, &s.new_folder),
                     ] {
-                        let (rect, r) =
-                            ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::click());
-                        let pos = |x, y| rect.min + egui::vec2(x, y);
-                        let color = if r.hovered() {
-                            colors.accent
+                        let (rect, r) = super::widgets::tool(ui, c, button_width);
+                        if c.toolbar_style == "ascii" {
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                if op == Operation::File {
+                                    &s.file_symbol
+                                } else {
+                                    &s.folder_symbol
+                                },
+                                egui::FontId::monospace(c.ui_font_size),
+                                colors.accent,
+                            );
                         } else {
-                            colors.fg
-                        };
-                        let stroke = egui::Stroke::new(1.4, color);
-                        let outline = if op == Operation::File {
-                            vec![
-                                pos(4., 20.),
-                                pos(4., 3.),
-                                pos(12., 3.),
-                                pos(17., 8.),
-                                pos(17., 20.),
-                            ]
-                        } else {
-                            vec![
-                                pos(2., 19.),
-                                pos(2., 5.),
-                                pos(9., 5.),
-                                pos(11., 8.),
-                                pos(21., 8.),
-                                pos(21., 19.),
-                            ]
-                        };
-                        ui.painter().add(egui::Shape::closed_line(outline, stroke));
-                        ui.painter().circle_filled(pos(17., 17.), 6., colors.bg);
-                        ui.painter()
-                            .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
-                        ui.painter()
-                            .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
+                            let pos = |x: f32, y: f32| {
+                                rect.center() + egui::vec2(x - 12., y - 12.) * (rect.height() / 26.)
+                            };
+                            let color = colors.accent;
+                            let stroke = egui::Stroke::new(1.3, color);
+                            let filled = c.toolbar_style == "filled";
+                            let outline = if op == Operation::File {
+                                vec![
+                                    pos(4., 20.),
+                                    pos(4., 3.),
+                                    pos(12., 3.),
+                                    pos(17., 8.),
+                                    pos(17., 20.),
+                                ]
+                            } else {
+                                vec![
+                                    pos(2., 19.),
+                                    pos(2., 5.),
+                                    pos(9., 5.),
+                                    pos(11., 8.),
+                                    pos(21., 8.),
+                                    pos(21., 19.),
+                                ]
+                            };
+                            super::widgets::glyph(ui, outline, color, filled);
+                            if filled {
+                                ui.painter().circle_filled(
+                                    pos(17., 17.),
+                                    rect.height() / 4.,
+                                    colors.bg,
+                                );
+                            }
+                            ui.painter()
+                                .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
+                            ui.painter()
+                                .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
+                        }
                         if r.on_hover_text(label).clicked() {
                             self.begin(op, root, String::new());
                         }
                     }
+                    let (icon, reveal) = super::widgets::tool(ui, c, button_width);
+                    if c.toolbar_style == "ascii" {
+                        ui.painter().text(
+                            icon.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &s.reveal_symbol,
+                            egui::FontId::monospace(c.ui_font_size),
+                            colors.accent,
+                        );
+                    } else {
+                        let p = |x, y| icon.center() + egui::vec2(x, y) * (icon.height() / 24.);
+                        let stroke = egui::Stroke::new(1.3, colors.accent);
+                        // Leave the upper right corner open for the outgoing arrow.
+                        let frame =
+                            vec![p(-1., -6.), p(-7., -6.), p(-7., 7.), p(6., 7.), p(6., 1.)];
+                        if c.toolbar_style == "filled" {
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                frame,
+                                colors.accent,
+                                egui::Stroke::NONE,
+                            ));
+                            ui.painter()
+                                .line_segment([p(-2., 2.), p(4., -4.)], (3.6, colors.bg));
+                        } else {
+                            ui.painter().add(egui::Shape::line(frame, stroke));
+                        }
+                        ui.painter().line_segment([p(-2., 2.), p(7., -7.)], stroke);
+                        ui.painter().add(egui::Shape::line(
+                            vec![p(1., -7.), p(7., -7.), p(7., -1.)],
+                            stroke,
+                        ));
+                    }
+                    if reveal.on_hover_text(&s.reveal_file).clicked() {
+                        request = Some(Request::Reveal(
+                            self.selected
+                                .as_ref()
+                                .filter(|f| p.entries.contains(f))
+                                .unwrap_or(root)
+                                .clone(),
+                        ));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.);
-                        let dot = super::widgets::indicator(ui, Some(c.hide_build_files))
-                            .on_hover_text(&s.hide_build_files);
-                        ui.add_space(3.);
-                        let label = ui
-                            .add(
-                                egui::Label::new(egui::RichText::new(&s.hide_build).size(12.))
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
-                            )
-                            .on_hover_text(&s.hide_build_files);
-                        if dot.clicked() || label.clicked() {
+                        let (rect, r) = super::widgets::tool(ui, c, button_width);
+                        super::widgets::paint(
+                            ui,
+                            rect.left_center() + egui::vec2(8., 0.),
+                            Some(c.hide_build_files),
+                        );
+                        ui.painter().text(
+                            rect.center() + egui::vec2(6., 0.),
+                            egui::Align2::CENTER_CENTER,
+                            &s.build_symbol,
+                            egui::FontId::monospace(c.ui_font_size),
+                            colors.accent,
+                        );
+                        if r.on_hover_text(&s.hide_build_files).clicked() {
                             c.hide_build_files = !c.hide_build_files;
                         }
                     });
@@ -313,7 +397,12 @@ impl Tree {
                     glyph_font,
                     tint.gamma_multiply(0.83),
                 );
-                if p.main_tex.as_ref() == Some(path) {
+                if p.manual_main_tex.as_ref() == Some(path) {
+                    let pin = pos + egui::vec2(6., -6.);
+                    ui.painter().circle_filled(pin, 3., colors.accent);
+                    ui.painter()
+                        .line_segment([pin, pin + egui::vec2(0., 7.)], (1.5, colors.accent));
+                } else if p.main_tex.as_ref() == Some(path) {
                     let badge = pos + egui::vec2(6., -6.);
                     ui.painter().circle_filled(badge, 4.5, colors.bg);
                     ui.painter().text(
@@ -349,7 +438,17 @@ impl Tree {
                         request = Some(Request::Open(path.clone()));
                     }
                 }
-                r.context_menu(|ui| self.actions(ui, s, path, false, dir, &mut request));
+                r.context_menu(|ui| {
+                    self.actions(
+                        ui,
+                        s,
+                        path,
+                        false,
+                        dir,
+                        p.manual_main_tex.is_some(),
+                        &mut request,
+                    )
+                });
                 self.input(ui, s, path, &mut request);
             }
         });

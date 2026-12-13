@@ -16,6 +16,7 @@ mod ui;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
+        multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_decorations(false)
             .with_transparent(true)
@@ -51,6 +52,9 @@ fn main() -> eframe::Result {
         &title,
         options,
         Box::new(move |context| {
+            context
+                .egui_ctx
+                .tessellation_options_mut(|options| options.feathering = true);
             Ok(Box::new(app::Texterm::new(
                 context,
                 config,

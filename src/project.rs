@@ -20,6 +20,7 @@ struct Workspace {
     relative_line_numbers: bool,
     snippets_enabled: bool,
     main_tex: Option<PathBuf>,
+    manual_main_tex: Option<PathBuf>,
 }
 impl Default for Workspace {
     fn default() -> Self {
@@ -41,6 +42,7 @@ impl Workspace {
             relative_line_numbers: c.relative_line_numbers,
             snippets_enabled: c.snippets_enabled,
             main_tex,
+            manual_main_tex: None,
         }
     }
     fn apply(&self, c: &mut Config) {
@@ -70,6 +72,8 @@ fn states(path: &Path) -> io::Result<States> {
 pub struct Project {
     pub project_root: Option<PathBuf>,
     pub main_tex: Option<PathBuf>,
+    pub manual_main_tex: Option<PathBuf>,
+    pub revision: u64,
     pub entries: Vec<PathBuf>,
     pub dirs: HashSet<PathBuf>,
     key: String,
@@ -83,7 +87,7 @@ pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {
@@ -122,7 +126,24 @@ fn standalone(text: &str) -> bool {
         .captures(text)
         .is_some_and(|c| c[1].trim() != "subfiles")
 }
-pub fn resolve_main_tex(active_tex: &Path, project_root: Option<&Path>) -> PathBuf {
+pub fn resolve_main_tex(
+    active_tex: &Path,
+    project_root: Option<&Path>,
+    manual_main_tex: Option<&Path>,
+) -> PathBuf {
+    resolve_source(
+        active_tex,
+        project_root,
+        manual_main_tex,
+        fs::read_to_string(active_tex).ok().as_deref(),
+    )
+}
+pub fn resolve_source(
+    active_tex: &Path,
+    project_root: Option<&Path>,
+    manual_main_tex: Option<&Path>,
+    source_text: Option<&str>,
+) -> PathBuf {
     static ROOT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"(?i)^%\s*!\s*tex\s+root\s*=\s*(.+?)\s*$").unwrap()
     });
@@ -132,7 +153,8 @@ pub fn resolve_main_tex(active_tex: &Path, project_root: Option<&Path>) -> PathB
     let Some(parent) = active_tex.parent() else {
         return active_tex.to_owned();
     };
-    if let Ok(text) = fs::read_to_string(active_tex) {
+    let pinned = manual_main_tex.filter(|p| tex(p) && p.is_file());
+    if let Some(text) = source_text {
         for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
             if !line.is_empty() && !line.starts_with('%') {
                 break;
@@ -141,14 +163,20 @@ pub fn resolve_main_tex(active_tex: &Path, project_root: Option<&Path>) -> PathB
                 return normalize(&parent.join(c[1].trim_matches(['"', '\''])));
             }
         }
-        if standalone(&strip_comments(&text)) {
-            return active_tex.to_owned();
+        if standalone(&strip_comments(text)) {
+            return pinned
+                .filter(|p| p.parent() == Some(parent))
+                .unwrap_or(active_tex)
+                .to_owned();
         }
     }
     let active = normalize(active_tex);
     for dir in parent.ancestors() {
         if project_root.is_some_and(|root| !dir.starts_with(root)) {
             break;
+        }
+        if let Some(pin) = pinned.filter(|p| p.parent() == Some(dir)) {
+            return pin.to_owned();
         }
         let mut candidates = Vec::new();
         if let Ok(entries) = fs::read_dir(dir) {
@@ -193,7 +221,7 @@ pub fn resolve_main_tex(active_tex: &Path, project_root: Option<&Path>) -> PathB
             break;
         }
     }
-    active_tex.to_owned()
+    pinned.unwrap_or(active_tex).to_owned()
 }
 
 fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) -> io::Result<()> {
@@ -247,6 +275,9 @@ impl Project {
             && let Some(state) = states(path)?.remove(&self.key)
         {
             state.apply(c);
+            self.manual_main_tex = state
+                .manual_main_tex
+                .filter(|p| self.entries.contains(p) && tex(p) && !self.dirs.contains(p));
             if let Some(main) = state.main_tex
                 && self.entries.contains(&main)
                 && tex(&main)
@@ -276,7 +307,8 @@ impl Project {
         if self.project_root.is_none() || !c.remember_project_state {
             return Ok(());
         }
-        let state = Workspace::capture(c, self.main_tex.clone());
+        let mut state = Workspace::capture(c, self.main_tex.clone());
+        state.manual_main_tex = self.manual_main_tex.clone();
         if self.last.as_ref() == Some(&state) {
             return Ok(());
         }
@@ -302,13 +334,16 @@ impl Project {
             let mut watcher =
                 notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                     if let Ok(e) = event
-                        && matches!(
+                        && (matches!(
                             e.kind,
                             notify::EventKind::Create(_)
                                 | notify::EventKind::Remove(_)
                                 | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
                                 | notify::EventKind::Any
-                        )
+                        ) || e.paths.iter().any(|p| {
+                            p.extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
+                        }) && matches!(e.kind, notify::EventKind::Modify(_)))
                     {
                         let _ = tx.send(());
                         ctx.request_repaint();
@@ -347,6 +382,14 @@ impl Project {
             self.dirs = dirs;
         }
         self.entries = entries;
+        self.revision = self.revision.wrapping_add(1);
+        if self
+            .manual_main_tex
+            .as_ref()
+            .is_some_and(|path| !self.entries.contains(path))
+        {
+            self.manual_main_tex = None;
+        }
         Ok(())
     }
     #[cfg(test)]
@@ -419,18 +462,16 @@ impl Project {
                     return Err(io::ErrorKind::AlreadyExists.into());
                 }
                 fs::rename(path, &target)?;
-                if let Some(relative) = self
-                    .main_tex
-                    .as_ref()
-                    .and_then(|p| p.strip_prefix(path).ok())
-                {
-                    self.main_tex = (op == Operation::Rename).then(|| {
-                        if relative.as_os_str().is_empty() {
-                            target.clone()
-                        } else {
-                            target.join(relative)
-                        }
-                    });
+                for main in [&mut self.main_tex, &mut self.manual_main_tex] {
+                    if let Some(relative) = main.as_ref().and_then(|p| p.strip_prefix(path).ok()) {
+                        *main = (op == Operation::Rename).then(|| {
+                            if relative.as_os_str().is_empty() {
+                                target.clone()
+                            } else {
+                                target.join(relative)
+                            }
+                        });
+                    }
                 }
                 target
             }
@@ -551,6 +592,40 @@ fn workspace_roundtrip_isolated_by_root() {
 }
 
 #[test]
+fn manual_main_is_local_and_yields_to_an_explicit_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let folder = root.join("part");
+    fs::create_dir(&folder).unwrap();
+    let active = folder.join("chapter.tex");
+    let local = folder.join("local.tex");
+    let pin = root.join("other.tex");
+    fs::write(&pin, r"\documentclass{report}").unwrap();
+    fs::write(&active, r"\documentclass{subfiles}").unwrap();
+    assert_eq!(resolve_main_tex(&active, Some(root), Some(&pin)), pin);
+    fs::write(&local, r"\documentclass{book}").unwrap();
+    assert_eq!(resolve_main_tex(&active, Some(root), Some(&pin)), local);
+    fs::write(&active, r"\documentclass{article}").unwrap();
+    assert_eq!(resolve_main_tex(&active, Some(root), Some(&pin)), active);
+    assert_eq!(resolve_main_tex(&active, Some(root), Some(&local)), local);
+    fs::write(
+        &active,
+        "% !TEX root = ../other.tex\n\\documentclass{article}",
+    )
+    .unwrap();
+    assert_eq!(resolve_main_tex(&active, Some(root), Some(&local)), pin);
+    let mut p = Project::open(root.to_owned()).unwrap();
+    let state_path = root.join("state.toml");
+    let mut state = Workspace::default();
+    state.manual_main_tex = Some(local.clone());
+    p.store(state, &state_path).unwrap();
+    p.restore_from(&mut Config::default(), &state_path).unwrap();
+    assert_eq!(p.manual_main_tex, Some(local.clone()));
+    let moved = p.change(Operation::Rename, &local, "renamed.tex").unwrap();
+    assert_eq!(p.manual_main_tex, Some(moved));
+}
+
+#[test]
 fn nearest_document_prefers_includes_and_respects_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -559,9 +634,9 @@ fn nearest_document_prefers_includes_and_respects_root() {
     fs::create_dir_all(&parts).unwrap();
     let active = parts.join("ch.tex");
     fs::write(&active, r"\documentclass[../main.tex]{subfiles}").unwrap();
-    let resolve = || resolve_main_tex(&active, Some(root));
+    let resolve = || resolve_main_tex(&active, Some(root), None);
     fs::write(root.join("main.tex"), r"\documentclass{book}").unwrap();
-    assert_eq!(resolve_main_tex(&active, Some(&sub)), active);
+    assert_eq!(resolve_main_tex(&active, Some(&sub), None), active);
     assert_eq!(resolve(), root.join("main.tex"));
     fs::write(
         sub.join("a.tex"),

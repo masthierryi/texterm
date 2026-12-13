@@ -12,6 +12,7 @@ pub fn show(
     c: &Config,
     keys: &Bindings,
     pdf: bool,
+    main: (bool, bool),
 ) -> (bool, Option<Action>) {
     let mut chosen = None;
     let mut open = false;
@@ -32,7 +33,7 @@ pub fn show(
                 &[Undo, Redo],
                 &[PasteImage, SmartIndent],
                 &[Bold, Italic, TextColor],
-                &[EnableSnippets, Wrap],
+                &[EnableSnippets],
                 &[SetVim(false), SetVim(true)],
             ],
         ),
@@ -40,13 +41,18 @@ pub fn show(
             &s.view_menu,
             &[
                 &[ToggleMenu, MenuHint, AlwaysOnTop],
-                &[Status(None), LineNumbers, ToggleRelative],
+                &[Status(None), LineNumbers, ToggleRelative, Wrap],
                 &[TogglePdf, Tree, Problems],
             ],
         ),
         (
             &s.latex_menu,
-            &[&[TogglePreview], &[DraftRun, Compile], &[CleanBuild]],
+            &[
+                &[TogglePreview],
+                &[DraftRun, Compile],
+                &[CleanBuild],
+                &[SetMain, ClearMain],
+            ],
         ),
         (
             &s.help_menu,
@@ -84,7 +90,11 @@ pub fn show(
                                         .map(|v| measure(v))
                                         .fold(0., f32::max)
                             } else {
-                                measure(action.label(s))
+                                measure(action.label(s)).max(if action == TogglePreview {
+                                    measure(&s.compiler_mode)
+                                } else {
+                                    0.
+                                })
                             };
                             let indicator = matches!(
                                 action,
@@ -116,10 +126,16 @@ pub fn show(
                         }
                         ui.set_width((width + 15.).ceil());
                         for (i, section) in sections.iter().enumerate() {
+                            if section.contains(&SetMain) && !main.0 && !main.1 {
+                                continue;
+                            }
                             if i > 0 {
                                 ui.separator();
                             }
                             for &a in *section {
+                                if a == SetMain && !main.0 || a == ClearMain && !main.1 {
+                                    continue;
+                                }
                                 if a == ToggleMenu {
                                     let (state, label, next) = match c.menu_bar_mode.as_str() {
                                         "always" => (Some(true), &s.always, "hidden"),
@@ -155,6 +171,13 @@ pub fn show(
                                     SetVim(v) => Some(v == (c.editor_mode == "vim")),
                                     _ => None,
                                 };
+                                if a == TogglePreview
+                                    && row(ui, &s.compiler_mode, "", Some(Some(!c.inline_preview)))
+                                        .clicked()
+                                    && c.inline_preview
+                                {
+                                    chosen = Some(a);
+                                }
                                 let item = row(
                                     ui,
                                     a.label(s),
@@ -164,7 +187,7 @@ pub fn show(
                                 if a == TogglePreview {
                                     item.clone().on_hover_text(&s.workflow_help);
                                 }
-                                if item.clicked() {
+                                if item.clicked() && (a != TogglePreview || !c.inline_preview) {
                                     chosen = Some(a);
                                     if matches!(
                                         a,
@@ -215,34 +238,47 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
     let palette = crate::theme::palette(c);
     let accent = palette.accent;
     let size = c.ui_font_size;
-    let outline = |ui: &mut Ui, width| {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, size * 1.4), egui::Sense::click());
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, 4., accent.gamma_multiply(0.12));
-        }
-        ui.painter()
-            .rect_stroke(rect, 4., (1., palette.border), egui::StrokeKind::Inside);
-        (rect, response)
-    };
+    let outline = |ui: &mut Ui, width| super::widgets::tool(ui, c, width);
     if c.inline_preview {
-        let label = ui.painter().layout_no_wrap(
-            s.render.clone(),
-            egui::TextStyle::Button.resolve(ui.style()),
-            palette.fg,
-        );
-        let (rect, response) = outline(ui, label.size().x + size + 20.);
+        let (rect, response) = outline(ui, size * 3.35);
         super::widgets::paint(
             ui,
             rect.left_center() + egui::vec2(10., 0.),
             Some(c.fast_render_enabled),
         );
-        ui.painter().galley(
-            rect.right_center() - egui::vec2(label.size().x + 7., label.size().y / 2.),
-            label,
-            palette.fg,
-        );
+        let center = rect.center() + egui::vec2(size * 0.4, 0.);
+        if c.toolbar_style == "ascii" {
+            ui.painter().text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                &s.render_ascii,
+                egui::FontId::monospace(size),
+                accent,
+            );
+        } else {
+            let p = |x, y| center + egui::vec2(x, y) * (size / 18.);
+            let filled = c.toolbar_style == "filled";
+            let glyph = |points| super::widgets::glyph(ui, points, accent, filled);
+            if filled {
+                glyph(vec![p(-7., -8.), p(7., -8.), p(7., -5.), p(-1., -5.)]);
+                glyph(vec![p(-7., -8.), p(-1., -5.), p(3., 0.), p(-1., 0.)]);
+                glyph(vec![p(-1., 0.), p(3., 0.), p(-1., 5.), p(-7., 8.)]);
+                glyph(vec![p(-7., 8.), p(-1., 5.), p(7., 5.), p(7., 8.)]);
+            } else {
+                glyph(vec![
+                    p(-7., -8.),
+                    p(7., -8.),
+                    p(7., -5.),
+                    p(-1., -5.),
+                    p(3., 0.),
+                    p(-1., 5.),
+                    p(7., 5.),
+                    p(7., 8.),
+                    p(-7., 8.),
+                    p(-1., 0.),
+                ]);
+            }
+        }
         if response
             .on_hover_text(tip(ToggleRender, &s.toggle_render))
             .clicked()
@@ -251,20 +287,36 @@ pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> 
         }
     } else {
         for action in [Compile, DraftRun] {
-            let (rect, response) = outline(ui, size * 1.8);
+            let (rect, response) = outline(ui, size * 2.35);
             let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
-            let triangle = |vertices| {
-                ui.painter().add(egui::Shape::convex_polygon(
-                    vertices,
+            let filled = c.toolbar_style == "filled";
+            let glyph = |vertices| super::widgets::glyph(ui, vertices, accent, filled);
+            if c.toolbar_style == "ascii" {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    if action == DraftRun {
+                        &s.draft_ascii
+                    } else {
+                        &s.run_ascii
+                    },
+                    egui::FontId::monospace(size),
                     accent,
-                    egui::Stroke::NONE,
-                ))
-            };
-            if action == DraftRun {
-                triangle(vec![point(3., -9.), point(-6., 1.), point(1., 1.)]);
-                triangle(vec![point(-1., -1.), point(6., -1.), point(-3., 9.)]);
+                );
+            } else if action == DraftRun && !filled {
+                glyph(vec![
+                    point(3., -9.),
+                    point(-6., 1.),
+                    point(-0.5, 1.),
+                    point(-3., 9.),
+                    point(6., -1.),
+                    point(0.5, -1.),
+                ]);
+            } else if action == DraftRun {
+                glyph(vec![point(3., -9.), point(-6., 1.), point(1., 1.)]);
+                glyph(vec![point(-1., -1.), point(6., -1.), point(-3., 9.)]);
             } else {
-                triangle(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
+                glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
             }
             if response
                 .on_hover_text(tip(action, action.label(s)))
@@ -293,7 +345,7 @@ fn view_stays_open_across_mode_changes() {
                 ..Default::default()
             },
             |ui| {
-                result = show(ui, &s, c, &keys, false);
+                result = show(ui, &s, c, &keys, false, (false, false));
                 ui.horizontal(|ui| {
                     if let Some(a) = status_actions(ui, &s, c, &keys) {
                         result.1 = Some(a);
@@ -340,10 +392,15 @@ fn view_stays_open_across_mode_changes() {
             .collect::<Vec<_>>()
     };
     c.inline_preview = true;
+    c.toolbar_style = "ascii".into();
     let fast = frame(vec![], &c).1;
     assert!(icons(&fast).is_empty());
-    assert_eq!(click(locate(&fast, &s.render), &c).1, Some(ToggleRender));
+    assert_eq!(
+        click(locate(&fast, &s.render_ascii), &c).1,
+        Some(ToggleRender)
+    );
     c.inline_preview = false;
+    c.toolbar_style = "filled".into();
     let (_, out) = frame(vec![], &c);
     let buttons = icons(&out);
     assert_eq!(buttons.len(), 3);

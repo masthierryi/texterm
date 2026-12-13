@@ -89,6 +89,8 @@ pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         let v = &mut style.visuals;
         v.dark_mode = p.bg.r() < 128;
         v.override_text_color = Some(p.fg);
+        v.window_corner_radius = c.corner_radius.into();
+        v.menu_corner_radius = c.corner_radius.into();
         v.window_fill = p.surface;
         v.panel_fill = p.bg;
         v.extreme_bg_color = p.bg;
@@ -106,6 +108,7 @@ pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
             &mut v.widgets.active,
             &mut v.widgets.open,
         ] {
+            w.corner_radius = c.corner_radius.into();
             w.bg_fill = p.surface;
             w.weak_bg_fill = p.surface;
             w.fg_stroke.color = p.fg;

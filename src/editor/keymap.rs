@@ -6,6 +6,8 @@ use crate::{config::Config, i18n::Strings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    SetMain,
+    ClearMain,
     Save,
     Open,
     Compile,
@@ -54,6 +56,7 @@ pub enum Action {
     SmartIndent,
     CloseBuffer,
     BackToTex,
+    CycleBuffer(bool),
     Status(Option<bool>),
     Relative(bool),
     ForceQuit,
@@ -67,6 +70,8 @@ pub enum Action {
 impl Action {
     pub fn label(self, strings: &Strings) -> &str {
         match self {
+            Self::SetMain => &strings.set_main,
+            Self::ClearMain => &strings.clear_main,
             Self::Save => &strings.save,
             Self::Open => &strings.open,
             Self::Compile => &strings.compile,
@@ -113,6 +118,13 @@ impl Action {
             Self::ToggleRelative => &strings.relative,
             Self::MenuMode(_) => &strings.menu_mode,
             Self::SmartIndent => &strings.smart_indent,
+            Self::CycleBuffer(back) => {
+                if back {
+                    &strings.previous_buffer
+                } else {
+                    &strings.next_buffer
+                }
+            }
             Self::CloseBuffer | Self::BackToTex => &strings.back_to_tex,
             Self::Status(_) => &strings.status,
             Self::Relative(_) => &strings.relative,
@@ -127,7 +139,7 @@ impl Action {
     pub fn formatting(self) -> bool {
         matches!(
             self,
-            Self::Bold | Self::Italic | Self::TextColor | Self::SmartIndent
+            Self::Bold | Self::Italic | Self::TextColor | Self::Comment | Self::SmartIndent
         )
     }
 }
@@ -171,126 +183,130 @@ pub enum Outcome {
 }
 
 pub trait KeyHandler {
+    fn inserting(&self) -> bool;
     fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome;
 
     fn allows_formatting(&self) -> bool;
 }
 
 #[derive(Default)]
-pub struct NormalKeyHandler;
+pub struct StandardKeyHandler;
 
-impl KeyHandler for NormalKeyHandler {
-    fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
-        match event {
-            Event::Text(text) => buffer.type_text(text, config.indent_width),
-            Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) => {
-                buffer.insert(text, config.indent_width);
-            }
-            Event::Copy | Event::Cut => {
-                let range = buffer.selected();
-                if range.is_empty() {
-                    return Outcome::Handled;
-                }
-                let copied = buffer.rope.slice(range.clone()).to_string();
-                if matches!(event, Event::Cut) {
-                    buffer.replace(range, "");
-                }
-                return Outcome::Copy(copied);
-            }
-            Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                let extend = modifiers.shift;
-                let control = modifiers.ctrl || modifiers.mac_cmd;
-                let range = buffer.selected();
-                let cursor = buffer.cursor;
-                let before = if control {
-                    word_backward(buffer, cursor)
-                } else {
-                    adjacent(buffer, cursor, false)
-                };
-                let after = if control {
-                    word_forward(buffer, cursor)
-                } else {
-                    adjacent(buffer, cursor, true)
-                };
-                match key {
-                    Key::ArrowLeft => buffer.move_to(
-                        if !extend && !range.is_empty() {
-                            range.start
-                        } else {
-                            before
-                        },
-                        extend,
-                    ),
-                    Key::ArrowRight => buffer.move_to(
-                        if !extend && !range.is_empty() {
-                            range.end
-                        } else {
-                            after
-                        },
-                        extend,
-                    ),
-                    Key::ArrowUp => buffer.vertical(-1, extend),
-                    Key::ArrowDown => buffer.vertical(1, extend),
-                    Key::Home => buffer.move_to(
-                        if control {
-                            0
-                        } else {
-                            buffer.rope.line_to_char(buffer.line())
-                        },
-                        extend,
-                    ),
-                    Key::End => buffer.move_to(
-                        if control {
-                            buffer.len()
-                        } else {
-                            buffer.line_end(buffer.line())
-                        },
-                        extend,
-                    ),
-                    Key::Backspace if buffer.empty_pair() => {
-                        buffer.replace(cursor - 1..cursor + 1, "")
-                    }
-                    Key::Backspace => buffer.replace(
-                        if range.is_empty() {
-                            before..cursor
-                        } else {
-                            range
-                        },
-                        "",
-                    ),
-                    Key::Delete => buffer.replace(
-                        if range.is_empty() {
-                            cursor..after
-                        } else {
-                            range
-                        },
-                        "",
-                    ),
-                    Key::Enter if !control && !modifiers.alt => buffer.enter(config.indent_width),
-                    Key::Tab if !control && !modifiers.alt => {
-                        buffer.indent(config.indent_width, modifiers.shift)
-                    }
-                    Key::A if control => {
-                        buffer.move_to(0, false);
-                        buffer.move_to(buffer.len(), true);
-                    }
-                    Key::Z if control && extend => buffer.redo(),
-                    _ => return Outcome::Ignored,
-                }
-            }
-            _ => return Outcome::Ignored,
-        }
-        Outcome::Handled
+impl KeyHandler for StandardKeyHandler {
+    fn inserting(&self) -> bool {
+        true
     }
-
+    fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
+        insert_input(event, buffer, config)
+    }
     fn allows_formatting(&self) -> bool {
         true
     }
+}
+fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
+    match event {
+        Event::Text(text) => buffer.type_text(text, config.indent_width),
+        Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) => {
+            buffer.insert(text, config.indent_width);
+        }
+        Event::Copy | Event::Cut => {
+            let range = buffer.selected();
+            if range.is_empty() {
+                return Outcome::Handled;
+            }
+            let copied = buffer.rope.slice(range.clone()).to_string();
+            if matches!(event, Event::Cut) {
+                buffer.replace(range, "");
+            }
+            return Outcome::Copy(copied);
+        }
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } => {
+            let extend = modifiers.shift;
+            let control = modifiers.ctrl || modifiers.mac_cmd;
+            let range = buffer.selected();
+            let cursor = buffer.cursor;
+            let before = if control {
+                word_backward(buffer, cursor)
+            } else {
+                adjacent(buffer, cursor, false)
+            };
+            let after = if control {
+                word_forward(buffer, cursor)
+            } else {
+                adjacent(buffer, cursor, true)
+            };
+            match key {
+                Key::ArrowLeft => buffer.move_to(
+                    if !extend && !range.is_empty() {
+                        range.start
+                    } else {
+                        before
+                    },
+                    extend,
+                ),
+                Key::ArrowRight => buffer.move_to(
+                    if !extend && !range.is_empty() {
+                        range.end
+                    } else {
+                        after
+                    },
+                    extend,
+                ),
+                Key::ArrowUp => buffer.vertical(-1, extend),
+                Key::ArrowDown => buffer.vertical(1, extend),
+                Key::Home => buffer.move_to(
+                    if control {
+                        0
+                    } else {
+                        buffer.rope.line_to_char(buffer.line())
+                    },
+                    extend,
+                ),
+                Key::End => buffer.move_to(
+                    if control {
+                        buffer.len()
+                    } else {
+                        buffer.line_end(buffer.line())
+                    },
+                    extend,
+                ),
+                Key::Backspace if buffer.empty_pair() => buffer.replace(cursor - 1..cursor + 1, ""),
+                Key::Backspace => buffer.replace(
+                    if range.is_empty() {
+                        before..cursor
+                    } else {
+                        range
+                    },
+                    "",
+                ),
+                Key::Delete => buffer.replace(
+                    if range.is_empty() {
+                        cursor..after
+                    } else {
+                        range
+                    },
+                    "",
+                ),
+                Key::Enter if !control && !modifiers.alt => buffer.enter(config.indent_width),
+                Key::Tab if !control && !modifiers.alt => {
+                    buffer.indent(config.indent_width, modifiers.shift)
+                }
+                Key::A if control => {
+                    buffer.move_to(0, false);
+                    buffer.move_to(buffer.len(), true);
+                }
+                Key::Z if control && extend => buffer.redo(),
+                _ => return Outcome::Ignored,
+            }
+        }
+        _ => return Outcome::Ignored,
+    }
+    Outcome::Handled
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -298,6 +314,7 @@ pub enum VimMode {
     #[default]
     Normal,
     Insert,
+    Replace,
     Visual,
     Command,
 }
@@ -305,18 +322,43 @@ pub enum VimMode {
 #[derive(Default)]
 pub struct VimKeyHandler {
     pub mode: VimMode,
+    linewise: bool,
     pub command: String,
     pub searching: bool,
     pending: &'static str,
     register: String,
-    normal: NormalKeyHandler,
+    pub page_rows: usize,
 }
 
 impl VimKeyHandler {
+    pub fn pointer_selection(&mut self, b: &mut DocumentBuffer, dragging: bool) {
+        b.snippet_session = Default::default();
+        self.pending = "";
+        self.linewise = false;
+        if dragging && !b.selected().is_empty() {
+            self.mode = VimMode::Visual;
+        } else if !dragging {
+            b.selection = None;
+            if self.mode != VimMode::Insert {
+                self.reset();
+            }
+        }
+    }
     pub fn reset(&mut self) {
         self.mode = VimMode::Normal;
+        self.linewise = false;
         self.command.clear();
         self.pending = "";
+    }
+
+    fn replace_text(&self, buffer: &mut DocumentBuffer, text: &str) {
+        let cursor = buffer.cursor;
+        let columns = text
+            .chars()
+            .take_while(|ch| !matches!(ch, '\r' | '\n'))
+            .count();
+        let end = (cursor + columns).min(buffer.line_end(buffer.line()));
+        buffer.replace(cursor..end, text);
     }
 
     fn submit(&mut self, buffer: &mut DocumentBuffer) -> Outcome {
@@ -352,7 +394,7 @@ impl VimKeyHandler {
             "set laststatus=2" => Outcome::Action(Action::Status(Some(true))),
             "set nu" => Outcome::Action(Action::SetNumbers(true)),
             "set nonu" => Outcome::Action(Action::SetNumbers(false)),
-            "mode normal" => Outcome::Action(Action::SetVim(false)),
+            "mode standard" => Outcome::Action(Action::SetVim(false)),
             "mode vim" => Outcome::Action(Action::SetVim(true)),
             "compile" => Outcome::Action(Action::Compile),
             "pdf" => Outcome::Action(Action::TogglePdf),
@@ -459,7 +501,15 @@ impl VimKeyHandler {
                 buffer.selection = None;
                 self.mode = VimMode::Normal;
             }
+            'V' => {
+                self.mode = VimMode::Visual;
+                self.linewise = true;
+                let line = buffer.line();
+                buffer.move_to(buffer.rope.line_to_char(line), false);
+                buffer.move_to(buffer.line_end(line), true);
+            }
             'v' => {
+                self.linewise = false;
                 self.mode = if visual {
                     VimMode::Normal
                 } else {
@@ -472,6 +522,7 @@ impl VimKeyHandler {
                 self.command.clear();
                 self.searching = character == '/';
             }
+            'R' if !visual => self.mode = VimMode::Replace,
             'i' | 'a' | 'o' | 'O' if !visual => {
                 self.mode = VimMode::Insert;
                 match character {
@@ -497,9 +548,31 @@ impl VimKeyHandler {
                     _ => {}
                 }
             }
+            'y' | 'd' | 'c' | '>' if visual => {
+                let range = buffer.selected();
+                if character == '>' {
+                    buffer.indent(config.indent_width, false);
+                } else {
+                    self.register = buffer.rope.slice(range.clone()).to_string();
+                    if character != 'y' {
+                        buffer.replace(range.clone(), "");
+                    }
+                    buffer.move_to(range.start, false);
+                }
+                buffer.selection = None;
+                self.reset();
+                if character == 'c' {
+                    self.mode = VimMode::Insert;
+                }
+            }
             'd' if !visual => self.pending = "d",
             'y' if !visual => self.pending = "y",
             'p' if !visual && !self.register.is_empty() => {
+                if !self.register.ends_with('\n') {
+                    let at = (buffer.cursor + 1).min(buffer.line_end(buffer.line()));
+                    buffer.replace(at..at, &self.register);
+                    return;
+                }
                 let end = buffer.line_range(buffer.line()).end;
                 if end == buffer.len() && end == buffer.line_end(buffer.line()) {
                     let paste = format!(
@@ -521,6 +594,9 @@ impl VimKeyHandler {
 }
 
 impl KeyHandler for VimKeyHandler {
+    fn inserting(&self) -> bool {
+        self.mode == VimMode::Insert
+    }
     fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
         if let Event::Key {
             key: Key::Escape,
@@ -529,11 +605,75 @@ impl KeyHandler for VimKeyHandler {
         } = event
         {
             self.reset();
+            buffer.snippet_session = Default::default();
             buffer.selection = None;
             return Outcome::Handled;
         }
+        if let Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+        {
+            if matches!(
+                key,
+                Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::Home
+                    | Key::End
+                    | Key::PageUp
+                    | Key::PageDown
+            ) {
+                buffer.snippet_session = Default::default();
+            }
+            if self.mode == VimMode::Normal && modifiers.ctrl && *key == Key::B {
+                buffer.vertical(-(self.page_rows.max(1) as isize), false);
+                return Outcome::Handled;
+            }
+            if *key == Key::Tab
+                && !modifiers.ctrl
+                && !modifiers.alt
+                && matches!(self.mode, VimMode::Visual | VimMode::Normal)
+            {
+                if self.mode == VimMode::Visual
+                    && config.snippets_enabled
+                    && buffer.kind == super::buffer::BufferKind::Tex
+                    && !modifiers.shift
+                {
+                    let mut range = buffer.selected();
+                    if self.linewise {
+                        range.start = buffer
+                            .rope
+                            .line_to_char(buffer.rope.char_to_line(range.start));
+                        range.end = buffer.line_end(buffer.rope.char_to_line(range.end));
+                    } else if range.is_empty() {
+                        range.end = adjacent(buffer, range.start, true);
+                    }
+                    buffer.snippet_session.stashed_visual =
+                        Some(buffer.rope.slice(range.clone()).to_string());
+                    buffer.replace(range, "");
+                    self.mode = VimMode::Insert;
+                    self.linewise = false;
+                } else {
+                    buffer.indent(config.indent_width, modifiers.shift);
+                }
+                return Outcome::Handled;
+            }
+        }
         if self.mode == VimMode::Insert {
-            return self.normal.handle(event, buffer, config);
+            return insert_input(event, buffer, config);
+        }
+        if self.mode == VimMode::Replace {
+            if let Event::Text(text) | Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) =
+                event
+            {
+                self.replace_text(buffer, text);
+                return Outcome::Handled;
+            }
+            return insert_input(event, buffer, config);
         }
         if self.mode == VimMode::Command {
             match event {
@@ -563,6 +703,8 @@ impl KeyHandler for VimKeyHandler {
                         self.command.push(character);
                     } else if self.mode == VimMode::Insert {
                         buffer.insert(&character.to_string(), config.indent_width);
+                    } else if self.mode == VimMode::Replace {
+                        self.replace_text(buffer, &character.to_string());
                     } else {
                         self.command_character(character, buffer, config);
                     }
@@ -687,6 +829,10 @@ fn word_end(buffer: &DocumentBuffer, index: usize) -> usize {
 }
 
 pub fn format(buffer: &mut DocumentBuffer, action: Action, config: &Config) {
+    if action == Action::Comment {
+        buffer.comment();
+        return;
+    }
     let selected = buffer.selected();
     if action == Action::SmartIndent {
         let range = if selected.is_empty() {
@@ -709,7 +855,15 @@ pub fn format(buffer: &mut DocumentBuffer, action: Action, config: &Config) {
     } else {
         selected
     };
+    let math = crate::snippets::context::eval_context(
+        "math() and not comment()",
+        &buffer.rope,
+        range.start,
+    );
     let (before, after) = match action {
+        Action::Bold if math => (r"\mathbf{", "}"),
+        Action::Italic if math => (r"\mathit{", "}"),
+        Action::TextColor if math => (r"{\color{red}", "}"),
         Action::Bold => (r"\textbf{", "}"),
         Action::Italic => (r"\textit{", "}"),
         Action::TextColor => (r"\textcolor{red}{", "}"),
@@ -733,7 +887,7 @@ pub fn format(buffer: &mut DocumentBuffer, action: Action, config: &Config) {
     let content = buffer.rope.slice(range.clone()).to_string();
     buffer.replace(range.clone(), &format!("{before}{content}{after}"));
     if action == Action::TextColor {
-        let start = range.start + r"\textcolor{".len();
+        let start = range.start + before.find("red").unwrap();
         buffer.move_to(start, false);
         buffer.move_to(start + "red".len(), true);
     } else {
@@ -850,6 +1004,70 @@ fn escaped(text: &str, byte: usize) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn math_selection_uses_math_commands() {
+        for (action, expected) in [
+            (Action::Bold, r"$\mathbf{x}$"),
+            (Action::Italic, r"$\mathit{x}$"),
+            (Action::TextColor, r"${\color{red}x}$"),
+        ] {
+            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "$x$");
+            b.move_to(1, false);
+            b.move_to(2, true);
+            format(&mut b, action, &Default::default());
+            assert_eq!(b.rope.to_string(), expected);
+        }
+    }
+    #[test]
+    fn mouse_selection_operators() {
+        for op in ["y", "c", "d", ">"] {
+            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "abc");
+            b.move_to(2, true);
+            let mut vim = VimKeyHandler::default();
+            vim.pointer_selection(&mut b, true);
+            vim.handle(&Event::Text(op.into()), &mut b, &Default::default());
+            assert_eq!(
+                b.rope.to_string(),
+                match op {
+                    "y" => "abc",
+                    ">" => "    abc",
+                    _ => "c",
+                }
+            );
+            assert_eq!(
+                vim.mode,
+                if op == "c" {
+                    VimMode::Insert
+                } else {
+                    VimMode::Normal
+                }
+            );
+        }
+    }
+    #[test]
+    fn visual_tab_obeys_snippet_preference() {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "alpha\nbeta");
+        let mut vim = VimKeyHandler::default();
+        let mut config = Config::default();
+        let tab = Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        vim.handle(&Event::Text("V".into()), &mut b, &config);
+        vim.handle(&tab, &mut b, &config);
+        assert_eq!(b.snippet_session.stashed_visual.as_deref(), Some("alpha"));
+        assert_eq!(b.rope.to_string(), "\nbeta");
+        b.undo();
+        assert_eq!(b.rope.to_string(), "alpha\nbeta");
+        config.snippets_enabled = false;
+        vim.mode = VimMode::Visual;
+        vim.handle(&tab, &mut b, &config);
+        assert!(b.rope.to_string().starts_with("    alpha"));
+        assert!(b.snippet_session.stashed_visual.is_none());
+    }
     #[test]
     fn formatting_toggles_with_character_based_selections() {
         let config = Config::default();

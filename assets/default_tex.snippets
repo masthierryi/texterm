@@ -1,0 +1,428 @@
+# TeX snippets for texterm
+# Edit this file or add another .snippets file in the same directory.
+
+# Category: Delimiters
+context "!math() and not comment()"
+snippet mk "Inline math" iA
+$${1:${VISUAL}}$$0
+endsnippet
+
+context "!math() and not comment()"
+snippet dm "Display math" wA
+\[
+	${1:${VISUAL}}
+\]$0
+endsnippet
+
+# Category: Environments
+context "!math() and not comment()"
+snippet beg "Named environment" b
+\begin{$1}
+	${2:${VISUAL}}
+\end{$1}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet sec "Insert a section" b
+\section{${1:Title}}
+$0
+endsnippet
+
+context "!math() and not comment()"
+snippet ssec "Insert a subsection" b
+\subsection{${1:Title}}
+$0
+endsnippet
+
+context "!math() and not comment()"
+snippet sssec "Insert a subsubsection" b
+\subsubsection{${1:Title}}
+$0
+endsnippet
+
+context "!math() and not comment()"
+snippet enum "Numbered list" b
+\begin{enumerate}
+	\item $1
+\end{enumerate}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet item "Bulleted list" b
+\begin{itemize}
+	\item $1
+\end{itemize}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet desc "Description list" b
+\begin{description}
+	\item[$1] $2
+\end{description}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet ali "Aligned equations" b
+\begin{align*}
+	$1
+\end{align*}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet eq "Numbered equation" b
+\begin{equation}
+	$1
+\end{equation}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet tab "Table grid" b
+\begin{tabular}{$1}
+	$2
+\end{tabular}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet img "Image with editable label" b
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=${2:0.8}\linewidth]{${1:images/image.png}}
+	\caption{$3}
+	\label{fig:${4:image}}
+\end{figure}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet fig "Figure with caption" b
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=${2:0.8}\linewidth]{${1:images/image.png}}
+	\caption{$3}
+	\label{fig:${4:image}}
+\end{figure}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet pac "Load a package" b
+\usepackage{$1}$0
+endsnippet
+
+# Category: Text Formatting
+context "!math() and not comment()"
+snippet tt "Monospaced text" w
+\texttt{${1:${VISUAL}}}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet bf "Bold text" w
+\textbf{${1:${VISUAL}}}$0
+endsnippet
+
+context "!math() and not comment()"
+snippet it "Italic text" w
+\textit{${1:${VISUAL}}}$0
+endsnippet
+
+# Category: Calculus & Operators
+context "math() and not comment()"
+snippet // "Fraction" iA
+\frac{${1:${VISUAL}}}{$2}$0
+endsnippet
+
+context "math() and not comment()"
+snippet ff "Fraction with Tab" i
+\frac{$1}{$2}$0
+endsnippet
+
+context "math() and not comment()"
+snippet "((\d+)|(\d*)(\\)?([A-Za-z]+)((\^|_)(\{\d+\}|\d))*)/" "Fraction with preceding numerator" rA
+\frac{`!p snip.rv = match.group(1)`}{$1}$0
+endsnippet
+
+# Category: Powers & Subscripts
+context "math() and not comment()"
+snippet "([A-Za-z])(\d)" "Single digit subscript" rA
+`!p snip.rv = match.group(1)`_`!p snip.rv = match.group(2)`
+endsnippet
+
+context "math() and not comment()"
+snippet "([A-Za-z])_(\d\d)" "Two digit subscript" rA
+`!p snip.rv = match.group(1)`_{`!p snip.rv = match.group(2)`}
+endsnippet
+
+context "math() and not comment()"
+snippet sr "Square" iA
+^2
+endsnippet
+
+context "math() and not comment()"
+snippet cb "Cube" iA
+^3
+endsnippet
+
+context "math() and not comment()"
+snippet invs "Inverse" iA
+^{-1}
+endsnippet
+
+context "math() and not comment()"
+snippet td "Exponent" iA
+^{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet __ "Subscript" iA
+_{$1}$0
+endsnippet
+
+# Category: Calculus & Operators
+context "math() and not comment()"
+snippet sq "Square root" iA
+\sqrt{${1:${VISUAL}}}$0
+endsnippet
+
+context "not comment()"
+snippet sq "Wrap in a square root" i
+\sqrt{${1:${VISUAL}}}$0
+endsnippet
+
+context "math() and not comment()"
+snippet == "Alignment equality" iA
+&= 
+endsnippet
+
+context "math() and not comment()"
+snippet != "Not equal" iA
+\neq 
+endsnippet
+
+context "math() and not comment()"
+snippet <= "Less than or equal" iA
+\le 
+endsnippet
+
+context "math() and not comment()"
+snippet >= "Greater than or equal" iA
+\ge 
+endsnippet
+
+context "math() and not comment()"
+snippet => "Implies" iA
+\implies 
+endsnippet
+
+context "math() and not comment()"
+snippet =< "Implied by" iA
+\impliedby 
+endsnippet
+
+context "math() and not comment()"
+snippet -> "Right arrow" iA
+\to 
+endsnippet
+
+context "math() and not comment()"
+snippet <-> "Bidirectional arrow" iA
+\leftrightarrow 
+endsnippet
+
+context "math() and not comment()"
+snippet iff "If and only if" iA
+\iff 
+endsnippet
+
+context "math() and not comment()"
+snippet lim "Limit" iA
+\lim_{${1:n} \to ${2:\infty}} $0
+endsnippet
+
+context "math() and not comment()"
+snippet sum "Sum" iA
+\sum_{${1:i=1}}^{${2:\infty}} $0
+endsnippet
+
+context "math() and not comment()"
+snippet prod "Product" iA
+\prod_{${1:i=1}}^{${2:\infty}} $0
+endsnippet
+
+context "math() and not comment()"
+snippet int "Integral" iA
+\int $1\,d${2:x}$0
+endsnippet
+
+context "math() and not comment()"
+snippet dint "Definite integral" iA
+\int_{${1:a}}^{${2:b}} $3\,d${4:x}$0
+endsnippet
+
+context "math() and not comment()"
+snippet part "Partial derivative" iA
+\frac{\partial $1}{\partial $2}$0
+endsnippet
+
+context "math() and not comment()"
+snippet ooo "Infinity" iA
+\infty
+endsnippet
+
+context "math() and not comment()"
+snippet xx "Multiplication" iA
+\times 
+endsnippet
+
+context "math() and not comment()"
+snippet ** "Dot product" iA
+\cdot 
+endsnippet
+
+context "math() and not comment()"
+snippet nabl "Gradient" iA
+\nabla 
+endsnippet
+
+# Category: Sets & Logic
+context "math() and not comment()"
+snippet cc "Subset" iA
+\subset 
+endsnippet
+
+context "math() and not comment()"
+snippet notin "Not an element of" iA
+\not\in 
+endsnippet
+
+context "math() and not comment()"
+snippet inn "Element of" iA
+\in 
+endsnippet
+
+context "math() and not comment()"
+snippet UU "Union" iA
+\cup 
+endsnippet
+
+context "math() and not comment()"
+snippet Nn "Intersection" iA
+\cap 
+endsnippet
+
+context "math() and not comment()"
+snippet OO "Empty set" iA
+\emptyset
+endsnippet
+
+context "math() and not comment()"
+snippet set "Set braces" iA
+\{$1\}$0
+endsnippet
+
+# Category: Accents & Fonts
+context "math() and not comment()"
+snippet mcal "Calligraphic letters" iA
+\mathcal{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet mbb "Blackboard bold letters" iA
+\mathbb{$1}$0
+endsnippet
+
+# Category: Sets & Logic
+context "math() and not comment()"
+snippet RR "Real numbers" iA
+\mathbb{R}
+endsnippet
+
+context "math() and not comment()"
+snippet ZZ "Integers" iA
+\mathbb{Z}
+endsnippet
+
+context "math() and not comment()"
+snippet QQ "Rational numbers" iA
+\mathbb{Q}
+endsnippet
+
+context "math() and not comment()"
+snippet NN "Natural numbers" iA
+\mathbb{N}
+endsnippet
+
+context "math() and not comment()"
+snippet CC "Complex numbers" iA
+\mathbb{C}
+endsnippet
+
+# Category: Matrices
+context "math() and not comment()"
+snippet pmat "Parenthesized matrix" iA
+\begin{pmatrix}
+	$1
+\end{pmatrix}$0
+endsnippet
+
+context "math() and not comment()"
+snippet bmat "Bracketed matrix" iA
+\begin{bmatrix}
+	$1
+\end{bmatrix}$0
+endsnippet
+
+context "math() and not comment()"
+snippet case "Piecewise cases" iA
+\begin{cases}
+	$1
+\end{cases}$0
+endsnippet
+
+# Category: Accents & Fonts
+context "math() and not comment()"
+snippet "([a-zA-Z])bar" "Overline over preceding letter" rA
+\overline{`!p snip.rv = match.group(1)`}
+endsnippet
+
+context "math() and not comment()"
+snippet bar "Overline accent" wA
+\overline{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet "([a-zA-Z])hat" "Hat over preceding letter" rA
+\hat{`!p snip.rv = match.group(1)`}
+endsnippet
+
+context "math() and not comment()"
+snippet hat "Hat accent" wA
+\hat{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet "([a-zA-Z])vec" "Vector over preceding letter" rA
+\vec{`!p snip.rv = match.group(1)`}
+endsnippet
+
+context "math() and not comment()"
+snippet vec "Vector accent" wA
+\vec{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet "([a-zA-Z])dot" "Dot over preceding letter" rA
+\dot{`!p snip.rv = match.group(1)`}
+endsnippet
+
+context "math() and not comment()"
+snippet dot "Dot accent" wA
+\dot{$1}$0
+endsnippet
+
+context "math() and not comment()"
+snippet "([a-zA-Z])ddot" "Double dot over preceding letter" rA
+\ddot{`!p snip.rv = match.group(1)`}
+endsnippet
+
+context "math() and not comment()"
+snippet ddot "Double dot accent" wA
+\ddot{$1}$0
+endsnippet

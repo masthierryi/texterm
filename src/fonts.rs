@@ -32,6 +32,29 @@ fn family(
     }
 }
 
+pub fn cheatsheet_family() -> FontFamily {
+    FontFamily::Name("cheatsheet_mono".into())
+}
+
+fn register_cheatsheet(defs: &mut egui::FontDefinitions) {
+    let mut faces = Vec::new();
+    #[cfg(windows)]
+    {
+        let windows = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
+        let fonts = std::path::PathBuf::from(windows).join("Fonts");
+        for file in ["cour.ttf", "consola.ttf"] {
+            if let Ok(bytes) = std::fs::read(fonts.join(file)) {
+                let key = format!("cheatsheet_{file}");
+                defs.font_data
+                    .insert(key.clone(), egui::FontData::from_owned(bytes).into());
+                faces.push(key);
+            }
+        }
+    }
+    faces.extend(defs.families[&FontFamily::Monospace].iter().cloned());
+    defs.families.insert(cheatsheet_family(), faces);
+}
+
 pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily) {
     let mut db = fontdb::Database::new();
     #[cfg(windows)]
@@ -50,6 +73,7 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     let mut defs = egui::FontDefinitions::default();
     let editor = family(&mut defs, &db, &c.editor_font_family);
     let gui = family(&mut defs, &db, &c.ui_font_family);
+    register_cheatsheet(&mut defs);
     ctx.set_fonts(defs);
     (editor, gui)
 }

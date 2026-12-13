@@ -41,6 +41,9 @@ pub fn viewer_path(source: &Path, cache: Option<&Cache>) -> PathBuf {
 }
 
 impl Cache {
+    pub fn synctex(&self, source: &Path) -> Option<PathBuf> {
+        (self.source == source).then(|| self.output().with_extension("synctex.gz"))
+    }
     pub fn new(source: PathBuf, mode: Run) -> io::Result<Self> {
         Ok(Self {
             directory: Arc::new(tempfile::Builder::new().prefix("texterm-").tempdir()?),
@@ -206,6 +209,9 @@ pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progr
                     }
                 }
                 last_engine = engine(step).then_some(step);
+                if engine(step) && !step.args.iter().any(|arg| arg.contains("synctex")) {
+                    command.arg("-synctex=1");
+                }
                 for arg in &step.args {
                     if draft && arg == "%DOC%" {
                         command.arg(&input);

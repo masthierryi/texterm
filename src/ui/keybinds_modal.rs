@@ -1,18 +1,6 @@
-use super::help_modals::{card, pill};
+use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{editor::keymap::Action::*, i18n::Strings, keybinds::Bindings};
 use egui::Ui;
-pub(super) fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        for (i, key) in keys.split('+').enumerate() {
-            if i != 0 {
-                ui.weak(&s.key_plus);
-            }
-            pill(ui, key);
-        }
-        ui.label(label);
-    });
-}
 pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
     let groups: [(&str, &[_]); 4] = [
         (
@@ -40,10 +28,14 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
                 SaveAs,
                 CloseBuffer,
                 Quick,
+                CycleBuffer(false),
+                CycleBuffer(true),
+                Quit,
                 Find,
                 Tree,
                 Problems,
                 ToggleMenu,
+                Status(None),
                 Settings,
                 SnippetRef,
                 KeyRef,
@@ -55,19 +47,17 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
             &[Compile, DraftRun, TogglePdf, TogglePreview, ToggleRender],
         ),
     ];
-    let n = if ui.available_width() > 610. { 2 } else { 1 };
-    ui.columns(n, |cols| {
+    columns(ui, |cols| {
+        let n = cols.len();
         for (i, (title, actions)) in groups.iter().enumerate() {
-            card(&mut cols[i % n], title, |ui| {
+            render_cheatsheet_card(&mut cols[i % n], title, |ui| {
                 if i == 1 {
                     entry(ui, s, &s.move_keys, &s.motion_label);
                     entry(ui, s, &s.fold_keys, &s.fold_label);
                 }
                 for &a in *actions {
                     let chord = keys.active_chord(a, fast);
-                    for chord in chord.split('|').map(str::trim).filter(|c| !c.is_empty()) {
-                        entry(ui, s, chord, a.label(s));
-                    }
+                    entry(ui, s, &chord, a.label(s));
                 }
             });
         }

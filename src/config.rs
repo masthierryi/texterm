@@ -49,7 +49,9 @@ menu_bar_mode = "hover" # hover, always, or hidden
 show_hint_popup = false
 
 # Editing and LaTeX.
-editor_mode = "normal" # normal or vim
+toolbar_style = "contour"
+corner_radius = 4
+editor_mode = "standard" # standard or vim
 inline_preview = false
 snippets_enabled = true
 indent_width = 4
@@ -67,6 +69,28 @@ pdf_show_border = false
 pdf_canvas_match_bg = true
 pdf_canvas_color = [36, 36, 40, 255]
 fast_render_enabled = true
+fast_comment_opacity = 0.45
+cursor_blink = true
+fold_part = true
+fold_chapter = true
+fold_section = true
+fold_subsection = true
+fold_subsubsection = true
+fold_subsubsubsection = true
+fold_subsubsubsubsection = true
+fold_comments = true
+fold_listings = true
+fold_tikz = true
+fold_math = false
+fold_figures = false
+pdf_status_match_bg = false
+pdf_status_color = [32, 34, 40, 255]
+equation_alignment = "center"
+title_alignment = "center"
+author_alignment = "center"
+date_alignment = "center"
+caption_alignment = "center"
+pdf_selection_color = [100, 170, 255, 85]
 
 # Keyboard shortcuts are stored in keybinds.toml.
 "#;
@@ -286,6 +310,8 @@ pub struct Config {
     pub padding: f32,
     pub menu_bar_mode: String,
     pub show_hint_popup: bool,
+    pub toolbar_style: String,
+    pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,
     pub snippets_enabled: bool,
@@ -303,6 +329,29 @@ pub struct Config {
     pub pdf_canvas_match_bg: bool,
     pub pdf_canvas_color: [u8; 4],
     pub fast_render_enabled: bool,
+    pub fast_comment_opacity: f32,
+    pub cursor_color: Option<[u8; 4]>,
+    pub cursor_blink: bool,
+    pub fold_part: bool,
+    pub fold_chapter: bool,
+    pub fold_section: bool,
+    pub fold_subsection: bool,
+    pub fold_subsubsection: bool,
+    pub fold_subsubsubsection: bool,
+    pub fold_subsubsubsubsection: bool,
+    pub fold_comments: bool,
+    pub fold_listings: bool,
+    pub fold_tikz: bool,
+    pub fold_math: bool,
+    pub fold_figures: bool,
+    pub pdf_status_match_bg: bool,
+    pub pdf_status_color: [u8; 4],
+    pub equation_alignment: String,
+    pub title_alignment: String,
+    pub author_alignment: String,
+    pub date_alignment: String,
+    pub caption_alignment: String,
+    pub pdf_selection_color: [u8; 4],
 }
 
 impl Default for Config {
@@ -344,7 +393,9 @@ impl Default for Config {
             padding: 10.0,
             menu_bar_mode: "hover".into(),
             show_hint_popup: false,
-            editor_mode: "normal".into(),
+            toolbar_style: "contour".into(),
+            corner_radius: 4,
+            editor_mode: "standard".into(),
             inline_preview: false,
             snippets_enabled: true,
             indent_width: 4,
@@ -360,6 +411,29 @@ impl Default for Config {
             pdf_canvas_match_bg: true,
             pdf_canvas_color: [36, 36, 40, 255],
             fast_render_enabled: true,
+            fast_comment_opacity: 0.45,
+            cursor_color: None,
+            cursor_blink: true,
+            fold_part: true,
+            fold_chapter: true,
+            fold_section: true,
+            fold_subsection: true,
+            fold_subsubsection: true,
+            fold_subsubsubsection: true,
+            fold_subsubsubsubsection: true,
+            fold_comments: true,
+            fold_listings: true,
+            fold_tikz: true,
+            fold_math: false,
+            fold_figures: false,
+            pdf_status_match_bg: false,
+            pdf_status_color: [32, 34, 40, 255],
+            equation_alignment: "center".into(),
+            title_alignment: "center".into(),
+            author_alignment: "center".into(),
+            date_alignment: "center".into(),
+            caption_alignment: "center".into(),
+            pdf_selection_color: [100, 170, 255, 85],
         }
     }
 }
@@ -384,6 +458,10 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut config: Self = toml::from_str(text)?;
         let table = text.parse::<toml::Table>()?;
+        config.corner_radius = config.corner_radius.min(12);
+        if config.editor_mode != "vim" {
+            config.editor_mode = "standard".into();
+        }
         if !table.contains_key("scrollbar_mode")
             && table.get("show_scrollbar").and_then(|v| v.as_bool()) == Some(true)
         {
@@ -430,6 +508,22 @@ impl Config {
         if !config.valid_width() {
             config.image_default_width = "0.8".into();
         }
+        for alignment in [
+            &mut config.equation_alignment,
+            &mut config.title_alignment,
+            &mut config.author_alignment,
+            &mut config.date_alignment,
+            &mut config.caption_alignment,
+        ] {
+            if alignment != "left" {
+                *alignment = "center".into();
+            }
+        }
+        config.fast_comment_opacity = if config.fast_comment_opacity.is_finite() {
+            config.fast_comment_opacity.clamp(0.15, 1.)
+        } else {
+            0.45
+        };
         if config.pdf_view_mode != "continuous" {
             config.pdf_view_mode = "single".into();
         }
@@ -582,6 +676,11 @@ impl Config {
             "keybinds",
             "inline_math",
             "display_math",
+            "fold_environments",
+            "fold_headings",
+            "fold_subheadings",
+            "cursor_color",
+            "cursor_width",
             "bg_color",
             "fg_color",
             "accent_color",
@@ -697,6 +796,21 @@ impl ConfigWatch {
 mod tests {
     use super::*;
 
+    #[test]
+    fn editor_preferences_migrate_and_roundtrip() {
+        let mut config =
+            Config::parse("editor_mode='normal'\nauthor_alignment='left'\ncursor_blink=false")
+                .unwrap();
+        assert_eq!(config.editor_mode, "standard");
+        config.cursor_color = Some([1, 2, 3, 255]);
+        let updated = config.update_document("").unwrap();
+        assert_eq!(Config::parse(&updated).unwrap(), config);
+        config.cursor_color = None;
+        assert_eq!(
+            Config::parse(&config.update_document(&updated).unwrap()).unwrap(),
+            config
+        );
+    }
     #[test]
     fn settings_roundtrip_migrates_fonts_and_clears_overrides() {
         let original = "font_size = 17.0\nfont_family = \"Consolas\"\nbg_color = [10,20,30,255]\n";

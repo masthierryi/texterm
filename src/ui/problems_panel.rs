@@ -169,48 +169,29 @@ pub fn paint(
     }
 }
 
-// During a splitter gesture only the pane origins and clipping bounds change.
-// Reflow the text and rebuild interactive widgets once the pointer is released.
+// Keep the last painted content fixed while the divider guide moves.
 #[derive(Default)]
 pub struct PaneCache {
-    origin: egui::Pos2,
     shapes: Vec<egui::epaint::ClippedShape>,
 }
 impl PaneCache {
-    pub fn start(ui: &Ui) -> usize {
-        let layer = ui.layer_id();
-        ui.ctx()
-            .graphics(|layers| layers.get(layer).map_or(0, |list| list.next_idx().0))
-    }
-    pub fn capture(&mut self, ui: &Ui, start: usize, rect: egui::Rect) {
-        self.origin = rect.min;
+    pub fn capture(&mut self, ui: &Ui) {
         let layer = ui.layer_id();
         ui.ctx().graphics(|layers| {
             self.shapes.clear();
             if let Some(list) = layers.get(layer) {
-                self.shapes.extend(
-                    list.all_entries()
-                        .skip(start)
-                        .filter(|e| {
-                            e.clip_rect.intersects(rect)
-                                && e.shape.visual_bounding_rect().intersects(rect)
-                        })
-                        .cloned(),
-                );
+                self.shapes.extend(list.all_entries().cloned());
             }
         });
     }
     pub fn paint(&self, ui: &Ui, rect: egui::Rect) {
-        let offset = rect.min - self.origin;
         let layer = ui.layer_id();
         ui.ctx().graphics_mut(|layers| {
             let list = layers.entry(layer);
             for item in &self.shapes {
-                let clip = item.clip_rect.translate(offset).intersect(rect);
+                let clip = item.clip_rect.intersect(rect);
                 if clip.is_positive() {
-                    let mut shape = item.shape.clone();
-                    shape.translate(offset);
-                    list.add(clip, shape);
+                    list.add(clip, item.shape.clone());
                 }
             }
         });

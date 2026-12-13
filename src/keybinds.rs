@@ -7,15 +7,16 @@ use std::{collections::HashMap, fs, io, path::PathBuf, sync::mpsc};
 pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save to reload shortcuts.
 # Use an empty string to disable a shortcut.
 
-[ui]
-# F4, F11 and F12 are unbound. F5 switches actions in Fast Mode.
-toggle_menu = "F10"
-open_snippets = "F2"
-open_keybinds = "F1"
+[global]
+# F4 (AI chatbot) and F12 are unbound. F5 switches actions in Fast Mode.
+toggle_menu = "F2"
+toggle_status_bar = "F3"
+open_snippets = "F9"
+open_keybinds = "F10"
 open_settings = "Ctrl+,"
-toggle_pdf = "Ctrl+\\ | F8"
+toggle_pdf = "F8"
 toggle_problems = "Ctrl+Shift+M | F7"
-toggle_project_tree = "Ctrl+Shift+E | F9"
+toggle_project_tree = "Ctrl+Shift+E | F1"
 quick_open = "Ctrl+P"
 compile = "Ctrl+Enter | F5"
 draft_run = "F6"
@@ -27,13 +28,18 @@ open_folder = "Ctrl+Alt+O"
 toggle_preview = "Ctrl+Shift+P"
 close_buffer = "Ctrl+W"
 
-[editor]
-bold = "Ctrl+B"
-italic = "Ctrl+I"
-textcolor = "Ctrl+Shift+C"
-toggle_comment = "Ctrl+/"
-smart_indent = "Ctrl+Shift+I"
+quit = "Ctrl+Q"
+next_buffer = "Ctrl+Tab"
+previous_buffer = "Ctrl+Shift+Tab"
 paste_image = "Ctrl+Alt+V"
+
+[latex]
+toggle_bold = "Ctrl+B"
+toggle_italic = "Ctrl+I"
+apply_text_color = "Ctrl+Shift+C"
+toggle_line_comment = "Ctrl+/"
+[editor]
+smart_indent = "Ctrl+Shift+I"
 toggle_fold = "Ctrl+Alt+["
 fold_all = "Ctrl+Shift+["
 unfold_all = "Ctrl+Shift+]"
@@ -57,7 +63,7 @@ fit_page = "H"
 reset_zoom = "R"
 toggle_recolor = "I"
 toggle_mode = "M"
-cheatsheet = "F3 | ?"
+cheatsheet = "F11 | ?"
 zoom_wheel = "Ctrl+Wheel"
 "#;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,29 +124,33 @@ const PDF_ACTIONS: &[(PdfAction, &str)] = &[
 ];
 
 const ACTIONS: &[(&str, &str, Action)] = &[
-    ("ui", "toggle_menu", Action::ToggleMenu),
-    ("ui", "open_snippets", Action::SnippetRef),
-    ("ui", "open_keybinds", Action::KeyRef),
-    ("ui", "open_settings", Action::Settings),
-    ("ui", "toggle_pdf", Action::TogglePdf),
-    ("ui", "toggle_problems", Action::Problems),
-    ("ui", "toggle_project_tree", Action::Tree),
-    ("ui", "quick_open", Action::Quick),
-    ("ui", "compile", Action::Compile),
-    ("ui", "draft_run", Action::DraftRun),
-    ("ui", "toggle_render", Action::ToggleRender),
-    ("ui", "save", Action::Save),
-    ("ui", "save_as", Action::SaveAs),
-    ("ui", "open_file", Action::Open),
-    ("ui", "open_folder", Action::Folder),
-    ("ui", "toggle_preview", Action::TogglePreview),
-    ("ui", "close_buffer", Action::CloseBuffer),
-    ("editor", "bold", Action::Bold),
-    ("editor", "italic", Action::Italic),
-    ("editor", "textcolor", Action::TextColor),
-    ("editor", "toggle_comment", Action::Comment),
+    ("global", "toggle_menu", Action::ToggleMenu),
+    ("global", "toggle_status_bar", Action::Status(None)),
+    ("global", "open_snippets", Action::SnippetRef),
+    ("global", "open_keybinds", Action::KeyRef),
+    ("global", "open_settings", Action::Settings),
+    ("global", "toggle_pdf", Action::TogglePdf),
+    ("global", "toggle_problems", Action::Problems),
+    ("global", "toggle_project_tree", Action::Tree),
+    ("global", "quick_open", Action::Quick),
+    ("global", "compile", Action::Compile),
+    ("global", "draft_run", Action::DraftRun),
+    ("global", "toggle_render", Action::ToggleRender),
+    ("global", "save", Action::Save),
+    ("global", "save_as", Action::SaveAs),
+    ("global", "open_file", Action::Open),
+    ("global", "open_folder", Action::Folder),
+    ("global", "toggle_preview", Action::TogglePreview),
+    ("global", "close_buffer", Action::CloseBuffer),
+    ("global", "quit", Action::Quit),
+    ("global", "next_buffer", Action::CycleBuffer(false)),
+    ("global", "previous_buffer", Action::CycleBuffer(true)),
+    ("global", "paste_image", Action::PasteImage),
+    ("latex", "toggle_bold", Action::Bold),
+    ("latex", "toggle_italic", Action::Italic),
+    ("latex", "apply_text_color", Action::TextColor),
+    ("latex", "toggle_line_comment", Action::Comment),
     ("editor", "smart_indent", Action::SmartIndent),
-    ("editor", "paste_image", Action::PasteImage),
     ("editor", "toggle_fold", Action::ToggleFold),
     ("editor", "fold_all", Action::FoldAll),
     ("editor", "unfold_all", Action::UnfoldAll),
@@ -156,6 +166,8 @@ pub fn path() -> PathBuf {
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct Tables {
+    global: HashMap<String, String>,
+    latex: HashMap<String, String>,
     ui: HashMap<String, String>,
     editor: HashMap<String, String>,
     pdf_viewer: HashMap<String, String>,
@@ -168,7 +180,22 @@ impl Bindings {
     pub fn parse(text: &str) -> io::Result<Self> {
         let custom: Tables = toml::from_str(text).map_err(io::Error::other)?;
         let mut defaults: Tables = toml::from_str(TEMPLATE).unwrap();
-        defaults.ui.extend(custom.ui);
+        defaults.global.extend(custom.ui);
+        for (old, new) in [
+            ("bold", "toggle_bold"),
+            ("italic", "toggle_italic"),
+            ("textcolor", "apply_text_color"),
+            ("toggle_comment", "toggle_line_comment"),
+        ] {
+            if let Some(v) = custom.editor.get(old) {
+                defaults.latex.insert(new.into(), v.clone());
+            }
+        }
+        if let Some(v) = custom.editor.get("paste_image") {
+            defaults.global.insert("paste_image".into(), v.clone());
+        }
+        defaults.global.extend(custom.global);
+        defaults.latex.extend(custom.latex);
         defaults.editor.extend(custom.editor);
         defaults.pdf_viewer.extend(custom.pdf_viewer);
         Ok(Self {
@@ -176,8 +203,10 @@ impl Bindings {
             entries: ACTIONS
                 .iter()
                 .map(|&(group, key, action)| {
-                    let table = if group == "ui" {
-                        &defaults.ui
+                    let table = if group == "global" {
+                        &defaults.global
+                    } else if group == "latex" {
+                        &defaults.latex
                     } else {
                         &defaults.editor
                     };
@@ -262,6 +291,17 @@ impl Bindings {
                 && crate::editor::keymap::matches_modifiers(parts, modifiers)
         })
     }
+    pub fn has_chord(&self, key: &str) -> bool {
+        self.entries
+            .iter()
+            .map(|(_, value)| value)
+            .chain(self.pdf.values())
+            .any(|value| {
+                value
+                    .split('|')
+                    .any(|part| part.trim().eq_ignore_ascii_case(key))
+            })
+    }
     pub fn chord(&self, action: Action) -> &str {
         if action == Action::PdfRef {
             return self
@@ -323,6 +363,14 @@ impl Bindings {
             _ => *key,
         };
         self.entries.iter().find_map(|(a, chord)| {
+            if vim_normal
+                && matches!(
+                    a,
+                    Action::Bold | Action::Italic | Action::Comment | Action::TextColor
+                )
+            {
+                return None;
+            }
             chord
                 .split('|')
                 .any(|part| {
@@ -338,10 +386,36 @@ fn upgrade(existing: &str) -> io::Result<String> {
         .parse::<toml_edit::DocumentMut>()
         .map_err(io::Error::other)?;
     let defaults = TEMPLATE.parse::<toml_edit::DocumentMut>().unwrap();
+    if !doc.contains_key("global")
+        && let Some(old) = doc.remove("ui")
+    {
+        doc["global"] = old;
+    }
+    if !doc.contains_key("latex") {
+        doc["latex"] = defaults["latex"].clone();
+        if let Some(editor) = doc.get("editor").cloned() {
+            for (old, new) in [
+                ("bold", "toggle_bold"),
+                ("italic", "toggle_italic"),
+                ("textcolor", "apply_text_color"),
+                ("toggle_comment", "toggle_line_comment"),
+            ] {
+                if let Some(value) = editor.get(old).cloned() {
+                    doc["latex"][new] = value;
+                }
+            }
+        }
+    }
+    let remap = doc
+        .get("global")
+        .is_none_or(|ui| ui.get("toggle_status_bar").is_none());
     if !doc.contains_key("pdf_viewer") {
         doc["pdf_viewer"] = defaults["pdf_viewer"].clone();
     }
     if let Some(table) = doc["pdf_viewer"].as_table_like_mut() {
+        if remap && table.get("cheatsheet").and_then(|v| v.as_str()) == Some("F3 | ?") {
+            table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
+        }
         for (page, scroll, key) in [
             ("previous_page", "scroll_up", "K"),
             ("next_page", "scroll_down", "J"),
@@ -359,10 +433,27 @@ fn upgrade(existing: &str) -> io::Result<String> {
             }
         }
     }
-    if !doc.contains_key("ui") {
-        doc["ui"] = defaults["ui"].clone();
+    if !doc.contains_key("global") {
+        doc["global"] = defaults["global"].clone();
     }
-    if let Some(table) = doc["ui"].as_table_like_mut() {
+    if let Some(table) = doc["global"].as_table_like_mut() {
+        if remap {
+            for (key, old) in [
+                ("toggle_menu", "F10"),
+                ("open_snippets", "F2"),
+                ("open_keybinds", "F1"),
+                ("toggle_project_tree", "Ctrl+Shift+E | F9"),
+            ] {
+                if !table.contains_key(key) || table.get(key).and_then(|v| v.as_str()) == Some(old)
+                {
+                    table.insert(key, defaults["global"][key].clone());
+                }
+            }
+            table.insert(
+                "toggle_status_bar",
+                defaults["global"]["toggle_status_bar"].clone(),
+            );
+        }
         let migrate = !table.contains_key("draft_run") && !table.contains_key("toggle_render");
         for key in [
             "toggle_pdf",
@@ -373,7 +464,7 @@ fn upgrade(existing: &str) -> io::Result<String> {
             "toggle_project_tree",
             "toggle_problems",
         ] {
-            let default = defaults["ui"][key].as_str().unwrap();
+            let default = defaults["global"][key].as_str().unwrap();
             let old = default.split_once(" | ").map(|(first, _)| first);
             let previous = match key {
                 "toggle_pdf" => r"Ctrl+\ | F4",
@@ -383,6 +474,11 @@ fn upgrade(existing: &str) -> io::Result<String> {
                 _ => default,
             };
             if !table.contains_key(key)
+                || key == "toggle_pdf"
+                    && matches!(
+                        table.get(key).and_then(|v| v.as_str()),
+                        Some(r"Ctrl+\ | F8" | r"Ctrl+\")
+                    )
                 || previous != default && table.get(key).and_then(|v| v.as_str()) == Some(previous)
                 || migrate && old.is_some() && table.get(key).and_then(|v| v.as_str()) == old
             {
@@ -470,6 +566,12 @@ fn default_chords_and_custom_overrides() {
         repeat: false,
         modifiers,
     };
+    let bold = event(Key::B, Modifiers::CTRL);
+    assert_eq!(keys.shortcut(&bold, true), None);
+    assert_eq!(keys.shortcut(&bold, false), Some(Action::Bold));
+    let custom = Bindings::parse("[global]\nsave='Ctrl+B'\n[latex]\ntoggle_bold='Ctrl+B'").unwrap();
+    assert_eq!(custom.shortcut(&bold, false), Some(Action::Save));
+    assert_eq!(custom.shortcut(&bold, true), Some(Action::Save));
     for (key, modifiers, action) in [
         (Key::V, Modifiers::CTRL | Modifiers::ALT, Action::PasteImage),
         (
@@ -482,8 +584,8 @@ fn default_chords_and_custom_overrides() {
             Modifiers::CTRL | Modifiers::SHIFT,
             Action::FoldAll,
         ),
-        (Key::Backslash, Modifiers::CTRL, Action::TogglePdf),
-        (Key::F1, Modifiers::NONE, Action::KeyRef),
+        (Key::F8, Modifiers::NONE, Action::TogglePdf),
+        (Key::F10, Modifiers::NONE, Action::KeyRef),
         (Key::P, Modifiers::CTRL, Action::Quick),
     ] {
         assert_eq!(keys.shortcut(&event(key, modifiers), false), Some(action));
@@ -542,14 +644,15 @@ fn function_keys_and_alternatives_are_editable() {
         modifiers,
     };
     for (key, a) in [
-        (Key::F1, KeyRef),
-        (Key::F2, SnippetRef),
+        (Key::F10, KeyRef),
+        (Key::F9, SnippetRef),
         (Key::F5, Compile),
         (Key::F6, DraftRun),
         (Key::F7, Problems),
         (Key::F8, TogglePdf),
-        (Key::F9, Tree),
-        (Key::F10, ToggleMenu),
+        (Key::F1, Tree),
+        (Key::F2, ToggleMenu),
+        (Key::F3, Status(None)),
     ] {
         assert_eq!(
             bindings.shortcut(&press(key, Modifiers::NONE), false),
@@ -557,7 +660,7 @@ fn function_keys_and_alternatives_are_editable() {
         );
     }
     assert_eq!(
-        bindings.pdf_shortcut(&press(Key::F3, Modifiers::NONE), false, &mut None, 0.),
+        bindings.pdf_shortcut(&press(Key::F11, Modifiers::NONE), false, &mut None, 0.),
         Some(PdfAction::Help)
     );
     assert_eq!(
@@ -568,10 +671,10 @@ fn function_keys_and_alternatives_are_editable() {
         bindings.shortcut(&press(Key::F12, Modifiers::NONE), false),
         None
     );
-    for key in [Key::F4, Key::F11, Key::F12] {
+    for key in [Key::F4, Key::F12] {
         assert_eq!(bindings.shortcut(&press(key, Modifiers::NONE), false), None);
     }
-    for key in [Key::F4, Key::F6, Key::F7, Key::F8, Key::F11, Key::F12] {
+    for key in [Key::F4, Key::F6, Key::F7, Key::F8, Key::F12] {
         assert_eq!(
             bindings.mode_shortcut(&press(key, Modifiers::NONE), false, true),
             None

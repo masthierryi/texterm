@@ -45,8 +45,21 @@ struct Position {
     fit: Fit,
 }
 
+use crate::compiler::synctex::Destination;
+pub enum ViewerEvent {
+    Action(PdfAction),
+    Match,
+    External(bool),
+    Inverse(Destination),
+}
 #[derive(Default)]
 pub struct PdfView {
+    press: Option<selection::Press>,
+    menu: Option<egui::Pos2>,
+    pending_menu: Option<(egui::Pos2, f64)>,
+    inverse: Option<Destination>,
+    jump: Option<Destination>,
+    pulse: Option<(usize, Rect, f64)>,
     source: Option<PathBuf>,
     document: Option<RasterWorker>,
     sizes: Vec<Vec2>,
@@ -54,6 +67,10 @@ pub struct PdfView {
     page_extent: Vec2,
     position: Position,
     textures: HashMap<usize, (i32, egui::TextureHandle)>,
+    // Hold the last painted frame independently of cache eviction and reload.
+    displayed: Vec<(Rect, egui::TextureHandle, usize)>,
+    text: HashMap<usize, Vec<Glyph>>,
+    selection: Option<(TextPoint, TextPoint)>,
     colors: Option<([u8; 4], [u8; 4])>,
     error: Option<String>,
     motion: f32,
@@ -63,48 +80,70 @@ pub struct PdfView {
 
 type Colors = Option<([u8; 4], [u8; 4])>;
 const MAX_EDGE: i32 = 2200;
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct RasterRequest {
     index: usize,
     width: i32,
     colors: Colors,
 }
+mod selection;
+#[cfg(test)]
+pub(crate) use selection::verify_text;
+use selection::{Glyph, TextPoint};
+
 struct RasterWorker {
-    send: std::sync::mpsc::Sender<RasterRequest>,
+    send: std::sync::mpsc::Sender<(RasterRequest, bool)>,
+    text: std::sync::mpsc::Receiver<(usize, Vec<Glyph>)>,
     receive: std::sync::mpsc::Receiver<(RasterRequest, Result<egui::ColorImage, String>)>,
     busy: bool,
-    failed: Option<RasterRequest>,
+    failed: HashMap<RasterRequest, String>,
 }
 impl RasterWorker {
     fn new(doc: PdfDocument<'static>, ctx: Context) -> Self {
-        let (send, requests) = std::sync::mpsc::channel::<RasterRequest>();
+        let (send, requests) = std::sync::mpsc::channel::<(RasterRequest, bool)>();
+        let (extracted, text) = std::sync::mpsc::channel();
         let (results, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok(request) = requests.recv() {
+            while let Ok((request, need_text)) = requests.recv() {
                 let image = render(&doc, request.index, request.width, request.colors)
                     .map_err(|e| e.to_string());
                 if results.send((request, image)).is_err() {
                     break;
                 }
                 ctx.request_repaint();
+                if need_text {
+                    let glyphs = selection::extract(&doc, request.index).unwrap_or_default();
+                    if extracted.send((request.index, glyphs)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
             }
         });
         Self {
+            text,
             send,
             receive,
             busy: false,
-            failed: None,
+            failed: HashMap::new(),
         }
     }
 }
-fn duotone(pixels: &mut [u8], fg: [u8; 4], bg: [u8; 4]) {
-    for pixel in pixels.chunks_exact_mut(4) {
-        let light =
-            (54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32 + 128) >> 8;
-        for i in 0..4 {
-            pixel[i] = ((fg[i] as u32 * (255 - light) + bg[i] as u32 * light + 127) / 255) as u8;
-        }
-    }
+fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
+    // Compute the color ramp and premultiply alpha only once per shade.
+    let ramp: [Color32; 256] = std::array::from_fn(|light| {
+        let [r, g, b, a] = std::array::from_fn(|i| {
+            ((fg[i] as usize * (255 - light) + bg[i] as usize * light + 127) / 255) as u8
+        });
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    });
+    pixels
+        .chunks_exact(4)
+        .map(|p| {
+            let light = (54 * p[0] as usize + 183 * p[1] as usize + 19 * p[2] as usize + 128) >> 8;
+            ramp[light]
+        })
+        .collect()
 }
 
 pub(crate) fn render(
@@ -120,14 +159,12 @@ pub(crate) fn render(
             .set_maximum_width(MAX_EDGE)
             .set_maximum_height(MAX_EDGE),
     )?;
-    let mut image = bitmap.as_image()?.into_rgba8();
-    if let Some((fg, bg)) = colors {
-        duotone(image.as_mut(), fg, bg);
-    }
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
+    let size = [bitmap.width() as usize, bitmap.height() as usize];
+    let pixels = bitmap.as_rgba_bytes();
+    Ok(match colors {
+        Some((fg, bg)) => egui::ColorImage::new(size, duotone(&pixels, fg, bg)),
+        None => egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
+    })
 }
 
 pub(crate) fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
@@ -150,6 +187,13 @@ impl PdfView {
     pub fn reload(&mut self) {
         self.motion = 0.;
         self.document = None;
+        self.text.clear();
+        self.press = None;
+        self.menu = None;
+        self.inverse = None;
+        self.jump = None;
+        self.pulse = None;
+        self.selection = None;
         self.error = None;
         self.textures.clear();
         self.raster_due = None;
@@ -322,6 +366,53 @@ impl PdfView {
         visible
     }
 
+    // Keep full resolution on either side and cheaper previews one jump further out.
+    // The same width buckets serve single and continuous mode, including mixed paper sizes.
+    fn requests(
+        &self,
+        visible: &[(usize, Rect)],
+        area: Rect,
+        continuous: bool,
+        scale: f32,
+    ) -> Vec<RasterRequest> {
+        let Some(&(first, _)) = visible.first() else {
+            return vec![];
+        };
+        let last = visible.last().unwrap().0;
+        let request = |index: usize| {
+            let size = self.sizes[index];
+            let zoom = match self.position.fit {
+                Fit::Width if !continuous => area.width() / size.x,
+                Fit::Page if !continuous => (area.width() / size.x).min(area.height() / size.y),
+                _ => self.position.zoom,
+            };
+            let pixels = (size.x * zoom * scale).ceil() as i32;
+            let cap = ((MAX_EDGE as f32 * size.x / size.y).floor() as i32).clamp(1, MAX_EDGE);
+            let width = (((pixels.clamp(256, MAX_EDGE) + 255) / 256) * 256).min(cap);
+            RasterRequest {
+                index,
+                width,
+                colors: self.colors,
+            }
+        };
+        let mut requests: Vec<_> = visible.iter().map(|&(i, _)| request(i)).collect();
+        for distance in 1..=2 {
+            for index in [Some(last + distance), first.checked_sub(distance)]
+                .into_iter()
+                .flatten()
+            {
+                if index < self.sizes.len() {
+                    let mut next = request(index);
+                    if distance == 2 {
+                        next.width = next.width.min(512);
+                    }
+                    requests.push(next);
+                }
+            }
+        }
+        requests
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -332,7 +423,7 @@ impl PdfView {
         s: &Strings,
         keys: &Bindings,
         resizing: bool,
-    ) -> (egui::Response, bool) {
+    ) -> (egui::Response, Option<ViewerEvent>) {
         if self.source != source {
             *self = Self {
                 source,
@@ -354,6 +445,9 @@ impl PdfView {
         if colors != self.colors {
             self.textures.clear();
             self.colors = colors;
+            if let Some(worker) = &mut self.document {
+                worker.failed.clear();
+            }
         }
         let rgba = if c.pdf_canvas_match_bg {
             colors.map_or([255; 4], |(_, bg)| bg)
@@ -369,11 +463,14 @@ impl PdfView {
         let bounds = ui.available_rect_before_wrap();
         ui.advance_cursor_after_rect(bounds);
         let mut area = bounds;
-        area.max.y = (area.max.y - status_height).max(area.min.y);
+        if c.show_status_bar {
+            area.max.y = (area.max.y - status_height).max(area.min.y);
+        }
         let response = ui.interact(area, Self::id(), Sense::click_and_drag());
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
+
         if response.has_focus() {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
@@ -390,11 +487,12 @@ impl PdfView {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0., bg);
         if self.document.is_some() && !self.sizes.is_empty() && area.is_positive() {
-            let mut scroll = if resizing {
-                Vec2::ZERO
+            let (mut scroll, panning) = if resizing {
+                (Vec2::ZERO, false)
             } else {
-                -response.drag_delta()
+                self.gesture(ui, &response)
             };
+
             let mut zoom_delta = 0.;
             let anchor = response.hover_pos().unwrap_or(area.center());
             if !resizing && response.hovered() {
@@ -421,7 +519,7 @@ impl PdfView {
                     }
                 });
             }
-            if !continuous && scroll.y != 0. && !response.dragged() {
+            if !continuous && scroll.y != 0. && !response.dragged() && !panning {
                 let p = &mut self.position;
                 let height = self.sizes[p.page].y * p.zoom;
                 if scroll.y > 0.
@@ -447,6 +545,12 @@ impl PdfView {
                 }
                 ui.ctx().request_repaint();
             }
+            if scroll != Vec2::ZERO || zoom_delta != 0. {
+                self.jump = None;
+            }
+            if !resizing {
+                scroll += self.center_word(ui, area, continuous);
+            }
             let visible = self.layout(area, continuous, scroll, zoom_delta, anchor);
             let deferred = if resizing {
                 true
@@ -458,15 +562,29 @@ impl PdfView {
                 true
             } else {
                 self.raster_due = None;
-                self.textures
-                    .retain(|i, _| visible.iter().any(|(j, _)| i == j));
                 false
             };
-            // A single outstanding request keeps fast navigation from building a stale queue.
+            let requests = self.requests(&visible, area, continuous, ui.ctx().pixels_per_point());
             let worker = self.document.as_mut().unwrap();
+            let wanted = |index| requests.iter().any(|r| r.index == index);
+            if !deferred {
+                self.textures.retain(|&index, _| wanted(index));
+                worker.failed.retain(|r, _| wanted(r.index));
+                self.text.retain(|&index, _| {
+                    wanted(index)
+                        || self
+                            .selection
+                            .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
+                });
+            }
+            for (index, glyphs) in worker.text.try_iter() {
+                if wanted(index) {
+                    self.text.insert(index, glyphs);
+                }
+            }
             if !resizing && let Ok((request, result)) = worker.receive.try_recv() {
                 worker.busy = false;
-                if request.colors == colors && visible.iter().any(|(i, _)| *i == request.index) {
+                if request.colors == colors && wanted(request.index) {
                     match result {
                         Ok(image) => {
                             self.textures.insert(
@@ -480,51 +598,88 @@ impl PdfView {
                                     ),
                                 ),
                             );
-                            worker.failed = None;
-                            self.error = None;
                         }
                         Err(error) => {
-                            worker.failed = Some(request);
-                            self.error = Some(message(&s.pdf_error, "error", &error));
+                            worker.failed.insert(request, error);
                         }
                     }
                 }
             }
-            for (index, rect) in visible {
-                let pixels = (rect.width() * ui.ctx().pixels_per_point()).ceil() as i32;
-                let cap = ((MAX_EDGE as f32 * rect.width() / rect.height()).floor() as i32)
-                    .clamp(1, MAX_EDGE);
-                let width = (((pixels.clamp(256, MAX_EDGE) + 255) / 256) * 256).min(cap);
-                let request = RasterRequest {
-                    index,
-                    width,
-                    colors,
-                };
-                if !deferred
-                    && !worker.busy
-                    && worker.failed != Some(request)
-                    && self.textures.get(&index).is_none_or(|(w, _)| *w != width)
-                {
-                    worker.busy = worker.send.send(request).is_ok();
-                }
-                let Some((_, texture)) = self.textures.get(&index) else {
-                    continue;
-                };
-                painter.image(
-                    texture.id(),
-                    rect,
-                    Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-                    Color32::WHITE,
-                );
-                if c.pdf_show_border {
-                    painter.rect_stroke(
-                        rect,
-                        0.,
-                        (1. / ui.ctx().pixels_per_point(), ink.gamma_multiply(0.33)),
-                        egui::StrokeKind::Inside,
+            self.error = requests[..visible.len()]
+                .iter()
+                .find_map(|request| worker.failed.get(request))
+                .map(|error| message(&s.pdf_error, "error", error));
+            // Only one request in flight. Re-evaluate priorities after each
+            // result so rapid page jumps never enqueue a backlog.
+            if !deferred && !worker.busy {
+                let mut best = None;
+                for (slot, &target) in requests.iter().enumerate() {
+                    let current = self.textures.get(&target.index).map_or(0, |t| t.0);
+                    if current == target.width || (slot >= visible.len() && current > target.width)
+                    {
+                        continue;
+                    }
+                    let mut next = target;
+                    if current == 0 && target.width > 1024 {
+                        next.width = 512;
+                        if worker.failed.contains_key(&next) {
+                            next = target;
+                        }
+                    }
+                    // Fill missing pages first within each tier, so both
+                    // directions have a preview before refining either one.
+                    let priority = (
+                        slot >= visible.len(),
+                        target.index.abs_diff(self.position.page) > 1,
+                        current != 0,
                     );
+                    if !worker.failed.contains_key(&next)
+                        && best.is_none_or(|(old, _)| priority < old)
+                    {
+                        best = Some((priority, next));
+                    }
+                }
+                if let Some((_, next)) = best {
+                    worker.busy = worker
+                        .send
+                        .send((next, !self.text.contains_key(&next.index)))
+                        .is_ok();
                 }
             }
+            // Keep the previous page at its original position until the destination
+            // is ready. Never paint its contents into another page's rectangle.
+            if visible
+                .first()
+                .is_some_and(|(i, _)| self.textures.contains_key(i))
+            {
+                self.displayed.clear();
+                self.displayed
+                    .extend(visible.into_iter().filter_map(|(index, rect)| {
+                        self.textures
+                            .get(&index)
+                            .map(|(_, texture)| (rect, texture.clone(), index))
+                    }));
+            }
+        }
+        for (rect, texture, _) in &self.displayed {
+            painter.image(
+                texture.id(),
+                *rect,
+                Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            if c.pdf_show_border {
+                painter.rect_stroke(
+                    *rect,
+                    0.,
+                    (1. / ui.ctx().pixels_per_point(), ink.gamma_multiply(0.33)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if !resizing && self.document.is_some() {
+            self.select_text(ui, &response, &painter, c);
+            self.paint_pulse(ui, &painter);
         }
         let font = egui::TextStyle::Button.resolve(ui.style());
         if let Some(error) = &self.error {
@@ -551,78 +706,140 @@ impl PdfView {
             "pages",
             &count.to_string(),
         );
-        let zoom = message(
-            &s.pdf_zoom_label,
-            "zoom",
-            &format!("{:.0}", self.position.zoom * 100.),
-        );
-        let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
-        let text = if continuous {
-            &s.pdf_continuous
-        } else {
-            &s.pdf_single
-        };
-        let badge = Rect::from_center_size(
-            strip.center(),
-            vec2(
-                ui.painter()
-                    .layout_no_wrap(text.clone(), font.clone(), ink)
-                    .size()
-                    .x
-                    + 14.,
-                status_height - 3.,
-            ),
-        );
-        let mode = ui
-            .interact(badge, Id::new("pdf_mode"), Sense::click())
-            .on_hover_text(&s.pdf_switch);
-        let painter = ui.painter_at(strip);
-        painter.rect_filled(strip, 0., ui.visuals().panel_fill);
-        let color = ui.visuals().text_color();
-        painter.rect_filled(
-            badge,
-            4.,
-            color.gamma_multiply(if mode.hovered() { 0.2 } else { 0.09 }),
-        );
-        painter.text(
-            badge.center(),
-            egui::Align2::CENTER_CENTER,
-            text,
-            font.clone(),
-            color,
-        );
-        let mut left = strip;
-        left.max.x = badge.left() - 3.;
-        painter.with_clip_rect(left).text(
-            left.left_center() + vec2(6., 0.),
-            egui::Align2::LEFT_CENTER,
-            label,
-            font.clone(),
-            color,
-        );
-        if count > 0 {
-            let mut right = strip;
-            right.min.x = badge.right() + 3.;
-            painter.with_clip_rect(right).text(
-                right.right_center() - vec2(6., 0.),
-                egui::Align2::RIGHT_CENTER,
-                zoom,
+        if c.show_status_bar {
+            let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
+            let painter = ui.painter_at(strip);
+            let [r, g, b, a] = if c.pdf_status_match_bg {
+                colors.map_or([255; 4], |(_, bg)| bg)
+            } else {
+                c.pdf_status_color
+            };
+            let background = Color32::from_rgba_unmultiplied(r, g, b, a);
+            painter.rect_filled(strip, 0., background);
+            painter.text(
+                strip.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
                 font,
-                color,
+                if background.intensity() > 0.5 {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                },
             );
         }
-        if mode.clicked() {
-            response.request_focus();
-        }
-        (response, mode.clicked())
+        let event = if resizing {
+            None
+        } else {
+            self.popup(&response, s, c)
+        };
+        (response, event)
     }
 }
 
 #[test]
 fn recoloring_maps_luminance_and_alpha() {
-    let mut pixels = [0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255];
-    duotone(&mut pixels, [255, 0, 0, 128], [0, 255, 0, 255]);
-    assert_eq!(pixels, [255, 0, 0, 128, 0, 255, 0, 255, 127, 128, 0, 192]);
+    let pixels = [0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255];
+    let output = duotone(&pixels, [255, 0, 0, 128], [0, 255, 0, 255]);
+    assert_eq!(
+        output,
+        [
+            Color32::from_rgba_unmultiplied(255, 0, 0, 128),
+            Color32::GREEN,
+            Color32::from_rgba_unmultiplied(127, 128, 0, 192),
+        ]
+    );
+}
+
+#[test]
+fn zoomed_neighbors_are_ready_in_both_directions() {
+    for mode in ["continuous", "single"] {
+        let mut config = Config {
+            pdf_view_mode: mode.into(),
+            ..Default::default()
+        };
+        let (send, requests) = std::sync::mpsc::channel();
+        let (results, receive) = std::sync::mpsc::channel();
+        let mut view = PdfView {
+            sizes: vec![vec2(600., 800.); 9],
+            offsets: (0..9).map(|i| 800. * i as f32).collect(),
+            page_extent: vec2(600., 800.),
+            position: Position {
+                page: 4,
+                fit: Fit::Manual,
+                zoom: 2.,
+                ..Default::default()
+            },
+            document: Some(RasterWorker {
+                text: std::sync::mpsc::channel().1,
+                send,
+                receive,
+                busy: false,
+                failed: HashMap::new(),
+            }),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let draw = |view: &mut PdfView, config: &Config, resizing| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(500., 640.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    view.show(
+                        ui,
+                        None,
+                        None,
+                        26.,
+                        config,
+                        &Strings::default(),
+                        &keys,
+                        resizing,
+                    );
+                },
+            )
+            .textures_delta
+            .clear();
+        };
+        draw(&mut view, &config, true);
+        assert!(requests.try_recv().is_err());
+        for _ in 0..12 {
+            draw(&mut view, &config, false);
+            let Ok((request, _)) = requests.try_recv() else {
+                break;
+            };
+            results
+                .send((
+                    request,
+                    Ok(egui::ColorImage::filled([1, 1], Color32::WHITE)),
+                ))
+                .unwrap();
+        }
+        assert_eq!(view.textures.len(), 5);
+        for i in 3..=5 {
+            assert_eq!(view.textures[&i].0, 1280);
+        }
+        let original = view.textures[&4].1.id();
+        view.action(PdfAction::Next, &mut config);
+        draw(&mut view, &config, false);
+        assert_eq!(view.position.page, 5);
+        assert_eq!(view.textures[&5].0, 1280);
+        assert_eq!(view.displayed[0].1.id(), view.textures[&5].1.id());
+        assert_ne!(requests.try_recv().unwrap().0.index, 5);
+        view.action(PdfAction::Previous, &mut config);
+        draw(&mut view, &config, false);
+        assert_eq!(view.textures[&4].1.id(), original);
+        assert_eq!(view.displayed[0].1.id(), original);
+        view.action(PdfAction::Last, &mut config);
+        draw(&mut view, &config, false);
+        assert!(!view.textures.contains_key(&4));
+        assert_eq!(view.displayed[0].1.id(), original);
+        view.reload();
+        assert!(view.textures.is_empty());
+        assert_eq!(view.displayed[0].1.id(), original);
+    }
 }
 
 #[test]
