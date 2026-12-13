@@ -1,0 +1,104 @@
+use crate::{
+    config::Config, editor::buffer::DocumentBuffer, i18n::Strings, snippets::engine::Figure,
+};
+use image::ImageEncoder;
+use std::{
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
+
+pub fn paste(b: &mut DocumentBuffer, root: &Path, c: &Config, s: &Strings) -> io::Result<Figure> {
+    let data = arboard::Clipboard::new()
+        .map_err(io::Error::other)?
+        .get_image()
+        .map_err(io::Error::other)?;
+    Ok(Figure::insert(b, root, c, s, data))
+}
+pub struct Conflict {
+    pub relative: String,
+    pub filename: String,
+    pub focus: bool,
+}
+impl Conflict {
+    pub fn new(root: &Path, relative: String) -> io::Result<Self> {
+        let path = Path::new(&relative);
+        let stem = path
+            .file_stem()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_string_lossy();
+        for i in 1u64.. {
+            let filename = format!("{stem}_{i}.png");
+            let candidate = root.join(path.with_file_name(&filename));
+            if !candidate.try_exists()? && !candidate.is_symlink() {
+                return Ok(Self {
+                    relative,
+                    filename,
+                    focus: true,
+                });
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+}
+pub enum Decision {
+    Rename(String),
+    Overwrite,
+    Cancel,
+}
+pub fn save(
+    root: &Path,
+    name: &str,
+    data: &arboard::ImageData<'_>,
+    overwrite: bool,
+) -> io::Result<Option<PathBuf>> {
+    let path = Path::new(name);
+    if name.contains([':', '\r', '\n', '{', '}'])
+        || path
+            .components()
+            .any(|v| !matches!(v, Component::Normal(_)))
+        || path.file_stem().is_none()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let root = root.canonicalize()?;
+    let mut dir = root.clone();
+    for part in path.parent().unwrap().components() {
+        dir.push(part);
+        if dir.is_symlink() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if !dir.try_exists()? {
+            fs::create_dir(&dir)?;
+        }
+        if !dir.canonicalize()?.starts_with(&root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    let target = dir.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    if target.is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let exists = target.try_exists()?;
+    if exists && !target.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if exists && !overwrite {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    image::codecs::png::PngEncoder::new(file.as_file_mut())
+        .write_image(
+            &data.bytes,
+            data.width as u32,
+            data.height as u32,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(io::Error::other)?;
+    if overwrite && exists {
+        file.persist(&target).map_err(|e| e.error)?;
+        Ok(None)
+    } else {
+        file.persist_noclobber(&target).map_err(|e| e.error)?;
+        Ok(Some(target))
+    }
+}

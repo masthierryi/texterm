@@ -1,0 +1,464 @@
+use crate::{
+    i18n::Strings,
+    project::{Operation, Project},
+};
+use egui::Ui;
+use std::path::{Path, PathBuf};
+pub enum Request {
+    Open(PathBuf),
+    Edit(Operation, PathBuf, String, Option<PathBuf>),
+    Reveal(PathBuf),
+    Folder,
+}
+#[derive(Default)]
+pub struct Tree {
+    expanded: std::collections::HashSet<PathBuf>,
+    selected: Option<PathBuf>,
+    focus: bool,
+    pub query: Option<String>,
+    pub edit: Option<(Operation, PathBuf, String)>,
+}
+impl Tree {
+    fn actions(
+        &mut self,
+        ui: &mut Ui,
+        s: &Strings,
+        path: &Path,
+        root: bool,
+        dir: bool,
+        request: &mut Option<Request>,
+    ) {
+        super::widgets::popup_width(
+            ui,
+            &[
+                &s.new_file,
+                &s.new_folder,
+                &s.rename,
+                &s.delete,
+                &s.reveal_file,
+            ],
+        );
+        for (op, label) in [
+            (Operation::File, &s.new_file),
+            (Operation::Folder, &s.new_folder),
+            (Operation::Rename, &s.rename),
+            (Operation::Delete, &s.delete),
+        ] {
+            let create = matches!(op, Operation::File | Operation::Folder);
+            if !create && root {
+                continue;
+            }
+            if super::widgets::item(ui, label).clicked() {
+                let base = if create && !dir {
+                    path.parent().unwrap()
+                } else {
+                    path
+                };
+                let name = if op == Operation::Rename {
+                    path.file_name().unwrap().to_string_lossy().into_owned()
+                } else {
+                    String::new()
+                };
+                self.begin(op, base, name);
+                ui.close();
+            }
+        }
+        if super::widgets::item(ui, &s.reveal_file).clicked() {
+            *request = Some(Request::Reveal(path.to_owned()));
+            ui.close();
+        }
+    }
+    fn begin(&mut self, op: Operation, path: &Path, name: String) {
+        if matches!(op, Operation::File | Operation::Folder) {
+            self.expanded.insert(path.to_owned());
+        }
+        self.edit = Some((op, path.into(), name));
+        self.focus = true;
+    }
+    fn input(&mut self, ui: &mut Ui, s: &Strings, path: &Path, req: &mut Option<Request>) {
+        let Some((op, base, name)) = &mut self.edit else {
+            return;
+        };
+        if base != path || *op == Operation::Delete {
+            return;
+        }
+        let (escape, enter) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+        let field = ui.add(
+            egui::TextEdit::singleline(name)
+                .hint_text(if *op == Operation::Folder {
+                    &s.new_folder
+                } else {
+                    &s.new_file
+                })
+                .desired_width(ui.available_width()),
+        );
+        if self.focus {
+            field.request_focus();
+            field.scroll_to_me(None);
+            self.focus = false;
+            return;
+        }
+        if (field.has_focus() || field.lost_focus()) && escape {
+            self.edit = None;
+        } else if (field.has_focus() || field.lost_focus()) && enter && !name.trim().is_empty() {
+            *req = Some(Request::Edit(*op, base.clone(), name.clone(), None));
+            self.edit = None;
+        } else if field.clicked_elsewhere() {
+            self.edit = None;
+        }
+    }
+    fn drop_on(&mut self, r: &egui::Response, dir: &Path, req: &mut Option<Request>) {
+        if let Some(src) = r.dnd_release_payload::<PathBuf>()
+            && src.parent() != Some(dir)
+            && !dir.starts_with(src.as_path())
+        {
+            self.expanded.insert(dir.into());
+            *req = Some(Request::Edit(
+                Operation::Rename,
+                (*src).clone(),
+                src.file_name().unwrap().to_string_lossy().into_owned(),
+                Some(dir.into()),
+            ));
+        }
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        s: &Strings,
+        p: &Project,
+        c: &mut crate::config::Config,
+    ) -> Option<Request> {
+        let mut request = None;
+        let Some(root) = &p.project_root else {
+            return ui.button(&s.folder).clicked().then_some(Request::Folder);
+        };
+        if self.edit.as_ref().is_some_and(|(_, path, _)| {
+            path != root
+                && (!p.entries.contains(path)
+                    || c.hide_build_files
+                        && !p.dirs.contains(path)
+                        && crate::project::build_file(path))
+        }) {
+            self.edit = None;
+        }
+        let colors = crate::theme::palette(c);
+        let header = ui.add_sized(
+            [ui.available_width(), 22.],
+            egui::Button::new(
+                root.file_name()
+                    .unwrap_or(root.as_os_str())
+                    .to_string_lossy(),
+            )
+            .frame(false),
+        );
+        self.drop_on(&header, root, &mut request);
+        header.context_menu(|ui| self.actions(ui, s, root, true, true, &mut request));
+        egui::Panel::bottom("tree_tools")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    for (op, label) in [
+                        (Operation::File, &s.new_file),
+                        (Operation::Folder, &s.new_folder),
+                    ] {
+                        let (rect, r) =
+                            ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::click());
+                        let pos = |x, y| rect.min + egui::vec2(x, y);
+                        let color = if r.hovered() {
+                            colors.accent
+                        } else {
+                            colors.fg
+                        };
+                        let stroke = egui::Stroke::new(1.4, color);
+                        let outline = if op == Operation::File {
+                            vec![
+                                pos(4., 20.),
+                                pos(4., 3.),
+                                pos(12., 3.),
+                                pos(17., 8.),
+                                pos(17., 20.),
+                            ]
+                        } else {
+                            vec![
+                                pos(2., 19.),
+                                pos(2., 5.),
+                                pos(9., 5.),
+                                pos(11., 8.),
+                                pos(21., 8.),
+                                pos(21., 19.),
+                            ]
+                        };
+                        ui.painter().add(egui::Shape::closed_line(outline, stroke));
+                        ui.painter().circle_filled(pos(17., 17.), 6., colors.bg);
+                        ui.painter()
+                            .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
+                        ui.painter()
+                            .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
+                        if r.on_hover_text(label).clicked() {
+                            self.begin(op, root, String::new());
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(10.);
+                        let dot = super::widgets::indicator(ui, Some(c.hide_build_files))
+                            .on_hover_text(&s.hide_build_files);
+                        ui.add_space(3.);
+                        let label = ui
+                            .add(
+                                egui::Label::new(egui::RichText::new(&s.hide_build).size(12.))
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(&s.hide_build_files);
+                        if dot.clicked() || label.clicked() {
+                            c.hide_build_files = !c.hide_build_files;
+                        }
+                    });
+                });
+            });
+        egui::ScrollArea::both().show(ui, |ui| {
+            self.input(ui, s, root, &mut request);
+            let mut hidden: Option<&Path> = None;
+            for path in &p.entries {
+                if hidden.is_some_and(|d| path.starts_with(d)) {
+                    continue;
+                }
+                hidden = None;
+                let dir = p.dirs.contains(path);
+                let row_height = ui.text_style_height(&egui::TextStyle::Body).max(22.);
+                let visible = ui.is_rect_visible(egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width(), row_height),
+                ));
+                let build =
+                    !dir && (visible || c.hide_build_files) && crate::project::build_file(path);
+                if build && c.hide_build_files {
+                    continue;
+                }
+                let expanded = self.expanded.contains(path);
+                if dir && !expanded {
+                    hidden = Some(path);
+                }
+                if !visible && self.edit.as_ref().is_none_or(|(_, p, _)| p != path) {
+                    ui.allocate_space(egui::vec2(1., row_height));
+                    continue;
+                }
+                let depth = path.strip_prefix(root).unwrap().components().count() - 1;
+                let name = path.file_name().unwrap().to_string_lossy();
+                let ext = path
+                    .extension()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                let (icon, tint) = if dir {
+                    (
+                        if expanded {
+                            &s.folder_open
+                        } else {
+                            &s.folder_closed
+                        },
+                        colors.warning,
+                    )
+                } else if build {
+                    (&s.icon_build, colors.comment)
+                } else {
+                    match ext.as_str() {
+                        "tex" => (&s.icon_tex, colors.command),
+                        "bib" => (&s.icon_bib, colors.environment),
+                        "jpg" | "jpeg" | "png" | "svg" => (&s.icon_image, colors.string),
+                        "pdf" => (&s.icon_pdf, colors.error),
+                        "sty" | "cls" => (&s.icon_style, colors.keyword),
+                        _ => (&s.icon_other, colors.muted),
+                    }
+                };
+                let indent = depth as f32 * 13.;
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let text = ui
+                    .painter()
+                    .layout_no_wrap(name.into_owned(), font.clone(), colors.fg);
+                let (rect, r) = ui.allocate_exact_size(
+                    egui::vec2(
+                        ui.available_width().max(indent + 28. + text.size().x),
+                        22f32.max(text.size().y),
+                    ),
+                    egui::Sense::click_and_drag(),
+                );
+                if r.contains_pointer() || self.selected.as_ref() == Some(path) {
+                    ui.painter().rect_filled(rect, 3., colors.line);
+                }
+                let pos = rect.left_center() + egui::vec2(indent + 10., 0.);
+                if !dir {
+                    ui.painter().rect_stroke(
+                        egui::Rect::from_center_size(pos, egui::vec2(16., 18.)),
+                        2.,
+                        egui::Stroke::new(1., tint.gamma_multiply(0.55)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let mut glyph_font = font;
+                if !dir {
+                    glyph_font.size = 11.;
+                }
+                ui.painter().text(
+                    pos,
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    glyph_font,
+                    tint.gamma_multiply(0.83),
+                );
+                if p.main_tex.as_ref() == Some(path) {
+                    let badge = pos + egui::vec2(6., -6.);
+                    ui.painter().circle_filled(badge, 4.5, colors.bg);
+                    ui.painter().text(
+                        badge,
+                        egui::Align2::CENTER_CENTER,
+                        &s.main_badge,
+                        egui::FontId::proportional(10.),
+                        colors.warning,
+                    );
+                }
+                ui.painter()
+                    .galley(pos + egui::vec2(14., -text.size().y / 2.), text, colors.fg);
+                r.dnd_set_drag_payload(path.clone());
+                if dir {
+                    self.drop_on(&r, path, &mut request);
+                }
+                if r.clicked() || r.secondary_clicked() {
+                    if self
+                        .edit
+                        .as_ref()
+                        .is_some_and(|(op, _, _)| *op != Operation::Delete)
+                    {
+                        self.edit = None;
+                    }
+                    self.selected = Some(path.clone());
+                }
+                if r.clicked() {
+                    if dir {
+                        if !self.expanded.remove(path) {
+                            self.expanded.insert(path.clone());
+                        }
+                    } else {
+                        request = Some(Request::Open(path.clone()));
+                    }
+                }
+                r.context_menu(|ui| self.actions(ui, s, path, false, dir, &mut request));
+                self.input(ui, s, path, &mut request);
+            }
+        });
+        request
+    }
+    pub fn modal(&mut self, ctx: &egui::Context, s: &Strings, p: &Project) -> Option<Request> {
+        let mut request = None;
+        if let Some(query) = &mut self.query {
+            let modal = egui::Modal::new("quick".into()).show(ctx, |ui| {
+                ui.heading(&s.quick);
+                let field = ui.text_edit_singleline(query);
+                field.request_focus();
+                if p.project_root.is_none() {
+                    ui.label(&s.no_folder);
+                    if ui.button(&s.folder).clicked() {
+                        request = Some(Request::Folder)
+                    }
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(310.)
+                    .show(ui, |ui| {
+                        for path in p.entries.iter().filter(|file| !p.dirs.contains(*file)) {
+                            let label = path
+                                .strip_prefix(p.project_root.as_ref().unwrap())
+                                .unwrap()
+                                .to_string_lossy();
+                            if label.to_lowercase().contains(&query.to_lowercase())
+                                && (super::widgets::item(ui, &label).clicked()
+                                    || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            {
+                                request = Some(Request::Open(path.clone()));
+                                break;
+                            }
+                        }
+                    });
+            });
+            if request.is_some() || modal.should_close() {
+                self.query = None;
+            }
+        }
+        if let Some((Operation::Delete, path, _)) = &self.edit {
+            let modal = egui::Modal::new("delete".into()).show(ctx, |ui| {
+                ui.label(
+                    s.delete_confirm
+                        .replace("{path}", &path.display().to_string()),
+                );
+                if ui.button(&s.delete).clicked() {
+                    request = Some(Request::Edit(
+                        Operation::Delete,
+                        path.clone(),
+                        String::new(),
+                        None,
+                    ));
+                }
+                ui.button(&s.cancel).clicked()
+            });
+            if modal.inner || modal.should_close() || request.is_some() {
+                self.edit = None;
+            }
+        }
+        request
+    }
+}
+
+#[test]
+fn inline_creation_and_rename_keyboard() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("old.tex");
+    std::fs::write(&path, "").unwrap();
+    let p = Project::open(root.path().into()).unwrap();
+    let mut tree = Tree::default();
+    let ctx = egui::Context::default();
+    let mut config = crate::config::Config::default();
+    let strings = Strings::default();
+    let mut frame = |tree: &mut Tree, events| {
+        let mut request = None;
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                request = tree.show(ui, &strings, &p, &mut config);
+            },
+        )
+        .textures_delta
+        .clear();
+        request
+    };
+    let key = |key| egui::Event::Key {
+        key,
+        pressed: true,
+        physical_key: None,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    tree.begin(Operation::File, root.path(), String::new());
+    frame(&mut tree, vec![]);
+    frame(&mut tree, vec![egui::Event::Text("new.tex".into())]);
+    assert!(
+        matches!(frame(&mut tree,vec![key(egui::Key::Enter)]),Some(Request::Edit(Operation::File,_,name,None)) if name=="new.tex")
+    );
+    tree.selected = Some(path);
+    tree.begin(
+        Operation::Rename,
+        tree.selected.clone().unwrap().as_path(),
+        "old.tex".into(),
+    );
+    frame(&mut tree, vec![]);
+    frame(&mut tree, vec![key(egui::Key::Escape)]);
+    assert!(tree.edit.is_none());
+}

@@ -1,0 +1,27 @@
+[package]
+name = "texterm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+arboard = "3.7"
+dirs = "6"
+eframe = "=0.36.2"
+egui = "=0.36.2"
+egui_extras = { version = "=0.36.2", features = ["image"] }
+fontdb = "0.24"
+image = { version = "0.25", features = ["jpeg", "png"] }
+latex-rust = { version = "3.0.3", features = ["egui"] }
+pdfium-render = "0.9.6"
+notify = "9.0.0"
+regex = "1"
+rfd = "0.15"
+ropey = "1.6.1"
+serde = { version = "1.0.228", features = ["derive"] }
+tempfile = "3"
+toml = "1.2.3"
+toml_edit = "0.25"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
