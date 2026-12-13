@@ -1,0 +1,80 @@
+pub mod help_modals;
+pub mod image_conflict;
+pub mod keybinds_modal;
+pub mod menu_bar;
+pub mod pdf_cheatsheet_modal;
+pub mod problems_panel;
+pub mod project_tree;
+pub mod settings_modal;
+pub mod snippets_modal;
+pub mod widgets;
+pub mod window_controls;
+use crate::i18n::Strings;
+use egui::Ui;
+#[derive(Default)]
+pub struct Find {
+    query: String,
+    replacement: String,
+    focused: bool,
+}
+impl Find {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        b: &mut crate::editor::buffer::DocumentBuffer,
+        s: &Strings,
+        reveal: &mut bool,
+    ) -> bool {
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            let query = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text(&s.find)
+                    .desired_width(125.),
+            );
+            if !self.focused {
+                query.request_focus();
+                self.focused = true;
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.replacement)
+                    .hint_text(&s.replace)
+                    .desired_width(125.),
+            );
+            let next = ui.small_button(&s.next_match).clicked()
+                || query.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let replace = ui.small_button(&s.replace).clicked();
+            let all = ui.small_button(&s.replace_all).clicked();
+            close = ui.small_button(&s.close).clicked();
+            if self.query.is_empty() {
+                return;
+            }
+            if all {
+                let text = b.rope.to_string().replace(&self.query, &self.replacement);
+                b.replace(0..b.len(), &text);
+                *reveal = true;
+            } else if next || replace || query.changed() {
+                if replace && b.rope.slice(b.selected()) == self.query.as_str() {
+                    b.replace(b.selected(), &self.replacement);
+                }
+                let text = b.rope.to_string();
+                let start = b
+                    .rope
+                    .char_to_byte(if query.changed() { 0 } else { b.selected().end });
+                if let Some(pos) = text[start..]
+                    .find(&self.query)
+                    .map(|i| i + start)
+                    .or_else(|| text.find(&self.query))
+                {
+                    b.move_to(b.rope.byte_to_char(pos), false);
+                    b.move_to(b.rope.byte_to_char(pos + self.query.len()), true);
+                    *reveal = true;
+                } else {
+                    b.selection = None;
+                }
+                query.request_focus();
+            }
+        });
+        close
+    }
+}

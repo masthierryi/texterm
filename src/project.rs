@@ -1,0 +1,588 @@
+use crate::config::{Config, config_dir, write_file};
+use regex::Regex;
+use std::collections::{BTreeMap, HashSet};
+use std::{
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Workspace {
+    show_project_tree: bool,
+    problems_panel_height: f32,
+    project_tree_width: f32,
+    hide_build_files: bool,
+    show_status_bar: bool,
+    show_problems_panel: bool,
+    inline_preview: bool,
+    word_wrap: bool,
+    line_numbers: bool,
+    relative_line_numbers: bool,
+    snippets_enabled: bool,
+    main_tex: Option<PathBuf>,
+}
+impl Default for Workspace {
+    fn default() -> Self {
+        Self::capture(&Config::default(), None)
+    }
+}
+impl Workspace {
+    fn capture(c: &Config, main_tex: Option<PathBuf>) -> Self {
+        Self {
+            show_project_tree: c.show_project_tree,
+            problems_panel_height: c.problems_panel_height,
+            project_tree_width: c.project_tree_width,
+            hide_build_files: c.hide_build_files,
+            show_status_bar: c.show_status_bar,
+            show_problems_panel: c.show_problems_panel,
+            inline_preview: c.inline_preview,
+            word_wrap: c.word_wrap,
+            line_numbers: c.line_numbers,
+            relative_line_numbers: c.relative_line_numbers,
+            snippets_enabled: c.snippets_enabled,
+            main_tex,
+        }
+    }
+    fn apply(&self, c: &mut Config) {
+        c.show_project_tree = self.show_project_tree;
+        c.problems_panel_height = self.problems_panel_height.clamp(90., 450.);
+        c.project_tree_width = self.project_tree_width;
+        c.hide_build_files = self.hide_build_files;
+        c.show_status_bar = self.show_status_bar;
+        c.show_problems_panel = self.show_problems_panel;
+        c.inline_preview = self.inline_preview;
+        c.word_wrap = self.word_wrap;
+        c.line_numbers = self.line_numbers;
+        c.relative_line_numbers = self.relative_line_numbers;
+        c.snippets_enabled = self.snippets_enabled;
+        c.project_tree_width = c.project_tree_width.clamp(160., 560.);
+    }
+}
+type States = BTreeMap<String, Workspace>;
+fn states(path: &Path) -> io::Result<States> {
+    match fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(io::Error::other),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(States::new()),
+        Err(e) => Err(e),
+    }
+}
+#[derive(Default)]
+pub struct Project {
+    pub project_root: Option<PathBuf>,
+    pub main_tex: Option<PathBuf>,
+    pub entries: Vec<PathBuf>,
+    pub dirs: HashSet<PathBuf>,
+    key: String,
+    baseline: Option<Workspace>,
+    last: Option<Workspace>,
+    watch: Option<notify::RecommendedWatcher>,
+    rescan_at: Option<std::time::Instant>,
+    changes: Option<std::sync::mpsc::Receiver<()>>,
+}
+pub fn tex(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if result.file_name().is_some() => {
+                result.pop();
+            }
+            _ => result.push(part),
+        }
+    }
+    result
+}
+fn source(path: &Path) -> String {
+    strip_comments(&fs::read_to_string(path).unwrap_or_default())
+}
+fn strip_comments(text: &str) -> String {
+    let mut code = String::new();
+    for line in text.lines() {
+        let mut escaped = false;
+        for ch in line.chars() {
+            if ch == '%' && !escaped {
+                break;
+            }
+            escaped = ch == '\\' && !escaped;
+            code.push(ch);
+        }
+        code.push('\n');
+    }
+    code
+}
+fn standalone(text: &str) -> bool {
+    static CLASS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap()
+    });
+    CLASS
+        .captures(text)
+        .is_some_and(|c| c[1].trim() != "subfiles")
+}
+pub fn resolve_main_tex(active_tex: &Path, project_root: Option<&Path>) -> PathBuf {
+    static ROOT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)^%\s*!\s*tex\s+root\s*=\s*(.+?)\s*$").unwrap()
+    });
+    static INCLUDE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\\(?:input|include)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap()
+    });
+    let Some(parent) = active_tex.parent() else {
+        return active_tex.to_owned();
+    };
+    if let Ok(text) = fs::read_to_string(active_tex) {
+        for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+            if !line.is_empty() && !line.starts_with('%') {
+                break;
+            }
+            if let Some(c) = ROOT.captures(line) {
+                return normalize(&parent.join(c[1].trim_matches(['"', '\''])));
+            }
+        }
+        if standalone(&strip_comments(&text)) {
+            return active_tex.to_owned();
+        }
+    }
+    let active = normalize(active_tex);
+    for dir in parent.ancestors() {
+        if project_root.is_some_and(|root| !dir.starts_with(root)) {
+            break;
+        }
+        let mut candidates = Vec::new();
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !tex(&path)
+                    || path == active_tex
+                    || !entry.file_type().is_ok_and(|ty| ty.is_file())
+                {
+                    continue;
+                }
+                let code = source(&path);
+                if !standalone(&code) {
+                    continue;
+                }
+                let includes = INCLUDE.captures_iter(&code).any(|cap| {
+                    let name = cap
+                        .get(1)
+                        .or_else(|| cap.get(2))
+                        .unwrap()
+                        .as_str()
+                        .trim()
+                        .trim_matches('"');
+                    let mut target = normalize(&dir.join(name));
+                    if !tex(&target) {
+                        target.as_mut_os_string().push(".tex");
+                    }
+                    target == active
+                        || cfg!(windows)
+                            && target
+                                .to_string_lossy()
+                                .eq_ignore_ascii_case(&active.to_string_lossy())
+                });
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                candidates.push((!includes, name != "main.tex", name, path));
+            }
+        }
+        if let Some((_, _, _, path)) = candidates.into_iter().min() {
+            return path;
+        }
+        if Some(dir) == project_root {
+            break;
+        }
+    }
+    active_tex.to_owned()
+}
+
+fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) -> io::Result<()> {
+    let mut files = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    files.sort_by_cached_key(|f| f.file_name());
+    for file in files {
+        let ty = file.file_type()?;
+        if ty.is_symlink() || file.file_name() == ".git" || file.file_name() == ".texterm-trash" {
+            continue;
+        }
+        let path = file.path();
+        entries.push(path.clone());
+        if ty.is_dir() {
+            dirs.insert(path.clone());
+            collect(&path, entries, dirs)?
+        }
+    }
+    Ok(())
+}
+impl Project {
+    pub fn open(root: PathBuf) -> io::Result<Self> {
+        let mut project = Self {
+            key: root.canonicalize()?.to_string_lossy().into_owned(),
+            project_root: Some(root),
+            ..Default::default()
+        };
+        project.refresh()?;
+        let mut candidates: Vec<_> = project
+            .entries
+            .iter()
+            .filter(|p| tex(p) && !project.dirs.contains(*p))
+            .collect();
+        candidates.sort_by_cached_key(|p| {
+            (
+                p.components().count(),
+                p.file_name().unwrap_or_default() != "main.tex",
+            )
+        });
+        project.main_tex = candidates
+            .into_iter()
+            .find(|p| standalone(&source(p)))
+            .cloned();
+        Ok(project)
+    }
+    pub fn restore(&mut self, c: &mut Config) -> io::Result<()> {
+        self.restore_from(c, &config_dir().join("projects_state.toml"))
+    }
+    fn restore_from(&mut self, c: &mut Config, path: &Path) -> io::Result<()> {
+        self.baseline = Some(Workspace::capture(c, None));
+        if c.remember_project_state
+            && let Some(state) = states(path)?.remove(&self.key)
+        {
+            state.apply(c);
+            if let Some(main) = state.main_tex
+                && self.entries.contains(&main)
+                && tex(&main)
+                && !self.dirs.contains(&main)
+            {
+                self.main_tex = Some(main);
+            }
+        }
+        Ok(())
+    }
+    pub fn reload_defaults(&mut self, c: &mut Config, current: &Config) {
+        if self.project_root.is_some() {
+            self.baseline = Some(Workspace::capture(c, None));
+            if c.remember_project_state && current.remember_project_state {
+                Workspace::capture(current, None).apply(c);
+            }
+        }
+    }
+    pub fn global(&self, c: &mut Config) {
+        if c.remember_project_state
+            && let Some(base) = &self.baseline
+        {
+            base.apply(c);
+        }
+    }
+    pub fn remember(&mut self, c: &Config) -> io::Result<()> {
+        if self.project_root.is_none() || !c.remember_project_state {
+            return Ok(());
+        }
+        let state = Workspace::capture(c, self.main_tex.clone());
+        if self.last.as_ref() == Some(&state) {
+            return Ok(());
+        }
+        self.store(state, &config_dir().join("projects_state.toml"))
+    }
+    fn store(&mut self, state: Workspace, path: &Path) -> io::Result<()> {
+        let mut all = states(path)?;
+        all.insert(self.key.clone(), state.clone());
+        let text = toml::to_string_pretty(&all).map_err(io::Error::other)?;
+        use std::io::Write;
+        write_file(path, |file| file.write_all(text.as_bytes()))?;
+        self.last = Some(state);
+        Ok(())
+    }
+    pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<()> {
+        use notify::Watcher;
+        if self.changes.is_none()
+            && let Some(root) = &self.project_root
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.changes = Some(rx);
+            let ctx = ctx.clone();
+            let mut watcher =
+                notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                    if let Ok(e) = event
+                        && matches!(
+                            e.kind,
+                            notify::EventKind::Create(_)
+                                | notify::EventKind::Remove(_)
+                                | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                                | notify::EventKind::Any
+                        )
+                    {
+                        let _ = tx.send(());
+                        ctx.request_repaint();
+                    }
+                })
+                .map_err(io::Error::other)?;
+            watcher
+                .watch(root, notify::RecursiveMode::Recursive)
+                .map_err(io::Error::other)?;
+            self.watch = Some(watcher);
+        }
+        if self
+            .changes
+            .as_ref()
+            .is_some_and(|rx| rx.try_iter().count() > 0)
+        {
+            self.rescan_at.get_or_insert_with(|| {
+                std::time::Instant::now() + std::time::Duration::from_millis(160)
+            });
+        }
+        if let Some(due) = self.rescan_at {
+            if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
+                ctx.request_repaint_after(wait);
+            } else {
+                self.rescan_at = None;
+                self.refresh()?;
+            }
+        }
+        Ok(())
+    }
+    pub fn refresh(&mut self) -> io::Result<()> {
+        let mut entries = Vec::new();
+        if let Some(root) = &self.project_root {
+            let mut dirs = HashSet::new();
+            collect(root, &mut entries, &mut dirs)?;
+            self.dirs = dirs;
+        }
+        self.entries = entries;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub fn change(&mut self, op: Operation, path: &Path, name: &str) -> io::Result<PathBuf> {
+        self.change_into(op, path, name, None)
+    }
+    pub fn change_into(
+        &mut self,
+        op: Operation,
+        path: &Path,
+        name: &str,
+        destination: Option<&Path>,
+    ) -> io::Result<PathBuf> {
+        let root = self.project_root.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        if !path.starts_with(root)
+            || path.is_symlink()
+            || !path.canonicalize()?.starts_with(root.canonicalize()?)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if op != Operation::Delete
+            && (!matches!(
+                Path::new(name).components().collect::<Vec<_>>().as_slice(),
+                [Component::Normal(_)]
+            ) || name.contains(['/', '\\', ':'])
+                || name.trim().is_empty())
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let target = match op {
+            Operation::File | Operation::Folder => {
+                let target = path.join(name);
+                if op == Operation::File {
+                    fs::File::create_new(&target)?;
+                } else {
+                    fs::create_dir(&target)?;
+                }
+                target
+            }
+            Operation::Rename | Operation::Delete => {
+                if path == root {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                let target = if op == Operation::Rename {
+                    if let Some(dir) = destination {
+                        if !dir.is_dir()
+                            || !dir.starts_with(root)
+                            || !dir.canonicalize()?.starts_with(root.canonicalize()?)
+                            || dir.canonicalize()?.starts_with(path.canonicalize()?)
+                        {
+                            return Err(io::ErrorKind::InvalidInput.into());
+                        }
+                        dir.join(name)
+                    } else {
+                        path.with_file_name(name)
+                    }
+                } else {
+                    let trash = root.join(".texterm-trash");
+                    if trash.is_symlink() {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    fs::create_dir_all(&trash)?;
+                    let id = tempfile::Builder::new()
+                        .prefix("deleted-")
+                        .tempdir_in(trash)?
+                        .keep();
+                    id.join(path.file_name().unwrap())
+                };
+                if target.try_exists()? {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                fs::rename(path, &target)?;
+                if let Some(relative) = self
+                    .main_tex
+                    .as_ref()
+                    .and_then(|p| p.strip_prefix(path).ok())
+                {
+                    self.main_tex = (op == Operation::Rename).then(|| {
+                        if relative.as_os_str().is_empty() {
+                            target.clone()
+                        } else {
+                            target.join(relative)
+                        }
+                    });
+                }
+                target
+            }
+        };
+        Ok(target)
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Operation {
+    File,
+    Folder,
+    Rename,
+    Delete,
+}
+
+#[test]
+fn project_main_follows_renames_and_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("chapter.tex"), r"% \documentclass{book}").unwrap();
+    fs::write(root.join("root.tex"), r"\documentclass{book}").unwrap();
+    let mut p = Project::open(root.into()).unwrap();
+    assert_eq!(p.main_tex, Some(root.join("root.tex")));
+    let target = p
+        .change(Operation::Rename, &root.join("root.tex"), "renamed.tex")
+        .unwrap();
+    assert_eq!(p.main_tex, Some(target.clone()));
+    assert!(p.change(Operation::File, root, "../escape.tex").is_err());
+    p.change(Operation::Delete, &target, "").unwrap();
+    p.refresh().unwrap();
+    assert!(p.main_tex.is_none());
+    assert_eq!(p.entries, vec![root.join("chapter.tex")]);
+}
+
+pub fn build_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    [
+        ".aux",
+        ".log",
+        ".out",
+        ".toc",
+        ".bbl",
+        ".blg",
+        ".synctex.gz",
+        ".fls",
+        ".fdb_latexmk",
+        ".nav",
+        ".snm",
+        ".lof",
+        ".lot",
+        ".bcf",
+        ".run.xml",
+    ]
+    .iter()
+    .any(|suffix| name.ends_with(suffix))
+}
+#[test]
+fn moving_folder_tracks_main_and_protects_existing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let from = root.join("one");
+    let to = root.join("two");
+    fs::create_dir(&from).unwrap();
+    fs::create_dir(&to).unwrap();
+    fs::write(from.join("main.tex"), r"\documentclass{book}").unwrap();
+    let mut p = Project::open(root.into()).unwrap();
+    assert!(
+        p.change_into(Operation::Rename, &from, "one", Some(&from))
+            .is_err()
+    );
+    p.change_into(Operation::Rename, &from, "one", Some(&to))
+        .unwrap();
+    assert_eq!(p.main_tex, Some(to.join("one/main.tex")));
+    assert!(
+        p.change_into(Operation::Rename, &to.join("one"), "one", Some(&to))
+            .is_err()
+    );
+    assert!(build_file(Path::new("main.synctex.gz")));
+    assert!(!build_file(Path::new("main.tex")));
+}
+
+#[test]
+fn workspace_roundtrip_isolated_by_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("projects_state.toml");
+    let root = tmp.path().join("first");
+    fs::create_dir(&root).unwrap();
+    let main = root.join("chapter.tex");
+    fs::write(&main, "").unwrap();
+    let mut project = Project::open(root.clone()).unwrap();
+    let mut config = Config::default();
+    config.project_tree_width = 415.;
+    config.show_project_tree = true;
+    config.hide_build_files = true;
+    config.word_wrap = true;
+    project
+        .store(Workspace::capture(&config, Some(main.clone())), &path)
+        .unwrap();
+    let mut restored = Config::default();
+    Project::open(tmp.path().into())
+        .unwrap()
+        .restore_from(&mut restored, &path)
+        .unwrap();
+    assert!(!restored.show_project_tree);
+    let mut reopened = Project::open(root).unwrap();
+    reopened.restore_from(&mut restored, &path).unwrap();
+    assert_eq!(reopened.main_tex, Some(main));
+    assert_eq!(restored, config);
+    reopened.global(&mut restored);
+    assert_eq!(restored, Config::default());
+    restored.remember_project_state = false;
+    reopened.restore_from(&mut restored, &path).unwrap();
+    assert!(!restored.show_project_tree);
+}
+
+#[test]
+fn nearest_document_prefers_includes_and_respects_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let sub = root.join("book");
+    let parts = sub.join("parts");
+    fs::create_dir_all(&parts).unwrap();
+    let active = parts.join("ch.tex");
+    fs::write(&active, r"\documentclass[../main.tex]{subfiles}").unwrap();
+    let resolve = || resolve_main_tex(&active, Some(root));
+    fs::write(root.join("main.tex"), r"\documentclass{book}").unwrap();
+    assert_eq!(resolve_main_tex(&active, Some(&sub)), active);
+    assert_eq!(resolve(), root.join("main.tex"));
+    fs::write(
+        sub.join("a.tex"),
+        r"\documentclass{article} % \include{parts/ch}",
+    )
+    .unwrap();
+    assert_eq!(resolve(), sub.join("a.tex"));
+    fs::write(sub.join("main.tex"), r"\documentclass{report}").unwrap();
+    assert_eq!(resolve(), sub.join("main.tex"));
+    fs::write(
+        sub.join("z.tex"),
+        r"\documentclass{article}\input{./parts/ch}",
+    )
+    .unwrap();
+    assert_eq!(resolve(), sub.join("z.tex"));
+    fs::write(&active, r"\documentclass{book}").unwrap();
+    assert_eq!(resolve(), active);
+    fs::write(
+        &active,
+        "% !TEX root = ../../main.tex\n\\documentclass{book}",
+    )
+    .unwrap();
+    assert_eq!(resolve(), root.join("main.tex"));
+}

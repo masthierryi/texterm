@@ -1,0 +1,36 @@
+# Rust build artifacts (~6 GB)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Isolated texterm build & local cache
+.texterm_build/
+/build/
+
+# LaTeX auxiliary and compiled output files
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.xdv
+
+# External runtime binaries (keep out of source control)
+pdfium.dll
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

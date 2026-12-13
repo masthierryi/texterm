@@ -1,0 +1,190 @@
+use super::buffer::{BufferKind, DocumentBuffer};
+use crate::i18n::Strings;
+use regex::Regex;
+use std::{
+    ops::Range,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+type Span = Range<usize>;
+#[derive(Default)]
+pub struct Analyzer {
+    source: Option<ropey::Rope>,
+    due: Option<Instant>,
+    issues: Vec<(Span, bool, String)>,
+    pairs: Vec<(Span, Span)>,
+}
+static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\\(begin|end)[ \t]*\{([^{}\r\n]+)\}|\\[^\r\n]|%[^\r\n]*|\${1,2}|[{}()\[\]]")
+        .unwrap()
+});
+impl Analyzer {
+    pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
+        if b.kind != BufferKind::Tex {
+            *self = Self::default();
+            return;
+        }
+        if self
+            .source
+            .as_ref()
+            .is_none_or(|old| !old.is_instance(&b.rope))
+        {
+            self.source = Some(b.rope.clone());
+            self.issues.clear();
+            self.pairs.clear();
+            self.due = Some(Instant::now() + Duration::from_millis(150));
+        }
+        if let Some(due) = self.due {
+            if due > Instant::now() {
+                ctx.request_repaint_after(due.saturating_duration_since(Instant::now()));
+                return;
+            }
+            self.due = None;
+            self.scan(b, s);
+        }
+    }
+    fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
+        let text = b.rope.to_string();
+        let mut environments: Vec<(&str, Span)> = Vec::new();
+        let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
+        for cap in TOKENS.captures_iter(&text) {
+            let m = cap.get(0).unwrap();
+            let token = m.as_str();
+            let span = b.rope.byte_to_char(m.start())..b.rope.byte_to_char(m.end());
+            if let Some(name) = cap.get(2) {
+                let name = name.as_str();
+                self.pairs.push((
+                    span.end - name.chars().count() - 2..span.end - name.chars().count() - 1,
+                    span.end - 1..span.end,
+                ));
+                if &cap[1] == "begin" {
+                    environments.push((name, span));
+                } else if let Some((open, left)) = environments.pop() {
+                    if open == name {
+                        self.pairs.push((left, span))
+                    } else {
+                        self.issues.push((
+                            span,
+                            false,
+                            s.mismatch
+                                .replace("{expected}", &format!("\\end{{{open}}}"))
+                                .replace("{token}", token),
+                        ))
+                    }
+                } else {
+                    self.issues
+                        .push((span, false, s.orphan.replace("{token}", token)))
+                }
+                continue;
+            }
+            let opening = match token {
+                "}" => "{",
+                "]" => "[",
+                ")" => "(",
+                r"\]" => r"\[",
+                r"\)" => r"\(",
+                "$" | "$$" if stacks.get(token).is_some_and(|v| !v.is_empty()) => token,
+                "{" | "[" | "(" | r"\[" | r"\(" | "$" | "$$" => {
+                    stacks.entry(token).or_default().push(span);
+                    continue;
+                }
+                _ => continue,
+            };
+            if let Some(left) = stacks.entry(opening).or_default().pop() {
+                self.pairs.push((left, span))
+            } else if !matches!(token, "]" | ")") {
+                self.issues
+                    .push((span, false, s.orphan.replace("{token}", token)))
+            }
+        }
+        for (_, span) in environments {
+            let token = b.rope.slice(span.clone()).to_string();
+            self.issues
+                .push((span, false, s.unclosed.replace("{token}", &token)))
+        }
+        for (token, spans) in stacks {
+            if matches!(token, "[" | "(") {
+                continue;
+            }
+            for span in spans {
+                self.issues
+                    .push((span, token != "{", s.unclosed.replace("{token}", token)))
+            }
+        }
+        self.issues.sort_by_key(|issue| issue.0.start);
+    }
+    pub fn diagnostics(&self, b: &DocumentBuffer) -> Vec<crate::compiler::runner::Diagnostic> {
+        self.issues
+            .iter()
+            .map(|(span, warning, message)| {
+                let line = b.rope.char_to_line(span.start);
+                crate::compiler::runner::Diagnostic {
+                    path: b.path.clone(),
+                    line: line + 1,
+                    column: span.start - b.line_range(line).start + 1,
+                    warning: *warning,
+                    message: message.clone(),
+                    compiler: false,
+                    length: span.len(),
+                }
+            })
+            .collect()
+    }
+    pub fn paint(
+        &self,
+        ui: &egui::Ui,
+        out: &egui::text_edit::TextEditOutput,
+        cursor: usize,
+        view: &super::folding::Projection,
+        p: crate::theme::Palette,
+    ) {
+        let pos = |i| {
+            out.galley
+                .pos_from_cursor(egui::text::CCursor::new(view.visible(i)))
+                .translate(out.galley_pos.to_vec2())
+        };
+        let rect = |span: &Span| pos(span.start).union(pos(span.end));
+        for (left, right) in &self.pairs {
+            if [left, right]
+                .iter()
+                .any(|r| r.start <= cursor && cursor <= r.end)
+            {
+                for span in [left, right] {
+                    if view.hidden(span.start) {
+                        continue;
+                    }
+                    ui.painter()
+                        .rect_filled(rect(span), 1., p.accent.gamma_multiply(0.3));
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn environment_math_and_escaped_delimiters() {
+        let b = DocumentBuffer::new(
+            None,
+            BufferKind::Tex,
+            "α \\begin{align}\n\\end{cases} % $ {\n\\end{extra}\n\\begin{figure}\n\\{ \\$ { \\(",
+        );
+        let mut analyzer = Analyzer::default();
+        analyzer.scan(&b, &Strings::default());
+        assert_eq!(analyzer.issues.len(), 5);
+        assert_eq!(analyzer.issues.iter().filter(|i| i.1).count(), 1);
+        assert_eq!(
+            b.rope.slice(analyzer.issues[0].0.clone()).to_string(),
+            r"\end{cases}"
+        );
+        let b = DocumentBuffer::new(
+            None,
+            BufferKind::Tex,
+            r"\begin{align} $$x$$ \[y\] \(z\) $w$ {a} \end{align}",
+        );
+        let mut analyzer = Analyzer::default();
+        analyzer.scan(&b, &Strings::default());
+        assert!(analyzer.issues.is_empty());
+    }
+}
