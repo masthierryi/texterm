@@ -1,4 +1,51 @@
 use egui::{Response, Shape, Stroke, Ui, vec2};
+
+pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
+    tab_with_layout(ui, palette, label, active, |ui, button| ui.add(button))
+}
+
+pub fn tab_with_layout(
+    ui: &mut Ui,
+    palette: crate::theme::Palette,
+    label: &str,
+    active: bool,
+    layout: impl FnOnce(&mut Ui, egui::Button<'static>) -> Response,
+) -> Response {
+    let text = if active { palette.accent } else { palette.fg };
+    let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
+        .selected(active)
+        .fill(palette.bg)
+        .stroke(Stroke::NONE)
+        .corner_radius(0)
+        .min_size(vec2(0., 21.));
+    let response = layout(ui, button);
+    let rect = response.rect;
+    for x in [rect.left() + 0.5, rect.right() - 0.5] {
+        ui.painter().vline(x, rect.y_range(), (1., palette.border));
+    }
+    let top = if active {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .hline(rect.x_range(), rect.top() + 0.5, (1., top));
+    response
+}
+
+pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Palette, width: f32) {
+    ui.painter()
+        .line_segment(edge, Stroke::new(width, palette.border));
+}
+
+pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIcon) {
+    let response = ui.interact(grip, id, egui::Sense::drag());
+    if response.hovered() || response.is_pointer_button_down_on() || ui.rect_contains_pointer(grip)
+    {
+        ui.ctx().set_cursor_icon(cursor);
+    }
+}
+
 pub fn indicator(ui: &mut Ui, state: Option<bool>) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(9., 16.), egui::Sense::click());
     paint(ui, r.center(), state);
@@ -92,17 +139,94 @@ pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: boo
     });
 }
 
+pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &str) -> bool {
+    let palette = crate::theme::palette(c);
+    let text = ui.painter().layout_no_wrap(
+        label.into(),
+        egui::TextStyle::Small.resolve(ui.style()),
+        palette.muted,
+    );
+    let (rect, response) = tool(ui, c, text.size().x + 10.);
+    ui.painter()
+        .galley(rect.center() - text.size() * 0.5, text, palette.muted);
+    let id = response.id.with("expanded");
+    let mut expanded = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+    if response.clicked() {
+        expanded = !expanded;
+        ui.data_mut(|data| data.insert_temp(id, expanded));
+    }
+    if !expanded {
+        response.on_hover_text(help);
+    }
+    expanded
+}
+
 pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
+    choice_button(ui, c, label, false)
+}
+
+pub fn choice_button(
+    ui: &mut Ui,
+    c: &crate::config::Config,
+    label: &str,
+    selected: bool,
+) -> Response {
     let accent = crate::theme::palette(c).accent;
     let text = ui.painter().layout_no_wrap(
         label.into(),
-        egui::FontId::monospace(c.ui_font_size),
+        egui::TextStyle::Button.resolve(ui.style()),
         accent,
     );
     let (rect, response) = tool(ui, c, text.size().x + 14.);
+    if selected {
+        ui.painter()
+            .rect_filled(rect.shrink(1.), c.corner_radius, accent.gamma_multiply(0.2));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
     ui.painter()
         .galley(rect.center() - text.size() * 0.5, text, accent);
     response
+}
+
+pub enum Marker {
+    Minus,
+    Plus,
+    Close,
+}
+
+pub fn marker(
+    painter: &egui::Painter,
+    control: &Response,
+    config: &crate::config::Config,
+    kind: Marker,
+) {
+    let p = crate::theme::palette(config);
+    let color = if control.hovered() || matches!(kind, Marker::Plus) {
+        p.accent
+    } else {
+        p.muted
+    };
+    let center = control.rect.center();
+    let rect = egui::Rect::from_center_size(center, vec2(11., 11.));
+    painter.rect_stroke(
+        rect,
+        config.corner_radius.min(5),
+        (1., color),
+        egui::StrokeKind::Inside,
+    );
+    if matches!(kind, Marker::Close) {
+        for y in [-2., 2.] {
+            let d = vec2(2., y);
+            painter.line_segment([center - d, center + d], (1., color));
+        }
+    } else {
+        painter.hline(center.x - 2.5..=center.x + 2.5, center.y, (1., color));
+        if matches!(kind, Marker::Plus) {
+            painter.vline(center.x, center.y - 2.5..=center.y + 2.5, (1., color));
+        }
+    }
 }
 pub fn diagnostics(
     ui: &mut Ui,

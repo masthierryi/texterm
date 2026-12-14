@@ -1,4 +1,8 @@
-use crate::{config::TabSizing, i18n::Strings};
+use super::widgets;
+use crate::{
+    config::{Config, TabSizing},
+    i18n::Strings,
+};
 use egui::Ui;
 use std::path::{Path, PathBuf};
 
@@ -19,10 +23,11 @@ pub fn strip(
     id: &'static str,
     tabs: &[Tab],
     active: usize,
-    sizing: TabSizing,
+    config: &Config,
     s: &Strings,
 ) -> Option<Action> {
     let mut action = None;
+    let palette = crate::theme::palette(config);
     let selected_id = ui.id().with((id, "selected"));
     let selected = tabs.iter().find(|t| t.index == active).and_then(|t| t.path);
     let current = egui::Id::new(selected);
@@ -37,8 +42,12 @@ pub fn strip(
     super::widgets::hover_scrollbar(ui, 3.);
     let width = (ui.available_width() / tabs.len().max(1) as f32 - 12.).clamp(105., 180.);
     egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
+            let height = (ui.text_style_height(&egui::TextStyle::Button).max(15.)
+                + 2. * ui.spacing().button_padding.y)
+                .max(21.)
+                .max(ui.spacing().interact_size.y);
             for tab in tabs {
                 let mut name = tab
                     .path
@@ -48,16 +57,26 @@ pub fn strip(
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
                 }
-                let response = match sizing {
-                    TabSizing::FitText => ui.selectable_label(active == tab.index, name),
-                    TabSizing::EqualWidth => {
-                        let w = if tab.closable { width - 24. } else { width };
-                        ui.add_sized(
-                            [w, ui.spacing().interact_size.y],
-                            egui::Button::selectable(active == tab.index, name).truncate(),
-                        )
-                    }
-                };
+                let close_id = ui.id().with((id, tab.index, "close"));
+                let response = widgets::tab_with_layout(
+                    ui,
+                    palette,
+                    &name,
+                    active == tab.index,
+                    |ui, button| {
+                        let mut button = button.min_size(egui::vec2(0., height));
+                        if tab.closable {
+                            button = button
+                                .right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
+                        }
+                        match config.tab_sizing {
+                            TabSizing::FitText => ui.add(button),
+                            TabSizing::EqualWidth => {
+                                ui.add_sized([width, height], button.truncate())
+                            }
+                        }
+                    },
+                );
                 if active == tab.index && reveal {
                     response.scroll_to_me(None);
                 }
@@ -65,27 +84,126 @@ pub fn strip(
                     action = Some(Action::Select(tab.index));
                 }
                 let middle = id != "viewer_tabs" && response.middle_clicked();
+                let close = tab.closable && {
+                    let center = response.rect.right_center()
+                        - egui::vec2(ui.spacing().button_padding.x + 7.5, 0.);
+                    let hit = egui::Rect::from_center_size(center, egui::vec2(17., 17.));
+                    let control = ui
+                        .interact(hit, close_id, egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    widgets::marker(ui.painter(), &control, config, widgets::Marker::Close);
+                    control.on_hover_text(&s.close).clicked()
+                };
                 if let Some(path) = tab.path {
                     response.on_hover_text(path.display().to_string());
                 }
-                if tab.closable
-                    && (ui
-                        .add_sized(
-                            [21., ui.spacing().interact_size.y],
-                            egui::Button::new(&s.close_symbol).small(),
-                        )
-                        .on_hover_text(&s.close)
-                        .clicked()
-                        || middle)
-                {
+                if close || (tab.closable && middle) {
                     action = Some(Action::Close(tab.index));
                 }
-                ui.separator();
             }
         });
     });
     ui.spacing_mut().scroll = previous_scroll;
     action
+}
+
+#[test]
+fn tabs_share_one_row_with_and_without_close_buttons() {
+    for tab_sizing in [TabSizing::FitText, TabSizing::EqualWidth] {
+        let config = Config {
+            tab_sizing,
+            ..Default::default()
+        };
+        let palette = crate::theme::palette(&config);
+        let tabs = [0, 1, 2].map(|index| Tab {
+            index,
+            path: Some(Path::new("chapter.tex")),
+            dirty: false,
+            closable: index != 0,
+        });
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            strip(ui, "viewer_tabs", &tabs, 0, &config, &Strings::default());
+        });
+        output.textures_delta.clear();
+        let rows: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == palette.border && points[0].x == points[1].x =>
+                {
+                    Some((points[0].y, points[1].y))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 6);
+        assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
+        let tops: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if points[0].y == points[1].y
+                        && (stroke.color == palette.border || stroke.color == palette.accent) =>
+                {
+                    assert_eq!(points[0].y, rows[0].0 + 0.5);
+                    Some(stroke.color)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tops, [palette.accent, palette.border, palette.border]);
+    }
+}
+
+#[test]
+fn embedded_close_button_closes_without_selecting() {
+    use egui::{Event, PointerButton, RawInput};
+    for tab_sizing in [TabSizing::FitText, TabSizing::EqualWidth] {
+        let ctx = egui::Context::default();
+        let config = Config {
+            tab_sizing,
+            ..Default::default()
+        };
+        let tabs = [Tab {
+            index: 1,
+            path: Some(Path::new("chapter.tex")),
+            dirty: true,
+            closable: true,
+        }];
+        let run = |events| {
+            let mut action = None;
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = strip(ui, "viewer_tabs", &tabs, 0, &config, &Strings::default());
+                },
+            );
+            let marker = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.rect.size() == egui::vec2(11., 11.) => {
+                    Some(rect.rect.center())
+                }
+                _ => None,
+            });
+            output.textures_delta.clear();
+            (marker, action)
+        };
+        run(vec![]);
+        let pos = run(vec![]).0.unwrap();
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(vec![Event::PointerMoved(pos), click(true)]);
+        assert!(matches!(run(vec![click(false)]).1, Some(Action::Close(1))));
+    }
 }
 
 pub fn supported(path: &Path) -> bool {
@@ -140,7 +258,7 @@ impl Viewer {
         &mut self,
         ui: &mut Ui,
         compiled: Option<&Path>,
-        sizing: TabSizing,
+        config: &Config,
         s: &Strings,
     ) -> bool {
         if let Some(compiled) = compiled {
@@ -176,7 +294,7 @@ impl Viewer {
             });
         }
         if !tabs.is_empty() {
-            match strip(ui, "viewer_tabs", &tabs, active, sizing, s) {
+            match strip(ui, "viewer_tabs", &tabs, active, config, s) {
                 Some(Action::Select(0)) => self.selected = None,
                 Some(Action::Select(i)) => self.selected = Some(self.paths[i - 1].clone()),
                 Some(Action::Close(i)) => {

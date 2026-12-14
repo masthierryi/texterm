@@ -827,7 +827,7 @@ impl PdfView {
             );
             let mut origin = area.center() - text.size() * 0.5;
             if self.missing {
-                let height = ui.spacing().interact_size.y;
+                let height = c.ui_font_size * 1.4;
                 origin.y -= (height + 8.) * 0.5;
                 let button = Rect::from_center_size(
                     pos2(
@@ -837,7 +837,9 @@ impl PdfView {
                     vec2(210_f32.min(area.width()), height),
                 );
                 reload = ui
-                    .put(button, egui::Button::new(&s.reload_viewer))
+                    .put(button, |ui: &mut egui::Ui| {
+                        crate::ui::widgets::tool_text(ui, c, &s.reload_viewer)
+                    })
                     .clicked();
             }
             painter.galley(origin, text, ink);

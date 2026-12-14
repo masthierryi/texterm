@@ -37,7 +37,7 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 // Build a fallback list only once, and only for stale or relocated input paths.
-fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+pub(super) fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = vec![parent.to_owned()];
     if let Some(root) = root {
         if parent.starts_with(root) {
@@ -125,6 +125,7 @@ impl Index {
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let draft = file.with_extension("").with_extension("tex");
+        let body = file.with_file_name("texterm-body.tex");
         let mut fallback = None;
         for line in reader.lines() {
             let line = line?;
@@ -139,7 +140,10 @@ impl Index {
                     let input = crate::project::normalize(Path::new(&input));
                     for base in std::iter::once(parent).chain(root) {
                         let candidate = crate::project::normalize(&base.join(&input));
-                        let path = if same(&candidate, &draft) || same(&candidate, main) {
+                        let path = if same(&candidate, &draft)
+                            || same(&candidate, main)
+                            || (file.parent() != main.parent() && same(&candidate, &body))
+                        {
                             main.to_owned()
                         } else {
                             candidate

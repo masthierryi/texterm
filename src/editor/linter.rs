@@ -32,7 +32,12 @@ impl Analyzer {
             self.source = Some(b.rope.clone());
             self.issues.clear();
             self.pairs.clear();
-            self.due = Some(Instant::now() + Duration::from_millis(150));
+            if b.rope.len_bytes() <= 32 * 1024 {
+                self.due = None;
+                self.scan(b, s);
+            } else {
+                self.due = Some(Instant::now() + Duration::from_millis(150));
+            }
         }
         if let Some(due) = self.due {
             if due > Instant::now() {
@@ -43,13 +48,43 @@ impl Analyzer {
             self.scan(b, s);
         }
     }
-    fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
+    pub(crate) fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
         let text = b.rope.to_string();
         let mut environments: Vec<(&str, Span)> = Vec::new();
         let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
+        let mut literal = None;
+        let mut skip_until = 0;
         for cap in TOKENS.captures_iter(&text) {
             let m = cap.get(0).unwrap();
+            if m.start() < skip_until {
+                continue;
+            }
             let token = m.as_str();
+            if let Some(env) = literal {
+                if cap.get(1).is_none_or(|c| c.as_str() != "end")
+                    || cap.get(2).is_none_or(|c| c.as_str() != env)
+                {
+                    continue;
+                }
+                literal = None;
+            }
+            if token == r"\v"
+                && let Some(rest) = text[m.end()..].strip_prefix("erb")
+            {
+                let rest = rest.strip_prefix('*').unwrap_or(rest);
+                if let Some(delim) = rest
+                    .chars()
+                    .next()
+                    .filter(|c| !c.is_alphabetic() && !c.is_whitespace())
+                    && let Some(end) = rest[delim.len_utf8()..]
+                        .lines()
+                        .next()
+                        .and_then(|s| s.find(delim))
+                {
+                    skip_until = text.len() - rest.len() + end + 2 * delim.len_utf8();
+                    continue;
+                }
+            }
             let span = b.rope.byte_to_char(m.start())..b.rope.byte_to_char(m.end());
             if let Some(name) = cap.get(2) {
                 let name = name.as_str();
@@ -58,6 +93,12 @@ impl Analyzer {
                     span.end - 1..span.end,
                 ));
                 if &cap[1] == "begin" {
+                    if matches!(
+                        name,
+                        "lstlisting" | "verbatim" | "verbatim*" | "minted" | "comment"
+                    ) {
+                        literal = Some(name);
+                    }
                     environments.push((name, span));
                 } else if let Some((open, left)) = environments.pop() {
                     if open == name {

@@ -6,7 +6,13 @@ use egui::{
     Context, Key,
     text::{CCursor, CCursorRange},
 };
-pub fn show(ctx: &Context, c: &mut Conflict, s: &Strings, heading: &str) -> Option<Decision> {
+pub fn show(
+    ctx: &Context,
+    c: &mut Conflict,
+    s: &Strings,
+    heading: &str,
+    config: &crate::config::Config,
+) -> Option<Decision> {
     let frame = egui::Frame::new()
         .fill(ctx.global_style().visuals.window_fill)
         .inner_margin(14)
@@ -38,13 +44,13 @@ pub fn show(ctx: &Context, c: &mut Conflict, s: &Strings, heading: &str) -> Opti
                 field.state.store(ctx, field.response.id);
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button(&s.new_image_name).clicked() || enter {
+                if super::widgets::tool_text(ui, config, &s.new_image_name).clicked() || enter {
                     return Some(Decision::Rename(c.filename.clone()));
                 }
-                if ui.button(&s.overwrite).clicked() {
+                if super::widgets::tool_text(ui, config, &s.overwrite).clicked() {
                     return Some(Decision::Overwrite);
                 }
-                if ui.button(&s.cancel_image).clicked() {
+                if super::widgets::tool_text(ui, config, &s.cancel_image).clicked() {
                     return Some(Decision::Cancel);
                 }
                 None
