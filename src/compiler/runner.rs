@@ -1,14 +1,21 @@
+use super::diagnostics;
+pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config};
-use std::{fs, sync::Arc};
+pub use preamble::clear_rejected;
+use sha2::{Digest, Sha256};
 use std::{
+    fs,
     io::{self, BufRead, BufReader},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver},
 };
+
 pub enum Progress {
     Step(usize, usize, String),
     Skipped(usize, usize, String),
     Line(String),
+    Diagnostics(Vec<Diagnostic>),
     Done(io::Result<bool>),
 }
 fn expand(arg: &str, path: &Path) -> String {
@@ -22,36 +29,137 @@ fn expand(arg: &str, path: &Path) -> String {
     )
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Run {
+pub enum BuildMode {
     Draft,
     Full,
 }
 
 #[derive(Clone)]
 pub struct Cache {
-    directory: Arc<tempfile::TempDir>,
+    directory: PathBuf,
+    pub root: Option<PathBuf>,
     source: PathBuf,
-    mode: Run,
-}
-
-pub fn viewer_path(source: &Path, cache: Option<&Cache>) -> PathBuf {
-    cache
-        .and_then(|cache| cache.pdf(source))
-        .unwrap_or_else(|| source.with_extension("pdf"))
+    mode: BuildMode,
 }
 
 fn build_directory(source: &Path) -> io::Result<PathBuf> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hash = DefaultHasher::new();
-    crate::project::normalize(&std::path::absolute(source)?).hash(&mut hash);
-    Ok(dirs::data_local_dir()
+    let path = crate::project::normalize(&std::path::absolute(source)?);
+    let hash = digest(path.as_os_str().as_encoded_bytes());
+    Ok(build_root().join(&hash[..24]))
+}
+
+fn build_root() -> PathBuf {
+    dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("texterm")
         .join("build")
-        .join(format!("{:016x}", hash.finish())))
+}
+
+use std::time::{Duration, SystemTime};
+
+static CACHE_ACCESS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+const RETENTION: Duration = Duration::from_secs(50 * 86400);
+const CACHE_LIMIT: u64 = 600 * 1024 * 1024;
+
+fn measure(path: &Path) -> io::Result<(SystemTime, u64)> {
+    let meta = fs::symlink_metadata(path)?;
+    let mut latest = meta.modified()?;
+    let mut size = 0;
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            let (modified, bytes) = measure(&entry?.path())?;
+            latest = latest.max(modified);
+            size += bytes;
+        }
+    } else if meta.is_file() {
+        size = meta.len();
+    }
+    Ok((latest, size))
+}
+
+pub fn cache_usage() -> io::Result<u64> {
+    let root = build_root();
+    if !root.try_exists()? {
+        return Ok(0);
+    }
+    Ok(measure(&root)?.1)
+}
+
+fn projects(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    if root.try_exists()? && fs::symlink_metadata(root)?.is_dir() {
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let bytes = name.as_encoded_bytes();
+            if bytes.len() == 24
+                && bytes.iter().all(u8::is_ascii_hexdigit)
+                && entry.file_type()?.is_dir()
+            {
+                paths.push(entry.path());
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn remove_project(path: &Path) -> io::Result<()> {
+    let lock = path.join("build.lock");
+    let _guard = if lock.try_exists()? {
+        let file = fs::OpenOptions::new().write(true).open(lock)?;
+        file.try_lock().map_err(io::Error::other)?;
+        Some(file)
+    } else {
+        None
+    };
+    fs::remove_dir_all(path)
+}
+
+pub fn clear_build_caches() -> io::Result<()> {
+    let _access = CACHE_ACCESS
+        .try_write()
+        .map_err(|_| io::Error::other(crate::i18n::Strings::default().cache_busy))?;
+    for path in projects(&build_root())? {
+        remove_project(&path)?;
+    }
+    clear_rejected();
+    Ok(())
+}
+
+fn prune(root: &Path, now: SystemTime, limit: u64) -> io::Result<()> {
+    let mut entries = Vec::new();
+    let mut total = 0;
+    for path in projects(root)? {
+        if let Ok((modified, bytes)) = measure(&path) {
+            total += bytes;
+            entries.push((modified, bytes, path));
+        }
+    }
+    entries.sort_unstable_by_key(|entry| entry.0);
+    for (modified, bytes, path) in entries {
+        let expired = now
+            .duration_since(modified)
+            .is_ok_and(|age| age > RETENTION);
+        if !expired && total <= limit {
+            break;
+        }
+        if remove_project(&path).is_ok() {
+            total -= bytes;
+        }
+    }
+    Ok(())
+}
+
+pub fn prune_build_cache() {
+    let _access = CACHE_ACCESS.write().unwrap();
+    let _ = prune(&build_root(), SystemTime::now(), CACHE_LIMIT);
 }
 
 pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
+    let _access = CACHE_ACCESS
+        .try_read()
+        .map_err(|_| io::Error::other(crate::i18n::Strings::default().cache_busy))?;
+    clear_rejected();
     let cache = build_directory(main)?;
     if cache.try_exists()? {
         fs::remove_dir_all(cache)?;
@@ -101,59 +209,25 @@ impl Cache {
     pub fn synctex(&self, source: &Path) -> Option<PathBuf> {
         (self.source == source).then(|| self.output().with_extension("synctex.gz"))
     }
-    pub fn new(source: PathBuf, mode: Run) -> io::Result<Self> {
+    pub fn new(source: PathBuf, mode: BuildMode) -> io::Result<Self> {
+        let source = std::path::absolute(source)?;
         let directory = build_directory(&source)?;
-        fs::create_dir_all(&directory)?;
         Ok(Self {
-            directory: Arc::new(tempfile::tempdir_in(directory)?),
+            directory,
+            root: None,
             source,
             mode,
         })
     }
 
-    pub fn pdf(&self, source: &Path) -> Option<PathBuf> {
-        (self.source == source && self.mode == Run::Draft)
-            .then(|| self.output().with_extension("pdf"))
-    }
-
     fn output(&self) -> PathBuf {
         self.directory
-            .path()
             .join(self.source.file_name().unwrap_or_default())
     }
-
-    pub fn clear(self) -> io::Result<()> {
-        // An in-flight worker retains ownership until its last file is closed.
-        if let Some(directory) = Arc::into_inner(self.directory) {
-            directory.close()?;
-        }
-        Ok(())
-    }
-
-    fn draft_file(&self) -> io::Result<PathBuf> {
-        let mut bytes = fs::read(&self.source)?;
-        let mut offset = if bytes.starts_with(b"\xef\xbb\xbf") {
-            3
-        } else {
-            0
-        };
-        if bytes[offset..].starts_with(b"%&") {
-            offset += bytes[offset..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(0, |p| p + 1);
-        }
-        // Keep log line numbers identical to the original document.
-        bytes.splice(
-            offset..offset,
-            br"\PassOptionsToPackage{draft}{graphicx}".iter().copied(),
-        );
-        let target = self.output();
-        fs::write(&target, bytes)?;
-        Ok(target)
-    }
 }
-
+fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
 fn program(step: &CompileStep) -> String {
     Path::new(&step.program)
         .file_stem()
@@ -168,46 +242,442 @@ fn engine(step: &CompileStep) -> bool {
     )
 }
 
-fn rerun_needed(log: &Path) -> bool {
-    let Ok(log) = fs::read(log) else { return true };
-    let text = String::from_utf8_lossy(&log).to_ascii_lowercase();
-    !text.contains("output written on")
-        || [
-            "rerun to get",
-            "rerun latex",
-            "re-run latex",
-            "please rerun",
-            "please (re)run",
-            "labels may have changed",
-            "undefined references",
-            "undefined citations",
-            "rerunfilecheck warning",
-        ]
-        .iter()
-        .any(|marker| text.contains(marker))
+fn rerun_needed(log: &str) -> bool {
+    let text = log.to_ascii_lowercase();
+    [
+        "label(s) may have changed",
+        "rerun to get",
+        "rerun latex",
+        "re-run latex",
+        "please rerun",
+        "please (re)run",
+        "labels may have changed",
+        "undefined references",
+        "undefined citations",
+        "rerunfilecheck warning",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
 }
 
-fn skip_step(step: &CompileStep, last_engine: Option<&CompileStep>, output: &Path) -> bool {
-    let Some(last) = last_engine else {
-        return false;
-    };
-    if program(step) == "biber" && step.args.iter().any(|a| a == "%DOC_NO_EXT%") {
-        return !output.with_extension("bcf").is_file();
+fn file_hash(path: &Path) -> io::Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(digest(&bytes))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
-    last == step && !rerun_needed(&output.with_extension("log"))
 }
+
+fn tex_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn document_arg(arg: &str, source: &Path) -> bool {
+    matches!(arg, "%DOC%" | "%DOC_NO_EXT%")
+        || Path::new(arg) == source
+        || source.file_name().is_some_and(|name| name == arg)
+}
+
+fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
+    let mut cmd = Command::new(program);
+    let parent = cache
+        .source
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    cmd.current_dir(parent)
+        .stdin(Stdio::null())
+        .env("LC_ALL", "C");
+    for key in ["TEXINPUTS", "BIBINPUTS"] {
+        let mut paths = std::ffi::OsString::new();
+        let wrapper = (tikz && key == "TEXINPUTS").then(|| cache.directory.join("tikz-input"));
+        for dir in wrapper
+            .iter()
+            .map(PathBuf::as_path)
+            .chain([parent])
+            .chain(cache.root.as_deref())
+        {
+            paths.push(tex_path(dir));
+            paths.push(if cfg!(windows) { ";" } else { ":" });
+        }
+        paths.push(std::env::var_os(key).unwrap_or_default());
+        cmd.env(key, paths);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
+fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> Command {
+    let mut cmd = command(cache, &step.program, false);
+    cmd.args(["-ini", "-interaction=nonstopmode"])
+        .arg(format!("-output-directory={}", tex_path(&cache.directory)))
+        .arg(format!("-jobname={job}"))
+        // INITEX needs the base LaTeX format immediately before its input.
+        .arg(format!("&{}", program(step)))
+        .arg(tex_path(input));
+    cmd
+}
+
+fn execute(mut cmd: Command, emit: &(impl Fn(Progress) + Sync)) -> io::Result<(bool, String)> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let text = std::thread::scope(|scope| {
+        let read = |input: &mut dyn io::Read| {
+            let mut text = String::new();
+            for bytes in BufReader::new(input).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&bytes);
+                let line = line.trim_end_matches('\r');
+                text.push_str(line);
+                text.push('\n');
+                emit(Progress::Line(line.to_owned()));
+            }
+            text
+        };
+        let output = scope.spawn(move || read(&mut { stdout }));
+        let errors = read(&mut { stderr });
+        output.join().unwrap() + &errors
+    });
+    Ok((child.wait()?.success(), text))
+}
+
+fn arguments(
+    step: &CompileStep,
+    cache: &Cache,
+    prefix: &str,
+    format: Option<&Path>,
+    tikz: bool,
+) -> Command {
+    let tool = program(step);
+    let tex = engine(step);
+    let mut cmd = command(cache, &step.program, tex && tikz);
+    let directory = cache.directory.to_string_lossy();
+    let stem = expand("%DOC_NO_EXT%", &cache.source);
+    if tex || tool == "latexmk" {
+        cmd.arg(format!("-output-directory={directory}"));
+        if !step.args.iter().any(|a| a.contains("synctex")) {
+            cmd.arg("-synctex=1");
+        }
+        if tikz {
+            cmd.arg("-shell-escape");
+        }
+        if tex {
+            cmd.arg(format!("-jobname={stem}"));
+            if let Some(fmt) = format {
+                // MiKTeX may ignore a %& directive. An explicit path also works
+                // when the TikZ hook precedes the input on the command line.
+                cmd.arg(format!("-fmt={}", tex_path(&fmt.with_extension(""))));
+            }
+        }
+    } else if tool == "biber" {
+        cmd.arg(format!("--input-directory={directory}"))
+            .arg(format!("--output-directory={directory}"));
+    }
+    let mut skip_value = false;
+    let implicit_input = tex && step.args.iter().all(|a| a.starts_with('-'));
+    for arg in step
+        .args
+        .iter()
+        .map(String::as_str)
+        .chain(implicit_input.then_some("%DOC%"))
+    {
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        if tex || matches!(tool.as_str(), "biber" | "latexmk") {
+            let key = arg.split('=').next().unwrap().trim_start_matches('-');
+            if tikz && arg.starts_with('-') && key == "shell-escape" {
+                continue;
+            }
+            if arg.starts_with('-')
+                && (matches!(
+                    key,
+                    "output-directory" | "aux-directory" | "outdir" | "auxdir" | "jobname"
+                ) || tool == "biber"
+                    && matches!(key, "input-directory" | "output-file" | "logfile")
+                    || format.is_some() && key == "fmt")
+            {
+                skip_value = !arg.contains('=');
+                continue;
+            }
+        }
+        if tex && document_arg(arg, &cache.source) && (format.is_some() || !prefix.is_empty()) {
+            let file = if format.is_some() {
+                tex_path(&cache.directory.join("texterm-body.tex"))
+            } else if tikz {
+                tex_path(&cache.source)
+            } else {
+                expand("%DOC%", &cache.source)
+            };
+            if tikz {
+                cmd.arg(format!(r"{prefix}\input{{{file}}}"));
+            } else {
+                cmd.arg(format!(r#"{prefix}\input{{"{file}"}}"#));
+            }
+        } else {
+            cmd.arg(expand(arg, &cache.source));
+        }
+    }
+    cmd
+}
+
+fn tikz_hook(cache: &Cache, engine: &str) -> io::Result<String> {
+    let dir = tex_path(&cache.directory);
+    fs::create_dir_all(cache.directory.join("tikz"))?;
+    // MiKTeX's pdfTeX rejects absolute \openout paths. Resolve its prefix
+    // against the same output directory in the parent and figure processes.
+    let (prefix, output) = if cfg!(windows) && engine != "lualatex" {
+        ("tikz/".to_owned(), format!(r#"-output-directory="{dir}" "#))
+    } else {
+        (format!("{dir}/tikz/"), String::new())
+    };
+    let hook = format!(
+        r"\AddToHook{{package/tikz/after}}{{\usetikzlibrary{{external}}\tikzexternalize[prefix={prefix}]"
+    );
+    // TikZ's \texsource reopens the job by name. Put a wrapper first on
+    // TEXINPUTS so the child extracts one picture instead of the entire PDF.
+    let wrapper = cache.directory.join("tikz-input");
+    fs::create_dir_all(&wrapper)?;
+    fs::write(
+        wrapper.join(cache.source.file_name().unwrap_or_default()),
+        format!(r"{hook}}}\input{{{}}}", tex_path(&cache.source)),
+    )?;
+    Ok(format!(
+        r#"{hook}\tikzset{{external/system call={{{engine} \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode {output}-jobname "\image" "\texsource"}}}}}}"#
+    ))
+}
+
+fn format_error_summary(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    let error = lines.find(|line| line.starts_with('!'))?;
+    let location = lines
+        .take_while(|line| !line.starts_with('!'))
+        .find(|line| {
+            line.strip_prefix("l.")
+                .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        });
+    Some(match location {
+        Some(line) => format!("{error} {line}"),
+        None => error.to_owned(),
+    })
+}
+
+fn format_failure(log: &Path, output: &str, strings: &crate::i18n::Strings) -> String {
+    // A corrupt format can fail before the engine opens its job log.
+    let contents = fs::read(log).unwrap_or_default();
+    let bytes = if contents.is_empty() {
+        output.as_bytes()
+    } else {
+        &contents
+    };
+    let summary = format_error_summary(&String::from_utf8_lossy(bytes))
+        .or_else(|| format_error_summary(output))
+        .unwrap_or_else(|| strings.format_load.clone());
+    let file = if log
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("fmt_load_error.log"))
+    {
+        "fmt_load_error_1.log"
+    } else {
+        "fmt_load_error.log"
+    };
+    match fs::write(log.with_file_name(file), bytes) {
+        Ok(()) => strings.format_load_failed.replace("{file}", file),
+        Err(err) => strings
+            .format_log_failed
+            .replace("{file}", file)
+            .replace("{error}", &err.to_string()),
+    }
+    .replace("{summary}", &summary)
+}
+
+fn build_steps<'a>(
+    cache: &Cache,
+    config: &'a Config,
+    strings: &crate::i18n::Strings,
+) -> io::Result<&'a [CompileStep]> {
+    let steps = &config.selected_recipe().steps;
+    if cache.mode == BuildMode::Full || config.draft_resolve_references && steps.iter().any(engine)
+    {
+        return Ok(steps);
+    }
+    steps
+        .iter()
+        .find(|step| engine(step))
+        .map(std::slice::from_ref)
+        .ok_or_else(|| io::Error::other(strings.draft_engine.clone()))
+}
+
+fn draft_prefix(mode: BuildMode, config: &Config) -> String {
+    let mut prefix = String::new();
+    if mode == BuildMode::Full {
+        return prefix;
+    }
+    if !config.draft_show_images {
+        prefix.push_str(r"\PassOptionsToPackage{draft}{graphicx}");
+    }
+    if !config.draft_show_tikz {
+        prefix.push_str(r"\AddToHook{package/tikz/after}{\RequirePackage{environ}\RenewEnviron{tikzpicture}[1][]{\fbox{\texttt{[TikZ figure (draft)]}}}}");
+    }
+    if !config.draft_show_tables {
+        prefix.push_str(r"\AddToHook{begindocument/before}{\AtBeginDocument{\renewenvironment{table}[1][]{\setbox0=\vbox\bgroup}{\egroup\par\medskip\noindent\fbox{\texttt{[Table (draft)]}}\par\medskip}}}");
+    }
+    if !config.draft_show_listings {
+        prefix.push_str(r"\PassOptionsToPackage{draft}{listings}");
+    }
+    prefix
+}
+
+fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -> io::Result<bool> {
+    let strings = crate::i18n::Strings::default();
+    let _access = CACHE_ACCESS.read().unwrap();
+    let steps = build_steps(cache, config, &strings)?;
+    fs::create_dir_all(&cache.directory)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.directory.join("build.lock"))?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other(strings.cache_busy.clone()))?;
+    let full = cache.mode == BuildMode::Full;
+    let output = cache.output();
+    let pdf = output.with_extension("pdf");
+    let log = output.with_extension("log");
+    let bcf = output.with_extension("bcf");
+    let mut first = true;
+    let mut previous_bcf = if steps.iter().any(|step| program(step) == "biber") {
+        file_hash(&bcf)?
+    } else {
+        None
+    };
+    let mut settled_pass = None;
+    let mut issues = Vec::new();
+    let mut tool_issues = Vec::new();
+    let prefix = draft_prefix(cache.mode, config);
+    let tikz = steps.iter().any(engine)
+        && preamble::prepare_inputs(cache, full && config.tikz_externalize)?;
+    let mut tikz_announced = false;
+    for (i, step) in steps.iter().enumerate() {
+        let tex = engine(step);
+        let tool = program(step);
+        // A skipped bibliography step leaves the preceding TeX result intact.
+        if tool == "biber" && !first {
+            let current = file_hash(&bcf)?;
+            if current.is_none()
+                || current == previous_bcf && output.with_extension("bbl").is_file()
+            {
+                if current.is_some() {
+                    emit(Progress::Line(strings.skipped_biber.clone()));
+                }
+                emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+                continue;
+            }
+            previous_bcf = current;
+        }
+        if settled_pass == Some(step) && pdf.is_file() {
+            emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+            continue;
+        }
+        settled_pass = None;
+        emit(Progress::Step(i + 1, steps.len(), step.program.clone()));
+        let mut prefix = prefix.clone();
+        if tikz && tex {
+            prefix.push_str(&tikz_hook(cache, &tool)?);
+            if !tikz_announced {
+                emit(Progress::Line(strings.tikz_active.clone()));
+                tikz_announced = true;
+            }
+        }
+        let managed = tex || tool == "latexmk";
+        if managed && pdf.try_exists()? {
+            fs::remove_file(&pdf)?;
+        }
+        if tex && log.try_exists()? {
+            fs::remove_file(&log)?;
+        }
+        let format = if full && config.precompile_preamble && tex {
+            preamble::prepare(cache, step, tikz, emit, &strings)
+        } else {
+            None
+        };
+        let (mut success, mut text) = if let Some(fmt) = &format {
+            execute(arguments(step, cache, &prefix, Some(&fmt.path), tikz), emit)?
+        } else {
+            execute(arguments(step, cache, &prefix, None, tikz), emit)?
+        };
+        if let Some(fmt) = format {
+            if !success || !pdf.is_file() {
+                emit(Progress::Line(format_failure(&log, &text, &strings)));
+                fmt.reject();
+                if pdf.try_exists()? {
+                    fs::remove_file(&pdf)?;
+                }
+                (success, text) = execute(arguments(step, cache, &prefix, None, tikz), emit)?;
+            }
+        }
+        if managed {
+            first = false;
+            let contents = fs::read(&log).ok();
+            let contents = contents.as_deref().map(String::from_utf8_lossy);
+            if tex && contents.as_deref().is_some_and(|log| !rerun_needed(log)) {
+                settled_pass = Some(step);
+            }
+            issues = diagnostics::parse(
+                &cache.source,
+                cache.root.as_deref(),
+                contents.as_deref().unwrap_or(&text),
+            );
+            for issue in &mut issues {
+                if issue.path.as_deref() == Some(&output)
+                    || issue.path.as_deref() == Some(&cache.directory.join("texterm-body.tex"))
+                {
+                    issue.path = Some(cache.source.clone());
+                }
+            }
+            if let Some(parent) = cache.source.parent() {
+                issues.retain(|d| {
+                    d.path
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with(parent) && crate::project::tex(p))
+                });
+            }
+        } else {
+            tool_issues.extend(diagnostics::parse(
+                &cache.source,
+                cache.root.as_deref(),
+                &text,
+            ));
+        }
+        emit(Progress::Diagnostics(
+            issues.iter().chain(&tool_issues).cloned().collect(),
+        ));
+        if !success {
+            return Ok(false);
+        }
+    }
+    if !first {
+        if !pdf.is_file() {
+            return Err(io::Error::other(strings.missing_pdf));
+        }
+        crate::config::write_file(&cache.source.with_extension("pdf"), |target| {
+            io::copy(&mut fs::File::open(&pdf)?, target)?;
+            Ok(())
+        })?;
+    }
+    Ok(true)
+}
+
+#[path = "preamble.rs"]
+mod preamble;
 
 pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progress> {
-    let mut recipe = config.selected_recipe().clone();
-    let draft = cache.mode == Run::Draft;
-    if draft {
-        // A draft is a single graphics-free engine pass, independent of postprocessors.
-        let mut step = crate::config::recipe_presets().remove(0).steps.remove(0);
-        if let Some(selected) = recipe.steps.iter().find(|s| engine(s)) {
-            step.program = selected.program.clone();
-        }
-        recipe.steps = vec![step];
-    }
+    let config = config.clone();
     let (send, result) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -215,110 +685,11 @@ pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progr
             let _ = send.send(event);
             ctx.request_repaint();
         };
-        let execute = || -> io::Result<bool> {
-            let path = &cache.source;
-            // Leave arbitrary tools and explicit output paths under recipe control.
-            let isolated = recipe.steps.iter().all(|s| {
-                (engine(s) || program(s) == "biber")
-                    && !s.args.iter().any(|a| {
-                        a.contains("output-directory")
-                            || a.contains("aux-directory")
-                            || a.contains("jobname")
-                    })
-            });
-            let output = if isolated {
-                cache.output()
-            } else {
-                path.clone()
-            };
-            let input = if draft {
-                cache.draft_file()?
-            } else {
-                path.clone()
-            };
-            let mut last_engine = None;
-            for (index, step) in recipe.steps.iter().enumerate() {
-                if isolated && skip_step(step, last_engine, &output) {
-                    emit(Progress::Skipped(
-                        index + 1,
-                        recipe.steps.len(),
-                        step.program.clone(),
-                    ));
-                    continue;
-                }
-                emit(Progress::Step(
-                    index + 1,
-                    recipe.steps.len(),
-                    step.program.clone(),
-                ));
-                // Arguments have already been tokenized. Expand each placeholder only
-                // after splitting so filenames containing spaces stay in one argument.
-                let mut command = Command::new(&step.program);
-                if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    command.current_dir(dir);
-                }
-                if isolated {
-                    let directory = cache.directory.path().to_string_lossy();
-                    if engine(step) {
-                        command.arg(format!("-output-directory={directory}"));
-                    } else {
-                        command
-                            .arg(format!("--input-directory={directory}"))
-                            .arg(format!("--output-directory={directory}"));
-                    }
-                }
-                last_engine = engine(step).then_some(step);
-                if engine(step) && !step.args.iter().any(|arg| arg.contains("synctex")) {
-                    command.arg("-synctex=1");
-                }
-                for arg in &step.args {
-                    if draft && arg == "%DOC%" {
-                        command.arg(&input);
-                    } else {
-                        command.arg(expand(arg, path));
-                    }
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    command.creation_flags(0x08000000);
-                }
-                let mut child = command
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()?;
-                let stdout = child.stdout.take().unwrap();
-                let stderr = child.stderr.take().unwrap();
-                std::thread::scope(|scope| {
-                    let read = |input: &mut dyn io::Read| {
-                        for bytes in BufReader::new(input).split(b'\n').map_while(Result::ok) {
-                            emit(Progress::Line(
-                                String::from_utf8_lossy(&bytes)
-                                    .trim_end_matches('\r')
-                                    .to_owned(),
-                            ));
-                        }
-                    };
-                    scope.spawn(move || read(&mut { stdout }));
-                    read(&mut { stderr });
-                });
-                if !child.wait()?.success() {
-                    return Ok(false);
-                }
-            }
-            if isolated && !draft && output.with_extension("pdf").is_file() {
-                crate::config::write_file(&path.with_extension("pdf"), |target| {
-                    io::copy(&mut fs::File::open(output.with_extension("pdf"))?, target)?;
-                    Ok(())
-                })?;
-            }
-            Ok(true)
-        };
-        emit(Progress::Done(execute()));
+        emit(Progress::Done(pipeline(&cache, &config, &emit)));
     });
     result
 }
+
 #[test]
 fn placeholders_preserve_spaces() {
     assert_eq!(
@@ -326,98 +697,6 @@ fn placeholders_preserve_spaces() {
         "a b.tex a b"
     );
 }
-use regex::Regex;
-use std::{
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
-#[derive(Clone, Debug)]
-pub struct Diagnostic {
-    pub path: Option<PathBuf>,
-    pub line: usize,
-    pub column: usize,
-    pub warning: bool,
-    pub message: String,
-    pub compiler: bool,
-    pub length: usize,
-}
-static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(error|warning):\s*)?(.+?\.(?:tex|sty|cls|bib)):(\d+):(?:(\d+):)?\s*(.*)")
-        .unwrap()
-});
-static LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:on input line |^l\.|at lines? )(\d+)").unwrap());
-pub fn parse(path: &Path, text: &str) -> Vec<Diagnostic> {
-    let mut result = Vec::new();
-    let mut pending = None;
-    for line in text.lines().map(str::trim) {
-        let lower = line.to_lowercase();
-        let mut file = path.to_owned();
-        let mut column = 1;
-        let (number, message) = if let Some(c) = LOCATION.captures(line) {
-            file = path
-                .parent()
-                .unwrap_or(Path::new("."))
-                .join(c[2].trim_start_matches("./"));
-            column = c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
-            (c[3].parse().unwrap_or(1), c[5].to_owned())
-        } else if let Some(msg) = line.strip_prefix("! ") {
-            pending = Some(msg.to_owned());
-            continue;
-        } else if line.starts_with("l.")
-            || lower.contains("warning:")
-            || lower.starts_with("error:")
-            || lower.contains("full \\")
-        {
-            let n = LINE
-                .captures(line)
-                .and_then(|c| c[1].parse().ok())
-                .unwrap_or(1);
-            (
-                n,
-                if line.starts_with("l.") {
-                    pending.take().unwrap_or_else(|| line.into())
-                } else {
-                    line.into()
-                },
-            )
-        } else {
-            continue;
-        };
-        result.push(Diagnostic {
-            path: Some(file),
-            line: number.max(1),
-            column: column.max(1),
-            message,
-            warning: lower.contains("warning") || lower.contains("full \\"),
-            compiler: true,
-            length: 1,
-        });
-    }
-    if let Some(message) = pending {
-        result.push(Diagnostic {
-            path: Some(path.to_owned()),
-            line: 1,
-            column: 1,
-            message,
-            warning: false,
-            compiler: true,
-            length: 1,
-        });
-    }
-    result
-}
-#[test]
-fn file_and_log_positions() {
-    let d = parse(
-        Path::new("main.tex"),
-        "error: main.tex:7:3: Missing token\n! Undefined command\nl.21 \\bad\nLaTeX Warning: Reference on input line 15.",
-    );
-    assert_eq!((d[0].line, d[0].column), (7, 3));
-    assert_eq!(d[1].line, 21);
-    assert!(d[2].warning);
-}
-
 #[test]
 fn failed_recipe_halts_and_reports_progress() {
     use crate::config::{CompileStep, Config};
@@ -438,7 +717,12 @@ fn failed_recipe_halts_and_reports_progress() {
     let result = run(
         &egui::Context::default(),
         &c,
-        Cache::new(tmp.path().join("test.tex"), Run::Full).unwrap(),
+        Cache {
+            directory: tmp.path().to_owned(),
+            source: tmp.path().join("test.tex"),
+            root: None,
+            mode: BuildMode::Full,
+        },
     );
     let mut steps = Vec::new();
     let mut logged = false;
@@ -448,6 +732,7 @@ fn failed_recipe_halts_and_reports_progress() {
             .unwrap()
         {
             Progress::Step(i, _, _) => steps.push(i),
+            Progress::Diagnostics(_) => {}
             Progress::Skipped(..) => panic!("Unexpected skipped command"),
             Progress::Line(line) => logged |= line.contains("rustc"),
             Progress::Done(outcome) => {
@@ -458,49 +743,6 @@ fn failed_recipe_halts_and_reports_progress() {
     }
     assert!(logged);
     assert_eq!(steps, [1, 2]);
-}
-
-#[test]
-fn draft_injection_keeps_source_and_line_numbers_intact() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("a b.tex");
-    let text = "\u{feff}%&lualatex\r\n\\documentclass{article}\n\\begin{document}";
-    fs::write(&path, text).unwrap();
-    let cache = Cache::new(path.clone(), Run::Draft).unwrap();
-    let draft = cache.draft_file().unwrap();
-    assert_ne!(path, draft);
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
-    let rendered = fs::read_to_string(&draft).unwrap();
-    assert_eq!(rendered.lines().count(), text.lines().count());
-    assert!(
-        rendered
-            .lines()
-            .nth(1)
-            .unwrap()
-            .starts_with(r"\PassOptionsToPackage{draft}{graphicx}\documentclass")
-    );
-    cache.clear().unwrap();
-    assert!(!draft.exists() && path.exists());
-}
-#[test]
-fn smart_passes_require_current_build_evidence() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("main.tex");
-    let recipes = crate::config::recipe_presets();
-    let steps = &recipes[1].steps;
-    assert!(skip_step(&steps[1], Some(&steps[0]), &path));
-    fs::write(path.with_extension("bcf"), "control").unwrap();
-    assert!(!skip_step(&steps[1], Some(&steps[0]), &path));
-    assert!(!skip_step(&steps[2], Some(&steps[0]), &path));
-    fs::write(path.with_extension("log"), "Output written on main.pdf").unwrap();
-    assert!(skip_step(&steps[3], Some(&steps[2]), &path));
-    assert!(!skip_step(&steps[2], None, &path));
-    fs::write(
-        path.with_extension("log"),
-        "Rerun to get cross-references right.\nOutput written on main.pdf",
-    )
-    .unwrap();
-    assert!(!skip_step(&steps[3], Some(&steps[2]), &path));
 }
 
 #[test]
@@ -526,10 +768,11 @@ fn cleanup_removes_only_build_artifacts_and_the_active_cache() {
     fs::create_dir(&sub).unwrap();
     let main = sub.join("main.tex");
     fs::write(&main, "text").unwrap();
-    let cache = Cache::new(main.clone(), Run::Full).unwrap();
+    let cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
     let bucket = build_directory(&main).unwrap();
+    fs::create_dir_all(&bucket).unwrap();
     fs::write(bucket.join("old.log"), "").unwrap();
-    cache.clear().unwrap();
+    assert_eq!(cache.directory, bucket);
     for file in [
         "main.pdf",
         "main.synctex.gz",
@@ -549,4 +792,431 @@ fn cleanup_removes_only_build_artifacts_and_the_active_cache() {
     for file in ["main.tex", "main.pdf", "other.log.bak"] {
         assert!(sub.join(file).is_file());
     }
+}
+
+#[test]
+fn draft_command_and_cache_flags_keep_paths_intact() {
+    let cache = Cache {
+        directory: "cache dir".into(),
+        source: "book/a b.tex".into(),
+        root: Some("book".into()),
+        mode: BuildMode::Draft,
+    };
+    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    step.args.insert(0, "--output-directory=outside".into());
+    let cmd = arguments(
+        &step,
+        &cache,
+        r"\PassOptionsToPackage{draft}{graphicx}",
+        None,
+        false,
+    );
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+    assert!(args.iter().any(|a| a == "-output-directory=cache dir"));
+    assert!(!args.iter().any(|a| a.contains("outside")));
+    assert_eq!(
+        args.last().unwrap(),
+        r#"\PassOptionsToPackage{draft}{graphicx}\input{"a b.tex"}"#
+    );
+    assert_eq!(cmd.get_current_dir(), Some(Path::new("book")));
+}
+
+#[test]
+fn format_failure_preserves_the_job_log_before_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("main.log");
+    let saved = dir.path().join("fmt_load_error.log");
+    let strings = crate::i18n::Strings::default();
+    let original =
+        b"\xff\r\n! Undefined control sequence.\r\n<argument>\r\nl.27 \\bad\r\n! Another error\r\n";
+    fs::write(&log, original).unwrap();
+    let line = format_failure(&log, "! Console error", &strings);
+    fs::write(&log, "Normal compilation").unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), original);
+    assert!(line.contains(r"! Undefined control sequence. l.27 \bad"));
+    assert!(line.contains("fmt_load_error.log"));
+    assert!(!line.contains("Another error"));
+
+    let output = "! Invalid format\n! Other error\nl.42 \\bad";
+    let line = format_failure(&dir.path().join("missing.log"), output, &strings);
+    assert_eq!(fs::read_to_string(saved).unwrap(), output);
+    assert!(line.contains("! Invalid format"));
+    assert!(!line.contains("l.42"));
+}
+
+#[test]
+fn format_arguments_preload_latex_and_use_the_cached_stem() {
+    let cache = Cache {
+        directory: "cache dir".into(),
+        source: "book/main.tex".into(),
+        root: None,
+        mode: BuildMode::Full,
+    };
+    let input = cache.directory.join("preamble_abc.tex");
+    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    for engine in ["pdflatex", "lualatex", "xelatex"] {
+        step.program = format!("TeX Live/{engine}.exe");
+        let dump = dump_command(&cache, &step, "preamble_abc", &input);
+        let args: Vec<_> = dump.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "-ini",
+                "-interaction=nonstopmode",
+                "-output-directory=cache dir",
+                "-jobname=preamble_abc",
+                &format!("&{engine}"),
+                "cache dir/preamble_abc.tex",
+            ]
+        );
+        let run = arguments(&step, &cache, "", Some(&input.with_extension("fmt")), false);
+        assert!(run.get_args().any(|a| a == "-fmt=cache dir/preamble_abc"));
+        assert!(run.get_args().any(|a| a == "-jobname=main"));
+    }
+}
+
+#[test]
+fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache {
+        directory: dir.path().join("cache"),
+        source: dir.path().join("main.tex"),
+        root: None,
+        mode: BuildMode::Full,
+    };
+    let parts = dir.path().join("parts");
+    fs::create_dir(&parts).unwrap();
+    fs::write(
+        &cache.source,
+        r"% \usepackage{tikz}
+\include{parts/chapter}",
+    )
+    .unwrap();
+    fs::write(parts.join("chapter.tex"), r"\input{preamble.tex}").unwrap();
+    let preamble = parts.join("preamble.tex");
+    fs::write(&preamble, r"\input{main}").unwrap();
+    assert!(!preamble::prepare_inputs(&cache, true).unwrap());
+    fs::write(
+        &preamble,
+        r"\input{main}\RequirePackage[options]{amsmath, pgfplots}",
+    )
+    .unwrap();
+    assert!(preamble::prepare_inputs(&cache, true).unwrap());
+    assert!(!preamble::prepare_inputs(&cache, false).unwrap());
+    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    step.args.push("-shell-escape".into());
+    let hook = tikz_hook(&cache, "lualatex").unwrap();
+    assert!(cache.directory.join("tikz").is_dir());
+    assert!(hook.contains(&format!("prefix={}/tikz/", tex_path(&cache.directory))));
+    assert!(hook.contains(r#"lualatex \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode -jobname "\image" "\texsource""#));
+    let cmd = arguments(&step, &cache, &hook, None, true);
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+    assert_eq!(args.iter().filter(|a| **a == "-shell-escape").count(), 1);
+    assert_eq!(
+        *args.last().unwrap(),
+        format!(r"{hook}\input{{{}}}", tex_path(&cache.source))
+    );
+}
+
+#[test]
+fn rerun_indicators_and_content_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("main.log");
+    assert_eq!(file_hash(&log).unwrap(), None);
+    fs::write(&log, "ok").unwrap();
+    let before = file_hash(&log).unwrap();
+    assert!(!rerun_needed("ok"));
+    for marker in [
+        "Label(s) may have changed",
+        "Rerun to get cross-references right",
+        "Rerun LaTeX",
+        "undefined references",
+    ] {
+        fs::write(&log, marker).unwrap();
+        assert!(rerun_needed(marker));
+        assert_ne!(before, file_hash(&log).unwrap());
+    }
+}
+
+#[test]
+#[ignore = "Requires pdfLaTeX and TikZ"]
+fn external_figures_and_formats() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("main.tex");
+    let cache = Cache::new(path.clone(), BuildMode::Full).unwrap();
+    let mut c = Config::default();
+    c.recipes[0].steps[0].program = "pdflatex".into();
+    c.precompile_preamble = true;
+    fs::write(
+        &path,
+        r"\documentclass{article}
+\begin{document}
+Test
+\end{document}",
+    )
+    .unwrap();
+    let report = |event| {
+        if let Progress::Line(line) = event {
+            println!("{line}")
+        }
+    };
+    assert!(pipeline(&cache, &c, &report).unwrap());
+    let log = fs::read_to_string(cache.output().with_extension("log")).unwrap();
+    assert!(log.contains("preamble_"), "{}", &log[..log.len().min(300)]);
+    // A broken format must not prevent a normal build.
+    let fmt = fs::read_dir(&cache.directory)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "fmt"))
+        .unwrap();
+    fs::write(&fmt, b"invalid format").unwrap();
+    assert!(pipeline(&cache, &c, &report).unwrap());
+    assert!(
+        cache
+            .directory
+            .join("fmt_load_error.log")
+            .metadata()
+            .unwrap()
+            .len()
+            > 0
+    );
+    assert!(pipeline(&cache, &c, &report).unwrap());
+    c.tikz_externalize = true;
+    fs::write(
+        &path,
+        r"\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+\begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}
+\end{document}",
+    )
+    .unwrap();
+    assert!(pipeline(&cache, &c, &report).unwrap());
+    let figure = cache.directory.join("tikz/main-figure0.pdf");
+    assert!(figure.with_extension("dpth").is_file());
+    let modified = figure.metadata().unwrap().modified().unwrap();
+    assert!(pipeline(&cache, &c, &report).unwrap());
+    assert_eq!(figure.metadata().unwrap().modified().unwrap(), modified);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    let published = fs::read(path.with_extension("pdf")).unwrap();
+    c.tikz_externalize = false;
+    c.precompile_preamble = false;
+    fs::create_dir(tmp.path().join("sections")).unwrap();
+    let child = tmp.path().join("sections/first.tex");
+    fs::write(&child, "Line one\n\\undefinedtestmacro\n").unwrap();
+    fs::write(
+        &path,
+        r"\documentclass{article}
+\begin{document}
+\include{sections/first}
+\end{document}",
+    )
+    .unwrap();
+    let errors = std::sync::Mutex::new(Vec::new());
+    assert!(
+        !pipeline(
+            &cache,
+            &c,
+            &|event| if let Progress::Diagnostics(items) = event {
+                *errors.lock().unwrap() = items
+            }
+        )
+        .unwrap()
+    );
+    let errors = errors.into_inner().unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.path.as_ref() == Some(&child) && d.line == 2 && !d.warning),
+        "{errors:?}"
+    );
+    assert!(cache.directory.join("sections/first.aux").is_file());
+    assert_eq!(fs::read(path.with_extension("pdf")).unwrap(), published);
+    clean_build(&path, None).unwrap();
+}
+
+#[test]
+#[ignore = "Requires LuaLaTeX and TikZ"]
+fn lua_reuses_a_format_with_inline_tikz() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main.tex");
+    fs::write(
+        &main,
+        r"\documentclass{article}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usepackage{hyperref}
+\begin{document}
+\begin{tikzpicture}\draw[->] (0,0) -- (1,1);\end{tikzpicture}
+\end{document}",
+    )
+    .unwrap();
+    let cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
+    let config = Config {
+        precompile_preamble: true,
+        ..Default::default()
+    };
+    let build = || {
+        assert!(pipeline(&cache, &config, &|_| {}).unwrap());
+        let log = fs::read_to_string(cache.output().with_extension("log")).unwrap();
+        assert!(log.contains("preamble_"), "{log}");
+        assert!(!cache.directory.join("fmt_load_error.log").exists());
+        assert!(!cache.directory.join("tikz").exists());
+    };
+    build();
+    let fmt = fs::read_dir(&cache.directory)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "fmt"))
+        .unwrap();
+    let modified = fmt.metadata().unwrap().modified().unwrap();
+    build();
+    assert_eq!(fmt.metadata().unwrap().modified().unwrap(), modified);
+    clean_build(&main, None).unwrap();
+}
+
+#[test]
+#[ignore = "Requires LuaLaTeX and TikZ"]
+fn lua_externalizes_an_included_preamble() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main.tex");
+    fs::write(tmp.path().join("preamble.tex"), r"\usepackage{tikz}").unwrap();
+    fs::write(
+        &main,
+        r"\documentclass{article}
+\input{preamble}
+\begin{document}
+Drawing \begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}
+\end{document}",
+    )
+    .unwrap();
+    let cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
+    let config = Config {
+        tikz_externalize: true,
+        precompile_preamble: true,
+        ..Default::default()
+    };
+    let log = std::sync::Mutex::new(String::new());
+    let success = pipeline(&cache, &config, &|event| {
+        if let Progress::Line(line) = event {
+            log.lock().unwrap().push_str(&line);
+        }
+    })
+    .unwrap();
+    let log = log.into_inner().unwrap();
+    assert!(success, "{log}");
+    assert!(log.contains(&crate::i18n::Strings::default().tikz_active));
+    assert!(
+        fs::read_to_string(cache.output().with_extension("log"))
+            .unwrap()
+            .contains("preamble_")
+    );
+    assert!(
+        log.contains("system commands enabled.")
+            && !log.contains("restricted system commands enabled."),
+        "{log}"
+    );
+    let figure = cache.directory.join("tikz/main-figure0.pdf");
+    assert!(
+        figure.is_file() && figure.with_extension("dpth").is_file(),
+        "{log}"
+    );
+    clean_build(&main, None).unwrap();
+}
+
+#[test]
+#[ignore = "Requires LuaLaTeX and fontspec"]
+fn lua_format_with_fontspec() {
+    check_format_with_fontspec("lualatex");
+}
+
+#[test]
+#[ignore = "Requires XeLaTeX and fontspec"]
+fn xe_format_with_fontspec() {
+    check_format_with_fontspec("xelatex");
+}
+
+#[cfg(test)]
+fn check_format_with_fontspec(engine: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("book.tex");
+    fs::write(
+        &main,
+        r"\documentclass{article}
+\usepackage{amsmath}
+\usepackage{fontspec}
+\begin{document}
+\section{Test}\label{test}First.
+\newpage
+Second, see \ref{test}.
+\end{document}",
+    )
+    .unwrap();
+    let cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
+    let mut config = Config::default();
+    config.recipes[0].steps[0].program = engine.into();
+    config.precompile_preamble = true;
+    assert!(pipeline(&cache, &config, &|_| {}).unwrap());
+    let log = fs::read_to_string(cache.output().with_extension("log")).unwrap();
+    assert!(log.contains("preamble_"), "{}", &log[..log.len().min(300)]);
+    clean_build(&main, None).unwrap();
+}
+
+#[test]
+fn draft_only_runs_the_primary_engine() {
+    let mut config = Config::default();
+    config.active_recipe = config.recipes[1].name.clone();
+    config.precompile_preamble = true;
+    let main = PathBuf::from("main.tex");
+    let cache = Cache::new(main, BuildMode::Draft).unwrap();
+    let steps = build_steps(&cache, &config, &crate::i18n::Strings::default()).unwrap();
+    assert_eq!(steps, &config.recipes[1].steps[..1]);
+    config.draft_resolve_references = true;
+    let steps = build_steps(&cache, &config, &crate::i18n::Strings::default()).unwrap();
+    assert_eq!(steps, &config.recipes[1].steps);
+}
+
+#[test]
+fn draft_visibility_is_independent_of_full_builds() {
+    let mut config = Config::default();
+    let prefix = draft_prefix(BuildMode::Draft, &config);
+    assert!(prefix.contains("{graphicx}") && prefix.contains("{listings}"));
+    assert!(prefix.contains("{tikzpicture}") && !prefix.contains("{table}"));
+    config.draft_show_images = true;
+    config.draft_show_listings = true;
+    config.draft_show_tikz = true;
+    assert!(draft_prefix(BuildMode::Draft, &config).is_empty());
+    config.draft_show_tables = false;
+    assert!(draft_prefix(BuildMode::Draft, &config).contains("{table}"));
+    assert!(draft_prefix(BuildMode::Full, &config).is_empty());
+}
+
+#[test]
+fn pruning_uses_nested_activity_then_evicts_oldest_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let make = |n: usize| {
+        let path = root.join(format!("{n:024x}"));
+        fs::create_dir_all(path.join("tikz")).unwrap();
+        fs::write(path.join("tikz/output.pdf"), b"1234").unwrap();
+        path
+    };
+    let expired = make(1);
+    let older = make(2);
+    let newer = make(3);
+    let now = SystemTime::now() + RETENTION + Duration::from_secs(86400);
+    for (path, age) in [(&older, 3600), (&newer, 60)] {
+        fs::File::options()
+            .write(true)
+            .open(path.join("tikz/output.pdf"))
+            .unwrap()
+            .set_modified(now - Duration::from_secs(age))
+            .unwrap();
+    }
+    prune(root, now, 100).unwrap();
+    assert!(!expired.exists() && older.exists() && newer.exists());
+    prune(root, now, 4).unwrap();
+    assert!(!older.exists() && newer.exists());
 }

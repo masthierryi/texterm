@@ -53,6 +53,11 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
             .map_or(value.as_str(), |x| x.1);
         let width = ui.available_width();
         let button = super::widgets::dropdown_button(ui, text, width);
+        let width = width.max(super::widgets::label_width(
+            ui,
+            items.iter().map(|(_, name)| *name),
+            56.,
+        ));
         egui::Popup::menu(&button).width(width).show(|ui| {
             let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
             ui.set_width(inner);
@@ -61,10 +66,7 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
                 .show(ui, |ui| {
                     ui.set_width((inner - 12.).max(32.));
                     for &(id, name) in items {
-                        if ui
-                            .add(egui::Button::selectable(value == id, name).truncate())
-                            .clicked()
-                        {
+                        if super::widgets::row(ui, name, "", Some(Some(value == id))).clicked() {
                             *value = id.into();
                             ui.close();
                         }
@@ -119,7 +121,13 @@ fn category(ui: &mut Ui, title: &str) {
     ui.separator();
     ui.add_space(3.);
 }
-pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<bool> {
+pub enum SettingsAction {
+    Save,
+    Cancel,
+    ClearProject,
+}
+
+pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
     let available_rect = ctx.content_rect();
@@ -133,6 +141,7 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
             .id_salt("settings_tabs")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    let palette = theme::palette(c);
                     for (index, label) in [
                         &s.general,
                         &s.editor_tab,
@@ -143,25 +152,20 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     .iter()
                     .enumerate()
                     {
-                        let active = *tab == index;
-                        let text = egui::RichText::new(label.as_str()).strong();
-                        if ui
-                            .add(
-                                egui::Button::new(text)
-                                    .selected(active)
-                                    .min_size(egui::vec2(0., 21.)),
-                            )
-                            .clicked()
-                        {
+                        if super::widgets::tab(ui, palette, label, *tab == index).clicked() {
                             *tab = index;
                         }
                     }
                 });
             });
         ui.separator();
-        let footer = ui.spacing().interact_size.y.max(
-            ui.text_style_height(&egui::TextStyle::Button) + 2. * ui.spacing().button_padding.y,
-        ) + ui.spacing().item_spacing.y;
+        let footer = ui
+            .spacing()
+            .interact_size
+            .y
+            .max(c.ui_font_size * 1.4)
+            .ceil()
+            + ui.spacing().item_spacing.y;
         super::widgets::hover_scrollbar(ui, c.scrollbar_width);
         egui::ScrollArea::vertical()
             .id_salt(("settings_body", *tab))
@@ -202,6 +206,13 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     ] {
                         toggle(ui, label, value);
                     }
+                    toggle(ui, &s.show_column_guide, &mut c.show_column_guide);
+                    row(ui, &s.column_guide_position, |ui| {
+                        slider(ui, &mut c.column_guide_position, 1..=1000);
+                    });
+                    row(ui, &s.column_guide_width, |ui| {
+                        slider(ui, &mut c.column_guide_width, 0.5..=8.0);
+                    });
                     category(ui, &s.caret_settings);
                     toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
                     let cursor = theme::palette(c).cursor;
@@ -245,12 +256,16 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     row(ui, &s.tab_sizing, |ui| {
                         use crate::config::TabSizing;
                         ui.horizontal_wrapped(|ui| {
-                            ui.selectable_value(&mut c.tab_sizing, TabSizing::FitText, &s.fit_text);
-                            ui.selectable_value(
-                                &mut c.tab_sizing,
-                                TabSizing::EqualWidth,
-                                &s.equal_width,
-                            );
+                            for (mode, label) in [
+                                (TabSizing::FitText, &s.fit_text),
+                                (TabSizing::EqualWidth, &s.equal_width),
+                            ] {
+                                if super::widgets::choice_button(ui, c, label, c.tab_sizing == mode)
+                                    .clicked()
+                                {
+                                    c.tab_sizing = mode;
+                                }
+                            }
                         });
                     });
                     choice(
@@ -338,13 +353,80 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                 3 => {
                     category(ui, &s.latex_mode);
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut c.inline_preview, false, &s.compiler_mode);
-                        ui.selectable_value(&mut c.inline_preview, true, &s.toggle_preview);
+                        for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)]
+                        {
+                            if super::widgets::choice_button(ui, c, label, c.inline_preview == mode)
+                                .clicked()
+                            {
+                                c.inline_preview = mode;
+                            }
+                        }
                     });
                     category(ui, &s.compiler_mode);
                     let mut items = vec![("last_used", s.last_used.as_str())];
                     items.extend(c.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
                     choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
+                    toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
+                    category(ui, &s.draft_options);
+                    toggle(ui, &s.draft_show_images, &mut c.draft_show_images);
+                    toggle(ui, &s.draft_show_tikz, &mut c.draft_show_tikz);
+                    toggle(ui, &s.draft_show_tables, &mut c.draft_show_tables);
+                    toggle(ui, &s.draft_show_listings, &mut c.draft_show_listings);
+                    toggle(
+                        ui,
+                        &s.draft_resolve_references,
+                        &mut c.draft_resolve_references,
+                    );
+                    ui.add_space(9.);
+                    let expanded = ui
+                        .horizontal_wrapped(|ui| {
+                            let color = ui.visuals().selection.stroke.color;
+                            ui.label(
+                                egui::RichText::new(&s.cache_options)
+                                    .strong()
+                                    .size(16.)
+                                    .color(color),
+                            );
+                            super::widgets::info_badge(ui, c, &s.cache_badge, &s.cache_info)
+                        })
+                        .inner;
+                    if expanded {
+                        ui.add(egui::Label::new(&s.cache_info).wrap());
+                    }
+                    ui.separator();
+                    toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
+                    ui.horizontal_wrapped(|ui| {
+                        use crate::compiler::runner;
+                        if super::widgets::tool_text(ui, c, &s.clean_build).clicked() {
+                            result = Some(SettingsAction::ClearProject);
+                        }
+                        let clear = super::widgets::tool_text(ui, c, &s.clear_caches).clicked();
+                        let id = egui::Id::new("settings_cache_usage");
+                        let cached = ctx.data(|data| data.get_temp::<String>(id));
+                        let label = if !clear && let Some(label) = cached {
+                            label
+                        } else {
+                            let result = if clear {
+                                runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                            } else {
+                                runner::cache_usage()
+                            };
+                            let label = match result {
+                                Ok(bytes) => format!(
+                                    "{}: {:.1} {}",
+                                    s.cache_usage,
+                                    bytes as f64 / 1048576.,
+                                    s.cache_unit
+                                ),
+                                Err(error) => format!("{}: {}", s.cache_error, error),
+                            };
+                            ctx.data_mut(|data| data.insert_temp(id, label.clone()));
+                            label
+                        };
+                        ui.label(label);
+                    });
+                    toggle(ui, &s.precompile_preamble, &mut c.precompile_preamble);
+                    toggle(ui, &s.tikz_externalize, &mut c.tikz_externalize);
                     subsection(ui, &s.images);
                     row(ui, &s.image_default_dir, |ui| {
                         ui.add(
@@ -456,18 +538,25 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                 ui.label(&s.width_error);
             }
             if ui
-                .add_enabled(c.valid_width(), egui::Button::new(&s.save))
+                .add_enabled_ui(c.valid_width(), |ui| {
+                    super::widgets::tool_text(ui, c, &s.save)
+                })
+                .inner
                 .clicked()
                 || (shortcut && c.valid_width())
             {
-                result = Some(true)
+                result = Some(SettingsAction::Save)
             }
-            if ui.button(&s.cancel).clicked() {
-                result = Some(false)
+            if super::widgets::tool_text(ui, c, &s.cancel).clicked() {
+                result = Some(SettingsAction::Cancel)
             }
         });
     });
-    result.or_else(|| modal.should_close().then_some(false))
+    let result = result.or_else(|| modal.should_close().then_some(SettingsAction::Cancel));
+    if result.is_some() || *tab != 3 {
+        ctx.data_mut(|data| data.remove::<String>(egui::Id::new("settings_cache_usage")));
+    }
+    result
 }
 
 #[test]

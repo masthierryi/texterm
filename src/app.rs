@@ -54,6 +54,7 @@ pub struct Texterm {
     active: usize,
     completion: Option<crate::editor::autocomplete::Completion>,
     analyzer: crate::editor::linter::Analyzer,
+    live: crate::compiler::diagnostics::Live,
     find: Option<crate::ui::Find>,
     standard: StandardKeyHandler,
     vim: VimKeyHandler,
@@ -63,7 +64,7 @@ pub struct Texterm {
     tabstops: Option<Tabstops>,
     notices: Option<String>,
     build_status: Option<String>,
-    queued_compile: Option<PathBuf>,
+    queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
     build_cache: Option<runner::Cache>,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
@@ -94,7 +95,6 @@ pub struct Texterm {
     tree: Tree,
     compiler_tab: bool,
     build_log: String,
-    step_log: String,
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
@@ -203,6 +203,7 @@ impl Texterm {
             standard: StandardKeyHandler::default(),
             completion: None,
             analyzer: Default::default(),
+            live: Default::default(),
             find: None,
             vim: VimKeyHandler::default(),
             snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
@@ -242,7 +243,6 @@ impl Texterm {
             tree: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
-            step_log: String::new(),
             compiler_issues: vec![],
             issues: vec![],
             autosave: None,
@@ -284,6 +284,7 @@ impl Texterm {
         if config.language != self.config.language {
             self.fast_preview = Default::default();
             self.analyzer = Default::default();
+            self.live = Default::default();
             self.strings = Strings::load(&config.language);
             ctx.send_viewport_cmd(ViewportCommand::Title(self.strings.app_title.clone()));
         }
@@ -309,6 +310,9 @@ impl Texterm {
         {
             self.tabstops = None;
             self.buffers[self.active].snippet_session = Default::default();
+        }
+        if config.precompile_preamble != self.config.precompile_preamble {
+            runner::clear_rejected();
         }
         if !config.compile_on_save {
             self.queued_compile = None;
@@ -498,23 +502,24 @@ impl Texterm {
         let saved = self.write_buffer(index, ask);
         if saved
             && self.config.compile_on_save
-            && self.buffers[index].kind == BufferKind::Tex
-            && self.buffers[index]
-                .path
-                .as_deref()
-                .is_some_and(crate::project::tex)
+            && let Some(path) = self.buffers[index].path.as_deref()
+            && (crate::project::tex(path) || bibliography(path))
         {
-            self.queued_compile = if index == 0 {
-                self.build_path()
+            let main = if index == 0 {
+                self.build_path().unwrap_or_else(|| path.to_owned())
             } else {
-                self.buffers[index].path.as_deref().map(|p| {
-                    crate::project::resolve_main_tex(
-                        p,
-                        self.project.project_root.as_deref(),
-                        self.project.manual_main_tex.as_deref(),
-                    )
-                })
+                crate::project::resolve_main_tex(
+                    path,
+                    self.project.project_root.as_deref(),
+                    self.project.manual_main_tex.as_deref(),
+                )
             };
+            if crate::project::tex(&main) {
+                self.queued_compile = Some((
+                    main,
+                    std::time::Instant::now() + std::time::Duration::from_millis(800),
+                ));
+            }
         }
         saved
     }
@@ -752,7 +757,7 @@ impl Texterm {
         }
     }
 
-    fn build(&mut self, ctx: &Context, mode: runner::Run) {
+    fn build(&mut self, ctx: &Context, mode: runner::BuildMode) {
         if self.build.is_some() {
             return;
         }
@@ -760,7 +765,12 @@ impl Texterm {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
         }
-        if let Some(root) = self.project.project_root.clone() {
+        if let Some(root) = self
+            .project
+            .project_root
+            .clone()
+            .or_else(|| self.build_path()?.parent().map(Path::to_owned))
+        {
             for i in 1..self.buffers.len() {
                 if self.buffers[i].dirty
                     && self.buffers[i]
@@ -780,8 +790,8 @@ impl Texterm {
         self.queued_compile = None;
         self.run_recipe(ctx, path, mode);
     }
-    fn run_recipe(&mut self, ctx: &Context, path: PathBuf, mode: runner::Run) {
-        let cache = match runner::Cache::new(path.clone(), mode) {
+    fn run_recipe(&mut self, ctx: &Context, path: PathBuf, mode: runner::BuildMode) {
+        let mut cache = match runner::Cache::new(path.clone(), mode) {
             Ok(cache) => cache,
             Err(error) => {
                 self.report(&self.strings.compiler_error.clone(), &error.to_string());
@@ -792,8 +802,8 @@ impl Texterm {
         self.compiler_issues.clear();
         self.compiler_tab = true;
         self.build_log.clear();
-        self.step_log.clear();
         let selected = self.config.selected_recipe().name.clone();
+        cache.root = self.project.project_root.clone();
         let result = runner::run(ctx, &self.config, cache.clone());
         if selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
@@ -818,36 +828,33 @@ impl Texterm {
                 break;
             };
             if self.build_path().as_ref() != Some(&path) {
-                self.build = None;
-                self.build_status = None;
-                return;
+                if matches!(event, runner::Progress::Done(_)) {
+                    self.build = None;
+                    self.build_status = None;
+                    return;
+                }
+                continue;
             }
             match event {
+                runner::Progress::Diagnostics(items) => self.compiler_issues = items,
                 runner::Progress::Line(line) => {
-                    for log in [&mut self.step_log, &mut self.build_log] {
-                        log.push_str(&line);
-                        log.push('\n');
-                    }
+                    self.build_log.push_str(&line);
+                    self.build_log.push('\n');
                 }
                 runner::Progress::Skipped(i, n, program) => {
                     self.build_log.push_str(&format!(
-                        "\n{} {i}/{n}  {program}\n",
+                        "\n{} [{i}/{n}]  {program}\n",
                         self.strings.step_skipped
                     ));
                 }
                 runner::Progress::Step(i, n, program) => {
-                    self.compiler_issues
-                        .extend(runner::parse(&path, &self.step_log));
-                    self.step_log.clear();
-                    let status = format!("{} {i}/{n}  {program}", self.strings.step);
+                    let status = format!("{} [{i}/{n}]  {program}", self.strings.step);
                     self.build_log.push_str(&format!("\n{status}\n"));
                     self.build_status = Some(status);
                 }
                 runner::Progress::Done(result) => {
                     let finished = self.build.take().unwrap();
-                    let issues = runner::parse(&path, &self.step_log);
-                    let has_error = issues.iter().any(|d| !d.warning);
-                    self.compiler_issues.extend(issues);
+                    let has_error = self.compiler_issues.iter().any(|d| !d.warning);
                     if matches!(result, Ok(true)) {
                         self.viewer.selected = None;
                         self.build_cache = Some(finished.cache);
@@ -1043,8 +1050,8 @@ impl Texterm {
                 self.save(self.active);
                 return;
             }
-            Action::Compile => return self.build(ctx, runner::Run::Full),
-            Action::DraftRun => return self.build(ctx, runner::Run::Draft),
+            Action::Compile => return self.build(ctx, runner::BuildMode::Full),
+            Action::DraftRun => return self.build(ctx, runner::BuildMode::Draft),
             Action::CleanBuild => {
                 if self.build.is_some() {
                     self.build_status = Some(self.strings.cache_busy.clone());
@@ -1609,13 +1616,15 @@ impl Texterm {
         self.project.main_tex = document
             .path
             .as_deref()
-            .filter(|p| crate::project::tex(p))
+            .filter(|p| crate::project::tex(p) || bibliography(p))
             .map(|p| {
                 crate::project::resolve_source(
                     p,
                     self.project.project_root.as_deref(),
                     self.project.manual_main_tex.as_deref(),
-                    Some(&document.rope.to_string()),
+                    (!bibliography(p))
+                        .then(|| document.rope.to_string())
+                        .as_deref(),
                 )
             });
     }
@@ -2066,13 +2075,19 @@ impl Texterm {
         let buffer = &mut self.buffers[self.active];
         let kind = buffer.kind;
         if let Some(find) = &mut self.find {
-            if find.show(ui, buffer, &self.strings, &mut self.reveal_cursor) {
+            if find.show(
+                ui,
+                buffer,
+                &self.strings,
+                &mut self.reveal_cursor,
+                &self.config,
+            ) {
                 self.find = None;
                 self.focus_editor = true;
             }
         }
         if kind != BufferKind::Tex {
-            if ui.small_button(&self.strings.help_button).clicked() {
+            if ui::widgets::tool_text(ui, &self.config, &self.strings.help_button).clicked() {
                 self.help_banner_expanded = !self.help_banner_expanded;
                 self.focus_editor = true;
             }
@@ -2273,6 +2288,10 @@ impl Texterm {
                 ui.set_clip_rect(clip);
                 let left = ui.cursor().left();
                 let line_shape = ui.painter().add(egui::Shape::Noop);
+                let guide = self
+                    .config
+                    .show_column_guide
+                    .then(|| ui.painter().add(egui::Shape::Noop));
                 let output = ui
                     .horizontal_top(|ui| {
                         ui.visuals_mut().text_cursor.stroke = egui::Stroke::NONE;
@@ -2297,6 +2316,17 @@ impl Texterm {
                             .show(ui)
                     })
                     .inner;
+                if let Some(guide) = guide {
+                    let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+                    let x = output.galley_pos.x + self.config.column_guide_position as f32 * cell;
+                    ui.painter().set(
+                        guide,
+                        egui::Shape::line_segment(
+                            [pos2(x, clip.top()), pos2(x, clip.bottom())],
+                            (self.config.column_guide_width, palette.border),
+                        ),
+                    );
+                }
                 let mut blank = clip;
                 blank.min.y = blank
                     .top()
@@ -2610,11 +2640,6 @@ impl Texterm {
                         let control = ui
                             .interact(hit, id.with(("fold", index)), egui::Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand);
-                        let color = if control.hovered() || collapsed {
-                            palette.accent
-                        } else {
-                            palette.muted
-                        };
                         let marker = Rect::from_center_size(hit.center(), egui::Vec2::splat(11.));
                         if control.hovered() && !collapsed {
                             let bottom = canvas_top + cache.top(view.display_line(*end) + 1);
@@ -2624,17 +2649,17 @@ impl Texterm {
                                 (1., palette.accent.gamma_multiply(0.55)),
                             );
                         }
-                        painter.rect_stroke(
-                            marker,
-                            self.config.corner_radius.min(5),
-                            (1., color),
-                            egui::StrokeKind::Inside,
+                        use ui::widgets::Marker;
+                        ui::widgets::marker(
+                            painter,
+                            &control,
+                            &self.config,
+                            if collapsed {
+                                Marker::Plus
+                            } else {
+                                Marker::Minus
+                            },
                         );
-                        let center = marker.center();
-                        painter.hline(center.x - 2.5..=center.x + 2.5, center.y, (1., color));
-                        if collapsed {
-                            painter.vline(center.x, center.y - 2.5..=center.y + 2.5, (1., color));
-                        }
                         if control.clicked() {
                             toggle = Some(index)
                         }
@@ -2788,7 +2813,7 @@ impl Texterm {
             "editor_tabs",
             &tabs,
             self.active,
-            self.config.tab_sizing,
+            &self.config,
             &self.strings,
         ) else {
             return;
@@ -2811,9 +2836,9 @@ impl Texterm {
         }
     }
     fn clean_build(&mut self) -> io::Result<()> {
-        if let Some(cache) = self.build_cache.take() {
-            cache.clear()?;
-        }
+        self.sync_index = None;
+        self.build_cache = None;
+        self.queued_compile = None;
         if let Some(main) = self.build_path().filter(|p| crate::project::tex(p)) {
             runner::clean_build(&main, self.project.project_root.as_deref())?;
         }
@@ -2825,15 +2850,6 @@ impl Texterm {
         self.viewer.selected = None;
         self.pdf = PdfView::default();
         self.sync_index = None;
-        if let Some(main) = self.build_path()
-            && self
-                .build_cache
-                .as_ref()
-                .and_then(|cache| cache.pdf(&main))
-                .is_some_and(|p| !p.is_file())
-        {
-            self.build_cache = None;
-        }
     }
 
     fn compiled_tab(&self) -> Option<PathBuf> {
@@ -2850,7 +2866,7 @@ impl Texterm {
             && !self.viewer.tabs(
                 ui,
                 self.compiled_tab().as_deref(),
-                self.config.tab_sizing,
+                &self.config,
                 &self.strings,
             )
         {
@@ -2858,11 +2874,11 @@ impl Texterm {
             return Rect::NOTHING;
         }
         let source = self.viewer.selected.clone().or_else(|| self.build_path());
-        let path = self.viewer.selected.clone().or_else(|| {
-            source
-                .as_deref()
-                .map(|source| runner::viewer_path(source, self.build_cache.as_ref()))
-        });
+        let path = self
+            .viewer
+            .selected
+            .clone()
+            .or_else(|| source.as_deref().map(|source| source.with_extension("pdf")));
         let (canvas, toggle) = self.pdf.show(
             ui,
             source,
@@ -2899,8 +2915,13 @@ impl Texterm {
             && let Some(conflict) = &mut self.image_conflict
         {
             use crate::editor::clipboard_image::Decision;
-            match ui::image_conflict::show(ctx, conflict, &self.strings, &self.strings.image_exists)
-            {
+            match ui::image_conflict::show(
+                ctx,
+                conflict,
+                &self.strings,
+                &self.strings.image_exists,
+                &self.config,
+            ) {
                 Some(Decision::Cancel) => {
                     self.image_conflict = None;
                     self.focus_editor = true;
@@ -2919,12 +2940,21 @@ impl Texterm {
             && self.pending.is_none()
             && let Some(draft) = &mut self.settings
         {
-            if let Some(save) =
-                crate::ui::settings_modal::show(ctx, draft, &self.strings, &mut self.settings_tab)
+            use crate::ui::settings_modal::{self, SettingsAction};
+            if let Some(action) =
+                settings_modal::show(ctx, draft, &self.strings, &mut self.settings_tab)
             {
-                if save {
-                    let draft = draft.clone();
-                    self.persist(draft, ctx);
+                match action {
+                    SettingsAction::ClearProject => {
+                        self.action(Action::CleanBuild, ctx);
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::Save => {
+                        let draft = draft.clone();
+                        self.persist(draft, ctx);
+                    }
+                    SettingsAction::Cancel => {}
                 }
                 if self.notices.is_none() {
                     self.settings = None;
@@ -2935,7 +2965,10 @@ impl Texterm {
         }
         if self.notices.is_none() && self.pending.is_none() {
             let tree_modal = self.tree.query.is_some() || self.tree.edit.is_some();
-            if let Some(request) = self.tree.modal(ctx, &self.strings, &self.project) {
+            if let Some(request) = self
+                .tree
+                .modal(ctx, &self.strings, &self.project, &self.config)
+            {
                 self.project_request(request);
                 self.focus_editor = true;
             }
@@ -2977,7 +3010,8 @@ impl Texterm {
                         if matches!(action, Action::Guide | Action::About) {
                             ui.separator();
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.button(&self.strings.close).clicked()
+                                ui::widgets::tool_text(ui, &self.config, &self.strings.close)
+                                    .clicked()
                             })
                             .inner
                         } else {
@@ -2999,7 +3033,7 @@ impl Texterm {
                     .show(ui, |ui| {
                         ui.label(notice);
                     });
-                ui.button(&self.strings.close).clicked()
+                ui::widgets::tool_text(ui, &self.config, &self.strings.close).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.notices = None;
@@ -3047,11 +3081,15 @@ impl Texterm {
                 }
                 ui.add_space(10.);
                 ui.horizontal(|ui| {
-                    if ui.button(&self.strings.save).clicked() {
+                    if ui::widgets::tool_text(ui, &self.config, &self.strings.save).clicked() {
                         Some(0)
-                    } else if ui.button(&self.strings.discard).clicked() {
+                    } else if ui::widgets::tool_text(ui, &self.config, &self.strings.discard)
+                        .clicked()
+                    {
                         Some(1)
-                    } else if ui.button(&self.strings.cancel).clicked() {
+                    } else if ui::widgets::tool_text(ui, &self.config, &self.strings.cancel)
+                        .clicked()
+                    {
                         Some(2)
                     } else {
                         None
@@ -3096,9 +3134,11 @@ impl Texterm {
                         ui::pdf_cheatsheet_modal::show(ui, &self.strings, &self.bindings, true);
                     });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let close = ui.button(&self.strings.got_it).clicked();
+                    let close =
+                        ui::widgets::tool_text(ui, &self.config, &self.strings.got_it).clicked();
                     let disable = self.config.show_hints_on_startup
-                        && ui.button(&self.strings.dont_show_again).clicked();
+                        && ui::widgets::tool_text(ui, &self.config, &self.strings.dont_show_again)
+                            .clicked();
                     (close, disable)
                 })
                 .inner
@@ -3377,7 +3417,8 @@ impl eframe::App for Texterm {
                     }
                     [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
                 } else {
-                    let height = (bounds.bottom() - pos.y).clamp(90., 450.);
+                    let limit = (bounds.height() - 40.).clamp(90., 450.);
+                    let height = (bounds.bottom() - pos.y).clamp(90., limit);
                     let y = bounds.bottom() - height;
                     if !ctx.input(|i| i.pointer.primary_down()) {
                         self.config.problems_panel_height = height;
@@ -3386,13 +3427,7 @@ impl eframe::App for Texterm {
                 };
                 if ctx.input(|i| i.pointer.primary_down()) {
                     self.resize_cache.paint(ui, ui.max_rect());
-                    let bg = crate::theme::palette(&self.config).bg;
-                    let ink = if bg.intensity() < 0.5 {
-                        egui::Color32::WHITE
-                    } else {
-                        egui::Color32::BLACK
-                    };
-                    ui.painter().line_segment(edge, egui::Stroke::new(1.5, ink));
+                    ui::widgets::pane_separator(ui, edge, crate::theme::palette(&self.config), 1.);
                     ctx.set_cursor_icon(if vertical {
                         CursorIcon::ResizeHorizontal
                     } else {
@@ -3436,6 +3471,14 @@ impl eframe::App for Texterm {
         self.analyzer
             .update(&ctx, &self.buffers[self.active], &self.strings);
         self.issues = self.analyzer.diagnostics(self.active());
+        self.live.extend(
+            &ctx,
+            self.build_path().as_deref(),
+            &self.buffers,
+            self.active,
+            &self.strings,
+            &mut self.issues,
+        );
         self.issues.extend(self.compiler_issues.iter().cloned());
         ui.visuals_mut().override_text_color = Some(crate::theme::palette(&self.config).fg);
         ui.visuals_mut().selection.bg_fill = crate::theme::palette(&self.config).selection;
@@ -3460,6 +3503,7 @@ impl eframe::App for Texterm {
         let show_menu = self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover;
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let mut canvas = Rect::NOTHING;
+        let mut problems_grip = None;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -3562,31 +3606,36 @@ impl eframe::App for Texterm {
                 }
                 if self.config.show_problems_panel {
                     let mut bounds = ui.available_rect_before_wrap();
-                    bounds.min.y = bounds.bottom() - self.config.problems_panel_height;
-                    let grip =
-                        Rect::from_center_size(bounds.center_top(), vec2(bounds.width(), 8.));
-                    if ui.rect_contains_pointer(grip) && !self.menu_open {
-                        ctx.set_cursor_icon(CursorIcon::ResizeVertical);
-                        if ctx.input(|i| i.pointer.primary_pressed()) {
-                            self.split_bounds = ui.available_rect_before_wrap();
-                            self.split_drag = Some(false);
-                        }
+                    if canvas.is_positive() {
+                        bounds.max.x = bounds.max.x.min(canvas.left());
                     }
-                    let (close, jump) = egui::Panel::bottom("problems")
+                    let height = self
+                        .config
+                        .problems_panel_height
+                        .min((bounds.height() - 40.).max(0.));
+                    let main = self.build_path();
+                    let panel = egui::Panel::bottom("problems")
                         .resizable(false)
-                        .exact_size(self.config.problems_panel_height)
-                        .frame(UiFrame::new())
+                        .show_separator_line(false)
+                        .exact_size(height)
+                        .frame(UiFrame::new().inner_margin(Margin {
+                            top: 4,
+                            ..Default::default()
+                        }))
                         .show(ui, |ui| {
+                            ui.set_clip_rect(ui.clip_rect().intersect(bounds));
                             ui::problems_panel::panel(
                                 ui,
                                 &self.issues,
                                 &self.strings,
-                                crate::theme::palette(&self.config),
+                                &self.config,
                                 &mut self.compiler_tab,
                                 &self.build_log,
+                                main.as_deref().and_then(Path::parent),
                             )
-                        })
-                        .inner;
+                        });
+                    problems_grip = Some((bounds, panel.response.rect.top()));
+                    let (close, jump) = panel.inner;
                     if close {
                         self.action(Action::Problems, &ctx)
                     }
@@ -3596,6 +3645,9 @@ impl eframe::App for Texterm {
                                 .clone()
                                 .is_some_and(|path| self.open_project_file(path)))
                     {
+                        if let Some(main) = main {
+                            self.project.main_tex = Some(main);
+                        }
                         let pos = d.position(self.active());
                         self.buffers[self.active].move_to(pos, false);
                         self.reveal_cursor = true;
@@ -3610,20 +3662,49 @@ impl eframe::App for Texterm {
             backdrop,
             ui::widgets::background_around(frame.response.rect, [canvas], background),
         );
+        let palette = crate::theme::palette(&self.config);
+        let mut dragging_edge = None;
         if self.show_pdf && self.pdf_bounds.is_positive() {
             let x = canvas.left();
-            if self.config.border_width > 0. {
-                ui.painter().vline(
-                    x,
-                    self.pdf_bounds.y_range(),
-                    (
-                        self.config.border_width,
-                        crate::theme::palette(&self.config).border,
-                    ),
-                );
+            let edge = [
+                pos2(x, self.pdf_bounds.top()),
+                pos2(x, self.pdf_bounds.bottom()),
+            ];
+            if self.pdf_drag {
+                dragging_edge = Some(edge);
+            } else if self.config.border_width > 0. {
+                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
-            if pdf_grip(ui, self.pdf_bounds, x).hovered() || self.pdf_drag {
-                ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+            ui::widgets::splitter(
+                ui,
+                Id::new("pdf_splitter"),
+                pdf_grip_rect(self.pdf_bounds, x),
+                CursorIcon::ResizeHorizontal,
+            );
+        }
+        if let Some((bounds, top)) = problems_grip {
+            let edge = [pos2(bounds.left(), top), pos2(bounds.right(), top)];
+            if !self.menu_open && !self.pdf_drag && self.settings.is_none() && self.info.is_none() {
+                let grip =
+                    Rect::from_center_size(pos2(bounds.center().x, top), vec2(bounds.width(), 8.));
+                ui::widgets::splitter(
+                    ui,
+                    Id::new("problems_splitter"),
+                    grip,
+                    CursorIcon::ResizeVertical,
+                );
+                if self.split_drag.is_none()
+                    && ui.rect_contains_pointer(grip)
+                    && ctx.input(|i| i.pointer.primary_pressed())
+                {
+                    self.split_bounds = bounds;
+                    self.split_drag = Some(false);
+                }
+            }
+            if self.split_drag == Some(false) {
+                dragging_edge = Some(edge);
+            } else {
+                ui::widgets::pane_separator(ui, edge, palette, 1.);
             }
         }
         if !ctx.input(|i| i.pointer.any_down())
@@ -3646,7 +3727,12 @@ impl eframe::App for Texterm {
         if !show_menu
             && !self.hints
             && (self.config.show_menu_hint || self.menu_tip_until.is_some())
-            && ui::menu_bar::hint(&ctx, &self.strings, self.bindings.chord(Action::ToggleMenu))
+            && ui::menu_bar::hint(
+                &ctx,
+                &self.strings,
+                self.bindings.chord(Action::ToggleMenu),
+                &self.config,
+            )
         {
             self.menu_tip_until = None;
             if self.config.show_menu_hint {
@@ -3662,6 +3748,10 @@ impl eframe::App for Texterm {
             || self.secondary_resize.is_some()
         {
             self.resize_cache.capture(ui);
+            // Keep the moving line out of the cached pane contents.
+            if let Some(edge) = dragging_edge {
+                ui::widgets::pane_separator(ui, edge, palette, 1.);
+            }
             if let Some(drag) = &mut self.secondary_resize {
                 drag.captured = true;
             }
@@ -3671,11 +3761,22 @@ impl eframe::App for Texterm {
         TREE_FOCUSED
             .set(self.config.show_project_tree && ctx.memory(|m| m.has_focus(Tree::focus_id())));
         if self.build.is_none()
-            && let Some(path) = self.queued_compile.take()
+            && let Some((_, due)) = &self.queued_compile
         {
-            self.run_recipe(&ctx, path, runner::Run::Full);
+            let remaining = due.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                let (path, _) = self.queued_compile.take().unwrap();
+                self.run_recipe(&ctx, path, runner::BuildMode::Draft);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
         }
     }
+}
+
+fn bibliography(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
 }
 
 fn ensure_file(path: &Path, text: &str) -> io::Result<()> {
@@ -3730,13 +3831,6 @@ fn open_external_pdf(path: &Path) -> io::Result<()> {
 
 fn pdf_grip_rect(bounds: Rect, x: f32) -> Rect {
     Rect::from_center_size(pos2(x, bounds.center().y), vec2(8., bounds.height()))
-}
-fn pdf_grip(ui: &Ui, bounds: Rect, x: f32) -> egui::Response {
-    ui.interact(
-        pdf_grip_rect(bounds, x),
-        Id::new("pdf_splitter"),
-        egui::Sense::drag(),
-    )
 }
 fn apply_window_level(ctx: &Context, pinned: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if pinned {
@@ -4278,6 +4372,80 @@ mod tests {
     }
 
     #[test]
+    fn problems_splitter_stays_inside_the_editor_column() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                show_hints_on_startup: false,
+                show_project_tree: false,
+                show_problems_panel: true,
+                show_status_bar: false,
+                problems_panel_height: 150.,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.show_pdf = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut Texterm, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            );
+            let border = egui::Stroke::new(1., crate::theme::palette(&app.config).border);
+            let separators = output.shapes.iter().filter(|item| {
+                matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
+                    if *stroke == border && points[0].y == points[1].y
+                    && (points[0].y - app.editor_rect.bottom()).abs() < 1.
+                    && points[0].x <= app.editor_rect.left()
+                    && points[1].x >= app.editor_rect.right()
+                    && points[1].x <= app.pdf_bounds.center().x + 1.)
+            });
+            assert_eq!(separators.count(), 1);
+            output.textures_delta.clear();
+            output.platform_output.cursor_icon
+        };
+        run(&mut app, vec![]);
+        run(&mut app, vec![]);
+        let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
+        let top = app.editor_rect.bottom();
+        let grip = pos2(app.editor_rect.center().x, top);
+        let outside = pos2(pdf.center().x, top);
+        assert_ne!(
+            run(&mut app, vec![Event::PointerMoved(outside)]),
+            CursorIcon::ResizeVertical
+        );
+        assert_eq!(
+            run(&mut app, vec![Event::PointerMoved(grip)]),
+            CursorIcon::ResizeVertical
+        );
+        run(
+            &mut app,
+            vec![Event::PointerButton {
+                pos: grip,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.split_drag, Some(false));
+        assert!(app.split_bounds.right() <= pdf.left());
+        assert_eq!(
+            run(&mut app, vec![Event::PointerMoved(outside)]),
+            CursorIcon::ResizeVertical
+        );
+    }
+
+    #[test]
     fn resize_directions_and_pdf_splitter_follow_pointer() {
         use ResizeDirection::*;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(960., 640.));
@@ -4440,7 +4608,7 @@ Second page.
         let mut c = Config::default();
         c.install_recipes(config::parse_recipes(&config::recipe_template(&c.recipes)).unwrap());
         c.active_recipe = c.recipes[1].name.clone();
-        for mode in [runner::Run::Draft, runner::Run::Full] {
+        for mode in [runner::BuildMode::Draft, runner::BuildMode::Full] {
             let cache = runner::Cache::new(path.clone(), mode).unwrap();
             let rx = runner::run(&Context::default(), &c, cache.clone());
             let mut log = String::new();
@@ -4448,7 +4616,7 @@ Second page.
             loop {
                 match rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap() {
                     runner::Progress::Step(..) => steps += 1,
-                    runner::Progress::Skipped(..) => {}
+                    runner::Progress::Diagnostics(_) | runner::Progress::Skipped(..) => {}
                     runner::Progress::Line(line) => {
                         log.push_str(&line);
                         log.push('\n');
@@ -4461,11 +4629,8 @@ Second page.
             }
             assert_eq!(steps, 1, "{log}");
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
-            assert_eq!(
-                path.with_extension("pdf").exists(),
-                mode == runner::Run::Full
-            );
-            let pdf = runner::viewer_path(&path, Some(&cache));
+            assert!(path.with_extension("pdf").exists());
+            let pdf = path.with_extension("pdf");
             let sync =
                 crate::compiler::synctex::Index::load(&path, Some(&cache), Some(root.path()))
                     .unwrap();
@@ -4496,13 +4661,14 @@ Second page.
                             .pixels
                             .iter()
                             .any(|pixel| pixel.r() > 200 && pixel.g() < 50),
-                        mode == runner::Run::Full
+                        mode == runner::BuildMode::Full
                     );
                 }
                 assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
                 assert!(image.pixels.iter().any(|pixel| pixel.a() == 255));
             }
         }
+        runner::clean_build(&path, None).unwrap();
     }
 
     #[test]
@@ -4529,14 +4695,14 @@ Second page.
         let mut c = Config::default();
         c.install_recipes(config::parse_recipes(&config::recipe_template(&c.recipes)).unwrap());
         c.active_recipe = c.recipes[1].name.clone();
-        let cache = runner::Cache::new(path.clone(), runner::Run::Full).unwrap();
+        let cache = runner::Cache::new(path.clone(), runner::BuildMode::Full).unwrap();
         let rx = runner::run(&Context::default(), &c, cache);
         let mut log = String::new();
         let mut steps = Vec::new();
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(90)).unwrap() {
                 runner::Progress::Step(n, ..) => steps.push(n),
-                runner::Progress::Skipped(..) => {}
+                runner::Progress::Diagnostics(_) | runner::Progress::Skipped(..) => {}
                 runner::Progress::Line(line) => {
                     log.push_str(&line);
                     log.push('\n');
@@ -4551,6 +4717,37 @@ Second page.
         assert!(path.with_extension("pdf").exists());
         assert!(!path.with_extension("bcf").exists());
         assert!(log.contains("Writing") && log.contains("main.bbl"), "{log}");
+        c.recipes[1].steps.truncate(3);
+        let cache = runner::Cache::new(path.clone(), runner::BuildMode::Full).unwrap();
+        let rx = runner::run(&Context::default(), &c, cache);
+        let mut skipped = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(90)).unwrap() {
+                runner::Progress::Skipped(i, n, _) => skipped.push((i, n)),
+                runner::Progress::Done(result) => {
+                    assert!(result.unwrap());
+                    assert_eq!(skipped, [(2, 3), (3, 3)]);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let cache = runner::Cache::new(path.clone(), runner::BuildMode::Draft).unwrap();
+        let rx = runner::run(&Context::default(), &c, cache);
+        let mut passes = vec![];
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(90)).unwrap() {
+                runner::Progress::Step(2, ..) => panic!("Unchanged bibliography was rebuilt"),
+                runner::Progress::Step(i, n, _) => passes.push((i, n)),
+                runner::Progress::Done(result) => {
+                    assert!(result.unwrap());
+                    assert_eq!(passes, [(1, 1)]);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        runner::clean_build(&path, None).unwrap();
     }
 
     #[test]
@@ -5097,9 +5294,20 @@ Second page.
         assert!(app.queued_compile.is_none());
         app.config.compile_on_save = true;
         assert!(app.save(0));
-        assert_eq!(app.queued_compile.take(), Some(main));
+        let (queued, due) = app.queued_compile.take().unwrap();
+        assert_eq!(queued, main);
+        assert!(due > std::time::Instant::now());
         assert!(app.write_buffer(0, false));
         assert!(app.queued_compile.is_none());
+        let bib = root.path().join("refs.bib");
+        app.buffers.push(DocumentBuffer::new(
+            Some(bib),
+            BufferKind::Tex,
+            "@book{example}",
+        ));
+        assert!(app.save(app.buffers.len() - 1));
+        assert_eq!(app.queued_compile.take().unwrap().0, main);
+        app.buffers.pop();
         app.config.compile_on_save = false;
         app.config.inline_preview = false;
         app.config.image_include_label = true;

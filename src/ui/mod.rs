@@ -25,6 +25,7 @@ impl Find {
         b: &mut crate::editor::buffer::DocumentBuffer,
         s: &Strings,
         reveal: &mut bool,
+        config: &crate::config::Config,
     ) -> bool {
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
@@ -42,11 +43,11 @@ impl Find {
                     .hint_text(&s.replace)
                     .desired_width(125.),
             );
-            let next = ui.small_button(&s.next_match).clicked()
+            let next = widgets::tool_text(ui, config, &s.next_match).clicked()
                 || query.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let replace = ui.small_button(&s.replace).clicked();
-            let all = ui.small_button(&s.replace_all).clicked();
-            close = ui.small_button(&s.close).clicked();
+            let replace = widgets::tool_text(ui, config, &s.replace).clicked();
+            let all = widgets::tool_text(ui, config, &s.replace_all).clicked();
+            close = widgets::tool_text(ui, config, &s.close).clicked();
             if self.query.is_empty() {
                 return;
             }

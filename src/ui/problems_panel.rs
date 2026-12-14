@@ -1,3 +1,4 @@
+use super::widgets;
 use crate::{
     compiler::runner::Diagnostic,
     editor::{buffer::DocumentBuffer, folding::Projection},
@@ -20,67 +21,124 @@ impl Diagnostic {
             &s.lint
         }
     }
+    fn severity<'a>(&self, s: &'a Strings) -> &'a str {
+        if self.warning { &s.warning } else { &s.error }
+    }
+
+    fn location(&self, base: Option<&std::path::Path>) -> String {
+        let file = self
+            .path
+            .as_deref()
+            .map(|p| {
+                base.and_then(|root| p.strip_prefix(root).ok())
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .unwrap_or_default();
+        if self.compiler && self.column == 1 {
+            format!("{file}:{}", self.line)
+        } else {
+            format!("{file}:{}:{}", self.line, self.column)
+        }
+    }
+
+    fn formatted(&self, s: &Strings, base: Option<&std::path::Path>) -> String {
+        format!(
+            "[{}] {}: {}",
+            self.severity(s),
+            self.location(base),
+            self.message.trim()
+        )
+    }
 }
+
 pub fn panel(
     ui: &mut Ui,
     items: &[Diagnostic],
     s: &Strings,
-    p: Palette,
+    config: &crate::config::Config,
     compiler: &mut bool,
     log: &str,
+    base: Option<&std::path::Path>,
 ) -> (bool, Option<Diagnostic>) {
+    let p = crate::theme::palette(config);
     let mut selected = None;
     let count = items.iter().filter(|d| d.compiler).count();
     let close = ui
         .horizontal_wrapped(|ui| {
-            let close = ui.small_button(&s.expanded).clicked();
+            ui.add_space(7.);
+            let (_, collapse) = ui.allocate_exact_size(egui::vec2(17., 21.), egui::Sense::click());
+            let collapse = collapse.on_hover_cursor(egui::CursorIcon::PointingHand);
+            widgets::marker(ui.painter(), &collapse, config, widgets::Marker::Minus);
+            let close = collapse.on_hover_text(&s.close).clicked();
             for (v, title, n) in [
-                (false, &s.diagnostics, items.len() - count),
+                (false, &s.diagnostics, items.len()),
                 (true, &s.output, count),
             ] {
-                ui.selectable_value(compiler, v, format!("{title}  {n}"));
+                if widgets::tab(ui, p, &format!("{title}  {n}"), *compiler == v).clicked() {
+                    *compiler = v;
+                }
+            }
+            if *compiler {
+                if widgets::tool_text(ui, config, &s.copy_log).clicked() {
+                    ui.ctx().copy_text(log.to_owned());
+                }
+            } else if widgets::tool_text(ui, config, &s.copy_all).clicked() {
+                ui.ctx().copy_text(
+                    items
+                        .iter()
+                        .map(|d| d.formatted(s, base))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
             }
             close
         })
         .inner;
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
+        .auto_shrink([false, false])
         .id_salt(("issues", *compiler))
         .show(ui, |ui| {
-            if !items.iter().any(|d| d.compiler == *compiler) {
+            if *compiler {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(log).monospace())
+                        .extend()
+                        .selectable(true),
+                );
+            } else if items.is_empty() {
                 ui.label(&s.clean);
             } else {
                 egui::Grid::new("issues").show(ui, |ui| {
-                    for title in [&s.severity, &s.source, &s.location, &s.msg] {
-                        ui.strong(title);
-                    }
-                    ui.end_row();
-                    for d in items.iter().filter(|d| d.compiler == *compiler) {
-                        let pos = format!(
-                            "{}:{}:{}",
-                            d.path
-                                .as_deref()
-                                .and_then(|p| p.file_name())
-                                .unwrap_or_default()
-                                .to_string_lossy(),
-                            d.line,
-                            d.column
-                        );
-                        for label in [
-                            if d.warning { &s.warning } else { &s.error },
-                            d.source(s),
-                            &pos,
-                            &d.message,
-                        ] {
+                    for d in items {
+                        if widgets::tool_text(ui, config, &s.tree_copy).clicked() {
+                            ui.ctx().copy_text(d.formatted(s, base));
+                        }
+                        let color = if d.warning { p.warning } else { p.error };
+                        let pill = egui::Frame::new()
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(5, 1))
+                            .fill(color.gamma_multiply(0.16))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(d.severity(s)).color(color).strong(),
+                                    )
+                                    .extend()
+                                    .selectable(true)
+                                    .sense(egui::Sense::click()),
+                                )
+                            });
+                        if pill.inner.clicked() {
+                            selected = Some(d.clone());
+                        }
+                        for text in [&d.location(base), &d.message] {
                             if ui
                                 .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(label).color(if d.warning {
-                                            p.warning
-                                        } else {
-                                            p.error
-                                        }),
-                                    )
-                                    .sense(egui::Sense::click()),
+                                    egui::Label::new(text)
+                                        .extend()
+                                        .selectable(true)
+                                        .sense(egui::Sense::click()),
                                 )
                                 .clicked()
                             {
@@ -91,17 +149,10 @@ pub fn panel(
                     }
                 });
             }
-            if *compiler && !log.is_empty() {
-                ui.separator();
-                ui.add(
-                    egui::Label::new(egui::RichText::new(log).monospace())
-                        .wrap()
-                        .selectable(true),
-                );
-            }
         });
     (close, selected)
 }
+
 pub fn paint(
     ui: &Ui,
     out: &egui::text_edit::TextEditOutput,
@@ -196,4 +247,24 @@ impl PaneCache {
             }
         });
     }
+}
+
+#[test]
+fn clipboard_uses_relative_paths_and_live_columns() {
+    let mut d = Diagnostic {
+        path: Some("book/sub/file.tex".into()),
+        line: 42,
+        column: 1,
+        warning: false,
+        message: "Undefined control sequence.".into(),
+        compiler: true,
+        length: 1,
+    };
+    let base = Some(std::path::Path::new("book"));
+    assert_eq!(
+        d.formatted(&Strings::default(), base),
+        "[Error] sub/file.tex:42: Undefined control sequence."
+    );
+    d.compiler = false;
+    assert_eq!(d.location(base), "sub/file.tex:42:1");
 }

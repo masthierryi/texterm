@@ -240,7 +240,9 @@ impl Tree {
     ) -> Option<Request> {
         let mut request = None;
         let Some(root) = &p.project_root else {
-            return ui.button(&s.folder).clicked().then_some(Request::Folder);
+            return super::widgets::tool_text(ui, c, &s.folder)
+                .clicked()
+                .then_some(Request::Folder);
         };
         if self.edit.as_ref().is_some_and(|(_, path, _)| {
             path != root
@@ -555,11 +557,17 @@ impl Tree {
         });
         request
     }
-    pub fn modal(&mut self, ctx: &egui::Context, s: &Strings, p: &Project) -> Option<Request> {
+    pub fn modal(
+        &mut self,
+        ctx: &egui::Context,
+        s: &Strings,
+        p: &Project,
+        c: &crate::config::Config,
+    ) -> Option<Request> {
         let mut request = None;
         if let Some((_, _, conflict)) = &mut self.overwrite {
             use crate::editor::clipboard_image::Decision;
-            let decision = super::image_conflict::show(ctx, conflict, s, &s.path_exists)?;
+            let decision = super::image_conflict::show(ctx, conflict, s, &s.path_exists, c)?;
             let (op, base, conflict) = self.overwrite.take()?;
             return match decision {
                 Decision::Overwrite => Some(Request::Overwrite(op, base, conflict.relative)),
@@ -574,7 +582,7 @@ impl Tree {
                 field.request_focus();
                 if p.project_root.is_none() {
                     ui.label(&s.no_folder);
-                    if ui.button(&s.folder).clicked() {
+                    if super::widgets::tool_text(ui, c, &s.folder).clicked() {
                         request = Some(Request::Folder)
                     }
                 }
@@ -606,7 +614,7 @@ impl Tree {
                     s.delete_confirm
                         .replace("{path}", &path.display().to_string()),
                 );
-                if ui.button(&s.delete).clicked() {
+                if super::widgets::tool_text(ui, c, &s.delete).clicked() {
                     request = Some(Request::Edit(
                         Operation::Delete,
                         path.clone(),
@@ -614,7 +622,7 @@ impl Tree {
                         None,
                     ));
                 }
-                ui.button(&s.cancel).clicked()
+                super::widgets::tool_text(ui, c, &s.cancel).clicked()
             });
             if modal.inner || modal.should_close() || request.is_some() {
                 self.edit = None;

@@ -37,6 +37,9 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let (mut config, first_launch, config_error) = config::Config::start();
+    if config.auto_prune_build_cache {
+        std::thread::spawn(compiler::runner::prune_build_cache);
+    }
     let config_error =
         config_error.or_else(|| config.initialize_recipes().err().map(|e| e.to_string()));
     let config_error = config_error.or_else(|| keybinds::initialize().err().map(|e| e.to_string()));

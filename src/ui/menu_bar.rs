@@ -21,7 +21,7 @@ pub fn show(
             &s.file_menu,
             &[
                 &[Open, Folder],
-                &[Save, SaveAs, AutoSave, CompileOnSave],
+                &[Save, SaveAs, AutoSave],
                 &[Snippets, Keybinds, Themes, Recipes],
                 &[Settings],
                 &[Quit],
@@ -50,6 +50,7 @@ pub fn show(
             &[
                 &[TogglePreview],
                 &[DraftRun, Compile],
+                &[CompileOnSave],
                 &[CleanBuild],
                 &[SetMain, ClearMain],
             ],
@@ -482,7 +483,7 @@ fn view_stays_open_across_mode_changes() {
     }
 }
 
-pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str) -> bool {
+pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str, config: &Config) -> bool {
     egui::Area::new("menu_hint".into())
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0., 10.))
         .order(egui::Order::Middle)
@@ -495,7 +496,7 @@ pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str) -> bool {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.weak(s.hint_text.replace("{menu}", chord));
-                        ui.small_button(&s.dismiss_hint).clicked()
+                        super::widgets::tool_text(ui, config, &s.dismiss_hint).clicked()
                     })
                     .inner
                 })

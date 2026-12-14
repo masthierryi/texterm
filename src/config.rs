@@ -22,8 +22,20 @@ image_include_caption = true
 image_include_label = true
 auto_save = false
 compile_on_save = false
+auto_prune_build_cache = true
+draft_show_images = false
+draft_show_tikz = false
+draft_show_tables = true
+draft_show_listings = false
+draft_resolve_references = false
+precompile_preamble = false
+tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
+# Visual guide only. Position is measured in editor columns and width in pixels.
+show_column_guide = true
+column_guide_position = 80
+column_guide_width = 1.0
 show_project_tree = false
 line_number_min_width = 16.0
 scrollbar_mode = "hidden" # always, hover (overlay), or hidden
@@ -300,9 +312,20 @@ pub struct Config {
     pub image_include_caption: bool,
     pub image_include_label: bool,
     pub compile_on_save: bool,
+    pub auto_prune_build_cache: bool,
+    pub draft_show_images: bool,
+    pub draft_show_tikz: bool,
+    pub draft_show_tables: bool,
+    pub draft_show_listings: bool,
+    pub draft_resolve_references: bool,
+    pub precompile_preamble: bool,
+    pub tikz_externalize: bool,
     pub auto_save: bool,
     pub show_problems_panel: bool,
     pub word_wrap: bool,
+    pub show_column_guide: bool,
+    pub column_guide_position: usize,
+    pub column_guide_width: f32,
     pub line_number_min_width: f32,
     pub scrollbar_mode: String,
     pub scrollbar_width: f32,
@@ -396,9 +419,20 @@ impl Default for Config {
             image_include_caption: true,
             image_include_label: true,
             compile_on_save: false,
+            auto_prune_build_cache: true,
+            draft_show_images: false,
+            draft_show_tikz: false,
+            draft_show_tables: true,
+            draft_show_listings: false,
+            draft_resolve_references: false,
+            precompile_preamble: false,
+            tikz_externalize: false,
             auto_save: false,
             show_problems_panel: false,
             word_wrap: false,
+            show_column_guide: true,
+            column_guide_position: 80,
+            column_guide_width: 1.0,
             line_number_min_width: 16.0,
             scrollbar_mode: "hidden".into(),
             scrollbar_width: 6.0,
@@ -494,6 +528,11 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut config: Self = toml::from_str(text)?;
         let table = text.parse::<toml::Table>()?;
+        if !table.contains_key("draft_show_images")
+            && let Some(skip) = table.get("draft_skip_images").and_then(|v| v.as_bool())
+        {
+            config.draft_show_images = !skip;
+        }
         config.corner_radius = config.corner_radius.min(12);
         if config.editor_mode != "vim" {
             config.editor_mode = "standard".into();
@@ -621,6 +660,12 @@ impl Config {
             }
         }
         config.editor_font_size = config.editor_font_size.clamp(8.0, 36.0);
+        config.column_guide_position = config.column_guide_position.clamp(1, 1000);
+        config.column_guide_width = if config.column_guide_width.is_finite() {
+            config.column_guide_width.clamp(0.5, 8.0)
+        } else {
+            1.0
+        };
         config.ui_font_size = if config.ui_font_size.is_finite() {
             config.ui_font_size.clamp(8., 96.)
         } else {
@@ -720,6 +765,7 @@ impl Config {
             .map_err(io::Error::other)?;
         for name in [
             "recipes",
+            "draft_skip_images",
             "pdf_dark_invert",
             "pdf_status_match_bg",
             "pdf_status_color",
@@ -854,6 +900,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tikz_externalization_round_trips_independently_of_preamble_caching() {
+        let mut text = String::from("precompile_preamble = true\n");
+        for enabled in [true, false] {
+            let mut config = Config::parse(&text).unwrap();
+            config.tikz_externalize = enabled;
+            text = config.update_document(&text).unwrap();
+            assert_eq!(text.matches("tikz_externalize =").count(), 1);
+            let saved = Config::parse(&text).unwrap();
+            assert_eq!(saved.tikz_externalize, enabled);
+            assert!(saved.precompile_preamble);
+        }
+    }
+
+    #[test]
     fn editor_preferences_migrate_and_roundtrip() {
         let mut config =
             Config::parse("editor_mode='normal'\nauthor_alignment='left'\ncursor_blink=false")
@@ -897,6 +957,18 @@ mod tests {
         assert!(updated.contains("line_numbers = false # Keep this comment"));
         assert_eq!(Config::parse(&updated).unwrap(), config);
     }
+}
+
+#[test]
+fn column_guide_settings_round_trip() {
+    let config = Config::parse("column_guide_position = 76\ncolumn_guide_width = 2.5").unwrap();
+    assert!(config.show_column_guide && !config.word_wrap);
+    assert_eq!(config.column_guide_position, 76);
+    assert_eq!(config.column_guide_width, 2.5);
+    assert_eq!(
+        Config::parse(&config.update_document("").unwrap()).unwrap(),
+        config
+    );
 }
 
 #[test]
@@ -1004,4 +1076,19 @@ fn viewer_opacity_and_status_migration() {
     assert_eq!(config.pdf_status_mode, "page");
     let config = Config::parse("pdf_opacity = nan").unwrap();
     assert_eq!(config.pdf_opacity, 1.);
+}
+
+#[test]
+fn legacy_draft_image_setting_migrates_on_save() {
+    let old = "draft_skip_images = false";
+    let config = Config::parse(old).unwrap();
+    assert!(config.draft_show_images && config.auto_prune_build_cache);
+    let saved = config.update_document(old).unwrap();
+    assert!(!saved.contains("draft_skip_images"));
+    assert!(Config::parse(&saved).unwrap().draft_show_images);
+    assert!(
+        !Config::parse("draft_skip_images = false\ndraft_show_images = false")
+            .unwrap()
+            .draft_show_images
+    );
 }
