@@ -4,6 +4,23 @@ pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: boo
     tab_with_layout(ui, palette, label, active, |ui, button| ui.add(button))
 }
 
+/// A row of folder tabs with one continuous separator line underneath.
+pub fn tab_bar<R>(
+    ui: &mut Ui,
+    palette: crate::theme::Palette,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let inner = ui.horizontal(body);
+    let rect = inner.response.rect;
+    let line = ui
+        .max_rect()
+        .x_range()
+        .intersection(ui.clip_rect().x_range());
+    ui.painter()
+        .hline(line, rect.bottom() - 0.5, (1., palette.border));
+    inner.inner
+}
+
 pub fn tab_with_layout(
     ui: &mut Ui,
     palette: crate::theme::Palette,
@@ -12,25 +29,39 @@ pub fn tab_with_layout(
     layout: impl FnOnce(&mut Ui, egui::Button<'static>) -> Response,
 ) -> Response {
     let text = if active { palette.accent } else { palette.fg };
+    let corners = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::CornerRadius>(egui::Id::new(TAB_CORNERS)))
+        .unwrap_or_default();
     let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
         .selected(active)
-        .fill(palette.bg)
+        .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
-        .corner_radius(0)
+        .corner_radius(corners)
         .min_size(vec2(0., 21.));
+    // Selected buttons paint their own fill; keep folder tabs see-through.
+    let saved = ui.visuals().selection.bg_fill;
+    let hovered = ui.visuals().widgets.hovered.weak_bg_fill;
+    ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.accent.gamma_multiply(0.12);
     let response = layout(ui, button);
-    let rect = response.rect;
-    for x in [rect.left() + 0.5, rect.right() - 0.5] {
-        ui.painter().vline(x, rect.y_range(), (1., palette.border));
-    }
+    ui.visuals_mut().selection.bg_fill = saved;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = hovered;
     let top = if active {
         palette.accent
     } else {
         palette.border
     };
-    ui.painter()
-        .hline(rect.x_range(), rect.top() + 0.5, (1., top));
+    super::styles::folder_tab(ui.painter(), response.rect, corners, palette.border, top);
     response
+}
+
+/// Memory key holding the active style's tab corners, refreshed once per frame by `sync_style`.
+const TAB_CORNERS: &str = "style_tab_corners";
+
+pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
+    let corners = super::styles::active(c).tab_corners();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_CORNERS), corners));
 }
 
 pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Palette, width: f32) {
@@ -93,13 +124,7 @@ pub fn tool(
         egui::vec2(width, c.ui_font_size * 1.4),
         egui::Sense::click(),
     );
-    let radius = c.corner_radius;
-    if r.hovered() {
-        ui.painter()
-            .rect_filled(rect, radius, p.accent.gamma_multiply(0.25));
-    }
-    ui.painter()
-        .rect_stroke(rect, radius, (1., p.border), egui::StrokeKind::Inside);
+    super::styles::active(c).paint_button(ui.painter(), rect, p, c, r.hovered(), false);
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
@@ -179,8 +204,9 @@ pub fn choice_button(
     );
     let (rect, response) = tool(ui, c, text.size().x + 14.);
     if selected {
+        let radius = super::styles::active(c).button_radius(c);
         ui.painter()
-            .rect_filled(rect.shrink(1.), c.corner_radius, accent.gamma_multiply(0.2));
+            .rect_filled(rect.shrink(1.), radius, accent.gamma_multiply(0.2));
     }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)

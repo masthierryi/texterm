@@ -797,7 +797,7 @@ impl PdfView {
                 texture.id(),
                 *rect,
                 Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
+                Color32::WHITE.gamma_multiply(opacity),
             );
             if c.pdf_show_border {
                 painter.rect_stroke(

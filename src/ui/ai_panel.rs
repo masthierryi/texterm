@@ -373,7 +373,7 @@ impl Panel {
             ScrollArea::horizontal()
                 .id_salt("chat_tabs")
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    widgets::tab_bar(ui, palette, |ui| {
                         for (i, tab) in self.tabs.iter().enumerate() {
                             let title = message(&s.ai_chat, "id", &tab.id.to_string());
                             let response = widgets::tab(ui, palette, &title, i == self.active);

@@ -65,37 +65,35 @@ pub fn panel(
     let p = crate::theme::palette(config);
     let mut selected = None;
     let count = items.iter().filter(|d| d.compiler).count();
-    let close = ui
-        .horizontal_wrapped(|ui| {
-            ui.add_space(7.);
-            let (_, collapse) = ui.allocate_exact_size(egui::vec2(17., 21.), egui::Sense::click());
-            let collapse = collapse.on_hover_cursor(egui::CursorIcon::PointingHand);
-            widgets::marker(ui.painter(), &collapse, config, widgets::Marker::Minus);
-            let close = collapse.on_hover_text(&s.close).clicked();
-            for (v, title, n) in [
-                (false, &s.diagnostics, items.len()),
-                (true, &s.output, count),
-            ] {
-                if widgets::tab(ui, p, &format!("{title}  {n}"), *compiler == v).clicked() {
-                    *compiler = v;
-                }
+    let close = widgets::tab_bar(ui, p, |ui| {
+        ui.add_space(7.);
+        let (_, collapse) = ui.allocate_exact_size(egui::vec2(17., 21.), egui::Sense::click());
+        let collapse = collapse.on_hover_cursor(egui::CursorIcon::PointingHand);
+        widgets::marker(ui.painter(), &collapse, config, widgets::Marker::Minus);
+        let close = collapse.on_hover_text(&s.close).clicked();
+        for (v, title, n) in [
+            (false, &s.diagnostics, items.len()),
+            (true, &s.output, count),
+        ] {
+            if widgets::tab(ui, p, &format!("{title}  {n}"), *compiler == v).clicked() {
+                *compiler = v;
             }
-            if *compiler {
-                if widgets::tool_text(ui, config, &s.copy_log).clicked() {
-                    ui.ctx().copy_text(log.to_owned());
-                }
-            } else if widgets::tool_text(ui, config, &s.copy_all).clicked() {
-                ui.ctx().copy_text(
-                    items
-                        .iter()
-                        .map(|d| d.formatted(s, base))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
+        }
+        if *compiler {
+            if widgets::tool_text(ui, config, &s.copy_log).clicked() {
+                ui.ctx().copy_text(log.to_owned());
             }
-            close
-        })
-        .inner;
+        } else if widgets::tool_text(ui, config, &s.copy_all).clicked() {
+            ui.ctx().copy_text(
+                items
+                    .iter()
+                    .map(|d| d.formatted(s, base))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        close
+    });
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .id_salt(("issues", *compiler))

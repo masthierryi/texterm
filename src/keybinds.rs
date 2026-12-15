@@ -9,12 +9,14 @@ pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save t
 
 [global]
 # F5 switches actions in Fast Mode.
-toggle_ai = "F4 | Ctrl+Shift+A"
-git_source_control = "Ctrl+Shift+G"
+toggle_tabs = "F4"
+toggle_ai = "F9 | Ctrl+Shift+A"
+git_source_control = "F10 | Ctrl+Shift+G"
+open_cheatsheets = "F11"
 toggle_menu = "F2"
 toggle_status_bar = "F3"
-open_snippets = "F9"
-open_keybinds = "F10"
+open_snippets = ""
+open_keybinds = ""
 open_settings = "Ctrl+,"
 toggle_pdf = "F8"
 toggle_problems = "Ctrl+Shift+M | F7"
@@ -68,7 +70,7 @@ reset_zoom = "R"
 toggle_recolor = "Shift+I"
 invert_colors = "I | Ctrl+I"
 toggle_mode = "M"
-cheatsheet = "F11 | ?"
+cheatsheet = "?"
 zoom_wheel = "Ctrl+Wheel"
 "#;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,8 +134,10 @@ const PDF_ACTIONS: &[(PdfAction, &str)] = &[
 ];
 
 const ACTIONS: &[(&str, &str, Action)] = &[
+    ("global", "toggle_tabs", Action::ToggleTabs),
     ("global", "toggle_ai", Action::Ai),
     ("global", "git_source_control", Action::Git),
+    ("global", "open_cheatsheets", Action::Cheatsheets),
     ("editor", "inline_trigger", Action::InlineTrigger),
     ("editor", "inline_accept", Action::InlineAccept),
     ("global", "toggle_menu", Action::ToggleMenu),
@@ -501,6 +505,7 @@ fn upgrade(existing: &str) -> io::Result<String> {
             }
         }
     }
+    reassign_function_keys(&mut doc, &defaults);
     for key in ["inline_trigger", "inline_accept"] {
         if doc.get("editor").and_then(|t| t.get(key)).is_none() {
             doc["editor"][key] = defaults["editor"][key].clone();
@@ -508,6 +513,32 @@ fn upgrade(existing: &str) -> io::Result<String> {
     }
     let updated = doc.to_string();
     Ok(updated)
+}
+/// Moves untouched pre-redesign defaults to the F4/F9/F10/F11 layout.
+fn reassign_function_keys(doc: &mut toml_edit::DocumentMut, defaults: &toml_edit::DocumentMut) {
+    if let Some(table) = doc["global"].as_table_like_mut() {
+        let fresh = !table.contains_key("toggle_tabs");
+        for (key, old) in [
+            ("toggle_ai", "F4 | Ctrl+Shift+A"),
+            ("git_source_control", "Ctrl+Shift+G"),
+            ("open_snippets", "F9"),
+            ("open_keybinds", "F10"),
+        ] {
+            if fresh && table.get(key).and_then(|v| v.as_str()) == Some(old) {
+                table.insert(key, defaults["global"][key].clone());
+            }
+        }
+        for key in ["toggle_tabs", "open_cheatsheets"] {
+            if !table.contains_key(key) {
+                table.insert(key, defaults["global"][key].clone());
+            }
+        }
+    }
+    if let Some(table) = doc["pdf_viewer"].as_table_like_mut()
+        && table.get("cheatsheet").and_then(|v| v.as_str()) == Some("F11 | ?")
+    {
+        table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
+    }
 }
 pub fn initialize() -> io::Result<()> {
     if path().exists() {
@@ -605,7 +636,7 @@ fn default_chords_and_custom_overrides() {
             Action::FoldAll,
         ),
         (Key::F8, Modifiers::NONE, Action::TogglePdf),
-        (Key::F10, Modifiers::NONE, Action::KeyRef),
+        (Key::F11, Modifiers::NONE, Action::Cheatsheets),
         (Key::P, Modifiers::CTRL, Action::Quick),
     ] {
         assert_eq!(keys.shortcut(&event(key, modifiers), false), Some(action));
@@ -677,8 +708,10 @@ fn function_keys_and_alternatives_are_editable() {
         modifiers,
     };
     for (key, a) in [
-        (Key::F10, KeyRef),
-        (Key::F9, SnippetRef),
+        (Key::F4, ToggleTabs),
+        (Key::F9, Ai),
+        (Key::F10, Git),
+        (Key::F11, Cheatsheets),
         (Key::F5, Compile),
         (Key::F6, DraftRun),
         (Key::F7, Problems),
@@ -693,8 +726,8 @@ fn function_keys_and_alternatives_are_editable() {
         );
     }
     assert_eq!(
-        bindings.pdf_shortcut(&press(Key::F11, Modifiers::NONE), false, &mut None, 0.),
-        Some(PdfAction::Help)
+        bindings.pdf_shortcut(&press(Key::F11, Modifiers::NONE), true, &mut None, 0.),
+        None
     );
     assert_eq!(
         bindings.shortcut(&press(Key::Enter, Modifiers::CTRL), false),
@@ -705,7 +738,8 @@ fn function_keys_and_alternatives_are_editable() {
         None
     );
     for (key, modifiers, action) in [
-        (Key::F4, Modifiers::NONE, Ai),
+        (Key::F4, Modifiers::NONE, ToggleTabs),
+        (Key::F9, Modifiers::NONE, Ai),
         (Key::A, Modifiers::CTRL | Modifiers::SHIFT, Ai),
         (Key::G, Modifiers::CTRL | Modifiers::SHIFT, Git),
         (Key::Backslash, Modifiers::ALT, InlineTrigger),
@@ -748,4 +782,19 @@ fn upgrades_old_defaults_without_overwriting_custom_shortcuts() {
     assert_eq!(bindings.pdf_chords(PdfAction::Next), "Right | PageDown");
     let customized = upgraded.replace("Ctrl+Enter | F5", "Ctrl+Enter");
     assert_eq!(upgrade(&customized).unwrap(), customized);
+}
+
+#[test]
+fn function_key_layout_migrates_untouched_defaults_only() {
+    let old = "[global]\ntoggle_ai='F4 | Ctrl+Shift+A'\ngit_source_control='Ctrl+Shift+G'\nopen_snippets='F9'\nopen_keybinds='Alt+K'\ntoggle_status_bar='F3'\n[pdf_viewer]\ncheatsheet='F11 | ?'\n";
+    let upgraded = upgrade(old).unwrap();
+    let keys = Bindings::parse(&upgraded).unwrap();
+    assert_eq!(keys.chord(Action::ToggleTabs), "F4");
+    assert_eq!(keys.chord(Action::Ai), "F9 | Ctrl+Shift+A");
+    assert_eq!(keys.chord(Action::Git), "F10 | Ctrl+Shift+G");
+    assert_eq!(keys.chord(Action::Cheatsheets), "F11");
+    assert_eq!(keys.chord(Action::SnippetRef), "");
+    assert_eq!(keys.chord(Action::KeyRef), "Alt+K");
+    assert_eq!(keys.pdf_chords(PdfAction::Help), "?");
+    assert_eq!(upgrade(&upgraded).unwrap(), upgraded);
 }

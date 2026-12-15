@@ -17,7 +17,7 @@ mod theme;
 mod ui;
 
 fn window_icon() -> egui::IconData {
-    let image = image::load_from_memory(include_bytes!("../assets/icon.ico"))
+    let image = image::load_from_memory(include_bytes!("../assets/logo/logo.ico"))
         .expect("Invalid embedded window icon")
         .into_rgba8();
     egui::IconData {
@@ -110,7 +110,7 @@ fn main() -> eframe::Result {
 fn embedded_window_icon_decodes() {
     let icon = window_icon();
     assert_eq!((icon.width, icon.height), (256, 256));
-    let data = include_bytes!("../assets/icon.ico");
+    let data = include_bytes!("../assets/logo/logo.ico");
     let count = u16::from_le_bytes([data[4], data[5]]) as usize;
     for size in [16, 24, 32, 48, 64, 0] {
         assert!(

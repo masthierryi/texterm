@@ -49,6 +49,17 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
         if i == 0 && c.always_on_top {
             painter.circle_stroke(center, 9., (1.3, p.accent));
         }
+        // Custom styles may ship their own SVG icons for the window controls.
+        let name = ["pin", "minimize", "maximize", "close"][i];
+        if let Some(icon) = super::styles::icon(ctx, c, name, 14.) {
+            painter.image(
+                icon.id(),
+                Rect::from_center_size(center, vec2(14., 14.) * scale),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE.gamma_multiply(opacity),
+            );
+            continue;
+        }
         if !symbols {
             painter.circle_filled(
                 center,

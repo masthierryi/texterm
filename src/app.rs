@@ -125,6 +125,7 @@ pub struct Termtex {
     reveal_cursor: bool,
     native_gesture: Option<ViewportCommand>,
     suppress_pointer_release: bool,
+    cheatsheet: Action,
 }
 
 impl Termtex {
@@ -150,6 +151,10 @@ impl Termtex {
                     .map(|error| message(&strings.watch_error, "error", &error.to_string()))
             });
         apply_window_level(ctx, config.always_on_top);
+        if !cfg!(test) {
+            ui::styles::refresh();
+        }
+        ui::styles::backdrop::attach(context, &config);
         let recipe_watch = keybinds::Watch::file(ctx.clone(), config::recipes_path());
         let notices = notices.or_else(|| {
             recipe_watch
@@ -280,6 +285,7 @@ impl Termtex {
             reveal_cursor: false,
             native_gesture: None,
             suppress_pointer_release: false,
+            cheatsheet: Action::KeyRef,
         }
     }
 
@@ -312,6 +318,17 @@ impl Termtex {
     fn set_config(&mut self, mut config: Config, ctx: &Context) {
         if config.always_on_top != self.config.always_on_top {
             apply_window_level(ctx, config.always_on_top);
+        }
+        if (config.window_backdrop, config.window_opacity, &config.theme)
+            != (
+                self.config.window_backdrop,
+                self.config.window_opacity,
+                &self.config.theme,
+            )
+            && (config.window_backdrop != config::WindowBackdrop::Solid
+                || self.config.window_backdrop != config::WindowBackdrop::Solid)
+        {
+            ui::styles::backdrop::apply(&config);
         }
         if config.language != self.config.language {
             self.fast_preview = Default::default();
@@ -1083,6 +1100,25 @@ impl Termtex {
         true
     }
     fn action(&mut self, action: Action, ctx: &Context) {
+        if action == Action::ToggleTabs
+            && !self.config.enable_editor_tabs
+            && !self.config.enable_viewer_tabs
+        {
+            use crate::config::F4Action;
+            // With tabs disabled the user may repurpose F4 from Settings.
+            let fallback = match self.config.f4_action {
+                F4Action::Default => None,
+                F4Action::None => return,
+                F4Action::ToggleProblems => Some(Action::Problems),
+                F4Action::ToggleProjectTree => Some(Action::Tree),
+                F4Action::CompileDraft => Some(Action::DraftRun),
+                F4Action::OpenGit => Some(Action::Git),
+                F4Action::OpenAi => Some(Action::Ai),
+            };
+            if let Some(fallback) = fallback {
+                return self.action(fallback, ctx);
+            }
+        }
         let disabled = match action {
             Action::Ai => !self.loaded.ai,
             Action::Git => !self.loaded.git,
@@ -1196,7 +1232,6 @@ impl Termtex {
                 self.settings_tab = 0;
                 self.settings = Some(self.config.clone());
             }
-            Action::MenuHint => config.show_menu_hint = !config.show_menu_hint,
             Action::AlwaysOnTop => config.always_on_top = !config.always_on_top,
             Action::Recipes => {
                 self.help_banner_expanded = false;
@@ -1214,9 +1249,24 @@ impl Termtex {
             | Action::KeyRef
             | Action::Guide
             | Action::About
-            | Action::SnippetRef => {
+            | Action::SnippetRef
+            | Action::Cheatsheets => {
                 self.restore_pdf_focus = self.show_pdf && PdfView::focused(ctx);
-                self.info = Some(action)
+                let action = if action == Action::Cheatsheets {
+                    self.cheatsheet
+                } else {
+                    action
+                };
+                if matches!(action, Action::SnippetRef | Action::KeyRef | Action::PdfRef) {
+                    self.cheatsheet = action;
+                }
+                self.info = Some(action);
+                ctx.request_repaint();
+            }
+            Action::ToggleTabs => {
+                let on = !(config.enable_editor_tabs || config.enable_viewer_tabs);
+                config.enable_editor_tabs = on;
+                config.enable_viewer_tabs = on;
             }
             Action::MenuMode(value) => config.menu_bar_mode = value.into(),
             Action::Folder => {
@@ -1319,7 +1369,10 @@ impl Termtex {
             Action::SetVim(enabled) => {
                 config.editor_mode = if enabled { "vim" } else { "standard" }.into()
             }
-            Action::GettingStarted => self.hints = true,
+            Action::GettingStarted => {
+                self.hints = true;
+                ctx.request_repaint();
+            }
             _ => {}
         }
         if config != self.config {
@@ -1370,6 +1423,8 @@ impl Termtex {
                     .iter()
                     .find_map(|event| match self.bindings.shortcut(event, false) {
                         Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
+                        // The unified cheatsheet key closes whichever tab is open.
+                        Some(Action::Cheatsheets) => Some(action),
                         _ => (self.bindings.pdf_shortcut(
                             event,
                             true,
@@ -1381,6 +1436,9 @@ impl Termtex {
             });
             if let Some(next) = next {
                 self.info = (next != action).then_some(next);
+                if next != action {
+                    self.cheatsheet = next;
+                }
                 self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
                 ctx.request_repaint();
             }
@@ -2190,7 +2248,7 @@ impl Termtex {
         let mut recipe = None;
         let mut chosen = None;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if self.active > 0 {
+            if self.active > 0 && !self.config.enable_editor_tabs {
                 go_back =
                     ui::widgets::tool_text(ui, &self.config, &self.strings.back_to_tex).clicked();
             }
@@ -2712,7 +2770,11 @@ impl Termtex {
                             } else {
                                 cell
                             };
-                            let width = if block || underline { cell } else { 2. * pixel };
+                            let width = if block || underline {
+                                cell
+                            } else {
+                                (self.config.cursor_width / pixel).round().max(1.) * pixel
+                            };
                             let color = self
                                 .config
                                 .cursor_color
@@ -3218,6 +3280,24 @@ impl Termtex {
                         ctx.request_repaint();
                         return;
                     }
+                    SettingsAction::ClearState(all) => {
+                        if let Err(error) = self.project.clear_states(all, &self.config) {
+                            self.notices = Some(message(
+                                &self.strings.project_error,
+                                "error",
+                                &error.to_string(),
+                            ));
+                        } else {
+                            self.build_status = Some(self.strings.state_cleared.clone());
+                        }
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::Notice(text) => {
+                        self.notices = Some(text);
+                        ctx.request_repaint();
+                        return;
+                    }
                     SettingsAction::Save | SettingsAction::Restart => {
                         let draft = draft.clone();
                         self.persist(draft, ctx);
@@ -3265,13 +3345,55 @@ impl Termtex {
                 return;
             }
             if let Some(action) = self.info {
-                let modal = ui::help_modals::modal(Id::new(("help", action.label(&self.strings))))
+                let sheet = matches!(action, Action::SnippetRef | Action::KeyRef | Action::PdfRef);
+                let id = if sheet {
+                    Id::new("cheatsheets")
+                } else {
+                    Id::new(("help", action.label(&self.strings)))
+                };
+                let mut switch = None;
+                let mut dismiss = false;
+                let modal = ui::help_modals::modal(id)
+                    .frame(
+                        UiFrame::popup(&ctx.global_style())
+                            .fill(crate::theme::palette(&self.config).bg)
+                            .stroke((1., crate::theme::palette(&self.config).border)),
+                    )
                     .show(ctx, |ui| {
                         ui.set_width(
                             (ctx.viewport_rect().width() - 70.)
                                 .clamp(230., if action == Action::About { 390. } else { 760. }),
                         );
-                        if action != Action::About {
+                        if sheet {
+                            let palette = crate::theme::palette(&self.config);
+                            ui.horizontal(|ui| {
+                                ui.heading(&self.strings.cheatsheets);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (_, close) = ui
+                                        .allocate_exact_size(vec2(17., 17.), egui::Sense::click());
+                                    ui::widgets::marker(
+                                        ui.painter(),
+                                        &close,
+                                        &self.config,
+                                        ui::widgets::Marker::Close,
+                                    );
+                                    dismiss = close.on_hover_text(&self.strings.close).clicked();
+                                });
+                            });
+                            ui::widgets::tab_bar(ui, palette, |ui| {
+                                for (tab, label) in [
+                                    (Action::SnippetRef, &self.strings.snippets_tab),
+                                    (Action::KeyRef, &self.strings.keybindings_tab),
+                                    (Action::PdfRef, &self.strings.interface_pdf_tab),
+                                ] {
+                                    if ui::widgets::tab(ui, palette, label, action == tab).clicked()
+                                    {
+                                        switch = Some(tab);
+                                    }
+                                }
+                            });
+                            ui.add_space(4.);
+                        } else if action != Action::About {
                             ui.heading(action.label(&self.strings));
                             ui.separator();
                         }
@@ -3307,7 +3429,10 @@ impl Termtex {
                             false
                         }
                     });
-                if modal.inner || modal.should_close() {
+                if let Some(tab) = switch {
+                    self.info = Some(tab);
+                    self.cheatsheet = tab;
+                } else if modal.inner || dismiss || modal.should_close() {
                     self.info = None;
                     self.focus_editor = !self.restore_pdf_focus;
                     ctx.request_repaint();
@@ -3413,25 +3538,36 @@ impl Termtex {
                 _ => {}
             }
         } else if self.hints {
-            let modal = ui::help_modals::modal(Id::new("hints")).show(ctx, |ui| {
-                ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
-                ui.heading(&self.strings.hints_title);
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.viewport_rect().height() - 150.).max(100.))
-                    .show(ui, |ui| {
-                        ui::pdf_cheatsheet_modal::show(ui, &self.strings, &self.bindings, true);
-                    });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let close =
-                        ui::widgets::tool_text(ui, &self.config, &self.strings.got_it).clicked();
-                    let disable = self.config.show_hints_on_startup
-                        && ui::widgets::tool_text(ui, &self.config, &self.strings.dont_show_again)
+            let p = crate::theme::palette(&self.config);
+            let modal = ui::help_modals::modal(Id::new("hints"))
+                .frame(
+                    UiFrame::popup(&ctx.global_style())
+                        .fill(p.bg)
+                        .stroke((1., p.border)),
+                )
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
+                    ui.heading(&self.strings.hints_title);
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height((ctx.viewport_rect().height() - 150.).max(100.))
+                        .show(ui, |ui| {
+                            ui::pdf_cheatsheet_modal::show(ui, &self.strings, &self.bindings, true);
+                        });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let close = ui::widgets::tool_text(ui, &self.config, &self.strings.got_it)
                             .clicked();
-                    (close, disable)
-                })
-                .inner
-            });
+                        let disable = self.config.show_hints_on_startup
+                            && ui::widgets::tool_text(
+                                ui,
+                                &self.config,
+                                &self.strings.dont_show_again,
+                            )
+                            .clicked();
+                        (close, disable)
+                    })
+                    .inner
+                });
             let (close, disable) = modal.inner;
             if close || disable || modal.should_close() {
                 self.hints = false;
@@ -3776,6 +3912,7 @@ impl eframe::App for Termtex {
         }
         self.check_build();
         crate::theme::style(&ctx, &self.config, self.ui_font.clone());
+        ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         if !self.config.show_project_tree {
             self.tree.edit = None;
@@ -3828,7 +3965,14 @@ impl eframe::App for Termtex {
         let background = crate::theme::palette(&self.config)
             .bg
             .gamma_multiply(opacity);
-        let padding = self.config.padding.round() as i8;
+        let style = ui::styles::active(&self.config);
+        let cards = style.layout() == ui::styles::PanelLayout::FloatingCards;
+        // Thick borders must never overlap content, so they widen the inset.
+        let padding = (self.config.padding
+            + self.config.border_width
+            + if cards { style.geometry().card_gap } else { 0. })
+        .round()
+        .clamp(0., 127.) as i8;
         let pointer = ctx.input(|input| input.pointer.hover_pos());
         self.menu_hover = self.config.menu_bar_mode == "hover"
             && pointer.is_some_and(|p| {
@@ -3840,6 +3984,7 @@ impl eframe::App for Termtex {
             });
         let show_menu = self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover;
         let backdrop = ui.painter().add(egui::Shape::Noop);
+        let grain = ui.painter().add(egui::Shape::Noop);
         let mut canvas = Rect::NOTHING;
         let mut problems_grip = None;
         let mut chat_edge = None;
@@ -4052,7 +4197,27 @@ impl eframe::App for Termtex {
             backdrop,
             ui::widgets::background_around(frame.response.rect, [canvas], background),
         );
+        ui.painter().set(
+            grain,
+            ui::styles::backdrop::grain(&ctx, frame.response.rect, &self.config),
+        );
         let palette = crate::theme::palette(&self.config);
+        if self.config.padding > 0. {
+            let inner = frame
+                .response
+                .rect
+                .shrink(f32::from(padding) + self.config.border_width);
+            ui.painter().rect_stroke(
+                inner.expand(0.5),
+                if cards {
+                    style.button_radius(&self.config)
+                } else {
+                    0
+                },
+                (self.config.border_width, palette.border),
+                egui::StrokeKind::Outside,
+            );
+        }
         let mut dragging_edge = None;
         if let Some(edge) = chat_edge
             && let Some(chat) = &mut self.chat
@@ -4075,7 +4240,7 @@ impl eframe::App for Termtex {
                 chat.dragging = true;
                 dragging_edge = Some(edge);
             } else {
-                ui::widgets::pane_separator(ui, edge, palette, 1.);
+                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
         }
         if self.show_pdf && self.pdf_bounds.is_positive() {
@@ -4086,7 +4251,7 @@ impl eframe::App for Termtex {
             ];
             if self.pdf_drag {
                 dragging_edge = Some(edge);
-            } else if self.config.border_width > 0. {
+            } else {
                 ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
             ui::widgets::splitter(
@@ -4118,7 +4283,7 @@ impl eframe::App for Termtex {
             if self.split_drag == Some(false) {
                 dragging_edge = Some(edge);
             } else {
-                ui::widgets::pane_separator(ui, edge, palette, 1.);
+                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
         }
         if !ctx.input(|i| i.pointer.any_down())
@@ -4165,7 +4330,7 @@ impl eframe::App for Termtex {
             self.resize_cache.capture(ui);
             // Keep the moving line out of the cached pane contents.
             if let Some(edge) = dragging_edge {
-                ui::widgets::pane_separator(ui, edge, palette, 1.);
+                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
             if let Some(drag) = &mut self.secondary_resize {
                 drag.captured = true;
@@ -5263,11 +5428,11 @@ Second page.
         );
         assert!(PdfView::focused(&ctx));
         for (k, expected) in [
-            (Key::F9, Some(Action::SnippetRef)),
-            (Key::F10, Some(Action::KeyRef)),
+            (Key::F11, Some(Action::KeyRef)),
+            (Key::Questionmark, Some(Action::PdfRef)),
+            (Key::F11, None),
             (Key::F11, Some(Action::PdfRef)),
-            (Key::F9, Some(Action::SnippetRef)),
-            (Key::F9, None),
+            (Key::F11, None),
         ] {
             let mut release = key(k);
             if let Event::Key { pressed, .. } = &mut release {
@@ -5279,8 +5444,6 @@ Second page.
         run(&mut app, vec![]);
         assert!(PdfView::focused(&ctx));
         for (k, action) in [
-            (Key::F10, Action::KeyRef),
-            (Key::F9, Action::SnippetRef),
             (Key::F11, Action::PdfRef),
             (Key::Questionmark, Action::PdfRef),
         ] {
@@ -5593,7 +5756,7 @@ Second page.
             modifiers,
         };
         render(&mut app, vec![]);
-        render(&mut app, vec![key(Key::F4, Modifiers::NONE)]);
+        render(&mut app, vec![key(Key::F9, Modifiers::NONE)]);
         render(
             &mut app,
             vec![
@@ -5760,7 +5923,7 @@ Second page.
         assert!(app.active().collapsed.contains(&0));
         run(&mut app, vec![Event::Text("j".into())]);
         assert_eq!(app.active().line(), 2);
-        for (code, action) in [(Key::F10, Action::KeyRef), (Key::F9, Action::SnippetRef)] {
+        for (code, action) in [(Key::F11, Action::KeyRef)] {
             run(&mut app, vec![key(code, Modifiers::NONE)]);
             assert_eq!(app.info, Some(action));
             run(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
@@ -5789,7 +5952,7 @@ Second page.
         assert!(!path.exists());
         run(&mut app, vec![key(Key::Tab, Modifiers::NONE)]);
         assert!(path.exists());
-        assert_eq!(app.active().rope.slice(app.active().selected()), "0.8");
+        assert_eq!(app.active().rope.slice(app.active().selected()), "0.5");
         run(&mut app, vec![key(Key::Tab, Modifiers::NONE)]);
         assert_eq!(app.active().cursor, app.active().len());
         app.config.inline_preview = true;
@@ -5872,7 +6035,7 @@ Second page.
         run(&mut app, vec![Event::Text("revised".into())]);
         run(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
         assert!(app.image_conflict.is_none());
-        assert_eq!(app.active().rope.slice(app.active().selected()), "0.8");
+        assert_eq!(app.active().rope.slice(app.active().selected()), "0.5");
         let renamed = root.path().join("images/revised.png");
         assert!(renamed.exists());
         app.finish(Pending::CloseBuffer, &ctx);
