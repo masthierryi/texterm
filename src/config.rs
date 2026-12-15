@@ -972,7 +972,7 @@ impl Config {
         if !path.exists() {
             let template = recipe_template(&self.recipes);
             parse_recipes(&template)?;
-            write_file(&path, |file| {
+            write_data_file(&path, |file| {
                 std::io::Write::write_all(file, template.as_bytes())
             })?;
         }
@@ -1015,7 +1015,7 @@ impl Config {
         let updated = self.update_document(&existing)?;
         if updated != existing || !path.exists() {
             fs::create_dir_all(config_dir())?;
-            write_file(&path, |file| io::Write::write_all(file, updated.as_bytes()))?;
+            write_data_file(&path, |file| io::Write::write_all(file, updated.as_bytes()))?;
         }
         Ok(())
     }
@@ -1068,6 +1068,19 @@ impl Config {
         }
         Ok(document.to_string())
     }
+}
+
+/// `write_file` for app data under the config, cache or recovery folders:
+/// creates missing parents first, since a fresh install has none of them yet
+/// (`os error 3`). User documents keep `write_file`, which never creates folders.
+pub fn write_data_file(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    write_file(path, write)
 }
 
 pub fn write_file(
@@ -1453,4 +1466,13 @@ fn appearance_defaults_and_bounds() {
     assert_eq!((c.border_width,c.backdrop_noise,c.cursor_width,c.tab_width_ch), (2.5,0.,1.,48));
     assert_eq!(c.window_backdrop, WindowBackdrop::Mica);
     assert_eq!(Config::parse("border_width=0").unwrap().border_width,0.5);
+}
+
+#[test]
+fn data_files_create_missing_parents_but_documents_do_not() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("styles").join("nested").join("tui.toml");
+    assert!(write_file(&path, |f| io::Write::write_all(f, b"x")).is_err());
+    write_data_file(&path, |f| io::Write::write_all(f, b"border_width = 1.0")).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "border_width = 1.0");
 }

@@ -220,6 +220,24 @@ fn table(pairs: &[(&str, toml::Value)]) -> toml::Table {
         .collect()
 }
 
+/// What a button is for; styles paint each kind differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// Toolbar, status bar and tree icons.
+    Icon,
+    /// Text actions such as `Cancel` or `Refresh`.
+    Secondary,
+    /// The main action of a dialog: `Save`, `Send`, `Confirm`.
+    Primary,
+}
+
+/// How a list row (menu item, dropdown option) draws its text.
+pub struct RowLook {
+    pub text: Color32,
+    /// Horizontal text inset from the row's left edge.
+    pub inset: f32,
+}
+
 pub trait UiStyle: Send + Sync {
     fn id(&self) -> &str;
     /// `tui`, `modern_gui` or `skinned`: the painters a style builds on.
@@ -249,23 +267,55 @@ pub trait UiStyle: Send + Sync {
     fn button_radius(&self, c: &Config) -> u8 {
         c.corner_radius.max(self.geometry().button_radius)
     }
+    /// egui visuals that belong to the style: radii, shadows, outlines. Runs
+    /// after the theme colors are set.
+    fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config);
+    #[allow(clippy::too_many_arguments)]
     fn paint_button(
         &self,
         painter: &Painter,
         rect: Rect,
         p: Palette,
         c: &Config,
+        kind: ButtonKind,
         hovered: bool,
         selected: bool,
     );
+    /// Caption color on a button of `kind`.
+    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
+        let _ = kind;
+        p.accent
+    }
     /// Button caption as this style spells it (`[Save]` vs `Save`).
     fn button_label(&self, label: &str) -> String;
-    /// A clickable status bar badge such as the editor mode or workflow.
+    /// A clickable status bar badge such as the workflow.
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response;
+    /// The editor mode at the far left of the status bar.
+    fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
+        self.badge(ui, c, text)
+    }
+    /// Separator between status bar segments.
+    fn status_divider(&self, _ui: &mut Ui, _p: Palette) {}
     /// A labelled boolean control. Returns true when clicked.
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool;
-    /// Frame of a Settings section card.
-    fn card(&self, c: &Config) -> egui::Frame;
+    /// A titled Settings section.
+    fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui));
+    /// Frame of centered modals (Settings, Git, cheatsheets, dialogs).
+    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
+    /// Frame of dropdown popups.
+    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
+    /// Paints a popup title into the frame of popup `rect`, if the style shows one.
+    fn popup_title(&self, _painter: &Painter, _rect: Rect, _p: Palette, _title: &str) {}
+    /// Background and text placement of a list row. `selected` marks the
+    /// current value of a dropdown.
+    fn paint_row(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        p: Palette,
+        highlighted: bool,
+        selected: bool,
+    ) -> RowLook;
     /// Whether the left activity bar is shown.
     fn activity_bar(&self, _c: &Config) -> bool {
         false
@@ -317,12 +367,16 @@ impl UiStyle for Custom {
     fn button_radius(&self, c: &Config) -> u8 {
         self.base.button_radius(c)
     }
+    fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
+        self.base.visuals(style, p, c)
+    }
     fn paint_button(
         &self,
         painter: &Painter,
         rect: Rect,
         p: Palette,
         c: &Config,
+        kind: ButtonKind,
         hovered: bool,
         selected: bool,
     ) {
@@ -339,7 +393,10 @@ impl UiStyle for Custom {
             return;
         }
         self.base
-            .paint_button(painter, rect, p, c, hovered, selected)
+            .paint_button(painter, rect, p, c, kind, hovered, selected)
+    }
+    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
+        self.base.button_text(p, kind)
     }
     fn button_label(&self, label: &str) -> String {
         self.base.button_label(label)
@@ -347,11 +404,36 @@ impl UiStyle for Custom {
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         self.base.badge(ui, c, text)
     }
+    fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
+        self.base.mode_block(ui, c, text)
+    }
+    fn status_divider(&self, ui: &mut Ui, p: Palette) {
+        self.base.status_divider(ui, p)
+    }
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
         self.base.toggle(ui, p, label, value)
     }
-    fn card(&self, c: &Config) -> egui::Frame {
-        self.base.card(c)
+    fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
+        self.base.section(ui, c, title, body)
+    }
+    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        self.base.modal_frame(style, p)
+    }
+    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        self.base.popup_frame(style, p)
+    }
+    fn popup_title(&self, painter: &Painter, rect: Rect, p: Palette, title: &str) {
+        self.base.popup_title(painter, rect, p, title)
+    }
+    fn paint_row(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        p: Palette,
+        highlighted: bool,
+        selected: bool,
+    ) -> RowLook {
+        self.base.paint_row(painter, rect, p, highlighted, selected)
     }
     fn activity_bar(&self, c: &Config) -> bool {
         self.base.activity_bar(c)
@@ -543,7 +625,7 @@ fn commit_in(root: &Path, c: &mut Config) -> io::Result<()> {
 
 fn write_style(root: &Path, id: &str, file: &StyleFile) -> io::Result<()> {
     let text = toml::to_string_pretty(file).map_err(io::Error::other)?;
-    crate::config::write_file(&root.join(format!("{id}.toml")), |f| {
+    crate::config::write_data_file(&root.join(format!("{id}.toml")), |f| {
         io::Write::write_all(f, text.as_bytes())
     })
 }
@@ -647,7 +729,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(root)?;
     let guide = root.join("STYLE_SPEC.md");
     for (path, text) in [(&guide, md), (&root.join("_template.toml"), template)] {
-        crate::config::write_file(path, |f| io::Write::write_all(f, text.as_bytes()))?;
+        crate::config::write_data_file(path, |f| io::Write::write_all(f, text.as_bytes()))?;
     }
     Ok(guide)
 }
@@ -844,6 +926,9 @@ mod tests {
             corner_radius: 7,
             ..Default::default()
         };
+        // A fresh install has no styles/ folder; switching styles must still save.
+        commit_in(&root.path().join("fresh").join("styles"), &mut c.clone()).unwrap();
+        assert!(root.path().join("fresh/styles/tui.toml").is_file());
         // First start without style files keeps the user's existing values.
         load_in(root.path(), &mut c, true);
         assert_eq!((c.border_width, c.padding, c.corner_radius), (2., 20., 0));

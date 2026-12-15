@@ -1,3 +1,4 @@
+use super::styles::ButtonKind;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
 pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
@@ -75,7 +76,11 @@ pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
 }
 
 fn active_style(ui: &Ui) -> ActiveStyle {
-    ui.data(|d| d.get_temp::<ActiveStyle>(egui::Id::new(ACTIVE_STYLE)))
+    active_style_in(ui.ctx())
+}
+
+fn active_style_in(ctx: &egui::Context) -> ActiveStyle {
+    ctx.data(|d| d.get_temp::<ActiveStyle>(egui::Id::new(ACTIVE_STYLE)))
         .unwrap_or_else(|| {
             let c = crate::config::Config::default();
             (super::styles::active(&c), crate::theme::palette(&c))
@@ -124,12 +129,21 @@ pub fn tool(
     c: &crate::config::Config,
     width: f32,
 ) -> (egui::Rect, egui::Response) {
+    button_shape(ui, c, width, ButtonKind::Icon, false)
+}
+fn button_shape(
+    ui: &mut egui::Ui,
+    c: &crate::config::Config,
+    width: f32,
+    kind: ButtonKind,
+    selected: bool,
+) -> (egui::Rect, egui::Response) {
     let p = crate::theme::palette(c);
     let (rect, r) = ui.allocate_exact_size(
         egui::vec2(width, c.ui_font_size * 1.4),
         egui::Sense::click(),
     );
-    super::styles::active(c).paint_button(ui.painter(), rect, p, c, r.hovered(), false);
+    super::styles::active(c).paint_button(ui.painter(), rect, p, c, kind, r.hovered(), selected);
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
@@ -195,30 +209,40 @@ pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Respons
     choice_button(ui, c, label, false)
 }
 
+/// The main action of a dialog (`Save`, `Send`, `Confirm`).
+pub fn primary(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
+    text_button(ui, c, label, ButtonKind::Primary, false)
+}
+
 pub fn choice_button(
     ui: &mut Ui,
     c: &crate::config::Config,
     label: &str,
     selected: bool,
 ) -> Response {
-    let accent = crate::theme::palette(c).accent;
+    text_button(ui, c, label, ButtonKind::Secondary, selected)
+}
+
+fn text_button(
+    ui: &mut Ui,
+    c: &crate::config::Config,
+    label: &str,
+    kind: ButtonKind,
+    selected: bool,
+) -> Response {
     let style = super::styles::active(c);
+    let color = style.button_text(crate::theme::palette(c), kind);
     let text = ui.painter().layout_no_wrap(
         style.button_label(label),
         egui::TextStyle::Button.resolve(ui.style()),
-        accent,
+        color,
     );
-    let (rect, response) = tool(ui, c, text.size().x + 14.);
-    if selected {
-        let radius = style.button_radius(c);
-        ui.painter()
-            .rect_filled(rect.shrink(1.), radius, accent.gamma_multiply(0.2));
-    }
+    let (rect, response) = button_shape(ui, c, text.size().x + 14., kind, selected);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     ui.painter()
-        .galley(rect.center() - text.size() * 0.5, text, accent);
+        .galley(rect.center() - text.size() * 0.5, text, color);
     response
 }
 
@@ -323,40 +347,128 @@ pub fn diagnostics(
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let size = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(
-        egui::vec2(size, font.size.max(16.) + 8.),
-        egui::Sense::click(),
-    );
-
-    if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(
-            rect,
-            3.,
-            ui.visuals().selection.bg_fill.gamma_multiply(0.45),
-        );
-    }
-    let color = ui.visuals().text_color();
+    let (rect, r) = row_rect(ui, &font);
+    let highlighted = r.hovered() || r.has_focus();
+    let (style, palette) = active_style(ui);
+    let look = style.paint_row(ui.painter(), rect, palette, highlighted, false);
     let text = ui.painter().text(
-        rect.left_center() + egui::vec2(7., 0.),
+        rect.left_center() + egui::vec2(look.inset, 0.),
         egui::Align2::LEFT_CENTER,
         label,
         font.clone(),
-        color,
+        look.text,
     );
     if let Some(value) = state {
         paint(ui, text.right_center() + egui::vec2(10.5, 0.), value);
     }
     if !chord.is_empty() {
+        let color = if highlighted && look.text != palette.fg {
+            look.text
+        } else {
+            ui.visuals().weak_text_color()
+        };
         ui.painter().text(
             rect.right_center() - egui::vec2(7., 0.),
             egui::Align2::RIGHT_CENTER,
             chord,
             font,
-            ui.visuals().weak_text_color(),
+            color,
         );
     }
     r
+}
+
+fn row_rect(ui: &mut Ui, font: &egui::FontId) -> (egui::Rect, Response) {
+    let size = ui.available_width();
+    ui.allocate_exact_size(
+        egui::vec2(size, font.size.max(16.) + 8.),
+        egui::Sense::click(),
+    )
+}
+
+/// One dropdown option; `selected` marks the current value.
+pub fn option_row(ui: &mut Ui, label: &str, selected: bool, highlighted: bool) -> Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let (rect, r) = row_rect(ui, &font);
+    let (style, palette) = active_style(ui);
+    let look = style.paint_row(ui.painter(), rect, palette, highlighted, selected);
+    ui.painter().text(
+        rect.left_center() + egui::vec2(look.inset, 0.),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        look.text,
+    );
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label));
+    r
+}
+
+/// A dropdown list drawn by the active style for `button`, navigable with the
+/// mouse and with Up/Down/Enter. Returns the chosen index.
+pub fn options_popup(
+    button: &Response,
+    title: &str,
+    labels: &[&str],
+    selected: Option<usize>,
+    width: f32,
+) -> Option<usize> {
+    let ctx = button.ctx.clone();
+    let (style, palette) = active_style_in(&ctx);
+    let cursor_id = button.id.with("options_cursor");
+    let last = labels.len().saturating_sub(1);
+    let mut chosen = None;
+    let popup = egui::Popup::menu(button)
+        .width(width)
+        .frame(style.popup_frame(&ctx.global_style(), palette))
+        .show(|ui| {
+            let mut cursor = ui
+                .data(|d| d.get_temp::<usize>(cursor_id))
+                .unwrap_or(selected.unwrap_or(0))
+                .min(last);
+            let (up, down, enter) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                )
+            });
+            if up {
+                cursor = cursor.saturating_sub(1);
+            }
+            if down {
+                cursor = (cursor + 1).min(last);
+            }
+            let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
+            ui.set_width(inner);
+            egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                ui.set_width((inner - 12.).max(32.));
+                for (index, label) in labels.iter().enumerate() {
+                    let row = option_row(ui, label, selected == Some(index), index == cursor);
+                    if row.hovered() && moved {
+                        cursor = index;
+                    }
+                    if (up || down) && index == cursor {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() || enter && index == cursor {
+                        chosen = Some(index);
+                        ui.close();
+                    }
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
+        });
+    match popup {
+        Some(open) => {
+            // Keys belong to the list while it is open, not to the button.
+            ctx.memory_mut(|m| m.surrender_focus(button.id));
+            let painter = ctx.layer_painter(open.response.layer_id);
+            style.popup_title(&painter, open.response.rect, palette, title);
+        }
+        None => ctx.data_mut(|d| d.remove::<usize>(cursor_id)),
+    }
+    chosen
 }
 
 pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: f32) -> f32 {

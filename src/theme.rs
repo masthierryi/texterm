@@ -85,6 +85,7 @@ fn builtin(index: usize) -> Palette {
 }
 pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     let p = palette(c);
+    let ui_style = crate::ui::styles::active(c);
     ctx.all_styles_mut(|style| {
         let v = &mut style.visuals;
         v.dark_mode = p.bg.r() < 128;
@@ -132,6 +133,8 @@ pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         for f in style.text_styles.values_mut() {
             *f = egui::FontId::new(c.ui_font_size, font.clone())
         }
+        // Radii, shadows and outlines belong to the interface style.
+        ui_style.visuals(style, p, c);
     });
 }
 

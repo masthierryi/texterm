@@ -50,7 +50,7 @@ impl Session {
         if entries.is_empty() {
             return self.remove();
         }
-        config::write_file(&self.path, |out| {
+        config::write_data_file(&self.path, |out| {
             use serde::ser::{SerializeSeq, Serializer};
             let mut serializer = serde_json::Serializer::new(out);
             let mut seq = serializer.serialize_seq(Some(entries.len()))?;
