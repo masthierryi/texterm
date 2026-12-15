@@ -1,4 +1,4 @@
-use crate::config::{Config, config_dir, write_file};
+use crate::config::{Config, config_dir, write_data_file};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::{
@@ -358,7 +358,7 @@ impl Project {
     fn write_states(path: &Path, all: &States) -> io::Result<()> {
         let text = toml::to_string_pretty(all).map_err(io::Error::other)?;
         use std::io::Write;
-        write_file(path, |file| file.write_all(text.as_bytes()))
+        write_data_file(path, |file| file.write_all(text.as_bytes()))
     }
     pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<()> {
         use notify::Watcher;

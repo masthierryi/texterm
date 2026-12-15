@@ -210,11 +210,7 @@ pub fn show(ctx: &Context, git: &mut Git, c: &Config, s: &Strings) -> (bool, Opt
     let busy = git.busy();
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let modal = help_modals::modal("source_control".into())
-        .frame(
-            egui::Frame::popup(&ctx.global_style())
-                .fill(p.bg)
-                .stroke((1., p.border)),
-        )
+        .frame(super::styles::active(c).modal_frame(&ctx.global_style(), p))
         .show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 70.).clamp(270., 1060.));
             let mut close = false;

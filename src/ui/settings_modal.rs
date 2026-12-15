@@ -53,16 +53,12 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
         }
         return;
     }
-    let p = theme::palette(c);
-    ui.add_space(6.);
-    super::styles::active(c)
-        .card(c)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(title).strong().color(p.accent));
-            ui.add_space(3.);
-            body(ui);
-        });
+    let mut body = Some(body);
+    super::styles::active(c).section(ui, c, title, &mut |ui| {
+        if let Some(body) = body.take() {
+            body(ui)
+        }
+    });
 }
 
 fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
@@ -142,29 +138,16 @@ fn slider<T: egui::emath::Numeric>(
 
 fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[(T, &str)]) {
     row(ui, label, |ui| {
-        let text = items.iter().find(|(id, _)| id == value).map_or("", |x| x.1);
+        let selected = items.iter().position(|(id, _)| id == value);
+        let text = selected.map_or("", |i| items[i].1);
         let width = ui.available_width();
         let button = super::widgets::dropdown_button(ui, text, width);
-        let width = width.max(super::widgets::label_width(
-            ui,
-            items.iter().map(|(_, name)| *name),
-            56.,
-        ));
-        egui::Popup::menu(&button).width(width).show(|ui| {
-            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
-            ui.set_width(inner);
-            egui::ScrollArea::vertical()
-                .max_height(240.)
-                .show(ui, |ui| {
-                    ui.set_width((inner - 12.).max(32.));
-                    for (id, name) in items {
-                        if super::widgets::row(ui, name, "", Some(Some(value == id))).clicked() {
-                            *value = id.clone();
-                            ui.close();
-                        }
-                    }
-                });
-        });
+        let names: Vec<&str> = items.iter().map(|(_, name)| *name).collect();
+        let width = width.max(super::widgets::label_width(ui, names.iter().copied(), 56.));
+        if let Some(index) = super::widgets::options_popup(&button, label, &names, selected, width)
+        {
+            *value = items[index].0.clone();
+        }
     });
 }
 
@@ -1093,9 +1076,7 @@ pub fn show(
     let mut result = None;
     let available_rect = ctx.content_rect();
     let p = theme::palette(c);
-    let frame = egui::Frame::popup(&ctx.global_style())
-        .fill(p.bg)
-        .stroke((1., p.border));
+    let frame = super::styles::active(c).modal_frame(&ctx.global_style(), p);
     let height = (available_rect.height() - 32. - frame.total_margin().sum().y).max(0.);
     let modal = egui::Modal::new("settings".into())
         .frame(frame)
@@ -1210,7 +1191,7 @@ pub fn show(
                 }
                 if ui
                     .add_enabled_ui(c.valid_width(), |ui| {
-                        super::widgets::tool_text(ui, c, &s.save)
+                        super::widgets::primary(ui, c, &s.save)
                     })
                     .inner
                     .clicked()

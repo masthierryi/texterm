@@ -106,11 +106,7 @@ pub fn actions(
                 egui::Popup::menu(&button)
                     .align(egui::RectAlign::TOP_END)
                     .align_alternatives(&[egui::RectAlign::TOP_START])
-                    .frame(
-                        egui::Frame::popup(ui.style())
-                            .fill(palette.bg)
-                            .stroke((1., palette.border)),
-                    )
+                    .frame(super::styles::active(c).popup_frame(ui.style(), palette))
                     .show(|ui| {
                         let width = super::widgets::label_width(
                             ui,

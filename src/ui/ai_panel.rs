@@ -531,7 +531,7 @@ impl Panel {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         send |= ui
                             .add_enabled_ui(enabled && !tab.draft.prompt.trim().is_empty(), |ui| {
-                                widgets::tool_text(ui, c, &s.ai_send).clicked()
+                                widgets::primary(ui, c, &s.ai_send).clicked()
                             })
                             .inner;
                     });

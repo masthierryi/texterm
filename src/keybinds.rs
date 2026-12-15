@@ -545,7 +545,7 @@ pub fn initialize() -> io::Result<()> {
         let existing = fs::read_to_string(path())?;
         let updated = upgrade(&existing)?;
         if updated != existing {
-            config::write_file(&path(), |file| {
+            config::write_data_file(&path(), |file| {
                 std::io::Write::write_all(file, updated.as_bytes())
             })?;
         }
@@ -574,7 +574,7 @@ pub fn initialize() -> io::Result<()> {
         }
         template = doc.to_string();
     }
-    config::write_file(&path(), |f| {
+    config::write_data_file(&path(), |f| {
         std::io::Write::write_all(f, template.as_bytes())
     })
 }

@@ -2244,41 +2244,38 @@ impl Termtex {
     fn statusline(&mut self, ui: &mut Ui) {
         let buffer = self.active();
         let vim = self.config.editor_mode == "vim";
+        // lualine-style mode name; the style decides how the block looks.
         let modes = if vim {
-            let submode = match self.vim.mode {
-                VimMode::Normal => &self.strings.vim_normal,
-                VimMode::Insert => &self.strings.vim_insert,
-                VimMode::Visual => &self.strings.vim_visual,
-                VimMode::Replace => &self.strings.vim_replace,
-                VimMode::Command => &self.strings.vim_command,
-            };
-            format!("{} {submode}", self.strings.vim_badge)
-        } else {
-            if self.standard.overwrite {
-                format!(
-                    "{} {}",
-                    self.strings.standard_mode, self.strings.vim_replace
-                )
-            } else {
-                self.strings.standard_mode.clone()
+            match self.vim.mode {
+                VimMode::Normal => &self.strings.mode_normal,
+                VimMode::Insert => &self.strings.mode_insert,
+                VimMode::Visual => &self.strings.mode_visual,
+                VimMode::Replace => &self.strings.mode_replace,
+                VimMode::Command => &self.strings.mode_command,
             }
-        };
+        } else if self.standard.overwrite {
+            &self.strings.mode_replace
+        } else {
+            &self.strings.mode_standard
+        }
+        .clone();
         let workflow = if self.config.inline_preview {
             &self.strings.fast
         } else {
             &self.strings.compile_mode
         };
         let style = ui::styles::active(&self.config);
+        let palette = crate::theme::palette(&self.config);
         let badges = |ui: &mut Ui| {
             let mut action = None;
-            for (text, target) in [
-                (modes.as_str(), Action::SetVim(!vim)),
-                (workflow.as_str(), Action::TogglePreview),
-            ] {
-                if style.badge(ui, &self.config, text).clicked() {
-                    action = Some(target);
-                }
+            if style.mode_block(ui, &self.config, &modes).clicked() {
+                action = Some(Action::SetVim(!vim));
             }
+            style.status_divider(ui, palette);
+            if style.badge(ui, &self.config, workflow).clicked() {
+                action = Some(Action::TogglePreview);
+            }
+            style.status_divider(ui, palette);
             action
         };
         let filename = buffer
@@ -2341,6 +2338,9 @@ impl Termtex {
                 })
                 .clicked();
             }
+            if buffer.kind == BufferKind::Tex {
+                style.status_divider(ui, palette);
+            }
             if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
                 && ui::widgets::tool_text(ui, &self.config, &badge)
                     .on_hover_text(&self.strings.git_title)
@@ -2348,6 +2348,7 @@ impl Termtex {
             {
                 chosen = Some(Action::Git);
             }
+            style.status_divider(ui, palette);
             ui.label(RichText::new(position));
             if vim && let Some(command) = self.vim.pending_command() {
                 let color = self.config.vim_showcmd_color.map_or_else(
@@ -3254,7 +3255,7 @@ impl Termtex {
         {
             let p = crate::theme::palette(&self.config);
             let decision = egui::Modal::new(Id::new("recovery"))
-                .frame(UiFrame::popup(&ctx.global_style()).stroke((1., p.border)))
+                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(), p))
                 .show(ctx, |ui| {
                     ui.label(&self.strings.recovery_title);
                     ui.horizontal_wrapped(|ui| {
@@ -3407,11 +3408,10 @@ impl Termtex {
                 let mut switch = None;
                 let mut dismiss = false;
                 let modal = ui::help_modals::modal(id)
-                    .frame(
-                        UiFrame::popup(&ctx.global_style())
-                            .fill(crate::theme::palette(&self.config).bg)
-                            .stroke((1., crate::theme::palette(&self.config).border)),
-                    )
+                    .frame(ui::styles::active(&self.config).modal_frame(
+                        &ctx.global_style(),
+                        crate::theme::palette(&self.config),
+                    ))
                     .show(ctx, |ui| {
                         ui.set_width(
                             (ctx.viewport_rect().width() - 70.)
@@ -3548,7 +3548,7 @@ impl Termtex {
                 }
                 ui.add_space(10.);
                 ui.horizontal(|ui| {
-                    if ui::widgets::tool_text(ui, &self.config, &self.strings.save).clicked() {
+                    if ui::widgets::primary(ui, &self.config, &self.strings.save).clicked() {
                         Some(0)
                     } else if ui::widgets::tool_text(ui, &self.config, &self.strings.discard)
                         .clicked()
@@ -3593,11 +3593,7 @@ impl Termtex {
         } else if self.hints {
             let p = crate::theme::palette(&self.config);
             let modal = ui::help_modals::modal(Id::new("hints"))
-                .frame(
-                    UiFrame::popup(&ctx.global_style())
-                        .fill(p.bg)
-                        .stroke((1., p.border)),
-                )
+                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(), p))
                 .show(ctx, |ui| {
                     ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
                     ui.heading(&self.strings.hints_title);
