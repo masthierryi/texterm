@@ -340,7 +340,8 @@ impl Termtex {
             ctx.send_viewport_cmd(ViewportCommand::Title(self.strings.app_title.clone()));
         }
         if config.editor_font_family != self.config.editor_font_family
-            || config.ui_font_family != self.config.ui_font_family
+            || config.interface_font != self.config.interface_font
+            || config.ui_style != self.config.ui_style
         {
             self.next_fonts = Some(crate::fonts::load(ctx, &config));
         }
@@ -2244,27 +2245,46 @@ impl Termtex {
     fn statusline(&mut self, ui: &mut Ui) {
         let buffer = self.active();
         let vim = self.config.editor_mode == "vim";
-        // lualine-style mode name; the style decides how the block looks.
-        let modes = if vim {
-            match self.vim.mode {
-                VimMode::Normal => &self.strings.mode_normal,
-                VimMode::Insert => &self.strings.mode_insert,
-                VimMode::Visual => &self.strings.mode_visual,
-                VimMode::Replace => &self.strings.mode_replace,
-                VimMode::Command => &self.strings.mode_command,
-            }
-        } else if self.standard.overwrite {
-            &self.strings.mode_replace
-        } else {
-            &self.strings.mode_standard
-        }
-        .clone();
-        let workflow = if self.config.inline_preview {
-            &self.strings.fast
-        } else {
-            &self.strings.compile_mode
-        };
         let style = ui::styles::active(&self.config);
+        let terminal = style.terminal_labels();
+        let strings = &self.strings;
+        // lualine speaks `NORMAL` / `[COMPILE]` / `12:4`; VS Code speaks
+        // `Vim: Normal` / `LuaLaTeX` / `Ln 12, Col 4`.
+        let modes = if terminal {
+            if vim {
+                match self.vim.mode {
+                    VimMode::Normal => &strings.mode_normal,
+                    VimMode::Insert => &strings.mode_insert,
+                    VimMode::Visual => &strings.mode_visual,
+                    VimMode::Replace => &strings.mode_replace,
+                    VimMode::Command => &strings.mode_command,
+                }
+            } else if self.standard.overwrite {
+                &strings.mode_replace
+            } else {
+                &strings.mode_standard
+            }
+            .clone()
+        } else if vim {
+            let mode = match self.vim.mode {
+                VimMode::Normal => &strings.status_normal,
+                VimMode::Insert => &strings.status_insert,
+                VimMode::Visual => &strings.status_visual,
+                VimMode::Replace => &strings.status_replace,
+                VimMode::Command => &strings.status_command,
+            };
+            message(&strings.status_vim, "mode", mode)
+        } else if self.standard.overwrite {
+            format!("{} \u{2022} {}", strings.status_standard, strings.status_replace)
+        } else {
+            strings.status_standard.clone()
+        };
+        let workflow = match (terminal, self.config.inline_preview) {
+            (true, true) => strings.fast.clone(),
+            (true, false) => strings.compile_mode.clone(),
+            (false, true) => strings.status_fast.clone(),
+            (false, false) => self.config.selected_recipe().name.clone(),
+        };
         let palette = crate::theme::palette(&self.config);
         let badges = |ui: &mut Ui| {
             let mut action = None;
@@ -2272,7 +2292,7 @@ impl Termtex {
                 action = Some(Action::SetVim(!vim));
             }
             style.status_divider(ui, palette);
-            if style.badge(ui, &self.config, workflow).clicked() {
+            if style.badge(ui, &self.config, &workflow).clicked() {
                 action = Some(Action::TogglePreview);
             }
             style.status_divider(ui, palette);
@@ -2286,7 +2306,11 @@ impl Termtex {
             .unwrap_or_else(|| self.strings.untitled.as_str().into());
         let position = message(
             &message(
-                &self.strings.position,
+                if terminal {
+                    &self.strings.position
+                } else {
+                    &self.strings.status_position
+                },
                 "line",
                 &(buffer.line() + 1).to_string(),
             ),
@@ -2342,7 +2366,8 @@ impl Termtex {
                 style.status_divider(ui, palette);
             }
             if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
-                && ui::widgets::tool_text(ui, &self.config, &badge)
+                && style
+                    .badge(ui, &self.config, &badge)
                     .on_hover_text(&self.strings.git_title)
                     .clicked()
             {
@@ -4075,13 +4100,23 @@ impl eframe::App for Termtex {
                         items.push((Activity::Ai, chat.open, tip(Action::Ai)));
                     }
                     items.push((Activity::Settings, self.settings.is_some(), tip(Action::Settings)));
+                    // The status bar row sits below the gear, as in VS Code.
+                    let inset = if self.config.show_status_bar || self.vim.mode == VimMode::Command {
+                        ui.spacing()
+                            .interact_size
+                            .y
+                            .max(self.config.ui_font_size + 6.)
+                            .max(self.config.ui_font_size * 1.4 + 2.)
+                    } else {
+                        0.
+                    };
                     let panel = egui::Panel::left("activity_bar")
                         .resizable(false)
                         .exact_size(ACTIVITY_WIDTH)
                         .show_separator_line(false)
                         .frame(UiFrame::new())
                         .show(ui, |ui| {
-                            ui::styles::modern_gui::activity_bar(ui, &self.config, &items)
+                            ui::styles::modern_gui::activity_bar(ui, &self.config, &items, inset)
                         });
                     raised_rects.push(panel.response.rect);
                     match panel.inner {

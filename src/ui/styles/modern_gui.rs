@@ -3,11 +3,13 @@
 //! flat Settings sections split by thin dividers, sliding switches, an
 //! activity bar and a solid status bar.
 use super::{
-    ButtonKind, Geometry, MODERN, MODERN_SCHEMA, PanelLayout, RowLook, StyleParamSpec, UiStyle,
-    table, unbracket,
+    ButtonKind, Geometry, MODERN, MODERN_SCHEMA, Marker, PanelLayout, RowLook, StyleParamSpec,
+    UiStyle, table, unbracket,
 };
 use crate::{config::Config, theme::Palette};
-use egui::{Color32, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{
+    Color32, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, layers::ShapeIdx, pos2, vec2,
+};
 use toml::Value;
 
 pub struct Modern;
@@ -35,6 +37,15 @@ fn shadow(blur: u8, alpha: u8) -> egui::Shadow {
     }
 }
 
+/// A VS Code checkmark in the 26 pt check column starting at `left`.
+fn checkmark(painter: &Painter, left: Pos2, color: Color32) {
+    let at = |x: f32, y: f32| left + vec2(x, y);
+    painter.add(Shape::line(
+        vec![at(8., 0.), at(11.5, 3.5), at(18., -4.)],
+        Stroke::new(1.6, color),
+    ));
+}
+
 /// A borderless clickable status bar item with a hover highlight.
 fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response {
     let p = crate::theme::palette(c);
@@ -60,7 +71,6 @@ impl UiStyle for Modern {
     fn geometry(&self) -> Geometry {
         Geometry {
             layout: PanelLayout::DockedGrid,
-            tab_radius: 6,
             button_radius: 4,
             card_gap: 0.,
         }
@@ -183,28 +193,18 @@ impl UiStyle for Modern {
         })
         .inner
     }
-    /// Flat section: a thin rule, a title, then the body. No card cage.
+    /// Settings block: a slightly raised rounded card with a clean title.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
         let p = crate::theme::palette(c);
-        ui.add_space(10.);
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().hline(
-            rect.x_range(),
-            rect.top(),
-            (1., p.border.gamma_multiply(0.6)),
-        );
-        ui.add_space(10.);
-        ui.label(egui::RichText::new(title).strong().color(p.fg));
-        ui.add_space(4.);
+        ui.add_space(8.);
         egui::Frame::new()
-            .inner_margin(egui::Margin {
-                left: 4,
-                right: 4,
-                top: 0,
-                bottom: 4,
-            })
+            .fill(p.surface.gamma_multiply(0.7))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new(title).strong().color(p.fg));
+                ui.add_space(6.);
                 body(ui);
             });
     }
@@ -223,7 +223,7 @@ impl UiStyle for Modern {
             .shadow(shadow(12, 70))
             .inner_margin(4)
     }
-    /// Hover highlight row with a checkmark column for the active item.
+    /// Rounded hover row with a checkmark column for the active item.
     fn paint_row(
         &self,
         painter: &Painter,
@@ -231,21 +231,133 @@ impl UiStyle for Modern {
         p: Palette,
         highlighted: bool,
         selected: bool,
+        check: Option<Option<bool>>,
     ) -> RowLook {
         if highlighted {
-            painter.rect_filled(rect, 4., p.selection);
+            painter.rect_filled(rect.shrink2(vec2(2., 0.)), 4., p.selection);
         }
-        if selected {
-            let at = |x: f32, y: f32| rect.left_center() + vec2(x, y);
-            painter.add(egui::Shape::line(
-                vec![at(8., 0.), at(11.5, 3.5), at(18., -4.)],
-                Stroke::new(1.6, p.accent),
-            ));
+        let at = |x: f32, y: f32| rect.left_center() + vec2(x, y);
+        match check {
+            Some(Some(true)) => checkmark(painter, at(0., 0.), p.accent),
+            Some(None) => {
+                painter.circle_filled(at(13., 0.), 2.5, p.accent);
+            }
+            _ if selected => checkmark(painter, at(0., 0.), p.accent),
+            _ => {}
         }
         RowLook {
             text: p.fg,
             inset: 26.,
         }
+    }
+    fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
+        ("Segoe UI", egui::FontFamily::Proportional)
+    }
+    fn terminal_labels(&self) -> bool {
+        false
+    }
+    /// A recessed track behind the tabs; no outlines.
+    fn paint_tab_track(&self, painter: &Painter, behind: ShapeIdx, rect: Rect, p: Palette) {
+        let _ = p;
+        painter.set(
+            behind,
+            Shape::rect_filled(rect, 0., Color32::from_black_alpha(46)),
+        );
+    }
+    /// Flat tab: the active one takes the editor surface and a 2 px accent top.
+    fn paint_tab(
+        &self,
+        painter: &Painter,
+        behind: ShapeIdx,
+        rect: Rect,
+        p: Palette,
+        active: bool,
+        hovered: bool,
+    ) {
+        let fill = if active {
+            p.bg
+        } else if hovered {
+            Color32::from_white_alpha(10)
+        } else {
+            Color32::TRANSPARENT
+        };
+        painter.set(behind, Shape::rect_filled(rect, 0., fill));
+        if active {
+            painter.hline(rect.x_range(), rect.top() + 1., (2., p.accent));
+        }
+    }
+    fn tab_text(&self, p: Palette, active: bool) -> Color32 {
+        if active { p.fg } else { p.muted }
+    }
+    fn close_on_hover(&self) -> bool {
+        true
+    }
+    fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
+        let center = rect.center();
+        if hovered {
+            painter.rect_filled(
+                Rect::from_center_size(center, vec2(16., 16.)),
+                4.,
+                p.selection,
+            );
+        }
+        let color = if hovered { p.fg } else { p.muted };
+        let stroke = Stroke::new(1.3, color);
+        match kind {
+            Marker::Close => {
+                for y in [-3.5, 3.5] {
+                    let d = vec2(3.5, y);
+                    painter.line_segment([center - d, center + d], stroke);
+                }
+            }
+            Marker::Minus | Marker::Plus => {
+                painter.hline(center.x - 4.0..=center.x + 4., center.y, stroke);
+                if kind == Marker::Plus {
+                    painter.vline(center.x, center.y - 4.0..=center.y + 4., stroke);
+                }
+            }
+        }
+    }
+    /// An info glyph instead of bracketed `[?]` text.
+    fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool) {
+        let color = if hovered { p.accent } else { p.muted };
+        let center = rect.center();
+        painter.circle_stroke(center, 6.5, Stroke::new(1.2, color));
+        painter.circle_filled(center + vec2(0., -3.), 1., color);
+        painter.vline(
+            center.x,
+            center.y - 1.0..=center.y + 3.5,
+            Stroke::new(1.4, color),
+        );
+    }
+    /// Explorer row: rounded highlight, faint guides and a vector chevron.
+    fn paint_tree_row(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        p: Palette,
+        depth: usize,
+        folder: Option<bool>,
+        highlighted: bool,
+    ) -> f32 {
+        if highlighted {
+            painter.rect_filled(rect, 3., p.line);
+        }
+        for level in 0..depth {
+            let x = rect.left() + 10. + level as f32 * 13.;
+            painter.vline(x, rect.y_range(), (1., p.border.gamma_multiply(0.35)));
+        }
+        let indent = depth as f32 * 13.;
+        if let Some(expanded) = folder {
+            let c = rect.left_center() + vec2(indent + 10., 0.);
+            let points = if expanded {
+                vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)]
+            } else {
+                vec![c + vec2(-1.5, -3.5), c + vec2(2., 0.), c + vec2(-1.5, 3.5)]
+            };
+            painter.add(Shape::line(points, Stroke::new(1.4, p.muted)));
+        }
+        indent + 28.
     }
     fn activity_bar(&self, c: &Config) -> bool {
         c.show_activity_bar
@@ -284,9 +396,12 @@ pub fn activity_bar(
     ui: &mut Ui,
     c: &Config,
     items: &[(Activity, bool, String)],
+    bottom_inset: f32,
 ) -> Option<Activity> {
     let p = crate::theme::palette(c);
-    let area = ui.max_rect();
+    let mut area = ui.max_rect();
+    // The gear stays above the status bar row, which owns the bottom edge.
+    area.max.y = (area.max.y - bottom_inset).max(area.min.y);
     let cell = vec2(area.width(), ACTIVITY_WIDTH);
     let mut top = area.top();
     let mut clicked = None;
@@ -431,7 +546,7 @@ fn activity_bar_reports_clicks_and_keeps_settings_at_the_bottom() {
                 events,
                 ..Default::default()
             },
-            |ui| result = activity_bar(ui, &c, &items),
+            |ui| result = activity_bar(ui, &c, &items, 0.),
         )
         .textures_delta
         .clear();
@@ -464,4 +579,36 @@ fn activity_bar_reports_clicks_and_keeps_settings_at_the_bottom() {
         ..Config::default()
     };
     assert!(Modern.raised_fill(&flat, Color32::from_gray(100)).is_none());
+}
+
+#[test]
+fn modern_tabs_and_markers_have_no_outlines() {
+    let ctx = egui::Context::default();
+    let c = Config {
+        ui_style: MODERN.into(),
+        ..Config::default()
+    };
+    let p = crate::theme::palette(&c);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::ui::widgets::sync_style(ui.ctx(), &c);
+        crate::ui::widgets::tab_bar(ui, p, |ui| {
+            crate::ui::widgets::tab(ui, p, "main.tex", true);
+            crate::ui::widgets::tab(ui, p, "intro.tex", false);
+        });
+    });
+    output.textures_delta.clear();
+    let lines: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::LineSegment { stroke, .. } => Some(*stroke),
+            egui::Shape::Rect(rect) if rect.stroke.width > 0. => Some(rect.stroke.into()),
+            _ => None,
+        })
+        .collect();
+    // Only the 2 px accent rule on top of the active tab.
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!((lines[0].width, lines[0].color), (2., p.accent.into()));
+    assert_eq!(Modern.default_ui_font().1, egui::FontFamily::Proportional);
+    assert!(!Modern.terminal_labels());
 }

@@ -7,7 +7,7 @@ use crate::{
     i18n::Strings,
     theme::Palette,
 };
-use egui::{Color32, CornerRadius, Painter, Rect, Response, Stroke, StrokeKind, Ui};
+use egui::{Color32, Painter, Rect, Response, StrokeKind, Ui};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -39,7 +39,6 @@ pub enum PanelLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
     pub layout: PanelLayout,
-    pub tab_radius: u8,
     pub button_radius: u8,
     pub card_gap: f32,
 }
@@ -231,6 +230,14 @@ pub enum ButtonKind {
     Primary,
 }
 
+/// The small square controls drawn inside tabs, panels and the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    Minus,
+    Plus,
+    Close,
+}
+
 /// How a list row (menu item, dropdown option) draws its text.
 pub struct RowLook {
     pub text: Color32,
@@ -252,16 +259,6 @@ pub trait UiStyle: Send + Sync {
     fn defaults(&self) -> toml::Table;
     fn layout(&self) -> PanelLayout {
         self.geometry().layout
-    }
-    /// Folder tabs round their top corners only.
-    fn tab_corners(&self) -> CornerRadius {
-        let r = self.geometry().tab_radius;
-        CornerRadius {
-            nw: r,
-            ne: r,
-            sw: 0,
-            se: 0,
-        }
     }
     /// The user's rounding override wins over the style default.
     fn button_radius(&self, c: &Config) -> u8 {
@@ -306,8 +303,9 @@ pub trait UiStyle: Send + Sync {
     fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
     /// Paints a popup title into the frame of popup `rect`, if the style shows one.
     fn popup_title(&self, _painter: &Painter, _rect: Rect, _p: Palette, _title: &str) {}
-    /// Background and text placement of a list row. `selected` marks the
-    /// current value of a dropdown.
+    /// Background, indicator and text placement of a list row. `selected`
+    /// marks the current value of a dropdown; `check` is the state of a
+    /// boolean menu item (`Some(None)` for a three-way value).
     fn paint_row(
         &self,
         painter: &Painter,
@@ -315,7 +313,54 @@ pub trait UiStyle: Send + Sync {
         p: Palette,
         highlighted: bool,
         selected: bool,
+        check: Option<Option<bool>>,
     ) -> RowLook;
+    /// Interface font when the user picked none: a family name and the
+    /// built-in family used when it is not installed.
+    fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
+    /// Terminal vocabulary in labels: `NORMAL`, `[COMPILE]`, `12:4`.
+    fn terminal_labels(&self) -> bool;
+    /// Fills the tab bar track behind the tabs (`behind`) and draws its edges.
+    fn paint_tab_track(
+        &self,
+        painter: &Painter,
+        behind: egui::layers::ShapeIdx,
+        rect: Rect,
+        p: Palette,
+    );
+    /// Fills one tab behind its label (`behind`) and draws its edges.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tab(
+        &self,
+        painter: &Painter,
+        behind: egui::layers::ShapeIdx,
+        rect: Rect,
+        p: Palette,
+        active: bool,
+        hovered: bool,
+    );
+    fn tab_text(&self, p: Palette, active: bool) -> Color32 {
+        if active { p.accent } else { p.fg }
+    }
+    /// Whether a tab's close control shows only while hovered or active.
+    fn close_on_hover(&self) -> bool {
+        false
+    }
+    fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool);
+    /// The help toggle next to a setting (`[?]` or an info glyph).
+    fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool);
+    /// Highlight, guides and chevron of a project tree row; returns the x
+    /// offset from `rect.left()` where the file icon is centered.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tree_row(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        p: Palette,
+        depth: usize,
+        folder: Option<bool>,
+        highlighted: bool,
+    ) -> f32;
     /// Whether the left activity bar is shown.
     fn activity_bar(&self, _c: &Config) -> bool {
         false
@@ -432,8 +477,61 @@ impl UiStyle for Custom {
         p: Palette,
         highlighted: bool,
         selected: bool,
+        check: Option<Option<bool>>,
     ) -> RowLook {
-        self.base.paint_row(painter, rect, p, highlighted, selected)
+        self.base
+            .paint_row(painter, rect, p, highlighted, selected, check)
+    }
+    fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
+        self.base.default_ui_font()
+    }
+    fn terminal_labels(&self) -> bool {
+        self.base.terminal_labels()
+    }
+    fn paint_tab_track(
+        &self,
+        painter: &Painter,
+        behind: egui::layers::ShapeIdx,
+        rect: Rect,
+        p: Palette,
+    ) {
+        self.base.paint_tab_track(painter, behind, rect, p)
+    }
+    fn paint_tab(
+        &self,
+        painter: &Painter,
+        behind: egui::layers::ShapeIdx,
+        rect: Rect,
+        p: Palette,
+        active: bool,
+        hovered: bool,
+    ) {
+        self.base
+            .paint_tab(painter, behind, rect, p, active, hovered)
+    }
+    fn tab_text(&self, p: Palette, active: bool) -> Color32 {
+        self.base.tab_text(p, active)
+    }
+    fn close_on_hover(&self) -> bool {
+        self.base.close_on_hover()
+    }
+    fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
+        self.base.paint_marker(painter, rect, p, kind, hovered)
+    }
+    fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool) {
+        self.base.paint_info(painter, rect, p, hovered)
+    }
+    fn paint_tree_row(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        p: Palette,
+        depth: usize,
+        folder: Option<bool>,
+        highlighted: bool,
+    ) -> f32 {
+        self.base
+            .paint_tree_row(painter, rect, p, depth, folder, highlighted)
     }
     fn activity_bar(&self, c: &Config) -> bool {
         self.base.activity_bar(c)
@@ -827,43 +925,6 @@ fn nine_slice(painter: &Painter, rect: Rect, texture: &egui::TextureHandle, tint
     }
 }
 
-/// Outline of a folder tab: left, top and right edges with rounded top corners.
-pub fn folder_tab(
-    painter: &Painter,
-    rect: Rect,
-    corners: CornerRadius,
-    side: Color32,
-    top: Color32,
-) {
-    let r = corners.nw as f32;
-    let (l, rt, t, b) = (
-        rect.left() + 0.5,
-        rect.right() - 0.5,
-        rect.top() + 0.5,
-        rect.bottom(),
-    );
-    if r <= 0. {
-        painter.vline(l, rect.y_range(), (1., side));
-        painter.vline(rt, rect.y_range(), (1., side));
-        painter.hline(rect.x_range(), t, (1., top));
-        return;
-    }
-    painter.vline(l, t + r..=b, (1., side));
-    painter.vline(rt, t + r..=b, (1., side));
-    painter.hline(l + r..=rt - r, t, (1., top));
-    for (center, from) in [
-        (egui::pos2(l + r, t + r), std::f32::consts::PI),
-        (egui::pos2(rt - r, t + r), std::f32::consts::PI * 1.5),
-    ] {
-        let points = (0..=6)
-            .map(|i| {
-                center + egui::Vec2::angled(from + i as f32 / 6. * std::f32::consts::FRAC_PI_2) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1., top)));
-    }
-}
-
 /// One-pixel inside outline shared by the built-in painters.
 fn outline(painter: &Painter, rect: Rect, radius: u8, color: Color32) {
     painter.rect_stroke(rect, radius, (1., color), StrokeKind::Inside);
@@ -901,7 +962,6 @@ mod tests {
             toml::from_str(&fs::read_to_string(root.path().join("_template.toml")).unwrap())
                 .unwrap();
         assert_eq!(template.params["show_activity_bar"].as_bool(), Some(true));
-        assert_eq!(Tui.tab_corners().sw, 0);
         assert_eq!(Tui.button_radius(&c), 0);
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
         let image = rasterize(svg, 16).unwrap();

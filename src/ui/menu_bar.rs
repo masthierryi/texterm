@@ -219,6 +219,19 @@ pub fn show(
                                 }
                             }
                         }
+                        // TUI floats carry their title in the top border rule.
+                        let m = ui.spacing().menu_margin;
+                        let content = ui.min_rect();
+                        let frame = egui::Rect::from_min_max(
+                            content.min - egui::vec2(m.left.into(), m.top.into()),
+                            content.max + egui::vec2(m.right.into(), m.bottom.into()),
+                        );
+                        crate::ui::styles::active(c).popup_title(
+                            &ui.ctx().layer_painter(ui.layer_id()),
+                            frame,
+                            crate::theme::palette(c),
+                            title,
+                        );
                     })
                     .inner
                     .is_some();

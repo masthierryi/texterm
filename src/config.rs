@@ -68,7 +68,7 @@ window_controls_style = "dots_9x9"
 show_status_bar = false
 show_menu_hint = false
 border_width = 1.0
-ui_font_family = "Iosevka"
+interface_font = "" # empty: the interface style's font (TUI: Iosevka, Modern GUI: Segoe UI)
 ui_font_size = 14.0
 language = "en"
 editor_font_size = 14.0
@@ -486,7 +486,8 @@ pub struct Config {
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
-    pub ui_font_family: String,
+    /// Interface font; empty means the active interface style's default.
+    pub interface_font: String,
     pub ui_font_size: f32,
     pub language: String,
     #[serde(alias = "font_size")]
@@ -614,7 +615,7 @@ impl Default for Config {
             show_status_bar: true,
             show_menu_hint: true,
             border_width: 1.0,
-            ui_font_family: "Iosevka".into(),
+            interface_font: String::new(),
             ui_font_size: 14.0,
             language: "en".into(),
             editor_font_size: 14.0,
@@ -790,6 +791,14 @@ impl Config {
             && let Some(skip) = table.get("draft_skip_images").and_then(|v| v.as_bool())
         {
             config.draft_show_images = !skip;
+        }
+        // `ui_font_family` stored the old global default ("Iosevka"); an
+        // explicit other font carries over, the default follows the style.
+        if !table.contains_key("interface_font")
+            && let Some(old) = table.get("ui_font_family").and_then(|v| v.as_str())
+            && !old.eq_ignore_ascii_case("iosevka")
+        {
+            config.interface_font = old.to_owned();
         }
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.backdrop_noise = if config.backdrop_noise.is_finite() {config.backdrop_noise.clamp(0., 1.)} else {0.};
@@ -1051,6 +1060,7 @@ impl Config {
             "accent_color",
             "font_family",
             "font_size",
+            "ui_font_family",
         ] {
             if !values.contains_key(name) {
                 document.remove(name);
@@ -1475,4 +1485,17 @@ fn data_files_create_missing_parents_but_documents_do_not() {
     assert!(write_file(&path, |f| io::Write::write_all(f, b"x")).is_err());
     write_data_file(&path, |f| io::Write::write_all(f, b"border_width = 1.0")).unwrap();
     assert_eq!(fs::read_to_string(path).unwrap(), "border_width = 1.0");
+}
+
+#[test]
+fn old_default_interface_font_follows_the_style() {
+    assert_eq!(Config::parse("ui_font_family = 'Iosevka'").unwrap().interface_font, "");
+    assert_eq!(
+        Config::parse("ui_font_family = 'Fira Sans'").unwrap().interface_font,
+        "Fira Sans"
+    );
+    let explicit = Config::parse("interface_font = 'Iosevka'\nui_font_family = 'X'").unwrap();
+    assert_eq!(explicit.interface_font, "Iosevka");
+    let saved = explicit.update_document("ui_font_family = 'X'\n").unwrap();
+    assert!(!saved.contains("ui_font_family"), "{saved}");
 }
