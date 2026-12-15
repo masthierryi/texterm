@@ -1,23 +1,43 @@
+use crate::i18n::Strings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
 };
 
-pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
+pub const DEFAULT_CONFIG: &str = r#"# termtex settings. Changes are reloaded after this file is saved.
+
+# Modules loaded on startup
+git_enabled = true
+pdf_viewer_enabled = true
+fast_mode_enabled = true
+
+# AI Assistant
+ai_enabled = false
+ai_inline_copilot = true
+ai_include_active_context = true
+ai_base_url = "https://api.openai.com/v1"
+ai_api_key = ""
+ai_model = "gpt-4.1-mini"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
 theme = "Gruvbox Material Dark"
 relative_line_numbers = false
 tab_sizing = "fit_text"
-enable_editor_tabs = true
-enable_viewer_tabs = true
+tab_width_ch = 18
+ui_style = "tui"
+window_backdrop = "solid"
+backdrop_noise = 0.0
+cursor_width = 2.0
+f4_action = "default"
+enable_editor_tabs = false
+enable_viewer_tabs = false
 hide_build_files = false
 image_default_dir = "images"
 image_placement = "htbp"
-image_default_width = "0.8"
+image_default_width = "0.5"
 image_include_caption = true
 image_include_label = true
 auto_save = false
@@ -72,6 +92,8 @@ snippets_enabled = true
 indent_width = 4
 
 # Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
+tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
+tex_custom_bin_dir = ""
 active_recipe = "LuaLaTeX"
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
@@ -120,8 +142,17 @@ pub struct CompileStep {
     pub program: String,
     pub args: Vec<String>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecipeOption {
+    Optimized,
+    Draft,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CompileRecipe {
+    #[serde(default)]
+    pub options: Vec<RecipeOption>,
     pub name: String,
     pub steps: Vec<CompileStep>,
 }
@@ -144,20 +175,33 @@ fn command_word(word: &String) -> String {
 
 pub fn recipe_template(recipes: &[CompileRecipe]) -> String {
     let mut text = String::from(
-        r#"# Each recipe is a list of commands, run in order without a shell.
-# Quote paths or arguments containing spaces. Use single quotes for Windows paths.
-# %DOC% is the main filename with its extension, e.g. main.tex.
-# %DOC_NO_EXT% is the filename without its extension, e.g. main.
+        r#"# Template for custom recipes:
+# [my_custom_recipe]
+# name = "My Custom Recipe"
+# options = ["optimized"] # Optional: "optimized", "draft", or omit for literal step execution
+# steps = ["lualatex", "biber", "lualatex"]
+#
+# Optimized builds cache preambles, skip settled passes and externalize TikZ.
+# TikZ externalization enables shell escape. Use it only with trusted documents.
+# Commands run without a shell. Quote paths with spaces using single quotes.
+# %DOC% includes the extension. %DOC_NO_EXT% omits it.
 # Save to reload, then select a default recipe in Settings under LaTeX.
-
-[recipes]
 "#,
     );
-    for recipe in recipes {
+    for (index, recipe) in recipes.iter().enumerate() {
         text.push_str(&format!(
-            "{} = [\n",
+            "\n[recipe_{}]\nname = {}\n",
+            index + 1,
             toml_edit::Value::from(recipe.name.as_str())
         ));
+        if let Some(option) = recipe.options.first() {
+            let mode = match option {
+                RecipeOption::Optimized => "optimized",
+                RecipeOption::Draft => "draft",
+            };
+            text.push_str(&format!("options = [\"{mode}\"]\n"));
+        }
+        text.push_str("steps = [\n");
         for step in &recipe.steps {
             let command = std::iter::once(&step.program)
                 .chain(&step.args)
@@ -225,30 +269,63 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
     let doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(io::Error::other)?;
-    let recipes = if let Some(table) = doc.get("recipes").and_then(|item| item.as_table_like()) {
-        table
+    let steps = |commands: &toml_edit::Item| {
+        commands
+            .as_array()?
             .iter()
-            .map(|(name, commands)| {
-                let steps = commands
-                    .as_array()?
-                    .iter()
-                    .map(|v| command_step(v.as_str()?))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(CompileRecipe {
-                    name: name.into(),
-                    steps,
-                })
-            })
+            .map(|v| command_step(v.as_str()?))
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(invalid)?
-    } else {
+    };
+    let recipes = if doc
+        .get("recipes")
+        .is_some_and(|item| item.is_array_of_tables())
+    {
         toml::from_str::<RecipeFile>(text)
             .map_err(io::Error::other)?
             .recipes
+    } else {
+        let mut recipes = Vec::new();
+        for (id, item) in doc.iter() {
+            let table = item.as_table_like().ok_or_else(invalid)?;
+            if id == "recipes" && !table.get("name").is_some_and(|v| v.is_str()) {
+                for (name, commands) in table.iter() {
+                    recipes.push(CompileRecipe {
+                        name: name.into(),
+                        options: vec![],
+                        steps: steps(commands).ok_or_else(invalid)?,
+                    });
+                }
+                continue;
+            }
+            let name = table
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(invalid)?;
+            let options = match table.get("options") {
+                None => vec![],
+                Some(v) => v
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .map(|value| match value.as_str() {
+                        Some("optimized") => Ok(RecipeOption::Optimized),
+                        Some("draft") => Ok(RecipeOption::Draft),
+                        _ => Err(invalid()),
+                    })
+                    .collect::<io::Result<Vec<_>>>()?,
+            };
+            recipes.push(CompileRecipe {
+                name: name.into(),
+                options,
+                steps: table.get("steps").and_then(steps).ok_or_else(invalid)?,
+            });
+        }
+        recipes
     };
     if recipes.is_empty()
         || recipes.iter().enumerate().any(|(i, r)| {
             r.name.trim().is_empty()
+                || r.options.len() > 1
                 || r.name == "last_used"
                 || recipes[..i].iter().any(|other| other.name == r.name)
                 || r.steps.is_empty()
@@ -270,13 +347,15 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
             .map(String::from)
             .into(),
     };
-    vec![
+    let mut recipes = vec![
         CompileRecipe {
-            name: "LuaLaTeX".into(),
+            name: Strings::LUA_RECIPE.into(),
+            options: vec![],
             steps: vec![lua.clone()],
         },
         CompileRecipe {
-            name: "LuaLaTeX + Biber".into(),
+            name: Strings::BIBER_RECIPE.into(),
+            options: vec![RecipeOption::Optimized],
             steps: vec![
                 lua.clone(),
                 CompileStep {
@@ -284,11 +363,56 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
                     args: vec!["%DOC_NO_EXT%".into()],
                 },
                 lua.clone(),
-                lua,
+                lua.clone(),
             ],
         },
-    ]
+    ];
+    for (name, program) in Strings::OPTIMIZED_RECIPES {
+        let step = CompileStep {
+            program: program.into(),
+            args: lua.args.clone(),
+        };
+        recipes.push(CompileRecipe {
+            name: name.into(),
+            options: vec![RecipeOption::Optimized],
+            steps: vec![step.clone(), step],
+        });
+    }
+    recipes.push(CompileRecipe {
+        name: Strings::TECTONIC_RECIPE.into(),
+        options: vec![],
+        steps: vec![CompileStep {
+            program: "tectonic".into(),
+            args: vec![],
+        }],
+    });
+    recipes
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowBackdrop {
+    #[default]
+    #[serde(alias = "Solid")]
+    Solid,
+    #[serde(alias = "Acrylic")]
+    Acrylic,
+    #[serde(alias = "Mica")]
+    Mica,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum F4Action {
+    #[default]
+    Default,
+    None,
+    ToggleProblems,
+    ToggleProjectTree,
+    CompileDraft,
+    OpenGit,
+    OpenAi,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TabSizing {
@@ -300,8 +424,25 @@ pub enum TabSizing {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub git_enabled: bool,
+    pub pdf_viewer_enabled: bool,
+    pub fast_mode_enabled: bool,
+    pub tex_distribution: String,
+    pub tex_custom_bin_dir: String,
+    pub ai_enabled: bool,
+    pub ai_inline_copilot: bool,
+    pub ai_include_active_context: bool,
+    pub ai_base_url: String,
+    pub ai_api_key: String,
+    pub ai_model: String,
     pub theme: String,
     pub relative_line_numbers: bool,
+    pub ui_style: String,
+    pub window_backdrop: WindowBackdrop,
+    pub backdrop_noise: f32,
+    pub tab_width_ch: u16,
+    pub cursor_width: f32,
+    pub f4_action: F4Action,
     pub tab_sizing: TabSizing,
     pub enable_editor_tabs: bool,
     pub enable_viewer_tabs: bool,
@@ -407,15 +548,32 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            git_enabled: true,
+            pdf_viewer_enabled: true,
+            fast_mode_enabled: true,
+            tex_distribution: "Auto".into(),
+            tex_custom_bin_dir: String::new(),
+            ai_enabled: false,
+            ai_inline_copilot: true,
+            ai_include_active_context: true,
+            ai_base_url: "https://api.openai.com/v1".into(),
+            ai_api_key: String::new(),
+            ai_model: "gpt-4.1-mini".into(),
             theme: "Gruvbox Material Dark".into(),
             relative_line_numbers: false,
+            ui_style: "tui".into(),
+            window_backdrop: WindowBackdrop::Solid,
+            backdrop_noise: 0.,
+            tab_width_ch: 18,
+            cursor_width: 2.,
+            f4_action: F4Action::Default,
             tab_sizing: TabSizing::FitText,
-            enable_editor_tabs: true,
-            enable_viewer_tabs: true,
+            enable_editor_tabs: false,
+            enable_viewer_tabs: false,
             hide_build_files: false,
             image_default_dir: "images".into(),
             image_placement: "htbp".into(),
-            image_default_width: "0.8".into(),
+            image_default_width: "0.5".into(),
             image_include_caption: true,
             image_include_label: true,
             compile_on_save: false,
@@ -464,8 +622,8 @@ impl Default for Config {
             snippets_enabled: true,
             indent_width: 4,
             always_on_top: false,
-            last_used_recipe: "LuaLaTeX".into(),
-            active_recipe: "LuaLaTeX".into(),
+            last_used_recipe: Strings::LUA_RECIPE.into(),
+            active_recipe: Strings::LUA_RECIPE.into(),
             recipes: recipe_presets(),
             pdf_opacity: 1.0,
             pdf_match_interface_opacity: false,
@@ -508,18 +666,104 @@ impl Default for Config {
     }
 }
 
+#[cfg(test)]
+fn test_data() -> PathBuf {
+    static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        std::env::temp_dir().join(format!("termtex-tests-{}", std::process::id()))
+    });
+    DIR.clone()
+}
+
 pub fn config_dir() -> PathBuf {
-    dirs::home_dir()
+    #[cfg(test)]
+    {
+        test_data().join("config")
+    }
+    #[cfg(not(test))]
+    dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config")
-        .join("texterm")
+        .join("termtex")
+}
+
+pub fn local_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        test_data().join("local")
+    }
+    #[cfg(not(test))]
+    dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("termtex")
+}
+
+fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(source) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if meta.is_dir() {
+        fs::create_dir_all(target)?;
+        for child in fs::read_dir(source)? {
+            let child = child?;
+            copy_missing(&child.path(), &target.join(child.file_name()))?;
+        }
+    } else if meta.is_file() && !target.try_exists()? {
+        fs::create_dir_all(target.parent().unwrap())?;
+        write_file(target, |out| {
+            io::copy(&mut fs::File::open(source)?, out).map(|_| ())
+        })?;
+    }
+    Ok(())
+}
+
+fn migrate(config: &Path, local: &Path, home: Option<PathBuf>) -> io::Result<()> {
+    if config.try_exists()? {
+        return Ok(());
+    }
+    // Publish the config directory last. A failed copy can be retried on startup.
+    let parent = config.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
+    copy_missing(&config.with_file_name("texterm"), staging.path())?;
+    if let Some(home) = home {
+        copy_missing(&home.join(".config/texterm"), staging.path())?;
+    }
+    for name in ["chats", "ai_usage.json", "usage.json"] {
+        let destination = if local == config {
+            staging.path()
+        } else {
+            local
+        }
+        .join(name);
+        copy_missing(&local.with_file_name("texterm").join(name), &destination)?;
+        copy_missing(&staging.path().join(name), &destination)?;
+    }
+    fs::rename(staging.path(), config)
 }
 
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Modules {
+    pub ai: bool,
+    pub git: bool,
+    pub pdf: bool,
+    pub fast: bool,
+}
+
 impl Config {
+    pub fn modules(&self) -> Modules {
+        Modules {
+            ai: self.ai_enabled,
+            git: self.git_enabled,
+            pdf: self.pdf_viewer_enabled,
+            fast: self.fast_mode_enabled,
+        }
+    }
+
     pub fn valid_width(&self) -> bool {
         let width = &self.image_default_width;
         width.bytes().all(|b| b.is_ascii_digit() || b == b'.')
@@ -527,12 +771,18 @@ impl Config {
     }
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut config: Self = toml::from_str(text)?;
+        if config.ai_model == "gemini" {
+            config.ai_model = "gemini-2.5-flash".into();
+        }
         let table = text.parse::<toml::Table>()?;
         if !table.contains_key("draft_show_images")
             && let Some(skip) = table.get("draft_skip_images").and_then(|v| v.as_bool())
         {
             config.draft_show_images = !skip;
         }
+        config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
+        config.backdrop_noise = if config.backdrop_noise.is_finite() {config.backdrop_noise.clamp(0., 1.)} else {0.};
+        config.cursor_width = if config.cursor_width.is_finite() {config.cursor_width.clamp(1., 8.)} else {2.};
         config.corner_radius = config.corner_radius.min(12);
         if config.editor_mode != "vim" {
             config.editor_mode = "standard".into();
@@ -581,7 +831,7 @@ impl Config {
             .recipes
             .retain(|r| !r.steps.is_empty() && !r.name.trim().is_empty());
         if !config.valid_width() {
-            config.image_default_width = "0.8".into();
+            config.image_default_width = "0.5".into();
         }
         for alignment in [
             &mut config.equation_alignment,
@@ -637,6 +887,7 @@ impl Config {
                 config.active_recipe = format!("{cmd} (custom)");
                 config.recipes.push(CompileRecipe {
                     name: config.active_recipe.clone(),
+                    options: vec![],
                     steps: vec![CompileStep {
                         program: cmd.into(),
                         args,
@@ -672,7 +923,7 @@ impl Config {
             14.
         };
         config.border_width = if config.border_width.is_finite() {
-            config.border_width.clamp(0., 8.)
+            config.border_width.clamp(0.5, 2.5)
         } else {
             1.
         };
@@ -696,7 +947,7 @@ impl Config {
         self.recipes
             .iter()
             .find(|r| r.name == *name)
-            .or_else(|| self.recipes.iter().find(|r| r.name == "LuaLaTeX"))
+            .or_else(|| self.recipes.iter().find(|r| r.name == Strings::LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
     pub fn install_recipes(&mut self, recipes: Vec<CompileRecipe>) {
@@ -726,7 +977,7 @@ impl Config {
 
     fn load() -> io::Result<(Self, bool)> {
         use std::io::Write;
-        fs::create_dir_all(config_dir())?;
+        migrate(&config_dir(), &local_dir(), dirs::home_dir())?;
         let created = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -900,6 +1151,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ai_settings_migrate_and_round_trip() {
+        let mut c = Config::parse("auto_save = false").unwrap();
+        assert!(!c.ai_enabled && c.ai_inline_copilot && c.ai_include_active_context);
+        assert_eq!(c.ai_model, "gpt-4.1-mini");
+        assert_eq!(c.ai_base_url, "https://api.openai.com/v1");
+        assert!(c.ai_api_key.is_empty());
+        c.ai_enabled = true;
+        c.ai_include_active_context = false;
+        c.ai_model = "my-model".into();
+        let loaded = Config::parse(&c.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
+        assert!(loaded.ai_enabled && !loaded.ai_include_active_context);
+        assert_eq!(loaded.ai_model, "my-model");
+    }
+
+    #[test]
     fn tikz_externalization_round_trips_independently_of_preamble_caching() {
         let mut text = String::from("precompile_preamble = true\n");
         for enabled in [true, false] {
@@ -1016,7 +1282,8 @@ fn external_recipes_roundtrip_and_last_used_fallback() {
     c.recipes[1].name = "Custom".into();
     c.recipes[1].steps[0].program = r"C:\TeX Live\lualatex.exe".into();
     let text = recipe_template(&c.recipes);
-    assert!(text.contains("[recipes]"));
+    assert!(text.starts_with("# Template for custom recipes:"));
+    assert!(text.contains("[recipe_1]"));
     assert_eq!(parse_recipes(&text).unwrap(), c.recipes);
     c.active_recipe = "last_used".into();
     c.last_used_recipe = "Custom".into();
@@ -1091,4 +1358,88 @@ fn legacy_draft_image_setting_migrates_on_save() {
             .unwrap()
             .draft_show_images
     );
+}
+
+#[test]
+fn migration_merges_legacy_locations_once() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("roaming/termtex");
+    let local = root.path().join("local/termtex");
+    let home = root.path().join("home");
+    for (file, text) in [
+        ("roaming/texterm/config.toml", "settings"),
+        ("home/.config/texterm/recipes.toml", "recipes"),
+        ("local/texterm/chats/a/chat_1.json", "chat"),
+        ("local/texterm/ai_usage.json", "usage"),
+    ] {
+        let path = root.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    migrate(&config, &local, Some(home)).unwrap();
+    assert_eq!(
+        fs::read_to_string(config.join("config.toml")).unwrap(),
+        "settings"
+    );
+    assert_eq!(
+        fs::read_to_string(config.join("recipes.toml")).unwrap(),
+        "recipes"
+    );
+    assert_eq!(
+        fs::read_to_string(local.join("chats/a/chat_1.json")).unwrap(),
+        "chat"
+    );
+    assert_eq!(
+        fs::read_to_string(local.join("ai_usage.json")).unwrap(),
+        "usage"
+    );
+    fs::write(config.join("config.toml"), "updated").unwrap();
+    migrate(&config, &local, None).unwrap();
+    assert_eq!(
+        fs::read_to_string(config.join("config.toml")).unwrap(),
+        "updated"
+    );
+}
+
+#[test]
+fn structured_recipes_validate_modes_and_preserve_order() {
+    let recipes = parse_recipes(
+        r#"
+[custom]
+name = "Custom"
+options = ["optimized"]
+steps = ["xelatex", "biber", "xelatex"]
+[quick]
+name = "Quick"
+options = ["draft"]
+steps = ["pdflatex"]
+[plain]
+name = "Plain"
+steps = ["lualatex", "lualatex"]
+"#,
+    )
+    .unwrap();
+    assert_eq!(recipes[0].options, [RecipeOption::Optimized]);
+    assert_eq!(recipes[1].options, [RecipeOption::Draft]);
+    assert!(recipes[2].options.is_empty());
+    assert_eq!(parse_recipes(&recipe_template(&recipes)).unwrap(), recipes);
+    for options in ["['bad']", "['draft', 'optimized']", "'draft'"] {
+        assert!(
+            parse_recipes(&format!(
+                "[custom]\nname='Recipe'\nsteps=['xelatex']\noptions={options}"
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn appearance_defaults_and_bounds() {
+    let c = Config::parse(DEFAULT_CONFIG).unwrap();
+    assert!(!c.enable_editor_tabs && !c.enable_viewer_tabs);
+    assert_eq!(c.image_default_width, "0.5");
+    let c = Config::parse("border_width=8\nbackdrop_noise=nan\nwindow_backdrop='Mica'\ncursor_width=0\ntab_width_ch=99").unwrap();
+    assert_eq!((c.border_width,c.backdrop_noise,c.cursor_width,c.tab_width_ch), (2.5,0.,1.,48));
+    assert_eq!(c.window_backdrop, WindowBackdrop::Mica);
+    assert_eq!(Config::parse("border_width=0").unwrap().border_width,0.5);
 }

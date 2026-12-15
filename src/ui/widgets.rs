@@ -382,6 +382,129 @@ fn popup_row_accepts_clicks_at_the_far_edge() {
     assert!(run(vec![Event::PointerMoved(pos), button(true), button(false)]).1);
 }
 
+#[derive(Default)]
+pub struct Models {
+    models: std::collections::BTreeMap<String, bool>,
+    pending: Option<std::sync::mpsc::Receiver<Option<std::collections::BTreeMap<String, bool>>>>,
+    source: String,
+    enabled: bool,
+}
+impl Models {
+    pub fn refresh(&mut self, ctx: &egui::Context, c: &crate::config::Config) {
+        self.source = c.ai_base_url.clone();
+        self.enabled = c.ai_enabled;
+        self.models.clear();
+        self.pending = None;
+        if self.source.trim().is_empty() {
+            return;
+        }
+        let url = self.source.clone();
+        let key = c.ai_api_key.clone();
+        self.pending = Some(crate::integrations::background(ctx, move || {
+            crate::integrations::ai::fetch_available_models(&url, &key)
+        }));
+    }
+    pub fn selector(
+        &mut self,
+        ui: &mut Ui,
+        c: &crate::config::Config,
+        s: &crate::i18n::Strings,
+        model: &mut String,
+        width: f32,
+    ) -> bool {
+        if self.source != c.ai_base_url {
+            self.models.clear();
+            self.pending = None;
+            self.source = c.ai_base_url.clone();
+        }
+        if c.ai_enabled && !self.enabled {
+            self.refresh(ui.ctx(), c);
+        }
+        self.enabled = c.ai_enabled;
+        if let Some(rx) = &self.pending
+            && let Ok(models) = rx.try_recv()
+        {
+            self.models = models.unwrap_or_default();
+            self.pending = None;
+        }
+        let refresh_width = label_width(ui, [s.ai_refresh.as_str()].into_iter(), 16.);
+        let width = (width - refresh_width - ui.spacing().item_spacing.x).max(24.);
+        let badge = |id: &str, free: Option<bool>| {
+            let stats = crate::integrations::ai::usage(id);
+            let n = stats.prompt_tokens + stats.completion_tokens;
+            let tokens = if n >= 1000 {
+                format!("{:.1}k", n as f64 / 1000.)
+            } else {
+                n.to_string()
+            };
+            let detail = if free.unwrap_or(stats.is_free) {
+                s.ai_free.clone()
+            } else if let (Some(left), Some(limit)) =
+                (stats.rate_limit_remaining, stats.rate_limit_limit)
+            {
+                s.ai_left
+                    .replace("{remaining}", &left.to_string())
+                    .replace("{limit}", &limit.to_string())
+            } else {
+                s.ai_daily.clone()
+            };
+            format!(
+                "{}  {}",
+                id,
+                detail
+                    .replace("{tokens}", &tokens)
+                    .replace("{n}", &stats.requests.to_string())
+            )
+        };
+        let label = badge(model, self.models.get(model).copied());
+        let button = dropdown_button(ui, &label, width).on_hover_text(&label);
+        let mut changed = false;
+        egui::Popup::menu(&button)
+            .width(420_f32.min(ui.ctx().content_rect().width() - 24.))
+            .show(|ui| {
+                if self.pending.is_some() {
+                    ui.weak(&s.ai_loading);
+                } else if self.models.is_empty() {
+                    ui.weak(&s.ai_offline);
+                }
+                ui.label(&s.ai_custom);
+                changed |= ui
+                    .add(egui::TextEdit::singleline(model).desired_width(f32::INFINITY))
+                    .changed();
+                let height = ui.text_style_height(&egui::TextStyle::Button).max(16.) + 8.;
+                egui::ScrollArea::vertical().max_height(220.).show_rows(
+                    ui,
+                    height,
+                    self.models.len(),
+                    |ui, range| {
+                        for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
+                            let name = badge(id, Some(*free));
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), height],
+                                    egui::Label::new(&name)
+                                        .truncate()
+                                        .sense(egui::Sense::click())
+                                        .selectable(false),
+                                )
+                                .on_hover_text(&name)
+                                .clicked()
+                            {
+                                *model = id.clone();
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            });
+        if tool_text(ui, c, &s.ai_refresh).clicked() {
+            self.refresh(ui.ctx(), c);
+        }
+        changed
+    }
+}
+
 pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.floating = true;

@@ -8,7 +8,9 @@ pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save t
 # Use an empty string to disable a shortcut.
 
 [global]
-# F4 (AI chatbot) and F12 are unbound. F5 switches actions in Fast Mode.
+# F5 switches actions in Fast Mode.
+toggle_ai = "F4 | Ctrl+Shift+A"
+git_source_control = "Ctrl+Shift+G"
 toggle_menu = "F2"
 toggle_status_bar = "F3"
 open_snippets = "F9"
@@ -39,6 +41,8 @@ toggle_italic = "Ctrl+I"
 apply_text_color = "Ctrl+Shift+C"
 toggle_line_comment = "Ctrl+/"
 [editor]
+inline_trigger = 'Alt+\'
+inline_accept = "Alt+L"
 smart_indent = "Ctrl+Shift+I"
 toggle_fold = "Ctrl+Alt+["
 fold_all = "Ctrl+Shift+["
@@ -128,6 +132,10 @@ const PDF_ACTIONS: &[(PdfAction, &str)] = &[
 ];
 
 const ACTIONS: &[(&str, &str, Action)] = &[
+    ("global", "toggle_ai", Action::Ai),
+    ("global", "git_source_control", Action::Git),
+    ("editor", "inline_trigger", Action::InlineTrigger),
+    ("editor", "inline_accept", Action::InlineAccept),
     ("global", "toggle_menu", Action::ToggleMenu),
     ("global", "toggle_status_bar", Action::Status(None)),
     ("global", "open_snippets", Action::SnippetRef),
@@ -295,17 +303,6 @@ impl Bindings {
                 && crate::editor::keymap::matches_modifiers(parts, modifiers)
         })
     }
-    pub fn has_chord(&self, key: &str) -> bool {
-        self.entries
-            .iter()
-            .map(|(_, value)| value)
-            .chain(self.pdf.values())
-            .any(|value| {
-                value
-                    .split('|')
-                    .any(|part| part.trim().eq_ignore_ascii_case(key))
-            })
-    }
     pub fn chord(&self, action: Action) -> &str {
         if action == Action::PdfRef {
             return self
@@ -472,6 +469,8 @@ fn upgrade(existing: &str) -> io::Result<String> {
         }
         let migrate = !table.contains_key("draft_run") && !table.contains_key("toggle_render");
         for key in [
+            "toggle_ai",
+            "git_source_control",
             "toggle_pdf",
             "compile",
             "draft_run",
@@ -500,6 +499,11 @@ fn upgrade(existing: &str) -> io::Result<String> {
             {
                 table.insert(key, toml_edit::value(default));
             }
+        }
+    }
+    for key in ["inline_trigger", "inline_accept"] {
+        if doc.get("editor").and_then(|t| t.get(key)).is_none() {
+            doc["editor"][key] = defaults["editor"][key].clone();
         }
     }
     let updated = doc.to_string();
@@ -700,10 +704,19 @@ fn function_keys_and_alternatives_are_editable() {
         bindings.shortcut(&press(Key::F12, Modifiers::NONE), false),
         None
     );
-    for key in [Key::F4, Key::F12] {
-        assert_eq!(bindings.shortcut(&press(key, Modifiers::NONE), false), None);
+    for (key, modifiers, action) in [
+        (Key::F4, Modifiers::NONE, Ai),
+        (Key::A, Modifiers::CTRL | Modifiers::SHIFT, Ai),
+        (Key::G, Modifiers::CTRL | Modifiers::SHIFT, Git),
+        (Key::Backslash, Modifiers::ALT, InlineTrigger),
+        (Key::L, Modifiers::ALT, InlineAccept),
+    ] {
+        assert_eq!(
+            bindings.mode_shortcut(&press(key, modifiers), false, true),
+            Some(action)
+        );
     }
-    for key in [Key::F4, Key::F6, Key::F7, Key::F8, Key::F12] {
+    for key in [Key::F6, Key::F7, Key::F8, Key::F12] {
         assert_eq!(
             bindings.mode_shortcut(&press(key, Modifiers::NONE), false, true),
             None

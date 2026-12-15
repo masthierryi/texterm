@@ -35,6 +35,7 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, quick: bool) {
             (Tree, &s.tree),
             (ToggleMenu, &s.topbar_label),
             (Status(None), &s.status),
+            (Ai, &s.ai_assistant),
             (Compile, &s.compile),
             (DraftRun, &s.draft_run),
             (Problems, &s.problems),
@@ -67,9 +68,6 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, quick: bool) {
                     label
                 },
             );
-            if !quick && a == Status(None) && !keys.has_chord(&s.ai_key) {
-                entry(ui, s, &s.ai_key, &s.ai_reserved);
-            }
             if !quick && a == Compile && !shared {
                 entry(ui, s, keys.chord(ToggleRender), &s.toggle_render);
             }
