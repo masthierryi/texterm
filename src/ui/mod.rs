@@ -1,3 +1,5 @@
+pub mod ai_panel;
+pub mod git_modal;
 pub mod help_modals;
 pub mod image_conflict;
 pub mod keybinds_modal;
@@ -7,6 +9,7 @@ pub mod problems_panel;
 pub mod project_tree;
 pub mod settings_modal;
 pub mod snippets_modal;
+pub mod status_bar;
 pub mod tabs;
 pub mod widgets;
 pub mod window_controls;

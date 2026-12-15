@@ -38,6 +38,7 @@ enum Pending {
     Open,
     CloseBuffer,
     Quit,
+    Restart,
 }
 
 struct Build {
@@ -46,8 +47,10 @@ struct Build {
     result: Receiver<runner::Progress>,
 }
 
-pub struct Texterm {
+pub struct Termtex {
     config: Config,
+    loaded: config::Modules,
+    pub recovery: Option<crate::recovery::Recovery>,
     strings: Strings,
     watch: Option<ConfigWatch>,
     buffers: Vec<DocumentBuffer>,
@@ -75,6 +78,9 @@ pub struct Texterm {
     about_logo: egui::TextureHandle,
     help_banner_expanded: bool,
     bindings: Bindings,
+    git: Option<crate::integrations::git::Git>,
+    copilot: Option<crate::editor::copilot::Copilot>,
+    chat: Option<ui::ai_panel::Panel>,
     split_drag: Option<bool>,
     pdf_split_ratio: f32,
     pdf_drag: bool,
@@ -82,7 +88,7 @@ pub struct Texterm {
     resize_cache: ui::problems_panel::PaneCache,
     resize_until: Option<std::time::Instant>,
     last_viewport: egui::Vec2,
-    fast_preview: crate::preview::renderer::Preview,
+    fast_preview: Option<crate::preview::renderer::Preview>,
     split_bounds: Rect,
     layout_cache: highlight::Viewport,
     caret_steady_until: f64,
@@ -101,11 +107,12 @@ pub struct Texterm {
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
     restore_pdf_focus: bool,
-    pdf: PdfView,
+    pdf: Option<PdfView>,
     font: FontFamily,
     ui_font: FontFamily,
     next_fonts: Option<(FontFamily, FontFamily)>,
     settings: Option<Config>,
+    settings_models: ui::widgets::Models,
     settings_tab: usize,
     recipe_watch: Option<keybinds::Watch>,
     secondary_resize: Option<ResizeDrag>,
@@ -120,10 +127,10 @@ pub struct Texterm {
     suppress_pointer_release: bool,
 }
 
-impl Texterm {
+impl Termtex {
     pub fn new(
         context: &eframe::CreationContext<'_>,
-        config: Config,
+        mut config: Config,
         strings: Strings,
         config_error: Option<String>,
         first_launch: bool,
@@ -182,6 +189,7 @@ impl Texterm {
         });
         let bindings = keys.unwrap_or_else(|_| Bindings::parse("").unwrap());
         let (font, ui_font) = crate::fonts::load(ctx, &config);
+        config.inline_preview &= config.fast_mode_enabled;
         let hints = config.show_hints_on_startup;
         let snippets = if cfg!(test) {
             Ok(Snippets::parse(crate::snippets::store::DEFAULT))
@@ -195,6 +203,12 @@ impl Texterm {
                 .map(|err| message(&strings.watch_error, "error", &err.to_string()))
         });
         Self {
+            loaded: config.modules(),
+            git: config.git_enabled.then(Default::default),
+            chat: config.ai_enabled.then(Default::default),
+            copilot: config.ai_enabled.then(Default::default),
+            pdf: config.pdf_viewer_enabled.then(Default::default),
+            recovery: None,
             config,
             strings,
             watch: watch.ok(),
@@ -249,11 +263,11 @@ impl Texterm {
             show_pdf: false,
             viewer: Default::default(),
             restore_pdf_focus: false,
-            pdf: PdfView::default(),
             font,
             ui_font,
             next_fonts: None,
             settings: None,
+            settings_models: Default::default(),
             settings_tab: 0,
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
@@ -266,6 +280,24 @@ impl Texterm {
             reveal_cursor: false,
             native_gesture: None,
             suppress_pointer_release: false,
+        }
+    }
+
+    pub fn recovery_error(&mut self, error: io::Error) {
+        self.notices = Some(message(
+            &self.strings.recovery_error,
+            "error",
+            &error.to_string(),
+        ));
+    }
+
+    fn track_edits(&mut self, ctx: &Context) {
+        if let Some(recovery) = &mut self.recovery {
+            match recovery.update(&self.buffers, false) {
+                Ok(Some(wait)) => ctx.request_repaint_after(wait),
+                Ok(None) => {}
+                Err(error) => self.recovery_error(error),
+            }
         }
     }
 
@@ -298,6 +330,7 @@ impl Texterm {
             self.buffers[self.active].selection = None;
             self.focus_editor = true;
         }
+        config.inline_preview &= self.loaded.fast;
         if config.inline_preview && !self.config.inline_preview {
             self.show_pdf = false;
             self.focus_editor = true;
@@ -316,6 +349,21 @@ impl Texterm {
         }
         if !config.compile_on_save {
             self.queued_compile = None;
+        }
+        if let Some(copilot) = &mut self.copilot {
+            copilot.dismiss();
+        }
+        if let Some(chat) = &mut self.chat {
+            if self.config.ai_base_url != config.ai_base_url
+                || self.config.ai_api_key != config.ai_api_key
+            {
+                chat.models = Default::default();
+            }
+            if self.config.ai_model != config.ai_model
+                || self.config.ai_base_url != config.ai_base_url
+            {
+                chat.set_model(&config.ai_model, &self.strings);
+            }
         }
         self.config = config;
         ctx.request_repaint();
@@ -500,6 +548,9 @@ impl Texterm {
     }
     fn save_as(&mut self, index: usize, ask: bool) -> bool {
         let saved = self.write_buffer(index, ask);
+        if let Some(git) = &mut self.git {
+            git.refresh |= saved;
+        }
         if saved
             && self.config.compile_on_save
             && let Some(path) = self.buffers[index].path.as_deref()
@@ -608,9 +659,15 @@ impl Texterm {
             self.report(&self.strings.save_error.clone(), &error.to_string());
             return false;
         }
+        if let Some(recovery) = &mut self.recovery
+            && let Err(error) = recovery.update(&self.buffers, true)
+        {
+            self.recovery_error(error);
+        }
+        let buffer = &self.buffers[index];
         if old_path != buffer.path {
             let _ = self.project.refresh();
-            self.pdf = Default::default();
+            self.pdf = self.loaded.pdf.then(PdfView::default);
         }
         if let Some(recipes) = recipes {
             self.config.install_recipes(recipes);
@@ -639,7 +696,9 @@ impl Texterm {
                 (!self.config.enable_editor_tabs && self.buffers[0].dirty).then_some(0)
             }
             Pending::CloseBuffer => self.active().dirty.then_some(self.active),
-            Pending::Folder | Pending::Quit => self.buffers.iter().position(|buffer| buffer.dirty),
+            Pending::Folder | Pending::Quit | Pending::Restart => {
+                self.buffers.iter().position(|buffer| buffer.dirty)
+            }
         }
     }
 
@@ -718,7 +777,7 @@ impl Texterm {
                                 self.compiler_issues.clear();
                             }
                             self.buffers[0] = buffer;
-                            self.pdf = PdfView::default();
+                            self.pdf = self.loaded.pdf.then(PdfView::default);
                             self.switch(0);
                         }
                         Err(error) => {
@@ -745,11 +804,18 @@ impl Texterm {
                 }
                 self.switch(0);
             }
-            Pending::Quit => {
+            Pending::Quit | Pending::Restart => {
                 for index in 0..self.buffers.len() {
                     if !self.discard_images(index) {
                         return;
                     }
+                }
+                if matches!(pending, Pending::Restart)
+                    && let Err(error) = std::env::current_exe()
+                        .and_then(|exe| std::process::Command::new(exe).spawn())
+                {
+                    self.report(&self.strings.restart_error.clone(), &error.to_string());
+                    return;
                 }
                 self.permit_close = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -757,7 +823,7 @@ impl Texterm {
         }
     }
 
-    fn build(&mut self, ctx: &Context, mode: runner::BuildMode) {
+    fn build(&mut self, ctx: &Context, mode: runner::BuildMode, recipe: Option<String>) {
         if self.build.is_some() {
             return;
         }
@@ -788,9 +854,15 @@ impl Texterm {
             return;
         };
         self.queued_compile = None;
-        self.run_recipe(ctx, path, mode);
+        self.run_recipe(ctx, path, mode, recipe);
     }
-    fn run_recipe(&mut self, ctx: &Context, path: PathBuf, mode: runner::BuildMode) {
+    fn run_recipe(
+        &mut self,
+        ctx: &Context,
+        path: PathBuf,
+        mode: runner::BuildMode,
+        recipe: Option<String>,
+    ) {
         let mut cache = match runner::Cache::new(path.clone(), mode) {
             Ok(cache) => cache,
             Err(error) => {
@@ -802,10 +874,15 @@ impl Texterm {
         self.compiler_issues.clear();
         self.compiler_tab = true;
         self.build_log.clear();
-        let selected = self.config.selected_recipe().name.clone();
+        let mut job = self.config.clone();
+        let one_shot = recipe.is_some();
+        if let Some(name) = recipe {
+            job.active_recipe = name;
+        }
+        let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
-        let result = runner::run(ctx, &self.config, cache.clone());
-        if selected != self.config.last_used_recipe {
+        let result = runner::run(ctx, &job, cache.clone());
+        if !one_shot && selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
             if let Some(draft) = &mut self.settings {
                 draft.last_used_recipe = selected.clone();
@@ -859,10 +936,13 @@ impl Texterm {
                         self.viewer.selected = None;
                         self.build_cache = Some(finished.cache);
                         self.sync_index = None;
-                        self.show_pdf = !self.config.inline_preview
-                            || (!self.config.enable_viewer_tabs && self.show_pdf);
+                        self.show_pdf = self.loaded.pdf
+                            && (!self.config.inline_preview
+                                || (!self.config.enable_viewer_tabs && self.show_pdf));
                         self.build_status = Some(self.strings.compiled.clone());
-                        self.pdf.reload();
+                        if let Some(pdf) = &mut self.pdf {
+                            pdf.reload();
+                        }
                     } else {
                         self.config.show_problems_panel = true;
                         self.compiler_tab = true;
@@ -1003,6 +1083,17 @@ impl Texterm {
         true
     }
     fn action(&mut self, action: Action, ctx: &Context) {
+        let disabled = match action {
+            Action::Ai => !self.loaded.ai,
+            Action::Git => !self.loaded.git,
+            Action::TogglePdf => !self.loaded.pdf,
+            Action::TogglePreview | Action::ToggleRender => !self.loaded.fast,
+            _ => false,
+        };
+        if disabled {
+            self.notices = Some(self.strings.module_disabled.clone());
+            return;
+        }
         if matches!(
             action,
             Action::Undo
@@ -1050,18 +1141,35 @@ impl Texterm {
                 self.save(self.active);
                 return;
             }
-            Action::Compile => return self.build(ctx, runner::BuildMode::Full),
-            Action::DraftRun => return self.build(ctx, runner::BuildMode::Draft),
+            Action::Compile => return self.build(ctx, runner::BuildMode::Full, None),
+            Action::DraftRun => return self.build(ctx, runner::BuildMode::Draft, None),
             Action::CleanBuild => {
                 if self.build.is_some() {
                     self.build_status = Some(self.strings.cache_busy.clone());
                 } else if let Err(error) = self.clean_build() {
                     self.report(&self.strings.compiler_error.clone(), &error.to_string());
                 } else {
-                    self.pdf = PdfView::default();
+                    self.pdf = self.loaded.pdf.then(PdfView::default);
                     self.build_status = Some(self.strings.cache_cleaned.clone());
                     self.sync_index = None;
                 }
+            }
+            Action::Git => {
+                self.info = Some(Action::Git);
+                if let Some(git) = &mut self.git {
+                    git.refresh = true;
+                }
+                self.completion = None;
+                ctx.request_repaint();
+            }
+            Action::Ai => {
+                let Some(chat) = &mut self.chat else { return };
+                chat.open = !chat.open;
+                chat.models = Default::default();
+                chat.focus = chat.open;
+                self.focus_editor = !chat.open;
+                self.completion = None;
+                ctx.request_repaint();
             }
             Action::TogglePdf => {
                 self.show_pdf = (!self.config.enable_viewer_tabs
@@ -1069,7 +1177,9 @@ impl Texterm {
                     || !self.show_pdf;
                 if self.show_pdf {
                     self.sync_index = None;
-                    self.pdf.reload();
+                    if let Some(pdf) = &mut self.pdf {
+                        pdf.reload();
+                    }
                 } else {
                     self.focus_editor = true;
                 }
@@ -1217,9 +1327,37 @@ impl Texterm {
         }
     }
 
+    fn inline_ready(&self, ctx: &Context) -> bool {
+        self.loaded.ai
+            && self.config.ai_enabled
+            && self.config.ai_inline_copilot
+            && self.active().kind == BufferKind::Tex
+            && (if self.config.editor_mode == "vim" {
+                self.vim.mode == VimMode::Insert
+            } else {
+                !self.standard.overwrite
+            })
+            && self.active().selected().is_empty()
+            && self.completion.is_none()
+            && self.tabstops.is_none()
+            && self.figure.is_none()
+            && self.settings.is_none()
+            && self.info.is_none()
+            && self.pending.is_none()
+            && self.notices.is_none()
+            && !self.hints
+            && !self.menu_open
+            && self.tree.query.is_none()
+            && self.tree.edit.is_none()
+            && self.tree.overwrite.is_none()
+            && self.image_conflict.is_none()
+            && ctx.input(|i| i.focused)
+            && ctx.memory(|m| m.has_focus(self.editor_id()))
+    }
+
     fn handle_input(&mut self, ctx: &Context) {
         self.buffers[self.active].configure_folds(&self.config);
-        if self.image_conflict.is_some() {
+        if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
             return;
         }
         if self.info.is_none() && std::mem::take(&mut self.restore_pdf_focus) && self.show_pdf {
@@ -1235,7 +1373,7 @@ impl Texterm {
                         _ => (self.bindings.pdf_shortcut(
                             event,
                             true,
-                            &mut self.pdf.sequence,
+                            &mut self.pdf.as_mut()?.sequence,
                             i.time,
                         ) == Some(PdfAction::Help))
                         .then_some(Action::PdfRef),
@@ -1308,15 +1446,45 @@ impl Texterm {
         let mut consumed = vec![false; events.len()];
         for (index, event) in events.iter().enumerate() {
             let vim = self.config.editor_mode == "vim";
-            if let Some(action) = self.bindings.mode_shortcut(
+            let shortcut = self.bindings.mode_shortcut(
                 event,
                 vim && !self.vim.allows_formatting(),
                 self.config.inline_preview,
-            ) && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
+            );
+            if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
+                if self.inline_ready(ctx)
+                    && let Some(copilot) = &mut self.copilot
+                {
+                    if shortcut == Some(Action::InlineTrigger) {
+                        copilot.schedule(&self.buffers[self.active], true);
+                    } else if copilot.accept(&mut self.buffers[self.active]) {
+                        self.reveal_cursor = true;
+                    }
+                }
+                consumed[index] = true;
+                continue;
+            }
+            if matches!(
+                event,
+                Event::Key { pressed: true, .. }
+                    | Event::Text(_)
+                    | Event::Ime(_)
+                    | Event::Paste(_)
+                    | Event::Cut
+                    | Event::PointerButton { pressed: true, .. }
+            ) {
+                if let Some(copilot) = &mut self.copilot {
+                    copilot.dismiss();
+                }
+            }
+            if let Some(action) = shortcut
+                && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
                 && (focused
                     || !matches!(
                         action,
-                        Action::Undo
+                        Action::InlineTrigger
+                            | Action::InlineAccept
+                            | Action::Undo
                             | Action::Redo
                             | Action::Comment
                             | Action::MoveUp
@@ -1327,6 +1495,7 @@ impl Texterm {
                 consumed[index] = true;
                 self.action(action, ctx);
                 if self.settings.is_some()
+                    || self.info.is_some()
                     || self.tree.query.is_some()
                     || self.pending.is_some()
                     || self.notices.is_some()
@@ -1335,12 +1504,14 @@ impl Texterm {
                 }
                 continue;
             }
-            if let Some(pdf_action) = self.bindings.pdf_shortcut(
-                event,
-                pdf_focused,
-                &mut self.pdf.sequence,
-                ctx.input(|i| i.time),
-            ) {
+            if let Some(pdf) = &mut self.pdf
+                && let Some(pdf_action) = self.bindings.pdf_shortcut(
+                    event,
+                    pdf_focused,
+                    &mut pdf.sequence,
+                    ctx.input(|i| i.time),
+                )
+            {
                 consumed[index] = true;
                 if pdf_action == PdfAction::Help {
                     self.action(Action::PdfRef, ctx);
@@ -1521,6 +1692,23 @@ impl Texterm {
                             &self.buffers[self.active],
                         );
                     }
+                    if inserting
+                        && self.config.ai_include_active_context
+                        && matches!(
+                            event,
+                            Event::Text(_)
+                                | Event::Ime(egui::ImeEvent::Commit(_))
+                                | Event::Key {
+                                    pressed: true,
+                                    key: Key::Backspace | Key::Enter,
+                                    ..
+                                }
+                        )
+                        && self.inline_ready(ctx)
+                        && let Some(copilot) = &mut self.copilot
+                    {
+                        copilot.schedule(&self.buffers[self.active], false);
+                    }
                     match outcome {
                         Outcome::Action(action) => self.action(action, ctx),
                         Outcome::Copy(text) => ctx.copy_text(text),
@@ -1534,6 +1722,7 @@ impl Texterm {
                         _ => {}
                     }
                     if self.settings.is_some()
+                        || self.info.is_some()
                         || self.tree.query.is_some()
                         || self.pending.is_some()
                         || self.notices.is_some()
@@ -1608,7 +1797,7 @@ impl Texterm {
                 egui::Popup::close_all(ui.ctx());
                 self.menu_open = false;
             }
-            self.focus_editor = !self.menu_open;
+            self.focus_editor = !self.menu_open && action != Action::Ai;
         }
     }
     fn resolve_document(&mut self) {
@@ -1636,6 +1825,7 @@ impl Texterm {
     }
     fn open_project_file(&mut self, path: PathBuf) -> bool {
         if self.config.auto_save
+            && !self.buffers[0].review_snapshot
             && self.buffers[0].dirty
             && self.buffers[0].path.is_some()
             && !self.save(0)
@@ -1699,7 +1889,7 @@ impl Texterm {
                     if self.config.inline_preview {
                         self.show_pdf = false;
                     }
-                    self.pdf = Default::default();
+                    self.pdf = self.loaded.pdf.then(PdfView::default);
                     self.compiler_issues.clear();
                     if let Some(main) = self.project.main_tex.clone().or_else(|| {
                         self.project
@@ -1763,12 +1953,16 @@ impl Texterm {
                 }
             }
             Request::Open(path) => {
-                if ui::tabs::supported(&path) {
+                if ui::tabs::supported(&path) && !self.loaded.pdf {
+                    self.notices = Some(self.strings.module_disabled.clone());
+                } else if ui::tabs::supported(&path) {
                     let compiled = self.compiled_tab();
                     self.viewer
                         .open(path, self.config.enable_viewer_tabs, compiled.as_deref());
                     self.show_pdf = true;
-                    self.pdf.reload();
+                    if let Some(pdf) = &mut self.pdf {
+                        pdf.reload();
+                    }
                 } else {
                     self.open_project_file(path);
                 }
@@ -1856,7 +2050,7 @@ impl Texterm {
                                 }
                             }
                             self.compiler_issues.clear();
-                            self.pdf = Default::default();
+                            self.pdf = self.loaded.pdf.then(PdfView::default);
                             self.switch(0);
                         }
                         if let Err(e) = self.project.refresh() {
@@ -1901,7 +2095,12 @@ impl Texterm {
             return;
         }
         let b = &self.buffers[0];
-        if !self.config.auto_save || !b.dirty || b.path.is_none() || b.kind != BufferKind::Tex {
+        if !self.config.auto_save
+            || b.review_snapshot
+            || !b.dirty
+            || b.path.is_none()
+            || b.kind != BufferKind::Tex
+        {
             self.autosave = None;
             return;
         }
@@ -1988,6 +2187,7 @@ impl Texterm {
         );
         let mut go_back = false;
         let mut problems = false;
+        let mut recipe = None;
         let mut chosen = None;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.active > 0 {
@@ -2012,8 +2212,8 @@ impl Texterm {
                 return;
             }
             if buffer.kind == BufferKind::Tex {
-                chosen =
-                    ui::menu_bar::status_actions(ui, &self.strings, &self.config, &self.bindings);
+                (chosen, recipe) =
+                    ui::status_bar::actions(ui, &self.strings, &self.config, &self.bindings);
                 let warnings = self.issues.iter().filter(|d| d.warning).count();
                 problems = ui::widgets::diagnostics(
                     ui,
@@ -2029,6 +2229,13 @@ impl Texterm {
                     }
                 })
                 .clicked();
+            }
+            if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
+                && ui::widgets::tool_text(ui, &self.config, &badge)
+                    .on_hover_text(&self.strings.git_title)
+                    .clicked()
+            {
+                chosen = Some(Action::Git);
             }
             ui.label(RichText::new(position));
             if vim && let Some(command) = self.vim.pending_command() {
@@ -2060,6 +2267,9 @@ impl Texterm {
         });
         if let Some(action) = chosen {
             self.action(action, ui.ctx());
+        }
+        if recipe.is_some() {
+            self.build(ui.ctx(), runner::BuildMode::Full, recipe);
         }
         if problems {
             self.action(Action::Problems, ui.ctx());
@@ -2165,11 +2375,14 @@ impl Texterm {
                 .and_then(|p| p.parent())
                 .map(Path::to_owned),
         };
-        let cards = if self.config.inline_preview && self.config.fast_render_enabled {
-            self.fast_preview.cards(buffer, &mut view)
-        } else {
-            Default::default()
-        };
+        let cards =
+            if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
+                self.fast_preview
+                    .get_or_insert_default()
+                    .cards(buffer, &mut view)
+            } else {
+                Default::default()
+            };
         let wrap = self.config.word_wrap;
         let cache = &mut self.layout_cache;
         cache.comment_opacity = Some(self.config.fast_comment_opacity);
@@ -2242,14 +2455,10 @@ impl Texterm {
             let from = cards.partition_point(|c| c.end < first);
             let to = cards.partition_point(|c| c.start < end);
             let mut visible_cards = cards[from..to].to_vec();
-            if !visible_cards.is_empty() {
-                self.fast_preview.measure(
-                    ui,
-                    &mut visible_cards,
-                    &style,
-                    width,
-                    cache.base_height(),
-                );
+            if !visible_cards.is_empty()
+                && let Some(preview) = &mut self.fast_preview
+            {
+                preview.measure(ui, &mut visible_cards, &style, width, cache.base_height());
             }
             let anchor = cache.at(viewport.top());
             let anchor_top = cache.top(anchor);
@@ -2471,6 +2680,9 @@ impl Texterm {
                                 && self.vim.mode == VimMode::Visual))
                         && !view.hidden(buffer.cursor)
                     {
+                        if let Some(copilot) = &self.copilot {
+                            copilot.paint(ui, buffer, caret, &font, palette);
+                        }
                         let phase = (now - self.caret_steady_until).max(0.) % 1.;
                         if self.config.cursor_blink {
                             let delay = (self.caret_steady_until - now).max(0.)
@@ -2705,14 +2917,19 @@ impl Texterm {
             });
         });
         cache.scroll = scroll_result.state.offset.y;
-        if let Some((path, (line, column, len, word))) = sync_click {
+        if self.loaded.pdf
+            && let Some((path, (line, column, len, word))) = sync_click
+        {
             if let Some(target) = self
                 .sync_index(None)
                 .and_then(|index| index.forward(&path, line, column, len, word))
             {
                 self.show_pdf = true;
                 self.viewer.selected = None;
-                self.pdf.navigate(self.build_path(), target);
+                let path = self.build_path();
+                if let Some(pdf) = &mut self.pdf {
+                    pdf.navigate(path, target);
+                }
             } else {
                 self.build_status = Some(self.strings.sync_missing.clone());
             }
@@ -2782,15 +2999,16 @@ impl Texterm {
     }
 
     fn pdf_action(&mut self, action: PdfAction, ctx: &Context) {
+        let Some(pdf) = &mut self.pdf else { return };
         if matches!(
             action,
             PdfAction::Recolor | PdfAction::Invert | PdfAction::Mode
         ) {
             let mut config = self.config.clone();
-            self.pdf.action(action, &mut config);
+            pdf.action(action, &mut config);
             self.persist(config, ctx);
         } else {
-            self.pdf.action(action, &mut self.config);
+            pdf.action(action, &mut self.config);
         }
         ctx.request_repaint();
     }
@@ -2846,9 +3064,9 @@ impl Texterm {
     }
 
     fn reset_viewer(&mut self) {
-        self.show_pdf = true;
+        self.show_pdf = self.loaded.pdf;
         self.viewer.selected = None;
-        self.pdf = PdfView::default();
+        self.pdf = self.loaded.pdf.then(PdfView::default);
         self.sync_index = None;
     }
 
@@ -2858,7 +3076,8 @@ impl Texterm {
             .map(|p| p.with_extension("pdf"))
     }
     fn pdf_pane(&mut self, ui: &mut Ui, status_height: f32) -> Rect {
-        let resizing = self.pdf_drag
+        let resizing = self.chat.as_ref().is_some_and(|chat| chat.dragging)
+            || self.pdf_drag
             || self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some();
@@ -2879,7 +3098,10 @@ impl Texterm {
             .selected
             .clone()
             .or_else(|| source.as_deref().map(|source| source.with_extension("pdf")));
-        let (canvas, toggle) = self.pdf.show(
+        let Some(pdf) = &mut self.pdf else {
+            return Rect::NOTHING;
+        };
+        let (canvas, toggle) = pdf.show(
             ui,
             source,
             path.as_deref(),
@@ -2912,6 +3134,47 @@ impl Texterm {
     fn dialogs(&mut self, ctx: &Context) {
         if self.notices.is_none()
             && self.pending.is_none()
+            && let Some(recovery) = &mut self.recovery
+            && recovery.pending()
+        {
+            let p = crate::theme::palette(&self.config);
+            let decision = egui::Modal::new(Id::new("recovery"))
+                .frame(UiFrame::popup(&ctx.global_style()).stroke((1., p.border)))
+                .show(ctx, |ui| {
+                    ui.label(&self.strings.recovery_title);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui::widgets::tool_text(ui, &self.config, &self.strings.restore_unsaved)
+                            .clicked()
+                        {
+                            Some(true)
+                        } else if ui::widgets::tool_text(
+                            ui,
+                            &self.config,
+                            &self.strings.discard_recovery,
+                        )
+                        .clicked()
+                        {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    })
+                    .inner
+                })
+                .inner;
+            if let Some(restore) = decision {
+                if let Err(error) = recovery.resolve(&mut self.buffers, restore) {
+                    self.recovery_error(error);
+                } else if restore {
+                    self.hints = false;
+                    self.switch(0);
+                }
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if self.notices.is_none()
+            && self.pending.is_none()
             && let Some(conflict) = &mut self.image_conflict
         {
             use crate::editor::clipboard_image::Decision;
@@ -2941,18 +3204,26 @@ impl Texterm {
             && let Some(draft) = &mut self.settings
         {
             use crate::ui::settings_modal::{self, SettingsAction};
-            if let Some(action) =
-                settings_modal::show(ctx, draft, &self.strings, &mut self.settings_tab)
-            {
+            if let Some(action) = settings_modal::show(
+                ctx,
+                draft,
+                &self.strings,
+                &mut self.settings_tab,
+                self.loaded,
+                &mut self.settings_models,
+            ) {
                 match action {
                     SettingsAction::ClearProject => {
                         self.action(Action::CleanBuild, ctx);
                         ctx.request_repaint();
                         return;
                     }
-                    SettingsAction::Save => {
+                    SettingsAction::Save | SettingsAction::Restart => {
                         let draft = draft.clone();
                         self.persist(draft, ctx);
+                        if self.notices.is_none() && matches!(action, SettingsAction::Restart) {
+                            self.request(Pending::Restart, ctx);
+                        }
                     }
                     SettingsAction::Cancel => {}
                 }
@@ -2974,6 +3245,24 @@ impl Texterm {
             }
             if tree_modal && self.tree.query.is_none() && self.tree.edit.is_none() {
                 self.focus_editor = true;
+            }
+            if self.info == Some(Action::Git)
+                && let Some(git) = &mut self.git
+            {
+                let (close, restore) = ui::git_modal::show(ctx, git, &self.config, &self.strings);
+                if let Some(text) = restore {
+                    self.cancel_figure();
+                    self.tabstops = None;
+                    self.completion = None;
+                    self.buffers[self.active].restore_snapshot(&text);
+                    self.reveal_cursor = true;
+                }
+                if close {
+                    self.info = None;
+                    self.focus_editor = true;
+                    ctx.request_repaint();
+                }
+                return;
             }
             if let Some(action) = self.info {
                 let modal = ui::help_modals::modal(Id::new(("help", action.label(&self.strings))))
@@ -3055,7 +3344,7 @@ impl Texterm {
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| match pending {
-                        Pending::Folder | Pending::Quit => true,
+                        Pending::Folder | Pending::Quit | Pending::Restart => true,
                         Pending::Open => *i == 0,
                         Pending::CloseBuffer => *i == self.active,
                     })
@@ -3102,7 +3391,7 @@ impl Texterm {
                     for index in 0..self.buffers.len() {
                         let should_save = self.buffers[index].dirty
                             && match pending {
-                                Pending::Folder | Pending::Quit => true,
+                                Pending::Folder | Pending::Quit | Pending::Restart => true,
                                 Pending::Open => index == 0,
                                 Pending::CloseBuffer => index == self.active,
                             };
@@ -3173,7 +3462,13 @@ impl Texterm {
     }
 }
 
-impl eframe::App for Texterm {
+impl eframe::App for Termtex {
+    fn on_exit(&mut self) {
+        if let Some(recovery) = &self.recovery {
+            recovery.clean_exit();
+        }
+    }
+
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
@@ -3313,6 +3608,9 @@ impl eframe::App for Texterm {
         let ctx = ui.ctx().clone();
         if ctx.input(|input| !input.focused) {
             self.split_drag = None;
+            if let Some(chat) = &mut self.chat {
+                chat.dragging = false;
+            }
             self.pdf_drag = false;
             self.secondary_resize = None;
             self.suppress_pointer_release = false;
@@ -3370,6 +3668,7 @@ impl eframe::App for Texterm {
             && !committing
             && self.secondary_resize.is_none()
             && !self.pdf_drag
+            && !self.chat.as_ref().is_some_and(|chat| chat.dragging)
             && self.split_drag.is_none()
         {
             self.resize_until = Some(now + std::time::Duration::from_millis(90));
@@ -3396,17 +3695,32 @@ impl eframe::App for Texterm {
         } else {
             self.resize_until = None;
         }
-        if self.pdf_drag || self.split_drag.is_some() {
-            let bounds = if self.pdf_drag {
+        if self.chat.as_ref().is_some_and(|chat| chat.dragging)
+            || self.pdf_drag
+            || self.split_drag.is_some()
+        {
+            let bounds = if let Some(chat) = &self.chat
+                && chat.dragging
+            {
+                chat.bounds
+            } else if self.pdf_drag {
                 self.pdf_bounds
             } else {
                 self.split_bounds
             };
             let vertical = self.split_drag.unwrap_or(true);
             if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
-                let edge = if self.pdf_drag {
-                    self.pdf_split_ratio =
-                        ((pos.x - bounds.left()) / bounds.width().max(1.)).clamp(0.2, 0.8);
+                let edge = if let Some(chat) = &mut self.chat
+                    && chat.dragging
+                {
+                    chat.width = chat.limit(bounds.right() - pos.x, self.show_pdf);
+                    let x = bounds.right() - chat.width;
+                    [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
+                } else if self.pdf_drag {
+                    let width = bounds.width().max(1.);
+                    let minimum =
+                        editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
+                    self.pdf_split_ratio = ((pos.x - bounds.left()) / width).clamp(minimum, 0.8);
                     let x = bounds.left() + bounds.width() * self.pdf_split_ratio;
                     [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
                 } else if vertical {
@@ -3437,6 +3751,9 @@ impl eframe::App for Texterm {
                 }
             }
             self.pdf_drag = false;
+            if let Some(chat) = &mut self.chat {
+                chat.dragging = false;
+            }
             if self.split_drag.take().is_some() {
                 self.focus_editor = true;
                 if !self.config.remember_project_state || self.project.project_root.is_none() {
@@ -3466,7 +3783,28 @@ impl eframe::App for Texterm {
         if let Err(err) = self.snippets.poll() {
             self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
         }
+        if let Some(git) = &mut self.git {
+            git.poll(&ctx, &self.strings, self.project.project_root.as_deref());
+        }
+        if let Some(chat) = &mut self.chat {
+            chat.poll(&self.strings);
+        }
         self.handle_input(&ctx);
+        self.track_edits(&ctx);
+        if !self.inline_ready(&ctx) {
+            if let Some(copilot) = &mut self.copilot {
+                copilot.dismiss();
+            }
+        } else if let Some(copilot) = &mut self.copilot
+            && let Some(error) = copilot.update(
+                &ctx,
+                &self.config,
+                &self.strings,
+                &self.buffers[self.active],
+            )
+        {
+            self.notices = Some(error);
+        }
         self.autosave(&ctx);
         self.analyzer
             .update(&ctx, &self.buffers[self.active], &self.strings);
@@ -3504,6 +3842,7 @@ impl eframe::App for Texterm {
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let mut canvas = Rect::NOTHING;
         let mut problems_grip = None;
+        let mut chat_edge = None;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -3566,10 +3905,60 @@ impl eframe::App for Texterm {
                     .y
                     .max(self.config.ui_font_size + 6.)
                     .max(self.config.ui_font_size * 1.4 + 2.);
+                if let Some(chat) = &mut self.chat
+                    && chat.open
+                {
+                    let bounds = ui.available_rect_before_wrap();
+                    chat.bounds = bounds;
+                    let width = chat.limit(chat.width, self.show_pdf);
+                    let panel = egui::Panel::right("ai_dock")
+                        .resizable(false)
+                        .exact_size(width)
+                        .show_separator_line(false)
+                        .frame(UiFrame::new().inner_margin(Margin::symmetric(7, 4)))
+                        .show(ui, |ui| {
+                            if self.config.show_status_bar {
+                                ui.set_max_height((ui.available_height() - status_height).max(0.));
+                            }
+                            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                            chat.show(
+                                ui,
+                                self.settings.as_ref().unwrap_or(&self.config),
+                                &self.strings,
+                                &self.project,
+                                &self.buffers[self.active],
+                            )
+                        });
+                    if !chat.open {
+                        self.focus_editor = true;
+                        ctx.request_repaint();
+                    }
+                    let x = panel.response.rect.left();
+                    chat_edge = Some([pos2(x, bounds.top()), pos2(x, bounds.bottom())]);
+                    if let Some(edit) = panel.inner {
+                        self.cancel_figure();
+                        self.completion = None;
+                        self.tabstops = None;
+                        let buffer = &mut self.buffers[self.active];
+                        match edit {
+                            ui::ai_panel::Edit::Insert(text) => {
+                                buffer.replace(buffer.cursor..buffer.cursor, &text)
+                            }
+                            ui::ai_panel::Edit::Replace(text) => {
+                                buffer.replace(buffer.selected(), &text)
+                            }
+                        }
+                        self.focus_editor = true;
+                        self.reveal_cursor = true;
+                    }
+                }
                 if self.show_pdf {
                     self.pdf_bounds = ui.available_rect_before_wrap();
                     let width = self.pdf_bounds.width().max(1.);
-                    let x = self.pdf_bounds.left() + width * self.pdf_split_ratio;
+                    let minimum =
+                        editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
+                    let ratio = self.pdf_split_ratio.max(minimum);
+                    let x = self.pdf_bounds.left() + width * ratio;
                     if !self.menu_open
                         && self.split_drag.is_none()
                         && self.settings.is_none()
@@ -3581,13 +3970,14 @@ impl eframe::App for Texterm {
                     }
                     canvas = egui::Panel::right("pdf_dock")
                         .resizable(false)
-                        .exact_size(width * (1. - self.pdf_split_ratio))
+                        .exact_size(width * (1. - ratio))
                         .show_separator_line(false)
                         .frame(UiFrame::new())
                         .show(ui, |ui| self.pdf_pane(ui, status_height))
                         .inner;
                 }
-                if self.config.enable_editor_tabs {
+                if self.config.enable_editor_tabs || self.buffers.iter().any(|b| b.review_snapshot)
+                {
                     egui::Panel::top("editor_topbar")
                         .resizable(false)
                         .frame(UiFrame::new())
@@ -3664,6 +4054,30 @@ impl eframe::App for Texterm {
         );
         let palette = crate::theme::palette(&self.config);
         let mut dragging_edge = None;
+        if let Some(edge) = chat_edge
+            && let Some(chat) = &mut self.chat
+        {
+            let grip = pdf_grip_rect(chat.bounds, edge[0].x);
+            ui::widgets::splitter(
+                ui,
+                Id::new("ai_splitter"),
+                grip,
+                CursorIcon::ResizeHorizontal,
+            );
+            if !self.menu_open
+                && !self.pdf_drag
+                && self.split_drag.is_none()
+                && self.settings.is_none()
+                && self.info.is_none()
+                && ui.rect_contains_pointer(grip)
+                && ctx.input(|i| i.pointer.primary_pressed())
+            {
+                chat.dragging = true;
+                dragging_edge = Some(edge);
+            } else {
+                ui::widgets::pane_separator(ui, edge, palette, 1.);
+            }
+        }
         if self.show_pdf && self.pdf_bounds.is_positive() {
             let x = canvas.left();
             let edge = [
@@ -3742,7 +4156,8 @@ impl eframe::App for Texterm {
             }
         }
         self.chrome(ui);
-        if self.pdf_drag
+        if self.chat.as_ref().is_some_and(|chat| chat.dragging)
+            || self.pdf_drag
             || self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some()
@@ -3757,6 +4172,7 @@ impl eframe::App for Texterm {
             }
         }
         self.dialogs(&ctx);
+        self.track_edits(&ctx);
         #[cfg(windows)]
         TREE_FOCUSED
             .set(self.config.show_project_tree && ctx.memory(|m| m.has_focus(Tree::focus_id())));
@@ -3766,7 +4182,7 @@ impl eframe::App for Texterm {
             let remaining = due.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 let (path, _) = self.queued_compile.take().unwrap();
-                self.run_recipe(&ctx, path, runner::BuildMode::Draft);
+                self.run_recipe(&ctx, path, runner::BuildMode::Draft, None);
             } else {
                 ctx.request_repaint_after(remaining);
             }
@@ -3827,6 +4243,14 @@ fn open_external_pdf(path: &Path) -> io::Result<()> {
     .arg(path)
     .spawn()?;
     Ok(())
+}
+
+fn editor_min_ratio(width: f32, chat_open: bool) -> f32 {
+    if chat_open {
+        (300. / width).clamp(0.2, 0.65)
+    } else {
+        0.2
+    }
 }
 
 fn pdf_grip_rect(bounds: Rect, x: f32) -> Rect {
@@ -4117,10 +4541,49 @@ mod tests {
     use egui::Modifiers;
 
     #[test]
+    fn disabled_modules_stay_unloaded_until_restart() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Termtex::new(
+            &creation,
+            Config {
+                git_enabled: false,
+                ai_enabled: false,
+                pdf_viewer_enabled: false,
+                fast_mode_enabled: false,
+                inline_preview: true,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        assert!(!app.config.inline_preview);
+        app.set_config(
+            Config {
+                ai_enabled: true,
+                ..Default::default()
+            },
+            &ctx,
+        );
+        for action in [
+            Action::Git,
+            Action::Ai,
+            Action::TogglePdf,
+            Action::TogglePreview,
+        ] {
+            app.action(action, &ctx);
+        }
+        assert!(app.git.is_none() && app.chat.is_none() && app.copilot.is_none());
+        assert!(app.pdf.is_none() && app.fast_preview.is_none());
+        assert!(!app.show_pdf && !app.config.inline_preview);
+    }
+
+    #[test]
     fn fast_preview_needs_both_flags_and_clicking_a_tall_block_reveals_source() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4133,7 +4596,7 @@ mod tests {
         app.notices = None;
         let source = "edit\n\\begin{figure}\n\\includegraphics{missing.png}\n\\caption{Example}\n\\end{figure}\nnext";
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
-        let run = |app: &mut Texterm, events| {
+        let run = |app: &mut Termtex, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
@@ -4216,7 +4679,7 @@ mod tests {
     fn separator_and_blank_line_keep_distinct_fold_controls() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4235,7 +4698,7 @@ mod tests {
                 let text = [r"\section{A}", "body", "%=====", "", r"\section{B}", "next"].join(nl);
                 app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &text);
                 app.buffers[0].fold_all();
-                let mut run = |app: &mut Texterm, events| {
+                let mut run = |app: &mut Termtex, events| {
                     let mut output = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
@@ -4322,7 +4785,7 @@ mod tests {
     fn alt_resize_keeps_editor_frozen_until_final_size_arrives() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 word_wrap: true,
@@ -4336,7 +4799,7 @@ mod tests {
         app.notices = None;
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"word ".repeat(120));
         let mut frame = eframe::Frame::_new_kittest();
-        let mut draw = |app: &mut Texterm, width, events| {
+        let mut draw = |app: &mut Termtex, width, events| {
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 600.));
             let mut input = egui::RawInput {
                 screen_rect: Some(rect),
@@ -4375,7 +4838,7 @@ mod tests {
     fn problems_splitter_stays_inside_the_editor_column() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4392,7 +4855,7 @@ mod tests {
         app.notices = None;
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Texterm, events| {
+        let mut run = |app: &mut Termtex, events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
@@ -4473,7 +4936,7 @@ mod tests {
         }
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4487,7 +4950,7 @@ mod tests {
         app.notices = None;
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Texterm, events| {
+        let mut run = |app: &mut Termtex, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
@@ -4551,7 +5014,7 @@ mod tests {
     fn pdf_dock_reserves_editor_space_and_recovers_when_closed() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4564,7 +5027,7 @@ mod tests {
         );
         app.notices = None;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut render = |app: &mut Texterm| {
+        let mut render = |app: &mut Termtex| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
                 ..Default::default()
@@ -4754,7 +5217,7 @@ Second page.
     fn cheatsheets_toggle_and_restore_pdf_focus() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4769,7 +5232,7 @@ Second page.
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Texterm, events| {
+        let mut run = |app: &mut Termtex, events| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
                 events,
@@ -4856,7 +5319,7 @@ Second page.
         }
         std::fs::write(&child, "body").unwrap();
         let creation = eframe::CreationContext::_new_kittest(Context::default());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 remember_project_state: false,
@@ -4889,7 +5352,7 @@ Second page.
         fs::write(&child, "% !TeX root = ../main.tex\nfirst").unwrap();
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 enable_editor_tabs: false,
@@ -4959,7 +5422,7 @@ Second page.
     #[test]
     fn folder_change_waits_for_unsaved_buffers() {
         let creation = eframe::CreationContext::_new_kittest(Context::default());
-        let mut app = Texterm::new(
+        let mut app = Termtex::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -4982,11 +5445,11 @@ Second page.
             show_hints_on_startup: false,
             ..Default::default()
         };
-        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
+        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Texterm, events| {
+        let mut run = |app: &mut Termtex, events| {
             ctx.run_ui(
                 egui::RawInput {
                     events,
@@ -5094,6 +5557,75 @@ Second page.
         }
     }
     #[test]
+    fn chat_dock_focus_and_git_modal_lifecycle() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let config = Config {
+            show_hints_on_startup: false,
+            show_project_tree: true,
+            ai_enabled: true,
+            ai_base_url: String::new(),
+            ai_include_active_context: false,
+            ..Config::default()
+        };
+        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
+        app.notices = None;
+        app.show_pdf = true;
+        app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut Termtex, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360., 780.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            )
+            .textures_delta
+            .clear();
+        };
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        render(&mut app, vec![]);
+        render(&mut app, vec![key(Key::F4, Modifiers::NONE)]);
+        render(
+            &mut app,
+            vec![
+                Event::Text("draft".into()),
+                key(Key::Enter, Modifiers::SHIFT),
+                Event::Text("two".into()),
+            ],
+        );
+        assert!(app.chat.as_ref().unwrap().open);
+        assert_eq!(app.chat.as_ref().unwrap().draft(), "draft\ntwo");
+        assert_eq!(app.active().len(), 0);
+        assert!(app.pdf_bounds.right() <= app.chat.as_ref().unwrap().bounds.right() - 300.);
+        assert!(app.editor_rect.width() > 260.);
+        render(
+            &mut app,
+            vec![key(Key::A, Modifiers::CTRL | Modifiers::SHIFT)],
+        );
+        assert!(!app.chat.as_ref().unwrap().open);
+        render(
+            &mut app,
+            vec![key(Key::G, Modifiers::CTRL | Modifiers::SHIFT)],
+        );
+        assert_eq!(app.info, Some(Action::Git));
+        app.git.as_mut().unwrap().repo = Some(Default::default());
+        render(&mut app, vec![]);
+        render(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+        assert!(app.info.is_none());
+        render(&mut app, vec![Event::Text("editor".into())]);
+        assert_eq!(app.active().rope, "editor");
+    }
+
+    #[test]
     fn keyboard_and_pointer_edit_the_same_document() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -5101,11 +5633,11 @@ Second page.
             show_hints_on_startup: false,
             ..Config::default()
         };
-        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
+        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Texterm, events| {
+        let mut run = |app: &mut Termtex, events| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 480.0))),
                 events,

@@ -121,13 +121,129 @@ fn category(ui: &mut Ui, title: &str) {
     ui.separator();
     ui.add_space(3.);
 }
+fn integrations(
+    ui: &mut Ui,
+    c: &mut Config,
+    s: &Strings,
+    models: &mut super::widgets::Models,
+    loaded: bool,
+) {
+    use super::widgets;
+    use crate::integrations::ai::PROVIDERS;
+    toggle(ui, &s.git_enabled, &mut c.git_enabled);
+    category(ui, &s.ai_assistant);
+    toggle(ui, &s.ai_enabled, &mut c.ai_enabled);
+    if !c.ai_enabled {
+        return;
+    }
+    toggle(ui, &s.ai_inline, &mut c.ai_inline_copilot);
+    toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
+    if !c.ai_include_active_context && c.ai_inline_copilot {
+        ui.weak(&s.ai_privacy);
+    }
+    ui.add_space(8.);
+    ui.horizontal_wrapped(|ui| {
+        for (label, (url, model, _)) in [&s.ai_openai, &s.ai_gemini, &s.ai_router, &s.ai_local]
+            .into_iter()
+            .zip(PROVIDERS)
+        {
+            if widgets::tool_text(ui, c, label).clicked() {
+                if c.ai_base_url.trim_end_matches('/') != url {
+                    c.ai_api_key.clear();
+                }
+                c.ai_base_url = url.into();
+                c.ai_model = model.into();
+                if loaded {
+                    models.refresh(ui.ctx(), c);
+                }
+            }
+        }
+    });
+    row(ui, &s.ai_url, |ui| {
+        ui.text_edit_singleline(&mut c.ai_base_url);
+    });
+    ui.label(&s.ai_model);
+    if !loaded {
+        ui.text_edit_singleline(&mut c.ai_model);
+    } else {
+        ui.horizontal(|ui| {
+            let dashboard = PROVIDERS
+                .iter()
+                .position(|p| p.0 == c.ai_base_url.trim().trim_end_matches('/'))
+                .and_then(|i| {
+                    [
+                        "https://platform.openai.com/usage",
+                        "https://aistudio.google.com/rate-limit",
+                        "https://openrouter.ai/activity",
+                    ]
+                    .get(i)
+                    .copied()
+                });
+            let reserve = if dashboard.is_some() {
+                widgets::label_width(ui, [s.ai_quota.as_str()].into_iter(), 16.)
+                    + ui.spacing().item_spacing.x
+            } else {
+                0.
+            };
+            let mut model = std::mem::take(&mut c.ai_model);
+            models.selector(ui, c, s, &mut model, ui.available_width() - reserve);
+            c.ai_model = model;
+            if let Some(url) = dashboard
+                && widgets::tool_text(ui, c, &s.ai_quota).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
+    }
+    row(ui, &s.ai_api_key, |ui| {
+        ui.horizontal(|ui| {
+            let id = "show_api_key".into();
+            let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+            ui.add(
+                egui::TextEdit::singleline(&mut c.ai_api_key)
+                    .password(!visible)
+                    .desired_width((ui.available_width() - 36.).max(40.)),
+            );
+            let (rect, button) = widgets::tool(ui, c, 25.);
+            let stroke = (1., theme::palette(c).accent);
+            let center = rect.center();
+            ui.painter().add(egui::epaint::EllipseShape::stroke(
+                center,
+                egui::vec2(7., 4.),
+                stroke,
+            ));
+            ui.painter().circle_filled(center, 2., stroke.1);
+            if visible {
+                let delta = egui::vec2(7., -6.);
+                ui.painter()
+                    .line_segment([center - delta, center + delta], stroke);
+            }
+            if button
+                .on_hover_text(if visible { &s.ai_mask } else { &s.ai_reveal })
+                .clicked()
+            {
+                ui.data_mut(|d| d.insert_temp(id, !visible));
+            }
+        });
+    });
+    ui.weak(&s.ai_env);
+}
+
 pub enum SettingsAction {
     Save,
+    Restart,
     Cancel,
     ClearProject,
 }
 
-pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<SettingsAction> {
+pub fn show(
+    ctx: &Context,
+    c: &mut Config,
+    s: &Strings,
+    tab: &mut usize,
+    loaded: crate::config::Modules,
+    models: &mut super::widgets::Models,
+) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
     let available_rect = ctx.content_rect();
@@ -148,6 +264,7 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         &s.interface,
                         &s.latex_menu,
                         &s.pdf_viewer_tab,
+                        &s.integrations,
                     ]
                     .iter()
                     .enumerate()
@@ -159,6 +276,26 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                 });
             });
         ui.separator();
+        if c.modules() != loaded {
+            let p = theme::palette(c);
+            egui::Frame::new()
+                .fill(p.bg)
+                .stroke((1., p.border))
+                .inner_margin(5.)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(&s.restart_required);
+                        ui.add_enabled_ui(c.valid_width(), |ui| {
+                            if super::widgets::tool_text(ui, c, &s.restart_now).clicked() {
+                                result = Some(SettingsAction::Restart);
+                            }
+                            if super::widgets::tool_text(ui, c, &s.later).clicked() {
+                                result = Some(SettingsAction::Save);
+                            }
+                        });
+                    });
+                });
+        }
         let footer = ui
             .spacing()
             .interact_size
@@ -351,6 +488,7 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                     toggle(ui, &s.always_on_top, &mut c.always_on_top);
                 }
                 3 => {
+                    toggle(ui, &s.fast_mode_enabled, &mut c.fast_mode_enabled);
                     category(ui, &s.latex_mode);
                     ui.horizontal(|ui| {
                         for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)]
@@ -363,6 +501,22 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         }
                     });
                     category(ui, &s.compiler_mode);
+                    choice(
+                        ui,
+                        &s.tex_distribution,
+                        &mut c.tex_distribution,
+                        &[
+                            ("Auto", &s.tex_auto),
+                            ("MiKTeX", &s.tex_miktex),
+                            ("TeX Live", &s.tex_live),
+                            ("Custom", &s.tex_custom),
+                        ],
+                    );
+                    if c.tex_distribution == "Custom" {
+                        row(ui, &s.tex_bin, |ui| {
+                            ui.text_edit_singleline(&mut c.tex_custom_bin_dir);
+                        });
+                    }
                     let mut items = vec![("last_used", s.last_used.as_str())];
                     items.extend(c.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
                     choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
@@ -469,7 +623,9 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
                         slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
                     });
                 }
+                5 => integrations(ui, c, s, models, loaded.ai),
                 _ => {
+                    toggle(ui, &s.pdf_viewer_enabled, &mut c.pdf_viewer_enabled);
                     category(ui, &s.pdf_display);
                     choice(
                         ui,
@@ -553,6 +709,10 @@ pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Opti
         });
     });
     let result = result.or_else(|| modal.should_close().then_some(SettingsAction::Cancel));
+    if result.is_some() || *tab != 5 {
+        *models = Default::default();
+        ctx.data_mut(|d| d.remove::<bool>("show_api_key".into()));
+    }
     if result.is_some() || *tab != 3 {
         ctx.data_mut(|data| data.remove::<String>(egui::Id::new("settings_cache_usage")));
     }
@@ -593,7 +753,7 @@ fn settings_tabs_fit_short_windows() {
     let ctx = Context::default();
     let mut config = Config::default();
     let strings = Strings::default();
-    for mut tab in 0..5 {
+    for mut tab in 0..6 {
         for height in [640., 240., 240.] {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -603,7 +763,14 @@ fn settings_tabs_fit_short_windows() {
                 ..Default::default()
             };
             ctx.run_ui(input, |_| {
-                show(&ctx, &mut config, &strings, &mut tab);
+                show(
+                    &ctx,
+                    &mut config,
+                    &strings,
+                    &mut tab,
+                    Config::default().modules(),
+                    &mut Default::default(),
+                );
             })
             .textures_delta
             .clear();

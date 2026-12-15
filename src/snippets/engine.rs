@@ -728,11 +728,11 @@ endsnippet"#,
                 .as_raw(),
             &[1, 2, 3, 255]
         );
-        assert_eq!(b.rope.slice(b.selected()), "0.8");
+        assert_eq!(b.rope.slice(b.selected()), "0.5");
         assert!(
             b.rope
                 .to_string()
-                .contains(r"width=0.8\linewidth]{figures/plot.png}")
+                .contains(r"width=0.5\linewidth]{figures/plot.png}")
         );
         b.replace(b.selected(), "3cm");
         assert!(stops.advance(&mut b));
@@ -786,7 +786,7 @@ endsnippet"#,
         assert!(f.resolve(&mut b, Some("a_1.png"), false).is_err());
         assert!(f.resolve(&mut b, Some("../unsafe"), false).is_err());
         f.resolve(&mut b, Some(&conflict.filename), false).unwrap();
-        assert_eq!(b.rope.slice(b.selected()), "0.8");
+        assert_eq!(b.rope.slice(b.selected()), "0.5");
         assert!(b.rope.to_string().contains(r"\label{fig:a_2}"));
         assert!(b.rope.to_string().contains("images/a_2.png"));
         assert_eq!(b.session_created_images.len(), 1);
@@ -811,7 +811,7 @@ endsnippet"#,
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
         let mut f = pending(&mut b, root);
         f.resolve(&mut b, None, true).unwrap();
-        assert_eq!(b.rope.slice(b.selected()), "0.8");
+        assert_eq!(b.rope.slice(b.selected()), "0.5");
         assert!(b.session_created_images.is_empty());
         b.discard_images().unwrap();
         assert_eq!(

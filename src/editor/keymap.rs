@@ -6,6 +6,10 @@ use crate::{config::Config, i18n::Strings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Ai,
+    Git,
+    InlineTrigger,
+    InlineAccept,
     SetMain,
     ClearMain,
     Save,
@@ -70,6 +74,10 @@ pub enum Action {
 impl Action {
     pub fn label(self, strings: &Strings) -> &str {
         match self {
+            Self::Ai => &strings.ai_assistant,
+            Self::Git => &strings.git_title,
+            Self::InlineTrigger => &strings.ai_trigger,
+            Self::InlineAccept => &strings.ai_accept,
             Self::SetMain => &strings.set_main,
             Self::ClearMain => &strings.clear_main,
             Self::Save => &strings.save,
@@ -412,6 +420,8 @@ impl VimKeyHandler {
             "mode standard" => Outcome::Action(Action::SetVim(false)),
             "mode vim" => Outcome::Action(Action::SetVim(true)),
             "compile" => Outcome::Action(Action::Compile),
+            "ai" => Outcome::Action(Action::Ai),
+            "git" => Outcome::Action(Action::Git),
             "pdf" => Outcome::Action(Action::TogglePdf),
             "snippets" => Outcome::Action(Action::Snippets),
             "problems" => Outcome::Action(Action::Problems),

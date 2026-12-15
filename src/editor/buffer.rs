@@ -2,7 +2,7 @@ use regex::Regex;
 use ropey::Rope;
 use std::{fs, io, ops::Range, path::PathBuf, sync::LazyLock};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BufferKind {
     Tex,
     Snippets,
@@ -25,6 +25,7 @@ pub struct DocumentBuffer {
     redo_stack: Vec<Snapshot>,
     saved: Rope,
     pub dirty: bool,
+    pub review_snapshot: bool,
     pub(super) fold_options: super::folding::FoldOptions,
     pub(super) fold_cache: Option<(
         Rope,
@@ -35,6 +36,7 @@ pub struct DocumentBuffer {
 
 #[derive(Clone)]
 struct Snapshot {
+    review_snapshot: bool,
     rope: Rope,
     cursor: usize,
     selection: Option<usize>,
@@ -57,6 +59,7 @@ impl DocumentBuffer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             dirty: false,
+            review_snapshot: false,
             fold_cache: None,
             fold_options: Default::default(),
             collapsed: Default::default(),
@@ -121,6 +124,7 @@ impl DocumentBuffer {
         self.path = Some(path);
         self.saved = self.rope.clone();
         self.dirty = false;
+        self.review_snapshot = false;
         if self.session_created_images.is_empty() {
             return Ok(());
         }
@@ -198,6 +202,7 @@ impl DocumentBuffer {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            review_snapshot: self.review_snapshot,
             rope: self.rope.clone(),
             cursor: self.cursor,
             selection: self.selection,
@@ -215,6 +220,7 @@ impl DocumentBuffer {
 
     fn restore(&mut self, state: Snapshot) {
         self.snippet_session = Default::default();
+        self.review_snapshot = state.review_snapshot;
         self.rope = state.rope;
         self.cursor = state.cursor;
         self.selection = state.selection;
@@ -275,6 +281,12 @@ impl DocumentBuffer {
                 .collect();
         }
         self.dirty = self.rope != self.saved;
+    }
+
+    pub fn restore_snapshot(&mut self, text: &str) {
+        self.replace(0..self.len(), text);
+        self.move_to(0, false);
+        self.review_snapshot = self.dirty;
     }
 
     pub fn replace(&mut self, range: Range<usize>, text: &str) {
@@ -685,6 +697,21 @@ mod tests {
         buffer.undo();
         assert_eq!(buffer.rope.to_string(), "\\begin{align}\n  ");
     }
+}
+
+#[test]
+fn restoring_a_snapshot_is_undoable_and_needs_explicit_save() {
+    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "saved");
+    b.replace(0..5, "working");
+    b.restore_snapshot("past");
+    assert!(b.dirty && b.review_snapshot);
+    assert_eq!(b.rope, "past");
+    b.undo();
+    assert_eq!(b.rope, "working");
+    assert!(!b.review_snapshot);
+    b.redo();
+    assert!(b.review_snapshot);
+    assert_eq!(b.rope, "past");
 }
 
 #[test]

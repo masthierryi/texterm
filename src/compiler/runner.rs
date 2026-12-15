@@ -1,6 +1,9 @@
 use super::diagnostics;
 pub use super::diagnostics::Diagnostic;
-use crate::config::{CompileStep, Config};
+use crate::config::{CompileStep, Config, RecipeOption};
+#[path = "distribution.rs"]
+mod distribution;
+use distribution::{Packages, Tools};
 pub use preamble::clear_rejected;
 use sha2::{Digest, Sha256};
 use std::{
@@ -36,6 +39,7 @@ pub enum BuildMode {
 
 #[derive(Clone)]
 pub struct Cache {
+    tools: Tools,
     directory: PathBuf,
     pub root: Option<PathBuf>,
     source: PathBuf,
@@ -49,10 +53,7 @@ fn build_directory(source: &Path) -> io::Result<PathBuf> {
 }
 
 fn build_root() -> PathBuf {
-    dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("texterm")
-        .join("build")
+    crate::config::local_dir().join("build")
 }
 
 use std::time::{Duration, SystemTime};
@@ -213,6 +214,7 @@ impl Cache {
         let source = std::path::absolute(source)?;
         let directory = build_directory(&source)?;
         Ok(Self {
+            tools: Tools::default(),
             directory,
             root: None,
             source,
@@ -279,15 +281,13 @@ fn document_arg(arg: &str, source: &Path) -> bool {
 }
 
 fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = cache.tools.command(program);
     let parent = cache
         .source
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    cmd.current_dir(parent)
-        .stdin(Stdio::null())
-        .env("LC_ALL", "C");
+    cmd.current_dir(parent);
     for key in ["TEXINPUTS", "BIBINPUTS"] {
         let mut paths = std::ffi::OsString::new();
         let wrapper = (tikz && key == "TEXINPUTS").then(|| cache.directory.join("tikz-input"));
@@ -302,11 +302,6 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
         }
         paths.push(std::env::var_os(key).unwrap_or_default());
         cmd.env(key, paths);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
     }
     cmd
 }
@@ -357,6 +352,26 @@ fn arguments(
     let mut cmd = command(cache, &step.program, tex && tikz);
     let directory = cache.directory.to_string_lossy();
     let stem = expand("%DOC_NO_EXT%", &cache.source);
+    if tool == "tectonic" {
+        cmd.args(["-X", "compile"])
+            .arg(expand("%DOC%", &cache.source))
+            .arg("-o")
+            .arg(&cache.directory);
+        let mut skip_value = false;
+        for arg in &step.args {
+            if skip_value {
+                skip_value = false;
+            } else if matches!(arg.as_str(), "-o" | "--outdir") {
+                skip_value = true;
+            } else if !document_arg(arg, &cache.source)
+                && !arg.starts_with("--outdir=")
+                && !matches!(arg.as_str(), "-X" | "compile")
+            {
+                cmd.arg(expand(arg, &cache.source));
+            }
+        }
+        return cmd;
+    }
     if tex || tool == "latexmk" {
         cmd.arg(format!("-output-directory={directory}"));
         if !step.args.iter().any(|a| a.contains("synctex")) {
@@ -378,12 +393,18 @@ fn arguments(
             .arg(format!("--output-directory={directory}"));
     }
     let mut skip_value = false;
-    let implicit_input = tex && step.args.iter().all(|a| a.starts_with('-'));
+    let implicit_input = (tex || tool == "biber" || tool == "latexmk")
+        && step.args.iter().all(|a| a.starts_with('-'));
+    let input = if tool == "biber" {
+        "%DOC_NO_EXT%"
+    } else {
+        "%DOC%"
+    };
     for arg in step
         .args
         .iter()
         .map(String::as_str)
-        .chain(implicit_input.then_some("%DOC%"))
+        .chain(implicit_input.then_some(input))
     {
         if skip_value {
             skip_value = false;
@@ -408,7 +429,7 @@ fn arguments(
         }
         if tex && document_arg(arg, &cache.source) && (format.is_some() || !prefix.is_empty()) {
             let file = if format.is_some() {
-                tex_path(&cache.directory.join("texterm-body.tex"))
+                tex_path(&cache.directory.join("termtex-body.tex"))
             } else if tikz {
                 tex_path(&cache.source)
             } else {
@@ -426,7 +447,13 @@ fn arguments(
     cmd
 }
 
-fn tikz_hook(cache: &Cache, engine: &str) -> io::Result<String> {
+fn tikz_hook(cache: &Cache, step: &CompileStep) -> io::Result<String> {
+    let engine = program(step);
+    let installer = if cache.tools.installer(&step.program) {
+        "--enable-installer "
+    } else {
+        ""
+    };
     let dir = tex_path(&cache.directory);
     fs::create_dir_all(cache.directory.join("tikz"))?;
     // MiKTeX's pdfTeX rejects absolute \openout paths. Resolve its prefix
@@ -448,7 +475,7 @@ fn tikz_hook(cache: &Cache, engine: &str) -> io::Result<String> {
         format!(r"{hook}}}\input{{{}}}", tex_path(&cache.source)),
     )?;
     Ok(format!(
-        r#"{hook}\tikzset{{external/system call={{{engine} \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode {output}-jobname "\image" "\texsource"}}}}}}"#
+        r#"{hook}\tikzset{{external/system call={{{engine} {installer}\tikzexternalcheckshellescape -halt-on-error -interaction=batchmode {output}-jobname "\image" "\texsource"}}}}}}"#
     ))
 }
 
@@ -502,13 +529,15 @@ fn build_steps<'a>(
     strings: &crate::i18n::Strings,
 ) -> io::Result<&'a [CompileStep]> {
     let steps = &config.selected_recipe().steps;
-    if cache.mode == BuildMode::Full || config.draft_resolve_references && steps.iter().any(engine)
+    let supports_draft = |step: &CompileStep| engine(step) || program(step) == "tectonic";
+    if cache.mode == BuildMode::Full
+        || config.draft_resolve_references && steps.iter().any(supports_draft)
     {
         return Ok(steps);
     }
     steps
         .iter()
-        .find(|step| engine(step))
+        .find(|step| supports_draft(step))
         .map(std::slice::from_ref)
         .ok_or_else(|| io::Error::other(strings.draft_engine.clone()))
 }
@@ -535,8 +564,31 @@ fn draft_prefix(mode: BuildMode, config: &Config) -> String {
 
 fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -> io::Result<bool> {
     let strings = crate::i18n::Strings::default();
+    let mut packages = Packages::default();
+    let result = build(cache, config, emit, &strings, &mut packages);
+    if let Some(summary) = packages.summary(&strings) {
+        emit(Progress::Line(summary));
+    }
+    result
+}
+
+fn build(
+    cache: &Cache,
+    config: &Config,
+    emit: &(impl Fn(Progress) + Sync),
+    strings: &crate::i18n::Strings,
+    packages: &mut Packages,
+) -> io::Result<bool> {
     let _access = CACHE_ACCESS.read().unwrap();
-    let steps = build_steps(cache, config, &strings)?;
+    let mut job = cache.clone();
+    let options = &config.selected_recipe().options;
+    let optimized = options.contains(&RecipeOption::Optimized);
+    if options.contains(&RecipeOption::Draft) {
+        job.mode = BuildMode::Draft;
+    }
+    let steps = build_steps(&job, config, strings)?;
+    job.tools = Tools::resolve(config, steps)?;
+    let cache = &job;
     fs::create_dir_all(&cache.directory)?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -551,7 +603,7 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
     let log = output.with_extension("log");
     let bcf = output.with_extension("bcf");
     let mut first = true;
-    let mut previous_bcf = if steps.iter().any(|step| program(step) == "biber") {
+    let mut previous_bcf = if optimized && steps.iter().any(|step| program(step) == "biber") {
         file_hash(&bcf)?
     } else {
         None
@@ -561,13 +613,13 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
     let mut tool_issues = Vec::new();
     let prefix = draft_prefix(cache.mode, config);
     let tikz = steps.iter().any(engine)
-        && preamble::prepare_inputs(cache, full && config.tikz_externalize)?;
+        && preamble::prepare_inputs(cache, full && (optimized || config.tikz_externalize))?;
     let mut tikz_announced = false;
     for (i, step) in steps.iter().enumerate() {
         let tex = engine(step);
         let tool = program(step);
         // A skipped bibliography step leaves the preceding TeX result intact.
-        if tool == "biber" && !first {
+        if optimized && tool == "biber" && !first {
             let current = file_hash(&bcf)?;
             if current.is_none()
                 || current == previous_bcf && output.with_extension("bbl").is_file()
@@ -580,7 +632,7 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
             }
             previous_bcf = current;
         }
-        if settled_pass == Some(step) && pdf.is_file() {
+        if optimized && settled_pass == Some(step) && pdf.is_file() {
             emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
             continue;
         }
@@ -588,29 +640,40 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
         emit(Progress::Step(i + 1, steps.len(), step.program.clone()));
         let mut prefix = prefix.clone();
         if tikz && tex {
-            prefix.push_str(&tikz_hook(cache, &tool)?);
+            prefix.push_str(&tikz_hook(cache, step)?);
             if !tikz_announced {
                 emit(Progress::Line(strings.tikz_active.clone()));
                 tikz_announced = true;
             }
         }
-        let managed = tex || tool == "latexmk";
+        let managed = tex || matches!(tool.as_str(), "latexmk" | "tectonic");
         if managed && pdf.try_exists()? {
             fs::remove_file(&pdf)?;
         }
-        if tex && log.try_exists()? {
+        if managed && log.try_exists()? {
             fs::remove_file(&log)?;
         }
-        let format = if full && config.precompile_preamble && tex {
-            preamble::prepare(cache, step, tikz, emit, &strings)
+        let format = if full && (optimized || config.precompile_preamble) && tex {
+            preamble::prepare(cache, step, tikz, emit, strings, packages)
         } else {
             None
         };
-        let (mut success, mut text) = if let Some(fmt) = &format {
-            execute(arguments(step, cache, &prefix, Some(&fmt.path), tikz), emit)?
-        } else {
-            execute(arguments(step, cache, &prefix, None, tikz), emit)?
+        let mut run = |fmt: Option<&Path>| -> io::Result<_> {
+            let (success, text) = execute(arguments(step, cache, &prefix, fmt, tikz), emit)?;
+            let contents = managed
+                .then(|| fs::read(&log).ok())
+                .flatten()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+            if cache.tools.installer(&step.program) {
+                packages.collect(&text);
+                if let Some(log) = &contents {
+                    packages.collect(log);
+                }
+            }
+            Ok((success, text, contents))
         };
+        let (mut success, mut text, mut contents) =
+            run(format.as_ref().map(|fmt| fmt.path.as_path()))?;
         if let Some(fmt) = format {
             if !success || !pdf.is_file() {
                 emit(Progress::Line(format_failure(&log, &text, &strings)));
@@ -618,13 +681,11 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
                 if pdf.try_exists()? {
                     fs::remove_file(&pdf)?;
                 }
-                (success, text) = execute(arguments(step, cache, &prefix, None, tikz), emit)?;
+                (success, text, contents) = run(None)?;
             }
         }
         if managed {
             first = false;
-            let contents = fs::read(&log).ok();
-            let contents = contents.as_deref().map(String::from_utf8_lossy);
             if tex && contents.as_deref().is_some_and(|log| !rerun_needed(log)) {
                 settled_pass = Some(step);
             }
@@ -635,7 +696,7 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
             );
             for issue in &mut issues {
                 if issue.path.as_deref() == Some(&output)
-                    || issue.path.as_deref() == Some(&cache.directory.join("texterm-body.tex"))
+                    || issue.path.as_deref() == Some(&cache.directory.join("termtex-body.tex"))
                 {
                     issue.path = Some(cache.source.clone());
                 }
@@ -663,7 +724,7 @@ fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -
     }
     if !first {
         if !pdf.is_file() {
-            return Err(io::Error::other(strings.missing_pdf));
+            return Err(io::Error::other(strings.missing_pdf.clone()));
         }
         crate::config::write_file(&cache.source.with_extension("pdf"), |target| {
             io::copy(&mut fs::File::open(&pdf)?, target)?;
@@ -699,7 +760,6 @@ fn placeholders_preserve_spaces() {
 }
 #[test]
 fn failed_recipe_halts_and_reports_progress() {
-    use crate::config::{CompileStep, Config};
     let tmp = tempfile::tempdir().unwrap();
     let mut c = Config::default();
     let step = CompileStep {
@@ -709,7 +769,7 @@ fn failed_recipe_halts_and_reports_progress() {
     c.recipes[0].steps = vec![
         step.clone(),
         CompileStep {
-            program: "texterm-missing-test-program".into(),
+            program: "termtex-missing-test-program".into(),
             args: vec![],
         },
         step,
@@ -718,6 +778,7 @@ fn failed_recipe_halts_and_reports_progress() {
         &egui::Context::default(),
         &c,
         Cache {
+            tools: Tools::default(),
             directory: tmp.path().to_owned(),
             source: tmp.path().join("test.tex"),
             root: None,
@@ -797,6 +858,7 @@ fn cleanup_removes_only_build_artifacts_and_the_active_cache() {
 #[test]
 fn draft_command_and_cache_flags_keep_paths_intact() {
     let cache = Cache {
+        tools: Tools::default(),
         directory: "cache dir".into(),
         source: "book/a b.tex".into(),
         root: Some("book".into()),
@@ -847,6 +909,7 @@ fn format_failure_preserves_the_job_log_before_fallback() {
 #[test]
 fn format_arguments_preload_latex_and_use_the_cached_stem() {
     let cache = Cache {
+        tools: Tools::default(),
         directory: "cache dir".into(),
         source: "book/main.tex".into(),
         root: None,
@@ -879,6 +942,7 @@ fn format_arguments_preload_latex_and_use_the_cached_stem() {
 fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache {
+        tools: Tools::default(),
         directory: dir.path().join("cache"),
         source: dir.path().join("main.tex"),
         root: None,
@@ -905,7 +969,7 @@ fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
     assert!(!preamble::prepare_inputs(&cache, false).unwrap());
     let mut step = crate::config::recipe_presets()[0].steps[0].clone();
     step.args.push("-shell-escape".into());
-    let hook = tikz_hook(&cache, "lualatex").unwrap();
+    let hook = tikz_hook(&cache, &step).unwrap();
     assert!(cache.directory.join("tikz").is_dir());
     assert!(hook.contains(&format!("prefix={}/tikz/", tex_path(&cache.directory))));
     assert!(hook.contains(r#"lualatex \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode -jobname "\image" "\texsource""#));
@@ -970,6 +1034,7 @@ Test
         .map(|e| e.path())
         .find(|p| p.extension().is_some_and(|e| e == "fmt"))
         .unwrap();
+    assert!(!fmt.with_extension("tex").exists());
     fs::write(&fmt, b"invalid format").unwrap();
     assert!(pipeline(&cache, &c, &report).unwrap());
     assert!(
@@ -1219,4 +1284,26 @@ fn pruning_uses_nested_activity_then_evicts_oldest_first() {
     assert!(!expired.exists() && older.exists() && newer.exists());
     prune(root, now, 4).unwrap();
     assert!(!older.exists() && newer.exists());
+}
+
+#[test]
+fn tectonic_and_biber_shorthands_use_the_isolated_directory() {
+    let cache = Cache::new("book/My File.tex".into(), BuildMode::Full).unwrap();
+    let step = CompileStep {
+        program: "tectonic".into(),
+        args: vec![],
+    };
+    let cmd = arguments(&step, &cache, "", None, false);
+    let args = cmd
+        .get_args()
+        .map(|s| s.to_string_lossy())
+        .collect::<Vec<_>>();
+    assert_eq!(&args[..4], ["-X", "compile", "My File.tex", "-o"]);
+    assert_eq!(args[4], cache.directory.to_string_lossy());
+    let step = CompileStep {
+        program: "biber".into(),
+        args: vec![],
+    };
+    let cmd = arguments(&step, &cache, "", None, false);
+    assert_eq!(cmd.get_args().last().unwrap(), "My File");
 }

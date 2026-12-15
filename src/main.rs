@@ -6,16 +6,18 @@ mod config;
 mod editor;
 mod fonts;
 mod i18n;
+mod integrations;
 mod keybinds;
 mod pdf_viewer;
 mod preview;
 mod project;
+mod recovery;
 mod snippets;
 mod theme;
 mod ui;
 
 fn window_icon() -> egui::IconData {
-    let image = image::load_from_memory(include_bytes!("../assets/logo/logo.ico"))
+    let image = image::load_from_memory(include_bytes!("../assets/icon.ico"))
         .expect("Invalid embedded window icon")
         .into_rgba8();
     egui::IconData {
@@ -91,13 +93,15 @@ fn main() -> eframe::Result {
                     });
                 }),
             );
-            Ok(Box::new(app::Texterm::new(
-                context,
-                config,
-                strings,
-                config_error,
-                first_launch,
-            )))
+            let mut app = app::Termtex::new(context, config, strings, config_error, first_launch);
+            match recovery::Recovery::open(&config::local_dir().join("recovery")) {
+                Ok(recovery) => {
+                    recovery.install_hook();
+                    app.recovery = Some(recovery);
+                }
+                Err(error) => app.recovery_error(error),
+            }
+            Ok(Box::new(app))
         }),
     )
 }
@@ -105,6 +109,16 @@ fn main() -> eframe::Result {
 #[test]
 fn embedded_window_icon_decodes() {
     let icon = window_icon();
-    assert!(icon.width > 0 && icon.height > 0);
+    assert_eq!((icon.width, icon.height), (256, 256));
+    let data = include_bytes!("../assets/icon.ico");
+    let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    for size in [16, 24, 32, 48, 64, 0] {
+        assert!(
+            data[6..]
+                .chunks_exact(16)
+                .take(count)
+                .any(|entry| entry[..2] == [size, size])
+        );
+    }
     assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
 }

@@ -203,7 +203,7 @@ pub fn template() -> String {
         })
         .collect();
     format!(
-        "# texterm color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors panels.\n\n{}",
+        "# termtex color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors panels.\n\n{}",
         toml::to_string_pretty(&File { themes }).unwrap()
     )
 }
