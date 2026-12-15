@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, F4Action, TabSizing, WindowBackdrop},
+    config::{Config, F4Action, WindowBackdrop},
     i18n::Strings,
     theme,
 };
@@ -55,10 +55,8 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     }
     let p = theme::palette(c);
     ui.add_space(6.);
-    egui::Frame::new()
-        .stroke((1., p.border))
-        .corner_radius(super::styles::active(c).button_radius(c))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+    super::styles::active(c)
+        .card(c)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(egui::RichText::new(title).strong().color(p.accent));
@@ -605,13 +603,21 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
 
 fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
+    if query(ui).is_empty() {
+        heading(ui, &s.global_appearance);
+    }
     card(ui, &p, &s.ui_style, |ui| {
         let names = super::styles::names();
         let items: Vec<(String, &str)> = names
             .iter()
             .map(|id| (id.clone(), style_label(s, id)))
             .collect();
+        let old = c.ui_style.clone();
         pick(ui, &s.ui_style, &mut c.ui_style, &items);
+        if c.ui_style != old {
+            // Each style keeps its own options; show the new style's set.
+            super::styles::switch(c, &old);
+        }
         if visible(ui, &s.save_style) {
             let id = Id::new("new_style_name");
             let mut name = ui.data(|d| d.get_temp::<Option<String>>(id)).flatten();
@@ -619,6 +625,20 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 None => {
                     if super::widgets::tool_text(ui, &p, &s.save_style).clicked() {
                         name = Some(String::new());
+                    }
+                    if super::widgets::tool_text(ui, &p, &s.export_style_spec).clicked() {
+                        *result = Some(SettingsAction::Notice(match super::styles::export_spec() {
+                            Ok(path) => crate::i18n::message(
+                                &s.style_spec_saved,
+                                "path",
+                                &path.display().to_string(),
+                            ),
+                            Err(error) => crate::i18n::message(
+                                &s.save_error,
+                                "error",
+                                &error.to_string(),
+                            ),
+                        }));
                     }
                 }
                 Some(text) => {
@@ -634,6 +654,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                     if super::widgets::tool_text(ui, &p, &s.save).clicked() || enter {
                         match super::styles::save_as(text, c) {
                             Ok(()) => {
+                                // The new style starts with the current options, so no reload.
                                 c.ui_style = text.trim().to_owned();
                                 name = None;
                             }
@@ -695,12 +716,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.backdrop_noise, |ui| {
             slider(ui, &mut c.backdrop_noise, 0.0..=1.0);
         });
-        row(ui, &s.padding, |ui| {
-            slider(ui, &mut c.padding, 0.0..=48.);
-        });
-        row(ui, &s.border, |ui| {
-            slider(ui, &mut c.border_width, 0.5..=2.5);
-        });
         choice(
             ui,
             &s.controls,
@@ -721,20 +736,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (&s.viewer_tabs, &mut c.enable_viewer_tabs),
             ],
         );
-        pick(
-            ui,
-            &s.tab_sizing,
-            &mut c.tab_sizing,
-            &[
-                (TabSizing::FitText, &s.fit_text),
-                (TabSizing::EqualWidth, &s.equal_width),
-            ],
-        );
-        if c.tab_sizing == TabSizing::EqualWidth {
-            row(ui, &s.equal_width_ch, |ui| {
-                slider(ui, &mut c.tab_width_ch, 8..=48);
-            });
-        }
         if !c.enable_editor_tabs && !c.enable_viewer_tabs {
             pick(
                 ui,
@@ -752,34 +753,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             );
         }
     });
-    card(ui, &p, &s.toolbar_card, |ui| {
-        choice(
-            ui,
-            &s.tool_style,
-            &mut c.toolbar_style,
-            &[
-                ("filled", &s.tool_filled),
-                ("contour", &s.tool_contour),
-                ("ascii", &s.tool_ascii),
-            ],
-        );
-        row(ui, &s.rounding, |ui| {
-            slider(ui, &mut c.corner_radius, 0..=12);
-        });
-        choice(
-            ui,
-            &s.scrollbar,
-            &mut c.scrollbar_mode,
-            &[
-                ("always", &s.always),
-                ("hover", &s.hover),
-                ("hidden", &s.hidden),
-            ],
-        );
-        row(ui, &s.scroll_width, |ui| {
-            slider(ui, &mut c.scrollbar_width, 2.0..=24.0);
-        });
-    });
     card(ui, &p, &s.typography, |ui| {
         searchable(
             ui,
@@ -793,6 +766,66 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
     });
+    if query(ui).is_empty() {
+        heading(ui, &s.style_options);
+    }
+    let title = format!("{} \u{2014} {}", s.style_options, style_label(s, &c.ui_style));
+    card(ui, &p, &title, |ui| style_options(ui, c, s));
+}
+
+/// Controls declared by the active style's `schema()`; saved to `styles/<id>.toml`.
+fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    use super::styles::{ParamKind, option_label, param_label, read, write};
+    let style = super::styles::active(c);
+    for spec in style.schema() {
+        if let Some((key, value)) = spec.when
+            && read(c, key).as_ref().and_then(|v| v.as_str()) != Some(value)
+        {
+            continue;
+        }
+        let label = param_label(s, spec.key);
+        let Some(current) = read(c, spec.key) else {
+            continue;
+        };
+        match spec.kind {
+            ParamKind::Slider { min, max, integer } => {
+                let mut value = current
+                    .as_float()
+                    .or_else(|| current.as_integer().map(|i| i as f64))
+                    .unwrap_or(min);
+                let before = value;
+                row(ui, label, |ui| {
+                    slider(ui, &mut value, min..=max);
+                });
+                if value != before {
+                    let value = if integer {
+                        toml::Value::Integer(value.round() as i64)
+                    } else {
+                        toml::Value::Float(value)
+                    };
+                    write(c, spec.key, &value);
+                }
+            }
+            ParamKind::Toggle => {
+                let mut value = current.as_bool().unwrap_or_default();
+                toggle(ui, label, &mut value);
+                if Some(value) != current.as_bool() {
+                    write(c, spec.key, &toml::Value::Boolean(value));
+                }
+            }
+            ParamKind::Select(options) => {
+                let mut value = current.as_str().unwrap_or_default().to_owned();
+                let items: Vec<(String, &str)> = options
+                    .iter()
+                    .map(|o| ((*o).to_owned(), option_label(s, o)))
+                    .collect();
+                pick(ui, label, &mut value, &items);
+                if Some(value.as_str()) != current.as_str() {
+                    write(c, spec.key, &toml::Value::String(value));
+                }
+            }
+        }
+    }
 }
 
 fn latex(

@@ -41,7 +41,9 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
     });
     let ppp = ctx.pixels_per_point();
     let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, rect.size() * ppp / GRAIN as f32);
-    let tint = egui::Color32::WHITE.gamma_multiply(c.backdrop_noise * 0.08);
+    // Zero alpha makes the tint additive: grain lightens and never darkens the glass.
+    let k = (c.backdrop_noise.clamp(0., 1.) * 0.12 * 255.) as u8;
+    let tint = egui::Color32::from_rgba_premultiplied(k, k, k, 0);
     egui::Shape::image(texture.id(), rect, uv, tint)
 }
 
@@ -64,7 +66,52 @@ pub fn attach(context: &eframe::CreationContext<'_>, c: &Config) {
 #[cfg(not(windows))]
 pub fn attach(_: &eframe::CreationContext<'_>, _: &Config) {}
 
-/// Applies the backdrop. `window_opacity` sets the tint strength.
+/// Windows build number from `RtlGetVersion`, which unlike `GetVersionEx`
+/// is not capped by the application manifest.
+#[cfg(windows)]
+fn windows_build() -> u32 {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    #[repr(C)]
+    struct VersionInfo {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        service_pack: [u16; 128],
+    }
+    type RtlGetVersion = unsafe extern "system" fn(*mut VersionInfo) -> i32;
+    let module: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: ntdll is mapped into every process; the signature matches
+    // RtlGetVersion(PRTL_OSVERSIONINFOW) and `info` outlives the call.
+    unsafe {
+        let ntdll = GetModuleHandleW(module.as_ptr());
+        if ntdll.is_null() {
+            return 0;
+        }
+        let Some(proc) = GetProcAddress(ntdll, c"RtlGetVersion".as_ptr().cast()) else {
+            return 0;
+        };
+        let get: RtlGetVersion = std::mem::transmute(proc);
+        let mut info = VersionInfo {
+            size: std::mem::size_of::<VersionInfo>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        if get(&mut info) == 0 { info.build } else { 0 }
+    }
+}
+
+/// First Windows 11 build with `DWMWA_SYSTEMBACKDROP_TYPE` (22H2).
+#[cfg(windows)]
+const SYSTEM_BACKDROP_BUILD: u32 = 22621;
+
+/// Applies the backdrop. `window_opacity` sets the tint strength. The window
+/// itself stays fully opaque to DWM (no `SetLayeredWindowAttributes`/`LWA_ALPHA`):
+/// translucency comes only from per-pixel alpha, so text and icons stay crisp.
 #[cfg(windows)]
 pub fn apply(c: &Config) {
     use windows_sys::Win32::{
@@ -97,6 +144,7 @@ pub fn apply(c: &Config) {
         cyTopHeight: extend,
         cyBottomHeight: extend,
     };
+    let win11 = windows_build() >= SYSTEM_BACKDROP_BUILD;
     // SAFETY: hwnd belongs to this process' live eframe window; pointers outlive the calls.
     let modern = unsafe {
         DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -106,12 +154,13 @@ pub fn apply(c: &Config) {
             (&dark as *const i32).cast(),
             4,
         );
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE as u32,
-            (&kind as *const i32).cast(),
-            4,
-        ) == 0
+        win11
+            && DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                (&kind as *const i32).cast(),
+                4,
+            ) == 0
     };
     if !modern {
         // Windows 10 and early 11 builds only know the accent-policy API.

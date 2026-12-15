@@ -438,6 +438,13 @@ pub struct Config {
     pub theme: String,
     pub relative_line_numbers: bool,
     pub ui_style: String,
+    /// Per-style options (saved in `styles/<id>.toml`, mirrored here at runtime).
+    pub padding_border: bool,
+    pub show_activity_bar: bool,
+    pub panel_elevation: f32,
+    /// Unsaved option sets of styles the Settings draft switched away from.
+    #[serde(skip)]
+    pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
     pub backdrop_noise: f32,
     pub tab_width_ch: u16,
@@ -562,6 +569,10 @@ impl Default for Config {
             theme: "Gruvbox Material Dark".into(),
             relative_line_numbers: false,
             ui_style: "tui".into(),
+            padding_border: true,
+            show_activity_bar: true,
+            panel_elevation: 0.5,
+            style_drafts: Default::default(),
             window_backdrop: WindowBackdrop::Solid,
             backdrop_noise: 0.,
             tab_width_ch: 18,

@@ -59,9 +59,27 @@ pub fn tab_with_layout(
 /// Memory key holding the active style's tab corners, refreshed once per frame by `sync_style`.
 const TAB_CORNERS: &str = "style_tab_corners";
 
+const ACTIVE_STYLE: &str = "active_ui_style";
+
+type ActiveStyle = (std::sync::Arc<dyn super::styles::UiStyle>, crate::theme::Palette);
+
+/// Publishes the active style once per frame for widgets that get no `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
-    let corners = super::styles::active(c).tab_corners();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_CORNERS), corners));
+    let style = super::styles::active(c);
+    let corners = style.tab_corners();
+    let active: ActiveStyle = (style, crate::theme::palette(c));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(TAB_CORNERS), corners);
+        d.insert_temp(egui::Id::new(ACTIVE_STYLE), active);
+    });
+}
+
+fn active_style(ui: &Ui) -> ActiveStyle {
+    ui.data(|d| d.get_temp::<ActiveStyle>(egui::Id::new(ACTIVE_STYLE)))
+        .unwrap_or_else(|| {
+            let c = crate::config::Config::default();
+            (super::styles::active(&c), crate::theme::palette(&c))
+        })
 }
 
 pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Palette, width: f32) {
@@ -77,11 +95,6 @@ pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIco
     }
 }
 
-pub fn indicator(ui: &mut Ui, state: Option<bool>) -> Response {
-    let (r, response) = ui.allocate_exact_size(vec2(9., 16.), egui::Sense::click());
-    paint(ui, r.center(), state);
-    response
-}
 pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
     let color = ui.visuals().selection.stroke.color;
     ui.painter()
@@ -99,18 +112,10 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
             .add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
 }
-pub fn labeled(ui: &mut Ui, label: &str, state: Option<bool>) -> bool {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.;
-        let clicked = ui
-            .add(egui::Label::new(label).sense(egui::Sense::click()))
-            .clicked();
-        indicator(ui, state).clicked() || clicked
-    })
-    .inner
-}
+/// A labelled boolean drawn by the active style (`[x]` or a sliding switch).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
-    if labeled(ui, label, Some(*value)) {
+    let (style, palette) = active_style(ui);
+    if style.toggle(ui, palette, label, *value) {
         *value = !*value;
     }
 }
@@ -197,14 +202,15 @@ pub fn choice_button(
     selected: bool,
 ) -> Response {
     let accent = crate::theme::palette(c).accent;
+    let style = super::styles::active(c);
     let text = ui.painter().layout_no_wrap(
-        label.into(),
+        style.button_label(label),
         egui::TextStyle::Button.resolve(ui.style()),
         accent,
     );
     let (rect, response) = tool(ui, c, text.size().x + 14.);
     if selected {
-        let radius = super::styles::active(c).button_radius(c);
+        let radius = style.button_radius(c);
         ui.painter()
             .rect_filled(rect.shrink(1.), radius, accent.gamma_multiply(0.2));
     }

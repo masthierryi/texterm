@@ -153,6 +153,8 @@ impl Termtex {
         apply_window_level(ctx, config.always_on_top);
         if !cfg!(test) {
             ui::styles::refresh();
+            // Style options live in styles/<id>.toml; the first start migrates config values.
+            ui::styles::load(&mut config, true);
         }
         ui::styles::backdrop::attach(context, &config);
         let recipe_watch = keybinds::Watch::file(ctx.clone(), config::recipes_path());
@@ -386,7 +388,10 @@ impl Termtex {
         ctx.request_repaint();
     }
 
-    fn persist(&mut self, config: Config, ctx: &Context) {
+    fn persist(&mut self, mut config: Config, ctx: &Context) {
+        if let Err(error) = ui::styles::commit(&mut config) {
+            self.report(&self.strings.save_error.clone(), &error.to_string());
+        }
         let mut global = config.clone();
         if config.remember_project_state {
             self.project.global(&mut global);
@@ -496,6 +501,7 @@ impl Termtex {
             match change {
                 Ok(mut config) => {
                     config.install_recipes(self.config.recipes.clone());
+                    ui::styles::load(&mut config, true);
                     self.project.reload_defaults(&mut config, &self.config);
                     self.set_config(config, ctx)
                 }
@@ -1408,6 +1414,60 @@ impl Termtex {
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
 
+    /// F4, F9, F10 and F11 (and their chords) run before any modal, panel or text
+    /// field sees the key, so a second press always closes what the first opened.
+    /// Returns true when it closed a modal.
+    fn global_toggles(&mut self, ctx: &Context) -> bool {
+        let settings = self.settings.is_some();
+        // A newly opened modal makes egui rerun the pass with the same input;
+        // acting again there would close what the first pass opened.
+        let first_pass = ctx.current_pass_index() == 0;
+        let mut hits = Vec::new();
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                match self.bindings.shortcut(event, false) {
+                    // Settings edits a draft of the config, so F4 waits until it closes.
+                    Some(Action::ToggleTabs) if settings => true,
+                    Some(
+                        action @ (Action::Ai
+                        | Action::Git
+                        | Action::Cheatsheets
+                        | Action::ToggleTabs),
+                    ) => {
+                        if first_pass {
+                            hits.push(action);
+                        }
+                        false
+                    }
+                    _ => true,
+                }
+            })
+        });
+        let mut closed = false;
+        for action in hits {
+            match action {
+                Action::Git if self.info == Some(Action::Git) => {
+                    self.info = None;
+                    self.focus_editor = true;
+                    closed = true;
+                }
+                Action::Cheatsheets
+                    if matches!(
+                        self.info,
+                        Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
+                    ) =>
+                {
+                    self.info = None;
+                    self.focus_editor = !self.restore_pdf_focus;
+                    closed = true;
+                }
+                _ => self.action(action, ctx),
+            }
+            ctx.request_repaint();
+        }
+        closed
+    }
+
     fn handle_input(&mut self, ctx: &Context) {
         self.buffers[self.active].configure_folds(&self.config);
         if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
@@ -1416,6 +1476,10 @@ impl Termtex {
         if self.info.is_none() && std::mem::take(&mut self.restore_pdf_focus) && self.show_pdf {
             ctx.memory_mut(|m| m.request_focus(PdfView::id()));
             self.focus_editor = false;
+        }
+        if self.pending.is_none() && self.global_toggles(ctx) {
+            // A closed modal hands focus back on the next frame.
+            return;
         }
         if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
             let next = ctx.input(|i| {
@@ -2204,25 +2268,14 @@ impl Termtex {
         } else {
             &self.strings.compile_mode
         };
+        let style = ui::styles::active(&self.config);
         let badges = |ui: &mut Ui| {
             let mut action = None;
             for (text, target) in [
                 (modes.as_str(), Action::SetVim(!vim)),
                 (workflow.as_str(), Action::TogglePreview),
             ] {
-                let label = RichText::new(text)
-                    .monospace()
-                    .strong()
-                    .color(crate::theme::palette(&self.config).accent);
-                if ui
-                    .add(
-                        egui::Label::new(label)
-                            .selectable(false)
-                            .sense(egui::Sense::click()),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
+                if style.badge(ui, &self.config, text).clicked() {
                     action = Some(target);
                 }
             }
@@ -3984,7 +4037,9 @@ impl eframe::App for Termtex {
             });
         let show_menu = self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover;
         let backdrop = ui.painter().add(egui::Shape::Noop);
+        let raised = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
+        let mut raised_rects = Vec::new();
         let mut canvas = Rect::NOTHING;
         let mut problems_grip = None;
         let mut chat_edge = None;
@@ -3997,6 +4052,60 @@ impl eframe::App for Termtex {
             .show(ui, |ui| {
                 let size = ui.available_size();
                 ui.set_min_size(size);
+                if style.activity_bar(&self.config) {
+                    use ui::styles::modern_gui::{ACTIVITY_WIDTH, Activity};
+                    let tip = |action: Action| {
+                        let chord = self.bindings.active_chord(action, self.config.inline_preview);
+                        let label = action.label(&self.strings);
+                        let key = chord.split('|').map(str::trim).next().unwrap_or_default();
+                        if key.is_empty() {
+                            label.to_owned()
+                        } else {
+                            self.strings
+                                .action_tip
+                                .replace("{action}", label)
+                                .replace("{shortcut}", key)
+                        }
+                    };
+                    let mut items = vec![(
+                        Activity::Explorer,
+                        self.config.show_project_tree,
+                        tip(Action::Tree),
+                    )];
+                    if self.git.is_some() {
+                        items.push((Activity::Git, self.info == Some(Action::Git), tip(Action::Git)));
+                    }
+                    if let Some(chat) = &self.chat {
+                        items.push((Activity::Ai, chat.open, tip(Action::Ai)));
+                    }
+                    items.push((Activity::Settings, self.settings.is_some(), tip(Action::Settings)));
+                    let panel = egui::Panel::left("activity_bar")
+                        .resizable(false)
+                        .exact_size(ACTIVITY_WIDTH)
+                        .show_separator_line(false)
+                        .frame(UiFrame::new())
+                        .show(ui, |ui| {
+                            ui::styles::modern_gui::activity_bar(ui, &self.config, &items)
+                        });
+                    raised_rects.push(panel.response.rect);
+                    match panel.inner {
+                        // The Git entry toggles its modal like F10 does.
+                        Some(Activity::Git) if self.info == Some(Action::Git) => {
+                            self.info = None;
+                            self.focus_editor = true;
+                        }
+                        Some(activity) => self.action(
+                            match activity {
+                                Activity::Explorer => Action::Tree,
+                                Activity::Git => Action::Git,
+                                Activity::Ai => Action::Ai,
+                                Activity::Settings => Action::Settings,
+                            },
+                            &ctx,
+                        ),
+                        None => {}
+                    }
+                }
                 if self.config.show_project_tree {
                     let old = self.config.hide_build_files;
                     let area = ui.available_rect_before_wrap();
@@ -4012,15 +4121,16 @@ impl eframe::App for Termtex {
                     if self.split_drag == Some(true) {
                         self.split_bounds = area;
                     }
-                    let request = egui::Panel::left("tree")
+                    let tree_panel = egui::Panel::left("tree")
                         .resizable(false)
                         .exact_size(self.config.project_tree_width)
                         .frame(UiFrame::new())
                         .show(ui, |ui| {
                             self.tree
                                 .show(ui, &self.strings, &self.project, &mut self.config)
-                        })
-                        .inner;
+                        });
+                    raised_rects.push(tree_panel.response.rect);
+                    let request = tree_panel.inner;
                     if old != self.config.hide_build_files
                         && (!self.config.remember_project_state
                             || self.project.project_root.is_none())
@@ -4129,7 +4239,7 @@ impl eframe::App for Termtex {
                         .show(ui, |ui| self.editor_tabs(ui));
                 }
                 if self.config.show_status_bar || self.vim.mode == VimMode::Command {
-                    egui::Panel::bottom("statusline")
+                    let status = egui::Panel::bottom("statusline")
                         .exact_size(status_height)
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
@@ -4138,6 +4248,7 @@ impl eframe::App for Termtex {
                                 Some(FontId::new(self.config.ui_font_size, self.ui_font.clone()));
                             self.statusline(ui);
                         });
+                    raised_rects.push(status.response.rect);
                 }
                 if self.config.show_problems_panel {
                     let mut bounds = ui.available_rect_before_wrap();
@@ -4197,12 +4308,23 @@ impl eframe::App for Termtex {
             backdrop,
             ui::widgets::background_around(frame.response.rect, [canvas], background),
         );
+        if let Some(fill) = style.raised_fill(&self.config, background) {
+            ui.painter().set(
+                raised,
+                egui::Shape::Vec(
+                    raised_rects
+                        .into_iter()
+                        .map(|rect| egui::Shape::rect_filled(rect, 0., fill))
+                        .collect(),
+                ),
+            );
+        }
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain(&ctx, frame.response.rect, &self.config),
         );
         let palette = crate::theme::palette(&self.config);
-        if self.config.padding > 0. {
+        if self.config.padding > 0. && self.config.padding_border {
             let inner = frame
                 .response
                 .rect
@@ -5784,6 +5906,26 @@ Second page.
         render(&mut app, vec![]);
         render(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
         assert!(app.info.is_none());
+        // A second press of F10 or F9 closes what the first one opened, even
+        // while the modal or the chat prompt holds the keyboard.
+        let tap = |k| {
+            let mut release = key(k, Modifiers::NONE);
+            if let Event::Key { pressed, .. } = &mut release {
+                *pressed = false;
+            }
+            // Release first: the earlier presses above were never released.
+            vec![release.clone(), key(k, Modifiers::NONE), release]
+        };
+        render(&mut app, tap(Key::F10));
+        assert_eq!(app.info, Some(Action::Git));
+        render(&mut app, vec![]);
+        render(&mut app, tap(Key::F10));
+        assert!(app.info.is_none());
+        render(&mut app, tap(Key::F9));
+        render(&mut app, vec![]);
+        assert!(app.chat.as_ref().unwrap().open);
+        render(&mut app, tap(Key::F9));
+        assert!(!app.chat.as_ref().unwrap().open);
         render(&mut app, vec![Event::Text("editor".into())]);
         assert_eq!(app.active().rope, "editor");
     }
