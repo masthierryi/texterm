@@ -1,3 +1,4 @@
+pub use super::styles::Marker;
 use super::styles::ButtonKind;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
@@ -5,20 +6,22 @@ pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: boo
     tab_with_layout(ui, palette, label, active, |ui, button| ui.add(button))
 }
 
-/// A row of folder tabs with one continuous separator line underneath.
+/// A row of tabs on a track drawn by the active style.
 pub fn tab_bar<R>(
     ui: &mut Ui,
     palette: crate::theme::Palette,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    let behind = ui.painter().add(Shape::Noop);
     let inner = ui.horizontal(body);
-    let rect = inner.response.rect;
-    let line = ui
-        .max_rect()
-        .x_range()
-        .intersection(ui.clip_rect().x_range());
-    ui.painter()
-        .hline(line, rect.bottom() - 0.5, (1., palette.border));
+    let rect = egui::Rect::from_x_y_ranges(
+        ui.max_rect()
+            .x_range()
+            .intersection(ui.clip_rect().x_range()),
+        inner.response.rect.y_range(),
+    );
+    let (style, _) = active_style(ui);
+    style.paint_tab_track(ui.painter(), behind, rect, palette);
     inner.inner
 }
 
@@ -29,36 +32,41 @@ pub fn tab_with_layout(
     active: bool,
     layout: impl FnOnce(&mut Ui, egui::Button<'static>) -> Response,
 ) -> Response {
-    let text = if active { palette.accent } else { palette.fg };
-    let corners = ui
-        .ctx()
-        .data(|d| d.get_temp::<egui::CornerRadius>(egui::Id::new(TAB_CORNERS)))
-        .unwrap_or_default();
+    let (style, _) = active_style(ui);
+    let text = style.tab_text(palette, active);
     let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
         .selected(active)
         .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
-        .corner_radius(corners)
+        .corner_radius(0)
         .min_size(vec2(0., 21.));
-    // Selected buttons paint their own fill; keep folder tabs see-through.
+    // The style paints the tab surface; the button only lays out its label.
+    let behind = ui.painter().add(Shape::Noop);
     let saved = ui.visuals().selection.bg_fill;
     let hovered = ui.visuals().widgets.hovered.weak_bg_fill;
+    let stroke = ui.visuals().widgets.hovered.bg_stroke;
     ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
-    ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.accent.gamma_multiply(0.12);
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
     let response = layout(ui, button);
     ui.visuals_mut().selection.bg_fill = saved;
     ui.visuals_mut().widgets.hovered.weak_bg_fill = hovered;
-    let top = if active {
-        palette.accent
-    } else {
-        palette.border
-    };
-    super::styles::folder_tab(ui.painter(), response.rect, corners, palette.border, top);
+    ui.visuals_mut().widgets.hovered.bg_stroke = stroke;
+    style.paint_tab(
+        ui.painter(),
+        behind,
+        response.rect,
+        palette,
+        active,
+        response.hovered(),
+    );
     response
 }
 
-/// Memory key holding the active style's tab corners, refreshed once per frame by `sync_style`.
-const TAB_CORNERS: &str = "style_tab_corners";
+/// Whether the active style hides tab close buttons until hover.
+pub fn close_on_hover(ui: &Ui) -> bool {
+    active_style(ui).0.close_on_hover()
+}
 
 const ACTIVE_STYLE: &str = "active_ui_style";
 
@@ -66,13 +74,8 @@ type ActiveStyle = (std::sync::Arc<dyn super::styles::UiStyle>, crate::theme::Pa
 
 /// Publishes the active style once per frame for widgets that get no `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
-    let style = super::styles::active(c);
-    let corners = style.tab_corners();
-    let active: ActiveStyle = (style, crate::theme::palette(c));
-    ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(TAB_CORNERS), corners);
-        d.insert_temp(egui::Id::new(ACTIVE_STYLE), active);
-    });
+    let active: ActiveStyle = (super::styles::active(c), crate::theme::palette(c));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(ACTIVE_STYLE), active));
 }
 
 fn active_style(ui: &Ui) -> ActiveStyle {
@@ -102,6 +105,26 @@ pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIco
 
 pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
     let color = ui.visuals().selection.stroke.color;
+    if active_style(ui).0.terminal_labels() {
+        // A terminal has no circles: a cell-sized box, filled when on.
+        let cell = egui::Rect::from_center_size(center, vec2(9., 9.));
+        ui.painter()
+            .rect_stroke(cell, 0., Stroke::new(1.2, color), egui::StrokeKind::Inside);
+        match state {
+            Some(true) => {
+                ui.painter().rect_filled(cell.shrink(2.), 0., color);
+            }
+            None => {
+                ui.painter().rect_filled(
+                egui::Rect::from_min_max(cell.min + vec2(2., 2.), egui::pos2(center.x, cell.max.y - 2.)),
+                    0.,
+                    color,
+                );
+            }
+            Some(false) => {}
+        }
+        return;
+    }
     ui.painter()
         .circle_stroke(center, 4.5, Stroke::new(1.3, color));
     if state == Some(true) {
@@ -185,14 +208,21 @@ pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: boo
 
 pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &str) -> bool {
     let palette = crate::theme::palette(c);
-    let text = ui.painter().layout_no_wrap(
-        label.into(),
-        egui::TextStyle::Small.resolve(ui.style()),
-        palette.muted,
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            label.into(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            palette.muted,
+        )
+        .size()
+        .x
+        .max(14.);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width + 10., c.ui_font_size * 1.4),
+        egui::Sense::click(),
     );
-    let (rect, response) = tool(ui, c, text.size().x + 10.);
-    ui.painter()
-        .galley(rect.center() - text.size() * 0.5, text, palette.muted);
+    super::styles::active(c).paint_info(ui.painter(), rect, palette, response.hovered());
     let id = response.id.with("expanded");
     let mut expanded = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
     if response.clicked() {
@@ -246,12 +276,6 @@ fn text_button(
     response
 }
 
-pub enum Marker {
-    Minus,
-    Plus,
-    Close,
-}
-
 pub fn marker(
     painter: &egui::Painter,
     control: &Response,
@@ -259,30 +283,7 @@ pub fn marker(
     kind: Marker,
 ) {
     let p = crate::theme::palette(config);
-    let color = if control.hovered() || matches!(kind, Marker::Plus) {
-        p.accent
-    } else {
-        p.muted
-    };
-    let center = control.rect.center();
-    let rect = egui::Rect::from_center_size(center, vec2(11., 11.));
-    painter.rect_stroke(
-        rect,
-        config.corner_radius.min(5),
-        (1., color),
-        egui::StrokeKind::Inside,
-    );
-    if matches!(kind, Marker::Close) {
-        for y in [-2., 2.] {
-            let d = vec2(2., y);
-            painter.line_segment([center - d, center + d], (1., color));
-        }
-    } else {
-        painter.hline(center.x - 2.5..=center.x + 2.5, center.y, (1., color));
-        if matches!(kind, Marker::Plus) {
-            painter.vline(center.x, center.y - 2.5..=center.y + 2.5, (1., color));
-        }
-    }
+    super::styles::active(config).paint_marker(painter, control.rect, p, kind, control.hovered());
 }
 pub fn diagnostics(
     ui: &mut Ui,
@@ -350,17 +351,14 @@ pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -
     let (rect, r) = row_rect(ui, &font);
     let highlighted = r.hovered() || r.has_focus();
     let (style, palette) = active_style(ui);
-    let look = style.paint_row(ui.painter(), rect, palette, highlighted, false);
-    let text = ui.painter().text(
+    let look = style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
+    ui.painter().text(
         rect.left_center() + egui::vec2(look.inset, 0.),
         egui::Align2::LEFT_CENTER,
         label,
         font.clone(),
         look.text,
     );
-    if let Some(value) = state {
-        paint(ui, text.right_center() + egui::vec2(10.5, 0.), value);
-    }
     if !chord.is_empty() {
         let color = if highlighted && look.text != palette.fg {
             look.text
@@ -391,7 +389,7 @@ pub fn option_row(ui: &mut Ui, label: &str, selected: bool, highlighted: bool) -
     let font = egui::TextStyle::Button.resolve(ui.style());
     let (rect, r) = row_rect(ui, &font);
     let (style, palette) = active_style(ui);
-    let look = style.paint_row(ui.painter(), rect, palette, highlighted, selected);
+    let look = style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
     ui.painter().text(
         rect.left_center() + egui::vec2(look.inset, 0.),
         egui::Align2::LEFT_CENTER,

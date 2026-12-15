@@ -26,8 +26,14 @@
     - `TUI` (Neovim): 0 px corners, no shadows, 1 px box frames with titles in the top border, `> Option` inverse accent rows, `[Save]` bracketed outlined buttons, `[x]` toggles, `lualine` status bar (solid `NORMAL`/`INSERT`/`VISUAL`/`STD` block, 1 px dividers).
     - `Modern GUI` (VS Code): no outlines; accent-filled primary buttons (`Save`, `Send`, unsaved-changes `Save`), flat secondary buttons, transparent icon buttons with hover highlight, shadowed rounded popups with a checkmark on the active item, flat Settings sections split by thin dividers, filled inputs with an accent focus ring, borderless status bar items, activity bar hover highlight.
 
+11. ✅ **Two distinct applications (`TUI` = Neovim, `Modern GUI` = VS Code):** `UiStyle` also owns tabs (`paint_tab_track`, `paint_tab`, `tab_text`, `close_on_hover`), menu/dropdown rows with indicator columns (`paint_row(.., check)`), close/plus/minus markers, the setting info glyph, project tree rows (`paint_tree_row`), the default interface font and status bar vocabulary (`terminal_labels`).
+    - `TUI`: Pmenu/Telescope menus without `>` or circles (reverse-video row, `[✓]`/`[ ]`/`*` column, menu title in the top border), lualine mode block, sharp bufferline tabs with `▎` indicator and `│` separators, neo-tree `▾`/`▸` with `│` guides, box-framed Settings, Iosevka by default.
+    - `Modern GUI`: `Segoe UI` by default (proportional fallback), flat tabs on a recessed track with a 2 px accent top and hover `×`, Settings in rounded elevated cards (no `hr` rules), info glyph instead of `[?]`, rounded shadowed menus with checkmarks, VS Code status items (`Standard` / `Vim: Normal`, recipe name or `Fast Mode`, `Ln X, Col Y`, `main *6 ↑0`), Activity Bar gear kept above the status bar row.
+    - `interface_font` (empty = style default) replaces `ui_font_family`; the old default `"Iosevka"` migrates to empty, any other font carries over, and the old key is removed on save.
+
 ### Known follow-ups
-- Status bar / project tree toolbar glyphs are still drawn in `status_bar.rs`, `project_tree.rs` and `widgets::diagnostics` from `toolbar_style` (now a style-owned option); move them behind `UiStyle` if a skinned style needs custom glyphs.
+- Status bar / project tree toolbar glyphs are still drawn in `status_bar.rs`, `project_tree.rs` and `widgets::diagnostics` from `toolbar_style` (a style-owned option); move them behind `UiStyle` if a skinned style needs custom glyphs.
+- The status bar is not full width (the PDF viewer keeps its own bottom row in its column), so the Activity Bar leaves the status row empty under the gear.
 - Legacy folder-based custom styles (`styles/<name>/style.toml` from the previous commit) are not migrated.
 
 ## Task Batch B — Fast Mode, Live Math/Table Strip & AI Chat Polish (Run After `/clear`)

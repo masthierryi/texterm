@@ -167,9 +167,27 @@ fn searchable(
     typefaces: bool,
     list: impl FnOnce() -> Vec<String>,
 ) {
+    searchable_with_default(ui, s, label, value, typefaces, None, list)
+}
+
+/// `searchable` with an optional first entry that stores an empty value
+/// (`default` is its caption, e.g. "Style default (Segoe UI)").
+fn searchable_with_default(
+    ui: &mut Ui,
+    s: &Strings,
+    label: &str,
+    value: &mut String,
+    typefaces: bool,
+    default: Option<&str>,
+    list: impl FnOnce() -> Vec<String>,
+) {
     row(ui, label, |ui| {
         let width = ui.available_width();
-        let button = super::widgets::dropdown_button(ui, value, width);
+        let caption_value = match default {
+            Some(caption) if value.is_empty() => caption,
+            _ => value.as_str(),
+        };
+        let button = super::widgets::dropdown_button(ui, caption_value, width);
         let id = button.id.with("items");
         let filter_id = button.id.with("filter");
         if button.clicked() {
@@ -202,6 +220,17 @@ fn searchable(
                     .filter(|name| name.to_lowercase().contains(&needle))
                     .collect();
                 let height = ui.text_style_height(&egui::TextStyle::Button).max(16.) + 8.;
+                if let Some(caption) = default
+                    && ui
+                        .add_sized(
+                            [ui.available_width(), height],
+                            egui::Button::selectable(value.is_empty(), caption),
+                        )
+                        .clicked()
+                {
+                    value.clear();
+                    ui.close();
+                }
                 egui::ScrollArea::vertical().max_height(260.).show_rows(
                     ui,
                     height,
@@ -737,12 +766,15 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         }
     });
     card(ui, &p, &s.typography, |ui| {
-        searchable(
+        let style_font = super::styles::active(c).default_ui_font().0;
+        let default = crate::i18n::message(&s.style_default_font, "font", style_font);
+        searchable_with_default(
             ui,
             s,
             &s.gui_font,
-            &mut c.ui_font_family,
+            &mut c.interface_font,
             true,
+            Some(&default),
             crate::fonts::families,
         );
         row(ui, &s.font_size, |ui| {

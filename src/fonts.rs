@@ -4,6 +4,16 @@ fn family(
     database: &fontdb::Database,
     family: &str,
 ) -> FontFamily {
+    family_or(definitions, database, family, FontFamily::Monospace)
+}
+
+/// Registers installed `family`, or returns `fallback` when it is missing.
+fn family_or(
+    definitions: &mut egui::FontDefinitions,
+    database: &fontdb::Database,
+    family: &str,
+    fallback: FontFamily,
+) -> FontFamily {
     match family.to_ascii_lowercase().as_str() {
         "proportional" => FontFamily::Proportional,
         "monospace" => FontFamily::Monospace,
@@ -21,12 +31,12 @@ fn family(
             }) {
                 let named = FontFamily::Name(family.into());
                 definitions.font_data.insert(family.into(), font.into());
-                let mut fallback = definitions.families[&FontFamily::Monospace].clone();
-                fallback.insert(0, family.into());
-                definitions.families.insert(named.clone(), fallback);
+                let mut chain = definitions.families[&fallback].clone();
+                chain.insert(0, family.into());
+                definitions.families.insert(named.clone(), chain);
                 named
             } else {
-                FontFamily::Monospace
+                fallback
             }
         }
     }
@@ -124,7 +134,13 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     let db = database();
     let mut defs = egui::FontDefinitions::default();
     let editor = family(&mut defs, db, &c.editor_font_family);
-    let gui = family(&mut defs, db, &c.ui_font_family);
+    let gui = if c.interface_font.trim().is_empty() {
+        // No explicit choice: the interface style decides (Iosevka / Segoe UI).
+        let (name, fallback) = crate::ui::styles::active(c).default_ui_font();
+        family_or(&mut defs, db, name, fallback)
+    } else {
+        family(&mut defs, db, &c.interface_font)
+    };
     register_cheatsheet(&mut defs);
     ctx.set_fonts(defs);
     (editor, gui)

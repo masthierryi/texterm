@@ -471,15 +471,21 @@ impl Tree {
                     .layout_no_wrap(name.into_owned(), font.clone(), colors.fg);
                 let (rect, r) = ui.allocate_exact_size(
                     egui::vec2(
-                        ui.available_width().max(indent + 28. + text.size().x),
+                        ui.available_width().max(indent + 48. + text.size().x),
                         22f32.max(text.size().y),
                     ),
                     egui::Sense::click_and_drag(),
                 );
-                if r.contains_pointer() || self.selected.as_ref() == Some(path) {
-                    ui.painter().rect_filled(rect, 3., colors.line);
-                }
-                let pos = rect.left_center() + egui::vec2(indent + 10., 0.);
+                // Highlight, indent guides and folder chevron belong to the style.
+                let icon_x = super::styles::active(c).paint_tree_row(
+                    ui.painter(),
+                    rect,
+                    colors,
+                    depth,
+                    dir.then_some(expanded),
+                    r.contains_pointer() || self.selected.as_ref() == Some(path),
+                );
+                let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 if !dir {
                     ui.painter().rect_stroke(
                         egui::Rect::from_center_size(pos, egui::vec2(16., 18.)),

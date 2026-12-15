@@ -44,6 +44,8 @@ pub fn strip(
     let ch = ui.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.);
     let width = ch * f32::from(config.tab_width_ch) + 2. * ui.spacing().button_padding.x;
     let line = ui.max_rect().x_range();
+    let track = ui.painter().add(egui::Shape::Noop);
+    let hover_close = widgets::close_on_hover(ui);
     let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
@@ -94,7 +96,13 @@ pub fn strip(
                     let control = ui
                         .interact(hit, close_id, egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    widgets::marker(ui.painter(), &control, config, widgets::Marker::Close);
+                    if !hover_close
+                        || active == tab.index
+                        || response.hovered()
+                        || control.hovered()
+                    {
+                        widgets::marker(ui.painter(), &control, config, widgets::Marker::Close);
+                    }
                     control.on_hover_text(&s.close).clicked()
                 };
                 if let Some(path) = tab.path {
@@ -106,8 +114,8 @@ pub fn strip(
             }
         });
     });
-    ui.painter()
-        .hline(line, scroll.inner_rect.bottom() - 0.5, (1., palette.border));
+    let bar = egui::Rect::from_x_y_ranges(line, scroll.inner_rect.y_range());
+    super::styles::active(config).paint_tab_track(ui.painter(), track, bar, palette);
     ui.spacing_mut().scroll = previous_scroll;
     action
 }
@@ -143,32 +151,35 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), 6);
+        // TUI bufferline: one `│` separator per tab, all on the same row.
+        assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
+        let accents = output
+            .shapes
+            .iter()
+            .filter(|item| {
+                matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == palette.accent && points[0].x == points[1].x)
+            })
+            .count();
+        assert_eq!(accents, 1, "only the active buffer has the indicator");
         let lines: Vec<_> = output
             .shapes
             .iter()
             .filter_map(|item| match &item.shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if points[0].y == points[1].y
-                        && (stroke.color == palette.border || stroke.color == palette.accent) =>
+                    if points[0].y == points[1].y && stroke.color == palette.border =>
                 {
-                    Some((points[0].y, stroke.color, points[1].x - points[0].x))
+                    Some((points[0].y, points[1].x - points[0].x))
                 }
                 _ => None,
             })
             .collect();
-        let (tops, bottom) = lines.split_at(3);
-        assert!(tops.iter().all(|t| t.0 == rows[0].0 + 0.5), "{lines:?}");
-        assert_eq!(
-            tops.iter().map(|t| t.1).collect::<Vec<_>>(),
-            [palette.accent, palette.border, palette.border]
-        );
-        // One continuous separator spans the whole bar under the tabs.
-        assert_eq!(bottom.len(), 1);
+        // One continuous rule spans the whole bar under the tabs.
+        assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
-            bottom[0].0 >= rows[0].1 - 1. && bottom[0].2 >= 600.,
-            "{bottom:?}"
+            lines[0].0 >= rows[0].1 - 1. && lines[0].1 >= 600.,
+            "{lines:?}"
         );
     }
 }
