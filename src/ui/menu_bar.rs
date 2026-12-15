@@ -40,7 +40,7 @@ pub fn show(
         (
             &s.view_menu,
             &[
-                &[ToggleMenu, MenuHint, AlwaysOnTop],
+                &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
                 &[TogglePdf, Tree, Problems],
                 &[Ai, Git],
@@ -106,7 +106,6 @@ pub fn show(
                                 action,
                                 ToggleMenu
                                     | AlwaysOnTop
-                                    | MenuHint
                                     | AutoSave
                                     | CompileOnSave
                                     | Status(_)
@@ -162,7 +161,6 @@ pub fn show(
                                 }
                                 let state = match a {
                                     AlwaysOnTop => Some(c.always_on_top),
-                                    MenuHint => Some(c.show_menu_hint),
                                     AutoSave => Some(c.auto_save),
                                     CompileOnSave => Some(c.compile_on_save),
                                     Status(_) => Some(c.show_status_bar),
@@ -318,7 +316,6 @@ fn view_stays_open_across_mode_changes() {
     assert!(frame(vec![], &c).0.0);
     for (label, expected) in [
         (&s.always_on_top, AlwaysOnTop),
-        (&s.menu_hint, MenuHint),
         (&s.status, Status(None)),
         (&s.line_numbers, LineNumbers),
         (&s.relative, ToggleRelative),

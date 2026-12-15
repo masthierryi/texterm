@@ -21,7 +21,6 @@ pub enum Action {
     Themes,
     Recipes,
     AlwaysOnTop,
-    MenuHint,
     Keybinds,
     Settings,
     ToggleMenu,
@@ -69,6 +68,8 @@ pub enum Action {
     SetNumbers(bool),
     SetVim(bool),
     GettingStarted,
+    ToggleTabs,
+    Cheatsheets,
 }
 
 impl Action {
@@ -88,7 +89,6 @@ impl Action {
             Self::Snippets => &strings.edit_snippets,
             Self::Recipes => &strings.edit_recipes,
             Self::AlwaysOnTop => &strings.always_on_top,
-            Self::MenuHint => &strings.menu_hint,
             Self::Themes => &strings.themes,
             Self::Keybinds => &strings.edit_keys,
             Self::Settings => &strings.open_settings,
@@ -141,6 +141,8 @@ impl Action {
             Self::SetVim(true) => &strings.vim_choice,
             Self::SetVim(false) => &strings.normal_choice,
             Self::GettingStarted => &strings.hints_title,
+            Self::ToggleTabs => &strings.toggle_tabs,
+            Self::Cheatsheets => &strings.cheatsheets,
         }
     }
 

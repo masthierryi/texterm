@@ -40,8 +40,11 @@ pub fn strip(
     });
     let previous_scroll = ui.spacing().scroll;
     super::widgets::hover_scrollbar(ui, 3.);
-    let width = (ui.available_width() / tabs.len().max(1) as f32 - 12.).clamp(105., 180.);
-    egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let ch = ui.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.);
+    let width = ch * f32::from(config.tab_width_ch) + 2. * ui.spacing().button_padding.x;
+    let line = ui.max_rect().x_range();
+    let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             let height = (ui.text_style_height(&egui::TextStyle::Button).max(15.)
@@ -103,6 +106,8 @@ pub fn strip(
             }
         });
     });
+    ui.painter()
+        .hline(line, scroll.inner_rect.bottom() - 0.5, (1., palette.border));
     ui.spacing_mut().scroll = previous_scroll;
     action
 }
@@ -140,7 +145,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
             .collect();
         assert_eq!(rows.len(), 6);
         assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
-        let tops: Vec<_> = output
+        let lines: Vec<_> = output
             .shapes
             .iter()
             .filter_map(|item| match &item.shape {
@@ -148,13 +153,23 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                     if points[0].y == points[1].y
                         && (stroke.color == palette.border || stroke.color == palette.accent) =>
                 {
-                    assert_eq!(points[0].y, rows[0].0 + 0.5);
-                    Some(stroke.color)
+                    Some((points[0].y, stroke.color, points[1].x - points[0].x))
                 }
                 _ => None,
             })
             .collect();
-        assert_eq!(tops, [palette.accent, palette.border, palette.border]);
+        let (tops, bottom) = lines.split_at(3);
+        assert!(tops.iter().all(|t| t.0 == rows[0].0 + 0.5), "{lines:?}");
+        assert_eq!(
+            tops.iter().map(|t| t.1).collect::<Vec<_>>(),
+            [palette.accent, palette.border, palette.border]
+        );
+        // One continuous separator spans the whole bar under the tabs.
+        assert_eq!(bottom.len(), 1);
+        assert!(
+            bottom[0].0 >= rows[0].1 - 1. && bottom[0].2 >= 600.,
+            "{bottom:?}"
+        );
     }
 }
 

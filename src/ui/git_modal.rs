@@ -154,7 +154,7 @@ fn inspector(
     }
     ui.add(Label::new(RichText::new(&view.path).strong()).truncate());
     if let Some(text) = &view.snapshot {
-        ui.horizontal_wrapped(|ui| {
+        widgets::tab_bar(ui, p, |ui| {
             if widgets::tab(ui, p, &s.git_diff, !git.snapshot).clicked() {
                 git.snapshot = false;
             }
