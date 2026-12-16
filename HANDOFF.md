@@ -40,9 +40,16 @@
     - Modern GUI: Activity Bar removed (tree on the left edge; `show_activity_bar` dropped from config and style files), window controls always visible by default (`pin_window_controls`, Modern option) with VS Code glyphs (`window_controls_style = "auto"`; old `dots_9x9` migrates to `auto`, Minimal dots is `dots`), wider status items and gaps (`status_gap`, `icon_padding`), Settings cards elevated over the modal backdrop with recessed fields, high-contrast slider rails, softer helper text and more vertical spacing.
     - Project tree icons (`src/ui/file_icons.rs`): LaTeX sources, packages/classes, bibliography, PDF, raster and vector images, Markdown, text/data, config, code/scripts, archives, build files, open/closed folders, in `vector`, `ascii` (terminal badges) or `symbols` looks; `icon_style = "match"` (default, Settings -> Appearance -> Icon style) follows the style (Modern: vector, TUI: badges).
 
+13. ✅ **Modern GUI workbench polish (VS Code geometry only, `termtex` palette):**
+    - Status bar: left items (mode, recipe/Fast Mode, file, build status) get only the room the right items leave and are clipped there; Modern status items ellipsize (`…`) instead of drawing over `Ln X, Col Y` at any width (test `status_items_ellipsize_instead_of_overlapping`).
+    - Framed panes (`UiStyle::pane_frame` -> `PaneFrame { gap, radius, fill, stroke }`, `None` in TUI): Project Tree, Editor (tab bar + text), PDF Viewer, AI chat and Problems Panel sit in rounded containers (`corner_radius`, 1 px `theme.border`) 6 px apart over the darker workbench; the tree toolbar and the PDF bottom row stay outside, level with the status bar. Square content (PDF canvas, tab track) is rounded by `widgets::corner_masks`; idle splitter lines are replaced by the pane borders (the drag line still shows).
+    - Tabs: the open tab has 4 px rounded top corners cut into the recessed track, its 2 px accent top stays inside them; no divider under it.
+    - Settings: 1 px field outline (`UiStyle::field_stroke`, brighter on hover) on the search box, text inputs, number fields and dropdowns; roomier search box; subtle hover tint on setting rows and toggles (`UiStyle::setting_row_hover`); more space between cards and rows.
+
 ### Known follow-ups
+- Framed panes in translucent windows (`window_opacity < 1`): the corner masks are painted in the workbench color over pane content, so the 2-3 px outside each rounded corner can look a touch darker than the gaps.
 - Status bar / project tree toolbar glyphs are still drawn in `status_bar.rs`, `project_tree.rs` and `widgets::diagnostics` from `toolbar_style` (a style-owned option); move them behind `UiStyle` if a skinned style needs custom glyphs.
-- The status bar is not full width (the PDF viewer keeps its own bottom row in its column).
+- The status bar is not full width (the PDF viewer keeps its own bottom row in its column; with framed panes it lines up with the status bar).
 - Not verified on screen (agents never launch the GUI): check every view in both styles by hand.
 - Legacy folder-based custom styles (`styles/<name>/style.toml` from the previous commit) are not migrated.
 
