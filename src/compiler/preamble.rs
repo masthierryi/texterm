@@ -101,6 +101,45 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<boo
     Ok(tikz)
 }
 
+// pdfLaTeX freezes included preambles too. Invalidate the format when any
+// project input changes, even when the main file is untouched.
+fn hash_inputs(
+    cache: &Cache,
+    text: &str,
+    seed: &mut Vec<u8>,
+    visited: &mut HashSet<PathBuf>,
+) -> io::Result<()> {
+    for input in INPUT.captures_iter(&code(text)) {
+        let name = input
+            .get(2)
+            .or_else(|| input.get(3))
+            .unwrap()
+            .as_str()
+            .trim()
+            .trim_matches('"');
+        for root in cache
+            .source
+            .parent()
+            .into_iter()
+            .chain(cache.root.as_deref())
+        {
+            let mut path = root.join(name);
+            if !path.is_file() && path.extension().is_none() {
+                path.set_extension("tex");
+            }
+            if path.is_file() {
+                if visited.insert(path.canonicalize()?) {
+                    let bytes = fs::read(path)?;
+                    seed.extend_from_slice(&Sha256::digest(&bytes));
+                    hash_inputs(cache, &String::from_utf8_lossy(&bytes), seed, visited)?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Format {
     pub path: PathBuf,
     _body: tempfile::TempPath,
@@ -119,12 +158,11 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     let text = code(source);
     let end = BEGIN.find(&text)?.start();
     let mut cut = if engine == "xelatex" {
-        // XeTeX cannot dump native fonts, which even the article class loads.
-        static CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\documentclass\b").unwrap());
-        CLASS.find(&text[..end]).map_or(end, |m| m.start())
+        package(&text[..end], &["fontspec", "polyglossia", "unicode-math"]).unwrap_or(end)
     } else if engine == "lualatex" {
-        static FONT: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\\set(?:main|sans|mono)font\b").unwrap());
+        static FONT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"\\(?:set(?:main|sans|mono)font|directlua|latelua)\b").unwrap()
+        });
         // A format cannot restore Lua callbacks or PGF's PDF object numbers.
         const RUNTIME_PACKAGES: &[&str] = &[
             "fontspec",
@@ -133,6 +171,10 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
             "microtype",
             "babel",
             "luacode",
+            "luatexja",
+            "luaotfload",
+            "luacolor",
+            "luamplib",
             "luatexbase",
             "pgf",
             "pgfplots",
@@ -146,6 +188,9 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     } else {
         end
     };
+    if engine == "pdflatex" {
+        return Some(source.split_at(end));
+    }
     // Keep externalization and project inputs at runtime so a format never
     // captures a figure job name or stale contents of an included preamble.
     if tikz {
@@ -158,7 +203,15 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
 }
 
 fn dump_input(head: &str, engine: &str) -> String {
-    let mut input = format!("{head}\n");
+    let mut input = if matches!(engine, "xelatex" | "lualatex") {
+        // XeTeX cannot dump native fonts and LuaTeX loses their shaping data.
+        // Preserve the class's baseline calculations and select fonts at runtime.
+        format!(
+            "\\makeatletter\\let\\termtexSelectFont\\selectfont\\def\\selectfont{{\\size@update}}\\makeatother\n{head}\n\\let\\selectfont\\termtexSelectFont\n"
+        )
+    } else {
+        format!("{head}\n")
+    };
     if engine == "lualatex" {
         // The kernel's Unicode lookup tables are already initialized when
         // re-dumping LuaLaTeX. Serializing them a second time can fail.
@@ -180,7 +233,7 @@ fn remove_superseded(directory: &Path, job: &str) -> io::Result<()> {
         let file = entry.path();
         if let Some(stem) = file.file_stem().and_then(|s| s.to_str())
             && stem.starts_with("preamble_")
-            && stem != job
+            && (stem != job || file.extension().is_some_and(|ext| ext == "tex"))
             && matches!(
                 file.extension().and_then(|s| s.to_str()),
                 Some("fmt" | "tex")
@@ -199,8 +252,9 @@ pub(super) fn prepare(
     tikz: bool,
     emit: &impl Fn(Progress),
     strings: &crate::i18n::Strings,
+    packages: &mut Packages,
 ) -> Option<Format> {
-    let attempt = || -> io::Result<Format> {
+    let mut attempt = || -> io::Result<Format> {
         let engine = program(step);
         let unsupported = || io::Error::other(strings.format_unsupported.clone());
         if !matches!(engine.as_str(), "pdflatex" | "lualatex" | "xelatex")
@@ -213,19 +267,31 @@ pub(super) fn prepare(
         let (head, tail) =
             split(source.trim_start_matches('\u{feff}'), &engine, tikz).ok_or_else(unsupported)?;
         let input = dump_input(head, &engine);
-        let hash = digest(format!("v4\0{}\0{input}", step.program).as_bytes());
+        let executable = cache.tools.command(&step.program);
+        let mut seed = format!("v5\0{:?}\0{input}", executable.get_program()).into_bytes();
+        if engine == "pdflatex" {
+            hash_inputs(cache, head, &mut seed, &mut HashSet::new())?;
+        }
+        let hash = digest(&seed);
         let job = format!("preamble_{}", &hash[..24]);
         let path = cache.directory.join(format!("{job}.fmt"));
         if REJECTED.lock().unwrap().contains(&path) {
             return Err(io::Error::other(strings.format_rejected.clone()));
         }
         if !path.is_file() {
-            let input_path = path.with_extension("tex");
+            let input_path = tempfile::TempPath::try_from_path(path.with_extension("tex"))?;
             fs::write(&input_path, input)?;
             let result = dump_command(cache, step, &job, &input_path).output()?;
+            input_path.close()?;
+            if cache.tools.installer(&step.program) {
+                packages.collect(&String::from_utf8_lossy(&result.stdout));
+                packages.collect(&String::from_utf8_lossy(&result.stderr));
+                if let Ok(log) = fs::read(path.with_extension("log")) {
+                    packages.collect(&String::from_utf8_lossy(&log));
+                }
+            }
             if !result.status.success() || !path.is_file() {
                 let _ = fs::remove_file(&path);
-                let _ = fs::remove_file(&input_path);
                 REJECTED.lock().unwrap().insert(path);
                 let output = String::from_utf8_lossy(&result.stdout);
                 let reason = output
@@ -236,9 +302,14 @@ pub(super) fn prepare(
             }
         }
         remove_superseded(&cache.directory, &job)?;
-        let body = tempfile::TempPath::try_from_path(cache.directory.join("texterm-body.tex"))?;
+        let body = tempfile::TempPath::try_from_path(cache.directory.join("termtex-body.tex"))?;
         let padding = "%\n".repeat(head.matches('\n').count());
-        fs::write(&body, format!("{padding}{tail}"))?;
+        let resume = if matches!(engine.as_str(), "xelatex" | "lualatex") {
+            r"\selectfont{}"
+        } else {
+            ""
+        };
+        fs::write(&body, format!("{padding}{resume}{tail}"))?;
         emit(Progress::Line(
             strings
                 .format_ready
@@ -262,7 +333,7 @@ fn only_lualatex_and_xelatex_preload_expl3_immediately_before_dump() {
     let head = r"\documentclass{article}";
     for engine in ["lualatex", "xelatex"] {
         let input = dump_input(head, engine);
-        assert!(input.starts_with(head));
+        assert!(input.contains(head));
         assert_eq!(input.contains(r"\directlua"), engine == "lualatex");
         assert!(input.ends_with("\n\\RequirePackage{expl3}\n\\dump\n"));
     }
@@ -273,13 +344,12 @@ fn only_lualatex_and_xelatex_preload_expl3_immediately_before_dump() {
 fn cleanup_only_removes_superseded_formats_and_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let keep = [
-        "preamble_new.tex",
         "preamble_new.fmt",
         "preamble_old.log",
         "main.tex",
         "other.fmt",
     ];
-    let remove = ["preamble_old.fmt", "preamble_old.tex"];
+    let remove = ["preamble_old.fmt", "preamble_old.tex", "preamble_new.tex"];
     for name in keep.into_iter().chain(remove) {
         fs::write(dir.path().join(name), "").unwrap();
     }
@@ -334,11 +404,16 @@ fn lua_defers_runtime_packages_even_without_externalization() {
 }
 
 #[test]
-fn xelatex_defers_the_class_and_native_fonts() {
-    let head = "% \\documentclass{book}\n\\PassOptionsToClass{draft}{article}\n";
-    let tail = r"\documentclass{article}\usepackage{fontspec}\begin{document}";
-    let source = format!("{head}{tail}");
-    assert_eq!(split(&source, "xelatex", false), Some((head, tail)));
+fn xelatex_freezes_the_class_and_defers_native_fonts() {
+    let head = "\\documentclass{article}\n\\usepackage{amsmath}\n";
+    for package in ["fontspec", "polyglossia"] {
+        let tail = format!(r"\usepackage{{{package}}}\begin{{document}}");
+        let source = format!("{head}{tail}");
+        assert_eq!(
+            split(&source, "xelatex", false),
+            Some((head, tail.as_str()))
+        );
+    }
 }
 
 #[test]
@@ -366,6 +441,6 @@ fn split_before_runtime_commands() {
         )
         .unwrap()
         .0,
-        r"\documentclass{book}"
+        r"\documentclass{book}\usepackage{pgfplots}"
     );
 }

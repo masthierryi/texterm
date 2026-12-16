@@ -1,4 +1,4 @@
-use super::widgets::row;
+use super::widgets::{row, row_width};
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
@@ -40,9 +40,10 @@ pub fn show(
         (
             &s.view_menu,
             &[
-                &[ToggleMenu, MenuHint, AlwaysOnTop],
+                &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
                 &[TogglePdf, Tree, Problems],
+                &[Ai, Git],
             ],
         ),
         (
@@ -73,63 +74,27 @@ pub fn show(
             for (title, sections) in groups {
                 open |= ui
                     .menu_button(title, |ui| {
-                        let font = egui::TextStyle::Button.resolve(ui.style());
-                        let measure = |label: &str| {
-                            ui.painter()
-                                .layout_no_wrap(
-                                    label.to_owned(),
-                                    font.clone(),
-                                    ui.visuals().text_color(),
-                                )
-                                .size()
-                                .x
-                        };
+                        // Rows are contiguous grid lines; the popup is as wide as
+                        // its widest label plus shortcut, so they never collide.
+                        ui.spacing_mut().item_spacing.y = 0.;
                         let mut width = 0f32;
                         for &action in sections.iter().flat_map(|group| group.iter()) {
                             let chord = keys.active_chord(action, c.inline_preview);
-                            let label = if action == ToggleMenu {
-                                measure(&s.menu_mode)
-                                    + measure(": ")
-                                    + [&s.always, &s.hidden, &s.hover]
-                                        .into_iter()
-                                        .map(|v| measure(v))
-                                        .fold(0., f32::max)
-                            } else {
-                                measure(action.label(s)).max(if action == TogglePreview {
-                                    measure(&s.compiler_mode)
-                                } else {
-                                    0.
-                                })
+                            let labels: Vec<String> = match action {
+                                ToggleMenu => [&s.always, &s.hidden, &s.hover]
+                                    .into_iter()
+                                    .map(|v| format!("{}: {v}", s.menu_mode))
+                                    .collect(),
+                                TogglePreview => {
+                                    vec![action.label(s).to_owned(), s.compiler_mode.clone()]
+                                }
+                                _ => vec![action.label(s).to_owned()],
                             };
-                            let indicator = matches!(
-                                action,
-                                ToggleMenu
-                                    | AlwaysOnTop
-                                    | MenuHint
-                                    | AutoSave
-                                    | CompileOnSave
-                                    | Status(_)
-                                    | LineNumbers
-                                    | ToggleRelative
-                                    | Wrap
-                                    | Tree
-                                    | Problems
-                                    | TogglePdf
-                                    | TogglePreview
-                                    | EnableSnippets
-                                    | SetVim(_)
-                            );
-                            width = width.max(
-                                label
-                                    + if indicator { 16. } else { 0. }
-                                    + if chord.is_empty() {
-                                        0.
-                                    } else {
-                                        measure(&chord) + 16.
-                                    },
-                            );
+                            for label in &labels {
+                                width = width.max(row_width(ui, label, &chord));
+                            }
                         }
-                        ui.set_width((width + 15.).ceil());
+                        ui.set_width(width);
                         for (i, section) in sections.iter().enumerate() {
                             if section.contains(&SetMain) && !main.0 && !main.1 {
                                 continue;
@@ -161,7 +126,6 @@ pub fn show(
                                 }
                                 let state = match a {
                                     AlwaysOnTop => Some(c.always_on_top),
-                                    MenuHint => Some(c.show_menu_hint),
                                     AutoSave => Some(c.auto_save),
                                     CompileOnSave => Some(c.compile_on_save),
                                     Status(_) => Some(c.show_status_bar),
@@ -198,7 +162,9 @@ pub fn show(
                                     chosen = Some(a);
                                     if matches!(
                                         a,
-                                        Open | Folder
+                                        Ai | Git
+                                            | Open
+                                            | Folder
                                             | SaveAs
                                             | Settings
                                             | Snippets
@@ -226,137 +192,6 @@ pub fn show(
     (open, chosen)
 }
 
-pub fn status_actions(ui: &mut Ui, s: &Strings, c: &Config, keys: &Bindings) -> Option<Action> {
-    let mut chosen = None;
-    let tip = |action: Action, label: &str| {
-        let chords = keys.active_chord(action, c.inline_preview);
-        let shortcut = chords
-            .split('|')
-            .map(str::trim)
-            .find(|part| part.starts_with('F') && part[1..].parse::<u8>().is_ok())
-            .unwrap_or(&chords);
-        if shortcut.is_empty() {
-            label.to_owned()
-        } else {
-            s.action_tip
-                .replace("{action}", label)
-                .replace("{shortcut}", &shortcut)
-        }
-    };
-    let palette = crate::theme::palette(c);
-    let accent = palette.accent;
-    let size = c.ui_font_size;
-    let outline = |ui: &mut Ui, width| super::widgets::tool(ui, c, width);
-    if c.inline_preview {
-        let (rect, response) = outline(ui, size * 3.35);
-        super::widgets::paint(
-            ui,
-            rect.left_center() + egui::vec2(10., 0.),
-            Some(c.fast_render_enabled),
-        );
-        let center = rect.center() + egui::vec2(size * 0.4, 0.);
-        if c.toolbar_style == "ascii" {
-            ui.painter().text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                &s.render_ascii,
-                egui::FontId::monospace(size),
-                accent,
-            );
-        } else {
-            let p = |x, y| center + egui::vec2(x, y) * (size / 18.);
-            let filled = c.toolbar_style == "filled";
-            let glyph = |points| super::widgets::glyph(ui, points, accent, filled);
-            if filled {
-                glyph(vec![p(-7., -8.), p(7., -8.), p(7., -5.), p(-1., -5.)]);
-                glyph(vec![p(-7., -8.), p(-1., -5.), p(3., 0.), p(-1., 0.)]);
-                glyph(vec![p(-1., 0.), p(3., 0.), p(-1., 5.), p(-7., 8.)]);
-                glyph(vec![p(-7., 8.), p(-1., 5.), p(7., 5.), p(7., 8.)]);
-            } else {
-                glyph(vec![
-                    p(-7., -8.),
-                    p(7., -8.),
-                    p(7., -5.),
-                    p(-1., -5.),
-                    p(3., 0.),
-                    p(-1., 5.),
-                    p(7., 5.),
-                    p(7., 8.),
-                    p(-7., 8.),
-                    p(-1., 0.),
-                ]);
-            }
-        }
-        if response
-            .on_hover_text(tip(ToggleRender, &s.toggle_render))
-            .clicked()
-        {
-            chosen = Some(ToggleRender);
-        }
-    } else {
-        for action in [Compile, DraftRun, TogglePdf] {
-            let (rect, response) = outline(ui, size * 2.35);
-            let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
-            let filled = c.toolbar_style == "filled";
-            let glyph = |vertices| super::widgets::glyph(ui, vertices, accent, filled);
-            if c.toolbar_style == "ascii" {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    if action == TogglePdf {
-                        &s.pdf_ascii
-                    } else if action == DraftRun {
-                        &s.draft_ascii
-                    } else {
-                        &s.run_ascii
-                    },
-                    egui::FontId::monospace(size),
-                    accent,
-                );
-            } else if action == TogglePdf {
-                glyph(vec![
-                    point(-6., -8.),
-                    point(2., -8.),
-                    point(6., -4.),
-                    point(6., 8.),
-                    point(-6., 8.),
-                ]);
-                let ink = if filled { palette.bg } else { accent };
-                for y in [-1., 3.] {
-                    ui.painter()
-                        .line_segment([point(-3., y), point(3., y)], (1.2, ink));
-                }
-            } else if action == DraftRun && !filled {
-                glyph(vec![
-                    point(3., -9.),
-                    point(-6., 1.),
-                    point(-0.5, 1.),
-                    point(-3., 9.),
-                    point(6., -1.),
-                    point(0.5, -1.),
-                ]);
-            } else if action == DraftRun {
-                glyph(vec![point(3., -9.), point(-6., 1.), point(1., 1.)]);
-                glyph(vec![point(-1., -1.), point(6., -1.), point(-3., 9.)]);
-            } else {
-                glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
-            }
-            if response
-                .on_hover_text(if action == DraftRun {
-                    format!("{}\n{}", tip(action, action.label(s)), s.draft_help)
-                } else {
-                    tip(action, action.label(s))
-                })
-                .clicked()
-            {
-                chosen = Some(action);
-            }
-        }
-    }
-
-    chosen
-}
-
 #[test]
 fn view_stays_open_across_mode_changes() {
     use egui::{Context, Event, PointerButton, Pos2, RawInput};
@@ -374,7 +209,7 @@ fn view_stays_open_across_mode_changes() {
             |ui| {
                 result = show(ui, &s, c, &keys, false, (false, false));
                 ui.horizontal(|ui| {
-                    if let Some(a) = status_actions(ui, &s, c, &keys) {
+                    if let Some(a) = super::status_bar::actions(ui, &s, c, &keys).0 {
                         result.1 = Some(a);
                     }
                 });
@@ -430,10 +265,10 @@ fn view_stays_open_across_mode_changes() {
     c.toolbar_style = "filled".into();
     let (_, out) = frame(vec![], &c);
     let buttons = icons(&out);
-    assert_eq!(buttons.len(), 4);
-    assert_eq!(click(buttons[3], &c).1, Some(TogglePdf));
-    assert_eq!(click(buttons[1], &c).1, Some(DraftRun));
-    assert_eq!(click(buttons[0], &c).1, Some(Compile));
+    assert_eq!(buttons.len(), 5);
+    assert_eq!(click(buttons[4], &c).1, Some(TogglePdf));
+    assert_eq!(click(buttons[2], &c).1, Some(DraftRun));
+    assert_eq!(click(buttons[1], &c).1, Some(Compile));
     click(locate(&out, &s.view_menu), &c);
     for next in ["always", "hidden", "hover"] {
         frame(vec![], &c);
@@ -446,7 +281,6 @@ fn view_stays_open_across_mode_changes() {
     assert!(frame(vec![], &c).0.0);
     for (label, expected) in [
         (&s.always_on_top, AlwaysOnTop),
-        (&s.menu_hint, MenuHint),
         (&s.status, Status(None)),
         (&s.line_numbers, LineNumbers),
         (&s.relative, ToggleRelative),

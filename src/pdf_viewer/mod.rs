@@ -797,7 +797,7 @@ impl PdfView {
                 texture.id(),
                 *rect,
                 Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
+                Color32::WHITE.gamma_multiply(opacity),
             );
             if c.pdf_show_border {
                 painter.rect_stroke(
@@ -863,9 +863,9 @@ impl PdfView {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
             let background = match c.pdf_status_mode.as_str() {
-                "canvas" => bg,
-                "page" => page_bg,
-                _ => theme.bg,
+                "canvas" => bg.gamma_multiply(opacity),
+                "page" => page_bg.gamma_multiply(opacity),
+                _ => theme.bg.gamma_multiply(c.window_opacity),
             };
             let ink = if c.pdf_status_mode == "theme" {
                 theme.fg

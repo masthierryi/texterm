@@ -1,7 +1,89 @@
-use super::widgets::toggle;
-use crate::{config::Config, i18n::Strings, theme};
-use egui::{Context, Ui};
+use crate::{
+    config::{Config, F4Action, PaneSide, PinIndicator, WindowBackdrop},
+    i18n::Strings,
+    theme,
+};
+use egui::{Context, Id, Ui};
+
+const QUERY: &str = "settings_query";
+const PENDING: &str = "settings_pending_heading";
+
+fn query(ui: &Ui) -> String {
+    ui.data(|d| d.get_temp::<String>(Id::new(QUERY)))
+        .unwrap_or_default()
+}
+
+/// Whether a setting labelled `label` passes the search filter. While searching,
+/// the first match of a section prints that section's heading.
+fn visible(ui: &mut Ui, label: &str) -> bool {
+    let q = query(ui);
+    if q.is_empty() {
+        return true;
+    }
+    let hit = label.to_lowercase().contains(&q);
+    if hit && let Some(title) = ui.data_mut(|d| d.remove_temp::<String>(Id::new(PENDING))) {
+        heading(ui, &title);
+    }
+    hit
+}
+
+fn heading(ui: &mut Ui, title: &str) {
+    ui.add_space(6.);
+    let color = ui.visuals().selection.stroke.color;
+    ui.label(egui::RichText::new(title).strong().color(color));
+    ui.add_space(2.);
+}
+
+/// A titled section framed by one `theme.border` pixel. While searching, sections
+/// collapse into a flat list of matches.
+fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
+    if !query(ui).is_empty() {
+        let matched = title.to_lowercase().contains(&query(ui));
+        if matched {
+            // A matching section title reveals the whole section.
+            heading(ui, title);
+            let saved = query(ui);
+            ui.data_mut(|d| d.remove_temp::<String>(Id::new(QUERY)));
+            body(ui);
+            ui.data_mut(|d| d.insert_temp(Id::new(QUERY), saved));
+        } else {
+            ui.data_mut(|d| d.insert_temp(Id::new(PENDING), title.to_owned()));
+            body(ui);
+            ui.data_mut(|d| d.remove_temp::<String>(Id::new(PENDING)));
+        }
+        return;
+    }
+    let mut body = Some(body);
+    super::styles::active(c).section(ui, c, title, &mut |ui| {
+        if let Some(body) = body.take() {
+            body(ui)
+        }
+    });
+}
+
+/// Runs `body` and tints its area while the pointer is over it, when the
+/// active style highlights Settings rows.
+fn hover_row(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let (style, p) = super::widgets::active_style(ui);
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let rect = ui.scope(body).response.rect;
+    if let Some(fill) = style.setting_row_hover(p)
+        && ui.rect_contains_pointer(rect)
+    {
+        let area = rect.expand2(egui::vec2(8., 3.));
+        ui.painter()
+            .set(behind, egui::Shape::rect_filled(area, 4., fill));
+    }
+}
+
 fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+    if !visible(ui, label) {
+        return;
+    }
+    hover_row(ui, |ui| row_body(ui, label, control));
+}
+
+fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let control_w = (ui.available_width() * 0.48).min(260.);
     let label_w = ui.available_width() - control_w - ui.spacing().item_spacing.x;
     ui.horizontal_top(|ui| {
@@ -25,6 +107,34 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     });
 }
 
+fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
+    if visible(ui, label) {
+        hover_row(ui, |ui| super::widgets::toggle(ui, label, value));
+    }
+}
+
+/// Dense checkbox groups in two columns.
+fn toggles(ui: &mut Ui, items: Vec<(&str, &mut bool)>) {
+    let shown: Vec<_> = items
+        .into_iter()
+        .filter(|(label, _)| visible(ui, label))
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
+    let half = shown.len().div_ceil(2);
+    let mut shown = shown;
+    let right = shown.split_off(half);
+    ui.columns(2, |cols| {
+        for (label, value) in shown {
+            super::widgets::toggle(&mut cols[0], label, value);
+        }
+        for (label, value) in right {
+            super::widgets::toggle(&mut cols[1], label, value);
+        }
+    });
+}
+
 fn slider<T: egui::emath::Numeric>(
     ui: &mut Ui,
     value: &mut T,
@@ -45,36 +155,121 @@ fn slider<T: egui::emath::Numeric>(
     .inner
 }
 
-fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
+fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[(T, &str)]) {
     row(ui, label, |ui| {
-        let text = items
-            .iter()
-            .find(|(id, _)| *id == value)
-            .map_or(value.as_str(), |x| x.1);
+        let selected = items.iter().position(|(id, _)| id == value);
+        let text = selected.map_or("", |i| items[i].1);
         let width = ui.available_width();
         let button = super::widgets::dropdown_button(ui, text, width);
-        let width = width.max(super::widgets::label_width(
-            ui,
-            items.iter().map(|(_, name)| *name),
-            56.,
-        ));
-        egui::Popup::menu(&button).width(width).show(|ui| {
-            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
-            ui.set_width(inner);
-            egui::ScrollArea::vertical()
-                .max_height(240.)
-                .show(ui, |ui| {
-                    ui.set_width((inner - 12.).max(32.));
-                    for &(id, name) in items {
-                        if super::widgets::row(ui, name, "", Some(Some(value == id))).clicked() {
-                            *value = id.into();
-                            ui.close();
-                        }
-                    }
-                });
-        });
+        let names: Vec<&str> = items.iter().map(|(_, name)| *name).collect();
+        if let Some(index) = super::widgets::options_popup(&button, &names, selected, width) {
+            *value = items[index].0.clone();
+        }
     });
 }
+
+fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
+    let items: Vec<(String, &str)> = items.iter().map(|(id, n)| (id.to_string(), *n)).collect();
+    pick(ui, label, value, &items);
+}
+
+/// A dropdown with a filter box. `list` runs once when the popup opens, so a
+/// slow source (a disk scan) is not repeated every frame. With `typefaces`,
+/// each entry renders in its own font.
+fn searchable(
+    ui: &mut Ui,
+    s: &Strings,
+    label: &str,
+    value: &mut String,
+    typefaces: bool,
+    list: impl FnOnce() -> Vec<String>,
+) {
+    searchable_with_default(ui, s, label, value, typefaces, None, list)
+}
+
+/// `searchable` with an optional first entry that stores an empty value
+/// (`default` is its caption, e.g. "Style default (Segoe UI)").
+fn searchable_with_default(
+    ui: &mut Ui,
+    s: &Strings,
+    label: &str,
+    value: &mut String,
+    typefaces: bool,
+    default: Option<&str>,
+    list: impl FnOnce() -> Vec<String>,
+) {
+    row(ui, label, |ui| {
+        let width = ui.available_width();
+        let caption_value = match default {
+            Some(caption) if value.is_empty() => caption,
+            _ => value.as_str(),
+        };
+        let button = super::widgets::dropdown_button(ui, caption_value, width);
+        let id = button.id.with("items");
+        let filter_id = button.id.with("filter");
+        if button.clicked() {
+            let items = list();
+            ui.data_mut(|d| {
+                d.insert_temp(id, items);
+                d.insert_temp(filter_id, String::new());
+            });
+        }
+        egui::Popup::menu(&button)
+            .width(width.max(220.))
+            .show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                let mut filter = ui
+                    .data(|d| d.get_temp::<String>(filter_id))
+                    .unwrap_or_default();
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .hint_text(&s.settings_search)
+                        .desired_width(f32::INFINITY),
+                );
+                if !edit.has_focus() && filter.is_empty() {
+                    edit.request_focus();
+                }
+                let items = ui
+                    .data(|d| d.get_temp::<Vec<String>>(id))
+                    .unwrap_or_default();
+                let needle = filter.to_lowercase();
+                let shown: Vec<_> = items
+                    .iter()
+                    .filter(|name| name.to_lowercase().contains(&needle))
+                    .collect();
+                ui.add_space(4.);
+                let height = super::widgets::row_height(ui);
+                if let Some(caption) = default
+                    && super::widgets::option_row(ui, caption, value.is_empty(), None, None)
+                        .clicked()
+                {
+                    value.clear();
+                    ui.close();
+                }
+                egui::ScrollArea::vertical().max_height(260.).show_rows(
+                    ui,
+                    height,
+                    shown.len(),
+                    |ui, range| {
+                        for name in &shown[range] {
+                            let family = typefaces
+                                .then(|| crate::fonts::preview(ui.ctx(), name))
+                                .flatten();
+                            let selected = value.as_str() == name.as_str();
+                            if super::widgets::option_row(ui, name, selected, None, family)
+                                .clicked()
+                            {
+                                *value = (*name).clone();
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+                ui.data_mut(|d| d.insert_temp(filter_id, filter));
+            });
+    });
+}
+
 fn theme_color(
     ui: &mut Ui,
     s: &Strings,
@@ -96,469 +291,1051 @@ fn theme_color(
         });
     });
 }
-fn subsection(ui: &mut Ui, title: &str) {
-    ui.add_space(12.);
-    let accent = ui.visuals().selection.stroke.color;
-    let width = ui.available_width();
-    let response = egui::Frame::new()
-        .fill(accent.gamma_multiply(0.09))
-        .inner_margin(egui::Margin::symmetric(10, 5))
-        .show(ui, |ui| {
-            ui.set_width(width - 20.);
-            ui.label(egui::RichText::new(title).strong().color(accent));
-        })
-        .response;
-    let rect = response.rect;
-    ui.painter()
-        .line_segment([rect.left_top(), rect.left_bottom()], (3., accent));
-    ui.add_space(5.);
+
+fn buttons(ui: &mut Ui, c: &Config, labels: &[&str]) -> Option<usize> {
+    let shown: Vec<_> = labels
+        .iter()
+        .enumerate()
+        .filter(|(_, label)| visible(ui, label))
+        .collect();
+    let mut clicked = None;
+    if !shown.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in shown {
+                if super::widgets::tool_text(ui, c, label).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+    }
+    clicked
 }
 
-fn category(ui: &mut Ui, title: &str) {
-    ui.add_space(9.);
-    let color = ui.visuals().selection.stroke.color;
-    ui.label(egui::RichText::new(title).strong().size(16.).color(color));
-    ui.separator();
-    ui.add_space(3.);
+fn languages() -> Vec<String> {
+    let mut names = vec!["en".to_owned()];
+    if let Ok(entries) = std::fs::read_dir(crate::config::config_dir().join("locales")) {
+        names.extend(entries.flatten().filter_map(|e| {
+            let path = e.path();
+            (path.extension()? == "toml")
+                .then(|| path.file_stem()?.to_str().map(str::to_owned))
+                .flatten()
+        }));
+    }
+    names.sort();
+    names.dedup();
+    names
 }
+
+fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
+    match id {
+        super::styles::TUI => &s.style_tui,
+        super::styles::MODERN => &s.style_modern,
+        _ => id,
+    }
+}
+
+fn integrations(
+    ui: &mut Ui,
+    c: &mut Config,
+    s: &Strings,
+    models: &mut super::widgets::Models,
+    loaded: bool,
+) {
+    use super::widgets;
+    use crate::integrations::ai::PROVIDERS;
+    let p = c.clone();
+    card(ui, &p, &s.git_title, |ui| {
+        toggle(ui, &s.git_enabled, &mut c.git_enabled);
+    });
+    card(ui, &p, &s.ai_assistant, |ui| {
+        toggle(ui, &s.ai_enabled, &mut c.ai_enabled);
+        if !c.ai_enabled {
+            return;
+        }
+        toggles(
+            ui,
+            vec![
+                (&s.ai_inline, &mut c.ai_inline_copilot),
+                (&s.ai_context, &mut c.ai_include_active_context),
+            ],
+        );
+        if !c.ai_include_active_context && c.ai_inline_copilot {
+            ui.weak(&s.ai_privacy);
+        }
+        if visible(ui, &s.ai_url) {
+            ui.add_space(4.);
+            ui.horizontal_wrapped(|ui| {
+                for (label, (url, model, _)) in
+                    [&s.ai_openai, &s.ai_gemini, &s.ai_router, &s.ai_local]
+                        .into_iter()
+                        .zip(PROVIDERS)
+                {
+                    if widgets::tool_text(ui, c, label).clicked() {
+                        if c.ai_base_url.trim_end_matches('/') != url {
+                            c.ai_api_key.clear();
+                        }
+                        c.ai_base_url = url.into();
+                        c.ai_model = model.into();
+                        if loaded {
+                            models.refresh(ui.ctx(), c);
+                        }
+                    }
+                }
+            });
+        }
+        row(ui, &s.ai_url, |ui| {
+            ui.text_edit_singleline(&mut c.ai_base_url);
+        });
+        if visible(ui, &s.ai_model) {
+            ui.label(&s.ai_model);
+            if !loaded {
+                ui.text_edit_singleline(&mut c.ai_model);
+            } else {
+                ui.horizontal(|ui| {
+                    let dashboard = PROVIDERS
+                        .iter()
+                        .position(|p| p.0 == c.ai_base_url.trim().trim_end_matches('/'))
+                        .and_then(|i| {
+                            [
+                                "https://platform.openai.com/usage",
+                                "https://aistudio.google.com/rate-limit",
+                                "https://openrouter.ai/activity",
+                            ]
+                            .get(i)
+                            .copied()
+                        });
+                    let reserve = if dashboard.is_some() {
+                        widgets::label_width(ui, [s.ai_quota.as_str()].into_iter(), 16.)
+                            + ui.spacing().item_spacing.x
+                    } else {
+                        0.
+                    };
+                    let mut model = std::mem::take(&mut c.ai_model);
+                    models.selector(ui, c, s, &mut model, ui.available_width() - reserve);
+                    c.ai_model = model;
+                    if let Some(url) = dashboard
+                        && widgets::tool_text(ui, c, &s.ai_quota).clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                });
+            }
+        }
+        row(ui, &s.ai_api_key, |ui| {
+            ui.horizontal(|ui| {
+                let id = "show_api_key".into();
+                let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.ai_api_key)
+                        .password(!visible)
+                        .desired_width((ui.available_width() - 36.).max(40.)),
+                );
+                let (rect, button) = widgets::tool(ui, c, 25.);
+                let stroke = (1., theme::palette(c).accent);
+                let center = rect.center();
+                ui.painter().add(egui::epaint::EllipseShape::stroke(
+                    center,
+                    egui::vec2(7., 4.),
+                    stroke,
+                ));
+                ui.painter().circle_filled(center, 2., stroke.1);
+                if visible {
+                    let delta = egui::vec2(7., -6.);
+                    ui.painter()
+                        .line_segment([center - delta, center + delta], stroke);
+                }
+                if button
+                    .on_hover_text(if visible { &s.ai_mask } else { &s.ai_reveal })
+                    .clicked()
+                {
+                    ui.data_mut(|d| d.insert_temp(id, !visible));
+                }
+            });
+        });
+        if visible(ui, &s.ai_api_key) {
+            ui.weak(&s.ai_env);
+        }
+    });
+}
+
 pub enum SettingsAction {
     Save,
+    Restart,
     Cancel,
     ClearProject,
+    /// Forget remembered workspace layouts: `true` for every project.
+    ClearState(bool),
+    Notice(String),
 }
 
-pub fn show(ctx: &Context, c: &mut Config, s: &Strings, tab: &mut usize) -> Option<SettingsAction> {
+fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
+    let p = c.clone();
+    card(ui, &p, &s.file_menu, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.auto_save, &mut c.auto_save),
+                (&s.compile_on_save, &mut c.compile_on_save),
+                (&s.remember, &mut c.remember_project_state),
+            ],
+        );
+    });
+    card(ui, &p, &s.discovery, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.hints, &mut c.show_hints_on_startup),
+                (&s.menu_hint, &mut c.show_menu_hint),
+            ],
+        );
+        searchable(ui, s, &s.language, &mut c.language, false, languages);
+    });
+    card(ui, &p, &s.project_state, |ui| {
+        match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {
+            Some(0) => *result = Some(SettingsAction::ClearState(false)),
+            Some(_) => *result = Some(SettingsAction::ClearState(true)),
+            None => {}
+        }
+    });
+    card(ui, &p, &s.settings_file, |ui| {
+        match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
+            Some(0) => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("TOML", &["toml"])
+                    .set_file_name("termtex-settings.toml")
+                    .save_file()
+                {
+                    let written = toml::to_string_pretty(&*c)
+                        .map_err(std::io::Error::other)
+                        .and_then(|text| std::fs::write(&path, text));
+                    if let Err(error) = written {
+                        *result = Some(SettingsAction::Notice(crate::i18n::message(
+                            &s.save_error,
+                            "error",
+                            &error.to_string(),
+                        )));
+                    }
+                }
+            }
+            Some(_) => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("TOML", &["toml"])
+                    .pick_file()
+                {
+                    match std::fs::read_to_string(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| Config::parse(&text).map_err(|e| e.to_string()))
+                    {
+                        Ok(mut imported) => {
+                            imported.recipes = std::mem::take(&mut c.recipes);
+                            *c = imported;
+                        }
+                        Err(error) => {
+                            *result = Some(SettingsAction::Notice(crate::i18n::message(
+                                &s.config_error,
+                                "error",
+                                &error,
+                            )))
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+    });
+}
+
+fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
+    card(ui, &p, &s.behavior, |ui| {
+        choice(
+            ui,
+            &s.mode,
+            &mut c.editor_mode,
+            &[("standard", &s.standard_editor), ("vim", &s.vim_editor)],
+        );
+        row(ui, &s.indent, |ui| {
+            slider(ui, &mut c.indent_width, 1..=32);
+        });
+        toggles(
+            ui,
+            vec![
+                (&s.wrap, &mut c.word_wrap),
+                (&s.line_numbers, &mut c.line_numbers),
+                (&s.relative, &mut c.relative_line_numbers),
+                (&s.enable_snippets, &mut c.snippets_enabled),
+                (&s.show_column_guide, &mut c.show_column_guide),
+            ],
+        );
+        row(ui, &s.column_guide_position, |ui| {
+            slider(ui, &mut c.column_guide_position, 1..=1000);
+        });
+        row(ui, &s.column_guide_width, |ui| {
+            slider(ui, &mut c.column_guide_width, 0.5..=8.0);
+        });
+    });
+    card(ui, &p, &s.caret_settings, |ui| {
+        toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
+        let cursor = theme::palette(c).cursor;
+        theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
+        row(ui, &s.cursor_width, |ui| {
+            slider(ui, &mut c.cursor_width, 1.0..=8.0);
+        });
+        if visible(ui, &s.cursor_width) {
+            ui.weak(&s.vim_block_note);
+        }
+    });
+    card(ui, &p, &s.folding_options, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.fold_part, &mut c.fold_part),
+                (&s.fold_chapter, &mut c.fold_chapter),
+                (&s.fold_section, &mut c.fold_section),
+                (&s.fold_subsection, &mut c.fold_subsection),
+                (&s.fold_subsubsection, &mut c.fold_subsubsection),
+                (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
+                (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
+                (&s.fold_comments, &mut c.fold_comments),
+                (&s.fold_listings, &mut c.fold_listings),
+                (&s.fold_tikz, &mut c.fold_tikz),
+                (&s.fold_math, &mut c.fold_math),
+                (&s.fold_figures, &mut c.fold_figures),
+            ],
+        );
+    });
+    card(ui, &p, &s.typography, |ui| {
+        row(ui, &s.gutter_width, |ui| {
+            slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
+        });
+        searchable(
+            ui,
+            s,
+            &s.editor_font,
+            &mut c.editor_font_family,
+            true,
+            crate::fonts::families,
+        );
+        row(ui, &s.font_size, |ui| {
+            slider(ui, &mut c.editor_font_size, 8.0..=36.0);
+        });
+    });
+}
+
+fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
+    let p = c.clone();
+    if query(ui).is_empty() {
+        heading(ui, &s.global_appearance);
+    }
+    card(ui, &p, &s.ui_style, |ui| {
+        let names = super::styles::names();
+        let items: Vec<(String, &str)> = names
+            .iter()
+            .map(|id| (id.clone(), style_label(s, id)))
+            .collect();
+        let old = c.ui_style.clone();
+        pick(ui, &s.ui_style, &mut c.ui_style, &items);
+        if c.ui_style != old {
+            // Each style keeps its own options; show the new style's set.
+            super::styles::switch(c, &old);
+        }
+        if visible(ui, &s.save_style) {
+            let id = Id::new("new_style_name");
+            let mut name = ui.data(|d| d.get_temp::<Option<String>>(id)).flatten();
+            ui.horizontal_wrapped(|ui| match &mut name {
+                None => {
+                    if super::widgets::tool_text(ui, &p, &s.save_style).clicked() {
+                        name = Some(String::new());
+                    }
+                    if super::widgets::tool_text(ui, &p, &s.export_style_spec).clicked() {
+                        *result = Some(SettingsAction::Notice(match super::styles::export_spec() {
+                            Ok(path) => crate::i18n::message(
+                                &s.style_spec_saved,
+                                "path",
+                                &path.display().to_string(),
+                            ),
+                            Err(error) => crate::i18n::message(
+                                &s.save_error,
+                                "error",
+                                &error.to_string(),
+                            ),
+                        }));
+                    }
+                }
+                Some(text) => {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text(&s.style_name)
+                            .desired_width(160.),
+                    );
+                    if text.is_empty() && !edit.has_focus() {
+                        edit.request_focus();
+                    }
+                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if super::widgets::tool_text(ui, &p, &s.save).clicked() || enter {
+                        match super::styles::save_as(text, c) {
+                            Ok(()) => {
+                                // The new style starts with the current options, so no reload.
+                                c.ui_style = text.trim().to_owned();
+                                name = None;
+                            }
+                            Err(error) => {
+                                *result = Some(SettingsAction::Notice(crate::i18n::message(
+                                    &s.save_error,
+                                    "error",
+                                    &error.to_string(),
+                                )))
+                            }
+                        }
+                    } else if super::widgets::tool_text(ui, &p, &s.cancel).clicked() {
+                        name = None;
+                    }
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(id, name));
+        }
+    });
+    card(ui, &p, &s.appearance, |ui| {
+        let names = theme::names();
+        choice(
+            ui,
+            &s.theme,
+            &mut c.theme,
+            &names
+                .iter()
+                .map(|v| (v.as_str(), v.as_str()))
+                .collect::<Vec<_>>(),
+        );
+        let p = theme::palette(c);
+        for (label, value, base) in [
+            (&s.background, &mut c.bg_color, p.bg),
+            (&s.foreground, &mut c.fg_color, p.fg),
+            (&s.accent, &mut c.accent_color, p.accent),
+            (
+                &s.vim_showcmd,
+                &mut c.vim_showcmd_color,
+                p.fg.gamma_multiply(0.55),
+            ),
+        ] {
+            theme_color(ui, s, label, value, base);
+        }
+    });
+    card(ui, &p, &s.window_card_title, |ui| {
+        pick(
+            ui,
+            &s.window_backdrop,
+            &mut c.window_backdrop,
+            &[
+                (WindowBackdrop::Solid, &s.backdrop_solid),
+                (WindowBackdrop::Acrylic, &s.backdrop_acrylic),
+                (WindowBackdrop::Mica, &s.backdrop_mica),
+            ],
+        );
+        row(ui, &s.opacity, |ui| {
+            slider(ui, &mut c.window_opacity, 0.35..=1.0);
+        });
+        row(ui, &s.backdrop_noise, |ui| {
+            slider(ui, &mut c.backdrop_noise, 0.0..=1.0);
+        });
+        choice(
+            ui,
+            &s.controls,
+            &mut c.window_controls_style,
+            &[
+                ("auto", &s.match_style),
+                ("dots", &s.dots),
+                ("mac", &s.mac),
+                ("symbols", &s.symbols),
+            ],
+        );
+        toggle(ui, &s.always_on_top, &mut c.always_on_top);
+        pick(
+            ui,
+            &s.always_on_top_indicator,
+            &mut c.always_on_top_indicator,
+            &[
+                (PinIndicator::Glow, &s.pin_indicator_glow),
+                (PinIndicator::Circle, &s.pin_indicator_circle),
+            ],
+        );
+        pick(
+            ui,
+            &s.project_tree_side,
+            &mut c.project_tree_side,
+            &[
+                (PaneSide::Left, &s.side_left),
+                (PaneSide::Right, &s.side_right),
+            ],
+        );
+        pick(
+            ui,
+            &s.pdf_viewer_side,
+            &mut c.pdf_viewer_side,
+            &[
+                (PaneSide::Left, &s.side_left),
+                (PaneSide::Right, &s.side_right),
+            ],
+        );
+    });
+    card(ui, &p, &s.tabs_card, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.editor_tabs, &mut c.enable_editor_tabs),
+                (&s.viewer_tabs, &mut c.enable_viewer_tabs),
+            ],
+        );
+        if !c.enable_editor_tabs && !c.enable_viewer_tabs {
+            pick(
+                ui,
+                &s.f4_action,
+                &mut c.f4_action,
+                &[
+                    (F4Action::Default, &s.f4_toggle_tabs),
+                    (F4Action::None, &s.f4_nothing),
+                    (F4Action::ToggleProblems, &s.problems),
+                    (F4Action::ToggleProjectTree, &s.tree),
+                    (F4Action::CompileDraft, &s.draft_run),
+                    (F4Action::OpenGit, &s.git_title),
+                    (F4Action::OpenAi, &s.ai_assistant),
+                ],
+            );
+        }
+    });
+    card(ui, &p, &s.typography, |ui| {
+        let style_font = super::styles::active(c).default_ui_font().0;
+        let default = crate::i18n::message(&s.style_default_font, "font", style_font);
+        searchable_with_default(
+            ui,
+            s,
+            &s.gui_font,
+            &mut c.interface_font,
+            true,
+            Some(&default),
+            crate::fonts::families,
+        );
+        row(ui, &s.font_size, |ui| {
+            slider(ui, &mut c.ui_font_size, 8.0..=96.0);
+        });
+        choice(
+            ui,
+            &s.icon_style_label,
+            &mut c.icon_style,
+            &[
+                ("match", &s.match_style),
+                ("vector", &s.icons_vector),
+                ("ascii", &s.icons_ascii),
+                ("symbols", &s.icons_symbols),
+            ],
+        );
+    });
+    if query(ui).is_empty() {
+        heading(ui, &s.style_options);
+    }
+    let title = format!("{} \u{2014} {}", s.style_options, style_label(s, &c.ui_style));
+    card(ui, &p, &title, |ui| style_options(ui, c, s));
+}
+
+/// Controls declared by the active style's `schema()`; saved to `styles/<id>.toml`.
+fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    use super::styles::{ParamKind, option_label, param_label, read, write};
+    let style = super::styles::active(c);
+    for spec in style.schema() {
+        if let Some((key, value)) = spec.when
+            && read(c, key).as_ref().and_then(|v| v.as_str()) != Some(value)
+        {
+            continue;
+        }
+        let label = param_label(s, spec.key);
+        let Some(current) = read(c, spec.key) else {
+            continue;
+        };
+        match spec.kind {
+            ParamKind::Slider { min, max, integer } => {
+                let mut value = current
+                    .as_float()
+                    .or_else(|| current.as_integer().map(|i| i as f64))
+                    .unwrap_or(min);
+                let before = value;
+                row(ui, label, |ui| {
+                    slider(ui, &mut value, min..=max);
+                });
+                if value != before {
+                    let value = if integer {
+                        toml::Value::Integer(value.round() as i64)
+                    } else {
+                        toml::Value::Float(value)
+                    };
+                    write(c, spec.key, &value);
+                }
+            }
+            ParamKind::Toggle => {
+                let mut value = current.as_bool().unwrap_or_default();
+                toggle(ui, label, &mut value);
+                if Some(value) != current.as_bool() {
+                    write(c, spec.key, &toml::Value::Boolean(value));
+                }
+            }
+            ParamKind::Select(options) => {
+                let mut value = current.as_str().unwrap_or_default().to_owned();
+                let items: Vec<(String, &str)> = options
+                    .iter()
+                    .map(|o| ((*o).to_owned(), option_label(s, o)))
+                    .collect();
+                pick(ui, label, &mut value, &items);
+                if Some(value.as_str()) != current.as_str() {
+                    write(c, spec.key, &toml::Value::String(value));
+                }
+            }
+        }
+    }
+}
+
+fn latex(
+    ui: &mut Ui,
+    ctx: &Context,
+    c: &mut Config,
+    s: &Strings,
+    result: &mut Option<SettingsAction>,
+) {
+    let p = c.clone();
+    card(ui, &p, &s.latex_mode, |ui| {
+        toggle(ui, &s.fast_mode_enabled, &mut c.fast_mode_enabled);
+        if visible(ui, &s.compiler_mode) {
+            ui.horizontal(|ui| {
+                for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)] {
+                    if super::widgets::choice_button(ui, &p, label, c.inline_preview == mode)
+                        .clicked()
+                    {
+                        c.inline_preview = mode;
+                    }
+                }
+            });
+        }
+    });
+    card(ui, &p, &s.compiler_mode, |ui| {
+        choice(
+            ui,
+            &s.tex_distribution,
+            &mut c.tex_distribution,
+            &[
+                ("Auto", &s.tex_auto),
+                ("MiKTeX", &s.tex_miktex),
+                ("TeX Live", &s.tex_live),
+                ("Custom", &s.tex_custom),
+            ],
+        );
+        if c.tex_distribution == "Custom" {
+            row(ui, &s.tex_bin, |ui| {
+                ui.text_edit_singleline(&mut c.tex_custom_bin_dir);
+            });
+        }
+        let mut items = vec![("last_used", s.last_used.as_str())];
+        items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
+        choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
+        toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
+    });
+    card(ui, &p, &s.draft_options, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.draft_show_images, &mut c.draft_show_images),
+                (&s.draft_show_tikz, &mut c.draft_show_tikz),
+                (&s.draft_show_tables, &mut c.draft_show_tables),
+                (&s.draft_show_listings, &mut c.draft_show_listings),
+                (&s.draft_resolve_references, &mut c.draft_resolve_references),
+            ],
+        );
+    });
+    card(ui, &p, &s.cache_options, |ui| {
+        if visible(ui, &s.cache_options) {
+            if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
+                ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
+            }
+            ui.horizontal_wrapped(|ui| {
+                use crate::compiler::runner;
+                if super::widgets::tool_text(ui, &p, &s.clean_build).clicked() {
+                    *result = Some(SettingsAction::ClearProject);
+                }
+                let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
+                let id = Id::new("settings_cache_usage");
+                let cached = ctx.data(|data| data.get_temp::<String>(id));
+                let label = if !clear && let Some(label) = cached {
+                    label
+                } else {
+                    let result = if clear {
+                        runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                    } else {
+                        runner::cache_usage()
+                    };
+                    let label = match result {
+                        Ok(bytes) => format!(
+                            "{}: {:.1} {}",
+                            s.cache_usage,
+                            bytes as f64 / 1048576.,
+                            s.cache_unit
+                        ),
+                        Err(error) => format!("{}: {}", s.cache_error, error),
+                    };
+                    ctx.data_mut(|data| data.insert_temp(id, label.clone()));
+                    label
+                };
+                ui.label(label);
+            });
+        }
+        toggles(
+            ui,
+            vec![
+                (&s.auto_prune_build_cache, &mut c.auto_prune_build_cache),
+                (&s.precompile_preamble, &mut c.precompile_preamble),
+                (&s.tikz_externalize, &mut c.tikz_externalize),
+            ],
+        );
+    });
+    card(ui, &p, &s.images, |ui| {
+        if c.remember_project_state && visible(ui, &s.images) {
+            ui.weak(&s.per_project_images);
+        }
+        row(ui, &s.image_default_dir, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut c.image_default_dir)
+                    .desired_width(ui.available_width()),
+            );
+        });
+        choice(
+            ui,
+            &s.image_placement,
+            &mut c.image_placement,
+            &["htbp", "H", "ht", "hb", "h!", "tbp", "p"].map(|v| (v, v)),
+        );
+        row(ui, &s.image_default_width, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut c.image_default_width)
+                    .desired_width(ui.available_width()),
+            );
+        });
+        toggles(
+            ui,
+            vec![
+                (&s.image_include_caption, &mut c.image_include_caption),
+                (&s.image_include_label, &mut c.image_include_label),
+            ],
+        );
+    });
+    card(ui, &p, &s.toggle_preview, |ui| {
+        toggle(ui, &s.render, &mut c.fast_render_enabled);
+        for (label, value) in [
+            (&s.equation_alignment, &mut c.equation_alignment),
+            (&s.title_alignment, &mut c.title_alignment),
+            (&s.author_alignment, &mut c.author_alignment),
+            (&s.date_alignment, &mut c.date_alignment),
+            (&s.caption_alignment, &mut c.caption_alignment),
+        ] {
+            choice(
+                ui,
+                label,
+                value,
+                &[("left", &s.alignment_left), ("center", &s.alignment_center)],
+            );
+        }
+        row(ui, &s.fast_comment_opacity, |ui| {
+            slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
+        });
+    });
+}
+
+fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
+    card(ui, &p, &s.pdf_display, |ui| {
+        toggle(ui, &s.pdf_viewer_enabled, &mut c.pdf_viewer_enabled);
+        choice(
+            ui,
+            &s.pdf_layout,
+            &mut c.pdf_view_mode,
+            &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
+        );
+        toggles(
+            ui,
+            vec![
+                (&s.pdf_border, &mut c.pdf_show_border),
+                (&s.match_opacity, &mut c.pdf_match_interface_opacity),
+            ],
+        );
+        if !c.pdf_match_interface_opacity {
+            row(ui, &s.pdf_opacity, |ui| {
+                slider(ui, &mut c.pdf_opacity, 0.0..=1.);
+            });
+        }
+        choice(
+            ui,
+            &s.pdf_strip,
+            &mut c.pdf_status_mode,
+            &[
+                ("theme", &s.match_theme),
+                ("canvas", &s.match_canvas),
+                ("page", &s.pdf_match),
+            ],
+        );
+    });
+    card(ui, &p, &s.pdf_colors, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.recolor, &mut c.pdf_recolor_enabled),
+                (&s.invert_colors, &mut c.pdf_invert_colors),
+            ],
+        );
+        for (label, color, follow) in [
+            (
+                &s.foreground,
+                &mut c.pdf_fg_color,
+                &mut c.pdf_fg_match_theme,
+            ),
+            (
+                &s.background,
+                &mut c.pdf_bg_color,
+                &mut c.pdf_bg_match_theme,
+            ),
+        ] {
+            row(ui, label, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!*follow, |ui| {
+                        ui.color_edit_button_srgba_unmultiplied(color);
+                    });
+                    ui.checkbox(follow, &s.match_theme);
+                });
+            });
+        }
+        row(ui, &s.pdf_selection_color, |ui| {
+            ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
+        });
+    });
+    card(ui, &p, &s.canvas, |ui| {
+        toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
+        if !c.pdf_canvas_match_theme {
+            toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
+        }
+        if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
+            row(ui, &s.background, |ui| {
+                ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
+            });
+        }
+    });
+}
+
+/// VS Code-style category rail; returns the clicked category.
+fn rail(ui: &mut Ui, c: &Config, labels: &[&str], tab: usize, searching: bool) -> Option<usize> {
+    let p = theme::palette(c);
+    let mut clicked = None;
+    for (index, label) in labels.iter().enumerate() {
+        let active = index == tab && !searching;
+        let response = super::widgets::row(ui, label, "", None);
+        if active {
+            let r = response.rect;
+            let radius = super::styles::active(c).button_radius(c).min(4);
+            ui.painter()
+                .rect_filled(r, radius, p.accent.gamma_multiply(0.14));
+            ui.painter()
+                .vline(r.left() + 1., r.y_range(), (2., p.accent));
+        }
+        if response.clicked() {
+            clicked = Some(index);
+        }
+    }
+    clicked
+}
+
+pub fn show(
+    ctx: &Context,
+    c: &mut Config,
+    s: &Strings,
+    tab: &mut usize,
+    loaded: crate::config::Modules,
+    models: &mut super::widgets::Models,
+) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
     let available_rect = ctx.content_rect();
-    let frame = egui::Frame::popup(&ctx.global_style());
+    let p = theme::palette(c);
+    let frame = super::styles::active(c).modal_frame(&ctx.global_style(), p);
     let height = (available_rect.height() - 32. - frame.total_margin().sum().y).max(0.);
-    let modal = egui::Modal::new("settings".into()).show(ctx, |ui| {
-        ui.set_max_height(height);
-        ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 560.));
-        ui.add_space(4.);
-        egui::ScrollArea::horizontal()
-            .id_salt("settings_tabs")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let palette = theme::palette(c);
-                    for (index, label) in [
-                        &s.general,
-                        &s.editor_tab,
-                        &s.interface,
-                        &s.latex_menu,
-                        &s.pdf_viewer_tab,
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        if super::widgets::tab(ui, palette, label, *tab == index).clicked() {
-                            *tab = index;
-                        }
-                    }
-                });
+    let modal = egui::Modal::new("settings".into())
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_max_height(height);
+            ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 760.));
+            if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
+                // Search box, text inputs, number fields and dropdowns.
+                let w = &mut ui.visuals_mut().widgets;
+                w.inactive.bg_stroke = rest;
+                w.hovered.bg_stroke = hover;
+            }
+            let mut search = ui
+                .data(|d| d.get_temp::<String>(Id::new("settings_search_text")))
+                .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::singleline(&mut search)
+                    .hint_text(&s.settings_search)
+                    .margin(egui::vec2(8., 5.))
+                    .desired_width(f32::INFINITY),
+            );
+            let q = search.trim().to_lowercase();
+            ui.data_mut(|d| {
+                d.insert_temp(Id::new("settings_search_text"), search);
+                d.insert_temp(Id::new(QUERY), q.clone());
             });
-        ui.separator();
-        let footer = ui
-            .spacing()
-            .interact_size
-            .y
-            .max(c.ui_font_size * 1.4)
-            .ceil()
-            + ui.spacing().item_spacing.y;
-        super::widgets::hover_scrollbar(ui, c.scrollbar_width);
-        egui::ScrollArea::vertical()
-            .id_salt(("settings_body", *tab))
-            .min_scrolled_height(0.)
-            .max_height((ui.available_height() - footer).max(0.))
-            .auto_shrink([false, false])
-            .show(ui, |ui| match *tab {
-                0 => {
-                    category(ui, &s.file_menu);
-                    toggle(ui, &s.auto_save, &mut c.auto_save);
-                    toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
-                    toggle(ui, &s.remember, &mut c.remember_project_state);
-                    category(ui, &s.discovery);
-                    toggle(ui, &s.hints, &mut c.show_hints_on_startup);
-                    row(ui, &s.language, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.language)
-                                .desired_width(ui.available_width()),
-                        );
-                    });
-                }
-                1 => {
-                    category(ui, &s.behavior);
-                    choice(
-                        ui,
-                        &s.mode,
-                        &mut c.editor_mode,
-                        &[("standard", &s.standard_editor), ("vim", &s.vim_editor)],
-                    );
-                    row(ui, &s.indent, |ui| {
-                        slider(ui, &mut c.indent_width, 1..=32);
-                    });
-                    for (label, value) in [
-                        (&s.wrap, &mut c.word_wrap),
-                        (&s.line_numbers, &mut c.line_numbers),
-                        (&s.relative, &mut c.relative_line_numbers),
-                        (&s.enable_snippets, &mut c.snippets_enabled),
-                    ] {
-                        toggle(ui, label, value);
-                    }
-                    toggle(ui, &s.show_column_guide, &mut c.show_column_guide);
-                    row(ui, &s.column_guide_position, |ui| {
-                        slider(ui, &mut c.column_guide_position, 1..=1000);
-                    });
-                    row(ui, &s.column_guide_width, |ui| {
-                        slider(ui, &mut c.column_guide_width, 0.5..=8.0);
-                    });
-                    category(ui, &s.caret_settings);
-                    toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
-                    let cursor = theme::palette(c).cursor;
-                    theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
-                    category(ui, &s.folding_options);
-                    for (label, value) in [
-                        (&s.fold_part, &mut c.fold_part),
-                        (&s.fold_chapter, &mut c.fold_chapter),
-                        (&s.fold_section, &mut c.fold_section),
-                        (&s.fold_subsection, &mut c.fold_subsection),
-                        (&s.fold_subsubsection, &mut c.fold_subsubsection),
-                        (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
-                        (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
-                        (&s.fold_comments, &mut c.fold_comments),
-                        (&s.fold_listings, &mut c.fold_listings),
-                        (&s.fold_tikz, &mut c.fold_tikz),
-                        (&s.fold_math, &mut c.fold_math),
-                        (&s.fold_figures, &mut c.fold_figures),
-                    ] {
-                        toggle(ui, label, value);
-                    }
-
-                    category(ui, &s.typography);
-
-                    row(ui, &s.gutter_width, |ui| {
-                        slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
-                    });
-
-                    row(ui, &s.editor_font, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.editor_font_family)
-                                .desired_width(ui.available_width()),
-                        );
-                        slider(ui, &mut c.editor_font_size, 8.0..=36.0);
-                    });
-                }
-                2 => {
-                    category(ui, &s.appearance);
-                    toggle(ui, &s.editor_tabs, &mut c.enable_editor_tabs);
-                    toggle(ui, &s.viewer_tabs, &mut c.enable_viewer_tabs);
-                    row(ui, &s.tab_sizing, |ui| {
-                        use crate::config::TabSizing;
+            let searching = !q.is_empty();
+            if c.modules() != loaded {
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .stroke((1., p.border))
+                    .inner_margin(5.)
+                    .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            for (mode, label) in [
-                                (TabSizing::FitText, &s.fit_text),
-                                (TabSizing::EqualWidth, &s.equal_width),
-                            ] {
-                                if super::widgets::choice_button(ui, c, label, c.tab_sizing == mode)
-                                    .clicked()
-                                {
-                                    c.tab_sizing = mode;
+                            ui.label(&s.restart_required);
+                            ui.add_enabled_ui(c.valid_width(), |ui| {
+                                if super::widgets::tool_text(ui, c, &s.restart_now).clicked() {
+                                    result = Some(SettingsAction::Restart);
+                                }
+                                if super::widgets::tool_text(ui, c, &s.later).clicked() {
+                                    result = Some(SettingsAction::Save);
+                                }
+                            });
+                        });
+                    });
+            }
+            let footer = super::widgets::row_height(ui).ceil() + ui.spacing().item_spacing.y;
+            let body_height = (ui.available_height() - footer).max(0.);
+            let labels = [
+                s.general.as_str(),
+                &s.editor_tab,
+                &s.appearance_tab,
+                &s.latex_build_tab,
+                &s.pdf_viewer_tab,
+                &s.integrations,
+            ];
+            // Sized from the widest rendered category so no name is clipped.
+            let rail_width = (super::widgets::rows_width(ui, labels.iter().copied()) + 8.)
+                .min(ui.available_width() * 0.45);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(rail_width, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(rail_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_rail")
+                            .max_height(body_height)
+                            .show(ui, |ui| {
+                                if let Some(index) = rail(ui, c, &labels, *tab, searching) {
+                                    *tab = index;
+                                    ui.data_mut(|d| {
+                                        d.remove_temp::<String>(Id::new("settings_search_text"))
+                                    });
+                                }
+                            });
+                    },
+                );
+                let x = ui.cursor().left() - ui.spacing().item_spacing.x * 0.5;
+                ui.painter().vline(
+                    x,
+                    ui.min_rect().top()..=ui.min_rect().top() + body_height,
+                    (1., p.border),
+                );
+                ui.vertical(|ui| {
+                    super::widgets::hover_scrollbar(ui, c.scrollbar_width);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings_body", *tab, searching))
+                        .min_scrolled_height(0.)
+                        .max_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let pages: Vec<usize> = if searching {
+                                (0..6).collect()
+                            } else {
+                                vec![*tab]
+                            };
+                            for page in pages {
+                                match page {
+                                    0 => general(ui, c, s, &mut result),
+                                    1 => editor(ui, c, s),
+                                    2 => appearance(ui, c, s, &mut result),
+                                    3 => latex(ui, ctx, c, s, &mut result),
+                                    4 => pdf(ui, c, s),
+                                    _ => integrations(ui, c, s, models, loaded.ai),
                                 }
                             }
                         });
-                    });
-                    choice(
-                        ui,
-                        &s.tool_style,
-                        &mut c.toolbar_style,
-                        &[
-                            ("filled", &s.tool_filled),
-                            ("contour", &s.tool_contour),
-                            ("ascii", &s.tool_ascii),
-                        ],
-                    );
-                    row(ui, &s.rounding, |ui| {
-                        slider(ui, &mut c.corner_radius, 0..=12);
-                    });
-                    let names = theme::names();
-                    choice(
-                        ui,
-                        &s.theme,
-                        &mut c.theme,
-                        &names
-                            .iter()
-                            .map(|v| (v.as_str(), v.as_str()))
-                            .collect::<Vec<_>>(),
-                    );
-                    choice(
-                        ui,
-                        &s.scrollbar,
-                        &mut c.scrollbar_mode,
-                        &[
-                            ("always", &s.always),
-                            ("hover", &s.hover),
-                            ("hidden", &s.hidden),
-                        ],
-                    );
-                    row(ui, &s.scroll_width, |ui| {
-                        slider(ui, &mut c.scrollbar_width, 2.0..=24.0);
-                    });
-                    row(ui, &s.opacity, |ui| {
-                        slider(ui, &mut c.window_opacity, 0.35..=1.0);
-                    });
-                    let p = theme::palette(c);
-                    for (label, value, base) in [
-                        (&s.background, &mut c.bg_color, p.bg),
-                        (&s.foreground, &mut c.fg_color, p.fg),
-                        (&s.accent, &mut c.accent_color, p.accent),
-                        (
-                            &s.vim_showcmd,
-                            &mut c.vim_showcmd_color,
-                            p.fg.gamma_multiply(0.55),
-                        ),
-                    ] {
-                        theme_color(ui, s, label, value, base);
-                    }
-                    for (label, value, max) in [
-                        (&s.padding, &mut c.padding, 48.),
-                        (&s.border, &mut c.border_width, 8.),
-                    ] {
-                        row(ui, label, |ui| {
-                            slider(ui, value, 0.0..=max);
-                        });
-                    }
-
-                    category(ui, &s.typography);
-                    row(ui, &s.gui_font, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.ui_font_family)
-                                .desired_width(ui.available_width()),
-                        );
-                        slider(ui, &mut c.ui_font_size, 8.0..=96.0);
-                    });
-                    category(ui, &s.discovery);
-                    choice(
-                        ui,
-                        &s.controls,
-                        &mut c.window_controls_style,
-                        &[
-                            ("dots_9x9", &s.dots),
-                            ("mac", &s.mac),
-                            ("symbols", &s.symbols),
-                        ],
-                    );
-                    toggle(ui, &s.always_on_top, &mut c.always_on_top);
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !c.valid_width() {
+                    ui.label(&s.width_error);
                 }
-                3 => {
-                    category(ui, &s.latex_mode);
-                    ui.horizontal(|ui| {
-                        for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)]
-                        {
-                            if super::widgets::choice_button(ui, c, label, c.inline_preview == mode)
-                                .clicked()
-                            {
-                                c.inline_preview = mode;
-                            }
-                        }
-                    });
-                    category(ui, &s.compiler_mode);
-                    let mut items = vec![("last_used", s.last_used.as_str())];
-                    items.extend(c.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
-                    choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
-                    toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
-                    category(ui, &s.draft_options);
-                    toggle(ui, &s.draft_show_images, &mut c.draft_show_images);
-                    toggle(ui, &s.draft_show_tikz, &mut c.draft_show_tikz);
-                    toggle(ui, &s.draft_show_tables, &mut c.draft_show_tables);
-                    toggle(ui, &s.draft_show_listings, &mut c.draft_show_listings);
-                    toggle(
-                        ui,
-                        &s.draft_resolve_references,
-                        &mut c.draft_resolve_references,
-                    );
-                    ui.add_space(9.);
-                    let expanded = ui
-                        .horizontal_wrapped(|ui| {
-                            let color = ui.visuals().selection.stroke.color;
-                            ui.label(
-                                egui::RichText::new(&s.cache_options)
-                                    .strong()
-                                    .size(16.)
-                                    .color(color),
-                            );
-                            super::widgets::info_badge(ui, c, &s.cache_badge, &s.cache_info)
-                        })
-                        .inner;
-                    if expanded {
-                        ui.add(egui::Label::new(&s.cache_info).wrap());
-                    }
-                    ui.separator();
-                    toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
-                    ui.horizontal_wrapped(|ui| {
-                        use crate::compiler::runner;
-                        if super::widgets::tool_text(ui, c, &s.clean_build).clicked() {
-                            result = Some(SettingsAction::ClearProject);
-                        }
-                        let clear = super::widgets::tool_text(ui, c, &s.clear_caches).clicked();
-                        let id = egui::Id::new("settings_cache_usage");
-                        let cached = ctx.data(|data| data.get_temp::<String>(id));
-                        let label = if !clear && let Some(label) = cached {
-                            label
-                        } else {
-                            let result = if clear {
-                                runner::clear_build_caches().and_then(|_| runner::cache_usage())
-                            } else {
-                                runner::cache_usage()
-                            };
-                            let label = match result {
-                                Ok(bytes) => format!(
-                                    "{}: {:.1} {}",
-                                    s.cache_usage,
-                                    bytes as f64 / 1048576.,
-                                    s.cache_unit
-                                ),
-                                Err(error) => format!("{}: {}", s.cache_error, error),
-                            };
-                            ctx.data_mut(|data| data.insert_temp(id, label.clone()));
-                            label
-                        };
-                        ui.label(label);
-                    });
-                    toggle(ui, &s.precompile_preamble, &mut c.precompile_preamble);
-                    toggle(ui, &s.tikz_externalize, &mut c.tikz_externalize);
-                    subsection(ui, &s.images);
-                    row(ui, &s.image_default_dir, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.image_default_dir)
-                                .desired_width(ui.available_width()),
-                        );
-                    });
-                    choice(
-                        ui,
-                        &s.image_placement,
-                        &mut c.image_placement,
-                        &["htbp", "H", "ht", "hb", "h!", "tbp", "p"].map(|v| (v, v)),
-                    );
-                    row(ui, &s.image_default_width, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.image_default_width)
-                                .desired_width(ui.available_width()),
-                        );
-                    });
-                    toggle(ui, &s.image_include_caption, &mut c.image_include_caption);
-                    toggle(ui, &s.image_include_label, &mut c.image_include_label);
-                    category(ui, &s.toggle_preview);
-                    toggle(ui, &s.render, &mut c.fast_render_enabled);
-                    subsection(ui, &s.alignment_settings);
-                    for (label, value) in [
-                        (&s.equation_alignment, &mut c.equation_alignment),
-                        (&s.title_alignment, &mut c.title_alignment),
-                        (&s.author_alignment, &mut c.author_alignment),
-                        (&s.date_alignment, &mut c.date_alignment),
-                        (&s.caption_alignment, &mut c.caption_alignment),
-                    ] {
-                        choice(
-                            ui,
-                            label,
-                            value,
-                            &[("left", &s.alignment_left), ("center", &s.alignment_center)],
-                        );
-                    }
-                    row(ui, &s.fast_comment_opacity, |ui| {
-                        slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
-                    });
+                if ui
+                    .add_enabled_ui(c.valid_width(), |ui| {
+                        super::widgets::primary(ui, c, &s.save)
+                    })
+                    .inner
+                    .clicked()
+                    || (shortcut && c.valid_width())
+                {
+                    result = Some(SettingsAction::Save)
                 }
-                _ => {
-                    category(ui, &s.pdf_display);
-                    choice(
-                        ui,
-                        &s.pdf_layout,
-                        &mut c.pdf_view_mode,
-                        &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
-                    );
-                    toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
-                    toggle(ui, &s.match_opacity, &mut c.pdf_match_interface_opacity);
-                    if !c.pdf_match_interface_opacity {
-                        row(ui, &s.pdf_opacity, |ui| {
-                            slider(ui, &mut c.pdf_opacity, 0.0..=1.);
-                        });
-                    }
-                    choice(
-                        ui,
-                        &s.pdf_strip,
-                        &mut c.pdf_status_mode,
-                        &[
-                            ("theme", &s.match_theme),
-                            ("canvas", &s.match_canvas),
-                            ("page", &s.pdf_match),
-                        ],
-                    );
-                    category(ui, &s.pdf_colors);
-                    toggle(ui, &s.recolor, &mut c.pdf_recolor_enabled);
-                    toggle(ui, &s.invert_colors, &mut c.pdf_invert_colors);
-                    for (label, color, follow) in [
-                        (
-                            &s.foreground,
-                            &mut c.pdf_fg_color,
-                            &mut c.pdf_fg_match_theme,
-                        ),
-                        (
-                            &s.background,
-                            &mut c.pdf_bg_color,
-                            &mut c.pdf_bg_match_theme,
-                        ),
-                    ] {
-                        row(ui, label, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_enabled_ui(!*follow, |ui| {
-                                    ui.color_edit_button_srgba_unmultiplied(color);
-                                });
-                                ui.checkbox(follow, &s.match_theme);
-                            });
-                        });
-                    }
-                    row(ui, &s.pdf_selection_color, |ui| {
-                        ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
-                    });
-                    category(ui, &s.canvas);
-                    toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
-                    if !c.pdf_canvas_match_theme {
-                        toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
-                    }
-                    if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
-                        row(ui, &s.background, |ui| {
-                            ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
-                        });
-                    }
+                if super::widgets::tool_text(ui, c, &s.cancel).clicked() {
+                    result = Some(SettingsAction::Cancel)
                 }
             });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !c.valid_width() {
-                ui.label(&s.width_error);
-            }
-            if ui
-                .add_enabled_ui(c.valid_width(), |ui| {
-                    super::widgets::tool_text(ui, c, &s.save)
-                })
-                .inner
-                .clicked()
-                || (shortcut && c.valid_width())
-            {
-                result = Some(SettingsAction::Save)
-            }
-            if super::widgets::tool_text(ui, c, &s.cancel).clicked() {
-                result = Some(SettingsAction::Cancel)
-            }
         });
-    });
+    ctx.data_mut(|d| d.remove_temp::<String>(Id::new(QUERY)));
     let result = result.or_else(|| modal.should_close().then_some(SettingsAction::Cancel));
+    if matches!(
+        result,
+        Some(SettingsAction::Save | SettingsAction::Restart | SettingsAction::Cancel)
+    ) {
+        ctx.data_mut(|d| {
+            d.remove_temp::<String>(Id::new("settings_search_text"));
+            d.remove_temp::<Option<String>>(Id::new("new_style_name"));
+        });
+    }
+    if result.is_some() || *tab != 5 {
+        *models = Default::default();
+        ctx.data_mut(|d| d.remove::<bool>("show_api_key".into()));
+    }
     if result.is_some() || *tab != 3 {
-        ctx.data_mut(|data| data.remove::<String>(egui::Id::new("settings_cache_usage")));
+        ctx.data_mut(|data| data.remove::<String>(Id::new("settings_cache_usage")));
     }
     result
 }
 
+#[test]
+fn search_filters_rows_and_prints_section_headings_once() {
+    let ctx = Context::default();
+    let strings = Strings::default();
+    let mut config = Config::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(480.);
+        ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "relative".to_owned()));
+        editor(ui, &mut config, &strings);
+        ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "zzz-none".to_owned()));
+        let before = ui.min_rect().height();
+        pdf(ui, &mut config, &strings);
+        assert_eq!(ui.min_rect().height(), before);
+    });
+    let texts: Vec<String> = output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    output.textures_delta.clear();
+    assert!(texts.contains(&strings.relative), "{texts:?}");
+    assert_eq!(texts.iter().filter(|t| **t == strings.behavior).count(), 1);
+    assert!(!texts.contains(&strings.wrap));
+    assert!(!texts.contains(&strings.folding_options));
+}
 #[test]
 fn settings_controls_share_horizontal_edges() {
     let ctx = Context::default();
@@ -593,7 +1370,7 @@ fn settings_tabs_fit_short_windows() {
     let ctx = Context::default();
     let mut config = Config::default();
     let strings = Strings::default();
-    for mut tab in 0..5 {
+    for mut tab in 0..6 {
         for height in [640., 240., 240.] {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -603,7 +1380,14 @@ fn settings_tabs_fit_short_windows() {
                 ..Default::default()
             };
             ctx.run_ui(input, |_| {
-                show(&ctx, &mut config, &strings, &mut tab);
+                show(
+                    &ctx,
+                    &mut config,
+                    &strings,
+                    &mut tab,
+                    Config::default().modules(),
+                    &mut Default::default(),
+                );
             })
             .textures_delta
             .clear();
