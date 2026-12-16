@@ -454,11 +454,7 @@ impl Panel {
             rule(ui);
             let bounds = ui.available_rect_before_wrap();
             let gap = ui.spacing().item_spacing.y;
-            let actions = ui
-                .spacing()
-                .interact_size
-                .y
-                .max(c.ui_font_size * 1.4)
+            let actions = widgets::row_height(ui)
                 .max(ui.text_style_height(&egui::TextStyle::Body))
                 + 2.;
             let prompt_height = (ui.text_style_height(&egui::TextStyle::Body) * 3. + 12.)
@@ -727,7 +723,10 @@ fn prompt(
                 .open(true)
                 .align(egui::RectAlign::TOP_START)
                 .width(output.response.rect.width())
+                // The style's popup frame, as in every other dropdown.
+                .frame(egui::Frame::menu(&ui.ctx().global_style()))
                 .show(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
                     ScrollArea::vertical().max_height(160.).show(ui, |ui| {
                         for name in candidates.files(ui.ctx(), p, root) {
                             if !name.to_lowercase().contains(&query) {

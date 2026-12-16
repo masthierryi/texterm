@@ -33,8 +33,15 @@ pub fn actions(
     let size = c.ui_font_size;
     let outline = |ui: &mut Ui, width| super::widgets::tool(ui, c, width);
     if c.inline_preview {
-        let (rect, response) = outline(ui, size * 3.35);
-        super::widgets::paint(
+        let terminal = super::styles::active(c).terminal_labels();
+        let width = if terminal && c.toolbar_style == "ascii" {
+            // `[x] [R]`: the text indicator plus the label, cell by cell.
+            size * 0.62 * (4 + s.render_ascii.chars().count()) as f32 + 16.
+        } else {
+            size * 3.35
+        };
+        let (rect, response) = outline(ui, width);
+        let end = super::widgets::paint(
             ui,
             rect.left_center() + egui::vec2(10., 0.),
             Some(c.fast_render_enabled),
@@ -42,8 +49,8 @@ pub fn actions(
         let center = rect.center() + egui::vec2(size * 0.4, 0.);
         if c.toolbar_style == "ascii" {
             ui.painter().text(
-                center,
-                egui::Align2::CENTER_CENTER,
+                egui::pos2(end + 4., rect.center().y),
+                egui::Align2::LEFT_CENTER,
                 &s.render_ascii,
                 egui::FontId::monospace(size),
                 accent,
@@ -108,17 +115,27 @@ pub fn actions(
                     .align_alternatives(&[egui::RectAlign::TOP_START])
                     .frame(super::styles::active(c).popup_frame(ui.style(), palette))
                     .show(|ui| {
-                        let width = super::widgets::label_width(
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        let width = super::widgets::rows_width(
                             ui,
                             c.recipes.iter().map(|r| r.name.as_str()),
-                            40.,
-                        );
+                        ) + 12.;
                         ui.set_width(width.min(ui.ctx().content_rect().width() - 32.));
+                        let current = c.selected_recipe().name.clone();
                         egui::ScrollArea::vertical()
                             .max_height(height)
                             .show(ui, |ui| {
                                 for entry in &c.recipes {
-                                    if super::widgets::item(ui, &entry.name).clicked() {
+                                    let selected = entry.name == current;
+                                    if super::widgets::option_row(
+                                        ui,
+                                        &entry.name,
+                                        selected,
+                                        None,
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         recipe = Some(entry.name.clone());
                                         ui.close();
                                     }

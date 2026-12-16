@@ -2321,6 +2321,7 @@ impl Termtex {
         let mut problems = false;
         let mut recipe = None;
         let mut chosen = None;
+        ui.spacing_mut().item_spacing.x = style.status_gap();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.active > 0 && !self.config.enable_editor_tabs {
                 go_back =
@@ -4073,70 +4074,6 @@ impl eframe::App for Termtex {
             .show(ui, |ui| {
                 let size = ui.available_size();
                 ui.set_min_size(size);
-                if style.activity_bar(&self.config) {
-                    use ui::styles::modern_gui::{ACTIVITY_WIDTH, Activity};
-                    let tip = |action: Action| {
-                        let chord = self.bindings.active_chord(action, self.config.inline_preview);
-                        let label = action.label(&self.strings);
-                        let key = chord.split('|').map(str::trim).next().unwrap_or_default();
-                        if key.is_empty() {
-                            label.to_owned()
-                        } else {
-                            self.strings
-                                .action_tip
-                                .replace("{action}", label)
-                                .replace("{shortcut}", key)
-                        }
-                    };
-                    let mut items = vec![(
-                        Activity::Explorer,
-                        self.config.show_project_tree,
-                        tip(Action::Tree),
-                    )];
-                    if self.git.is_some() {
-                        items.push((Activity::Git, self.info == Some(Action::Git), tip(Action::Git)));
-                    }
-                    if let Some(chat) = &self.chat {
-                        items.push((Activity::Ai, chat.open, tip(Action::Ai)));
-                    }
-                    items.push((Activity::Settings, self.settings.is_some(), tip(Action::Settings)));
-                    // The status bar row sits below the gear, as in VS Code.
-                    let inset = if self.config.show_status_bar || self.vim.mode == VimMode::Command {
-                        ui.spacing()
-                            .interact_size
-                            .y
-                            .max(self.config.ui_font_size + 6.)
-                            .max(self.config.ui_font_size * 1.4 + 2.)
-                    } else {
-                        0.
-                    };
-                    let panel = egui::Panel::left("activity_bar")
-                        .resizable(false)
-                        .exact_size(ACTIVITY_WIDTH)
-                        .show_separator_line(false)
-                        .frame(UiFrame::new())
-                        .show(ui, |ui| {
-                            ui::styles::modern_gui::activity_bar(ui, &self.config, &items, inset)
-                        });
-                    raised_rects.push(panel.response.rect);
-                    match panel.inner {
-                        // The Git entry toggles its modal like F10 does.
-                        Some(Activity::Git) if self.info == Some(Action::Git) => {
-                            self.info = None;
-                            self.focus_editor = true;
-                        }
-                        Some(activity) => self.action(
-                            match activity {
-                                Activity::Explorer => Action::Tree,
-                                Activity::Git => Action::Git,
-                                Activity::Ai => Action::Ai,
-                                Activity::Settings => Action::Settings,
-                            },
-                            &ctx,
-                        ),
-                        None => {}
-                    }
-                }
                 if self.config.show_project_tree {
                     let old = self.config.hide_build_files;
                     let area = ui.available_rect_before_wrap();
@@ -4185,12 +4122,7 @@ impl eframe::App for Termtex {
                             self.menu(ui);
                         });
                 }
-                let status_height = ui
-                    .spacing()
-                    .interact_size
-                    .y
-                    .max(self.config.ui_font_size + 6.)
-                    .max(self.config.ui_font_size * 1.4 + 2.);
+                let status_height = style.row_height(&self.config);
                 if let Some(chat) = &mut self.chat
                     && chat.open
                 {

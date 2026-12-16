@@ -97,7 +97,7 @@ pub const TUI_SCHEMA: &[StyleParamSpec] = &[
 
 pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
     slider("corner_radius", 0., 12., true),
-    toggle("show_activity_bar"),
+    toggle("pin_window_controls"),
     slider("sidebar_width", 160., 560., false),
     slider("panel_elevation", 0., 1., false),
     TAB_SIZING,
@@ -115,7 +115,7 @@ pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
         "tab_sizing" => &s.tab_sizing,
         "tab_width_ch" => &s.equal_width_ch,
         "corner_radius" => &s.rounding,
-        "show_activity_bar" => &s.show_activity_bar,
+        "pin_window_controls" => &s.pin_window_controls,
         "sidebar_width" => &s.sidebar_width,
         "panel_elevation" => &s.panel_elevation,
         "scrollbar_behavior" => &s.scrollbar,
@@ -167,7 +167,7 @@ pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
         ),
         "tab_width_ch" => Integer(c.tab_width_ch.into()),
         "corner_radius" => Integer(c.corner_radius.into()),
-        "show_activity_bar" => Boolean(c.show_activity_bar),
+        "pin_window_controls" => Boolean(c.pin_window_controls),
         "sidebar_width" => Float(c.project_tree_width.into()),
         "panel_elevation" => Float(c.panel_elevation.into()),
         "scrollbar_behavior" => Text(c.scrollbar_mode.clone()),
@@ -199,7 +199,9 @@ pub fn write(c: &mut Config, key: &str, v: &toml::Value) {
         },
         "tab_width_ch" => c.tab_width_ch = f(8., 48.).map_or(c.tab_width_ch, |n| n as u16),
         "corner_radius" => c.corner_radius = f(0., 12.).map_or(c.corner_radius, |n| n as u8),
-        "show_activity_bar" => c.show_activity_bar = v.as_bool().unwrap_or(c.show_activity_bar),
+        "pin_window_controls" => {
+            c.pin_window_controls = v.as_bool().unwrap_or(c.pin_window_controls)
+        }
         "sidebar_width" => c.project_tree_width = f(160., 560.).unwrap_or(c.project_tree_width),
         "panel_elevation" => c.panel_elevation = f(0., 1.).unwrap_or(c.panel_elevation),
         "scrollbar_behavior" => {
@@ -238,11 +240,29 @@ pub enum Marker {
     Close,
 }
 
-/// How a list row (menu item, dropdown option) draws its text.
+/// How a list row (menu item, dropdown option) draws its text. Indicator
+/// text is drawn in the label font so the column stays cell-aligned.
 pub struct RowLook {
     pub text: Color32,
-    /// Horizontal text inset from the row's left edge.
+    /// Horizontal inset of the indicator column from the row's left edge.
     pub inset: f32,
+    /// Indicator text (`[x]`, `[ ]`, `*`), empty for none.
+    pub mark: &'static str,
+    pub mark_color: Color32,
+    /// Text whose width (in the label font) the indicator column reserves,
+    /// so labels line up whether or not a row has an indicator.
+    pub column: &'static str,
+}
+
+/// Icons of the project tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconStyle {
+    /// Drawn vector glyphs (documents, folders, gears).
+    Vector,
+    /// Short terminal badges (`tex`, `bib`, `[+]`).
+    Ascii,
+    /// Single Unicode symbols.
+    Symbols,
 }
 
 pub trait UiStyle: Send + Sync {
@@ -301,11 +321,21 @@ pub trait UiStyle: Send + Sync {
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
     /// Frame of dropdown popups.
     fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
-    /// Paints a popup title into the frame of popup `rect`, if the style shows one.
-    fn popup_title(&self, _painter: &Painter, _rect: Rect, _p: Palette, _title: &str) {}
-    /// Background, indicator and text placement of a list row. `selected`
-    /// marks the current value of a dropdown; `check` is the state of a
-    /// boolean menu item (`Some(None)` for a three-way value).
+    /// Height of every interface row (menu bar, tabs, tree, status bar,
+    /// buttons, dropdowns, list items, Settings rows), derived from the
+    /// interface font only.
+    fn row_height(&self, c: &Config) -> f32;
+    /// Text colors and indicator column of a list row. `selected` marks the
+    /// current value of a dropdown; `check` is the state of a boolean menu
+    /// item (`Some(None)` for a three-way value).
+    fn row_look(
+        &self,
+        p: Palette,
+        highlighted: bool,
+        selected: bool,
+        check: Option<Option<bool>>,
+    ) -> RowLook;
+    /// Background and vector indicators of a list row.
     fn paint_row(
         &self,
         painter: &Painter,
@@ -314,19 +344,35 @@ pub trait UiStyle: Send + Sync {
         highlighted: bool,
         selected: bool,
         check: Option<Option<bool>>,
-    ) -> RowLook;
+    );
+    /// Horizontal gap between status bar items.
+    fn status_gap(&self) -> f32 {
+        4.
+    }
+    /// Extra width of icon buttons around their glyph.
+    fn icon_padding(&self) -> f32 {
+        0.
+    }
+    /// Project tree icons when `icon_style = "match"`.
+    fn icon_style(&self) -> IconStyle;
+    /// Whether the window controls stay visible instead of fading in on hover.
+    fn pinned_window_controls(&self, _c: &Config) -> bool {
+        false
+    }
     /// Interface font when the user picked none: a family name and the
     /// built-in family used when it is not installed.
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
     /// Terminal vocabulary in labels: `NORMAL`, `[COMPILE]`, `12:4`.
     fn terminal_labels(&self) -> bool;
-    /// Fills the tab bar track behind the tabs (`behind`) and draws its edges.
+    /// Fills the tab bar track behind the tabs (`behind`) and draws its
+    /// edges; `active` is the rect of the open tab, if any is visible.
     fn paint_tab_track(
         &self,
         painter: &Painter,
         behind: egui::layers::ShapeIdx,
         rect: Rect,
         p: Palette,
+        active: Option<Rect>,
     );
     /// Fills one tab behind its label (`behind`) and draws its edges.
     #[allow(clippy::too_many_arguments)]
@@ -339,8 +385,9 @@ pub trait UiStyle: Send + Sync {
         active: bool,
         hovered: bool,
     );
+    /// Full contrast for the open tab, muted for the rest.
     fn tab_text(&self, p: Palette, active: bool) -> Color32 {
-        if active { p.accent } else { p.fg }
+        if active { p.fg } else { p.muted }
     }
     /// Whether a tab's close control shows only while hovered or active.
     fn close_on_hover(&self) -> bool {
@@ -361,11 +408,7 @@ pub trait UiStyle: Send + Sync {
         folder: Option<bool>,
         highlighted: bool,
     ) -> f32;
-    /// Whether the left activity bar is shown.
-    fn activity_bar(&self, _c: &Config) -> bool {
-        false
-    }
-    /// Fill of raised surfaces (activity bar, sidebar, status bar) over `bg`.
+    /// Fill of raised surfaces (sidebar, status bar) over `bg`.
     fn raised_fill(&self, _c: &Config, _bg: Color32) -> Option<Color32> {
         None
     }
@@ -467,8 +510,17 @@ impl UiStyle for Custom {
     fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         self.base.popup_frame(style, p)
     }
-    fn popup_title(&self, painter: &Painter, rect: Rect, p: Palette, title: &str) {
-        self.base.popup_title(painter, rect, p, title)
+    fn row_height(&self, c: &Config) -> f32 {
+        self.base.row_height(c)
+    }
+    fn row_look(
+        &self,
+        p: Palette,
+        highlighted: bool,
+        selected: bool,
+        check: Option<Option<bool>>,
+    ) -> RowLook {
+        self.base.row_look(p, highlighted, selected, check)
     }
     fn paint_row(
         &self,
@@ -478,9 +530,21 @@ impl UiStyle for Custom {
         highlighted: bool,
         selected: bool,
         check: Option<Option<bool>>,
-    ) -> RowLook {
+    ) {
         self.base
             .paint_row(painter, rect, p, highlighted, selected, check)
+    }
+    fn status_gap(&self) -> f32 {
+        self.base.status_gap()
+    }
+    fn icon_padding(&self) -> f32 {
+        self.base.icon_padding()
+    }
+    fn icon_style(&self) -> IconStyle {
+        self.base.icon_style()
+    }
+    fn pinned_window_controls(&self, c: &Config) -> bool {
+        self.base.pinned_window_controls(c)
     }
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
         self.base.default_ui_font()
@@ -494,8 +558,9 @@ impl UiStyle for Custom {
         behind: egui::layers::ShapeIdx,
         rect: Rect,
         p: Palette,
+        active: Option<Rect>,
     ) {
-        self.base.paint_tab_track(painter, behind, rect, p)
+        self.base.paint_tab_track(painter, behind, rect, p, active)
     }
     fn paint_tab(
         &self,
@@ -532,9 +597,6 @@ impl UiStyle for Custom {
     ) -> f32 {
         self.base
             .paint_tree_row(painter, rect, p, depth, folder, highlighted)
-    }
-    fn activity_bar(&self, c: &Config) -> bool {
-        self.base.activity_bar(c)
     }
     fn raised_fill(&self, c: &Config, bg: Color32) -> Option<Color32> {
         self.base.raised_fill(c, bg)
@@ -786,9 +848,9 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          ## Top-level keys\n\n\
          - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (VS Code-like look) or \
          `\"skinned\"` (Modern GUI painters plus your assets).\n\
-         - `icons_dir` (optional): folder of SVG icons, relative to this folder. Activity bar \
-         icons: `explorer.svg`, `git.svg`, `ai.svg`, `settings.svg`. Missing icons fall back \
-         to the built-in vector icons.\n\
+         - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
+         icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
+         back to the built-in glyphs.\n\
          - `assets_dir` (optional): folder of PNG textures, relative to this folder. \
          `button.png` is drawn as a 9-slice: each edge keeps one third of the image.\n\n",
     );
@@ -961,7 +1023,7 @@ mod tests {
         let template: StyleFile =
             toml::from_str(&fs::read_to_string(root.path().join("_template.toml")).unwrap())
                 .unwrap();
-        assert_eq!(template.params["show_activity_bar"].as_bool(), Some(true));
+        assert_eq!(template.params["pin_window_controls"].as_bool(), Some(true));
         assert_eq!(Tui.button_radius(&c), 0);
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
         let image = rasterize(svg, 16).unwrap();
@@ -998,9 +1060,9 @@ mod tests {
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
         assert_eq!((c.border_width, c.padding, c.corner_radius), (1., 0., 6));
-        assert!(c.show_activity_bar);
+        assert!(c.pin_window_controls);
         c.corner_radius = 10;
-        c.show_activity_bar = false;
+        c.pin_window_controls = false;
         commit_in(root.path(), &mut c).unwrap();
         assert!(c.style_drafts.is_empty());
         // The legacy id resolves to Modern GUI.
@@ -1011,10 +1073,10 @@ mod tests {
         c.ui_style = TUI.into();
         load_in(root.path(), &mut c, false);
         assert_eq!((c.border_width, c.padding, c.corner_radius), (2., 20., 0));
-        assert!(!c.show_activity_bar);
+        assert!(!c.pin_window_controls);
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
-        assert_eq!((c.corner_radius, c.show_activity_bar), (10, false));
+        assert_eq!((c.corner_radius, c.pin_window_controls), (10, false));
         // Hand-edited values are clamped or ignored.
         fs::write(
             root.path().join("tui.toml"),

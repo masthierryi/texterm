@@ -14,7 +14,12 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
     let active = ctx
         .input(|i| i.pointer.hover_pos())
         .and_then(|pos| hit(rect, pos));
-    let opacity = ctx.animate_bool("controls_hover".into(), active.is_some() || c.always_on_top);
+    let ui_style = super::styles::active(c);
+    let pinned = ui_style.pinned_window_controls(c);
+    let opacity = ctx.animate_bool(
+        "controls_hover".into(),
+        pinned || active.is_some() || c.always_on_top,
+    );
     if opacity <= 0. {
         return;
     }
@@ -24,7 +29,9 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
     let p = theme::palette(c);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "controls".into()));
     let mac = c.window_controls_style == "mac";
-    let symbols = c.window_controls_style == "symbols";
+    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
+    let symbols = c.window_controls_style == "symbols"
+        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
     let colors = if mac {
         [
             p.accent,

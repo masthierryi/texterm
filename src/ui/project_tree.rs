@@ -275,13 +275,7 @@ impl Tree {
         self.drop_on(&header, root, &mut request);
         header.context_menu(|ui| self.actions(ui, s, root, true, true, false, &mut request));
         egui::Panel::bottom("tree_tools")
-            .exact_size(
-                ui.spacing()
-                    .interact_size
-                    .y
-                    .max(c.ui_font_size + 6.)
-                    .max(c.ui_font_size * 1.4 + 2.),
-            )
+            .exact_size(super::styles::active(c).row_height(c))
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -390,17 +384,26 @@ impl Tree {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.);
-                        let (rect, r) = super::widgets::tool(ui, c, button_width);
-                        super::widgets::paint(
+                        let label = ui.painter().layout_no_wrap(
+                            s.build_symbol.clone(),
+                            egui::FontId::monospace(c.ui_font_size),
+                            colors.accent,
+                        );
+                        let indicator = if super::styles::active(c).terminal_labels() {
+                            c.ui_font_size * 2.2
+                        } else {
+                            14.
+                        };
+                        let width = button_width.max(indicator + label.size().x + 16.);
+                        let (rect, r) = super::widgets::tool(ui, c, width);
+                        let end = super::widgets::paint(
                             ui,
                             rect.left_center() + egui::vec2(8., 0.),
                             Some(c.hide_build_files),
                         );
-                        ui.painter().text(
-                            rect.center() + egui::vec2(6., 0.),
-                            egui::Align2::CENTER_CENTER,
-                            &s.build_symbol,
-                            egui::FontId::monospace(c.ui_font_size),
+                        ui.painter().galley(
+                            egui::pos2(end + 4., rect.center().y - label.size().y * 0.5),
+                            label,
                             colors.accent,
                         );
                         if r.on_hover_text(&s.hide_build_files).clicked() {
@@ -409,6 +412,7 @@ impl Tree {
                     });
                 });
             });
+        let icons = super::file_icons::resolve(c);
         egui::ScrollArea::both().show(ui, |ui| {
             self.input(ui, s, root, &mut request);
             let mut hidden: Option<&Path> = None;
@@ -418,7 +422,7 @@ impl Tree {
                 }
                 hidden = None;
                 let dir = p.dirs.contains(path);
-                let row_height = ui.text_style_height(&egui::TextStyle::Body).max(22.);
+                let row_height = super::widgets::row_height(ui);
                 let visible = ui.is_rect_visible(egui::Rect::from_min_size(
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), row_height),
@@ -438,41 +442,18 @@ impl Tree {
                 }
                 let depth = path.strip_prefix(root).unwrap().components().count() - 1;
                 let name = path.file_name().unwrap().to_string_lossy();
-                let ext = path
-                    .extension()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                let (icon, tint) = if dir {
-                    (
-                        if expanded {
-                            &s.folder_open
-                        } else {
-                            &s.folder_closed
-                        },
-                        colors.warning,
-                    )
-                } else if build {
-                    (&s.icon_build, colors.comment)
-                } else {
-                    match ext.as_str() {
-                        "tex" => (&s.icon_tex, colors.command),
-                        "bib" => (&s.icon_bib, colors.environment),
-                        "jpg" | "jpeg" | "png" | "webp" | "svg" => (&s.icon_image, colors.string),
-                        "pdf" => (&s.icon_pdf, colors.error),
-                        "sty" | "cls" => (&s.icon_style, colors.keyword),
-                        _ => (&s.icon_other, colors.muted),
-                    }
-                };
+                let kind = super::file_icons::kind(path, dir, expanded, build);
                 let indent = depth as f32 * 13.;
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let text = ui
                     .painter()
                     .layout_no_wrap(name.into_owned(), font.clone(), colors.fg);
+                let icon_width = super::file_icons::width(ui.painter(), icons, s, &font);
                 let (rect, r) = ui.allocate_exact_size(
                     egui::vec2(
-                        ui.available_width().max(indent + 48. + text.size().x),
-                        22f32.max(text.size().y),
+                        ui.available_width()
+                            .max(indent + 40. + icon_width + text.size().x),
+                        row_height.max(text.size().y),
                     ),
                     egui::Sense::click_and_drag(),
                 );
@@ -486,25 +467,8 @@ impl Tree {
                     r.contains_pointer() || self.selected.as_ref() == Some(path),
                 );
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
-                if !dir {
-                    ui.painter().rect_stroke(
-                        egui::Rect::from_center_size(pos, egui::vec2(16., 18.)),
-                        2.,
-                        egui::Stroke::new(1., tint.gamma_multiply(0.55)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                let mut glyph_font = font;
-                if !dir {
-                    glyph_font.size = 11.;
-                }
-                ui.painter().text(
-                    pos,
-                    egui::Align2::CENTER_CENTER,
-                    icon,
-                    glyph_font,
-                    tint.gamma_multiply(0.83),
-                );
+                let left = pos - egui::vec2(8., 0.);
+                super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
                 if p.manual_main_tex.as_ref() == Some(path) {
                     let pin = pos + egui::vec2(6., -6.);
                     ui.painter().circle_filled(pin, 3., colors.accent);
@@ -521,8 +485,11 @@ impl Tree {
                         colors.warning,
                     );
                 }
-                ui.painter()
-                    .galley(pos + egui::vec2(14., -text.size().y / 2.), text, colors.fg);
+                ui.painter().galley(
+                    left + egui::vec2(icon_width + 6., -text.size().y / 2.),
+                    text,
+                    colors.fg,
+                );
                 r.dnd_set_drag_payload(path.clone());
                 if dir {
                     self.drop_on(&r, path, &mut request);

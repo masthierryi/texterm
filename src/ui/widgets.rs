@@ -13,6 +13,7 @@ pub fn tab_bar<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let behind = ui.painter().add(Shape::Noop);
+    take_active_tab(ui.ctx());
     let inner = ui.horizontal(body);
     let rect = egui::Rect::from_x_y_ranges(
         ui.max_rect()
@@ -21,8 +22,21 @@ pub fn tab_bar<R>(
         inner.response.rect.y_range(),
     );
     let (style, _) = active_style(ui);
-    style.paint_tab_track(ui.painter(), behind, rect, palette);
+    let active = take_active_tab(ui.ctx());
+    style.paint_tab_track(ui.painter(), behind, rect, palette, active);
     inner.inner
+}
+
+const ACTIVE_TAB: &str = "active_tab_rect";
+
+/// The rect of the open tab laid out since the last call, if any.
+pub fn take_active_tab(ctx: &egui::Context) -> Option<egui::Rect> {
+    let id = egui::Id::new(ACTIVE_TAB);
+    ctx.data_mut(|d| {
+        let rect = d.get_temp::<egui::Rect>(id);
+        d.remove::<egui::Rect>(id);
+        rect
+    })
 }
 
 pub fn tab_with_layout(
@@ -39,7 +53,7 @@ pub fn tab_with_layout(
         .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
         .corner_radius(0)
-        .min_size(vec2(0., 21.));
+        .min_size(vec2(0., row_height(ui)));
     // The style paints the tab surface; the button only lays out its label.
     let behind = ui.painter().add(Shape::Noop);
     let saved = ui.visuals().selection.bg_fill;
@@ -60,6 +74,10 @@ pub fn tab_with_layout(
         active,
         response.hovered(),
     );
+    if active {
+        let visible = response.rect.intersect(ui.clip_rect());
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(ACTIVE_TAB), visible));
+    }
     response
 }
 
@@ -69,13 +87,33 @@ pub fn close_on_hover(ui: &Ui) -> bool {
 }
 
 const ACTIVE_STYLE: &str = "active_ui_style";
+const ROW_HEIGHT: &str = "active_row_height";
 
 type ActiveStyle = (std::sync::Arc<dyn super::styles::UiStyle>, crate::theme::Palette);
 
 /// Publishes the active style once per frame for widgets that get no `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
-    let active: ActiveStyle = (super::styles::active(c), crate::theme::palette(c));
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(ACTIVE_STYLE), active));
+    let style = super::styles::active(c);
+    let row = style.row_height(c);
+    let active: ActiveStyle = (style, crate::theme::palette(c));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(ACTIVE_STYLE), active);
+        d.insert_temp(egui::Id::new(ROW_HEIGHT), row);
+    });
+}
+
+/// The one row height of the active style: menu bar, tabs, tree, status
+/// bar, buttons, dropdowns, list items and Settings rows.
+pub fn row_height(ui: &Ui) -> f32 {
+    row_height_in(ui.ctx())
+}
+
+pub fn row_height_in(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::new(ROW_HEIGHT)))
+        .unwrap_or_else(|| {
+            let c = crate::config::Config::default();
+            super::styles::active(&c).row_height(&c)
+        })
 }
 
 fn active_style(ui: &Ui) -> ActiveStyle {
@@ -103,27 +141,22 @@ pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIco
     }
 }
 
-pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
+/// A small on/off indicator inside a toolbar button whose left edge is
+/// near `center`; returns the x where the indicator ends.
+pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
     let color = ui.visuals().selection.stroke.color;
-    if active_style(ui).0.terminal_labels() {
-        // A terminal has no circles: a cell-sized box, filled when on.
-        let cell = egui::Rect::from_center_size(center, vec2(9., 9.));
-        ui.painter()
-            .rect_stroke(cell, 0., Stroke::new(1.2, color), egui::StrokeKind::Inside);
-        match state {
-            Some(true) => {
-                ui.painter().rect_filled(cell.shrink(2.), 0., color);
-            }
-            None => {
-                ui.painter().rect_filled(
-                egui::Rect::from_min_max(cell.min + vec2(2., 2.), egui::pos2(center.x, cell.max.y - 2.)),
-                    0.,
-                    color,
-                );
-            }
-            Some(false) => {}
-        }
-        return;
+    let (style, palette) = active_style(ui);
+    if style.terminal_labels() {
+        // The same compact `[x]` / `[ ]` text as Settings checkboxes and menus.
+        let look = style.row_look(palette, false, false, Some(state));
+        let rect = ui.painter().text(
+            center - vec2(4., 0.),
+            egui::Align2::LEFT_CENTER,
+            look.mark,
+            egui::TextStyle::Button.resolve(ui.style()),
+            look.mark_color,
+        );
+        return rect.right();
     }
     ui.painter()
         .circle_stroke(center, 4.5, Stroke::new(1.3, color));
@@ -139,6 +172,7 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
         ui.painter()
             .add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
+    center.x + 4.5
 }
 /// A labelled boolean drawn by the active style (`[x]` or a sliding switch).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
@@ -162,11 +196,17 @@ fn button_shape(
     selected: bool,
 ) -> (egui::Rect, egui::Response) {
     let p = crate::theme::palette(c);
+    let style = super::styles::active(c);
+    let padding = if kind == ButtonKind::Icon {
+        style.icon_padding()
+    } else {
+        0.
+    };
     let (rect, r) = ui.allocate_exact_size(
-        egui::vec2(width, c.ui_font_size * 1.4),
+        egui::vec2(width + padding, style.row_height(c)),
         egui::Sense::click(),
     );
-    super::styles::active(c).paint_button(ui.painter(), rect, p, c, kind, r.hovered(), selected);
+    style.paint_button(ui.painter(), rect, p, c, kind, r.hovered(), selected);
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
@@ -219,7 +259,7 @@ pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &st
         .x
         .max(14.);
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width + 10., c.ui_font_size * 1.4),
+        egui::vec2(width + 10., super::styles::active(c).row_height(c)),
         egui::Sense::click(),
     );
     super::styles::active(c).paint_info(ui.painter(), rect, palette, response.hovered());
@@ -347,18 +387,13 @@ pub fn diagnostics(
     response
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let (rect, r) = row_rect(ui, &font);
+    let (rect, r) = row_rect(ui);
     let highlighted = r.hovered() || r.has_focus();
     let (style, palette) = active_style(ui);
-    let look = style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
-    ui.painter().text(
-        rect.left_center() + egui::vec2(look.inset, 0.),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font.clone(),
-        look.text,
-    );
+    let look = style.row_look(palette, highlighted, false, state);
+    style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    paint_row_text(ui, rect, &look, egui::WidgetText::from(label), &font);
     if !chord.is_empty() {
         let color = if highlighted && look.text != palette.fg {
             look.text
@@ -366,7 +401,7 @@ pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -
             ui.visuals().weak_text_color()
         };
         ui.painter().text(
-            rect.right_center() - egui::vec2(7., 0.),
+            rect.right_center() - egui::vec2(ROW_RIGHT, 0.),
             egui::Align2::RIGHT_CENTER,
             chord,
             font,
@@ -376,28 +411,107 @@ pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -
     r
 }
 
-fn row_rect(ui: &mut Ui, font: &egui::FontId) -> (egui::Rect, Response) {
-    let size = ui.available_width();
-    ui.allocate_exact_size(
-        egui::vec2(size, font.size.max(16.) + 8.),
-        egui::Sense::click(),
-    )
-}
+/// Right padding of list rows, after the shortcut column.
+const ROW_RIGHT: f32 = 8.;
+/// Minimum gap between a row's label and its shortcut.
+const CHORD_GAP: f32 = 24.;
 
-/// One dropdown option; `selected` marks the current value.
-pub fn option_row(ui: &mut Ui, label: &str, selected: bool, highlighted: bool) -> Response {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let (rect, r) = row_rect(ui, &font);
-    let (style, palette) = active_style(ui);
-    let look = style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
-    ui.painter().text(
-        rect.left_center() + egui::vec2(look.inset, 0.),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
+/// Draws a row's indicator and label; returns the label's left x.
+fn paint_row_text(
+    ui: &Ui,
+    rect: egui::Rect,
+    look: &super::styles::RowLook,
+    label: egui::WidgetText,
+    font: &egui::FontId,
+) {
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), look.text)
+            .size()
+            .x
+    };
+    let left = rect.left() + look.inset;
+    if !look.mark.is_empty() {
+        ui.painter().text(
+            egui::pos2(left, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            look.mark,
+            font.clone(),
+            look.mark_color,
+        );
+    }
+    let x = left + measure(look.column);
+    let galley = label.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (rect.right() - x - ROW_RIGHT).max(0.),
+        egui::FontSelection::FontId(font.clone()),
+    );
+    ui.painter().galley(
+        egui::pos2(x, rect.center().y - galley.size().y * 0.5),
+        galley,
         look.text,
     );
-    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label));
+}
+
+/// Width a list row needs to show `label` and `chord` without collisions:
+/// indicator column, label, gap, shortcut and padding.
+pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
+    let (style, palette) = active_style(ui);
+    let look = style.row_look(palette, false, false, None);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), palette.fg)
+            .size()
+            .x
+    };
+    let chord = if chord.is_empty() {
+        0.
+    } else {
+        CHORD_GAP + measure(chord)
+    };
+    (look.inset + measure(look.column) + measure(label) + chord + ROW_RIGHT + 6.).ceil()
+}
+
+/// The widest of `labels` as list rows (see `row_width`).
+pub fn rows_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    labels
+        .into_iter()
+        .map(|label| row_width(ui, label, ""))
+        .fold(0., f32::max)
+}
+
+fn row_rect(ui: &mut Ui) -> (egui::Rect, Response) {
+    let size = egui::vec2(ui.available_width(), row_height(ui));
+    ui.allocate_exact_size(size, egui::Sense::click())
+}
+
+/// One dropdown option; `selected` marks the current value. `highlighted`
+/// is the keyboard cursor (`None`: follow the mouse). `family` renders the
+/// label in another font (font pickers).
+pub fn option_row(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    highlighted: Option<bool>,
+    family: Option<egui::FontFamily>,
+) -> Response {
+    let (rect, r) = row_rect(ui);
+    let highlighted = highlighted.unwrap_or_else(|| r.hovered());
+    let (style, palette) = active_style(ui);
+    let look = style.row_look(palette, highlighted, selected, None);
+    style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
+    let mut font = egui::TextStyle::Button.resolve(ui.style());
+    let mut text = egui::RichText::new(label);
+    if let Some(family) = family {
+        font.family = family.clone();
+        text = text.family(family);
+    }
+    paint_row_text(ui, rect, &look, text.into(), &font);
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
     r
 }
 
@@ -405,7 +519,6 @@ pub fn option_row(ui: &mut Ui, label: &str, selected: bool, highlighted: bool) -
 /// mouse and with Up/Down/Enter. Returns the chosen index.
 pub fn options_popup(
     button: &Response,
-    title: &str,
     labels: &[&str],
     selected: Option<usize>,
     width: f32,
@@ -419,6 +532,8 @@ pub fn options_popup(
         .width(width)
         .frame(style.popup_frame(&ctx.global_style(), palette))
         .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let width = width.max(rows_width(ui, labels.iter().copied()) + 12.);
             let mut cursor = ui
                 .data(|d| d.get_temp::<usize>(cursor_id))
                 .unwrap_or(selected.unwrap_or(0))
@@ -442,7 +557,13 @@ pub fn options_popup(
             egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
                 ui.set_width((inner - 12.).max(32.));
                 for (index, label) in labels.iter().enumerate() {
-                    let row = option_row(ui, label, selected == Some(index), index == cursor);
+                    let row = option_row(
+                        ui,
+                        label,
+                        selected == Some(index),
+                        Some(index == cursor),
+                        None,
+                    );
                     if row.hovered() && moved {
                         cursor = index;
                     }
@@ -458,12 +579,8 @@ pub fn options_popup(
             ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
         });
     match popup {
-        Some(open) => {
-            // Keys belong to the list while it is open, not to the button.
-            ctx.memory_mut(|m| m.surrender_focus(button.id));
-            let painter = ctx.layer_painter(open.response.layer_id);
-            style.popup_title(&painter, open.response.rect, palette, title);
-        }
+        // Keys belong to the list while it is open, not to the button.
+        Some(_) => ctx.memory_mut(|m| m.surrender_focus(button.id)),
         None => ctx.data_mut(|d| d.remove::<usize>(cursor_id)),
     }
     chosen
@@ -482,8 +599,10 @@ pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: 
         .fold(0., f32::max)
         .ceil()
 }
+/// Sizes a context menu to its widest row; rows sit on contiguous lines.
 pub fn popup_width(ui: &mut Ui, labels: &[&str]) {
-    ui.set_width(label_width(ui, labels.iter().copied(), 22.));
+    ui.spacing_mut().item_spacing.y = 0.;
+    ui.set_width(rows_width(ui, labels.iter().copied()));
 }
 pub fn item(ui: &mut Ui, label: &str) -> Response {
     row(ui, label, "", None)
@@ -604,6 +723,7 @@ impl Models {
         egui::Popup::menu(&button)
             .width(420_f32.min(ui.ctx().content_rect().width() - 24.))
             .show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
                 if self.pending.is_some() {
                     ui.weak(&s.ai_loading);
                 } else if self.models.is_empty() {
@@ -613,22 +733,14 @@ impl Models {
                 changed |= ui
                     .add(egui::TextEdit::singleline(model).desired_width(f32::INFINITY))
                     .changed();
-                let height = ui.text_style_height(&egui::TextStyle::Button).max(16.) + 8.;
                 egui::ScrollArea::vertical().max_height(220.).show_rows(
                     ui,
-                    height,
+                    row_height(ui),
                     self.models.len(),
                     |ui, range| {
                         for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
                             let name = badge(id, Some(*free));
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), height],
-                                    egui::Label::new(&name)
-                                        .truncate()
-                                        .sense(egui::Sense::click())
-                                        .selectable(false),
-                                )
+                            if option_row(ui, &name, id == model, None, None)
                                 .on_hover_text(&name)
                                 .clicked()
                             {
@@ -686,4 +798,39 @@ pub fn background_around(
     }
     fill(area);
     Shape::Vec(shapes)
+}
+
+#[test]
+fn every_row_family_shares_the_style_row_height() {
+    for style in [super::styles::TUI, super::styles::MODERN] {
+        let c = crate::config::Config {
+            ui_style: style.into(),
+            editor_font_size: 30.,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        let expected = super::styles::active(&c).row_height(&c);
+        let p = crate::theme::palette(&c);
+        let mut heights = Vec::new();
+        let mut widths = (0., 0.);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            sync_style(ui.ctx(), &c);
+            heights.push(row(ui, "Git Source Control", "F10", Some(Some(true))).rect.height());
+            heights.push(option_row(ui, "Option", true, None, None).rect.height());
+            heights.push(tab(ui, p, "main.tex", true).rect.height());
+            heights.push(tool(ui, &c, 20.).0.height());
+            heights.push(dropdown_button(ui, "Value", 120.).rect.height());
+            widths = (
+                row_width(ui, "Git Source Control", "F10"),
+                row_width(ui, "Git Source Control", ""),
+            );
+        })
+        .textures_delta
+        .clear();
+        // Independent of the editor font size; one grid line everywhere.
+        assert!(heights.iter().all(|h| (h - expected).abs() < 0.5), "{style}: {heights:?} vs {expected}");
+        // The shortcut column adds room instead of overlapping the label.
+        assert!(widths.0 > widths.1 + 24., "{widths:?}");
+    }
 }

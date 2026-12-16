@@ -1,10 +1,11 @@
 //! VS Code-inspired look: no outlined boxes. Borderless flat controls with
 //! surface hover highlights, accent primary buttons, shadowed rounded popups,
-//! flat Settings sections split by thin dividers, sliding switches, an
-//! activity bar and a solid status bar.
+//! Settings in elevated cards with recessed fields, sliding switches, a tab
+//! strip on a recessed track, always-visible window controls and spacious
+//! status bar items.
 use super::{
-    ButtonKind, Geometry, MODERN, MODERN_SCHEMA, Marker, PanelLayout, RowLook, StyleParamSpec,
-    UiStyle, table, unbracket,
+    ButtonKind, Geometry, IconStyle, MODERN, MODERN_SCHEMA, Marker, PanelLayout, RowLook,
+    StyleParamSpec, UiStyle, table, unbracket,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
@@ -14,9 +15,6 @@ use toml::Value;
 
 pub struct Modern;
 
-/// Width of the activity bar in points.
-pub const ACTIVITY_WIDTH: f32 = 42.;
-
 /// Black or white, whichever reads better on `fill`.
 fn contrast(fill: Color32) -> Color32 {
     let [r, g, b, _] = fill.to_array();
@@ -25,6 +23,38 @@ fn contrast(fill: Color32) -> Color32 {
         Color32::from_gray(20)
     } else {
         Color32::WHITE
+    }
+}
+
+fn dark(p: Palette) -> bool {
+    let [r, g, b, _] = p.bg.to_array();
+    0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.
+}
+
+/// Settings card surface, raised over the modal backdrop.
+fn card_fill(p: Palette) -> Color32 {
+    if dark(p) {
+        p.bg.lerp_to_gamma(p.fg, 0.07)
+    } else {
+        p.bg
+    }
+}
+
+/// Modal backdrop behind the cards.
+fn modal_fill(p: Palette) -> Color32 {
+    if dark(p) {
+        p.bg
+    } else {
+        p.bg.lerp_to_gamma(p.fg, 0.05)
+    }
+}
+
+/// Recessed fill of text inputs and dropdown fields.
+fn field_fill(p: Palette) -> Color32 {
+    if dark(p) {
+        p.bg.lerp_to_gamma(Color32::BLACK, 0.3)
+    } else {
+        p.bg.lerp_to_gamma(p.fg, 0.08)
     }
 }
 
@@ -53,7 +83,7 @@ fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response 
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     let height = ui.available_height().max(galley.size().y + 4.);
     let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x + 14., height), Sense::click());
+        ui.allocate_exact_size(vec2(galley.size().x + 24., height), Sense::click());
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, 3., p.selection.gamma_multiply(0.7));
@@ -81,7 +111,7 @@ impl UiStyle for Modern {
     fn defaults(&self) -> toml::Table {
         table(&[
             ("corner_radius", Value::Integer(6)),
-            ("show_activity_bar", Value::Boolean(true)),
+            ("pin_window_controls", Value::Boolean(true)),
             ("sidebar_width", Value::Float(220.)),
             ("panel_elevation", Value::Float(0.5)),
             ("tab_sizing", Value::String("fit_text".into())),
@@ -100,14 +130,21 @@ impl UiStyle for Modern {
     }
     fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
         let radius = egui::CornerRadius::same(self.button_radius(c));
+        style.spacing.interact_size.y = self.row_height(c);
+        style.spacing.menu_margin = egui::Margin::same(4);
         let v = &mut style.visuals;
         v.window_corner_radius = egui::CornerRadius::same(8);
-        v.menu_corner_radius = radius;
+        v.menu_corner_radius = egui::CornerRadius::same(6);
         v.window_shadow = shadow(18, 70);
-        v.popup_shadow = shadow(12, 60);
+        v.popup_shadow = shadow(12, 70);
         v.window_stroke = Stroke::NONE;
-        // Inputs read as filled fields instead of outlined boxes.
-        v.extreme_bg_color = p.surface;
+        // Menu bar dropdowns and every other popup share this surface.
+        v.window_fill = p.bg.lerp_to_gamma(p.surface, 0.6);
+        // Inputs read as recessed fields instead of outlined boxes.
+        v.extreme_bg_color = field_fill(p);
+        v.slider_trailing_fill = true;
+        // Crisp primary labels, softer helper descriptions.
+        v.weak_text_color = Some(p.fg.lerp_to_gamma(p.bg, 0.4));
         for w in [
             &mut v.widgets.noninteractive,
             &mut v.widgets.inactive,
@@ -118,8 +155,12 @@ impl UiStyle for Modern {
             w.bg_stroke = Stroke::NONE;
             w.expansion = 0.;
         }
-        v.widgets.inactive.bg_fill = p.surface;
-        v.widgets.inactive.weak_bg_fill = p.surface;
+        // Slider rails and check boxes in high contrast; fields recessed.
+        v.widgets.inactive.bg_fill = p.border;
+        v.widgets.inactive.weak_bg_fill = field_fill(p);
+        v.widgets.inactive.fg_stroke.color = p.fg;
+        v.widgets.hovered.bg_fill = p.fg.gamma_multiply(0.8);
+        v.widgets.active.bg_fill = p.accent;
         v.widgets.active.corner_radius = radius;
         // Focus is the only outline: a thin accent ring.
         v.widgets.active.bg_stroke = Stroke::new(1., p.accent);
@@ -141,7 +182,7 @@ impl UiStyle for Modern {
             ButtonKind::Primary => p.accent,
             _ if selected => p.accent.gamma_multiply(0.28),
             _ if hovered => p.selection,
-            ButtonKind::Secondary => p.surface,
+            ButtonKind::Secondary => p.bg.lerp_to_gamma(p.fg, 0.12),
             ButtonKind::Icon => Color32::TRANSPARENT,
         };
         painter.rect_filled(rect, radius, fill);
@@ -193,35 +234,51 @@ impl UiStyle for Modern {
         })
         .inner
     }
-    /// Settings block: a slightly raised rounded card with a clean title.
+    /// Settings block: an elevated rounded card with a clean title and room
+    /// between its controls.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
         let p = crate::theme::palette(c);
-        ui.add_space(8.);
+        ui.add_space(14.);
         egui::Frame::new()
-            .fill(p.surface.gamma_multiply(0.7))
+            .fill(card_fill(p))
             .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(16, 14))
+            .shadow(shadow(8, 40))
+            .inner_margin(egui::Margin::symmetric(18, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new(title).strong().color(p.fg));
-                ui.add_space(6.);
+                ui.spacing_mut().item_spacing.y = 10.;
+                ui.label(
+                    egui::RichText::new(title)
+                        .strong()
+                        .size(c.ui_font_size * 1.1)
+                        .color(p.fg),
+                );
+                ui.add_space(4.);
                 body(ui);
             });
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         egui::Frame::popup(style)
-            .fill(p.bg)
+            .fill(modal_fill(p))
             .stroke(Stroke::NONE)
             .corner_radius(8)
             .shadow(shadow(24, 90))
     }
-    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
-        egui::Frame::popup(style)
-            .fill(p.bg.lerp_to_gamma(p.surface, 0.6))
-            .stroke(Stroke::NONE)
-            .corner_radius(6)
-            .shadow(shadow(12, 70))
-            .inner_margin(4)
+    /// Identical to the menu bar's dropdowns (egui's menu frame from `visuals`).
+    fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
+        egui::Frame::menu(style)
+    }
+    fn row_height(&self, c: &Config) -> f32 {
+        (c.ui_font_size * 1.6).round().max(18.)
+    }
+    fn row_look(&self, p: Palette, _: bool, _: bool, _: Option<Option<bool>>) -> RowLook {
+        RowLook {
+            text: p.fg,
+            inset: 26.,
+            mark: "",
+            mark_color: p.accent,
+            column: "",
+        }
     }
     /// Rounded hover row with a checkmark column for the active item.
     fn paint_row(
@@ -232,7 +289,7 @@ impl UiStyle for Modern {
         highlighted: bool,
         selected: bool,
         check: Option<Option<bool>>,
-    ) -> RowLook {
+    ) {
         if highlighted {
             painter.rect_filled(rect.shrink2(vec2(2., 0.)), 4., p.selection);
         }
@@ -245,10 +302,18 @@ impl UiStyle for Modern {
             _ if selected => checkmark(painter, at(0., 0.), p.accent),
             _ => {}
         }
-        RowLook {
-            text: p.fg,
-            inset: 26.,
-        }
+    }
+    fn status_gap(&self) -> f32 {
+        8.
+    }
+    fn icon_padding(&self) -> f32 {
+        12.
+    }
+    fn icon_style(&self) -> IconStyle {
+        IconStyle::Vector
+    }
+    fn pinned_window_controls(&self, c: &Config) -> bool {
+        c.pin_window_controls
     }
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
         ("Segoe UI", egui::FontFamily::Proportional)
@@ -256,15 +321,39 @@ impl UiStyle for Modern {
     fn terminal_labels(&self) -> bool {
         false
     }
-    /// A recessed track behind the tabs; no outlines.
-    fn paint_tab_track(&self, painter: &Painter, behind: ShapeIdx, rect: Rect, p: Palette) {
-        let _ = p;
+    /// VS Code tab strip: a recessed track with a thin bottom divider. The
+    /// open tab is cut out of both, so it shows the pane surface below and
+    /// merges into the content.
+    fn paint_tab_track(
+        &self,
+        painter: &Painter,
+        behind: ShapeIdx,
+        rect: Rect,
+        p: Palette,
+        active: Option<Rect>,
+    ) {
+        let hole = active.map(|a| Rect::from_x_y_ranges(a.x_range(), rect.y_range()));
         painter.set(
             behind,
-            Shape::rect_filled(rect, 0., Color32::from_black_alpha(46)),
+            crate::ui::widgets::background_around(rect, hole, Color32::from_black_alpha(46)),
         );
+        let y = rect.bottom() - 0.5;
+        let stroke = (1., p.border.gamma_multiply(0.6));
+        match hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) {
+            Some(h) => {
+                for x in [rect.left()..=h.left(), h.right()..=rect.right()] {
+                    if x.end() > x.start() {
+                        painter.hline(x, y, stroke);
+                    }
+                }
+            }
+            None => {
+                painter.hline(rect.x_range(), y, stroke);
+            }
+        }
     }
-    /// Flat tab: the active one takes the editor surface and a 2 px accent top.
+    /// Flat tab: inactive tabs stay transparent, the open one gets a 2 px
+    /// accent top; hover only tints.
     fn paint_tab(
         &self,
         painter: &Painter,
@@ -274,10 +363,8 @@ impl UiStyle for Modern {
         active: bool,
         hovered: bool,
     ) {
-        let fill = if active {
-            p.bg
-        } else if hovered {
-            Color32::from_white_alpha(10)
+        let fill = if hovered && !active {
+            p.fg.gamma_multiply(0.06)
         } else {
             Color32::TRANSPARENT
         };
@@ -285,9 +372,6 @@ impl UiStyle for Modern {
         if active {
             painter.hline(rect.x_range(), rect.top() + 1., (2., p.accent));
         }
-    }
-    fn tab_text(&self, p: Palette, active: bool) -> Color32 {
-        if active { p.fg } else { p.muted }
     }
     fn close_on_hover(&self) -> bool {
         true
@@ -359,9 +443,6 @@ impl UiStyle for Modern {
         }
         indent + 28.
     }
-    fn activity_bar(&self, c: &Config) -> bool {
-        c.show_activity_bar
-    }
     fn raised_fill(&self, c: &Config, bg: Color32) -> Option<Color32> {
         // A black veil scaled by the backdrop alpha dims side surfaces without
         // turning a translucent window opaque.
@@ -370,208 +451,9 @@ impl UiStyle for Modern {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Activity {
-    Explorer,
-    Git,
-    Ai,
-    Settings,
-}
-
-impl Activity {
-    fn icon_name(self) -> &'static str {
-        match self {
-            Activity::Explorer => "explorer",
-            Activity::Git => "git",
-            Activity::Ai => "ai",
-            Activity::Settings => "settings",
-        }
-    }
-}
-
-/// Paints the activity bar into `ui` (a left panel `ACTIVITY_WIDTH` wide).
-/// `items` holds each entry, whether its view is open, and its tooltip;
-/// `Settings` sits at the bottom. Returns the clicked entry.
-pub fn activity_bar(
-    ui: &mut Ui,
-    c: &Config,
-    items: &[(Activity, bool, String)],
-    bottom_inset: f32,
-) -> Option<Activity> {
-    let p = crate::theme::palette(c);
-    let mut area = ui.max_rect();
-    // The gear stays above the status bar row, which owns the bottom edge.
-    area.max.y = (area.max.y - bottom_inset).max(area.min.y);
-    let cell = vec2(area.width(), ACTIVITY_WIDTH);
-    let mut top = area.top();
-    let mut clicked = None;
-    for (activity, open, tip) in items {
-        let min = if *activity == Activity::Settings {
-            pos2(area.left(), area.bottom() - cell.y)
-        } else {
-            let at = pos2(area.left(), top);
-            top += cell.y;
-            at
-        };
-        let rect = Rect::from_min_size(min, cell);
-        let response = ui
-            .interact(rect, ui.id().with(activity.icon_name()), Sense::click())
-            .on_hover_text(tip);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
-        let color = if *open || response.hovered() {
-            p.fg
-        } else {
-            p.muted
-        };
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect.shrink(4.), 4., p.selection.gamma_multiply(0.6));
-        }
-        if *open {
-            ui.painter().vline(
-                rect.left() + 1.,
-                rect.shrink2(vec2(0., 6.)).y_range(),
-                Stroke::new(2., p.accent),
-            );
-        }
-        let icon = rect.shrink((cell.x - 22.).max(0.) * 0.5);
-        if let Some(texture) = super::icon(ui.ctx(), c, activity.icon_name(), 22.) {
-            ui.painter().image(
-                texture.id(),
-                Rect::from_center_size(rect.center(), vec2(22., 22.)),
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                color,
-            );
-        } else {
-            paint_icon(
-                ui.painter(),
-                *activity,
-                Rect::from_center_size(icon.center(), vec2(22., 22.)),
-                color,
-            );
-        }
-        if response.clicked() {
-            clicked = Some(*activity);
-        }
-    }
-    clicked
-}
-
-/// Built-in vector icons on a 24-unit grid.
-fn paint_icon(painter: &Painter, activity: Activity, rect: Rect, color: Color32) {
-    let at = |x: f32, y: f32| rect.min + vec2(x, y) * (rect.width() / 24.);
-    let scale = rect.width() / 24.;
-    let stroke = Stroke::new(1.5, color);
-    match activity {
-        Activity::Explorer => {
-            // Two stacked documents.
-            painter.add(egui::Shape::line(
-                vec![
-                    at(8., 3.),
-                    at(16., 3.),
-                    at(20., 7.),
-                    at(20., 18.),
-                    at(8., 18.),
-                    at(8., 3.),
-                ],
-                stroke,
-            ));
-            painter.add(egui::Shape::line(
-                vec![
-                    at(8., 7.),
-                    at(4., 7.),
-                    at(4., 21.),
-                    at(15., 21.),
-                    at(15., 18.),
-                ],
-                stroke,
-            ));
-        }
-        Activity::Git => {
-            for (x, y) in [(7., 5.), (7., 19.), (17., 8.)] {
-                painter.circle_stroke(at(x, y), 2.4 * scale, stroke);
-            }
-            painter.line_segment([at(7., 7.4), at(7., 16.6)], stroke);
-            painter.add(egui::Shape::line(
-                vec![at(17., 10.4), at(17., 12.), at(9., 16.)],
-                stroke,
-            ));
-        }
-        Activity::Ai => {
-            // Sparkle: a four-point star plus a small companion.
-            let star = |cx: f32, cy: f32, r: f32| {
-                let inner = r * 0.28;
-                (0..8)
-                    .map(|i| {
-                        let radius = if i % 2 == 0 { r } else { inner };
-                        let angle =
-                            std::f32::consts::FRAC_PI_4 * i as f32 - std::f32::consts::FRAC_PI_2;
-                        at(cx, cy) + egui::Vec2::angled(angle) * radius * scale
-                    })
-                    .collect::<Vec<_>>()
-            };
-            painter.add(egui::Shape::closed_line(star(10., 13., 8.), stroke));
-            painter.add(egui::Shape::closed_line(star(18.5, 5.5, 3.5), stroke));
-        }
-        Activity::Settings => {
-            let center = at(12., 12.);
-            painter.circle_stroke(center, 3. * scale, stroke);
-            painter.circle_stroke(center, 6.5 * scale, stroke);
-            for i in 0..8 {
-                let dir = egui::Vec2::angled(std::f32::consts::FRAC_PI_4 * i as f32);
-                painter.line_segment(
-                    [center + dir * 6.5 * scale, center + dir * 9.5 * scale],
-                    Stroke::new(2.2, color),
-                );
-            }
-        }
-    }
-}
-
 #[test]
-fn activity_bar_reports_clicks_and_keeps_settings_at_the_bottom() {
-    let ctx = egui::Context::default();
+fn modern_raised_fill_is_a_veil() {
     let c = Config::default();
-    let items = [
-        (Activity::Explorer, true, "Explorer".to_owned()),
-        (Activity::Git, false, "Git".to_owned()),
-        (Activity::Ai, false, "AI".to_owned()),
-        (Activity::Settings, false, "Settings".to_owned()),
-    ];
-    let run = |events: Vec<egui::Event>| {
-        let mut result = None;
-        ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(ACTIVITY_WIDTH, 400.))),
-                events,
-                ..Default::default()
-            },
-            |ui| result = activity_bar(ui, &c, &items, 0.),
-        )
-        .textures_delta
-        .clear();
-        result
-    };
-    let click = |pos| {
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: Default::default(),
-            },
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            },
-        ]
-    };
-    run(vec![]);
-    assert_eq!(run(click(pos2(21., 63.))), Some(Activity::Git));
-    assert_eq!(run(click(pos2(21., 390.))), Some(Activity::Settings));
     let veil = Modern.raised_fill(&c, Color32::from_gray(100)).unwrap();
     assert!(veil.r() == 0 && veil.a() > 0);
     let flat = Config {
@@ -582,33 +464,54 @@ fn activity_bar_reports_clicks_and_keeps_settings_at_the_bottom() {
 }
 
 #[test]
-fn modern_tabs_and_markers_have_no_outlines() {
+fn modern_tabs_have_no_outlines_and_merge_into_the_pane() {
     let ctx = egui::Context::default();
     let c = Config {
         ui_style: MODERN.into(),
         ..Config::default()
     };
     let p = crate::theme::palette(&c);
+    let mut active = Rect::NOTHING;
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         crate::ui::widgets::sync_style(ui.ctx(), &c);
         crate::ui::widgets::tab_bar(ui, p, |ui| {
-            crate::ui::widgets::tab(ui, p, "main.tex", true);
             crate::ui::widgets::tab(ui, p, "intro.tex", false);
+            active = crate::ui::widgets::tab(ui, p, "main.tex", true).rect;
+            crate::ui::widgets::tab(ui, p, "refs.bib", false);
         });
     });
     output.textures_delta.clear();
+    assert!(
+        !output
+            .shapes
+            .iter()
+            .any(|item| matches!(&item.shape, egui::Shape::Rect(rect) if rect.stroke.width > 0.))
+    );
     let lines: Vec<_> = output
         .shapes
         .iter()
         .filter_map(|item| match &item.shape {
-            egui::Shape::LineSegment { stroke, .. } => Some(*stroke),
-            egui::Shape::Rect(rect) if rect.stroke.width > 0. => Some(rect.stroke.into()),
+            egui::Shape::LineSegment { points, stroke } => Some((
+                points[0].x.min(points[1].x),
+                points[0].x.max(points[1].x),
+                *stroke,
+            )),
             _ => None,
         })
         .collect();
-    // Only the 2 px accent rule on top of the active tab.
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!((lines[0].width, lines[0].color), (2., p.accent.into()));
+    let (accents, dividers): (Vec<&(f32, f32, egui::Stroke)>, Vec<_>) =
+        lines.iter().partition(|(_, _, s)| s.color == p.accent);
+    // One 2 px top line marks the open tab.
+    assert_eq!(accents.len(), 1, "{lines:?}");
+    assert_eq!(accents[0].2.width, 2.);
+    // The bottom divider runs on both sides but never under the open tab.
+    assert_eq!(dividers.len(), 2, "{lines:?}");
+    for (left, right, _) in dividers {
+        assert!(
+            *right <= active.left() + 0.5 || *left >= active.right() - 0.5,
+            "{lines:?}"
+        );
+    }
     assert_eq!(Modern.default_ui_font().1, egui::FontFamily::Proportional);
     assert!(!Modern.terminal_labels());
 }

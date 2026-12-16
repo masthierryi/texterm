@@ -1,4 +1,4 @@
-use super::widgets::row;
+use super::widgets::{row, row_width};
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
@@ -74,62 +74,27 @@ pub fn show(
             for (title, sections) in groups {
                 open |= ui
                     .menu_button(title, |ui| {
-                        let font = egui::TextStyle::Button.resolve(ui.style());
-                        let measure = |label: &str| {
-                            ui.painter()
-                                .layout_no_wrap(
-                                    label.to_owned(),
-                                    font.clone(),
-                                    ui.visuals().text_color(),
-                                )
-                                .size()
-                                .x
-                        };
+                        // Rows are contiguous grid lines; the popup is as wide as
+                        // its widest label plus shortcut, so they never collide.
+                        ui.spacing_mut().item_spacing.y = 0.;
                         let mut width = 0f32;
                         for &action in sections.iter().flat_map(|group| group.iter()) {
                             let chord = keys.active_chord(action, c.inline_preview);
-                            let label = if action == ToggleMenu {
-                                measure(&s.menu_mode)
-                                    + measure(": ")
-                                    + [&s.always, &s.hidden, &s.hover]
-                                        .into_iter()
-                                        .map(|v| measure(v))
-                                        .fold(0., f32::max)
-                            } else {
-                                measure(action.label(s)).max(if action == TogglePreview {
-                                    measure(&s.compiler_mode)
-                                } else {
-                                    0.
-                                })
+                            let labels: Vec<String> = match action {
+                                ToggleMenu => [&s.always, &s.hidden, &s.hover]
+                                    .into_iter()
+                                    .map(|v| format!("{}: {v}", s.menu_mode))
+                                    .collect(),
+                                TogglePreview => {
+                                    vec![action.label(s).to_owned(), s.compiler_mode.clone()]
+                                }
+                                _ => vec![action.label(s).to_owned()],
                             };
-                            let indicator = matches!(
-                                action,
-                                ToggleMenu
-                                    | AlwaysOnTop
-                                    | AutoSave
-                                    | CompileOnSave
-                                    | Status(_)
-                                    | LineNumbers
-                                    | ToggleRelative
-                                    | Wrap
-                                    | Tree
-                                    | Problems
-                                    | TogglePdf
-                                    | TogglePreview
-                                    | EnableSnippets
-                                    | SetVim(_)
-                            );
-                            width = width.max(
-                                label
-                                    + if indicator { 16. } else { 0. }
-                                    + if chord.is_empty() {
-                                        0.
-                                    } else {
-                                        measure(&chord) + 16.
-                                    },
-                            );
+                            for label in &labels {
+                                width = width.max(row_width(ui, label, &chord));
+                            }
                         }
-                        ui.set_width((width + 15.).ceil());
+                        ui.set_width(width);
                         for (i, section) in sections.iter().enumerate() {
                             if section.contains(&SetMain) && !main.0 && !main.1 {
                                 continue;
@@ -219,19 +184,6 @@ pub fn show(
                                 }
                             }
                         }
-                        // TUI floats carry their title in the top border rule.
-                        let m = ui.spacing().menu_margin;
-                        let content = ui.min_rect();
-                        let frame = egui::Rect::from_min_max(
-                            content.min - egui::vec2(m.left.into(), m.top.into()),
-                            content.max + egui::vec2(m.right.into(), m.bottom.into()),
-                        );
-                        crate::ui::styles::active(c).popup_title(
-                            &ui.ctx().layer_painter(ui.layer_id()),
-                            frame,
-                            crate::theme::palette(c),
-                            title,
-                        );
                     })
                     .inner
                     .is_some();
