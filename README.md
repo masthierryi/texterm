@@ -10,7 +10,7 @@ A native Rust LaTeX IDE for Windows combining ergonomic, keyboard-driven interfa
 
 | Editor + PDF Viewer (TUI) | Editor + PDF Viewer (GUI)  | Fast Mode + Hidden UI |
 | --- | --- | --- |
-| ![Compiler Mode](assets/screenshots/compiler-mode-with-all-bars-and-pdf.png) | ![Compiler Mode](assets/screenshots/compiler-mode-with-all-and-AI.png) | ![Fast Mode](assets/screenshots/fast-mode-with-no-bars.png) |
+| ![Compiler Mode](assets/screenshots/compiler-mode-with-all-and-AI.png) | ![Compiler Mode](assets/screenshots/compiler-mode-with-all-bars-and-pdf.png) | ![Fast Mode](assets/screenshots/fast-mode-with-no-bars.png) |
 
 | Cheatsheets (`F11`) | Settings & TOML Configuration |
 | --- | --- |

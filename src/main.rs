@@ -28,6 +28,25 @@ fn window_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(flag) = args.next() {
+        if flag == "--version" {
+            println!("texterm {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        if flag == "--check-fast-mode" {
+            let Some(path) = args.next() else {
+                eprintln!("Expected a TeX file path");
+                std::process::exit(2);
+            };
+            let source = std::fs::read_to_string(path).unwrap_or_else(|error| {
+                eprintln!("Cannot read TeX file: {error}");
+                std::process::exit(1);
+            });
+            preview::parser::Parser::default().parse(&ropey::Rope::from_str(&source));
+            return Ok(());
+        }
+    }
     let options = eframe::NativeOptions {
         multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
@@ -115,7 +134,9 @@ fn embedded_window_icon_decodes() {
     for size in [16, 24, 32, 48, 64, 0] {
         assert!(
             data[6..]
-                .chunks_exact(16)
+                .as_chunks::<16>()
+                .0
+                .iter()
                 .take(count)
                 .any(|entry| entry[..2] == [size, size])
         );

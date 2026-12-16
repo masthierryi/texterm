@@ -454,9 +454,8 @@ impl Panel {
             rule(ui);
             let bounds = ui.available_rect_before_wrap();
             let gap = ui.spacing().item_spacing.y;
-            let actions = widgets::row_height(ui)
-                .max(ui.text_style_height(&egui::TextStyle::Body))
-                + 2.;
+            let actions =
+                widgets::row_height(ui).max(ui.text_style_height(&egui::TextStyle::Body)) + 2.;
             let prompt_height = (ui.text_style_height(&egui::TextStyle::Body) * 3. + 12.)
                 .min((bounds.height() - actions - 2. * gap).max(0.));
             let footer = bounds.bottom() - actions;

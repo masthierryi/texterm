@@ -648,18 +648,17 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                         name = Some(String::new());
                     }
                     if super::widgets::tool_text(ui, &p, &s.export_style_spec).clicked() {
-                        *result = Some(SettingsAction::Notice(match super::styles::export_spec() {
-                            Ok(path) => crate::i18n::message(
-                                &s.style_spec_saved,
-                                "path",
-                                &path.display().to_string(),
-                            ),
-                            Err(error) => crate::i18n::message(
-                                &s.save_error,
-                                "error",
-                                &error.to_string(),
-                            ),
-                        }));
+                        *result =
+                            Some(SettingsAction::Notice(match super::styles::export_spec() {
+                                Ok(path) => crate::i18n::message(
+                                    &s.style_spec_saved,
+                                    "path",
+                                    &path.display().to_string(),
+                                ),
+                                Err(error) => {
+                                    crate::i18n::message(&s.save_error, "error", &error.to_string())
+                                }
+                            }));
                     }
                 }
                 Some(text) => {
@@ -832,7 +831,11 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
     if query(ui).is_empty() {
         heading(ui, &s.style_options);
     }
-    let title = format!("{} \u{2014} {}", s.style_options, style_label(s, &c.ui_style));
+    let title = format!(
+        "{} \u{2014} {}",
+        s.style_options,
+        style_label(s, &c.ui_style)
+    );
     card(ui, &p, &title, |ui| style_options(ui, c, s));
 }
 

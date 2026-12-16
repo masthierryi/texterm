@@ -674,15 +674,15 @@ fn build(
         };
         let (mut success, mut text, mut contents) =
             run(format.as_ref().map(|fmt| fmt.path.as_path()))?;
-        if let Some(fmt) = format {
-            if !success || !pdf.is_file() {
-                emit(Progress::Line(format_failure(&log, &text, &strings)));
-                fmt.reject();
-                if pdf.try_exists()? {
-                    fs::remove_file(&pdf)?;
-                }
-                (success, text, contents) = run(None)?;
+        if let Some(fmt) = format
+            && (!success || !pdf.is_file())
+        {
+            emit(Progress::Line(format_failure(&log, &text, strings)));
+            fmt.reject();
+            if pdf.try_exists()? {
+                fs::remove_file(&pdf)?;
             }
+            (success, text, contents) = run(None)?;
         }
         if managed {
             first = false;

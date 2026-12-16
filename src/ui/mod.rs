@@ -1,6 +1,6 @@
 pub mod ai_panel;
-pub mod git_modal;
 pub mod file_icons;
+pub mod git_modal;
 pub mod help_modals;
 pub mod image_conflict;
 pub mod keybinds_modal;

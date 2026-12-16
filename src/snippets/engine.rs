@@ -494,7 +494,7 @@ impl Figure {
             .iter()
             .chain(self.label.iter())
             .cloned()
-            .chain([self.end..self.end])
+            .chain(std::iter::once(self.end..self.end))
             .collect();
         Ok(Tabstops::start(b, self.width.clone(), remaining))
     }

@@ -1308,12 +1308,10 @@ impl Termtex {
             Action::UnfoldAll => self.buffers[self.active].collapsed.clear(),
             Action::PasteImage => {
                 let root = crate::editor::clipboard_image::image_root(self.active(), &self.project);
-                if self.active().kind != BufferKind::Tex || root.is_none() {
-                    self.notices = Some(self.strings.need_path.clone())
-                } else {
+                if let (BufferKind::Tex, Some(root)) = (&self.active().kind, root) {
                     match crate::editor::clipboard_image::paste(
                         &mut self.buffers[self.active],
-                        &root.unwrap(),
+                        &root,
                         &config,
                         &self.strings,
                     ) {
@@ -1331,6 +1329,8 @@ impl Termtex {
                                 Some(message(&self.strings.no_image, "error", &error.to_string()))
                         }
                     }
+                } else {
+                    self.notices = Some(self.strings.need_path.clone());
                 }
             }
             Action::ToggleMenu => {
@@ -1595,10 +1595,9 @@ impl Termtex {
                     | Event::Paste(_)
                     | Event::Cut
                     | Event::PointerButton { pressed: true, .. }
-            ) {
-                if let Some(copilot) = &mut self.copilot {
-                    copilot.dismiss();
-                }
+            ) && let Some(copilot) = &mut self.copilot
+            {
+                copilot.dismiss();
             }
             if let Some(action) = shortcut
                 && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
@@ -2275,7 +2274,10 @@ impl Termtex {
             };
             message(&strings.status_vim, "mode", mode)
         } else if self.standard.overwrite {
-            format!("{} \u{2022} {}", strings.status_standard, strings.status_replace)
+            format!(
+                "{} \u{2022} {}",
+                strings.status_standard, strings.status_replace
+            )
         } else {
             strings.status_standard.clone()
         };
@@ -2425,17 +2427,17 @@ impl Termtex {
         let mut sync_click = None;
         let buffer = &mut self.buffers[self.active];
         let kind = buffer.kind;
-        if let Some(find) = &mut self.find {
-            if find.show(
+        if let Some(find) = &mut self.find
+            && find.show(
                 ui,
                 buffer,
                 &self.strings,
                 &mut self.reveal_cursor,
                 &self.config,
-            ) {
-                self.find = None;
-                self.focus_editor = true;
-            }
+            )
+        {
+            self.find = None;
+            self.focus_editor = true;
         }
         if kind != BufferKind::Tex {
             if ui::widgets::tool_text(ui, &self.config, &self.strings.help_button).clicked() {
@@ -2913,15 +2915,13 @@ impl Termtex {
                     && view.contains(buffer.cursor)
                     && interactive
                     && output.response.has_focus()
+                    && let Some(index) = menu.show(ui.ctx(), caret.left_bottom(), palette)
                 {
-                    if let Some(index) = menu.show(ui.ctx(), caret.left_bottom(), palette) {
-                        menu.accept(buffer, self.config.indent_width, index);
-                        self.completion =
-                            crate::editor::autocomplete::Completion::environment(buffer);
-                        self.focus_editor = true;
-                        self.reveal_cursor = true;
-                        ui.ctx().request_repaint();
-                    }
+                    menu.accept(buffer, self.config.indent_width, index);
+                    self.completion = crate::editor::autocomplete::Completion::environment(buffer);
+                    self.focus_editor = true;
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
                 }
                 if self.find.is_some()
                     && (view.contains(buffer.cursor)
@@ -3437,10 +3437,10 @@ impl Termtex {
                 let mut switch = None;
                 let mut dismiss = false;
                 let modal = ui::help_modals::modal(id)
-                    .frame(ui::styles::active(&self.config).modal_frame(
-                        &ctx.global_style(),
-                        crate::theme::palette(&self.config),
-                    ))
+                    .frame(
+                        ui::styles::active(&self.config)
+                            .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
+                    )
                     .show(ctx, |ui| {
                         ui.set_width(
                             (ctx.viewport_rect().width() - 70.)
@@ -3685,8 +3685,7 @@ impl eframe::App for Termtex {
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         let active = self.settings.as_ref().unwrap_or(&self.config);
-        if active.window_backdrop != config::WindowBackdrop::Solid
-            || active.window_opacity < 0.999
+        if active.window_backdrop != config::WindowBackdrop::Solid || active.window_opacity < 0.999
         {
             [0.0, 0.0, 0.0, 0.0]
         } else {
@@ -3696,7 +3695,7 @@ impl eframe::App for Termtex {
                 .to_normalized_gamma_f32()
         }
     }
-    
+
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         #[cfg(windows)]
         {
@@ -4395,14 +4394,22 @@ impl eframe::App for Termtex {
                                 right: h,
                                 // The tab bar above already holds the top gap.
                                 top: if topbar { 0 } else { h },
-                                bottom: if self.config.show_problems_panel { h } else { 0 },
+                                bottom: if self.config.show_problems_panel {
+                                    h
+                                } else {
+                                    0
+                                },
                             }),
                     )
                     .show(ui, |ui| self.editor(ui));
                 if pane.is_some() {
                     let r = central.response.rect;
                     let top = if topbar { 0. } else { hf };
-                    let bottom = if self.config.show_problems_panel { hf } else { 0. };
+                    let bottom = if self.config.show_problems_panel {
+                        hf
+                    } else {
+                        0.
+                    };
                     let body = Rect::from_min_max(r.min + vec2(hf, top), r.max - vec2(hf, bottom));
                     panes.push(editor_pane.union(body));
                 }
@@ -4424,14 +4431,10 @@ impl eframe::App for Termtex {
             }
         }
         if let Some(fill) = style.raised_fill(&self.config, background) {
-            lifted.extend(
-                raised_rects
-                    .into_iter()
-                    .map(|rect| {
-                        let r = if panes.contains(&rect) { radius } else { 0. };
-                        egui::Shape::rect_filled(rect, r, fill)
-                    }),
-            );
+            lifted.extend(raised_rects.into_iter().map(|rect| {
+                let r = if panes.contains(&rect) { radius } else { 0. };
+                egui::Shape::rect_filled(rect, r, fill)
+            }));
         }
         ui.painter().set(raised, egui::Shape::Vec(lifted));
         ui.painter().set(
@@ -4459,8 +4462,9 @@ impl eframe::App for Termtex {
             // Round square content (PDF canvas, tab track) into each pane and
             // draw its hairline border above everything inside.
             for rect in &panes {
-                ui.painter()
-                    .add(ui::widgets::corner_masks(*rect, f.radius, background, [true; 4]));
+                ui.painter().add(ui::widgets::corner_masks(
+                    *rect, f.radius, background, [true; 4],
+                ));
                 ui.painter()
                     .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
             }
@@ -4495,10 +4499,18 @@ impl eframe::App for Termtex {
             // Framed panes put the splitter in the middle of the gap.
             let x = match self.config.pdf_viewer_side {
                 config::PaneSide::Right => {
-                    if framed { pdf_rect.left() } else { canvas.left() }
+                    if framed {
+                        pdf_rect.left()
+                    } else {
+                        canvas.left()
+                    }
                 }
                 config::PaneSide::Left => {
-                    if framed { pdf_rect.right() } else { canvas.right() }
+                    if framed {
+                        pdf_rect.right()
+                    } else {
+                        canvas.right()
+                    }
                 }
             };
             let edge = [
@@ -6211,7 +6223,8 @@ Second page.
         assert!(app.active().collapsed.contains(&0));
         run(&mut app, vec![Event::Text("j".into())]);
         assert_eq!(app.active().line(), 2);
-        for (code, action) in [(Key::F11, Action::KeyRef)] {
+        {
+            let (code, action) = (Key::F11, Action::KeyRef);
             run(&mut app, vec![key(code, Modifiers::NONE)]);
             assert_eq!(app.info, Some(action));
             run(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
@@ -6335,7 +6348,13 @@ Second page.
     fn clear_color_is_transparent_when_translucent_or_backdrop_active() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(&creation, Config::default(), Strings::default(), None, false);
+        let mut app = Termtex::new(
+            &creation,
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
         let visuals = egui::Visuals::dark();
 
         app.config.window_backdrop = config::WindowBackdrop::Solid;
@@ -6355,7 +6374,7 @@ Second page.
         app.config.window_backdrop = config::WindowBackdrop::Mica;
         assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
     }
-    
+
     #[test]
     fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_column() {
         let ctx = Context::default();
@@ -6399,7 +6418,10 @@ Second page.
         assert!(app.editor_rect.right() < rect.right() - 180.0);
 
         let start = pos2(pdf.right(), app.pdf_bounds.center().y);
-        let end = pos2(app.pdf_bounds.left() + app.pdf_bounds.width() * 0.3, start.y);
+        let end = pos2(
+            app.pdf_bounds.left() + app.pdf_bounds.width() * 0.3,
+            start.y,
+        );
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,

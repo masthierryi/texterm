@@ -160,7 +160,9 @@ fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
         Color32::from_rgba_unmultiplied(r, g, b, a)
     });
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let light = (54 * p[0] as usize + 183 * p[1] as usize + 19 * p[2] as usize + 128) >> 8;
             ramp[light].gamma_multiply(p[3] as f32 / 255.)
@@ -406,8 +408,8 @@ impl PdfView {
             index
         };
         let mut visible = Vec::new();
-        for i in first..=last {
-            let size = self.sizes[i] * zoom;
+        for (i, page) in self.sizes.iter().enumerate().take(last + 1).skip(first) {
+            let size = *page * zoom;
             let top = r.top() + inset + (start(i) - y);
             if top >= r.bottom() {
                 break;
@@ -480,6 +482,10 @@ impl PdfView {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing viewer UI interface"
+    )]
     pub fn show(
         &mut self,
         ui: &mut Ui,

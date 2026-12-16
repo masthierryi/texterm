@@ -470,12 +470,12 @@ impl VimKeyHandler {
             } else {
                 Box::new((start..cursor).rev())
             };
-            if let Some(at) = positions.find_map(|pos| {
+            if let Some(at) = positions.find(|&pos| {
                 if buffer.rope.char(pos) != character {
-                    return None;
+                    return false;
                 }
                 self.count = self.count.saturating_sub(1);
-                (self.count == 0).then_some(pos)
+                self.count == 0
             }) {
                 let at = match motion {
                     't' => at - 1,

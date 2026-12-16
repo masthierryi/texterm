@@ -169,9 +169,9 @@ pub fn recipes_path() -> PathBuf {
     config_dir().join("recipes.toml")
 }
 
-fn command_word(word: &String) -> String {
+fn command_word(word: &str) -> String {
     if !word.is_empty() && !word.contains([' ', '\t', '\n', '\r', '\'', '"', '\\']) {
-        word.clone()
+        word.to_owned()
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
     }
@@ -209,7 +209,7 @@ pub fn recipe_template(recipes: &[CompileRecipe]) -> String {
         for step in &recipe.steps {
             let command = std::iter::once(&step.program)
                 .chain(&step.args)
-                .map(command_word)
+                .map(|word| command_word(word))
                 .collect::<Vec<_>>()
                 .join(" ");
             text.push_str(&format!("    {},\n", toml_edit::Value::from(command)));
@@ -834,15 +834,26 @@ impl Config {
             config.interface_font = old.to_owned();
         }
         // `dots_9x9` was the old written default; explicit dots are `dots` now.
-        if !matches!(config.window_controls_style.as_str(), "dots" | "mac" | "symbols") {
+        if !matches!(
+            config.window_controls_style.as_str(),
+            "dots" | "mac" | "symbols"
+        ) {
             config.window_controls_style = "auto".into();
         }
         if !matches!(config.icon_style.as_str(), "vector" | "ascii" | "symbols") {
             config.icon_style = "match".into();
         }
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
-        config.backdrop_noise = if config.backdrop_noise.is_finite() {config.backdrop_noise.clamp(0., 1.)} else {0.};
-        config.cursor_width = if config.cursor_width.is_finite() {config.cursor_width.clamp(1., 8.)} else {2.};
+        config.backdrop_noise = if config.backdrop_noise.is_finite() {
+            config.backdrop_noise.clamp(0., 1.)
+        } else {
+            0.
+        };
+        config.cursor_width = if config.cursor_width.is_finite() {
+            config.cursor_width.clamp(1., 8.)
+        } else {
+            2.
+        };
         config.corner_radius = config.corner_radius.min(12);
         if config.editor_mode != "vim" {
             config.editor_mode = "standard".into();
@@ -1514,9 +1525,17 @@ fn appearance_defaults_and_bounds() {
     assert!(!c.enable_editor_tabs && !c.enable_viewer_tabs);
     assert_eq!(c.image_default_width, "0.5");
     let c = Config::parse("border_width=8\nbackdrop_noise=nan\nwindow_backdrop='Mica'\ncursor_width=0\ntab_width_ch=99").unwrap();
-    assert_eq!((c.border_width,c.backdrop_noise,c.cursor_width,c.tab_width_ch), (2.5,0.,1.,48));
+    assert_eq!(
+        (
+            c.border_width,
+            c.backdrop_noise,
+            c.cursor_width,
+            c.tab_width_ch
+        ),
+        (2.5, 0., 1., 48)
+    );
     assert_eq!(c.window_backdrop, WindowBackdrop::Mica);
-    assert_eq!(Config::parse("border_width=0").unwrap().border_width,0.5);
+    assert_eq!(Config::parse("border_width=0").unwrap().border_width, 0.5);
 }
 
 #[test]
@@ -1530,9 +1549,16 @@ fn data_files_create_missing_parents_but_documents_do_not() {
 
 #[test]
 fn old_default_interface_font_follows_the_style() {
-    assert_eq!(Config::parse("ui_font_family = 'Iosevka'").unwrap().interface_font, "");
     assert_eq!(
-        Config::parse("ui_font_family = 'Fira Sans'").unwrap().interface_font,
+        Config::parse("ui_font_family = 'Iosevka'")
+            .unwrap()
+            .interface_font,
+        ""
+    );
+    assert_eq!(
+        Config::parse("ui_font_family = 'Fira Sans'")
+            .unwrap()
+            .interface_font,
         "Fira Sans"
     );
     let explicit = Config::parse("interface_font = 'Iosevka'\nui_font_family = 'X'").unwrap();
@@ -1544,9 +1570,15 @@ fn old_default_interface_font_follows_the_style() {
     assert!(!saved.contains("show_activity_bar"), "{saved}");
     // The old written default follows the style; explicit choices stay.
     let old = Config::parse("window_controls_style = 'dots_9x9'\nicon_style = 'x'").unwrap();
-    assert_eq!((old.window_controls_style.as_str(), old.icon_style.as_str()), ("auto", "match"));
+    assert_eq!(
+        (old.window_controls_style.as_str(), old.icon_style.as_str()),
+        ("auto", "match")
+    );
     let mac = Config::parse("window_controls_style = 'mac'\nicon_style = 'ascii'").unwrap();
-    assert_eq!((mac.window_controls_style.as_str(), mac.icon_style.as_str()), ("mac", "ascii"));
+    assert_eq!(
+        (mac.window_controls_style.as_str(), mac.icon_style.as_str()),
+        ("mac", "ascii")
+    );
 }
 
 #[test]
