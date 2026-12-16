@@ -4,7 +4,7 @@
 - **Identity & Data Paths:** The application name is `termtex`. Store user configuration under `%APPDATA%\termtex` and caches/logs/recovery/chats under `%LOCALAPPDATA%\termtex` (migrating legacy `texterm` directories automatically if `termtex` does not yet exist).
 - **Language & Localization:** All Rust identifiers, comments, docstrings, config keys, build/HTTP/Git logs, and UI strings MUST be in English. Route every user-facing UI string through `src/i18n.rs` (`Strings`).
 - **Implementation Discipline:** Write changes directly to disk; never leave `todo!()`, placeholder comments, or empty stubs.
-- **Validation & Execution:** Validate all edits with `cargo check` (and `cargo test` whenever modifying logic, parsers, config, or compiler pipelines) before finishing. NEVER run `cargo run` or launch the GUI binary from automated agent sessions.
+- **Validation & Execution:** Development runs natively on Windows 10/11. Validate all edits directly with native `cargo check` (and `cargo test` whenever modifying logic, parsers, config, or compiler pipelines) before finishing. NEVER run `cargo run` or launch the GUI binary from automated agent sessions.
 - **Minimal Final Output:** Keep final responses concise: list only created/modified files and build/test status.
 - **Frame-Time Performance:** Never perform per-frame disk scans, heavy layout recomputation, or PDF re-rasterization during active splitter drags or window resize loops. Reuse cached state until resizing stops.
 - **Startup Lazy-Loading:** Do not initialize disabled heavy subsystems (`ai_enabled`, `git_enabled`, `pdf_viewer_enabled`, `fast_mode_enabled`) on startup; prompt for restart when toggling module availability in Settings.

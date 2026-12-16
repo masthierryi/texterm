@@ -51,12 +51,47 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
 static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 #[cfg(windows)]
+pub fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOZORDER, SWP_NOSIZE,
+        SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+        WS_SYSMENU, WS_THICKFRAME,
+    };
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: `hwnd` is a live top-level Win32 window belonging to this process.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let next = (style & !(WS_CAPTION | WS_SYSMENU))
+            | WS_POPUP
+            | WS_THICKFRAME
+            | WS_MINIMIZEBOX
+            | WS_MAXIMIZEBOX;
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next as isize);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
 pub fn attach(context: &eframe::CreationContext<'_>, c: &Config) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Ok(window) = context.window_handle()
         && let RawWindowHandle::Win32(window) = window.as_raw()
     {
-        HWND.store(window.hwnd.get(), std::sync::atomic::Ordering::Relaxed);
+        let hwnd = window.hwnd.get();
+        HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+        strip_native_caption(hwnd as _);
         if c.window_backdrop != WindowBackdrop::Solid {
             apply(c);
         }
@@ -126,6 +161,7 @@ pub fn apply(c: &Config) {
     if hwnd.is_null() {
         return;
     }
+    strip_native_caption(hwnd);
     let palette = crate::theme::palette(c);
     let kind = match c.window_backdrop {
         WindowBackdrop::Solid => DWMSBT_NONE,
@@ -165,7 +201,13 @@ pub fn apply(c: &Config) {
     if !modern {
         // Windows 10 and early 11 builds only know the accent-policy API.
         let [r, g, b, _] = palette.bg.to_array();
-        let alpha = (c.window_opacity.clamp(0., 1.) * 255.) as u32;
+        let alpha = if c.window_backdrop == WindowBackdrop::Solid || c.window_opacity >= 1.0 {
+            (c.window_opacity.clamp(0., 1.) * 255.) as u32
+        } else {
+            // Egui already paints `palette.bg * window_opacity`; keep a minimal
+            // non-zero alpha so Win10 Acrylic activates without double-tinting.
+            1
+        };
         let tint = alpha << 24 | (b as u32) << 16 | (g as u32) << 8 | r as u32;
         let state = if c.window_backdrop == WindowBackdrop::Solid {
             0

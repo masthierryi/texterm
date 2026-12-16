@@ -3684,7 +3684,23 @@ impl eframe::App for Termtex {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
+        let opacity = self
+            .settings
+            .as_ref()
+            .unwrap_or(&self.config)
+            .window_opacity;
+        if matches!(
+            self.config.window_backdrop,
+            config::WindowBackdrop::Acrylic | config::WindowBackdrop::Mica
+        ) && opacity < 1.0
+        {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            crate::theme::palette(&self.config)
+                .bg
+                .to_opaque()
+                .to_normalized_gamma_f32()
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
@@ -3934,12 +3950,30 @@ impl eframe::App for Termtex {
                     let width = bounds.width().max(1.);
                     let minimum =
                         editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
-                    self.pdf_split_ratio = ((pos.x - bounds.left()) / width).clamp(minimum, 0.8);
-                    let x = bounds.left() + bounds.width() * self.pdf_split_ratio;
+                    let x = match self.config.pdf_viewer_side {
+                        config::PaneSide::Right => {
+                            self.pdf_split_ratio =
+                                ((pos.x - bounds.left()) / width).clamp(minimum, 0.8);
+                            bounds.left() + bounds.width() * self.pdf_split_ratio
+                        }
+                        config::PaneSide::Left => {
+                            self.pdf_split_ratio =
+                                ((bounds.right() - pos.x) / width).clamp(minimum, 0.8);
+                            bounds.right() - bounds.width() * self.pdf_split_ratio
+                        }
+                    };
                     [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
                 } else if vertical {
-                    let width = (pos.x - bounds.left()).clamp(160., 560.);
-                    let x = bounds.left() + width;
+                    let (width, x) = match self.config.project_tree_side {
+                        config::PaneSide::Left => {
+                            let width = (pos.x - bounds.left()).clamp(160., 560.);
+                            (width, bounds.left() + width)
+                        }
+                        config::PaneSide::Right => {
+                            let width = (bounds.right() - pos.x).clamp(160., 560.);
+                            (width, bounds.right() - width)
+                        }
+                    };
                     if !ctx.input(|i| i.pointer.primary_down()) {
                         self.config.project_tree_width = width;
                     }
@@ -4102,8 +4136,17 @@ impl eframe::App for Termtex {
                     let old = self.config.hide_build_files;
                     let area = ui.available_rect_before_wrap();
                     let mut tree = area;
-                    tree.max.x = tree.min.x + self.config.project_tree_width;
-                    let grip = Rect::from_center_size(tree.right_center(), vec2(8., tree.height()));
+                    let grip_center = match self.config.project_tree_side {
+                        config::PaneSide::Left => {
+                            tree.max.x = tree.min.x + self.config.project_tree_width;
+                            tree.right_center()
+                        }
+                        config::PaneSide::Right => {
+                            tree.min.x = tree.max.x - self.config.project_tree_width;
+                            tree.left_center()
+                        }
+                    };
+                    let grip = Rect::from_center_size(grip_center, vec2(8., tree.height()));
                     if ui.rect_contains_pointer(grip) && !self.menu_open {
                         ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
                         if ctx.input(|i| i.pointer.primary_pressed()) {
@@ -4113,7 +4156,11 @@ impl eframe::App for Termtex {
                     if self.split_drag == Some(true) {
                         self.split_bounds = area;
                     }
-                    let tree_panel = egui::Panel::left("tree")
+                    let panel = match self.config.project_tree_side {
+                        config::PaneSide::Left => egui::Panel::left("tree"),
+                        config::PaneSide::Right => egui::Panel::right("tree"),
+                    };
+                    let tree_panel = panel
                         .resizable(false)
                         .exact_size(self.config.project_tree_width)
                         .frame(UiFrame::new().outer_margin(around))
@@ -4224,7 +4271,10 @@ impl eframe::App for Termtex {
                     let minimum =
                         editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
                     let ratio = self.pdf_split_ratio.max(minimum);
-                    let x = self.pdf_bounds.left() + width * ratio;
+                    let x = match self.config.pdf_viewer_side {
+                        config::PaneSide::Right => self.pdf_bounds.left() + width * ratio,
+                        config::PaneSide::Left => self.pdf_bounds.right() - width * ratio,
+                    };
                     if !self.menu_open
                         && self.split_drag.is_none()
                         && self.settings.is_none()
@@ -4234,7 +4284,11 @@ impl eframe::App for Termtex {
                     {
                         self.pdf_drag = true;
                     }
-                    let panel = egui::Panel::right("pdf_dock")
+                    let panel = match self.config.pdf_viewer_side {
+                        config::PaneSide::Right => egui::Panel::right("pdf_dock"),
+                        config::PaneSide::Left => egui::Panel::left("pdf_dock"),
+                    };
+                    let panel = panel
                         .resizable(false)
                         .exact_size(width * (1. - ratio))
                         .show_separator_line(false)
@@ -4277,7 +4331,14 @@ impl eframe::App for Termtex {
                 if self.config.show_problems_panel {
                     let mut bounds = ui.available_rect_before_wrap();
                     if canvas.is_positive() {
-                        bounds.max.x = bounds.max.x.min(canvas.left());
+                        match self.config.pdf_viewer_side {
+                            config::PaneSide::Right => {
+                                bounds.max.x = bounds.max.x.min(canvas.left())
+                            }
+                            config::PaneSide::Left => {
+                                bounds.min.x = bounds.min.x.max(canvas.right())
+                            }
+                        }
                     }
                     let height = self
                         .config
@@ -4438,7 +4499,14 @@ impl eframe::App for Termtex {
         }
         if self.show_pdf && self.pdf_bounds.is_positive() {
             // Framed panes put the splitter in the middle of the gap.
-            let x = if framed { pdf_rect.left() } else { canvas.left() };
+            let x = match self.config.pdf_viewer_side {
+                config::PaneSide::Right => {
+                    if framed { pdf_rect.left() } else { canvas.left() }
+                }
+                config::PaneSide::Left => {
+                    if framed { pdf_rect.right() } else { canvas.right() }
+                }
+            };
             let edge = [
                 pos2(x, self.pdf_bounds.top()),
                 pos2(x, self.pdf_bounds.bottom()),
@@ -4760,7 +4828,9 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             Input::KeyboardAndMouse::{GetKeyState, VK_C, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                SC_KEYMENU, WM_KEYDOWN, WM_NCDESTROY, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+                GWL_STYLE, SC_KEYMENU, STYLESTRUCT, WM_KEYDOWN, WM_NCDESTROY, WM_STYLECHANGING,
+                WM_SYSCOMMAND, WM_SYSKEYDOWN, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+                WS_SYSMENU, WS_THICKFRAME,
             },
         },
     };
@@ -4870,6 +4940,16 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                 }
                 return 0;
             }
+        }
+        if event == WM_STYLECHANGING && wparam as i32 == GWL_STYLE {
+            // Keep winit's style updates from restoring WS_CAPTION / WS_SYSMENU.
+            let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
+            styles.styleNew = (styles.styleNew & !(WS_CAPTION | WS_SYSMENU))
+                | WS_POPUP
+                | WS_THICKFRAME
+                | WS_MINIMIZEBOX
+                | WS_MAXIMIZEBOX;
+            return 0;
         }
         if event == WM_SYSCOMMAND && wparam & 0xfff0 == SC_KEYMENU as usize {
             return 0;
@@ -6255,5 +6335,88 @@ Second page.
         app.finish(Pending::CloseBuffer, &ctx);
         assert!(!renamed.exists());
         assert!(path.exists());
+    }
+
+    #[test]
+    fn clear_color_is_transparent_only_for_translucent_acrylic_or_mica() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Termtex::new(&creation, Config::default(), Strings::default(), None, false);
+        let visuals = egui::Visuals::dark();
+
+        app.config.window_backdrop = config::WindowBackdrop::Solid;
+        app.config.window_opacity = 0.7;
+        assert_eq!(app.clear_color(&visuals)[3], 1.0);
+
+        app.config.window_backdrop = config::WindowBackdrop::Acrylic;
+        app.config.window_opacity = 1.0;
+        assert_eq!(app.clear_color(&visuals)[3], 1.0);
+
+        app.config.window_opacity = 0.7;
+        assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
+
+        app.config.window_backdrop = config::WindowBackdrop::Mica;
+        assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_column() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Termtex::new(
+            &creation,
+            Config {
+                show_hints_on_startup: false,
+                show_project_tree: true,
+                show_problems_panel: true,
+                show_status_bar: false,
+                project_tree_side: config::PaneSide::Right,
+                pdf_viewer_side: config::PaneSide::Left,
+                project_tree_width: 200.,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.show_pdf = true;
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000., 640.));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut Termtex, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            )
+            .textures_delta
+            .clear();
+        };
+        run(&mut app, vec![]);
+        let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
+        // PDF is on the left, Editor in the middle, Project Tree on the right.
+        assert!(pdf.right() <= app.editor_rect.left() + 1.0);
+        assert!(app.editor_rect.right() < rect.right() - 180.0);
+
+        let start = pos2(pdf.right(), app.pdf_bounds.center().y);
+        let end = pos2(app.pdf_bounds.left() + app.pdf_bounds.width() * 0.3, start.y);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(
+            &mut app,
+            vec![Event::PointerMoved(start), button(start, true)],
+        );
+        assert!(app.pdf_drag);
+        run(&mut app, vec![Event::PointerMoved(end)]);
+        assert!((app.pdf_split_ratio - 0.7).abs() < 0.01);
+        run(&mut app, vec![button(end, false)]);
+        assert!(!app.pdf_drag);
     }
 }
