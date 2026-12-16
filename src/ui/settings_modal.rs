@@ -143,9 +143,7 @@ fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[
         let width = ui.available_width();
         let button = super::widgets::dropdown_button(ui, text, width);
         let names: Vec<&str> = items.iter().map(|(_, name)| *name).collect();
-        let width = width.max(super::widgets::label_width(ui, names.iter().copied(), 56.));
-        if let Some(index) = super::widgets::options_popup(&button, label, &names, selected, width)
-        {
+        if let Some(index) = super::widgets::options_popup(&button, &names, selected, width) {
             *value = items[index].0.clone();
         }
     });
@@ -200,6 +198,7 @@ fn searchable_with_default(
         egui::Popup::menu(&button)
             .width(width.max(220.))
             .show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
                 let mut filter = ui
                     .data(|d| d.get_temp::<String>(filter_id))
                     .unwrap_or_default();
@@ -219,13 +218,10 @@ fn searchable_with_default(
                     .iter()
                     .filter(|name| name.to_lowercase().contains(&needle))
                     .collect();
-                let height = ui.text_style_height(&egui::TextStyle::Button).max(16.) + 8.;
+                ui.add_space(4.);
+                let height = super::widgets::row_height(ui);
                 if let Some(caption) = default
-                    && ui
-                        .add_sized(
-                            [ui.available_width(), height],
-                            egui::Button::selectable(value.is_empty(), caption),
-                        )
+                    && super::widgets::option_row(ui, caption, value.is_empty(), None, None)
                         .clicked()
                 {
                     value.clear();
@@ -237,17 +233,11 @@ fn searchable_with_default(
                     shown.len(),
                     |ui, range| {
                         for name in &shown[range] {
-                            let mut text = egui::RichText::new(name.as_str());
-                            if typefaces && let Some(family) = crate::fonts::preview(ui.ctx(), name)
-                            {
-                                text = text.family(family);
-                            }
+                            let family = typefaces
+                                .then(|| crate::fonts::preview(ui.ctx(), name))
+                                .flatten();
                             let selected = value.as_str() == name.as_str();
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), height],
-                                    egui::Button::selectable(selected, text),
-                                )
+                            if super::widgets::option_row(ui, name, selected, None, family)
                                 .clicked()
                             {
                                 *value = (*name).clone();
@@ -733,7 +723,8 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &s.controls,
             &mut c.window_controls_style,
             &[
-                ("dots_9x9", &s.dots),
+                ("auto", &s.match_style),
+                ("dots", &s.dots),
                 ("mac", &s.mac),
                 ("symbols", &s.symbols),
             ],
@@ -780,6 +771,17 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
+        choice(
+            ui,
+            &s.icon_style_label,
+            &mut c.icon_style,
+            &[
+                ("match", &s.match_style),
+                ("vector", &s.icons_vector),
+                ("ascii", &s.icons_ascii),
+                ("symbols", &s.icons_symbols),
+            ],
+        );
     });
     if query(ui).is_empty() {
         heading(ui, &s.style_options);
@@ -902,7 +904,7 @@ fn latex(
     card(ui, &p, &s.cache_options, |ui| {
         if visible(ui, &s.cache_options) {
             if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
-                ui.add(egui::Label::new(&s.cache_info).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
             }
             ui.horizontal_wrapped(|ui| {
                 use crate::compiler::runner;
@@ -1084,8 +1086,9 @@ fn rail(ui: &mut Ui, c: &Config, labels: &[&str], tab: usize, searching: bool) -
         let response = super::widgets::row(ui, label, "", None);
         if active {
             let r = response.rect;
+            let radius = super::styles::active(c).button_radius(c).min(4);
             ui.painter()
-                .rect_filled(r, 3., p.accent.gamma_multiply(0.14));
+                .rect_filled(r, radius, p.accent.gamma_multiply(0.14));
             ui.painter()
                 .vline(r.left() + 1., r.y_range(), (2., p.accent));
         }
@@ -1148,13 +1151,7 @@ pub fn show(
                         });
                     });
             }
-            let footer = ui
-                .spacing()
-                .interact_size
-                .y
-                .max(c.ui_font_size * 1.4)
-                .ceil()
-                + ui.spacing().item_spacing.y;
+            let footer = super::widgets::row_height(ui).ceil() + ui.spacing().item_spacing.y;
             let body_height = (ui.available_height() - footer).max(0.);
             let labels = [
                 s.general.as_str(),
@@ -1164,8 +1161,9 @@ pub fn show(
                 &s.pdf_viewer_tab,
                 &s.integrations,
             ];
-            let rail_width = (super::widgets::label_width(ui, labels.iter().copied(), 22.))
-                .min(ui.available_width() * 0.32);
+            // Sized from the widest rendered category so no name is clipped.
+            let rail_width = (super::widgets::rows_width(ui, labels.iter().copied()) + 8.)
+                .min(ui.available_width() * 0.45);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(rail_width, body_height),

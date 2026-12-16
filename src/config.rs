@@ -64,7 +64,8 @@ window_opacity = 1.0
 problems_panel_height = 150.0
 project_tree_width = 220.0
 remember_project_state = true
-window_controls_style = "dots_9x9"
+window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
+icon_style = "match" # project tree icons: match (the interface style's), vector, ascii, or symbols
 show_status_bar = false
 show_menu_hint = false
 border_width = 1.0
@@ -440,7 +441,8 @@ pub struct Config {
     pub ui_style: String,
     /// Per-style options (saved in `styles/<id>.toml`, mirrored here at runtime).
     pub padding_border: bool,
-    pub show_activity_bar: bool,
+    /// Keep the window controls visible instead of revealing them on hover.
+    pub pin_window_controls: bool,
     pub panel_elevation: f32,
     /// Unsaved option sets of styles the Settings draft switched away from.
     #[serde(skip)]
@@ -488,6 +490,8 @@ pub struct Config {
     pub border_width: f32,
     /// Interface font; empty means the active interface style's default.
     pub interface_font: String,
+    /// Project tree icons: `match`, `vector`, `ascii` or `symbols`.
+    pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
     #[serde(alias = "font_size")]
@@ -571,7 +575,7 @@ impl Default for Config {
             relative_line_numbers: false,
             ui_style: "tui".into(),
             padding_border: true,
-            show_activity_bar: true,
+            pin_window_controls: false,
             panel_elevation: 0.5,
             style_drafts: Default::default(),
             window_backdrop: WindowBackdrop::Solid,
@@ -611,11 +615,12 @@ impl Default for Config {
             project_tree_width: 220.,
             remember_project_state: true,
             show_project_tree: false,
-            window_controls_style: "dots_9x9".into(),
+            window_controls_style: "auto".into(),
             show_status_bar: true,
             show_menu_hint: true,
             border_width: 1.0,
             interface_font: String::new(),
+            icon_style: "match".into(),
             ui_font_size: 14.0,
             language: "en".into(),
             editor_font_size: 14.0,
@@ -799,6 +804,13 @@ impl Config {
             && !old.eq_ignore_ascii_case("iosevka")
         {
             config.interface_font = old.to_owned();
+        }
+        // `dots_9x9` was the old written default; explicit dots are `dots` now.
+        if !matches!(config.window_controls_style.as_str(), "dots" | "mac" | "symbols") {
+            config.window_controls_style = "auto".into();
+        }
+        if !matches!(config.icon_style.as_str(), "vector" | "ascii" | "symbols") {
+            config.icon_style = "match".into();
         }
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.backdrop_noise = if config.backdrop_noise.is_finite() {config.backdrop_noise.clamp(0., 1.)} else {0.};
@@ -1061,6 +1073,7 @@ impl Config {
             "font_family",
             "font_size",
             "ui_font_family",
+            "show_activity_bar",
         ] {
             if !values.contains_key(name) {
                 document.remove(name);
@@ -1496,6 +1509,14 @@ fn old_default_interface_font_follows_the_style() {
     );
     let explicit = Config::parse("interface_font = 'Iosevka'\nui_font_family = 'X'").unwrap();
     assert_eq!(explicit.interface_font, "Iosevka");
-    let saved = explicit.update_document("ui_font_family = 'X'\n").unwrap();
+    let saved = explicit
+        .update_document("ui_font_family = 'X'\nshow_activity_bar = true\n")
+        .unwrap();
     assert!(!saved.contains("ui_font_family"), "{saved}");
+    assert!(!saved.contains("show_activity_bar"), "{saved}");
+    // The old written default follows the style; explicit choices stay.
+    let old = Config::parse("window_controls_style = 'dots_9x9'\nicon_style = 'x'").unwrap();
+    assert_eq!((old.window_controls_style.as_str(), old.icon_style.as_str()), ("auto", "match"));
+    let mac = Config::parse("window_controls_style = 'mac'\nicon_style = 'ascii'").unwrap();
+    assert_eq!((mac.window_controls_style.as_str(), mac.icon_style.as_str()), ("mac", "ascii"));
 }
