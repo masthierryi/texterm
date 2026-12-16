@@ -1,5 +1,7 @@
 //! Window backdrop: Windows DWM glass (Acrylic / Mica) and a procedural grain overlay.
-use crate::config::{Config, WindowBackdrop};
+use crate::config::Config;
+#[cfg(windows)]
+use crate::config::WindowBackdrop;
 
 const GRAIN: usize = 128;
 
