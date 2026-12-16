@@ -4,8 +4,8 @@
 //! strip on a recessed track, always-visible window controls and spacious
 //! status bar items.
 use super::{
-    ButtonKind, Geometry, IconStyle, MODERN, MODERN_SCHEMA, Marker, PanelLayout, RowLook,
-    StyleParamSpec, UiStyle, table, unbracket,
+    ButtonKind, Geometry, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, PanelLayout,
+    RowLook, StyleParamSpec, UiStyle, table, unbracket,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
@@ -14,6 +14,9 @@ use egui::{
 use toml::Value;
 
 pub struct Modern;
+
+/// Top corner radius of the open tab.
+const TAB_RADIUS: f32 = 4.;
 
 /// Black or white, whichever reads better on `fill`.
 fn contrast(fill: Color32) -> Color32 {
@@ -80,10 +83,13 @@ fn checkmark(painter: &Painter, left: Pos2, color: Color32) {
 fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response {
     let p = crate::theme::palette(c);
     let font = egui::FontId::proportional(c.ui_font_size * 0.9);
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    // Narrow bars ellipsize the label instead of overflowing its neighbours.
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 24.).max(0.));
+    let galley = ui.painter().layout_job(job);
     let height = ui.available_height().max(galley.size().y + 4.);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x + 24., height), Sense::click());
+    let width = (galley.size().x + 24.).min(ui.available_width().max(0.));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, 3., p.selection.gamma_multiply(0.7));
@@ -238,7 +244,7 @@ impl UiStyle for Modern {
     /// between its controls.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
         let p = crate::theme::palette(c);
-        ui.add_space(14.);
+        ui.add_space(18.);
         egui::Frame::new()
             .fill(card_fill(p))
             .corner_radius(8)
@@ -246,7 +252,7 @@ impl UiStyle for Modern {
             .inner_margin(egui::Margin::symmetric(18, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 10.;
+                ui.spacing_mut().item_spacing.y = 12.;
                 ui.label(
                     egui::RichText::new(title)
                         .strong()
@@ -333,10 +339,18 @@ impl UiStyle for Modern {
         active: Option<Rect>,
     ) {
         let hole = active.map(|a| Rect::from_x_y_ranges(a.x_range(), rect.y_range()));
-        painter.set(
-            behind,
-            crate::ui::widgets::background_around(rect, hole, Color32::from_black_alpha(46)),
-        );
+        let track = Color32::from_black_alpha(46);
+        let mut fill = vec![crate::ui::widgets::background_around(rect, hole, track)];
+        if let Some(h) = hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) {
+            // Rounded top corners on the open tab.
+            fill.push(crate::ui::widgets::corner_masks(
+                h,
+                TAB_RADIUS,
+                track,
+                [true, true, false, false],
+            ));
+        }
+        painter.set(behind, Shape::Vec(fill));
         let y = rect.bottom() - 0.5;
         let stroke = (1., p.border.gamma_multiply(0.6));
         match hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) {
@@ -370,7 +384,9 @@ impl UiStyle for Modern {
         };
         painter.set(behind, Shape::rect_filled(rect, 0., fill));
         if active {
-            painter.hline(rect.x_range(), rect.top() + 1., (2., p.accent));
+            // Kept inside the rounded top corners.
+            let x = rect.left() + TAB_RADIUS * 0.4..=rect.right() - TAB_RADIUS * 0.4;
+            painter.hline(x, rect.top() + 1., (2., p.accent));
         }
     }
     fn close_on_hover(&self) -> bool {
@@ -449,6 +465,28 @@ impl UiStyle for Modern {
         let k = 0.35 * c.panel_elevation.clamp(0., 1.) * bg.a() as f32;
         (k >= 1.).then(|| Color32::from_black_alpha(k as u8))
     }
+    /// Recessed fields keep a crisp hairline that brightens on hover.
+    fn field_stroke(&self, p: Palette) -> Option<(Stroke, Stroke)> {
+        Some((
+            Stroke::new(1., p.border),
+            Stroke::new(1., p.border.lerp_to_gamma(p.fg, 0.35)),
+        ))
+    }
+    fn setting_row_hover(&self, p: Palette) -> Option<Color32> {
+        Some(p.fg.gamma_multiply(0.045))
+    }
+    /// VS Code workbench: rounded panes with a hairline border, a few pixels
+    /// apart, lifted slightly above the darker workbench behind them.
+    fn pane_frame(&self, c: &Config, p: Palette, bg: Color32) -> Option<PaneFrame> {
+        // Scaled by the backdrop alpha so translucent windows stay translucent.
+        let lift = (if dark(p) { 0.045 } else { 0.6 }) * bg.a() as f32;
+        Some(PaneFrame {
+            gap: 6.,
+            radius: f32::from(c.corner_radius.min(12)),
+            fill: Color32::from_white_alpha(lift as u8),
+            stroke: Stroke::new(1., p.border.gamma_multiply(0.7)),
+        })
+    }
 }
 
 #[test]
@@ -514,4 +552,31 @@ fn modern_tabs_have_no_outlines_and_merge_into_the_pane() {
     }
     assert_eq!(Modern.default_ui_font().1, egui::FontFamily::Proportional);
     assert!(!Modern.terminal_labels());
+}
+
+#[test]
+fn status_items_ellipsize_instead_of_overlapping() {
+    let ctx = egui::Context::default();
+    let c = Config {
+        ui_style: MODERN.into(),
+        ..Config::default()
+    };
+    let mut rects = Vec::new();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.allocate_ui(vec2(120., 22.), |ui| {
+            ui.horizontal(|ui| {
+                for text in ["LuaLaTeX + Biber (full build)", "Ln 92, Col 1"] {
+                    rects.push(Modern.badge(ui, &c, text).rect);
+                }
+            });
+        });
+    });
+    output.textures_delta.clear();
+    assert!(rects[0].width() <= 120.5, "{rects:?}");
+    assert!(rects[1].left() >= rects[0].right() - 0.5, "{rects:?}");
+    // The long label was cut with an ellipsis.
+    assert!(output.shapes.iter().any(|s| matches!(
+        &s.shape,
+        egui::Shape::Text(t) if t.galley.elided
+    )));
 }

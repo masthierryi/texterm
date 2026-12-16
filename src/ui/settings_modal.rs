@@ -61,10 +61,29 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Runs `body` and tints its area while the pointer is over it, when the
+/// active style highlights Settings rows.
+fn hover_row(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let (style, p) = super::widgets::active_style(ui);
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let rect = ui.scope(body).response.rect;
+    if let Some(fill) = style.setting_row_hover(p)
+        && ui.rect_contains_pointer(rect)
+    {
+        let area = rect.expand2(egui::vec2(8., 3.));
+        ui.painter()
+            .set(behind, egui::Shape::rect_filled(area, 4., fill));
+    }
+}
+
 fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     if !visible(ui, label) {
         return;
     }
+    hover_row(ui, |ui| row_body(ui, label, control));
+}
+
+fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let control_w = (ui.available_width() * 0.48).min(260.);
     let label_w = ui.available_width() - control_w - ui.spacing().item_spacing.x;
     ui.horizontal_top(|ui| {
@@ -90,7 +109,7 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 
 fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     if visible(ui, label) {
-        super::widgets::toggle(ui, label, value);
+        hover_row(ui, |ui| super::widgets::toggle(ui, label, value));
     }
 }
 
@@ -1118,12 +1137,19 @@ pub fn show(
         .show(ctx, |ui| {
             ui.set_max_height(height);
             ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 760.));
+            if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
+                // Search box, text inputs, number fields and dropdowns.
+                let w = &mut ui.visuals_mut().widgets;
+                w.inactive.bg_stroke = rest;
+                w.hovered.bg_stroke = hover;
+            }
             let mut search = ui
                 .data(|d| d.get_temp::<String>(Id::new("settings_search_text")))
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::singleline(&mut search)
                     .hint_text(&s.settings_search)
+                    .margin(egui::vec2(8., 5.))
                     .desired_width(f32::INFINITY),
             );
             let q = search.trim().to_lowercase();

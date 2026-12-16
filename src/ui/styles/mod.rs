@@ -265,6 +265,17 @@ pub enum IconStyle {
     Symbols,
 }
 
+/// Rounded containers around the Project Tree, Editor, PDF Viewer, AI chat
+/// and Problems Panel, separated by `gap` over the workbench background.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneFrame {
+    pub gap: f32,
+    pub radius: f32,
+    /// Tint drawn over the workbench inside each pane.
+    pub fill: Color32,
+    pub stroke: egui::Stroke,
+}
+
 pub trait UiStyle: Send + Sync {
     fn id(&self) -> &str;
     /// `tui`, `modern_gui` or `skinned`: the painters a style builds on.
@@ -410,6 +421,19 @@ pub trait UiStyle: Send + Sync {
     ) -> f32;
     /// Fill of raised surfaces (sidebar, status bar) over `bg`.
     fn raised_fill(&self, _c: &Config, _bg: Color32) -> Option<Color32> {
+        None
+    }
+    /// Outline of text inputs and dropdown fields, at rest and hovered.
+    fn field_stroke(&self, _p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
+        None
+    }
+    /// Background of a Settings row under the pointer.
+    fn setting_row_hover(&self, _p: Palette) -> Option<Color32> {
+        None
+    }
+    /// Framed panes over `bg` (the workbench fill); `None` keeps panes edge
+    /// to edge with splitter lines.
+    fn pane_frame(&self, _c: &Config, _p: Palette, _bg: Color32) -> Option<PaneFrame> {
         None
     }
     fn icon_dir(&self) -> Option<PathBuf> {
@@ -600,6 +624,15 @@ impl UiStyle for Custom {
     }
     fn raised_fill(&self, c: &Config, bg: Color32) -> Option<Color32> {
         self.base.raised_fill(c, bg)
+    }
+    fn pane_frame(&self, c: &Config, p: Palette, bg: Color32) -> Option<PaneFrame> {
+        self.base.pane_frame(c, p, bg)
+    }
+    fn field_stroke(&self, p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
+        self.base.field_stroke(p)
+    }
+    fn setting_row_hover(&self, p: Palette) -> Option<Color32> {
+        self.base.setting_row_hover(p)
     }
     fn icon_dir(&self) -> Option<PathBuf> {
         self.icons.clone()

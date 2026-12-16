@@ -2394,6 +2394,9 @@ impl Termtex {
                 );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                // Left items get only the room the right items left over and
+                // are clipped there, so they never draw over `Ln X, Col Y`.
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 chosen = badges(ui).or(chosen);
                 if !self.config.enable_editor_tabs {
                     ui.add(egui::Label::new(filename).truncate().selectable(false));
@@ -4065,6 +4068,27 @@ impl eframe::App for Termtex {
         let mut canvas = Rect::NOTHING;
         let mut problems_grip = None;
         let mut chat_edge = None;
+        // Modern GUI frames each pane; `h` is half the gap between panes.
+        let pane = style.pane_frame(
+            &self.config,
+            crate::theme::palette(&self.config),
+            background,
+        );
+        let h = pane.map_or(0, |f| (f.gap / 2.).round() as i8);
+        let hf = f32::from(h);
+        let around = Margin {
+            left: h,
+            right: h,
+            top: h,
+            bottom: 0,
+        };
+        // A panel rect minus its outer margin and a bottom row of `bottom`.
+        let inset = |r: Rect, bottom: f32| {
+            Rect::from_min_max(r.min + vec2(hf, hf), r.max - vec2(hf, bottom))
+        };
+        let row = style.row_height(&self.config);
+        let mut panes = Vec::new();
+        let mut pdf_rect = Rect::NOTHING;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -4092,12 +4116,24 @@ impl eframe::App for Termtex {
                     let tree_panel = egui::Panel::left("tree")
                         .resizable(false)
                         .exact_size(self.config.project_tree_width)
-                        .frame(UiFrame::new())
+                        .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| {
                             self.tree
                                 .show(ui, &self.strings, &self.project, &mut self.config)
                         });
-                    raised_rects.push(tree_panel.response.rect);
+                    if pane.is_some() {
+                        // The tree toolbar stays outside, level with the status bar.
+                        let tools = if self.project.project_root.is_some() {
+                            row
+                        } else {
+                            0.
+                        };
+                        let rect = inset(tree_panel.response.rect, tools);
+                        panes.push(rect);
+                        raised_rects.push(rect);
+                    } else {
+                        raised_rects.push(tree_panel.response.rect);
+                    }
                     let request = tree_panel.inner;
                     if old != self.config.hide_build_files
                         && (!self.config.remember_project_state
@@ -4133,7 +4169,11 @@ impl eframe::App for Termtex {
                         .resizable(false)
                         .exact_size(width)
                         .show_separator_line(false)
-                        .frame(UiFrame::new().inner_margin(Margin::symmetric(7, 4)))
+                        .frame(
+                            UiFrame::new()
+                                .inner_margin(Margin::symmetric(7, 4))
+                                .outer_margin(around),
+                        )
                         .show(ui, |ui| {
                             if self.config.show_status_bar {
                                 ui.set_max_height((ui.available_height() - status_height).max(0.));
@@ -4150,6 +4190,14 @@ impl eframe::App for Termtex {
                     if !chat.open {
                         self.focus_editor = true;
                         ctx.request_repaint();
+                    }
+                    if pane.is_some() {
+                        let status = if self.config.show_status_bar {
+                            status_height
+                        } else {
+                            0.
+                        };
+                        panes.push(inset(panel.response.rect, status));
                     }
                     let x = panel.response.rect.left();
                     chat_edge = Some([pos2(x, bounds.top()), pos2(x, bounds.bottom())]);
@@ -4186,20 +4234,33 @@ impl eframe::App for Termtex {
                     {
                         self.pdf_drag = true;
                     }
-                    canvas = egui::Panel::right("pdf_dock")
+                    let panel = egui::Panel::right("pdf_dock")
                         .resizable(false)
                         .exact_size(width * (1. - ratio))
                         .show_separator_line(false)
-                        .frame(UiFrame::new())
-                        .show(ui, |ui| self.pdf_pane(ui, status_height))
-                        .inner;
+                        .frame(UiFrame::new().outer_margin(around))
+                        .show(ui, |ui| self.pdf_pane(ui, status_height));
+                    canvas = panel.inner;
+                    pdf_rect = panel.response.rect;
+                    if pane.is_some() {
+                        // The viewer's own bottom row lines up with the status bar.
+                        let status = if self.config.show_status_bar {
+                            status_height
+                        } else {
+                            0.
+                        };
+                        panes.push(inset(pdf_rect, status));
+                    }
                 }
-                if self.config.enable_editor_tabs || self.buffers.iter().any(|b| b.review_snapshot)
-                {
-                    egui::Panel::top("editor_topbar")
+                let topbar = self.config.enable_editor_tabs
+                    || self.buffers.iter().any(|b| b.review_snapshot);
+                let mut editor_pane = Rect::NOTHING;
+                if topbar {
+                    let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .frame(UiFrame::new())
+                        .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| self.editor_tabs(ui));
+                    editor_pane = inset(bar.response.rect, 0.);
                 }
                 if self.config.show_status_bar || self.vim.mode == VimMode::Command {
                     let status = egui::Panel::bottom("statusline")
@@ -4227,10 +4288,14 @@ impl eframe::App for Termtex {
                         .resizable(false)
                         .show_separator_line(false)
                         .exact_size(height)
-                        .frame(UiFrame::new().inner_margin(Margin {
-                            top: 4,
-                            ..Default::default()
-                        }))
+                        .frame(
+                            UiFrame::new()
+                                .inner_margin(Margin {
+                                    top: 4,
+                                    ..Default::default()
+                                })
+                                .outer_margin(around),
+                        )
                         .show(ui, |ui| {
                             ui.set_clip_rect(ui.clip_rect().intersect(bounds));
                             ui::problems_panel::panel(
@@ -4243,6 +4308,9 @@ impl eframe::App for Termtex {
                                 main.as_deref().and_then(Path::parent),
                             )
                         });
+                    if pane.is_some() {
+                        panes.push(inset(panel.response.rect, 0.));
+                    }
                     problems_grip = Some((bounds, panel.response.rect.top()));
                     let (close, jump) = panel.inner;
                     if close {
@@ -4263,25 +4331,54 @@ impl eframe::App for Termtex {
                         self.focus_editor = true;
                     }
                 }
-                egui::CentralPanel::default()
-                    .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
+                let central = egui::CentralPanel::default()
+                    .frame(
+                        UiFrame::new()
+                            .inner_margin(Margin::symmetric(12, 0))
+                            .outer_margin(Margin {
+                                left: h,
+                                right: h,
+                                // The tab bar above already holds the top gap.
+                                top: if topbar { 0 } else { h },
+                                bottom: if self.config.show_problems_panel { h } else { 0 },
+                            }),
+                    )
                     .show(ui, |ui| self.editor(ui));
+                if pane.is_some() {
+                    let r = central.response.rect;
+                    let top = if topbar { 0. } else { hf };
+                    let bottom = if self.config.show_problems_panel { hf } else { 0. };
+                    let body = Rect::from_min_max(r.min + vec2(hf, top), r.max - vec2(hf, bottom));
+                    panes.push(editor_pane.union(body));
+                }
             });
         ui.painter().set(
             backdrop,
             ui::widgets::background_around(frame.response.rect, [canvas], background),
         );
+        let mut lifted = Vec::new();
+        let radius = pane.map_or(0., |f| f.radius);
+        if let Some(f) = pane {
+            for rect in &panes {
+                lifted.push(if rect.intersects(canvas) {
+                    // The PDF canvas draws its own background.
+                    ui::widgets::background_around(*rect, [canvas], f.fill)
+                } else {
+                    egui::Shape::rect_filled(*rect, radius, f.fill)
+                });
+            }
+        }
         if let Some(fill) = style.raised_fill(&self.config, background) {
-            ui.painter().set(
-                raised,
-                egui::Shape::Vec(
-                    raised_rects
-                        .into_iter()
-                        .map(|rect| egui::Shape::rect_filled(rect, 0., fill))
-                        .collect(),
-                ),
+            lifted.extend(
+                raised_rects
+                    .into_iter()
+                    .map(|rect| {
+                        let r = if panes.contains(&rect) { radius } else { 0. };
+                        egui::Shape::rect_filled(rect, r, fill)
+                    }),
             );
         }
+        ui.painter().set(raised, egui::Shape::Vec(lifted));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain(&ctx, frame.response.rect, &self.config),
@@ -4303,6 +4400,17 @@ impl eframe::App for Termtex {
                 egui::StrokeKind::Outside,
             );
         }
+        if let Some(f) = pane {
+            // Round square content (PDF canvas, tab track) into each pane and
+            // draw its hairline border above everything inside.
+            for rect in &panes {
+                ui.painter()
+                    .add(ui::widgets::corner_masks(*rect, f.radius, background, [true; 4]));
+                ui.painter()
+                    .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
+            }
+        }
+        let framed = pane.is_some();
         let mut dragging_edge = None;
         if let Some(edge) = chat_edge
             && let Some(chat) = &mut self.chat
@@ -4324,19 +4432,20 @@ impl eframe::App for Termtex {
             {
                 chat.dragging = true;
                 dragging_edge = Some(edge);
-            } else {
+            } else if !framed {
                 ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
         }
         if self.show_pdf && self.pdf_bounds.is_positive() {
-            let x = canvas.left();
+            // Framed panes put the splitter in the middle of the gap.
+            let x = if framed { pdf_rect.left() } else { canvas.left() };
             let edge = [
                 pos2(x, self.pdf_bounds.top()),
                 pos2(x, self.pdf_bounds.bottom()),
             ];
             if self.pdf_drag {
                 dragging_edge = Some(edge);
-            } else {
+            } else if !framed {
                 ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
             ui::widgets::splitter(
@@ -4367,7 +4476,7 @@ impl eframe::App for Termtex {
             }
             if self.split_drag == Some(false) {
                 dragging_edge = Some(edge);
-            } else {
+            } else if !framed {
                 ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
         }

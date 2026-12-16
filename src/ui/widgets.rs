@@ -116,7 +116,7 @@ pub fn row_height_in(ctx: &egui::Context) -> f32 {
         })
 }
 
-fn active_style(ui: &Ui) -> ActiveStyle {
+pub(crate) fn active_style(ui: &Ui) -> ActiveStyle {
     active_style_in(ui.ctx())
 }
 
@@ -773,6 +773,46 @@ pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
 }
 
 // Paint each background pixel once, leaving the vertically ordered cutouts transparent.
+/// Fills the area between each selected corner of `rect` (`[nw, ne, se,
+/// sw]`) and its rounded arc of `radius`, so square content inside a rounded
+/// pane gets rounded corners.
+pub fn corner_masks(
+    rect: egui::Rect,
+    radius: f32,
+    color: egui::Color32,
+    corners: [bool; 4],
+) -> Shape {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    if r < 0.5 || color.a() == 0 {
+        return Shape::Noop;
+    }
+    let specs = [
+        (rect.left_top(), egui::vec2(r, r), PI),
+        (rect.right_top(), egui::vec2(-r, r), PI + FRAC_PI_2),
+        (rect.right_bottom(), egui::vec2(-r, -r), 0.),
+        (rect.left_bottom(), egui::vec2(r, -r), FRAC_PI_2),
+    ];
+    let mut mesh = egui::Mesh::default();
+    let steps = 8;
+    for ((corner, offset, start), on) in specs.into_iter().zip(corners) {
+        if !on {
+            continue;
+        }
+        let center = corner + offset;
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(corner, color);
+        for i in 0..=steps {
+            let a = start + FRAC_PI_2 * i as f32 / steps as f32;
+            mesh.colored_vertex(center + r * egui::vec2(a.cos(), a.sin()), color);
+        }
+        for i in 1..=steps {
+            mesh.add_triangle(base, base + i, base + i + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 pub fn background_around(
     mut area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
