@@ -99,6 +99,9 @@ active_recipe = "LuaLaTeX"
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
 always_on_top = false
+always_on_top_indicator = "glow"
+project_tree_side = "left"
+pdf_viewer_side = "right"
 pdf_opacity = 1.0
 pdf_match_interface_opacity = false
 pdf_canvas_match_theme = false
@@ -416,6 +419,25 @@ pub enum F4Action {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PinIndicator {
+    #[default]
+    #[serde(alias = "Glow")]
+    Glow,
+    #[serde(alias = "Circle")]
+    Circle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneSide {
+    #[serde(alias = "Left")]
+    Left,
+    #[serde(alias = "Right")]
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TabSizing {
     #[default]
     FitText,
@@ -514,6 +536,9 @@ pub struct Config {
     pub snippets_enabled: bool,
     pub indent_width: usize,
     pub always_on_top: bool,
+    pub always_on_top_indicator: PinIndicator,
+    pub project_tree_side: PaneSide,
+    pub pdf_viewer_side: PaneSide,
     pub active_recipe: String,
     pub last_used_recipe: String,
     #[serde(skip_serializing)]
@@ -639,6 +664,9 @@ impl Default for Config {
             snippets_enabled: true,
             indent_width: 4,
             always_on_top: false,
+            always_on_top_indicator: PinIndicator::Glow,
+            project_tree_side: PaneSide::Left,
+            pdf_viewer_side: PaneSide::Right,
             last_used_recipe: Strings::LUA_RECIPE.into(),
             active_recipe: Strings::LUA_RECIPE.into(),
             recipes: recipe_presets(),
@@ -1519,4 +1547,28 @@ fn old_default_interface_font_follows_the_style() {
     assert_eq!((old.window_controls_style.as_str(), old.icon_style.as_str()), ("auto", "match"));
     let mac = Config::parse("window_controls_style = 'mac'\nicon_style = 'ascii'").unwrap();
     assert_eq!((mac.window_controls_style.as_str(), mac.icon_style.as_str()), ("mac", "ascii"));
+}
+
+#[test]
+fn layout_sides_and_pin_indicator_roundtrip() {
+    let defaults = Config::parse(DEFAULT_CONFIG).unwrap();
+    assert_eq!(defaults.always_on_top_indicator, PinIndicator::Glow);
+    assert_eq!(defaults.project_tree_side, PaneSide::Left);
+    assert_eq!(defaults.pdf_viewer_side, PaneSide::Right);
+
+    let mut c = Config::parse(
+        "always_on_top_indicator = 'circle'\nproject_tree_side = 'right'\npdf_viewer_side = 'left'",
+    )
+    .unwrap();
+    assert_eq!(c.always_on_top_indicator, PinIndicator::Circle);
+    assert_eq!(c.project_tree_side, PaneSide::Right);
+    assert_eq!(c.pdf_viewer_side, PaneSide::Left);
+    let saved = c.update_document(DEFAULT_CONFIG).unwrap();
+    assert_eq!(Config::parse(&saved).unwrap(), c);
+    c.project_tree_side = PaneSide::Left;
+    c.pdf_viewer_side = PaneSide::Right;
+    assert_eq!(
+        Config::parse(&c.update_document(&saved).unwrap()).unwrap(),
+        c
+    );
 }

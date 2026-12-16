@@ -863,9 +863,9 @@ impl PdfView {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
             let background = match c.pdf_status_mode.as_str() {
-                "canvas" => bg,
-                "page" => page_bg,
-                _ => theme.bg,
+                "canvas" => bg.gamma_multiply(opacity),
+                "page" => page_bg.gamma_multiply(opacity),
+                _ => theme.bg.gamma_multiply(c.window_opacity),
             };
             let ink = if c.pdf_status_mode == "theme" {
                 theme.fg

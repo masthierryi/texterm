@@ -2,7 +2,7 @@
 
 ## Environment & Build Rules
 - Target platform: Windows 10/11 desktop app (`eframe`/`egui`).
-- When running inside WSL, ALWAYS validate using native Windows `cargo.exe check` and `cargo.exe test` from a `/mnt/c/...` directory so `#[cfg(windows)]` code (`build.rs`, `winresource`, DWM Acrylic/Mica) compiles and links properly.
+- Development runs natively on Windows 10/11: validate all edits directly with native `cargo check` and `cargo test`.
 - NEVER run `cargo run` or launch the GUI binary.
 
 ## Already Completed on Disk (Preserve)
@@ -52,6 +52,10 @@
 - The status bar is not full width (the PDF viewer keeps its own bottom row in its column; with framed panes it lines up with the status bar).
 - Not verified on screen (agents never launch the GUI): check every view in both styles by hand.
 - Legacy folder-based custom styles (`styles/<name>/style.toml` from the previous commit) are not migrated.
+
+- [x] **True Windows Mica / Acrylic Transparency & Native Caption Suppression (`src/app.rs`, `src/ui/styles/backdrop.rs`, `src/pdf_viewer/mod.rs`):** `eframe::App::clear_color` returns `[0.0, 0.0, 0.0, 0.0]` when `window_backdrop` is `Acrylic`/`Mica` and `window_opacity < 1.0` (and opaque `theme.bg` otherwise); PDF status strip modulates alpha by `window_opacity`/`opacity`; Win10 `accent_policy` uses minimal `1` alpha so Acrylic blurs without double-tinting; `strip_native_caption` and `WM_STYLECHANGING` strip `WS_CAPTION | WS_SYSMENU` while preserving `WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` + `SWP_FRAMECHANGED`.
+- [x] **Smart Animated Window Controls & `Always on Top` Indicator (`src/ui/window_controls.rs`, `src/config.rs`, `src/ui/settings_modal.rs`, `src/i18n.rs`):** Unhovered `Always on Top` OFF hides all controls and reveals all 4 on hover; `Always on Top` ON sits at the rightmost slot at low opacity without a backing ring/glow and slides left on hover (`ctx.animate_bool`) as the other 3 fade in; `Settings -> Appearance -> Window` adds `Always on Top indicator` (`Contrast glow / shadow` vs `Circle`).
+- [x] **Left / Right Side Toggles for Project Tree & PDF Viewer (`src/config.rs`, `src/app.rs`, `src/ui/settings_modal.rs`, `src/i18n.rs`):** Added `project_tree_side` (`Left` default / `Right`) and `pdf_viewer_side` (`Right` default / `Left`) with inverted splitter drag math, `problems_panel` bounds, and `Settings -> Appearance -> Window` pickers.
 
 ## Task Batch B — Fast Mode, Live Math/Table Strip & AI Chat Polish (Run After `/clear`)
 1. **Expanded Fast Mode (`src/editor/`, `src/config.rs`, `src/ui/settings_modal.rs`):** Render `\tableofcontents`, nested `itemize`/`enumerate`, `\fbox{...}`, `\today`, and spacing commands (`\vspace`, `\hspace`, `\vfill`, `\hfill`, `\quad`) with granular per-construct toggles in `Settings -> LaTeX & Build`.

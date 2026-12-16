@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, F4Action, WindowBackdrop},
+    config::{Config, F4Action, PaneSide, PinIndicator, WindowBackdrop},
     i18n::Strings,
     theme,
 };
@@ -749,6 +749,33 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
         toggle(ui, &s.always_on_top, &mut c.always_on_top);
+        pick(
+            ui,
+            &s.always_on_top_indicator,
+            &mut c.always_on_top_indicator,
+            &[
+                (PinIndicator::Glow, &s.pin_indicator_glow),
+                (PinIndicator::Circle, &s.pin_indicator_circle),
+            ],
+        );
+        pick(
+            ui,
+            &s.project_tree_side,
+            &mut c.project_tree_side,
+            &[
+                (PaneSide::Left, &s.side_left),
+                (PaneSide::Right, &s.side_right),
+            ],
+        );
+        pick(
+            ui,
+            &s.pdf_viewer_side,
+            &mut c.pdf_viewer_side,
+            &[
+                (PaneSide::Left, &s.side_left),
+                (PaneSide::Right, &s.side_right),
+            ],
+        );
     });
     card(ui, &p, &s.tabs_card, |ui| {
         toggles(
