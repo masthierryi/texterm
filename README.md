@@ -2,47 +2,98 @@
 
 # texterm
 
-> **Work in Progress (`alpha`):** `texterm` is under active development. Features, keybindings, and TOML configuration schemas are evolving and may change between releases.
+> **Work in Progress (`alpha`):** `texterm` is under active development. Features, UI styles, keybindings, and TOML schemas are evolving and may change between releases.
 
-A minimalist, terminal-like LaTeX editor for Windows written in Rust, combining Hyprland/Neovim ergonomics, terminal-proportional live preview like in Obsidian, Gilles Castel's UltiSnips workflow, VS code and Overleaf features.
+A native Rust LaTeX IDE for Windows combining ergonomic, keyboard-driven interface keybindings and isolated out-of-source build speed with a hackable GPU-rendered UI (`eframe`/`egui`).
 
-![texterm Editor and PDF Viewer](assets/screenshots/compiler-mode-with-all-bars-and-pdf.png)
+## Screenshots
+
+| Editor + PDF Viewer (TUI) | Editor + PDF Viewer (GUI)  | Fast Mode + Hidden UI |
+| --- | --- | --- |
+| ![Compiler Mode](assets/screenshots/compiler-mode-with-all-bars-and-pdf.png) | ![Compiler Mode](assets/screenshots/compiler-mode-with-all-and-AI.png) | ![Fast Mode](assets/screenshots/fast-mode-with-no-bars.png) |
+
+| Cheatsheets (`F11`) | Settings & TOML Configuration |
+| --- | --- |
+| ![Cheatsheets](assets/screenshots/snippets-cheatsheet.png) | ![Settings](assets/screenshots/settings-and-toml-files.png) |
+
 
 ## Notice
 
-- **AI Development:** Built iteratively (vibecoding) with `GPT 6.3` and `Gemini 4`.
+- **AI-Assisted Development:** Built iteratively with `GPT`, `Claude`, and `Gemini`.
 - **FOSS & Non-Profit:** Free and open-source software licensed under the [MIT License](LICENSE).
 
-## Features
+## Spetial Features
 
-- **Borderless Window & Tiling Ergonomics:** `Alt + Left-Drag` move, `Alt + Right-Drag` resize, `Always on Top`, adjustable window opacity, and 16+ hot-reloadable themes (`themes.toml`).
-- **Dual Editing Modes (`[VIM]` & `[STD]`):** Authentic modal Vim (`NORMAL`, `INSERT`, `VISUAL`, `COMMAND` with mode-driven cursor shapes) and standard editor mode, multi-buffer tabs, and section/environment code folding.
-- **Fast Mode (In-Place Live Preview):** Terminal-proportional inline and display math rendering via `latex_rust` with 4x MSAA, right-aligned `\label`-based equation numbering, subfigure grids, `booktabs` tables, theorem callouts, and `HeightMap` geometry without line overlap.
-- **UltiSnips Engine (`tex.snippets`):** Context-aware (`math()`, `env()`, `tabular()`, `comment()`) auto-expanding snippets, balanced-parentheses fraction (`(a+b)/`), nested tabstops, and `${VISUAL}` wrapping.
-- **Smart Build Pipeline (`recipes.toml`):** Isolated local build cache (`%LOCALAPPDATA%\texterm\build`) preventing cloud-sync locks, hierarchical `main.tex` detection + manual pinning, conditional `biber`/rerun passes, Draft mode (`\PassOptionsToPackage{draft}{graphicx}`), and interactive clipboard image pasting (`Ctrl+Alt+V`).
-- **Embedded PDF Viewer & Word-Level SyncTeX:** Powered by `pdfium-render` with background-thread prefetching, single/continuous page modes, custom duotone recoloring, continuous textmarker selection, and double-click bidirectional word SyncTeX.
+- **Ergonomic Interface & Window Keybinds:**
+  - Keyboard-first navigation where every pane, panel, modal, and build mode is bound to single-key or chord shortcuts (`F4`–`F11`) without requiring mouse traversal.
+  - Borderless window tiling ergonomics (`Alt + Left-Drag` to move, `Alt + Right-Drag` to resize, animated `Always on Top` controls) paired with modal Vim (`NORMAL`, `INSERT`, `VISUAL`, `COMMAND`) and Standard editing modes, all customizable via `%APPDATA%\texterm\keybinds.toml`.
+- **Hackable  UI (`UiStyle` + Per-Style `.toml` + Themes) *(under test)*:**
+  - Decouples color palettes (`%APPDATA%\texterm\themes\*.toml`) from structural widget geometry (`UiStyle`) and per-style parameter files (`%APPDATA%\texterm\styles\<id>.toml`), enabling live switching without restarting.
+  - **`TUI` Style:** Neovim-inspired uniform character-cell row heights, sharp `0 px` corners, `1 px` box borders, and terminal popups.
+  - **`Modern GUI` Style:** VS-Code-inspired framed panes, tab integration with the active pane, proportional UI typography, and elevated Settings cards.
+  - Rust code made to be modular, for easy ultra customization for the Reddit Ricers.
+  - Includes custom style presets (`[Save Customization as New Style...]`), external SVG icon loading (`resvg`), selectable icon presets (`Match active style`), `Left`/`Right` placement toggles for `Project Tree` and `PDF Viewer`, and Windows 10/11 Acrylic/Mica backdrop transparency (`DWMWA_SYSTEMBACKDROP_TYPE` / `SetWindowCompositionAttribute`) with procedural grain *(under development & testing)*.
+- **Out-of-Source Build Pipeline & Multi-Layer Caching (`recipes.toml`):**
+  - Keeps project directories clean by isolating all auxiliary artifacts (`.aux`, `.log`, `.bcf`, `.bbl`, `.toc`, `.synctex.gz`, `.fmt`, `tikz/`) inside `%LOCALAPPDATA%\texterm\build\<project_hash>\` and copying only `<main>.pdf` back.
+  - Supports multi-engine recipes (`LuaLaTeX`, `pdfLaTeX`, `XeLaTeX`, `Tectonic`), hierarchical `main.tex` detection + manual pinning, conditional `biber`/rerun pass skipping, `.fmt` preamble precompilation, TikZ externalization, MiKTeX auto-install log reporting, and background cache pruning (`50-day / 600 MB` cap).
+  - Dynamic (faster) LaTeX compiling recipes for windows.
+- **Granular Render Controls ("Choose What Renders"):**
+  - **Customizable `Draft Run` (`F6`):** Toggle individual exclusions for images, TikZ figures, tables, `lstlisting` blocks, and reference resolution to speed up draft builds.
+  - **Fast Mode (In-Place Live Preview):** Terminal-proportional inline and display math rendering via `latex_rust` (4x MSAA), right-aligned `\label`-based equation numbering, subfigure grids, `booktabs` tables, theorem callouts, and `HeightMap` line geometry without overlap.
+- **Native Rust Footprint:**
+  - Single native executable with zero Electron/Node.js overhead, lazy initialization for disabled modules, and resize caching to avoid per-frame disk scans or PDF re-rasterization during splitter drags.
+- **Modular Features:** The features you don't want will not load, so your app will become faster and faster.
 
-![texterm Fast Mode](assets/screenshots/fast-mode-with-no-bars.png)
+## Integrated Workflow Tools
 
-| Snippets cheatsheet | Settings and TOML files |
+- **Embedded PDFium Viewer:** Background-thread page prefetching, single/continuous scroll modes, theme-synced duotone page recoloring, continuous text selection, and double-click bidirectional word SyncTeX.
+- **UltiSnips Engine (`tex.snippets`):** Context-aware (`math()`, `env()`, `tabular()`, `comment()`) auto-expanding snippets, balanced-parentheses fractions `(a+b)/`, nested tabstops, and `${VISUAL}` wrapping.
+- **AI Assistant (`F9`) & Ghost-Text Copilot (`Alt+\` / `Alt+L`) *(under development & testing)*:** Multi-tab terminal-style chat and low-token inline completions compatible with OpenAI, Google Gemini, OpenRouter, and Ollama, with canonical-path-sandboxed `@filename` context attachments.
+- **Git Source Control (`F10`) *(under development & testing)*:** Two-column Git modal with Porcelain v1 staging, unified diffs, and non-destructive buffer version restore.
+- **Unified Cheatsheets (`F11`) & Clipboard Image Paste (`Ctrl+Alt+V`):** Tabbed reference modal (`Snippets`, `Keybindings`, `Interface & PDF`) and interactive image insertion with per-project folder/placement defaults.
+
+
+## Default Keybindings
+
+| Shortcut | Action |
 | --- | --- |
-| ![F9 snippets](assets/screenshots/snippets-cheatsheet.png) | ![Settings](assets/screenshots/settings-and-toml-files.png) |
+| `F1` / `Ctrl+Shift+E` | Toggle Project Tree |
+| `F2` | Cycle Menu Bar Visibility |
+| `F3` | Toggle Status Bar |
+| `F4` | Toggle Editor / PDF Viewer Tabs (or configured fallback action) |
+| `F5` | Compile Project |
+| `F6` | Draft Run (with configured exclusions) |
+| `F7` / `Ctrl+Shift+M` | Toggle Problems Panel |
+| `F8` | Toggle PDF Viewer |
+| `F9` / `Ctrl+Shift+A` | Toggle AI Assistant *(in testing)* |
+| `F10` / `Ctrl+Shift+G` | Toggle Git Source Control *(in testing)* |
+| `F11` | Open Cheatsheets (`Snippets`, `Keybindings`, `Interface & PDF`) |
+| `Alt+\` / `Alt+L` | Trigger / Accept AI Ghost-Text Completion *(in testing)* |
+| `Alt + Left-Drag` / `Alt + Right-Drag` | Move / Resize Borderless Window |
 
 ## Installation (Windows x64)
 
-1. Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/masthierryi/texterm/releases). In PowerShell, run `Get-FileHash .\texterm-v*-windows-x64.zip -Algorithm SHA256` and compare the hash against the matching filename before extracting.
-2. Extract the archive and keep `texterm.exe` and `pdfium.dll` together. The executable is unsigned. Windows SmartScreen may display a reputation warning. The checksum verifies archive integrity only.
-3. Ensure a TeX distribution (`MiKTeX` or `TeX Live` with `lualatex` and `biber`) is installed and available in your system `PATH`.
+1. Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/masthierryi/texterm/releases). In PowerShell, verify integrity with `Get-FileHash .\texterm-v*-windows-x64.zip -Algorithm SHA256`.
+2. Extract the archive keeping `texterm.exe` and `pdfium.dll` in the same directory. The executable is unsigned, so Windows SmartScreen may display a reputation warning.
+3. Ensure a TeX distribution (`MiKTeX` or `TeX Live` with `lualatex` and `biber`) is installed and available in `PATH`.
+
+User configurations, themes, per-style `.toml` profiles, keybindings, recipes, and snippets are stored under `%APPDATA%\texterm\`.
 
 ## Roadmap
 
-- [x] Borderless window controls, 16+ themes, `[VIM]`/`[STD]` modes, and folding
+- [x] Borderless window ergonomics, 16+ themes, `[VIM]`/`[STD]` modes, and code folding
 - [x] Fast Mode in-place live preview (`HeightMap`, vector math, subfigures, tables, bibliography)
 - [x] UltiSnips engine with LaTeX context evaluation and default Castel pack
-- [x] Isolated build pipeline, conditional passes, Draft mode, and embedded PDF viewer with SyncTeX
+- [x] Out-of-source build pipeline, conditional passes, granular Draft mode, and PDFium viewer with SyncTeX (needs to test with other TeX engines)
+- [x] **Dual `TUI` / `Modern GUI` Styles & Windows Acrylic/Mica Transparency:** Per-style `.toml` configs, layout side toggles, and DWM backdrop *(testing)*
+- [ ] **AI Assistant (`F9`) & Ghost-Text Copilot:** Multi-tab chat, Markdown rendering, and `@file` context attachments *(development & testing)*
+- [ ] **Git Source Control (`F10`):** Status bar indicators, Porcelain v1 staging/commit, and buffer history restore *(in development & testing)*
 - [ ] **Zotero Integration:** Local `.bib` indexing, Zotero Desktop bridge (`127.0.0.1:23119`), and Zotero Web API v3 sync
-- [ ] **AI Copilot & Chat (`F4`):** Low-token inline ghost-text completion and project-aware (`@file`) sidebar via OpenAI-compatible APIs
-- [ ] **Git Integration:** Status bar indicators, quick commit/push, and Overleaf-style file version history
+- [ ] **Literature & BibTeX Tools:** arXiv / Crossref / Semantic Scholar search and automated BibTeX formatting
+- [ ] **LaTeX Assistance Tools:** Matrices and tables generator, Templates gallery.
+- [ ] **Offiline Ortography Checker:** Local lazyloaded dictionaries and fast correction tool.
+- [ ] **Local version history:** Local version history with timestamp and recovery.
+- [ ] **Distribution:** Signed Windows installer / MSIX package
 
 ## Building from Source
 
@@ -50,4 +101,4 @@ A minimalist, terminal-like LaTeX editor for Windows written in Rust, combining 
 cargo build --release --locked
 ```
 
-Place the x64 PDFium runtime beside `target/release/texterm.exe` for PDF viewing.
+Place the x64 `pdfium.dll` runtime beside `target/release/texterm.exe` for PDF viewing.
