@@ -4234,7 +4234,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "termtex"
+name = "texterm"
 version = "0.1.0"
 dependencies = [
  "arboard",

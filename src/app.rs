@@ -3684,25 +3684,19 @@ impl eframe::App for Termtex {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        let opacity = self
-            .settings
-            .as_ref()
-            .unwrap_or(&self.config)
-            .window_opacity;
-        if matches!(
-            self.config.window_backdrop,
-            config::WindowBackdrop::Acrylic | config::WindowBackdrop::Mica
-        ) && opacity < 1.0
+        let active = self.settings.as_ref().unwrap_or(&self.config);
+        if active.window_backdrop != config::WindowBackdrop::Solid
+            || active.window_opacity < 0.999
         {
             [0.0, 0.0, 0.0, 0.0]
         } else {
-            crate::theme::palette(&self.config)
+            crate::theme::palette(active)
                 .bg
                 .to_opaque()
                 .to_normalized_gamma_f32()
         }
     }
-
+    
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         #[cfg(windows)]
         {
@@ -6338,19 +6332,22 @@ Second page.
     }
 
     #[test]
-    fn clear_color_is_transparent_only_for_translucent_acrylic_or_mica() {
+    fn clear_color_is_transparent_when_translucent_or_backdrop_active() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = Termtex::new(&creation, Config::default(), Strings::default(), None, false);
         let visuals = egui::Visuals::dark();
 
         app.config.window_backdrop = config::WindowBackdrop::Solid;
-        app.config.window_opacity = 0.7;
+        app.config.window_opacity = 1.0;
         assert_eq!(app.clear_color(&visuals)[3], 1.0);
+
+        app.config.window_opacity = 0.7;
+        assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
 
         app.config.window_backdrop = config::WindowBackdrop::Acrylic;
         app.config.window_opacity = 1.0;
-        assert_eq!(app.clear_color(&visuals)[3], 1.0);
+        assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
 
         app.config.window_opacity = 0.7;
         assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
@@ -6358,7 +6355,7 @@ Second page.
         app.config.window_backdrop = config::WindowBackdrop::Mica;
         assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
     }
-
+    
     #[test]
     fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_column() {
         let ctx = Context::default();

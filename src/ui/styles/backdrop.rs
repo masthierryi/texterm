@@ -28,17 +28,18 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
         return egui::Shape::Noop;
     }
     let id = egui::Id::new("backdrop_grain");
-    let texture = ctx.data_mut(|d| {
-        d.get_temp::<egui::TextureHandle>(id).unwrap_or_else(|| {
+    let texture = match ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        Some(t) => t,
+        None => {
             let t = ctx.load_texture(
                 "backdrop_grain",
                 grain_image(),
                 egui::TextureOptions::NEAREST_REPEAT,
             );
-            d.insert_temp(id, t.clone());
+            ctx.data_mut(|d| d.insert_temp(id, t.clone()));
             t
-        })
-    });
+        }
+    };
     let ppp = ctx.pixels_per_point();
     let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, rect.size() * ppp / GRAIN as f32);
     // Zero alpha makes the tint additive: grain lightens and never darkens the glass.
@@ -53,7 +54,7 @@ static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::ne
 #[cfg(windows)]
 pub fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOZORDER, SWP_NOSIZE,
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
         WS_SYSMENU, WS_THICKFRAME,
     };
@@ -63,8 +64,9 @@ pub fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
     // SAFETY: `hwnd` is a live top-level Win32 window belonging to this process.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        let next = (style & !(WS_CAPTION | WS_SYSMENU))
-            | WS_POPUP
+        // Overlapped frameless style (no WS_POPUP, which disables Win11 DWM backdrops)
+        // without WS_CAPTION/WS_SYSMENU so DWM never draws native caption buttons.
+        let next = (style & !(WS_POPUP | WS_CAPTION | WS_SYSMENU))
             | WS_THICKFRAME
             | WS_MINIMIZEBOX
             | WS_MAXIMIZEBOX;
@@ -91,10 +93,7 @@ pub fn attach(context: &eframe::CreationContext<'_>, c: &Config) {
     {
         let hwnd = window.hwnd.get();
         HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
-        strip_native_caption(hwnd as _);
-        if c.window_backdrop != WindowBackdrop::Solid {
-            apply(c);
-        }
+        apply(c);
     }
 }
 
@@ -144,9 +143,8 @@ fn windows_build() -> u32 {
 #[cfg(windows)]
 const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 
-/// Applies the backdrop. `window_opacity` sets the tint strength. The window
-/// itself stays fully opaque to DWM (no `SetLayeredWindowAttributes`/`LWA_ALPHA`):
-/// translucency comes only from per-pixel alpha, so text and icons stay crisp.
+/// Applies the backdrop. Translucency comes from per-pixel swapchain alpha so
+/// text and icons stay crisp.
 #[cfg(windows)]
 pub fn apply(c: &Config) {
     use windows_sys::Win32::{
@@ -163,58 +161,74 @@ pub fn apply(c: &Config) {
     }
     strip_native_caption(hwnd);
     let palette = crate::theme::palette(c);
-    let kind = match c.window_backdrop {
-        WindowBackdrop::Solid => DWMSBT_NONE,
-        WindowBackdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
-        WindowBackdrop::Mica => DWMSBT_MAINWINDOW,
-    };
     let dark = i32::from(palette.bg.r() < 128);
-    let extend = if c.window_backdrop == WindowBackdrop::Solid {
-        0
-    } else {
-        -1
-    };
-    let margins = MARGINS {
-        cxLeftWidth: extend,
-        cxRightWidth: extend,
-        cyTopHeight: extend,
-        cyBottomHeight: extend,
-    };
+    let needs_alpha = c.window_backdrop != WindowBackdrop::Solid || c.window_opacity < 0.999;
     let win11 = windows_build() >= SYSTEM_BACKDROP_BUILD;
+
     // SAFETY: hwnd belongs to this process' live eframe window; pointers outlive the calls.
-    let modern = unsafe {
-        DwmExtendFrameIntoClientArea(hwnd, &margins);
+    unsafe {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
             (&dark as *const i32).cast(),
             4,
         );
-        win11
-            && DwmSetWindowAttribute(
+    }
+
+    if win11 {
+        let extend = if needs_alpha { -1 } else { 0 };
+        let margins = MARGINS {
+            cxLeftWidth: extend,
+            cxRightWidth: extend,
+            cyTopHeight: extend,
+            cyBottomHeight: extend,
+        };
+        let kind = match c.window_backdrop {
+            WindowBackdrop::Solid => DWMSBT_NONE,
+            WindowBackdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+            WindowBackdrop::Mica => DWMSBT_MAINWINDOW,
+        };
+        // SAFETY: hwnd is live and Win11 >= 22621 supports DWMWA_SYSTEMBACKDROP_TYPE.
+        unsafe {
+            DwmExtendFrameIntoClientArea(hwnd, &margins);
+            DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE as u32,
                 (&kind as *const i32).cast(),
                 4,
-            ) == 0
-    };
-    if !modern {
-        // Windows 10 and early 11 builds only know the accent-policy API.
+            );
+        }
+    } else if c.window_backdrop == WindowBackdrop::Solid {
+        // Windows 10 / early 11 regular per-pixel transparency (no blur).
+        accent_policy(hwnd, 0, 0);
+        let extend = if needs_alpha { -1 } else { 0 };
+        let margins = MARGINS {
+            cxLeftWidth: extend,
+            cxRightWidth: extend,
+            cyTopHeight: extend,
+            cyBottomHeight: extend,
+        };
+        // SAFETY: hwnd is live.
+        unsafe {
+            DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
+    } else {
+        // Windows 10 Acrylic/Blur fallback: avoid extending DWM margins over WCA
+        // and keep tint alpha >= 0x18 so DWM does not black out Acrylic.
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 0,
+        };
+        // SAFETY: hwnd is live.
+        unsafe {
+            DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
         let [r, g, b, _] = palette.bg.to_array();
-        let alpha = if c.window_backdrop == WindowBackdrop::Solid || c.window_opacity >= 1.0 {
-            (c.window_opacity.clamp(0., 1.) * 255.) as u32
-        } else {
-            // Egui already paints `palette.bg * window_opacity`; keep a minimal
-            // non-zero alpha so Win10 Acrylic activates without double-tinting.
-            1
-        };
-        let tint = alpha << 24 | (b as u32) << 16 | (g as u32) << 8 | r as u32;
-        let state = if c.window_backdrop == WindowBackdrop::Solid {
-            0
-        } else {
-            4
-        };
-        accent_policy(hwnd, state, tint);
+        let alpha: u32 = 0x18;
+        let tint = (alpha << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
+        accent_policy(hwnd, 4, tint);
     }
 }
 
