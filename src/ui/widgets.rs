@@ -1,7 +1,42 @@
+pub use super::styles::Marker;
+use super::styles::ButtonKind;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
 pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
     tab_with_layout(ui, palette, label, active, |ui, button| ui.add(button))
+}
+
+/// A row of tabs on a track drawn by the active style.
+pub fn tab_bar<R>(
+    ui: &mut Ui,
+    palette: crate::theme::Palette,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let behind = ui.painter().add(Shape::Noop);
+    take_active_tab(ui.ctx());
+    let inner = ui.horizontal(body);
+    let rect = egui::Rect::from_x_y_ranges(
+        ui.max_rect()
+            .x_range()
+            .intersection(ui.clip_rect().x_range()),
+        inner.response.rect.y_range(),
+    );
+    let (style, _) = active_style(ui);
+    let active = take_active_tab(ui.ctx());
+    style.paint_tab_track(ui.painter(), behind, rect, palette, active);
+    inner.inner
+}
+
+const ACTIVE_TAB: &str = "active_tab_rect";
+
+/// The rect of the open tab laid out since the last call, if any.
+pub fn take_active_tab(ctx: &egui::Context) -> Option<egui::Rect> {
+    let id = egui::Id::new(ACTIVE_TAB);
+    ctx.data_mut(|d| {
+        let rect = d.get_temp::<egui::Rect>(id);
+        d.remove::<egui::Rect>(id);
+        rect
+    })
 }
 
 pub fn tab_with_layout(
@@ -11,26 +46,86 @@ pub fn tab_with_layout(
     active: bool,
     layout: impl FnOnce(&mut Ui, egui::Button<'static>) -> Response,
 ) -> Response {
-    let text = if active { palette.accent } else { palette.fg };
+    let (style, _) = active_style(ui);
+    let text = style.tab_text(palette, active);
     let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
         .selected(active)
-        .fill(palette.bg)
+        .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
         .corner_radius(0)
-        .min_size(vec2(0., 21.));
+        .min_size(vec2(0., row_height(ui)));
+    // The style paints the tab surface; the button only lays out its label.
+    let behind = ui.painter().add(Shape::Noop);
+    let saved = ui.visuals().selection.bg_fill;
+    let hovered = ui.visuals().widgets.hovered.weak_bg_fill;
+    let stroke = ui.visuals().widgets.hovered.bg_stroke;
+    ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
     let response = layout(ui, button);
-    let rect = response.rect;
-    for x in [rect.left() + 0.5, rect.right() - 0.5] {
-        ui.painter().vline(x, rect.y_range(), (1., palette.border));
+    ui.visuals_mut().selection.bg_fill = saved;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = hovered;
+    ui.visuals_mut().widgets.hovered.bg_stroke = stroke;
+    style.paint_tab(
+        ui.painter(),
+        behind,
+        response.rect,
+        palette,
+        active,
+        response.hovered(),
+    );
+    if active {
+        let visible = response.rect.intersect(ui.clip_rect());
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(ACTIVE_TAB), visible));
     }
-    let top = if active {
-        palette.accent
-    } else {
-        palette.border
-    };
-    ui.painter()
-        .hline(rect.x_range(), rect.top() + 0.5, (1., top));
     response
+}
+
+/// Whether the active style hides tab close buttons until hover.
+pub fn close_on_hover(ui: &Ui) -> bool {
+    active_style(ui).0.close_on_hover()
+}
+
+const ACTIVE_STYLE: &str = "active_ui_style";
+const ROW_HEIGHT: &str = "active_row_height";
+
+type ActiveStyle = (std::sync::Arc<dyn super::styles::UiStyle>, crate::theme::Palette);
+
+/// Publishes the active style once per frame for widgets that get no `Config`.
+pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
+    let style = super::styles::active(c);
+    let row = style.row_height(c);
+    let active: ActiveStyle = (style, crate::theme::palette(c));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(ACTIVE_STYLE), active);
+        d.insert_temp(egui::Id::new(ROW_HEIGHT), row);
+    });
+}
+
+/// The one row height of the active style: menu bar, tabs, tree, status
+/// bar, buttons, dropdowns, list items and Settings rows.
+pub fn row_height(ui: &Ui) -> f32 {
+    row_height_in(ui.ctx())
+}
+
+pub fn row_height_in(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::new(ROW_HEIGHT)))
+        .unwrap_or_else(|| {
+            let c = crate::config::Config::default();
+            super::styles::active(&c).row_height(&c)
+        })
+}
+
+pub(crate) fn active_style(ui: &Ui) -> ActiveStyle {
+    active_style_in(ui.ctx())
+}
+
+fn active_style_in(ctx: &egui::Context) -> ActiveStyle {
+    ctx.data(|d| d.get_temp::<ActiveStyle>(egui::Id::new(ACTIVE_STYLE)))
+        .unwrap_or_else(|| {
+            let c = crate::config::Config::default();
+            (super::styles::active(&c), crate::theme::palette(&c))
+        })
 }
 
 pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Palette, width: f32) {
@@ -46,13 +141,23 @@ pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIco
     }
 }
 
-pub fn indicator(ui: &mut Ui, state: Option<bool>) -> Response {
-    let (r, response) = ui.allocate_exact_size(vec2(9., 16.), egui::Sense::click());
-    paint(ui, r.center(), state);
-    response
-}
-pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
+/// A small on/off indicator inside a toolbar button whose left edge is
+/// near `center`; returns the x where the indicator ends.
+pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
     let color = ui.visuals().selection.stroke.color;
+    let (style, palette) = active_style(ui);
+    if style.terminal_labels() {
+        // The same compact `[x]` / `[ ]` text as Settings checkboxes and menus.
+        let look = style.row_look(palette, false, false, Some(state));
+        let rect = ui.painter().text(
+            center - vec2(4., 0.),
+            egui::Align2::LEFT_CENTER,
+            look.mark,
+            egui::TextStyle::Button.resolve(ui.style()),
+            look.mark_color,
+        );
+        return rect.right();
+    }
     ui.painter()
         .circle_stroke(center, 4.5, Stroke::new(1.3, color));
     if state == Some(true) {
@@ -67,19 +172,12 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) {
         ui.painter()
             .add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
+    center.x + 4.5
 }
-pub fn labeled(ui: &mut Ui, label: &str, state: Option<bool>) -> bool {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.;
-        let clicked = ui
-            .add(egui::Label::new(label).sense(egui::Sense::click()))
-            .clicked();
-        indicator(ui, state).clicked() || clicked
-    })
-    .inner
-}
+/// A labelled boolean drawn by the active style (`[x]` or a sliding switch).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
-    if labeled(ui, label, Some(*value)) {
+    let (style, palette) = active_style(ui);
+    if style.toggle(ui, palette, label, *value) {
         *value = !*value;
     }
 }
@@ -88,18 +186,27 @@ pub fn tool(
     c: &crate::config::Config,
     width: f32,
 ) -> (egui::Rect, egui::Response) {
+    button_shape(ui, c, width, ButtonKind::Icon, false)
+}
+fn button_shape(
+    ui: &mut egui::Ui,
+    c: &crate::config::Config,
+    width: f32,
+    kind: ButtonKind,
+    selected: bool,
+) -> (egui::Rect, egui::Response) {
     let p = crate::theme::palette(c);
+    let style = super::styles::active(c);
+    let padding = if kind == ButtonKind::Icon {
+        style.icon_padding()
+    } else {
+        0.
+    };
     let (rect, r) = ui.allocate_exact_size(
-        egui::vec2(width, c.ui_font_size * 1.4),
+        egui::vec2(width + padding, style.row_height(c)),
         egui::Sense::click(),
     );
-    let radius = c.corner_radius;
-    if r.hovered() {
-        ui.painter()
-            .rect_filled(rect, radius, p.accent.gamma_multiply(0.25));
-    }
-    ui.painter()
-        .rect_stroke(rect, radius, (1., p.border), egui::StrokeKind::Inside);
+    style.paint_button(ui.painter(), rect, p, c, kind, r.hovered(), selected);
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
@@ -141,14 +248,21 @@ pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: boo
 
 pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &str) -> bool {
     let palette = crate::theme::palette(c);
-    let text = ui.painter().layout_no_wrap(
-        label.into(),
-        egui::TextStyle::Small.resolve(ui.style()),
-        palette.muted,
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            label.into(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            palette.muted,
+        )
+        .size()
+        .x
+        .max(14.);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width + 10., super::styles::active(c).row_height(c)),
+        egui::Sense::click(),
     );
-    let (rect, response) = tool(ui, c, text.size().x + 10.);
-    ui.painter()
-        .galley(rect.center() - text.size() * 0.5, text, palette.muted);
+    super::styles::active(c).paint_info(ui.painter(), rect, palette, response.hovered());
     let id = response.id.with("expanded");
     let mut expanded = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
     if response.clicked() {
@@ -165,35 +279,41 @@ pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Respons
     choice_button(ui, c, label, false)
 }
 
+/// The main action of a dialog (`Save`, `Send`, `Confirm`).
+pub fn primary(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
+    text_button(ui, c, label, ButtonKind::Primary, false)
+}
+
 pub fn choice_button(
     ui: &mut Ui,
     c: &crate::config::Config,
     label: &str,
     selected: bool,
 ) -> Response {
-    let accent = crate::theme::palette(c).accent;
+    text_button(ui, c, label, ButtonKind::Secondary, selected)
+}
+
+fn text_button(
+    ui: &mut Ui,
+    c: &crate::config::Config,
+    label: &str,
+    kind: ButtonKind,
+    selected: bool,
+) -> Response {
+    let style = super::styles::active(c);
+    let color = style.button_text(crate::theme::palette(c), kind);
     let text = ui.painter().layout_no_wrap(
-        label.into(),
+        style.button_label(label),
         egui::TextStyle::Button.resolve(ui.style()),
-        accent,
+        color,
     );
-    let (rect, response) = tool(ui, c, text.size().x + 14.);
-    if selected {
-        ui.painter()
-            .rect_filled(rect.shrink(1.), c.corner_radius, accent.gamma_multiply(0.2));
-    }
+    let (rect, response) = button_shape(ui, c, text.size().x + 14., kind, selected);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     ui.painter()
-        .galley(rect.center() - text.size() * 0.5, text, accent);
+        .galley(rect.center() - text.size() * 0.5, text, color);
     response
-}
-
-pub enum Marker {
-    Minus,
-    Plus,
-    Close,
 }
 
 pub fn marker(
@@ -203,30 +323,7 @@ pub fn marker(
     kind: Marker,
 ) {
     let p = crate::theme::palette(config);
-    let color = if control.hovered() || matches!(kind, Marker::Plus) {
-        p.accent
-    } else {
-        p.muted
-    };
-    let center = control.rect.center();
-    let rect = egui::Rect::from_center_size(center, vec2(11., 11.));
-    painter.rect_stroke(
-        rect,
-        config.corner_radius.min(5),
-        (1., color),
-        egui::StrokeKind::Inside,
-    );
-    if matches!(kind, Marker::Close) {
-        for y in [-2., 2.] {
-            let d = vec2(2., y);
-            painter.line_segment([center - d, center + d], (1., color));
-        }
-    } else {
-        painter.hline(center.x - 2.5..=center.x + 2.5, center.y, (1., color));
-        if matches!(kind, Marker::Plus) {
-            painter.vline(center.x, center.y - 2.5..=center.y + 2.5, (1., color));
-        }
-    }
+    super::styles::active(config).paint_marker(painter, control.rect, p, kind, control.hovered());
 }
 pub fn diagnostics(
     ui: &mut Ui,
@@ -290,41 +387,203 @@ pub fn diagnostics(
     response
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
+    let (rect, r) = row_rect(ui);
+    let highlighted = r.hovered() || r.has_focus();
+    let (style, palette) = active_style(ui);
+    let look = style.row_look(palette, highlighted, false, state);
+    style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let size = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(
-        egui::vec2(size, font.size.max(16.) + 8.),
-        egui::Sense::click(),
-    );
-
-    if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(
-            rect,
-            3.,
-            ui.visuals().selection.bg_fill.gamma_multiply(0.45),
-        );
-    }
-    let color = ui.visuals().text_color();
-    let text = ui.painter().text(
-        rect.left_center() + egui::vec2(7., 0.),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font.clone(),
-        color,
-    );
-    if let Some(value) = state {
-        paint(ui, text.right_center() + egui::vec2(10.5, 0.), value);
-    }
+    paint_row_text(ui, rect, &look, egui::WidgetText::from(label), &font);
     if !chord.is_empty() {
+        let color = if highlighted && look.text != palette.fg {
+            look.text
+        } else {
+            ui.visuals().weak_text_color()
+        };
         ui.painter().text(
-            rect.right_center() - egui::vec2(7., 0.),
+            rect.right_center() - egui::vec2(ROW_RIGHT, 0.),
             egui::Align2::RIGHT_CENTER,
             chord,
             font,
-            ui.visuals().weak_text_color(),
+            color,
         );
     }
     r
+}
+
+/// Right padding of list rows, after the shortcut column.
+const ROW_RIGHT: f32 = 8.;
+/// Minimum gap between a row's label and its shortcut.
+const CHORD_GAP: f32 = 24.;
+
+/// Draws a row's indicator and label; returns the label's left x.
+fn paint_row_text(
+    ui: &Ui,
+    rect: egui::Rect,
+    look: &super::styles::RowLook,
+    label: egui::WidgetText,
+    font: &egui::FontId,
+) {
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), look.text)
+            .size()
+            .x
+    };
+    let left = rect.left() + look.inset;
+    if !look.mark.is_empty() {
+        ui.painter().text(
+            egui::pos2(left, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            look.mark,
+            font.clone(),
+            look.mark_color,
+        );
+    }
+    let x = left + measure(look.column);
+    let galley = label.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (rect.right() - x - ROW_RIGHT).max(0.),
+        egui::FontSelection::FontId(font.clone()),
+    );
+    ui.painter().galley(
+        egui::pos2(x, rect.center().y - galley.size().y * 0.5),
+        galley,
+        look.text,
+    );
+}
+
+/// Width a list row needs to show `label` and `chord` without collisions:
+/// indicator column, label, gap, shortcut and padding.
+pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
+    let (style, palette) = active_style(ui);
+    let look = style.row_look(palette, false, false, None);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), palette.fg)
+            .size()
+            .x
+    };
+    let chord = if chord.is_empty() {
+        0.
+    } else {
+        CHORD_GAP + measure(chord)
+    };
+    (look.inset + measure(look.column) + measure(label) + chord + ROW_RIGHT + 6.).ceil()
+}
+
+/// The widest of `labels` as list rows (see `row_width`).
+pub fn rows_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    labels
+        .into_iter()
+        .map(|label| row_width(ui, label, ""))
+        .fold(0., f32::max)
+}
+
+fn row_rect(ui: &mut Ui) -> (egui::Rect, Response) {
+    let size = egui::vec2(ui.available_width(), row_height(ui));
+    ui.allocate_exact_size(size, egui::Sense::click())
+}
+
+/// One dropdown option; `selected` marks the current value. `highlighted`
+/// is the keyboard cursor (`None`: follow the mouse). `family` renders the
+/// label in another font (font pickers).
+pub fn option_row(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    highlighted: Option<bool>,
+    family: Option<egui::FontFamily>,
+) -> Response {
+    let (rect, r) = row_rect(ui);
+    let highlighted = highlighted.unwrap_or_else(|| r.hovered());
+    let (style, palette) = active_style(ui);
+    let look = style.row_look(palette, highlighted, selected, None);
+    style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
+    let mut font = egui::TextStyle::Button.resolve(ui.style());
+    let mut text = egui::RichText::new(label);
+    if let Some(family) = family {
+        font.family = family.clone();
+        text = text.family(family);
+    }
+    paint_row_text(ui, rect, &look, text.into(), &font);
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    r
+}
+
+/// A dropdown list drawn by the active style for `button`, navigable with the
+/// mouse and with Up/Down/Enter. Returns the chosen index.
+pub fn options_popup(
+    button: &Response,
+    labels: &[&str],
+    selected: Option<usize>,
+    width: f32,
+) -> Option<usize> {
+    let ctx = button.ctx.clone();
+    let (style, palette) = active_style_in(&ctx);
+    let cursor_id = button.id.with("options_cursor");
+    let last = labels.len().saturating_sub(1);
+    let mut chosen = None;
+    let popup = egui::Popup::menu(button)
+        .width(width)
+        .frame(style.popup_frame(&ctx.global_style(), palette))
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let width = width.max(rows_width(ui, labels.iter().copied()) + 12.);
+            let mut cursor = ui
+                .data(|d| d.get_temp::<usize>(cursor_id))
+                .unwrap_or(selected.unwrap_or(0))
+                .min(last);
+            let (up, down, enter) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                )
+            });
+            if up {
+                cursor = cursor.saturating_sub(1);
+            }
+            if down {
+                cursor = (cursor + 1).min(last);
+            }
+            let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
+            ui.set_width(inner);
+            egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                ui.set_width((inner - 12.).max(32.));
+                for (index, label) in labels.iter().enumerate() {
+                    let row = option_row(
+                        ui,
+                        label,
+                        selected == Some(index),
+                        Some(index == cursor),
+                        None,
+                    );
+                    if row.hovered() && moved {
+                        cursor = index;
+                    }
+                    if (up || down) && index == cursor {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() || enter && index == cursor {
+                        chosen = Some(index);
+                        ui.close();
+                    }
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
+        });
+    match popup {
+        // Keys belong to the list while it is open, not to the button.
+        Some(_) => ctx.memory_mut(|m| m.surrender_focus(button.id)),
+        None => ctx.data_mut(|d| d.remove::<usize>(cursor_id)),
+    }
+    chosen
 }
 
 pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: f32) -> f32 {
@@ -340,8 +599,10 @@ pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: 
         .fold(0., f32::max)
         .ceil()
 }
+/// Sizes a context menu to its widest row; rows sit on contiguous lines.
 pub fn popup_width(ui: &mut Ui, labels: &[&str]) {
-    ui.set_width(label_width(ui, labels.iter().copied(), 22.));
+    ui.spacing_mut().item_spacing.y = 0.;
+    ui.set_width(rows_width(ui, labels.iter().copied()));
 }
 pub fn item(ui: &mut Ui, label: &str) -> Response {
     row(ui, label, "", None)
@@ -382,6 +643,122 @@ fn popup_row_accepts_clicks_at_the_far_edge() {
     assert!(run(vec![Event::PointerMoved(pos), button(true), button(false)]).1);
 }
 
+#[derive(Default)]
+pub struct Models {
+    models: std::collections::BTreeMap<String, bool>,
+    pending: Option<std::sync::mpsc::Receiver<Option<std::collections::BTreeMap<String, bool>>>>,
+    source: String,
+    enabled: bool,
+}
+impl Models {
+    pub fn refresh(&mut self, ctx: &egui::Context, c: &crate::config::Config) {
+        self.source = c.ai_base_url.clone();
+        self.enabled = c.ai_enabled;
+        self.models.clear();
+        self.pending = None;
+        if self.source.trim().is_empty() {
+            return;
+        }
+        let url = self.source.clone();
+        let key = c.ai_api_key.clone();
+        self.pending = Some(crate::integrations::background(ctx, move || {
+            crate::integrations::ai::fetch_available_models(&url, &key)
+        }));
+    }
+    pub fn selector(
+        &mut self,
+        ui: &mut Ui,
+        c: &crate::config::Config,
+        s: &crate::i18n::Strings,
+        model: &mut String,
+        width: f32,
+    ) -> bool {
+        if self.source != c.ai_base_url {
+            self.models.clear();
+            self.pending = None;
+            self.source = c.ai_base_url.clone();
+        }
+        if c.ai_enabled && !self.enabled {
+            self.refresh(ui.ctx(), c);
+        }
+        self.enabled = c.ai_enabled;
+        if let Some(rx) = &self.pending
+            && let Ok(models) = rx.try_recv()
+        {
+            self.models = models.unwrap_or_default();
+            self.pending = None;
+        }
+        let refresh_width = label_width(ui, [s.ai_refresh.as_str()].into_iter(), 16.);
+        let width = (width - refresh_width - ui.spacing().item_spacing.x).max(24.);
+        let badge = |id: &str, free: Option<bool>| {
+            let stats = crate::integrations::ai::usage(id);
+            let n = stats.prompt_tokens + stats.completion_tokens;
+            let tokens = if n >= 1000 {
+                format!("{:.1}k", n as f64 / 1000.)
+            } else {
+                n.to_string()
+            };
+            let detail = if free.unwrap_or(stats.is_free) {
+                s.ai_free.clone()
+            } else if let (Some(left), Some(limit)) =
+                (stats.rate_limit_remaining, stats.rate_limit_limit)
+            {
+                s.ai_left
+                    .replace("{remaining}", &left.to_string())
+                    .replace("{limit}", &limit.to_string())
+            } else {
+                s.ai_daily.clone()
+            };
+            format!(
+                "{}  {}",
+                id,
+                detail
+                    .replace("{tokens}", &tokens)
+                    .replace("{n}", &stats.requests.to_string())
+            )
+        };
+        let label = badge(model, self.models.get(model).copied());
+        let button = dropdown_button(ui, &label, width).on_hover_text(&label);
+        let mut changed = false;
+        egui::Popup::menu(&button)
+            .width(420_f32.min(ui.ctx().content_rect().width() - 24.))
+            .show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                if self.pending.is_some() {
+                    ui.weak(&s.ai_loading);
+                } else if self.models.is_empty() {
+                    ui.weak(&s.ai_offline);
+                }
+                ui.label(&s.ai_custom);
+                changed |= ui
+                    .add(egui::TextEdit::singleline(model).desired_width(f32::INFINITY))
+                    .changed();
+                egui::ScrollArea::vertical().max_height(220.).show_rows(
+                    ui,
+                    row_height(ui),
+                    self.models.len(),
+                    |ui, range| {
+                        for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
+                            let name = badge(id, Some(*free));
+                            if option_row(ui, &name, id == model, None, None)
+                                .on_hover_text(&name)
+                                .clicked()
+                            {
+                                *model = id.clone();
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            });
+        if tool_text(ui, c, &s.ai_refresh).clicked() {
+            self.refresh(ui.ctx(), c);
+        }
+        changed
+    }
+}
+
 pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.floating = true;
@@ -396,6 +773,46 @@ pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
 }
 
 // Paint each background pixel once, leaving the vertically ordered cutouts transparent.
+/// Fills the area between each selected corner of `rect` (`[nw, ne, se,
+/// sw]`) and its rounded arc of `radius`, so square content inside a rounded
+/// pane gets rounded corners.
+pub fn corner_masks(
+    rect: egui::Rect,
+    radius: f32,
+    color: egui::Color32,
+    corners: [bool; 4],
+) -> Shape {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    if r < 0.5 || color.a() == 0 {
+        return Shape::Noop;
+    }
+    let specs = [
+        (rect.left_top(), egui::vec2(r, r), PI),
+        (rect.right_top(), egui::vec2(-r, r), PI + FRAC_PI_2),
+        (rect.right_bottom(), egui::vec2(-r, -r), 0.),
+        (rect.left_bottom(), egui::vec2(r, -r), FRAC_PI_2),
+    ];
+    let mut mesh = egui::Mesh::default();
+    let steps = 8;
+    for ((corner, offset, start), on) in specs.into_iter().zip(corners) {
+        if !on {
+            continue;
+        }
+        let center = corner + offset;
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(corner, color);
+        for i in 0..=steps {
+            let a = start + FRAC_PI_2 * i as f32 / steps as f32;
+            mesh.colored_vertex(center + r * egui::vec2(a.cos(), a.sin()), color);
+        }
+        for i in 1..=steps {
+            mesh.add_triangle(base, base + i, base + i + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 pub fn background_around(
     mut area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
@@ -421,4 +838,39 @@ pub fn background_around(
     }
     fill(area);
     Shape::Vec(shapes)
+}
+
+#[test]
+fn every_row_family_shares_the_style_row_height() {
+    for style in [super::styles::TUI, super::styles::MODERN] {
+        let c = crate::config::Config {
+            ui_style: style.into(),
+            editor_font_size: 30.,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        let expected = super::styles::active(&c).row_height(&c);
+        let p = crate::theme::palette(&c);
+        let mut heights = Vec::new();
+        let mut widths = (0., 0.);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            sync_style(ui.ctx(), &c);
+            heights.push(row(ui, "Git Source Control", "F10", Some(Some(true))).rect.height());
+            heights.push(option_row(ui, "Option", true, None, None).rect.height());
+            heights.push(tab(ui, p, "main.tex", true).rect.height());
+            heights.push(tool(ui, &c, 20.).0.height());
+            heights.push(dropdown_button(ui, "Value", 120.).rect.height());
+            widths = (
+                row_width(ui, "Git Source Control", "F10"),
+                row_width(ui, "Git Source Control", ""),
+            );
+        })
+        .textures_delta
+        .clear();
+        // Independent of the editor font size; one grid line everywhere.
+        assert!(heights.iter().all(|h| (h - expected).abs() < 0.5), "{style}: {heights:?} vs {expected}");
+        // The shortcut column adds room instead of overlapping the label.
+        assert!(widths.0 > widths.1 + 24., "{widths:?}");
+    }
 }

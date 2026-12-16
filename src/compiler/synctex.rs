@@ -56,7 +56,10 @@ pub(super) fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir() && entry.file_name() != ".git" && entry.file_name() != ".texterm-trash"
+            if kind.is_dir()
+                && entry.file_name() != ".git"
+                && entry.file_name() != ".termtex-trash"
+                && entry.file_name() != ".texterm-trash"
             {
                 dirs.push(entry.path());
             } else if kind.is_file() && crate::project::tex(&entry.path()) {
@@ -125,7 +128,7 @@ impl Index {
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let draft = file.with_extension("").with_extension("tex");
-        let body = file.with_file_name("texterm-body.tex");
+        let body = file.with_file_name("termtex-body.tex");
         let mut fallback = None;
         for line in reader.lines() {
             let line = line?;

@@ -1,4 +1,4 @@
-use crate::config::{Config, config_dir, write_file};
+use crate::config::{Config, config_dir, write_data_file};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::{
@@ -18,6 +18,11 @@ struct Workspace {
     word_wrap: bool,
     line_numbers: bool,
     relative_line_numbers: bool,
+    image_default_dir: String,
+    image_placement: String,
+    image_default_width: String,
+    image_include_caption: bool,
+    image_include_label: bool,
     snippets_enabled: bool,
     main_tex: Option<PathBuf>,
     manual_main_tex: Option<PathBuf>,
@@ -40,6 +45,11 @@ impl Workspace {
             word_wrap: c.word_wrap,
             line_numbers: c.line_numbers,
             relative_line_numbers: c.relative_line_numbers,
+            image_default_dir: c.image_default_dir.clone(),
+            image_placement: c.image_placement.clone(),
+            image_default_width: c.image_default_width.clone(),
+            image_include_caption: c.image_include_caption,
+            image_include_label: c.image_include_label,
             snippets_enabled: c.snippets_enabled,
             main_tex,
             manual_main_tex: None,
@@ -56,6 +66,11 @@ impl Workspace {
         c.word_wrap = self.word_wrap;
         c.line_numbers = self.line_numbers;
         c.relative_line_numbers = self.relative_line_numbers;
+        c.image_default_dir = self.image_default_dir.clone();
+        c.image_placement = self.image_placement.clone();
+        c.image_default_width = self.image_default_width.clone();
+        c.image_include_caption = self.image_include_caption;
+        c.image_include_label = self.image_include_label;
         c.snippets_enabled = self.snippets_enabled;
         c.project_tree_width = c.project_tree_width.clamp(160., 560.);
     }
@@ -229,7 +244,11 @@ fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) 
     files.sort_by_cached_key(|f| f.file_name());
     for file in files {
         let ty = file.file_type()?;
-        if ty.is_symlink() || file.file_name() == ".git" || file.file_name() == ".texterm-trash" {
+        if ty.is_symlink()
+            || file.file_name() == ".git"
+            || file.file_name() == ".termtex-trash"
+            || file.file_name() == ".texterm-trash"
+        {
             continue;
         }
         let path = file.path();
@@ -303,6 +322,21 @@ impl Project {
             base.apply(c);
         }
     }
+    pub fn clear_states(&mut self, all: bool, c: &Config) -> io::Result<()> {
+        self.clear_from(all, c, &config_dir().join("projects_state.toml"))
+    }
+    fn clear_from(&mut self, all: bool, c: &Config, path: &Path) -> io::Result<()> {
+        let mut remaining = if all { States::new() } else { states(path)? };
+        if !all && remaining.remove(&self.key).is_none() && self.project_root.is_none() {
+            return Ok(());
+        }
+        Self::write_states(path, &remaining)?;
+        // Suppress automatic recreation until this workspace actually changes.
+        let mut current = Workspace::capture(c, self.main_tex.clone());
+        current.manual_main_tex = self.manual_main_tex.clone();
+        self.last = Some(current);
+        Ok(())
+    }
     pub fn remember(&mut self, c: &Config) -> io::Result<()> {
         if self.project_root.is_none() || !c.remember_project_state {
             return Ok(());
@@ -317,11 +351,14 @@ impl Project {
     fn store(&mut self, state: Workspace, path: &Path) -> io::Result<()> {
         let mut all = states(path)?;
         all.insert(self.key.clone(), state.clone());
-        let text = toml::to_string_pretty(&all).map_err(io::Error::other)?;
-        use std::io::Write;
-        write_file(path, |file| file.write_all(text.as_bytes()))?;
+        Self::write_states(path, &all)?;
         self.last = Some(state);
         Ok(())
+    }
+    fn write_states(path: &Path, all: &States) -> io::Result<()> {
+        let text = toml::to_string_pretty(all).map_err(io::Error::other)?;
+        use std::io::Write;
+        write_data_file(path, |file| file.write_all(text.as_bytes()))
     }
     pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<()> {
         use notify::Watcher;
@@ -515,7 +552,7 @@ impl Project {
                         path.with_file_name(name)
                     }
                 } else {
-                    let trash = root.join(".texterm-trash");
+                    let trash = root.join(".termtex-trash");
                     if trash.is_symlink() {
                         return Err(io::ErrorKind::PermissionDenied.into());
                     }
@@ -777,4 +814,24 @@ fn nearest_document_prefers_includes_and_respects_root() {
     )
     .unwrap();
     assert_eq!(resolve(), root.join("main.tex"));
+}
+
+#[test]
+fn image_preferences_and_state_removal_are_project_scoped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("states.toml");
+    let mut project = Project::open(tmp.path().to_owned()).unwrap();
+    let c = Config { image_default_dir:"figs".into(), image_default_width:"0.32".into(), image_placement:"H".into(), image_include_caption:false, image_include_label:false, ..Default::default() };
+    project.store(Workspace::capture(&c,None),&path).unwrap();
+    let mut restored = Config::default();
+    project.restore_from(&mut restored,&path).unwrap();
+    assert_eq!(restored,c);
+    project.global(&mut restored);
+    assert_eq!(restored,Config::default());
+    let mut other = Project {key:"other".into(),..Default::default()};
+    other.store(Workspace::default(),&path).unwrap();
+    project.clear_from(false,&c,&path).unwrap();
+    assert_eq!(states(&path).unwrap().len(),1);
+    project.clear_from(true,&c,&path).unwrap();
+    assert!(states(&path).unwrap().is_empty());
 }

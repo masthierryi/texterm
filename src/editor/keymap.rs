@@ -6,6 +6,10 @@ use crate::{config::Config, i18n::Strings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Ai,
+    Git,
+    InlineTrigger,
+    InlineAccept,
     SetMain,
     ClearMain,
     Save,
@@ -17,7 +21,6 @@ pub enum Action {
     Themes,
     Recipes,
     AlwaysOnTop,
-    MenuHint,
     Keybinds,
     Settings,
     ToggleMenu,
@@ -65,11 +68,17 @@ pub enum Action {
     SetNumbers(bool),
     SetVim(bool),
     GettingStarted,
+    ToggleTabs,
+    Cheatsheets,
 }
 
 impl Action {
     pub fn label(self, strings: &Strings) -> &str {
         match self {
+            Self::Ai => &strings.ai_assistant,
+            Self::Git => &strings.git_title,
+            Self::InlineTrigger => &strings.ai_trigger,
+            Self::InlineAccept => &strings.ai_accept,
             Self::SetMain => &strings.set_main,
             Self::ClearMain => &strings.clear_main,
             Self::Save => &strings.save,
@@ -80,7 +89,6 @@ impl Action {
             Self::Snippets => &strings.edit_snippets,
             Self::Recipes => &strings.edit_recipes,
             Self::AlwaysOnTop => &strings.always_on_top,
-            Self::MenuHint => &strings.menu_hint,
             Self::Themes => &strings.themes,
             Self::Keybinds => &strings.edit_keys,
             Self::Settings => &strings.open_settings,
@@ -133,6 +141,8 @@ impl Action {
             Self::SetVim(true) => &strings.vim_choice,
             Self::SetVim(false) => &strings.normal_choice,
             Self::GettingStarted => &strings.hints_title,
+            Self::ToggleTabs => &strings.toggle_tabs,
+            Self::Cheatsheets => &strings.cheatsheets,
         }
     }
 
@@ -412,6 +422,8 @@ impl VimKeyHandler {
             "mode standard" => Outcome::Action(Action::SetVim(false)),
             "mode vim" => Outcome::Action(Action::SetVim(true)),
             "compile" => Outcome::Action(Action::Compile),
+            "ai" => Outcome::Action(Action::Ai),
+            "git" => Outcome::Action(Action::Git),
             "pdf" => Outcome::Action(Action::TogglePdf),
             "snippets" => Outcome::Action(Action::Snippets),
             "problems" => Outcome::Action(Action::Problems),
