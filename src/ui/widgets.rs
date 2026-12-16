@@ -1,5 +1,5 @@
-pub use super::styles::Marker;
 use super::styles::ButtonKind;
+pub use super::styles::Marker;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
 pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
@@ -89,7 +89,10 @@ pub fn close_on_hover(ui: &Ui) -> bool {
 const ACTIVE_STYLE: &str = "active_ui_style";
 const ROW_HEIGHT: &str = "active_row_height";
 
-type ActiveStyle = (std::sync::Arc<dyn super::styles::UiStyle>, crate::theme::Palette);
+type ActiveStyle = (
+    std::sync::Arc<dyn super::styles::UiStyle>,
+    crate::theme::Palette,
+);
 
 /// Publishes the active style once per frame for widgets that get no `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
@@ -554,28 +557,30 @@ pub fn options_popup(
             let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
             let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
             ui.set_width(inner);
-            egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
-                ui.set_width((inner - 12.).max(32.));
-                for (index, label) in labels.iter().enumerate() {
-                    let row = option_row(
-                        ui,
-                        label,
-                        selected == Some(index),
-                        Some(index == cursor),
-                        None,
-                    );
-                    if row.hovered() && moved {
-                        cursor = index;
+            egui::ScrollArea::vertical()
+                .max_height(240.)
+                .show(ui, |ui| {
+                    ui.set_width((inner - 12.).max(32.));
+                    for (index, label) in labels.iter().enumerate() {
+                        let row = option_row(
+                            ui,
+                            label,
+                            selected == Some(index),
+                            Some(index == cursor),
+                            None,
+                        );
+                        if row.hovered() && moved {
+                            cursor = index;
+                        }
+                        if (up || down) && index == cursor {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() || enter && index == cursor {
+                            chosen = Some(index);
+                            ui.close();
+                        }
                     }
-                    if (up || down) && index == cursor {
-                        row.scroll_to_me(None);
-                    }
-                    if row.clicked() || enter && index == cursor {
-                        chosen = Some(index);
-                        ui.close();
-                    }
-                }
-            });
+                });
             ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
         });
     match popup {
@@ -856,7 +861,11 @@ fn every_row_family_shares_the_style_row_height() {
         let mut widths = (0., 0.);
         ctx.run_ui(egui::RawInput::default(), |ui| {
             sync_style(ui.ctx(), &c);
-            heights.push(row(ui, "Git Source Control", "F10", Some(Some(true))).rect.height());
+            heights.push(
+                row(ui, "Git Source Control", "F10", Some(Some(true)))
+                    .rect
+                    .height(),
+            );
             heights.push(option_row(ui, "Option", true, None, None).rect.height());
             heights.push(tab(ui, p, "main.tex", true).rect.height());
             heights.push(tool(ui, &c, 20.).0.height());
@@ -869,7 +878,10 @@ fn every_row_family_shares_the_style_row_height() {
         .textures_delta
         .clear();
         // Independent of the editor font size; one grid line everywhere.
-        assert!(heights.iter().all(|h| (h - expected).abs() < 0.5), "{style}: {heights:?} vs {expected}");
+        assert!(
+            heights.iter().all(|h| (h - expected).abs() < 0.5),
+            "{style}: {heights:?} vs {expected}"
+        );
         // The shortcut column adds room instead of overlapping the label.
         assert!(widths.0 > widths.1 + 24., "{widths:?}");
     }

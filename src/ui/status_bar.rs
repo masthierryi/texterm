@@ -25,7 +25,7 @@ pub fn actions(
         } else {
             s.action_tip
                 .replace("{action}", label)
-                .replace("{shortcut}", &shortcut)
+                .replace("{shortcut}", shortcut)
         }
     };
     let palette = crate::theme::palette(c);

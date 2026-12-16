@@ -720,11 +720,14 @@ fn workspace_roundtrip_isolated_by_root() {
     let main = root.join("chapter.tex");
     fs::write(&main, "").unwrap();
     let mut project = Project::open(root.clone()).unwrap();
-    let mut config = Config::default();
-    config.project_tree_width = 415.;
-    config.show_project_tree = true;
-    config.hide_build_files = true;
-    config.word_wrap = true;
+    let config = Config {
+        project_tree_width: 415.,
+        show_project_tree: true,
+        hide_build_files: true,
+        word_wrap: true,
+        ..Config::default()
+    };
+
     project
         .store(Workspace::capture(&config, Some(main.clone())), &path)
         .unwrap();
@@ -770,8 +773,11 @@ fn manual_main_is_local_and_yields_to_an_explicit_root() {
     assert_eq!(resolve_main_tex(&active, Some(root), Some(&local)), pin);
     let mut p = Project::open(root.to_owned()).unwrap();
     let state_path = root.join("state.toml");
-    let mut state = Workspace::default();
-    state.manual_main_tex = Some(local.clone());
+    let state = Workspace {
+        manual_main_tex: Some(local.clone()),
+        ..Workspace::default()
+    };
+
     p.store(state, &state_path).unwrap();
     p.restore_from(&mut Config::default(), &state_path).unwrap();
     assert_eq!(p.manual_main_tex, Some(local.clone()));
@@ -821,17 +827,27 @@ fn image_preferences_and_state_removal_are_project_scoped() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("states.toml");
     let mut project = Project::open(tmp.path().to_owned()).unwrap();
-    let c = Config { image_default_dir:"figs".into(), image_default_width:"0.32".into(), image_placement:"H".into(), image_include_caption:false, image_include_label:false, ..Default::default() };
-    project.store(Workspace::capture(&c,None),&path).unwrap();
+    let c = Config {
+        image_default_dir: "figs".into(),
+        image_default_width: "0.32".into(),
+        image_placement: "H".into(),
+        image_include_caption: false,
+        image_include_label: false,
+        ..Default::default()
+    };
+    project.store(Workspace::capture(&c, None), &path).unwrap();
     let mut restored = Config::default();
-    project.restore_from(&mut restored,&path).unwrap();
-    assert_eq!(restored,c);
+    project.restore_from(&mut restored, &path).unwrap();
+    assert_eq!(restored, c);
     project.global(&mut restored);
-    assert_eq!(restored,Config::default());
-    let mut other = Project {key:"other".into(),..Default::default()};
-    other.store(Workspace::default(),&path).unwrap();
-    project.clear_from(false,&c,&path).unwrap();
-    assert_eq!(states(&path).unwrap().len(),1);
-    project.clear_from(true,&c,&path).unwrap();
+    assert_eq!(restored, Config::default());
+    let mut other = Project {
+        key: "other".into(),
+        ..Default::default()
+    };
+    other.store(Workspace::default(), &path).unwrap();
+    project.clear_from(false, &c, &path).unwrap();
+    assert_eq!(states(&path).unwrap().len(), 1);
+    project.clear_from(true, &c, &path).unwrap();
     assert!(states(&path).unwrap().is_empty());
 }

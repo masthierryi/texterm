@@ -67,8 +67,10 @@ pub fn panel(
     let count = items.iter().filter(|d| d.compiler).count();
     let close = widgets::tab_bar(ui, p, |ui| {
         ui.add_space(7.);
-        let (_, collapse) =
-            ui.allocate_exact_size(egui::vec2(17., widgets::row_height(ui)), egui::Sense::click());
+        let (_, collapse) = ui.allocate_exact_size(
+            egui::vec2(17., widgets::row_height(ui)),
+            egui::Sense::click(),
+        );
         let collapse = collapse.on_hover_cursor(egui::CursorIcon::PointingHand);
         widgets::marker(ui.painter(), &collapse, config, widgets::Marker::Minus);
         let close = collapse.on_hover_text(&s.close).clicked();

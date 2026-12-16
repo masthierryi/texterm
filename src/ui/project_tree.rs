@@ -92,6 +92,10 @@ impl Tree {
         request
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing tree menu interface"
+    )]
     fn actions(
         &mut self,
         ui: &mut Ui,

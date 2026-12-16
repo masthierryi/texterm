@@ -441,8 +441,8 @@ impl DocumentBuffer {
                     start + new.chars().count() + p.saturating_sub(start + old)
                 }
             };
-            self.cursor = shift(self.cursor);
             self.selection = self.selection.map(shift);
+            self.cursor = shift(self.cursor);
             self.rope.remove(start..start + old);
             self.rope.insert(start, &new);
         }
@@ -561,8 +561,8 @@ impl DocumentBuffer {
                     position - old + new
                 }
             };
-            self.cursor = shift(self.cursor);
             self.selection = self.selection.map(shift);
+            self.cursor = shift(self.cursor);
         }
         self.dirty = self.rope != self.saved;
     }

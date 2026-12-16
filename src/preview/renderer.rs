@@ -96,8 +96,9 @@ pub struct Preview {
     math: MathCache,
     images: HashMap<String, Option<egui::TextureHandle>>,
     dimensions: Option<DrawingKey>,
-    drawings: HashMap<usize, (Arc<Kind>, Arc<Metadata>, Arc<Drawing>)>,
+    drawings: HashMap<usize, CachedDrawing>,
 }
+type CachedDrawing = (Arc<Kind>, Arc<Metadata>, Arc<Drawing>);
 struct PreviewProjection {
     source: ropey::Rope,
     selected_lines: (usize, usize),
