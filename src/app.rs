@@ -1390,7 +1390,7 @@ impl Termtex {
     fn inline_ready(&self, ctx: &Context) -> bool {
         self.loaded.ai
             && self.config.ai_enabled
-            && self.config.ai_inline_copilot
+            && self.config.ghost_text_enabled
             && self.active().kind == BufferKind::Tex
             && (if self.config.editor_mode == "vim" {
                 self.vim.mode == VimMode::Insert
@@ -6003,11 +6003,13 @@ Second page.
     fn chat_dock_focus_and_git_modal_lifecycle() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let config = Config {
             show_hints_on_startup: false,
             show_project_tree: true,
             ai_enabled: true,
-            ai_base_url: String::new(),
+            ai_base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
             ai_include_active_context: false,
             ..Config::default()
         };
@@ -6036,6 +6038,13 @@ Second page.
             modifiers,
         };
         render(&mut app, vec![]);
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "").unwrap();
+        app.project = Project::open(root.path().to_owned()).unwrap();
+        app.project.restore(&mut app.config).unwrap();
+        assert!(app.open_project_file(main));
+        render(&mut app, vec![]);
         render(&mut app, vec![key(Key::F9, Modifiers::NONE)]);
         render(
             &mut app,
@@ -6058,6 +6067,10 @@ Second page.
         render(
             &mut app,
             vec![key(Key::G, Modifiers::CTRL | Modifiers::SHIFT)],
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
         assert_eq!(app.info, Some(Action::Git));
         app.git.as_mut().unwrap().repo = Some(Default::default());

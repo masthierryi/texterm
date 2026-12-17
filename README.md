@@ -48,7 +48,7 @@ A native Rust LaTeX IDE for Windows combining ergonomic, keyboard-driven interfa
 
 - **Embedded PDFium Viewer:** Background-thread page prefetching, single/continuous scroll modes, theme-synced duotone page recoloring, continuous text selection, and double-click bidirectional word SyncTeX.
 - **UltiSnips Engine (`tex.snippets`):** Context-aware (`math()`, `env()`, `tabular()`, `comment()`) auto-expanding snippets, balanced-parentheses fractions `(a+b)/`, nested tabstops, and `${VISUAL}` wrapping.
-- **AI Assistant (`F9`) & Ghost-Text Copilot (`Alt+\` / `Alt+L`) *(under development & testing)*:** Multi-tab terminal-style chat and low-token inline completions compatible with OpenAI, Google Gemini, OpenRouter, and Ollama, with canonical-path-sandboxed `@filename` context attachments.
+- **AI Assistant (`F9`) & Inline Completion (`Alt+\` / `Alt+L`) *(under development & testing)*:** Multi-tab terminal-style chat and low-token inline completions compatible with OpenAI, Google Gemini, OpenRouter, and Ollama, with canonical-path-sandboxed `@filename` context attachments. AI and Inline Completion are off by default. In Settings > Integrations, enable AI and select an installed Ollama model (default `llama3.2`) at `http://localhost:11434/v1`. Leave the API key blank for local Ollama. See [network activity](NETWORK.md).
 - **Git Source Control (`F10`) *(under development & testing)*:** Two-column Git modal with Porcelain v1 staging, unified diffs, and non-destructive buffer version restore.
 - **Unified Cheatsheets (`F11`) & Clipboard Image Paste (`Ctrl+Alt+V`):** Tabbed reference modal (`Snippets`, `Keybindings`, `Interface & PDF`) and interactive image insertion with per-project folder/placement defaults.
 
@@ -68,7 +68,7 @@ A native Rust LaTeX IDE for Windows combining ergonomic, keyboard-driven interfa
 | `F9` / `Ctrl+Shift+A` | Toggle AI Assistant *(in testing)* |
 | `F10` / `Ctrl+Shift+G` | Toggle Git Source Control *(in testing)* |
 | `F11` | Open Cheatsheets (`Snippets`, `Keybindings`, `Interface & PDF`) |
-| `Alt+\` / `Alt+L` | Trigger / Accept AI Ghost-Text Completion *(in testing)* |
+| `Alt+\` / `Alt+L` | Trigger / Accept Inline Completion *(in testing)* |
 | `Alt + Left-Drag` / `Alt + Right-Drag` | Move / Resize Borderless Window |
 
 ## Installation (Windows x64)
@@ -86,7 +86,7 @@ User configurations, themes, per-style `.toml` profiles, keybindings, recipes, a
 - [x] UltiSnips engine with LaTeX context evaluation and default Castel pack
 - [x] Out-of-source build pipeline, conditional passes, granular Draft mode, and PDFium viewer with SyncTeX (needs to test with other TeX engines)
 - [x] **Dual `TUI` / `Modern GUI` Styles & Windows Acrylic/Mica Transparency:** Per-style `.toml` configs, layout side toggles, and DWM backdrop *(testing)*
-- [ ] **AI Assistant (`F9`) & Ghost-Text Copilot:** Multi-tab chat, Markdown rendering, and `@file` context attachments *(development & testing)*
+- [ ] **AI Assistant (`F9`) & Inline Completion:** Multi-tab chat, Markdown rendering, and `@file` context attachments *(development & testing)*
 - [ ] **Git Source Control (`F10`):** Status bar indicators, Porcelain v1 staging/commit, and buffer history restore *(in development & testing)*
 - [ ] **Zotero Integration:** Local `.bib` indexing, Zotero Desktop bridge (`127.0.0.1:23119`), and Zotero Web API v3 sync
 - [ ] **Literature & BibTeX Tools:** arXiv / Crossref / Semantic Scholar search and automated BibTeX formatting

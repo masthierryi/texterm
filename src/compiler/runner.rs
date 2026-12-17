@@ -53,7 +53,7 @@ fn build_directory(source: &Path) -> io::Result<PathBuf> {
 }
 
 fn build_root() -> PathBuf {
-    crate::config::local_dir().join("build")
+    crate::config::cache_dir().join("build")
 }
 
 use std::time::{Duration, SystemTime};

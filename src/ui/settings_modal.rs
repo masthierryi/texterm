@@ -348,6 +348,7 @@ fn integrations(
         toggle(ui, &s.git_enabled, &mut c.git_enabled);
     });
     card(ui, &p, &s.ai_assistant, |ui| {
+        widgets::endpoint_badge(ui, c);
         toggle(ui, &s.ai_enabled, &mut c.ai_enabled);
         if !c.ai_enabled {
             return;
@@ -355,11 +356,11 @@ fn integrations(
         toggles(
             ui,
             vec![
-                (&s.ai_inline, &mut c.ai_inline_copilot),
+                (&s.ai_inline, &mut c.ghost_text_enabled),
                 (&s.ai_context, &mut c.ai_include_active_context),
             ],
         );
-        if !c.ai_include_active_context && c.ai_inline_copilot {
+        if !c.ai_include_active_context && c.ghost_text_enabled {
             ui.weak(&s.ai_privacy);
         }
         if visible(ui, &s.ai_url) {
