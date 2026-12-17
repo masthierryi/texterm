@@ -1,6 +1,8 @@
 use super::diagnostics;
 pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config, RecipeOption};
+#[path = "bibliography.rs"]
+mod bibliography;
 #[path = "distribution.rs"]
 mod distribution;
 use distribution::{Packages, Tools};
@@ -288,7 +290,7 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     cmd.current_dir(parent);
-    for key in ["TEXINPUTS", "BIBINPUTS"] {
+    for key in ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS"] {
         let mut paths = std::ffi::OsString::new();
         let wrapper = (tikz && key == "TEXINPUTS").then(|| cache.directory.join("tikz-input"));
         for dir in wrapper
@@ -318,7 +320,16 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
 }
 
 fn execute(mut cmd: Command, emit: &(impl Fn(Progress) + Sync)) -> io::Result<(bool, String)> {
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            io::Error::new(
+                err.kind(),
+                format!("Cannot run {}. {err}", cmd.get_program().to_string_lossy()),
+            )
+        })?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let text = std::thread::scope(|scope| {
@@ -356,7 +367,8 @@ fn arguments(
         cmd.args(["-X", "compile"])
             .arg(expand("%DOC%", &cache.source))
             .arg("-o")
-            .arg(&cache.directory);
+            .arg(&cache.directory)
+            .arg("--synctex");
         let mut skip_value = false;
         for arg in &step.args {
             if skip_value {
@@ -365,7 +377,7 @@ fn arguments(
                 skip_value = true;
             } else if !document_arg(arg, &cache.source)
                 && !arg.starts_with("--outdir=")
-                && !matches!(arg.as_str(), "-X" | "compile")
+                && !matches!(arg.as_str(), "-X" | "compile" | "--synctex")
             {
                 cmd.arg(expand(arg, &cache.source));
             }
@@ -373,6 +385,25 @@ fn arguments(
         return cmd;
     }
     if tex || tool == "latexmk" {
+        if tool == "latexmk"
+            && !step.args.iter().any(|arg| {
+                matches!(
+                    arg.trim_start_matches('-'),
+                    "pdf"
+                        | "pdflua"
+                        | "pdfxe"
+                        | "pdfdvi"
+                        | "pdfps"
+                        | "lualatex"
+                        | "xelatex"
+                        | "dvi"
+                        | "ps"
+                        | "pdf-"
+                )
+            })
+        {
+            cmd.arg("-pdf");
+        }
         cmd.arg(format!("-output-directory={directory}"));
         if !step.args.iter().any(|a| a.contains("synctex")) {
             cmd.arg("-synctex=1");
@@ -391,21 +422,26 @@ fn arguments(
     } else if tool == "biber" {
         cmd.arg(format!("--input-directory={directory}"))
             .arg(format!("--output-directory={directory}"));
+    } else if tool == "bibtex" {
+        // BibTeX reads the .aux and writes .bbl/.blg in its working directory.
+        // BIBINPUTS and BSTINPUTS still point to the project.
+        cmd.current_dir(&cache.directory);
     }
     let mut skip_value = false;
-    let implicit_input = (tex || tool == "biber" || tool == "latexmk")
-        && step.args.iter().all(|a| a.starts_with('-'));
-    let input = if tool == "biber" {
+    let mut implicit_input = tex || matches!(tool.as_str(), "biber" | "bibtex" | "latexmk");
+    let input = if matches!(tool.as_str(), "biber" | "bibtex") {
         "%DOC_NO_EXT%"
     } else {
         "%DOC%"
     };
-    for arg in step
-        .args
-        .iter()
-        .map(String::as_str)
-        .chain(implicit_input.then_some(input))
-    {
+    for index in 0..=step.args.len() {
+        let arg = if let Some(arg) = step.args.get(index) {
+            arg.as_str()
+        } else if implicit_input {
+            input
+        } else {
+            break;
+        };
         if skip_value {
             skip_value = false;
             continue;
@@ -427,9 +463,15 @@ fn arguments(
                 continue;
             }
         }
-        if tex && document_arg(arg, &cache.source) && (format.is_some() || !prefix.is_empty()) {
+        implicit_input &= arg.starts_with('-');
+        if matches!(tool.as_str(), "bibtex" | "biber") && document_arg(arg, &cache.source) {
+            cmd.arg(&stem);
+        } else if tex
+            && document_arg(arg, &cache.source)
+            && (format.is_some() || !prefix.is_empty())
+        {
             let file = if format.is_some() {
-                tex_path(&cache.directory.join("termtex-body.tex"))
+                tex_path(&cache.directory.join("texterm-body.tex"))
             } else if tikz {
                 tex_path(&cache.source)
             } else {
@@ -456,16 +498,11 @@ fn tikz_hook(cache: &Cache, step: &CompileStep) -> io::Result<String> {
     };
     let dir = tex_path(&cache.directory);
     fs::create_dir_all(cache.directory.join("tikz"))?;
-    // MiKTeX's pdfTeX rejects absolute \openout paths. Resolve its prefix
-    // against the same output directory in the parent and figure processes.
-    let (prefix, output) = if cfg!(windows) && engine != "lualatex" {
-        ("tikz/".to_owned(), format!(r#"-output-directory="{dir}" "#))
-    } else {
-        (format!("{dir}/tikz/"), String::new())
-    };
-    let hook = format!(
-        r"\AddToHook{{package/tikz/after}}{{\usetikzlibrary{{external}}\tikzexternalize[prefix={prefix}]"
-    );
+    // openout_any=p rejects absolute \openout paths (including TikZ's .md5).
+    // Resolve the relative prefix in the same output directory for both jobs.
+    let output = format!(r#"-output-directory="{dir}" "#);
+    let hook =
+        r"\AddToHook{package/tikz/after}{\usetikzlibrary{external}\tikzexternalize[prefix=tikz/]";
     // TikZ's \texsource reopens the job by name. Put a wrapper first on
     // TEXINPUTS so the child extracts one picture instead of the entire PDF.
     let wrapper = cache.directory.join("tikz-input");
@@ -601,36 +638,51 @@ fn build(
     let output = cache.output();
     let pdf = output.with_extension("pdf");
     let log = output.with_extension("log");
-    let bcf = output.with_extension("bcf");
+    let stamp = output.with_extension("biber.hash");
     let mut first = true;
-    let mut previous_bcf = if optimized && steps.iter().any(|step| program(step) == "biber") {
-        file_hash(&bcf)?
-    } else {
-        None
-    };
     let mut settled_pass = None;
     let mut issues = Vec::new();
     let mut tool_issues = Vec::new();
     let prefix = draft_prefix(cache.mode, config);
-    let tikz = steps.iter().any(engine)
-        && preamble::prepare_inputs(cache, full && (optimized || config.tikz_externalize))?;
+    let inputs = if steps
+        .iter()
+        .any(|step| engine(step) || program(step) == "latexmk")
+    {
+        preamble::prepare_inputs(cache, full && (optimized || config.tikz_externalize))?
+    } else {
+        preamble::Inputs::default()
+    };
+    let tikz = inputs.tikz && steps.iter().any(engine);
     let mut tikz_announced = false;
     for (i, step) in steps.iter().enumerate() {
         let tex = engine(step);
         let tool = program(step);
-        // A skipped bibliography step leaves the preceding TeX result intact.
-        if optimized && tool == "biber" && !first {
-            let current = file_hash(&bcf)?;
-            if current.is_none()
-                || current == previous_bcf && output.with_extension("bbl").is_file()
-            {
-                if current.is_some() {
-                    emit(Progress::Line(strings.skipped_biber.clone()));
-                }
+        if first && (tex || tool == "latexmk") {
+            bibliography::prepare(&output, &inputs, tex)?;
+        }
+        let biber = tool == "biber" && !step.args.iter().any(|arg| arg == "--tool");
+        if biber || tool == "bibtex" {
+            let optional = biber && optimized && !first && !inputs.biblatex && !inputs.bibliography;
+            if !bibliography::preflight(&output, &tool, optional)? {
+                emit(Progress::Line(
+                    "Skipping Biber because this document has no bibliography.".into(),
+                ));
                 emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
                 continue;
             }
-            previous_bcf = current;
+            if optimized
+                && biber
+                && !first
+                && let Some(key) = bibliography::fingerprint(cache)?
+                && fs::read_to_string(&stamp).is_ok_and(|saved| saved == key)
+            {
+                emit(Progress::Line(strings.skipped_biber.clone()));
+                emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+                continue;
+            }
+            if stamp.try_exists()? {
+                fs::remove_file(&stamp)?;
+            }
         }
         if optimized && settled_pass == Some(step) && pdf.is_file() {
             emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
@@ -696,7 +748,7 @@ fn build(
             );
             for issue in &mut issues {
                 if issue.path.as_deref() == Some(&output)
-                    || issue.path.as_deref() == Some(&cache.directory.join("termtex-body.tex"))
+                    || issue.path.as_deref() == Some(&cache.directory.join("texterm-body.tex"))
                 {
                     issue.path = Some(cache.source.clone());
                 }
@@ -721,6 +773,12 @@ fn build(
         if !success {
             return Ok(false);
         }
+        if biber
+            && optimized
+            && let Some(key) = bibliography::fingerprint(cache)?
+        {
+            fs::write(&stamp, key)?;
+        }
     }
     if !first {
         if !pdf.is_file() {
@@ -734,6 +792,9 @@ fn build(
     Ok(true)
 }
 
+#[cfg(test)]
+#[path = "engine_matrix.rs"]
+mod engine_matrix;
 #[path = "preamble.rs"]
 mod preamble;
 
@@ -769,7 +830,7 @@ fn failed_recipe_halts_and_reports_progress() {
     c.recipes[0].steps = vec![
         step.clone(),
         CompileStep {
-            program: "termtex-missing-test-program".into(),
+            program: "texterm-missing-test-program".into(),
             args: vec![],
         },
         step,
@@ -797,7 +858,9 @@ fn failed_recipe_halts_and_reports_progress() {
             Progress::Skipped(..) => panic!("Unexpected skipped command"),
             Progress::Line(line) => logged |= line.contains("rustc"),
             Progress::Done(outcome) => {
-                assert!(outcome.is_err());
+                let err = outcome.unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::NotFound);
+                assert!(err.to_string().contains("texterm-missing-test-program"));
                 break;
             }
         }
@@ -959,20 +1022,20 @@ fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
     fs::write(parts.join("chapter.tex"), r"\input{preamble.tex}").unwrap();
     let preamble = parts.join("preamble.tex");
     fs::write(&preamble, r"\input{main}").unwrap();
-    assert!(!preamble::prepare_inputs(&cache, true).unwrap());
+    assert!(!preamble::prepare_inputs(&cache, true).unwrap().tikz);
     fs::write(
         &preamble,
         r"\input{main}\RequirePackage[options]{amsmath, pgfplots}",
     )
     .unwrap();
-    assert!(preamble::prepare_inputs(&cache, true).unwrap());
-    assert!(!preamble::prepare_inputs(&cache, false).unwrap());
+    assert!(preamble::prepare_inputs(&cache, true).unwrap().tikz);
+    assert!(!preamble::prepare_inputs(&cache, false).unwrap().tikz);
     let mut step = crate::config::recipe_presets()[0].steps[0].clone();
     step.args.push("-shell-escape".into());
     let hook = tikz_hook(&cache, &step).unwrap();
     assert!(cache.directory.join("tikz").is_dir());
-    assert!(hook.contains(&format!("prefix={}/tikz/", tex_path(&cache.directory))));
-    assert!(hook.contains(r#"lualatex \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode -jobname "\image" "\texsource""#));
+    assert!(hook.contains("prefix=tikz/"));
+    assert!(hook.contains(&format!(r#"lualatex \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode -output-directory="{}" -jobname "\image" "\texsource""#, tex_path(&cache.directory))));
     let cmd = arguments(&step, &cache, &hook, None, true);
     let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
     assert_eq!(args.iter().filter(|a| **a == "-shell-escape").count(), 1);
@@ -1300,10 +1363,24 @@ fn tectonic_and_biber_shorthands_use_the_isolated_directory() {
         .collect::<Vec<_>>();
     assert_eq!(&args[..4], ["-X", "compile", "My File.tex", "-o"]);
     assert_eq!(args[4], cache.directory.to_string_lossy());
+    assert_eq!(args[5], "--synctex");
     let step = CompileStep {
         program: "biber".into(),
         args: vec![],
     };
     let cmd = arguments(&step, &cache, "", None, false);
     assert_eq!(cmd.get_args().last().unwrap(), "My File");
+    let mut step = CompileStep {
+        program: "bibtex".into(),
+        args: vec!["%DOC%".into()],
+    };
+    let cmd = arguments(&step, &cache, "", None, false);
+    assert_eq!(cmd.get_current_dir(), Some(cache.directory.as_path()));
+    assert_eq!(cmd.get_args().last().unwrap(), "My File");
+    step.program = "latexmk".into();
+    step.args = vec!["-outdir".into(), "outside".into(), "-xelatex".into()];
+    let cmd = arguments(&step, &cache, "", None, false);
+    assert_eq!(cmd.get_args().last().unwrap(), "My File.tex");
+    assert!(cmd.get_args().any(|a| a == "-synctex=1"));
+    assert!(!cmd.get_args().any(|a| a == "-pdf" || a == "outside"));
 }

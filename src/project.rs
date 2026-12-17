@@ -246,7 +246,7 @@ fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) 
         let ty = file.file_type()?;
         if ty.is_symlink()
             || file.file_name() == ".git"
-            || file.file_name() == ".termtex-trash"
+            || file.file_name() == ".texterm-trash"
             || file.file_name() == ".texterm-trash"
         {
             continue;
@@ -552,7 +552,7 @@ impl Project {
                         path.with_file_name(name)
                     }
                 } else {
-                    let trash = root.join(".termtex-trash");
+                    let trash = root.join(".texterm-trash");
                     if trash.is_symlink() {
                         return Err(io::ErrorKind::PermissionDenied.into());
                     }

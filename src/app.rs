@@ -47,7 +47,7 @@ struct Build {
     result: Receiver<runner::Progress>,
 }
 
-pub struct Termtex {
+pub struct Texterm {
     config: Config,
     loaded: config::Modules,
     pub recovery: Option<crate::recovery::Recovery>,
@@ -98,6 +98,9 @@ pub struct Termtex {
     key_watch: Option<keybinds::Watch>,
     info: Option<Action>,
     project: Project,
+    history: crate::history::Sessions,
+    version_label: Option<String>,
+    versions: Option<ui::history_modal::Timeline>,
     tree: Tree,
     compiler_tab: bool,
     build_log: String,
@@ -128,7 +131,7 @@ pub struct Termtex {
     cheatsheet: Action,
 }
 
-impl Termtex {
+impl Texterm {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         mut config: Config,
@@ -261,6 +264,9 @@ impl Termtex {
             key_watch,
             info: None,
             project: Default::default(),
+            history: Default::default(),
+            version_label: None,
+            versions: None,
             tree: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
@@ -1180,6 +1186,20 @@ impl Termtex {
         let mut config = self.config.clone();
         match action {
             Action::Open => self.request(Pending::Open, ctx),
+            Action::SaveVersion | Action::VersionHistory => {
+                if !self.can_save_version() {
+                    self.notices =
+                        Some("Open a project folder and enable local history first.".into());
+                } else if action == Action::SaveVersion {
+                    self.version_label = Some(String::new());
+                } else if let Some(root) = self.project.project_root.as_deref() {
+                    match ui::history_modal::Timeline::open(root) {
+                        Ok(timeline) => self.versions = Some(timeline),
+                        Err(error) => self.notices = Some(error.to_string()),
+                    }
+                }
+                return;
+            }
             Action::Save => {
                 self.save(self.active);
                 return;
@@ -1470,6 +1490,9 @@ impl Termtex {
     }
 
     fn handle_input(&mut self, ctx: &Context) {
+        if self.version_label.is_some() || self.versions.is_some() {
+            return;
+        }
         self.buffers[self.active].configure_folds(&self.config);
         if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
             return;
@@ -1616,7 +1639,9 @@ impl Termtex {
             {
                 consumed[index] = true;
                 self.action(action, ctx);
-                if self.settings.is_some()
+                if self.version_label.is_some()
+                    || self.versions.is_some()
+                    || self.settings.is_some()
                     || self.info.is_some()
                     || self.tree.query.is_some()
                     || self.pending.is_some()
@@ -2001,6 +2026,9 @@ impl Termtex {
                     self.viewer = Default::default();
                     self.project.global(&mut self.config);
                     self.project = project;
+                    self.history.reset_project();
+                    self.version_label = None;
+                    self.versions = None;
                     if let Err(e) = self.project.restore(&mut self.config) {
                         self.notices = Some(message(
                             &self.strings.project_error,
@@ -2212,6 +2240,18 @@ impl Termtex {
             }
         }
     }
+    fn can_save_version(&self) -> bool {
+        self.config.history_enabled && self.project.project_root.is_some()
+    }
+
+    fn sync_history(&mut self, ctx: &Context) {
+        self.history
+            .poll(ctx, self.project.project_root.as_deref(), &self.config);
+        if self.notices.is_none() {
+            self.notices = self.history.take_error();
+        }
+    }
+
     fn autosave(&mut self, ctx: &Context) {
         if self.figure.is_some() {
             return;
@@ -2367,6 +2407,13 @@ impl Termtex {
             }
             if buffer.kind == BufferKind::Tex {
                 style.status_divider(ui, palette);
+            }
+            if self.can_save_version()
+                && ui::widgets::tool_text(ui, &self.config, "History")
+                    .on_hover_text(Action::VersionHistory.label(&self.strings))
+                    .clicked()
+            {
+                chosen = Some(Action::VersionHistory);
             }
             if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
                 && style
@@ -3619,6 +3666,61 @@ impl Termtex {
                 }
                 _ => {}
             }
+        } else if let Some(timeline) = &mut self.versions {
+            let result = timeline.show(ctx, &self.config, &mut self.buffers, self.loaded.pdf);
+            if timeline.changed {
+                timeline.changed = false;
+                let _ = self.project.refresh();
+                self.tabstops = None;
+                self.completion = None;
+                self.reveal_cursor = true;
+            }
+            if let Some(outcome) = result {
+                self.versions = None;
+                self.focus_editor = true;
+                if let ui::history_modal::Outcome::OpenPdf(path) = outcome {
+                    self.project_request(Request::Open(path));
+                }
+            }
+        } else if let Some(label) = &mut self.version_label {
+            let modal = egui::Modal::new(Id::new("save_version"))
+                .frame(
+                    ui::styles::active(&self.config)
+                        .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
+                )
+                .show(ctx, |ui| {
+                    ui.heading("Save Version");
+                    ui.label("Pin a checkpoint of the project files saved on disk.");
+                    let input =
+                        ui.add(egui::TextEdit::singleline(label).hint_text("Optional label"));
+                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !enter {
+                        input.request_focus();
+                    }
+                    ui.horizontal(|ui| {
+                        if ui::widgets::primary(ui, &self.config, &self.strings.save).clicked()
+                            || enter
+                        {
+                            Some(true)
+                        } else if ui::widgets::tool_text(ui, &self.config, &self.strings.cancel)
+                            .clicked()
+                        {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    })
+                    .inner
+                });
+            if modal.inner.is_some() || modal.should_close() {
+                if let Some(label) = self.version_label.take()
+                    && modal.inner == Some(true)
+                {
+                    self.history
+                        .checkpoint(label, self.config.history_max_unpinned);
+                }
+                self.focus_editor = true;
+            }
         } else if self.hints {
             let p = crate::theme::palette(&self.config);
             let modal = ui::help_modals::modal(Id::new("hints"))
@@ -3676,8 +3778,9 @@ impl Termtex {
     }
 }
 
-impl eframe::App for Termtex {
+impl eframe::App for Texterm {
     fn on_exit(&mut self) {
+        self.history.finish(self.config.history_max_unpinned);
         if let Some(recovery) = &self.recovery {
             recovery.clean_exit();
         }
@@ -4604,7 +4707,12 @@ impl eframe::App for Termtex {
                 drag.captured = true;
             }
         }
+        if !self.can_save_version() {
+            self.version_label = None;
+            self.versions = None;
+        }
         self.dialogs(&ctx);
+        self.sync_history(&ctx);
         self.track_edits(&ctx);
         #[cfg(windows)]
         TREE_FOCUSED
@@ -4989,7 +5097,7 @@ mod tests {
     fn disabled_modules_stay_unloaded_until_restart() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 git_enabled: false,
@@ -5028,7 +5136,7 @@ mod tests {
     fn fast_preview_needs_both_flags_and_clicking_a_tall_block_reveals_source() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5041,7 +5149,7 @@ mod tests {
         app.notices = None;
         let source = "edit\n\\begin{figure}\n\\includegraphics{missing.png}\n\\caption{Example}\n\\end{figure}\nnext";
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
-        let run = |app: &mut Termtex, events| {
+        let run = |app: &mut Texterm, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
@@ -5124,7 +5232,7 @@ mod tests {
     fn separator_and_blank_line_keep_distinct_fold_controls() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5143,7 +5251,7 @@ mod tests {
                 let text = [r"\section{A}", "body", "%=====", "", r"\section{B}", "next"].join(nl);
                 app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &text);
                 app.buffers[0].fold_all();
-                let mut run = |app: &mut Termtex, events| {
+                let mut run = |app: &mut Texterm, events| {
                     let mut output = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
@@ -5230,7 +5338,7 @@ mod tests {
     fn alt_resize_keeps_editor_frozen_until_final_size_arrives() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 word_wrap: true,
@@ -5244,7 +5352,7 @@ mod tests {
         app.notices = None;
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"word ".repeat(120));
         let mut frame = eframe::Frame::_new_kittest();
-        let mut draw = |app: &mut Termtex, width, events| {
+        let mut draw = |app: &mut Texterm, width, events| {
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 600.));
             let mut input = egui::RawInput {
                 screen_rect: Some(rect),
@@ -5283,7 +5391,7 @@ mod tests {
     fn problems_splitter_stays_inside_the_editor_column() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5300,7 +5408,7 @@ mod tests {
         app.notices = None;
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
@@ -5381,7 +5489,7 @@ mod tests {
         }
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5395,7 +5503,7 @@ mod tests {
         app.notices = None;
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
@@ -5459,7 +5567,7 @@ mod tests {
     fn pdf_dock_reserves_editor_space_and_recovers_when_closed() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5472,7 +5580,7 @@ mod tests {
         );
         app.notices = None;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut render = |app: &mut Termtex| {
+        let mut render = |app: &mut Texterm| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
                 ..Default::default()
@@ -5662,7 +5770,7 @@ Second page.
     fn cheatsheets_toggle_and_restore_pdf_focus() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5677,7 +5785,7 @@ Second page.
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         app.show_pdf = true;
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
                 events,
@@ -5762,7 +5870,7 @@ Second page.
         }
         std::fs::write(&child, "body").unwrap();
         let creation = eframe::CreationContext::_new_kittest(Context::default());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 remember_project_state: false,
@@ -5795,7 +5903,7 @@ Second page.
         fs::write(&child, "% !TeX root = ../main.tex\nfirst").unwrap();
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 enable_editor_tabs: false,
@@ -5865,7 +5973,7 @@ Second page.
     #[test]
     fn folder_change_waits_for_unsaved_buffers() {
         let creation = eframe::CreationContext::_new_kittest(Context::default());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -5888,11 +5996,11 @@ Second page.
             show_hints_on_startup: false,
             ..Default::default()
         };
-        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
+        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             ctx.run_ui(
                 egui::RawInput {
                     events,
@@ -6013,12 +6121,12 @@ Second page.
             ai_include_active_context: false,
             ..Config::default()
         };
-        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
+        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
         app.notices = None;
         app.show_pdf = true;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
-        let mut render = |app: &mut Termtex, events| {
+        let mut render = |app: &mut Texterm, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360., 780.))),
@@ -6109,11 +6217,11 @@ Second page.
             show_hints_on_startup: false,
             ..Config::default()
         };
-        let mut app = Termtex::new(&creation, config, Strings::default(), None, false);
+        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 480.0))),
                 events,
@@ -6361,7 +6469,7 @@ Second page.
     fn clear_color_is_transparent_when_translucent_or_backdrop_active() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config::default(),
             Strings::default(),
@@ -6392,7 +6500,7 @@ Second page.
     fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_column() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Termtex::new(
+        let mut app = Texterm::new(
             &creation,
             Config {
                 show_hints_on_startup: false,
@@ -6412,7 +6520,7 @@ Second page.
         app.show_pdf = true;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000., 640.));
         let mut frame = eframe::Frame::_new_kittest();
-        let mut run = |app: &mut Termtex, events| {
+        let mut run = |app: &mut Texterm, events| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),

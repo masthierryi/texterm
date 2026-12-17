@@ -121,7 +121,7 @@ fn package_report_combines_console_and_log_without_duplicates() {
     packages.collect("package \"xcolor\" has been installed\npackage foo is missing\n");
     assert_eq!(
         packages.summary(&Default::default()).unwrap(),
-        "[termtex] Auto-installed MiKTeX packages: graphics, xcolor"
+        "[texterm] Auto-installed MiKTeX packages: graphics, xcolor"
     );
 }
 

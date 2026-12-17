@@ -22,6 +22,7 @@ pub fn show(
             &[
                 &[Open, Folder],
                 &[Save, SaveAs, AutoSave],
+                &[SaveVersion, VersionHistory],
                 &[Snippets, Keybinds, Themes, Recipes],
                 &[Settings],
                 &[Quit],
@@ -166,6 +167,8 @@ pub fn show(
                                             | Open
                                             | Folder
                                             | SaveAs
+                                            | SaveVersion
+                                            | VersionHistory
                                             | Settings
                                             | Snippets
                                             | Keybinds

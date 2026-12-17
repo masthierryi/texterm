@@ -84,6 +84,12 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 }
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+    if ui.available_width() < 310. {
+        ui.add(egui::Label::new(label).wrap());
+        ui.spacing_mut().text_edit_width = ui.available_width();
+        control(ui);
+        return;
+    }
     let control_w = (ui.available_width() * 0.48).min(260.);
     let label_w = ui.available_width() - control_w - ui.spacing().item_spacing.x;
     ui.horizontal_top(|ui| {
@@ -102,6 +108,14 @@ fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
                 ui.set_width(control_w);
                 ui.spacing_mut().text_edit_width = control_w;
                 control(ui);
+                #[cfg(test)]
+                {
+                    let rect = ui.min_rect();
+                    ui.data_mut(|d| {
+                        d.get_temp_mut_or_default::<Vec<egui::Rect>>("settings_controls".into())
+                            .push(rect)
+                    });
+                }
             },
         );
     });
@@ -120,6 +134,12 @@ fn toggles(ui: &mut Ui, items: Vec<(&str, &mut bool)>) {
         .filter(|(label, _)| visible(ui, label))
         .collect();
     if shown.is_empty() {
+        return;
+    }
+    if ui.available_width() < 460. {
+        for (label, value) in shown {
+            super::widgets::toggle(ui, label, value);
+        }
         return;
     }
     let half = shown.len().div_ceil(2);
@@ -278,7 +298,7 @@ fn theme_color(
     base: egui::Color32,
 ) {
     row(ui, label, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut follow = value.is_none();
             let mut rgba = value.unwrap_or_else(|| base.to_srgba_unmultiplied());
             if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed() {
@@ -503,7 +523,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             Some(0) => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("TOML", &["toml"])
-                    .set_file_name("termtex-settings.toml")
+                    .set_file_name("texterm-settings.toml")
                     .save_file()
                 {
                     let written = toml::to_string_pretty(&*c)
@@ -666,7 +686,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                     let edit = ui.add(
                         egui::TextEdit::singleline(text)
                             .hint_text(&s.style_name)
-                            .desired_width(160.),
+                            .desired_width(160_f32.min(ui.available_width())),
                     );
                     if text.is_empty() && !edit.has_focus() {
                         edit.request_focus();
@@ -1167,7 +1187,9 @@ pub fn show(
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_max_height(height);
-            ui.set_width((ctx.viewport_rect().width() - 2. * c.padding - 50.).clamp(230., 760.));
+            let width =
+                (available_rect.width() - 32. - frame.total_margin().sum().x).clamp(0., 760.);
+            ui.set_width(width);
             if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
                 // Search box, text inputs, number fields and dropdowns.
                 let w = &mut ui.visuals_mut().widgets;
@@ -1247,6 +1269,8 @@ pub fn show(
                     (1., p.border),
                 );
                 ui.vertical(|ui| {
+                    let width = ui.available_width();
+                    ui.set_width(width);
                     super::widgets::hover_scrollbar(ui, c.scrollbar_width);
                     egui::ScrollArea::vertical()
                         .id_salt(("settings_body", *tab, searching))
@@ -1254,6 +1278,8 @@ pub fn show(
                         .max_height(body_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width().min(width));
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                             let pages: Vec<usize> = if searching {
                                 (0..6).collect()
                             } else {
@@ -1369,6 +1395,56 @@ fn settings_controls_share_horizontal_edges() {
     output.textures_delta.clear();
 }
 
+#[test]
+fn interface_fits_constrained_width() {
+    for style in [super::styles::TUI, super::styles::MODERN] {
+        let ctx = Context::default();
+        let mut config = Config {
+            ui_style: style.into(),
+            interface_font: "Very long font ".repeat(30),
+            ..Default::default()
+        };
+        let loaded = config.modules();
+        for width in [800., 640.] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.));
+            for _ in 0..3 {
+                ctx.data_mut(|d| d.remove::<Vec<egui::Rect>>("settings_controls".into()));
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |_| {
+                        show(
+                            &ctx,
+                            &mut config,
+                            &Strings::default(),
+                            &mut 2,
+                            loaded,
+                            &mut Default::default(),
+                        );
+                    },
+                )
+                .textures_delta
+                .clear();
+            }
+            let modal = ctx.memory(|m| m.area_rect("settings")).unwrap();
+            assert!(screen.contains_rect(modal), "{style} {modal:?}");
+            let rects = ctx
+                .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
+                .unwrap();
+            assert!(rects.len() > 3);
+            for r in &rects {
+                assert!(
+                    (r.left() - rects[0].left()).abs() < 1.
+                        && (r.right() - rects[0].right()).abs() < 1.
+                        && r.right() <= modal.right(),
+                    "{style} {rects:?}"
+                );
+            }
+        }
+    }
+}
 #[test]
 fn settings_tabs_fit_short_windows() {
     let ctx = Context::default();

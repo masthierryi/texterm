@@ -872,7 +872,7 @@ fn describe(spec: &StyleParamSpec) -> String {
 
 fn export_in(root: &Path) -> io::Result<PathBuf> {
     let mut md = String::from(
-        "# termtex style specification\n\n\
+        "# texterm style specification\n\n\
          A style changes the structure of the interface (geometry, framing, buttons, \
          icons). Colors belong to themes (`themes/*.toml`), never to styles.\n\n\
          Save a style as `styles/<name>.toml` next to this file. Names use letters, \
@@ -888,7 +888,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          `button.png` is drawn as a 9-slice: each edge keeps one third of the image.\n\n",
     );
     let mut template = String::from(
-        "# termtex style template. Copy to styles/<name>.toml and edit.\n\
+        "# texterm style template. Copy to styles/<name>.toml and edit.\n\
          # Colors come from themes; this file only shapes the interface.\n\n\
          base_style = \"modern_gui\" # tui | modern_gui | skinned\n\
          # icons_dir = \"my-style/icons\"   # explorer.svg, git.svg, ai.svg, settings.svg\n\

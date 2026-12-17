@@ -27,6 +27,7 @@ draft_run = "F6"
 toggle_render = "F5"
 save = "Ctrl+S"
 save_as = "Ctrl+Shift+S"
+save_version = "Ctrl+Alt+S"
 open_file = "Ctrl+O"
 open_folder = "Ctrl+Alt+O"
 toggle_preview = "Ctrl+Shift+P"
@@ -154,6 +155,7 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("global", "toggle_render", Action::ToggleRender),
     ("global", "save", Action::Save),
     ("global", "save_as", Action::SaveAs),
+    ("global", "save_version", Action::SaveVersion),
     ("global", "open_file", Action::Open),
     ("global", "open_folder", Action::Folder),
     ("global", "toggle_preview", Action::TogglePreview),
@@ -617,6 +619,10 @@ fn default_chords_and_custom_overrides() {
         repeat: false,
         modifiers,
     };
+    assert_eq!(
+        keys.shortcut(&event(Key::S, Modifiers::CTRL | Modifiers::ALT), false),
+        Some(Action::SaveVersion)
+    );
     let bold = event(Key::B, Modifiers::CTRL);
     assert_eq!(keys.shortcut(&bold, true), None);
     assert_eq!(keys.shortcut(&bold, false), Some(Action::Bold));

@@ -1,9 +1,10 @@
 //! Local, content-addressed project snapshots.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
 
 use flate2::{Compression, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,120 @@ pub struct History {
     dir: PathBuf,
 }
 
+enum Capture {
+    Open,
+    Timer,
+    Exit,
+    Checkpoint(Option<String>),
+}
+
+struct Job {
+    root: PathBuf,
+    capture: Capture,
+    limit: usize,
+}
+
+struct Worker {
+    jobs: mpsc::Sender<Job>,
+    errors: mpsc::Receiver<String>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Worker {
+    fn start(ctx: egui::Context) -> Self {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let (report, errors) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            for job in queue {
+                if let Err(error) = History::new(&job.root)
+                    .and_then(|history| history.capture(job.capture, job.limit))
+                {
+                    let message = format!("Local history ({}): {error}", job.root.display());
+                    eprintln!("{message}");
+                    let _ = report.send(message);
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Self {
+            jobs,
+            errors,
+            thread,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Sessions {
+    worker: Option<Worker>,
+    active: Option<(PathBuf, Instant)>,
+}
+
+impl Sessions {
+    // Explicitly reopening the same folder also starts a new session.
+    pub fn reset_project(&mut self) {
+        self.active = None;
+    }
+
+    pub fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        root: Option<&Path>,
+        config: &crate::config::Config,
+    ) {
+        let Some(root) = root.filter(|_| config.history_enabled) else {
+            self.active = None;
+            return;
+        };
+        let interval = Duration::from_secs(u64::from(config.history_interval_mins.max(1)) * 60);
+        let capture = match &self.active {
+            Some((path, start)) if path == root => {
+                if let Some(wait) = interval.checked_sub(start.elapsed()) {
+                    ctx.request_repaint_after(wait);
+                    return;
+                }
+                Capture::Timer
+            }
+            _ => Capture::Open,
+        };
+        self.worker
+            .get_or_insert_with(|| Worker::start(ctx.clone()));
+        self.active = Some((root.to_owned(), Instant::now()));
+        self.enqueue(capture, config.history_max_unpinned);
+        ctx.request_repaint_after(interval);
+    }
+
+    pub fn take_error(&self) -> Option<String> {
+        self.worker.as_ref()?.errors.try_recv().ok()
+    }
+
+    fn enqueue(&self, capture: Capture, limit: usize) {
+        if let (Some(worker), Some((root, _))) = (&self.worker, &self.active) {
+            let _ = worker.jobs.send(Job {
+                root: root.clone(),
+                capture,
+                limit,
+            });
+        }
+    }
+
+    pub fn checkpoint(&self, label: String, limit: usize) {
+        let label = label.trim();
+        self.enqueue(
+            Capture::Checkpoint((!label.is_empty()).then(|| label.to_owned())),
+            limit,
+        );
+    }
+
+    pub fn finish(&mut self, limit: usize) {
+        self.enqueue(Capture::Exit, limit);
+        if let Some(worker) = self.worker.take() {
+            drop(worker.jobs);
+            let _ = worker.thread.join();
+        }
+    }
+}
+
 impl History {
     pub fn new(project: &Path) -> io::Result<Self> {
         Self::in_cache(project, &crate::config::cache_dir())
@@ -54,8 +169,59 @@ impl History {
     fn in_cache(project: &Path, cache: &Path) -> io::Result<Self> {
         let root = project.canonicalize()?;
         let id = sha256(utf8(&root)?.as_bytes());
-        let dir = cache.join("texterm").join("history").join(id);
+        let dir = cache.join("history").join(id);
         Ok(Self { root, dir })
+    }
+
+    // Legacy and current histories may both contain snapshots of the same project.
+    pub(crate) fn migrate_from(source: &Path, destination: &Path) -> io::Result<()> {
+        if !source.try_exists()? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let legacy = Self {
+                root: PathBuf::new(),
+                dir: entry.path(),
+            };
+            let current = Self {
+                root: PathBuf::new(),
+                dir: destination.join(entry.file_name()),
+            };
+            let _lock = current.writer_lock()?;
+            let mut versions = current.snapshots()?;
+            let incoming = legacy.snapshots()?;
+            crate::config::copy_missing(&legacy.dir.join("blobs"), &current.dir.join("blobs"))?;
+            if versions.is_empty() {
+                current.publish(&incoming)?;
+                continue;
+            }
+            let previous_len = versions.len();
+            for version in incoming {
+                if versions.iter().any(|v| {
+                    v.timestamp == version.timestamp
+                        && v.trigger == version.trigger
+                        && v.label == version.label
+                        && v.pinned == version.pinned
+                        && v.files == version.files
+                }) {
+                    continue;
+                }
+                versions.push(version);
+            }
+            if versions.len() == previous_len {
+                continue;
+            }
+            versions.sort_by_key(|v| v.timestamp);
+            for (i, v) in versions.iter_mut().enumerate() {
+                v.id = i as u64 + 1;
+            }
+            current.publish(&versions)?;
+        }
+        Ok(())
     }
 
     pub fn snapshots(&self) -> io::Result<Vec<Snapshot>> {
@@ -72,6 +238,27 @@ impl History {
         label: Option<String>,
         pinned: bool,
     ) -> io::Result<Snapshot> {
+        self.record(trigger, label, pinned, false, usize::MAX)
+    }
+
+    fn capture(&self, request: Capture, limit: usize) -> io::Result<()> {
+        let (trigger, label, changed_only) = match request {
+            Capture::Open => (Trigger::Session, None, true),
+            Capture::Exit => (Trigger::Session, None, false),
+            Capture::Timer => (Trigger::Auto20m, None, true),
+            Capture::Checkpoint(label) => (Trigger::Checkpoint, label, false),
+        };
+        self.record(
+            trigger,
+            label,
+            trigger == Trigger::Checkpoint,
+            changed_only,
+            limit,
+        )
+        .map(drop)
+    }
+
+    fn writer_lock(&self) -> io::Result<File> {
         let blobs = self.dir.join("blobs");
         fs::create_dir_all(&blobs)?;
         // Serialize writers across windows even when the manifest is replaced.
@@ -81,25 +268,217 @@ impl History {
             .write(true)
             .open(self.dir.join("history.lock"))?;
         lock.lock()?;
-        let mut manifest = self.snapshots()?;
+        Ok(lock)
+    }
+
+    fn snapshot_data(
+        &self,
+        trigger: Trigger,
+        label: Option<String>,
+        pinned: bool,
+    ) -> io::Result<Snapshot> {
+        let blobs = self.dir.join("blobs");
         let mut snapshot = Snapshot {
-            id: manifest.last().map_or(1, |last| last.id + 1),
+            id: 0,
             timestamp: SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_err(io::Error::other)?
                 .as_millis() as u64,
             trigger,
             label,
-            pinned,
+            pinned: pinned || trigger == Trigger::Checkpoint,
             files: BTreeMap::new(),
         };
         collect(&self.root, "", &blobs, &mut snapshot.files)?;
-        manifest.push(snapshot.clone());
-        let mut temp = NamedTempFile::new_in(&self.dir)?;
-        temp.write_all(&serde_json::to_vec(&manifest)?)?;
-        temp.persist(self.dir.join("manifest.json"))?;
         Ok(snapshot)
     }
+
+    fn publish(&self, manifest: &[Snapshot]) -> io::Result<()> {
+        let mut temp = NamedTempFile::new_in(&self.dir)?;
+        temp.write_all(&serde_json::to_vec(manifest)?)?;
+        temp.persist(self.dir.join("manifest.json"))?;
+        Ok(())
+    }
+
+    pub fn path(&self, name: &str) -> io::Result<PathBuf> {
+        let mut path = self.root.clone();
+        for part in name.split('/') {
+            if matches!(part, "" | "." | "..") || part.contains(['\\', ':']) {
+                return Err(io::Error::other("Unsafe snapshot path"));
+            }
+            path.push(part);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_symlink() || !path.canonicalize()?.starts_with(&self.root) => {
+                    return Err(io::Error::other("Snapshot path crosses a link"));
+                }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(path)
+    }
+
+    pub fn contents(&self, version: &Snapshot, name: &str) -> io::Result<String> {
+        let hash = version
+            .files
+            .get(name)
+            .ok_or_else(|| io::Error::other("Unknown snapshot file"))?;
+        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(io::Error::other("Invalid snapshot hash"));
+        }
+        let file = File::open(self.dir.join("blobs").join(format!("{hash}.zlib")))?;
+        let mut text = String::new();
+        flate2::read::ZlibDecoder::new(file)
+            .take(MAX_BYTES + 1)
+            .read_to_string(&mut text)?;
+        if text.len() as u64 > MAX_BYTES || sha256(text.as_bytes()) != *hash {
+            return Err(io::Error::other("Damaged snapshot file"));
+        }
+        Ok(text)
+    }
+
+    pub fn restore(
+        &self,
+        version: &Snapshot,
+        only: Option<&str>,
+        edits: &BTreeMap<String, String>,
+        mut reload: impl FnMut(&str, &str),
+    ) -> io::Result<()> {
+        let _lock = self.writer_lock()?;
+        let mut planned = Vec::new();
+        for name in version
+            .files
+            .keys()
+            .filter(|n| only.is_none_or(|file| file == *n))
+        {
+            let path = self.path(name)?;
+            let text = self.contents(version, name)?;
+            planned.push((name, path, text));
+        }
+        if planned.is_empty() {
+            return Err(io::Error::other("No files selected"));
+        }
+        let mut backup = self.snapshot_data(Trigger::PreRestore, None, false)?;
+        for (name, path, _) in &planned {
+            if path.try_exists()? && !backup.files.contains_key(*name) {
+                return Err(io::Error::other(format!("Cannot back up {name}")));
+            }
+        }
+        let mut manifest = self.snapshots()?;
+        backup.id = manifest.last().map_or(1, |last| last.id + 1);
+        manifest.push(backup.clone());
+        if !edits.is_empty() {
+            backup.id += 1;
+            backup.label = Some("Unsaved edits".into());
+            for (name, text) in edits {
+                if text.len() as u64 > MAX_BYTES {
+                    return Err(io::Error::other("Unsaved file exceeds history size limit"));
+                }
+                backup.files.insert(
+                    name.clone(),
+                    store_blob(&self.dir.join("blobs"), text.as_bytes())?,
+                );
+            }
+            manifest.push(backup);
+        }
+        // An existing content-addressed blob can be corrupt even after a successful capture.
+        for (name, _, _) in &planned {
+            for saved in manifest
+                .iter()
+                .rev()
+                .take(if edits.is_empty() { 1 } else { 2 })
+            {
+                if saved.files.contains_key(*name) {
+                    self.contents(saved, name)?;
+                }
+            }
+        }
+        self.publish(&manifest)?;
+        for (name, path, text) in planned {
+            let parent = path.parent().unwrap();
+            fs::create_dir_all(parent)?;
+            let mut tmp = NamedTempFile::new_in(parent)?;
+            tmp.write_all(text.as_bytes())?;
+            if path.exists() {
+                tmp.as_file()
+                    .set_permissions(path.metadata()?.permissions())?;
+            }
+            tmp.persist(&path)?;
+            reload(name, &text);
+        }
+        Ok(())
+    }
+
+    fn record(
+        &self,
+        trigger: Trigger,
+        label: Option<String>,
+        pinned: bool,
+        changed_only: bool,
+        limit: usize,
+    ) -> io::Result<Snapshot> {
+        let _lock = self.writer_lock()?;
+        let blobs = self.dir.join("blobs");
+        let mut manifest = self.snapshots()?;
+        let mut snapshot = self.snapshot_data(trigger, label, pinned)?;
+        snapshot.id = manifest.last().map_or(1, |last| last.id + 1);
+        let unchanged = if changed_only
+            && let Some(last) = manifest.last()
+            && last.files == snapshot.files
+        {
+            snapshot = last.clone();
+            true
+        } else {
+            manifest.push(snapshot.clone());
+            false
+        };
+        let mut excess = manifest
+            .iter()
+            .filter(|s| !s.pinned)
+            .count()
+            .saturating_sub(limit);
+        if unchanged && excess == 0 {
+            return Ok(snapshot);
+        }
+        manifest.retain(|s| {
+            if s.pinned || excess == 0 {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
+        self.publish(&manifest)?;
+        // Publish the manifest first, keeping the writer lock through garbage collection.
+        let live: HashSet<_> = manifest
+            .iter()
+            .flat_map(|s| s.files.values().map(String::as_str))
+            .collect();
+        for entry in fs::read_dir(blobs)? {
+            let entry = entry?;
+            if let Some(hash) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".zlib"))
+                && !live.contains(hash)
+                && entry.file_type()?.is_file()
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(snapshot)
+    }
+}
+
+fn store_blob(blobs: &Path, bytes: &[u8]) -> io::Result<String> {
+    let hash = sha256(bytes);
+    let blob = blobs.join(format!("{hash}.zlib"));
+    if !blob.try_exists()? {
+        let temp = NamedTempFile::new_in(blobs)?;
+        let mut encoder = ZlibEncoder::new(temp, Compression::default());
+        encoder.write_all(bytes)?;
+        encoder.finish()?.persist(blob)?;
+    }
+    Ok(hash)
 }
 
 fn collect(
@@ -143,14 +522,7 @@ fn collect(
             if bytes.len() as u64 > MAX_BYTES {
                 continue;
             }
-            let hash = sha256(&bytes);
-            let blob = blobs.join(format!("{hash}.zlib"));
-            if !blob.try_exists()? {
-                let temp = NamedTempFile::new_in(blobs)?;
-                let mut encoder = ZlibEncoder::new(temp, Compression::default());
-                encoder.write_all(&bytes)?;
-                encoder.finish()?.persist(blob)?;
-            }
+            let hash = store_blob(blobs, &bytes)?;
             let name = entry.file_name();
             files.insert(format!("{prefix}{}", utf8(Path::new(&name))?), hash);
         }
@@ -169,6 +541,217 @@ mod tests {
         fs::create_dir(&project).unwrap();
         let history = History::in_cache(&project, tmp.path()).unwrap();
         (tmp, history)
+    }
+
+    #[test]
+    fn merges_both_histories_without_losing_labels_or_blobs() {
+        let (tmp, history) = fixture();
+        let legacy = History::in_cache(&history.root, &tmp.path().join("legacy")).unwrap();
+        let file = history.root.join("main.tex");
+        fs::write(&file, "first").unwrap();
+        legacy
+            .snapshot(Trigger::Checkpoint, Some("old".into()), true)
+            .unwrap();
+        fs::write(&file, "second").unwrap();
+        history
+            .snapshot(Trigger::Checkpoint, Some("new".into()), true)
+            .unwrap();
+        for _ in 0..2 {
+            History::migrate_from(legacy.dir.parent().unwrap(), history.dir.parent().unwrap())
+                .unwrap();
+        }
+        let versions = history.snapshots().unwrap();
+        assert_eq!(versions.len(), 2);
+        let old = versions
+            .iter()
+            .find(|v| v.label.as_deref() == Some("old"))
+            .unwrap();
+        assert_eq!(history.contents(old, "main.tex").unwrap(), "first");
+        assert!(old.pinned);
+    }
+    #[test]
+    fn paths_have_one_app_directory() {
+        let (_tmp, h) = fixture();
+        for dir in [
+            crate::config::config_dir(),
+            crate::config::local_dir(),
+            crate::config::cache_dir(),
+        ] {
+            assert!(dir.ends_with("texterm"));
+            assert!(!dir.ends_with("texterm/texterm"));
+        }
+        assert_eq!(
+            History::new(&h.root).unwrap().dir.parent().unwrap(),
+            crate::config::cache_dir().join("history")
+        );
+    }
+
+    #[test]
+    fn restore_backs_up_disk_and_edits_before_reloading() {
+        let (_tmp, h) = fixture();
+        let file = h.root.join("main.tex");
+        let other = h.root.join("other.tex");
+        fs::write(&file, "original").unwrap();
+        fs::write(&other, "other").unwrap();
+        let old = h
+            .snapshot(Trigger::Checkpoint, Some("pinned".into()), false)
+            .unwrap();
+        fs::write(&file, "disk").unwrap();
+        fs::write(&other, "changed").unwrap();
+        let edits = BTreeMap::from([("main.tex".into(), "buffer".into())]);
+        h.restore(&old, Some("main.tex"), &edits, |_, text| {
+            let versions = h.snapshots().unwrap();
+            assert_eq!(versions[1].trigger, Trigger::PreRestore);
+            assert_eq!(h.contents(&versions[1], "main.tex").unwrap(), "disk");
+            assert_eq!(h.contents(&versions[2], "main.tex").unwrap(), "buffer");
+            assert_eq!(text, "original");
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "changed");
+        h.restore(&old, None, &BTreeMap::new(), |_, _| {}).unwrap();
+        assert_eq!(fs::read_to_string(other).unwrap(), "other");
+        assert!(h.path("../outside.tex").is_err());
+    }
+
+    #[test]
+    fn full_restore_publishes_both_originals_before_first_reload() {
+        let (_tmp, h) = fixture();
+        let first = h.root.join("a.tex");
+        let second = h.root.join("ç ã é 🦀.tex");
+        fs::write(&first, "old A").unwrap();
+        fs::write(&second, "old B").unwrap();
+        let old = h.snapshot(Trigger::Session, None, false).unwrap();
+        fs::write(&first, "current A").unwrap();
+        fs::write(&second, "current B").unwrap();
+        let mut reloaded = Vec::new();
+        h.restore(&old, None, &BTreeMap::new(), |name, text| {
+            if reloaded.is_empty() {
+                let versions = h.snapshots().unwrap();
+                assert_eq!(versions.len(), 2);
+                let backup = &versions[1];
+                assert_eq!(backup.trigger, Trigger::PreRestore);
+                assert_eq!(h.contents(backup, "a.tex").unwrap(), "current A");
+                assert_eq!(h.contents(backup, "ç ã é 🦀.tex").unwrap(), "current B");
+                assert_eq!(fs::read_to_string(&second).unwrap(), "current B");
+            }
+            assert_eq!(fs::read_to_string(h.path(name).unwrap()).unwrap(), text);
+            reloaded.push(text.to_owned());
+        })
+        .unwrap();
+        assert_eq!(reloaded, ["old A", "old B"]);
+    }
+
+    #[test]
+    fn corrupt_backup_blob_aborts_before_any_write() {
+        let (_tmp, h) = fixture();
+        for name in ["a.tex", "b.tex"] {
+            fs::write(h.root.join(name), "old").unwrap();
+        }
+        let old = h.snapshot(Trigger::Session, None, false).unwrap();
+        fs::write(h.root.join("a.tex"), "current A").unwrap();
+        fs::write(h.root.join("b.tex"), "current B").unwrap();
+        let hash = sha256(b"current B");
+        fs::write(h.dir.join("blobs").join(format!("{hash}.zlib")), "broken").unwrap();
+        for only in [None, Some("b.tex")] {
+            h.restore(&old, only, &BTreeMap::new(), |_, _| panic!("reloaded"))
+                .unwrap_err();
+            assert_eq!(h.snapshots().unwrap(), std::slice::from_ref(&old));
+            assert_eq!(
+                fs::read_to_string(h.root.join("a.tex")).unwrap(),
+                "current A"
+            );
+            assert_eq!(
+                fs::read_to_string(h.root.join("b.tex")).unwrap(),
+                "current B"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_pre_restore_leaves_files_and_buffers_intact() {
+        let (_tmp, h) = fixture();
+        let path = h.root.join("main.tex");
+        fs::write(&path, "original").unwrap();
+        let old = h.snapshot(Trigger::Session, None, false).unwrap();
+        fs::write(&path, "current").unwrap();
+        fs::write(h.dir.join("manifest.json"), "broken").unwrap();
+        for only in [None, Some("main.tex")] {
+            assert!(
+                h.restore(&old, only, &BTreeMap::new(), |_, _| panic!("reloaded"))
+                    .is_err()
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "current");
+        }
+    }
+
+    #[test]
+    fn idle_timer_and_reopen_skip_but_exit_always_records() {
+        let (_tmp, history) = fixture();
+        let path = history.root.join("main.tex");
+        fs::write(&path, "one").unwrap();
+        history.capture(Capture::Open, 10).unwrap();
+        history.capture(Capture::Open, 10).unwrap();
+        fs::write(history.root.join("main.log"), "ignored").unwrap();
+        history.capture(Capture::Timer, 10).unwrap();
+        assert_eq!(history.snapshots().unwrap().len(), 1);
+        fs::write(&path, "two").unwrap();
+        history.capture(Capture::Timer, 10).unwrap();
+        fs::remove_file(path).unwrap();
+        history.capture(Capture::Timer, 10).unwrap();
+        history.capture(Capture::Exit, 10).unwrap();
+        let versions = history.snapshots().unwrap();
+        assert_eq!(
+            versions.iter().map(|s| s.trigger).collect::<Vec<_>>(),
+            [
+                Trigger::Session,
+                Trigger::Auto20m,
+                Trigger::Auto20m,
+                Trigger::Session
+            ]
+        );
+        assert!(versions[2].files.is_empty());
+    }
+
+    #[test]
+    fn pruning_preserves_pinned_checkpoints_and_newest_unpinned() {
+        let (_tmp, history) = fixture();
+        let label = Some("ç ã é 🦀".to_owned());
+        history
+            .capture(Capture::Checkpoint(label.clone()), 1)
+            .unwrap();
+        history.capture(Capture::Exit, 1).unwrap();
+        history.capture(Capture::Exit, 1).unwrap();
+        let versions = history.snapshots().unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0].label, label);
+        assert!(versions[0].pinned);
+        assert_eq!(versions[0].trigger, Trigger::Checkpoint);
+        assert_eq!(versions[1].id, 3);
+        history.capture(Capture::Open, 0).unwrap();
+        assert_eq!(history.snapshots().unwrap(), versions[..1]);
+    }
+
+    #[test]
+    fn pruning_removes_only_orphaned_blobs() {
+        let (_tmp, history) = fixture();
+        let path = history.root.join("main.tex");
+        let blob = |bytes: &[u8]| {
+            history
+                .dir
+                .join("blobs")
+                .join(format!("{}.zlib", sha256(bytes)))
+        };
+        fs::write(&path, "shared").unwrap();
+        history.capture(Capture::Checkpoint(None), 1).unwrap();
+        history.capture(Capture::Exit, 1).unwrap();
+        fs::write(&path, "obsolete").unwrap();
+        history.capture(Capture::Timer, 1).unwrap();
+        fs::write(&path, "latest").unwrap();
+        history.capture(Capture::Timer, 1).unwrap();
+        assert!(blob(b"shared").exists());
+        assert!(blob(b"latest").exists());
+        assert!(!blob(b"obsolete").exists());
     }
 
     #[test]

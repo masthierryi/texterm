@@ -7,7 +7,7 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-pub const DEFAULT_CONFIG: &str = r#"# termtex settings. Changes are reloaded after this file is saved.
+pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 
 # Modules loaded on startup
 git_enabled = true
@@ -41,6 +41,9 @@ image_default_width = "0.5"
 image_include_caption = true
 image_include_label = true
 auto_save = false
+history_enabled = true
+history_interval_mins = 20
+history_max_unpinned = 200
 compile_on_save = false
 auto_prune_build_cache = true
 draft_show_images = false
@@ -494,6 +497,9 @@ pub struct Config {
     pub precompile_preamble: bool,
     pub tikz_externalize: bool,
     pub auto_save: bool,
+    pub history_enabled: bool,
+    pub history_interval_mins: u32,
+    pub history_max_unpinned: usize,
     pub show_problems_panel: bool,
     pub word_wrap: bool,
     pub show_column_guide: bool,
@@ -628,6 +634,9 @@ impl Default for Config {
             precompile_preamble: false,
             tikz_externalize: false,
             auto_save: false,
+            history_enabled: true,
+            history_interval_mins: 20,
+            history_max_unpinned: 200,
             show_problems_panel: false,
             word_wrap: false,
             show_column_guide: true,
@@ -715,7 +724,7 @@ impl Default for Config {
 #[cfg(test)]
 fn test_data() -> PathBuf {
     static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
-        std::env::temp_dir().join(format!("termtex-tests-{}", std::process::id()))
+        std::env::temp_dir().join(format!("texterm-tests-{}", std::process::id()))
     });
     DIR.clone()
 }
@@ -723,37 +732,37 @@ fn test_data() -> PathBuf {
 pub fn config_dir() -> PathBuf {
     #[cfg(test)]
     {
-        test_data().join("config")
+        test_data().join("config").join("texterm")
     }
     #[cfg(not(test))]
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("termtex")
+        .join("texterm")
 }
 
 pub fn cache_dir() -> PathBuf {
     #[cfg(test)]
     {
-        test_data().join("cache")
+        test_data().join("cache").join("texterm")
     }
     #[cfg(not(test))]
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("termtex")
+        .join("texterm")
 }
 
 pub fn local_dir() -> PathBuf {
     #[cfg(test)]
     {
-        test_data().join("local")
+        test_data().join("local").join("texterm")
     }
     #[cfg(not(test))]
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("termtex")
+        .join("texterm")
 }
 
-fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(source) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -774,29 +783,37 @@ fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn migrate(config: &Path, local: &Path, home: Option<PathBuf>) -> io::Result<()> {
-    if config.try_exists()? {
+fn migrate(config: &Path, local: &Path, cache: &Path, home: Option<PathBuf>) -> io::Result<()> {
+    let marker = config.join(".migration-v2");
+    if marker.try_exists()? {
         return Ok(());
     }
-    // Publish the config directory last. A failed copy can be retried on startup.
-    let parent = config.parent().unwrap();
-    fs::create_dir_all(parent)?;
-    let staging = tempfile::tempdir_in(parent)?;
-    copy_missing(&config.with_file_name("texterm"), staging.path())?;
+    fs::create_dir_all(config)?;
+    copy_missing(&config.with_file_name("termtex"), config)?;
     if let Some(home) = home {
-        copy_missing(&home.join(".config/texterm"), staging.path())?;
+        for name in ["termtex", "texterm"] {
+            let source = home.join(".config").join(name);
+            if source != config {
+                copy_missing(&source, config)?;
+            }
+        }
     }
     for name in ["chats", "ai_usage.json", "usage.json"] {
-        let destination = if local == config {
-            staging.path()
-        } else {
-            local
+        let destination = local.join(name);
+        copy_missing(&local.with_file_name("termtex").join(name), &destination)?;
+        if local != config {
+            copy_missing(&config.join(name), &destination)?;
         }
-        .join(name);
-        copy_missing(&local.with_file_name("texterm").join(name), &destination)?;
-        copy_missing(&staging.path().join(name), &destination)?;
     }
-    fs::rename(staging.path(), config)
+    let legacy = cache.with_file_name("termtex");
+    for source in [
+        legacy.join("texterm/history"),
+        legacy.join("history"),
+        cache.join("texterm/history"),
+    ] {
+        crate::history::History::migrate_from(&source, &cache.join("history"))?;
+    }
+    fs::write(marker, [])
 }
 
 pub fn config_path() -> PathBuf {
@@ -1060,7 +1077,7 @@ impl Config {
 
     fn load() -> io::Result<(Self, bool)> {
         use std::io::Write;
-        migrate(&config_dir(), &local_dir(), dirs::home_dir())?;
+        migrate(&config_dir(), &local_dir(), &cache_dir(), dirs::home_dir())?;
         let created = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1248,6 +1265,21 @@ impl ConfigWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_defaults_and_overrides_round_trip() {
+        for text in ["", DEFAULT_CONFIG] {
+            let c = Config::parse(text).unwrap();
+            assert!(c.history_enabled);
+            assert_eq!((c.history_interval_mins, c.history_max_unpinned), (20, 200));
+        }
+        let c =
+            Config::parse("history_enabled=false\nhistory_interval_mins=3\nhistory_max_unpinned=0")
+                .unwrap();
+        assert!(!c.history_enabled);
+        assert_eq!((c.history_interval_mins, c.history_max_unpinned), (3, 0));
+        assert_eq!(Config::parse(&c.update_document("").unwrap()).unwrap(), c);
+    }
 
     #[test]
     fn ai_defaults_are_local_and_opt_in() {
@@ -1483,20 +1515,25 @@ fn legacy_draft_image_setting_migrates_on_save() {
 #[test]
 fn migration_merges_legacy_locations_once() {
     let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("roaming/termtex");
-    let local = root.path().join("local/termtex");
+    let config = root.path().join("roaming/texterm");
+    let local = root.path().join("local/texterm");
     let home = root.path().join("home");
     for (file, text) in [
-        ("roaming/texterm/config.toml", "settings"),
+        ("roaming/termtex/config.toml", "settings"),
+        ("roaming/termtex/existing", "old"),
+        ("roaming/termtex/themes.toml", "palette"),
+        ("local/termtex/texterm/history/id/manifest.json", "[]"),
         ("home/.config/texterm/recipes.toml", "recipes"),
-        ("local/texterm/chats/a/chat_1.json", "chat"),
-        ("local/texterm/ai_usage.json", "usage"),
+        ("local/termtex/chats/a/chat_1.json", "chat"),
+        ("local/termtex/ai_usage.json", "usage"),
     ] {
         let path = root.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    migrate(&config, &local, Some(home)).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("existing"), "keep").unwrap();
+    migrate(&config, &local, &local, Some(home)).unwrap();
     assert_eq!(
         fs::read_to_string(config.join("config.toml")).unwrap(),
         "settings"
@@ -1513,8 +1550,14 @@ fn migration_merges_legacy_locations_once() {
         fs::read_to_string(local.join("ai_usage.json")).unwrap(),
         "usage"
     );
+    assert_eq!(fs::read_to_string(config.join("existing")).unwrap(), "keep");
+    assert_eq!(
+        fs::read_to_string(config.join("themes.toml")).unwrap(),
+        "palette"
+    );
+    assert!(local.join("history/id/manifest.json").exists());
     fs::write(config.join("config.toml"), "updated").unwrap();
-    migrate(&config, &local, None).unwrap();
+    migrate(&config, &local, &local, None).unwrap();
     assert_eq!(
         fs::read_to_string(config.join("config.toml")).unwrap(),
         "updated"

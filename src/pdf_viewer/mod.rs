@@ -64,7 +64,7 @@ fn pdfium() -> Result<&'static Pdfium, String> {
             }
             Pdfium::bind_to_system_library().map(Pdfium::new).map_err(|e| {
                 let name = Pdfium::pdfium_platform_library_name();
-                format!("Could not load PDFium ({}). Set TEXTERM_PDFIUM_PATH to a compatible library, place it beside the executable, or install it system-wide. Restart termtex after installing. System loader: {e}", name.to_string_lossy())
+                format!("Could not load PDFium ({}). Set TEXTERM_PDFIUM_PATH to a compatible library, place it beside the executable, or install it system-wide. Restart texterm after installing. System loader: {e}", name.to_string_lossy())
             })
         })
         .as_ref()

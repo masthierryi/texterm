@@ -134,7 +134,7 @@ fn main() -> eframe::Result {
                     });
                 }),
             );
-            let mut app = app::Termtex::new(context, config, strings, config_error, first_launch);
+            let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
             match recovery::Recovery::open(&config::local_dir().join("recovery")) {
                 Ok(recovery) => {
                     recovery.install_hook();
