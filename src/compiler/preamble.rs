@@ -46,8 +46,15 @@ fn package(text: &str, names: &[&str]) -> Option<usize> {
 static INPUT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\(include|input)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap());
 
-pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<bool> {
-    let mut tikz = false;
+#[derive(Default)]
+pub(super) struct Inputs {
+    pub tikz: bool,
+    pub biblatex: bool,
+    pub bibliography: bool,
+}
+
+pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<Inputs> {
+    let mut inputs = Inputs::default();
     let mut pending = vec![cache.source.clone()];
     let mut visited = HashSet::new();
     while let Some(path) = pending.pop() {
@@ -58,7 +65,11 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<boo
             continue;
         };
         let text = code(&String::from_utf8_lossy(&bytes));
-        tikz |= detect_tikz && package(&text, &["tikz", "pgfplots"]).is_some();
+        inputs.tikz |= detect_tikz && package(&text, &["tikz", "pgfplots"]).is_some();
+        inputs.biblatex |= package(&text, &["biblatex"]).is_some()
+            || text.contains(r"\addbibresource")
+            || text.contains(r"\printbibliography");
+        inputs.bibliography |= text.contains(r"\bibliography");
         for c in INPUT.captures_iter(&text) {
             let name = c
                 .get(2)
@@ -91,53 +102,14 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<boo
                 if file.extension().is_none() && !file.is_file() {
                     file.set_extension("tex");
                 }
-                if file.is_file() && (detect_tikz || &c[1] == "input") {
+                if file.is_file() {
                     pending.push(file);
                     break;
                 }
             }
         }
     }
-    Ok(tikz)
-}
-
-// pdfLaTeX freezes included preambles too. Invalidate the format when any
-// project input changes, even when the main file is untouched.
-fn hash_inputs(
-    cache: &Cache,
-    text: &str,
-    seed: &mut Vec<u8>,
-    visited: &mut HashSet<PathBuf>,
-) -> io::Result<()> {
-    for input in INPUT.captures_iter(&code(text)) {
-        let name = input
-            .get(2)
-            .or_else(|| input.get(3))
-            .unwrap()
-            .as_str()
-            .trim()
-            .trim_matches('"');
-        for root in cache
-            .source
-            .parent()
-            .into_iter()
-            .chain(cache.root.as_deref())
-        {
-            let mut path = root.join(name);
-            if !path.is_file() && path.extension().is_none() {
-                path.set_extension("tex");
-            }
-            if path.is_file() {
-                if visited.insert(path.canonicalize()?) {
-                    let bytes = fs::read(path)?;
-                    seed.extend_from_slice(&Sha256::digest(&bytes));
-                    hash_inputs(cache, &String::from_utf8_lossy(&bytes), seed, visited)?;
-                }
-                break;
-            }
-        }
-    }
-    Ok(())
+    Ok(inputs)
 }
 
 pub(super) struct Format {
@@ -188,9 +160,9 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     } else {
         end
     };
-    if engine == "pdflatex" {
-        return Some(source.split_at(end));
-    }
+    // biblatex expands resource names such as \jobname.bib when loaded.
+    // The dump job's name and PDF objects must never leak into the document.
+    cut = package(&text[..cut], &["biblatex", "hyperref"]).unwrap_or(cut);
     // Keep externalization and project inputs at runtime so a format never
     // captures a figure job name or stale contents of an included preamble.
     if tikz {
@@ -207,7 +179,7 @@ fn dump_input(head: &str, engine: &str) -> String {
         // XeTeX cannot dump native fonts and LuaTeX loses their shaping data.
         // Preserve the class's baseline calculations and select fonts at runtime.
         format!(
-            "\\makeatletter\\let\\termtexSelectFont\\selectfont\\def\\selectfont{{\\size@update}}\\makeatother\n{head}\n\\let\\selectfont\\termtexSelectFont\n"
+            "\\makeatletter\\let\\textermSelectFont\\selectfont\\def\\selectfont{{\\size@update}}\\makeatother\n{head}\n\\let\\selectfont\\textermSelectFont\n"
         )
     } else {
         format!("{head}\n")
@@ -268,11 +240,8 @@ pub(super) fn prepare(
             split(source.trim_start_matches('\u{feff}'), &engine, tikz).ok_or_else(unsupported)?;
         let input = dump_input(head, &engine);
         let executable = cache.tools.command(&step.program);
-        let mut seed = format!("v5\0{:?}\0{input}", executable.get_program()).into_bytes();
-        if engine == "pdflatex" {
-            hash_inputs(cache, head, &mut seed, &mut HashSet::new())?;
-        }
-        let hash = digest(&seed);
+        let seed = format!("v5\0{:?}\0{input}", executable.get_program());
+        let hash = digest(seed.as_bytes());
         let job = format!("preamble_{}", &hash[..24]);
         let path = cache.directory.join(format!("{job}.fmt"));
         if REJECTED.lock().unwrap().contains(&path) {
@@ -302,7 +271,7 @@ pub(super) fn prepare(
             }
         }
         remove_superseded(&cache.directory, &job)?;
-        let body = tempfile::TempPath::try_from_path(cache.directory.join("termtex-body.tex"))?;
+        let body = tempfile::TempPath::try_from_path(cache.directory.join("texterm-body.tex"))?;
         let padding = "%\n".repeat(head.matches('\n').count());
         let resume = if matches!(engine.as_str(), "xelatex" | "lualatex") {
             r"\selectfont{}"
@@ -441,6 +410,23 @@ fn split_before_runtime_commands() {
         )
         .unwrap()
         .0,
-        r"\documentclass{book}\usepackage{pgfplots}"
+        r"\documentclass{book}"
     );
+}
+
+#[test]
+fn runtime_resources_use_the_document_jobname() {
+    let head = "% ç ã é 🧪 \\usepackage{biblatex}\n\\documentclass{article}\n";
+    for engine in ["pdflatex", "lualatex", "xelatex"] {
+        for command in [
+            r"\usepackage[backend=biber]{biblatex}\addbibresource{\jobname.bib}",
+            r"\RequirePackage{graphicx, hyperref}",
+            r"\input{packages}",
+            r"\usepackage{tikz}",
+        ] {
+            let tail = format!(r"{command}\begin{{document}}");
+            let source = format!("{head}{tail}");
+            assert_eq!(split(&source, engine, true), Some((head, tail.as_str())));
+        }
+    }
 }

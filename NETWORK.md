@@ -1,6 +1,6 @@
 # Network activity
 
-NeoTex makes no built-in HTTP requests at startup, when opening a project, or when displaying F9 or Settings. AI and Inline Completion are both off by default. Existing preferences are retained.
+texterm makes no built-in HTTP requests at startup, when opening a project, or when displaying F9 or Settings. AI and Inline Completion are both off by default. Existing preferences are retained.
 
 The two HTTP call sites use the configured AI base URL, initially `http://localhost:11434/v1` (Ollama). The table lists each trigger separately.
 

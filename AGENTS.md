@@ -1,4 +1,4 @@
-﻿# AGENTS.md — texterm (NeoTex)
+﻿# AGENTS.md — texterm
 
 ## Token Budget
 - Never read `HANDOFF.md`, `docs/`, `CHANGELOG.md`, `Cargo.lock`, or `target/` unless explicitly requested.

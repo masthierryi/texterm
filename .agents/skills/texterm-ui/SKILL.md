@@ -1,6 +1,6 @@
 ---
 name: texterm-ui
-description: Conventions for modifying termtex UI, UiStyle, settings, and window controls in src/app.rs and src/ui/.
+description: Conventions for modifying texterm UI, UiStyle, settings, and window controls in src/app.rs and src/ui/.
 ---
 
 When editing UI code in `src/app.rs` or `src/ui/`:
