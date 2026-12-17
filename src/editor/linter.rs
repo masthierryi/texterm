@@ -15,7 +15,7 @@ pub struct Analyzer {
     pairs: Vec<(Span, Span)>,
 }
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\(begin|end)[ \t]*\{([^{}\r\n]+)\}|\\[^\r\n]|%[^\r\n]*|\${1,2}|[{}()\[\]]")
+    Regex::new(r"\\(begin|end)[ \t]*\{([^{}%\r\n]+)\}|\\[^\r\n]|%[^\r\n]*|\${1,2}|[{}()\[\]]")
         .unwrap()
 });
 impl Analyzer {
@@ -49,25 +49,18 @@ impl Analyzer {
         }
     }
     pub(crate) fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
+        self.pairs.clear();
+        self.issues.clear();
         let text = b.rope.to_string();
         let mut environments: Vec<(&str, Span)> = Vec::new();
         let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
-        let mut literal = None;
-        let mut skip_until = 0;
-        for cap in TOKENS.captures_iter(&text) {
+        // Resume tokenization *after* each literal. Filtering captures from a
+        // whole-document iterator lets '%' inside \verb consume the real close.
+        let mut cursor = 0;
+        while let Some(cap) = TOKENS.captures_at(&text, cursor) {
             let m = cap.get(0).unwrap();
-            if m.start() < skip_until {
-                continue;
-            }
+            cursor = m.end();
             let token = m.as_str();
-            if let Some(env) = literal {
-                if cap.get(1).is_none_or(|c| c.as_str() != "end")
-                    || cap.get(2).is_none_or(|c| c.as_str() != env)
-                {
-                    continue;
-                }
-                literal = None;
-            }
             if token == r"\v"
                 && let Some(rest) = text[m.end()..].strip_prefix("erb")
             {
@@ -81,7 +74,7 @@ impl Analyzer {
                         .next()
                         .and_then(|s| s.find(delim))
                 {
-                    skip_until = text.len() - rest.len() + end + 2 * delim.len_utf8();
+                    cursor = text.len() - rest.len() + end + 2 * delim.len_utf8();
                     continue;
                 }
             }
@@ -95,9 +88,18 @@ impl Analyzer {
                 if &cap[1] == "begin" {
                     if matches!(
                         name,
-                        "lstlisting" | "verbatim" | "verbatim*" | "minted" | "comment"
+                        "lstlisting"
+                            | "lstlisting*"
+                            | "verbatim"
+                            | "verbatim*"
+                            | "Verbatim"
+                            | "minted"
+                            | "comment"
                     ) {
-                        literal = Some(name);
+                        let close = format!(r"\end{{{name}}}");
+                        cursor = text[cursor..]
+                            .find(&close)
+                            .map_or(text.len(), |offset| cursor + offset);
                     }
                     environments.push((name, span));
                 } else if let Some((open, left)) = environments.pop() {
@@ -204,6 +206,26 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn literal_percent_and_escaped_braces_do_not_shift_the_unclosed_group() {
+        let mut analyzer = Analyzer::default();
+        for code in [
+            r"{a{b}\verb|%}|} \{ \} % {",
+            r"$x_{\{a\}}$ \% {nested{ok}} % }",
+            r"\begin{lstlisting}% { \end{lstlisting}",
+            r"\begin{verbatim} } { \end{verbatim}",
+            r"\\{balanced} \verb*🙂%{🙂",
+        ] {
+            let text = format!("{code}\r\nç ã é 🙂 {{outer {{inner}}\r\n% }}");
+            let b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+            analyzer.scan(&b, &Strings::default());
+            let diagnostics = analyzer.diagnostics(&b);
+            assert_eq!(diagnostics.len(), 1, "{code}");
+            let d = &diagnostics[0];
+            assert_eq!((d.line, d.column, d.length), (2, 9, 1), "{code}");
+        }
+    }
+
     #[test]
     fn environment_math_and_escaped_delimiters() {
         let b = DocumentBuffer::new(

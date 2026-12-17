@@ -23,7 +23,7 @@ pub fn tab_bar<R>(
     );
     let (style, _) = active_style(ui);
     let active = take_active_tab(ui.ctx());
-    style.paint_tab_track(ui.painter(), behind, rect, palette, active);
+    style.paint_tab_track(ui.painter(), behind, rect, palette, active, 0);
     inner.inner
 }
 
@@ -56,16 +56,21 @@ pub fn tab_with_layout(
         .min_size(vec2(0., row_height(ui)));
     // The style paints the tab surface; the button only lays out its label.
     let behind = ui.painter().add(Shape::Noop);
+    let saved_widgets = ui.visuals().widgets.clone();
+    let mut resting = saved_widgets.inactive;
+    resting.expansion = 0.;
+    resting.bg_stroke = Stroke::NONE;
+    resting.weak_bg_fill = egui::Color32::TRANSPARENT;
+    let w = &mut ui.visuals_mut().widgets;
+    w.inactive = resting;
+    w.hovered = resting;
+    w.active = resting;
+    w.open = resting;
     let saved = ui.visuals().selection.bg_fill;
-    let hovered = ui.visuals().widgets.hovered.weak_bg_fill;
-    let stroke = ui.visuals().widgets.hovered.bg_stroke;
     ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
-    ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
     let response = layout(ui, button);
     ui.visuals_mut().selection.bg_fill = saved;
-    ui.visuals_mut().widgets.hovered.weak_bg_fill = hovered;
-    ui.visuals_mut().widgets.hovered.bg_stroke = stroke;
+    ui.visuals_mut().widgets = saved_widgets;
     style.paint_tab(
         ui.painter(),
         behind,
@@ -79,11 +84,6 @@ pub fn tab_with_layout(
         ui.data_mut(|d| d.insert_temp(egui::Id::new(ACTIVE_TAB), visible));
     }
     response
-}
-
-/// Whether the active style hides tab close buttons until hover.
-pub fn close_on_hover(ui: &Ui) -> bool {
-    active_style(ui).0.close_on_hover()
 }
 
 const ACTIVE_STYLE: &str = "active_ui_style";
@@ -213,7 +213,10 @@ fn button_shape(
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
-    let button = ui.add_sized([width, ui.spacing().interact_size.y], egui::Button::new(""));
+    let button = ui.add_sized(
+        [width, ui.spacing().interact_size.y],
+        egui::Button::new("").fill(ui.visuals().extreme_bg_color.to_opaque()),
+    );
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
     let color = ui.style().interact(&button).text_color();
@@ -278,6 +281,10 @@ pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &st
     expanded
 }
 
+pub fn tool_width(ui: &Ui, c: &crate::config::Config, label: &str) -> f32 {
+    let text = super::styles::active(c).button_label(label);
+    label_width(ui, [text.as_str()].into_iter(), 14.)
+}
 pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
     choice_button(ui, c, label, false)
 }
@@ -396,21 +403,23 @@ pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -
     let look = style.row_look(palette, highlighted, false, state);
     style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
     let font = egui::TextStyle::Button.resolve(ui.style());
-    paint_row_text(ui, rect, &look, egui::WidgetText::from(label), &font);
+    let mut label_rect = rect;
     if !chord.is_empty() {
         let color = if highlighted && look.text != palette.fg {
             look.text
         } else {
             ui.visuals().weak_text_color()
         };
-        ui.painter().text(
+        let value = ui.painter().text(
             rect.right_center() - egui::vec2(ROW_RIGHT, 0.),
             egui::Align2::RIGHT_CENTER,
             chord,
-            font,
+            font.clone(),
             color,
         );
+        label_rect.max.x = value.left() - CHORD_GAP + ROW_RIGHT;
     }
+    paint_row_text(ui, label_rect, &look, egui::WidgetText::from(label), &font);
     r
 }
 
@@ -731,7 +740,7 @@ impl Models {
             self.models = models.unwrap_or_default();
             self.pending = None;
         }
-        let refresh_width = label_width(ui, [s.ai_refresh.as_str()].into_iter(), 16.);
+        let refresh_width = tool_width(ui, c, &s.ai_refresh);
         let width = (width - refresh_width - ui.spacing().item_spacing.x).max(24.);
         let badge = |id: &str, free: Option<bool>| {
             let stats = crate::integrations::ai::usage(id);
@@ -856,15 +865,14 @@ pub fn corner_masks(
     Shape::mesh(mesh)
 }
 
-pub fn background_around(
+pub fn background_regions(
     mut area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
-    color: egui::Color32,
-) -> Shape {
-    let mut shapes = Vec::new();
+    mut paint: impl FnMut(egui::Rect),
+) {
     let mut fill = |rect: egui::Rect| {
         if rect.is_positive() {
-            shapes.push(Shape::rect_filled(rect, 0., color));
+            paint(rect);
         }
     };
     for hole in holes {
@@ -880,6 +888,17 @@ pub fn background_around(
         area = bottom;
     }
     fill(area);
+}
+
+pub fn background_around(
+    area: egui::Rect,
+    holes: impl IntoIterator<Item = egui::Rect>,
+    color: egui::Color32,
+) -> Shape {
+    let mut shapes = Vec::new();
+    background_regions(area, holes, |rect| {
+        shapes.push(Shape::rect_filled(rect, 0., color))
+    });
     Shape::Vec(shapes)
 }
 

@@ -207,7 +207,7 @@ impl PdfView {
         (scroll, pan)
     }
     pub(super) fn popup(&mut self, r: &Response, s: &Strings, c: &Config) -> Option<ViewerEvent> {
-        use crate::ui::widgets::{label_width, row};
+        use crate::ui::widgets::{row, row_width, rows_width};
         if let Some(target) = self.inverse.take() {
             return Some(ViewerEvent::Inverse(target));
         }
@@ -231,14 +231,10 @@ impl PdfView {
                     &s.pdf_external,
                     &s.source,
                 ];
-                ui.set_width(label_width(ui, items.iter().map(|s| s.as_str()), 22.).max(
-                    label_width(ui, [s.pdf_mode_menu.as_str()].into_iter(), 28.)
-                        + label_width(
-                            ui,
-                            [s.pdf_single.as_str(), s.pdf_continuous.as_str()].into_iter(),
-                            8.,
-                        ),
-                ));
+                let width = rows_width(ui, items.iter().map(|s| s.as_str()))
+                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
+                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
+                ui.set_width(width);
                 for (label, key) in [
                     (&s.pdf_fit_width, PdfAction::Width),
                     (&s.pdf_fit_page, PdfAction::Page),
@@ -538,6 +534,45 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
     assert_eq!(target.word, "two");
     assert!((target.point.x - 192.).abs() < 0.01);
     assert!(start > 0);
+}
+
+#[test]
+fn continuous_menu_value_has_a_separate_column() {
+    for style in ["tui", "modern_gui"] {
+        let ctx = Context::default();
+        let c = Config {
+            ui_style: style.into(),
+            pdf_view_mode: "continuous".into(),
+            ..Default::default()
+        };
+        crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+        let strings = Strings::default();
+        let mut view = PdfView::default();
+        let mut draw = || {
+            ctx.run_ui(Default::default(), |ui| {
+                let r = ui.interact(ui.max_rect(), PdfView::id(), Sense::click());
+                view.menu = Some(pos2(10., 10.));
+                view.popup(&r, &strings, &c);
+            })
+        };
+        draw().textures_delta.clear();
+        let mut out = draw();
+        out.textures_delta.clear();
+        let label = |name: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        assert!(
+            label(&strings.pdf_mode_menu).right() + 20. <= label(&strings.pdf_continuous).left()
+        );
+    }
 }
 
 #[test]

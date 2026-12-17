@@ -58,6 +58,11 @@ fn paint_pin_backing(
     }
 }
 
+pub fn click_ready(ctx: &Context, index: usize) -> bool {
+    ctx.data(|data| data.get_temp::<[bool; 4]>("window_controls_ready".into()))
+        .is_some_and(|ready| ready.get(index).copied().unwrap_or(false))
+}
+
 pub fn show(ctx: &Context, c: &Config, s: &Strings) {
     let rect = ctx.viewport_rect();
     let area = zone(rect);
@@ -66,7 +71,27 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
         .and_then(|pos| hit(rect, pos));
     let ui_style = super::styles::active(c);
     let pinned = ui_style.pinned_window_controls(c);
-    let reveal_t = ctx.animate_bool("controls_hover".into(), pinned || active.is_some());
+    let reveal_t =
+        ctx.animate_bool_with_time("controls_hover".into(), pinned || active.is_some(), 0.15);
+    let now = ctx.input(|i| i.time);
+    let pin_ready = ctx.data_mut(|data| {
+        let start = data.get_temp_mut_or_default::<Option<f64>>("pin_reveal_start".into());
+        if active.is_none() {
+            *start = None;
+            return false;
+        }
+        now >= *start.get_or_insert(now) + 0.4
+    });
+    let mut ready = [false; 4];
+    for (index, slot) in ready.iter_mut().enumerate() {
+        let hover = ctx.animate_bool_with_time(
+            egui::Id::new(("window_hover", index)),
+            active == Some(index),
+            0.15,
+        );
+        *slot = reveal_t == 1. && hover == 1. && (index != 0 || pin_ready);
+    }
+    ctx.data_mut(|data| data.insert_temp("window_controls_ready".into(), ready));
     if !c.always_on_top && reveal_t <= 0. {
         return;
     }
@@ -110,6 +135,8 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
             continue;
         }
         let center = pos2(x, area.center().y);
+        let hover =
+            ctx.animate_bool_with_time(egui::Id::new(("window_hover", i)), active == Some(i), 0.15);
         let scale = 0.85 + 0.15 * opacity;
         if i == 0 && c.always_on_top {
             paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
@@ -121,7 +148,9 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
                 icon.id(),
                 Rect::from_center_size(center, vec2(14., 14.) * scale),
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE.gamma_multiply(opacity),
+                Color32::WHITE
+                    .lerp_to_gamma(colors[i], hover)
+                    .gamma_multiply(opacity),
             );
             continue;
         }
@@ -129,11 +158,13 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
             painter.circle_filled(
                 center,
                 scale * if mac { 7. } else { 4.5 },
-                colors[i].gamma_multiply(if i == 0 && !c.always_on_top {
-                    opacity * 0.55
-                } else {
-                    opacity
-                }),
+                colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
+                    if i == 0 && !c.always_on_top {
+                        opacity * 0.55
+                    } else {
+                        opacity
+                    },
+                ),
             );
         }
         if symbols || mac {
@@ -149,6 +180,16 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
                 } else {
                     p.fg
                 }
+                .lerp_to_gamma(
+                    if mac {
+                        Color32::BLACK
+                    } else if i == 0 && c.always_on_top {
+                        p.fg
+                    } else {
+                        colors[i]
+                    },
+                    hover,
+                )
                 .gamma_multiply(opacity),
             );
         }
@@ -159,6 +200,64 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
 mod tests {
     use super::*;
     use crate::config::PinIndicator;
+
+    #[test]
+    fn clicks_wait_for_the_current_controls_animation() {
+        let ctx = Context::default();
+        let c = Config {
+            always_on_top: true,
+            ..Default::default()
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
+        let area = zone(rect);
+        let run = |time, index| {
+            let pointer = pos2(slot_x(area, index), area.center().y);
+            ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(rect),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |_| show(&ctx, &c, &Strings::default()),
+            )
+            .textures_delta
+            .clear();
+        };
+        run(0., 0);
+        run(0.01, 1);
+        assert!(!click_ready(&ctx, 1));
+        run(0.3, 1);
+        assert!(click_ready(&ctx, 1));
+        run(0.31, 2);
+        assert!(!click_ready(&ctx, 2));
+        run(0.32, 3);
+        run(0.55, 3);
+        assert!(click_ready(&ctx, 3));
+        let fresh = Context::default();
+        let reveal = |time, index| {
+            fresh
+                .run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(rect),
+                        events: vec![egui::Event::PointerMoved(pos2(
+                            slot_x(area, index),
+                            area.center().y,
+                        ))],
+                        ..Default::default()
+                    },
+                    |_| show(&fresh, &c, &Strings::default()),
+                )
+                .textures_delta
+                .clear();
+        };
+        reveal(0., 0);
+        reveal(0.399, 0);
+        assert!(!click_ready(&fresh, 0));
+        reveal(0.4, 0);
+        assert!(click_ready(&fresh, 0));
+    }
 
     fn render(ctx: &Context, c: &Config, pointer: Option<Pos2>) -> Vec<egui::Shape> {
         let s = Strings::default();
@@ -178,6 +277,27 @@ mod tests {
         );
         out.textures_delta.clear();
         out.shapes.into_iter().map(|s| s.shape).collect()
+    }
+
+    #[test]
+    fn pinned_symbol_changes_tint_on_hover() {
+        let c = Config {
+            ui_style: crate::ui::styles::MODERN.into(),
+            always_on_top: true,
+            ..Default::default()
+        };
+        let area = zone(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.)));
+        let tint = |slot| {
+            let pointer = pos2(slot_x(area, slot), area.center().y);
+            render(&Context::default(), &c, Some(pointer))
+                .into_iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some(text.fallback_color),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_ne!(tint(0), tint(1));
     }
 
     #[test]

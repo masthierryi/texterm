@@ -11,6 +11,7 @@ pub fn show(
     s: &Strings,
     c: &Config,
     keys: &Bindings,
+    running: bool,
     pdf: bool,
     main: (bool, bool),
 ) -> (bool, Option<Action>) {
@@ -43,7 +44,7 @@ pub fn show(
             &[
                 &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
-                &[TogglePdf, Tree, Problems],
+                &[TogglePdf, Tree, Problems, LiveStrip],
                 &[Ai, Git],
             ],
         ),
@@ -104,6 +105,9 @@ pub fn show(
                                 ui.separator();
                             }
                             for &a in *section {
+                                if running && a == DraftRun {
+                                    continue;
+                                }
                                 if a == SetMain && !main.0 || a == ClearMain && !main.1 {
                                     continue;
                                 }
@@ -135,6 +139,7 @@ pub fn show(
                                     Wrap => Some(c.word_wrap),
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
+                                    LiveStrip => Some(c.live_preview_strip),
                                     TogglePdf => Some(pdf),
                                     TogglePreview => Some(c.inline_preview),
                                     EnableSnippets => Some(c.snippets_enabled),
@@ -148,10 +153,15 @@ pub fn show(
                                 {
                                     chosen = Some(a);
                                 }
+                                let chord = keys.active_chord(a, c.inline_preview);
                                 let item = row(
                                     ui,
-                                    a.label(s),
-                                    &keys.active_chord(a, c.inline_preview),
+                                    if running && a == Compile {
+                                        "■ Stop"
+                                    } else {
+                                        a.label(s)
+                                    },
+                                    if running && a == Compile { "" } else { &chord },
                                     state.map(Some),
                                 );
                                 if a == TogglePreview {
@@ -210,9 +220,9 @@ fn view_stays_open_across_mode_changes() {
                 ..Default::default()
             },
             |ui| {
-                result = show(ui, &s, c, &keys, false, (false, false));
+                result = show(ui, &s, c, &keys, false, false, (false, false));
                 ui.horizontal(|ui| {
-                    if let Some(a) = super::status_bar::actions(ui, &s, c, &keys).0 {
+                    if let Some(a) = super::status_bar::actions(ui, &s, c, &keys, false).0 {
                         result.1 = Some(a);
                     }
                 });
@@ -322,12 +332,13 @@ fn view_stays_open_across_mode_changes() {
 
 pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str, config: &Config) -> bool {
     egui::Area::new("menu_hint".into())
+        .fade_in(false)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0., 10.))
         .order(egui::Order::Middle)
         .movable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(ui.visuals().panel_fill.gamma_multiply(0.9))
+                .fill(ui.visuals().window_fill)
                 .corner_radius(14)
                 .inner_margin(egui::Margin::symmetric(10, 3))
                 .show(ui, |ui| {

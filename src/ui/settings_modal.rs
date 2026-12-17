@@ -175,6 +175,30 @@ fn slider<T: egui::emath::Numeric>(
     .inner
 }
 
+fn side_picker(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut crate::config::PaneSide,
+    items: &[(crate::config::PaneSide, &str)],
+) {
+    row(ui, label, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let w = ui.available_width() / 2.;
+            for &(side, text) in items {
+                if ui
+                    .add_sized(
+                        [w, ui.spacing().interact_size.y],
+                        egui::Button::new(text).selected(*value == side),
+                    )
+                    .clicked()
+                {
+                    *value = side;
+                }
+            }
+        });
+    });
+}
 fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[(T, &str)]) {
     row(ui, label, |ui| {
         let selected = items.iter().position(|(id, _)| id == value);
@@ -364,24 +388,18 @@ fn integrations(
     use super::widgets;
     use crate::integrations::ai::PROVIDERS;
     let p = c.clone();
-    card(ui, &p, &s.git_title, |ui| {
-        toggle(ui, &s.git_enabled, &mut c.git_enabled);
-    });
+    let width = ui.available_width();
+    ui.set_width(width);
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     card(ui, &p, &s.ai_assistant, |ui| {
         widgets::endpoint_badge(ui, c);
-        toggle(ui, &s.ai_enabled, &mut c.ai_enabled);
         if !c.ai_enabled {
             return;
         }
-        toggles(
-            ui,
-            vec![
-                (&s.ai_inline, &mut c.ghost_text_enabled),
-                (&s.ai_context, &mut c.ai_include_active_context),
-            ],
-        );
+        toggle(ui, &s.ai_inline, &mut c.ghost_text_enabled);
+        toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
         if !c.ai_include_active_context && c.ghost_text_enabled {
-            ui.weak(&s.ai_privacy);
+            ui.add(egui::Label::new(egui::RichText::new(&s.ai_privacy).weak()).wrap());
         }
         if visible(ui, &s.ai_url) {
             ui.add_space(4.);
@@ -405,14 +423,17 @@ fn integrations(
             });
         }
         row(ui, &s.ai_url, |ui| {
-            ui.text_edit_singleline(&mut c.ai_base_url);
+            ui.add(
+                egui::TextEdit::singleline(&mut c.ai_base_url).desired_width(ui.available_width()),
+            );
         });
-        if visible(ui, &s.ai_model) {
-            ui.label(&s.ai_model);
+        row(ui, &s.ai_model, |ui| {
             if !loaded {
-                ui.text_edit_singleline(&mut c.ai_model);
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.ai_model).desired_width(ui.available_width()),
+                );
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let dashboard = PROVIDERS
                         .iter()
                         .position(|p| p.0 == c.ai_base_url.trim().trim_end_matches('/'))
@@ -425,15 +446,29 @@ fn integrations(
                             .get(i)
                             .copied()
                         });
-                    let reserve = if dashboard.is_some() {
-                        widgets::label_width(ui, [s.ai_quota.as_str()].into_iter(), 16.)
-                            + ui.spacing().item_spacing.x
+
+                    let reserve = if dashboard.is_some()
+                        && ui.available_width()
+                            >= 160.
+                                + widgets::tool_width(ui, c, &s.ai_quota)
+                                + ui.spacing().item_spacing.x
+                    {
+                        widgets::tool_width(ui, c, &s.ai_quota) + ui.spacing().item_spacing.x
                     } else {
                         0.
                     };
                     let mut model = std::mem::take(&mut c.ai_model);
-                    models.selector(ui, c, s, &mut model, ui.available_width() - reserve);
+                    models.selector(
+                        ui,
+                        c,
+                        s,
+                        &mut model,
+                        (ui.available_width() - reserve).max(0.),
+                    );
                     c.ai_model = model;
+                    if dashboard.is_some() && reserve == 0. {
+                        ui.end_row();
+                    }
                     if let Some(url) = dashboard
                         && widgets::tool_text(ui, c, &s.ai_quota).clicked()
                     {
@@ -441,7 +476,7 @@ fn integrations(
                     }
                 });
             }
-        }
+        });
         row(ui, &s.ai_api_key, |ui| {
             ui.horizontal(|ui| {
                 let id = "show_api_key".into();
@@ -449,7 +484,13 @@ fn integrations(
                 ui.add(
                     egui::TextEdit::singleline(&mut c.ai_api_key)
                         .password(!visible)
-                        .desired_width((ui.available_width() - 36.).max(40.)),
+                        .desired_width(
+                            (ui.available_width()
+                                - 25.
+                                - super::styles::active(&p).icon_padding()
+                                - ui.spacing().item_spacing.x)
+                                .max(0.),
+                        ),
                 );
                 let (rect, button) = widgets::tool(ui, c, 25.);
                 let stroke = (1., theme::palette(c).accent);
@@ -474,7 +515,7 @@ fn integrations(
             });
         });
         if visible(ui, &s.ai_api_key) {
-            ui.weak(&s.ai_env);
+            ui.add(egui::Label::new(egui::RichText::new(&s.ai_env).weak()).wrap());
         }
     });
 }
@@ -491,11 +532,41 @@ pub enum SettingsAction {
 
 fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
+    card(ui, &p, "Components", |ui| {
+        if query(ui).is_empty() {
+            ui.label("[?]").on_hover_text("Restart texterm to apply changes. Disabling unused components can reduce startup time and memory use.");
+        }
+        toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
+        toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
+        if !c.pdf_viewer_enabled && query(ui).is_empty() {
+            ui.small("In-app SyncTeX jumps require the built-in PDF viewer.");
+        }
+        toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
+        toggle(ui, "Git source control", &mut c.git_enabled);
+    });
     card(ui, &p, &s.file_menu, |ui| {
+        toggle(ui, &s.auto_save, &mut c.auto_save);
+        if ["On pause", "Idle delay", "On file switch", "On focus lost"]
+            .iter()
+            .any(|label| label.to_lowercase().contains(&query(ui)))
+        {
+            ui.add_enabled_ui(c.auto_save, |ui| {
+                toggle(ui, "On pause", &mut c.auto_save_on_pause);
+                row(ui, "Idle delay", |ui| {
+                    ui.add_enabled(
+                        c.auto_save_on_pause,
+                        egui::DragValue::new(&mut c.auto_save_delay_ms)
+                            .range(100..=60000)
+                            .suffix(" ms"),
+                    );
+                });
+                toggle(ui, "On file switch", &mut c.auto_save_on_switch);
+                toggle(ui, "On focus lost", &mut c.auto_save_on_focus_lost);
+            });
+        }
         toggles(
             ui,
             vec![
-                (&s.auto_save, &mut c.auto_save),
                 (&s.compile_on_save, &mut c.compile_on_save),
                 (&s.remember, &mut c.remember_project_state),
             ],
@@ -521,7 +592,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     card(ui, &p, &s.settings_file, |ui| {
         match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
             Some(0) => {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::app::file_dialog()
                     .add_filter("TOML", &["toml"])
                     .set_file_name("texterm-settings.toml")
                     .save_file()
@@ -539,7 +610,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 }
             }
             Some(_) => {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::app::file_dialog()
                     .add_filter("TOML", &["toml"])
                     .pick_file()
                 {
@@ -569,6 +640,16 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
 fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.behavior, |ui| {
+        use crate::config::UndoGrouping;
+        pick(
+            ui,
+            "Undo grouping",
+            &mut c.undo_grouping,
+            &[
+                (UndoGrouping::Smart, "Smart"),
+                (UndoGrouping::Character, "Character"),
+            ],
+        );
         choice(
             ui,
             &s.mode,
@@ -740,23 +821,65 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             theme_color(ui, s, label, value, base);
         }
     });
-    card(ui, &p, &s.window_card_title, |ui| {
-        pick(
-            ui,
-            &s.window_backdrop,
-            &mut c.window_backdrop,
-            &[
-                (WindowBackdrop::Solid, &s.backdrop_solid),
-                (WindowBackdrop::Acrylic, &s.backdrop_acrylic),
-                (WindowBackdrop::Mica, &s.backdrop_mica),
-            ],
-        );
-        row(ui, &s.opacity, |ui| {
-            slider(ui, &mut c.window_opacity, 0.35..=1.0);
+    card(ui, &p, "Transparency", |ui| {
+        let mut modes = vec![(WindowBackdrop::Solid, "Off")];
+        if super::styles::backdrop::supports_mica() {
+            modes.push((WindowBackdrop::Mica, "Mica"));
+        }
+        if cfg!(windows) {
+            modes.push((WindowBackdrop::Acrylic, "Acrylic"));
+        }
+        modes.push((WindowBackdrop::PlainAlpha, "Plain Alpha"));
+        let mut mode = if c.window_backdrop == WindowBackdrop::Solid && c.window_opacity < 1. {
+            WindowBackdrop::PlainAlpha
+        } else {
+            c.window_backdrop
+        };
+        if !modes.iter().any(|(v, _)| *v == mode) {
+            modes.push((mode, "Unsupported on this OS"));
+        }
+        let old = mode;
+        pick(ui, "Window Backdrop", &mut mode, &modes);
+        if old != mode {
+            c.window_backdrop = mode;
+            if mode == WindowBackdrop::Solid {
+                c.window_opacity = 1.;
+            } else if mode == WindowBackdrop::PlainAlpha && c.window_opacity == 1. {
+                // Off resets opacity to 100%. Give Plain Alpha a visible initial effect.
+                c.window_opacity = 0.85;
+            }
+        }
+        row(ui, "Window Opacity", |ui| {
+            slider(ui, &mut c.window_opacity, 0.0..=1.);
         });
         row(ui, &s.backdrop_noise, |ui| {
-            slider(ui, &mut c.backdrop_noise, 0.0..=1.0);
+            slider(ui, &mut c.backdrop_noise, 0.0..=1.);
         });
+        toggle(ui, "PDF Transparency", &mut c.pdf_transparency);
+        if c.pdf_transparency {
+            toggle(
+                ui,
+                "PDF · Inherit Window Opacity",
+                &mut c.pdf_match_interface_opacity,
+            );
+            if !c.pdf_match_interface_opacity {
+                row(ui, "PDF Background Opacity", |ui| {
+                    slider(ui, &mut c.pdf_opacity, 0.0..=1.);
+                });
+            }
+        }
+        toggle(
+            ui,
+            "Fast Mode Blocks · Inherit Window Opacity",
+            &mut c.fast_blocks_inherit,
+        );
+        if !c.fast_blocks_inherit {
+            row(ui, "Fast Mode Blocks Opacity", |ui| {
+                slider(ui, &mut c.fast_blocks_opacity, 0.0..=1.);
+            });
+        }
+    });
+    card(ui, &p, &s.window_card_title, |ui| {
         choice(
             ui,
             &s.controls,
@@ -778,7 +901,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (PinIndicator::Circle, &s.pin_indicator_circle),
             ],
         );
-        pick(
+    });
+    card(ui, &p, "Layout", |ui| {
+        side_picker(
             ui,
             &s.project_tree_side,
             &mut c.project_tree_side,
@@ -787,7 +912,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (PaneSide::Right, &s.side_right),
             ],
         );
-        pick(
+        side_picker(
             ui,
             &s.pdf_viewer_side,
             &mut c.pdf_viewer_side,
@@ -924,7 +1049,7 @@ fn latex(
 ) {
     let p = c.clone();
     card(ui, &p, &s.latex_mode, |ui| {
-        toggle(ui, &s.fast_mode_enabled, &mut c.fast_mode_enabled);
+        toggle(ui, "Live preview strip", &mut c.live_preview_strip);
         if visible(ui, &s.compiler_mode) {
             ui.horizontal(|ui| {
                 for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)] {
@@ -1071,25 +1196,13 @@ fn latex(
 fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.pdf_display, |ui| {
-        toggle(ui, &s.pdf_viewer_enabled, &mut c.pdf_viewer_enabled);
         choice(
             ui,
             &s.pdf_layout,
             &mut c.pdf_view_mode,
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
         );
-        toggles(
-            ui,
-            vec![
-                (&s.pdf_border, &mut c.pdf_show_border),
-                (&s.match_opacity, &mut c.pdf_match_interface_opacity),
-            ],
-        );
-        if !c.pdf_match_interface_opacity {
-            row(ui, &s.pdf_opacity, |ui| {
-                slider(ui, &mut c.pdf_opacity, 0.0..=1.);
-            });
-        }
+        toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
         choice(
             ui,
             &s.pdf_strip,
@@ -1106,9 +1219,14 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui,
             vec![
                 (&s.recolor, &mut c.pdf_recolor_enabled),
+                (
+                    "Focus editor and select word on SyncTeX jump",
+                    &mut c.synctex_focus_editor,
+                ),
                 (&s.invert_colors, &mut c.pdf_invert_colors),
             ],
         );
+
         for (label, color, follow) in [
             (
                 &s.foreground,
@@ -1121,15 +1239,22 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 &mut c.pdf_bg_match_theme,
             ),
         ] {
-            row(ui, label, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(!*follow, |ui| {
-                        ui.color_edit_button_srgba_unmultiplied(color);
+            if visible(ui, label) {
+                ui.add_enabled_ui(c.pdf_recolor_enabled, |ui| {
+                    hover_row(ui, |ui| {
+                        row_body(ui, label, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_enabled_ui(!*follow, |ui| {
+                                    ui.color_edit_button_srgba_unmultiplied(color);
+                                });
+                                ui.checkbox(follow, &s.match_theme);
+                            });
+                        })
                     });
-                    ui.checkbox(follow, &s.match_theme);
                 });
-            });
+            }
         }
+
         row(ui, &s.pdf_selection_color, |ui| {
             ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
         });
@@ -1184,6 +1309,7 @@ pub fn show(
     let frame = super::styles::active(c).modal_frame(&ctx.global_style(), p);
     let height = (available_rect.height() - 32. - frame.total_margin().sum().y).max(0.);
     let modal = egui::Modal::new("settings".into())
+        .area(egui::Modal::default_area("settings".into()).fade_in(false))
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_max_height(height);
@@ -1213,7 +1339,7 @@ pub fn show(
             let searching = !q.is_empty();
             if c.modules() != loaded {
                 egui::Frame::new()
-                    .fill(p.bg)
+                    .fill(p.bg.to_opaque())
                     .stroke((1., p.border))
                     .inner_margin(5.)
                     .show(ui, |ui| {
@@ -1272,7 +1398,12 @@ pub fn show(
                     let width = ui.available_width();
                     ui.set_width(width);
                     super::widgets::hover_scrollbar(ui, c.scrollbar_width);
-                    egui::ScrollArea::vertical()
+                    let scroll_id = Id::new(("settings_offset", *tab, searching));
+                    let offset = ui
+                        .data(|d| d.get_temp::<f32>(scroll_id))
+                        .unwrap_or_default();
+                    let body = egui::ScrollArea::vertical()
+                        .vertical_scroll_offset(offset)
                         .id_salt(("settings_body", *tab, searching))
                         .min_scrolled_height(0.)
                         .max_height(body_height)
@@ -1296,6 +1427,7 @@ pub fn show(
                                 }
                             }
                         });
+                    ui.data_mut(|d| d.insert_temp(scroll_id, body.state.offset.y));
                 });
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1338,6 +1470,58 @@ pub fn show(
     result
 }
 
+#[test]
+fn integrations_share_settings_edges() {
+    for (w, h) in [(1280., 720.), (800., 600.)] {
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let mut c = Config {
+                ui_style: style.into(),
+                ai_enabled: true,
+                ai_api_key: "x".repeat(256),
+                ai_model: "é🙂".repeat(100),
+                ai_base_url: format!("https://localhost/{}", "a".repeat(256)),
+                ..Default::default()
+            };
+            let width = (w - 300_f32).min(560.);
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(width);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    let left = ui.cursor().left();
+                    integrations(
+                        ui,
+                        &mut c,
+                        &Strings::default(),
+                        &mut Default::default(),
+                        true,
+                    );
+                    let rects = ui
+                        .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
+                        .unwrap();
+                    assert!(rects.len() >= 3);
+                    for r in &rects {
+                        assert!(
+                            (r.left() - rects[0].left()).abs() < 1.
+                                && (r.right() - rects[0].right()).abs() < 1.
+                                && r.right() <= left + width + 1.,
+                            "{rects:?}"
+                        );
+                    }
+                },
+            )
+            .textures_delta
+            .clear();
+        }
+    }
+}
 #[test]
 fn search_filters_rows_and_prints_section_headings_once() {
     let ctx = Context::default();
@@ -1444,6 +1628,44 @@ fn interface_fits_constrained_width() {
             }
         }
     }
+}
+#[test]
+fn settings_restores_scroll() {
+    let ctx = Context::default();
+    let mut tab = 2;
+    let mut c = Config::default();
+    let id = Id::new(("settings_offset", tab, false));
+    let draw = |c: &mut Config, tab: &mut usize| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700., 400.),
+                )),
+                ..Default::default()
+            },
+            |_| {
+                show(
+                    &ctx,
+                    c,
+                    &Strings::default(),
+                    tab,
+                    Config::default().modules(),
+                    &mut Default::default(),
+                );
+            },
+        )
+        .textures_delta
+        .clear();
+    };
+    draw(&mut c, &mut tab);
+    ctx.data_mut(|d| d.insert_temp(id, 72f32));
+    draw(&mut c, &mut tab);
+    ctx.run_ui(Default::default(), |_| {})
+        .textures_delta
+        .clear();
+    draw(&mut c, &mut tab);
+    assert_eq!(ctx.data(|d| d.get_temp::<f32>(id)), Some(72.));
 }
 #[test]
 fn settings_tabs_fit_short_windows() {

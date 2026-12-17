@@ -22,6 +22,65 @@ pub struct MathCache {
     clock: u64,
 }
 
+// Only rewrite whole control words. In particular, an unknown command must not
+// hide a malformed argument or change a longer command with the same prefix.
+fn parse_formula(source: &str) -> Option<latex_rust::MathNode> {
+    static CONTROL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)\\(?:[A-Za-z]+|.)?|[{}]").unwrap());
+    let mut depth = 0usize;
+    let mut latex = String::with_capacity(source.len());
+    let mut tail = 0;
+    for token in CONTROL.find_iter(source) {
+        latex.push_str(&source[tail..token.start()]);
+        let cmd = token.as_str();
+        match cmd {
+            "{" => depth += 1,
+            "}" => depth = depth.checked_sub(1)?,
+            "\\" => return None,
+            _ => {}
+        }
+        latex.push_str(match cmd {
+            r"\bm" => r"\mathbf",
+            // Use the text parser for upright prose, including inter-word spaces.
+            r"\textrm" => r"\text",
+            _ => cmd,
+        });
+        tail = token.end();
+    }
+    if depth != 0 {
+        return None;
+    }
+    latex.push_str(&source[tail..]);
+    loop {
+        match latex_rust::parse(&latex) {
+            Ok(ast) => return Some(ast),
+            Err(
+                latex_rust::ParseError::Unknown(cmd) | latex_rust::ParseError::Unsupported(cmd),
+            ) => {
+                let name = cmd.strip_prefix('\\')?;
+                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphabetic()) {
+                    return None;
+                }
+                // This also works inside a text run, where \backslash would
+                // itself be an unknown math command.
+                let literal = format!(r"\text{{\textbackslash{{}}{name}}}");
+                let replaced = CONTROL.replace_all(&latex, |cap: &regex::Captures<'_>| {
+                    if cap[0] == cmd {
+                        literal.clone()
+                    } else {
+                        cap[0].to_owned()
+                    }
+                });
+                if replaced == latex {
+                    return None;
+                }
+                latex = replaced.into_owned();
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 impl MathCache {
     pub fn get(
         &mut self,
@@ -50,7 +109,7 @@ impl MathCache {
             .as_ref()?;
         // Cache failures as well, so partially typed input is tried just once.
         let result = std::panic::catch_unwind(|| {
-            let ast = latex_rust::parse(latex).ok()?;
+            let ast = parse_formula(latex)?;
             let options = EguiOptions {
                 font_size_pt: Dim::from_ieee32_bits(size.to_bits()),
                 color: Color::rgb(color.r(), color.g(), color.b()),
@@ -100,6 +159,42 @@ impl MathCache {
         self.entries.insert(key, (self.clock, result.clone()));
         result
     }
+}
+
+#[test]
+fn complete_math_preserves_upright_bold_and_literal_commands() {
+    let mut cache = MathCache::default();
+    let mut render = |s| cache.get(s, false, 16., Color32::WHITE, 1.);
+    for broken in [
+        r"x+\frac{1}",
+        r"x+{",
+        r"x}",
+        r"x+\",
+        r"\bm",
+        r"x^{",
+        r"\foo+\sqrt{",
+    ] {
+        assert!(render(broken).is_none(), "{broken}");
+    }
+    let x = render("x").unwrap();
+    for s in [
+        r"x\text{ if true }",
+        r"x\mathrm{true}",
+        r"x\textrm{true}",
+        r"x\text{if \custom then}",
+        r"x\custom{y}+\customize",
+    ] {
+        assert!(render(s).unwrap().size.x > x.size.x + 10., "{s}");
+    }
+    assert_eq!(
+        parse_formula(r"\bm{x}").unwrap(),
+        parse_formula(r"\mathbf{x}").unwrap()
+    );
+    assert!(render(r"\bm{x}").is_some());
+    assert_eq!(
+        parse_formula(r"x+\foo{y}").unwrap(),
+        parse_formula(r"x+\text{\textbackslash{}foo}{y}").unwrap()
+    );
 }
 
 #[test]

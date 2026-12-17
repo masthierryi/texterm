@@ -117,11 +117,9 @@ pub(super) struct Format {
     _body: tempfile::TempPath,
 }
 
-impl Format {
-    pub fn reject(self) {
-        let _ = fs::remove_file(&self.path);
-        REJECTED.lock().unwrap().insert(self.path);
-    }
+pub(super) fn reject(path: PathBuf) {
+    let _ = fs::remove_file(&path);
+    REJECTED.lock().unwrap().insert(path);
 }
 
 fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a str)> {
@@ -199,7 +197,7 @@ fn dump_input(head: &str, engine: &str) -> String {
     input
 }
 
-fn remove_superseded(directory: &Path, job: &str) -> io::Result<()> {
+pub(super) fn remove_superseded(directory: &Path, job: &str) -> io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let file = entry.path();
@@ -225,6 +223,7 @@ pub(super) fn prepare(
     emit: &impl Fn(Progress),
     strings: &crate::i18n::Strings,
     packages: &mut Packages,
+    control: &Control,
 ) -> Option<Format> {
     let mut attempt = || -> io::Result<Format> {
         let engine = program(step);
@@ -250,27 +249,40 @@ pub(super) fn prepare(
         if !path.is_file() {
             let input_path = tempfile::TempPath::try_from_path(path.with_extension("tex"))?;
             fs::write(&input_path, input)?;
-            let result = dump_command(cache, step, &job, &input_path).output()?;
+            // INITEX insists on a .fmt suffix, so dump into a private directory first.
+            let staging = tempfile::tempdir_in(&cache.directory)?;
+            let mut dump = cache.clone();
+            dump.directory = staging.path().to_owned();
+            let generated = dump.directory.join(format!("{job}.fmt"));
+            let (success, output) = execute(
+                dump_command(&dump, step, &job, &input_path),
+                control,
+                &|_| {},
+            )?;
             input_path.close()?;
             if cache.tools.installer(&step.program) {
-                packages.collect(&String::from_utf8_lossy(&result.stdout));
-                packages.collect(&String::from_utf8_lossy(&result.stderr));
-                if let Ok(log) = fs::read(path.with_extension("log")) {
+                packages.collect(&output);
+                if let Ok(log) = fs::read(generated.with_extension("log")) {
                     packages.collect(&String::from_utf8_lossy(&log));
                 }
             }
-            if !result.status.success() || !path.is_file() {
-                let _ = fs::remove_file(&path);
+            if !success || !generated.is_file() {
                 REJECTED.lock().unwrap().insert(path);
-                let output = String::from_utf8_lossy(&result.stdout);
+
                 let reason = output
                     .lines()
                     .find(|line| line.starts_with("! "))
                     .unwrap_or(&strings.format_dump);
                 return Err(io::Error::other(reason.to_owned()));
             }
+            let temp = tempfile::TempPath::try_from_path(path.with_extension("fmt.tmp"))?;
+            fs::rename(generated, &temp)?;
+            let state = control.0.lock().unwrap();
+            if state.cancelled {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            temp.persist(&path).map_err(|e| e.error)?;
         }
-        remove_superseded(&cache.directory, &job)?;
         let body = tempfile::TempPath::try_from_path(cache.directory.join("texterm-body.tex"))?;
         let padding = "%\n".repeat(head.matches('\n').count());
         let resume = if matches!(engine.as_str(), "xelatex" | "lualatex") {

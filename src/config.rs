@@ -30,6 +30,10 @@ tab_width_ch = 18
 ui_style = "tui"
 window_backdrop = "solid"
 backdrop_noise = 0.0
+fast_blocks_inherit = true
+fast_blocks_opacity = 0.5
+pdf_transparency = true
+undo_grouping = "smart"
 cursor_width = 2.0
 f4_action = "default"
 enable_editor_tabs = false
@@ -41,6 +45,10 @@ image_default_width = "0.5"
 image_include_caption = true
 image_include_label = true
 auto_save = false
+auto_save_on_pause = true
+auto_save_delay_ms = 800
+auto_save_on_switch = true
+auto_save_on_focus_lost = false
 history_enabled = true
 history_interval_mins = 20
 history_max_unpinned = 200
@@ -91,6 +99,7 @@ show_hints_on_startup = true
 toolbar_style = "contour"
 corner_radius = 4
 editor_mode = "standard" # standard or vim
+live_preview_strip = true
 inline_preview = false
 snippets_enabled = true
 indent_width = 4
@@ -112,6 +121,7 @@ pdf_fg_match_theme = false
 pdf_bg_match_theme = false
 pdf_status_mode = "theme"
 pdf_view_mode = "single"
+synctex_focus_editor = true
 pdf_invert_colors = false
 pdf_recolor_enabled = false
 pdf_fg_color = [255, 255, 255, 255]
@@ -397,10 +407,19 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum UndoGrouping {
+    #[default]
+    Smart,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WindowBackdrop {
     #[default]
     #[serde(alias = "Solid")]
     Solid,
+    PlainAlpha,
     #[serde(alias = "Acrylic")]
     Acrylic,
     #[serde(alias = "Mica")]
@@ -475,6 +494,10 @@ pub struct Config {
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
     pub backdrop_noise: f32,
+    pub fast_blocks_inherit: bool,
+    pub fast_blocks_opacity: f32,
+    pub pdf_transparency: bool,
+    pub undo_grouping: UndoGrouping,
     pub tab_width_ch: u16,
     pub cursor_width: f32,
     pub f4_action: F4Action,
@@ -497,6 +520,10 @@ pub struct Config {
     pub precompile_preamble: bool,
     pub tikz_externalize: bool,
     pub auto_save: bool,
+    pub auto_save_on_pause: bool,
+    pub auto_save_delay_ms: u64,
+    pub auto_save_on_switch: bool,
+    pub auto_save_on_focus_lost: bool,
     pub history_enabled: bool,
     pub history_interval_mins: u32,
     pub history_max_unpinned: usize,
@@ -557,6 +584,8 @@ pub struct Config {
     pub pdf_bg_match_theme: bool,
     pub pdf_status_mode: String,
     pub pdf_view_mode: String,
+    pub live_preview_strip: bool,
+    pub synctex_focus_editor: bool,
     pub pdf_invert_colors: bool,
     pub pdf_recolor_enabled: bool,
     pub pdf_fg_color: [u8; 4],
@@ -612,6 +641,10 @@ impl Default for Config {
             style_drafts: Default::default(),
             window_backdrop: WindowBackdrop::Solid,
             backdrop_noise: 0.,
+            fast_blocks_inherit: true,
+            fast_blocks_opacity: 0.5,
+            pdf_transparency: true,
+            undo_grouping: UndoGrouping::Smart,
             tab_width_ch: 18,
             cursor_width: 2.,
             f4_action: F4Action::Default,
@@ -634,6 +667,10 @@ impl Default for Config {
             precompile_preamble: false,
             tikz_externalize: false,
             auto_save: false,
+            auto_save_on_pause: true,
+            auto_save_delay_ms: 800,
+            auto_save_on_switch: true,
+            auto_save_on_focus_lost: false,
             history_enabled: true,
             history_interval_mins: 20,
             history_max_unpinned: 200,
@@ -687,6 +724,8 @@ impl Default for Config {
             pdf_bg_match_theme: false,
             pdf_status_mode: "theme".into(),
             pdf_view_mode: "single".into(),
+            live_preview_strip: true,
+            synctex_focus_editor: true,
             pdf_invert_colors: false,
             pdf_recolor_enabled: false,
             pdf_fg_color: [255, 255, 255, 255],
@@ -828,7 +867,63 @@ pub struct Modules {
     pub fast: bool,
 }
 
+#[test]
+fn opacity_clamps_at_zero() {
+    for opacity in ["0.0", "-0.25"] {
+        let c = Config::parse(&format!("window_opacity={opacity}")).unwrap();
+        assert_eq!(c.window_opacity, 0.);
+        assert_eq!(c.block_alpha(), 0.);
+    }
+}
+
+#[test]
+fn legacy_surfaces_and_save_triggers() {
+    let legacy = Config::parse("transparent_floating_surfaces=true\nwindow_opacity=0.4").unwrap();
+    assert_eq!(legacy.window_opacity, 0.4);
+    assert!(
+        !toml::to_string(&legacy)
+            .unwrap()
+            .contains("transparent_floating_surfaces")
+    );
+    let c=Config::parse("floating_inherit=false\nfloating_opacity=0.2\npunch_through_surfaces=true\nauto_save=true\nauto_save_on_pause=false\nauto_save_delay_ms=1234\nauto_save_on_switch=false\nauto_save_on_focus_lost=true").unwrap();
+    let text = toml::to_string(&c).unwrap();
+    assert!(!text.contains("floating_"));
+    let d = Config::parse(&text).unwrap();
+    assert!(
+        d.auto_save && !d.auto_save_on_pause && !d.auto_save_on_switch && d.auto_save_on_focus_lost
+    );
+    assert_eq!(d.auto_save_delay_ms, 1234);
+}
+#[test]
+fn transparency_roundtrip() {
+    let c = Config {
+        fast_blocks_inherit: true,
+        fast_blocks_opacity: 0.81,
+        window_opacity: 0.62,
+        window_backdrop: WindowBackdrop::PlainAlpha,
+        pdf_transparency: false,
+        pdf_match_interface_opacity: true,
+        pdf_opacity: 0.43,
+        backdrop_noise: 0.32,
+        undo_grouping: UndoGrouping::Character,
+        ..Default::default()
+    };
+    let d = Config::parse(&toml::to_string(&c).unwrap()).unwrap();
+    assert_eq!((d.block_alpha(), d.fast_blocks_opacity), (0.62, 0.81));
+    assert!(!d.pdf_transparency && d.pdf_match_interface_opacity);
+    assert_eq!(
+        (d.pdf_opacity, d.backdrop_noise, d.undo_grouping),
+        (0.43, 0.32, UndoGrouping::Character)
+    );
+}
 impl Config {
+    pub fn block_alpha(&self) -> f32 {
+        if self.fast_blocks_inherit {
+            self.window_opacity
+        } else {
+            self.fast_blocks_opacity
+        }
+    }
     pub fn modules(&self) -> Modules {
         Modules {
             ai: self.ai_enabled,
@@ -873,6 +968,13 @@ impl Config {
             config.icon_style = "match".into();
         }
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
+        config.auto_save_delay_ms = config.auto_save_delay_ms.clamp(100, 60000);
+        let value = config.fast_blocks_opacity;
+        config.fast_blocks_opacity = if value.is_finite() {
+            value.clamp(0., 1.)
+        } else {
+            1.
+        };
         config.backdrop_noise = if config.backdrop_noise.is_finite() {
             config.backdrop_noise.clamp(0., 1.)
         } else {
@@ -909,7 +1011,7 @@ impl Config {
             6.0
         };
         config.window_opacity = if config.window_opacity.is_finite() {
-            config.window_opacity.clamp(0.35, 1.0)
+            config.window_opacity.clamp(0.0, 1.0)
         } else {
             1.0
         };
@@ -1036,6 +1138,10 @@ impl Config {
         }
         config.indent_width = config.indent_width.clamp(1, 32);
         Ok(config)
+    }
+
+    pub fn needs_alpha(&self) -> bool {
+        self.window_backdrop != WindowBackdrop::Solid || self.window_opacity < 0.999
     }
 
     pub fn selected_recipe(&self) -> &CompileRecipe {
@@ -1179,6 +1285,15 @@ pub fn write_file(
     path: &std::path::Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
+    stage_file(path, write)?
+        .persist(path)
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+pub fn stage_file(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<tempfile::NamedTempFile> {
     let directory = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -1186,8 +1301,7 @@ pub fn write_file(
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     write(temporary.as_file_mut())?;
     temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(temporary)
 }
 
 fn update_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
@@ -1300,6 +1414,16 @@ mod tests {
                 .unwrap()
                 .ghost_text_enabled
         );
+    }
+
+    #[test]
+    fn ai_model_roundtrip_keeps_ai_disabled() {
+        let mut config = Config::parse("ai_model = 'gemini'").unwrap();
+        assert_eq!(config.ai_model, "gemini-2.5-flash");
+        config.ai_model = "local/ação-🙂".into();
+        let loaded = Config::parse(&config.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
+        assert_eq!(loaded.ai_model, config.ai_model);
+        assert!(!loaded.ai_enabled);
     }
 
     #[test]
@@ -1656,6 +1780,16 @@ fn old_default_interface_font_follows_the_style() {
         (mac.window_controls_style.as_str(), mac.icon_style.as_str()),
         ("mac", "ascii")
     );
+}
+
+#[test]
+fn live_preview_strip_roundtrip() {
+    assert!(Config::parse("").unwrap().live_preview_strip);
+    let mut config = Config::parse(DEFAULT_CONFIG).unwrap();
+    assert!(config.live_preview_strip);
+    config.live_preview_strip = false;
+    let saved = config.update_document(DEFAULT_CONFIG).unwrap();
+    assert!(!Config::parse(&saved).unwrap().live_preview_strip);
 }
 
 #[test]

@@ -40,8 +40,15 @@ enum Pending {
     Quit,
     Restart,
 }
-
+struct PendingSave {
+    path: PathBuf,
+    rope: ropey::Rope,
+    result: Receiver<std::io::Result<tempfile::NamedTempFile>>,
+}
 struct Build {
+    steps: ui::status_bar::Steps,
+    started: std::time::Instant,
+    control: runner::Control,
     cache: runner::Cache,
     path: PathBuf,
     result: Receiver<runner::Progress>,
@@ -67,6 +74,7 @@ pub struct Texterm {
     tabstops: Option<Tabstops>,
     notices: Option<String>,
     build_status: Option<String>,
+    problems_before_status_hide: Option<bool>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
     build_cache: Option<runner::Cache>,
@@ -88,10 +96,12 @@ pub struct Texterm {
     resize_cache: ui::problems_panel::PaneCache,
     resize_until: Option<std::time::Instant>,
     last_viewport: egui::Vec2,
+    live_strip: crate::preview::strip::Strip,
     fast_preview: Option<crate::preview::renderer::Preview>,
     split_bounds: Rect,
     layout_cache: highlight::Viewport,
     caret_steady_until: f64,
+    last_backdrop: Option<config::WindowBackdrop>,
     editor_rect: Rect,
     zoom_due: Option<std::time::Instant>,
     theme_watch: Option<keybinds::Watch>,
@@ -104,9 +114,12 @@ pub struct Texterm {
     tree: Tree,
     compiler_tab: bool,
     build_log: String,
+    build_summary: String,
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
+    saving: Vec<PendingSave>,
+    focus_away: bool,
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
     restore_pdf_focus: bool,
@@ -125,6 +138,7 @@ pub struct Texterm {
     pending: Option<Pending>,
     permit_close: bool,
     focus_editor: bool,
+    selection_drag: Option<(egui::Id, usize, bool)>,
     reveal_cursor: bool,
     native_gesture: Option<ViewportCommand>,
     suppress_pointer_release: bool,
@@ -159,6 +173,7 @@ impl Texterm {
             // Style options live in styles/<id>.toml; the first start migrates config values.
             ui::styles::load(&mut config, true);
         }
+        ui::styles::backdrop::preload(ctx);
         ui::styles::backdrop::attach(context, &config);
         let recipe_watch = keybinds::Watch::file(ctx.clone(), config::recipes_path());
         let notices = notices.or_else(|| {
@@ -236,6 +251,7 @@ impl Texterm {
             tabstops: None,
             notices,
             build_status: None,
+            problems_before_status_hide: None,
             queued_compile: None,
             build: None,
             build_cache: None,
@@ -254,10 +270,12 @@ impl Texterm {
             resize_cache: Default::default(),
             resize_until: None,
             last_viewport: egui::Vec2::ZERO,
+            live_strip: Default::default(),
             fast_preview: Default::default(),
             split_bounds: Rect::NOTHING,
             layout_cache: Default::default(),
             caret_steady_until: 0.,
+            last_backdrop: None,
             editor_rect: Rect::NOTHING,
             zoom_due: None,
             theme_watch,
@@ -270,9 +288,12 @@ impl Texterm {
             tree: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
+            build_summary: String::new(),
             compiler_issues: vec![],
             issues: vec![],
             autosave: None,
+            saving: vec![],
+            focus_away: false,
             show_pdf: false,
             viewer: Default::default(),
             restore_pdf_focus: false,
@@ -290,11 +311,24 @@ impl Texterm {
             pending: None,
             permit_close: false,
             focus_editor: !hints,
+            selection_drag: None,
             reveal_cursor: false,
             native_gesture: None,
             suppress_pointer_release: false,
             cheatsheet: Action::KeyRef,
         }
+    }
+
+    fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
+        // Restored input is untrusted. Never enter either preview renderer
+        // before the user has had a chance to inspect and save the source.
+        self.config.inline_preview = false;
+        self.config.live_preview_strip = false;
+        self.fast_preview = None;
+        self.layout_cache = Default::default();
+        self.buffers = buffers;
+        self.hints = false;
+        self.switch(0);
     }
 
     pub fn recovery_error(&mut self, error: io::Error) {
@@ -333,8 +367,6 @@ impl Texterm {
                 self.config.window_opacity,
                 &self.config.theme,
             )
-            && (config.window_backdrop != config::WindowBackdrop::Solid
-                || self.config.window_backdrop != config::WindowBackdrop::Solid)
         {
             ui::styles::backdrop::apply(&config);
         }
@@ -522,6 +554,9 @@ impl Texterm {
     }
 
     fn switch(&mut self, index: usize) {
+        if self.active != index && self.active == 0 {
+            self.save_before_switch();
+        }
         self.sync_highlight = None;
         self.cancel_figure();
         self.analyzer = Default::default();
@@ -578,11 +613,16 @@ impl Texterm {
     }
     fn save_as(&mut self, index: usize, ask: bool) -> bool {
         let saved = self.write_buffer(index, ask);
-        if let Some(git) = &mut self.git {
-            git.refresh |= saved;
+        if saved {
+            self.after_save(index);
         }
-        if saved
-            && self.config.compile_on_save
+        saved
+    }
+    fn after_save(&mut self, index: usize) {
+        if let Some(git) = &mut self.git {
+            git.refresh = true;
+        }
+        if self.config.compile_on_save
             && let Some(path) = self.buffers[index].path.as_deref()
             && (crate::project::tex(path) || bibliography(path))
         {
@@ -602,7 +642,6 @@ impl Texterm {
                 ));
             }
         }
-        saved
     }
     fn write_buffer(&mut self, index: usize, ask: bool) -> bool {
         if self.figure.is_some() {
@@ -612,7 +651,7 @@ impl Texterm {
         let buffer = &self.buffers[index];
         let old_path = buffer.path.clone();
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            rfd::FileDialog::new()
+            file_dialog()
                 .set_title(if ask {
                     &self.strings.save_as
                 } else {
@@ -758,7 +797,7 @@ impl Texterm {
         match pending {
             Pending::Folder => self.choose_folder(),
             Pending::Open => {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = file_dialog()
                     .set_title(&self.strings.open)
                     .add_filter(&self.strings.tex_file_type, &["tex"])
                     .pick_file()
@@ -900,10 +939,10 @@ impl Texterm {
                 return;
             }
         };
-        self.viewer.selected = None;
         self.compiler_issues.clear();
         self.compiler_tab = true;
         self.build_log.clear();
+        self.build_summary.clear();
         let mut job = self.config.clone();
         let one_shot = recipe.is_some();
         if let Some(name) = recipe {
@@ -911,7 +950,9 @@ impl Texterm {
         }
         let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
-        let result = runner::run(ctx, &job, cache.clone());
+        let control = runner::Control::default();
+        let started = std::time::Instant::now();
+        let result = runner::start(ctx, &job, cache.clone(), control.clone());
         if !one_shot && selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
             if let Some(draft) = &mut self.settings {
@@ -920,8 +961,11 @@ impl Texterm {
             config.last_used_recipe = selected;
             self.persist(config, ctx);
         }
-        self.build_status = Some(self.strings.compiling.clone());
+        self.build_status = Some(format!("● 0/{}", job.selected_recipe().steps.len()));
         self.build = Some(Build {
+            steps: Default::default(),
+            started,
+            control,
             result,
             path,
             cache,
@@ -953,14 +997,20 @@ impl Texterm {
                         "\n{} [{i}/{n}]  {program}\n",
                         self.strings.step_skipped
                     ));
+                    self.build.as_mut().unwrap().steps.skipped.push(program);
                 }
                 runner::Progress::Step(i, n, program) => {
                     let status = format!("{} [{i}/{n}]  {program}", self.strings.step);
                     self.build_log.push_str(&format!("\n{status}\n"));
-                    self.build_status = Some(status);
+                    self.build.as_mut().unwrap().steps.ran.push(program);
+                    self.build_status = Some(format!("● {i}/{n}"));
                 }
                 runner::Progress::Done(result) => {
                     let finished = self.build.take().unwrap();
+                    let seconds = finished.started.elapsed().as_secs_f64();
+                    self.build_summary = finished.steps.summary(seconds);
+                    self.build_status =
+                        Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
                     if matches!(result, Ok(true)) {
                         self.viewer.selected = None;
@@ -969,7 +1019,6 @@ impl Texterm {
                         self.show_pdf = self.loaded.pdf
                             && (!self.config.inline_preview
                                 || (!self.config.enable_viewer_tabs && self.show_pdf));
-                        self.build_status = Some(self.strings.compiled.clone());
                         if let Some(pdf) = &mut self.pdf {
                             pdf.reload();
                         }
@@ -983,11 +1032,15 @@ impl Texterm {
                             _ => message(
                                 &self.strings.compiler_failed,
                                 "error",
-                                self.build_status.as_deref().unwrap_or_default(),
+                                finished
+                                    .steps
+                                    .ran
+                                    .last()
+                                    .map(String::as_str)
+                                    .unwrap_or_default(),
                             ),
                         };
                         self.build_log.push_str(&reason);
-                        self.build_status = Some(self.strings.error.clone());
                         if !has_error {
                             self.compiler_issues.push(Diagnostic {
                                 path: Some(path),
@@ -1256,7 +1309,6 @@ impl Texterm {
                 self.open_auxiliary(BufferKind::Snippets);
             }
             Action::Settings => {
-                self.settings_tab = 0;
                 self.settings = Some(self.config.clone());
             }
             Action::AlwaysOnTop => config.always_on_top = !config.always_on_top,
@@ -1310,6 +1362,7 @@ impl Texterm {
                 self.save_as(self.active, true);
             }
             Action::ToggleRelative => config.relative_line_numbers = !config.relative_line_numbers,
+            Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
             Action::Problems => config.show_problems_panel = !config.show_problems_panel,
             Action::Wrap => config.word_wrap = !config.word_wrap,
             Action::EnableSnippets => config.snippets_enabled = !config.snippets_enabled,
@@ -1371,6 +1424,7 @@ impl Texterm {
                 };
                 if self.buffers[index].kind == BufferKind::Tex {
                     if index != 0 {
+                        self.save_before_switch();
                         let b = self.buffers.remove(index);
                         if back {
                             self.buffers.insert(0, b);
@@ -1387,7 +1441,7 @@ impl Texterm {
             Action::BackToTex => self.switch(0),
             Action::Relative(on) => config.relative_line_numbers = on,
             Action::Status(value) => {
-                config.show_status_bar = value.unwrap_or(!config.show_status_bar)
+                set_status_visibility(&mut config, &mut self.problems_before_status_hide, value)
             }
             Action::ForceQuit => self.finish(Pending::Quit, ctx),
             Action::Quit => self.request(Pending::Quit, ctx),
@@ -1592,11 +1646,36 @@ impl Texterm {
         let mut consumed = vec![false; events.len()];
         for (index, event) in events.iter().enumerate() {
             let vim = self.config.editor_mode == "vim";
-            let shortcut = self.bindings.mode_shortcut(
-                event,
-                vim && !self.vim.allows_formatting(),
-                self.config.inline_preview,
-            );
+            let shortcut = self
+                .bindings
+                .mode_shortcut(
+                    event,
+                    vim && !self.vim.allows_formatting(),
+                    self.config.inline_preview,
+                )
+                .or_else(|| {
+                    if let Event::Key {
+                        repeat: true,
+                        pressed: true,
+                        key: Key::Z | Key::Y,
+                        ..
+                    } = event
+                    {
+                        let mut initial = event.clone();
+                        if let Event::Key { repeat, .. } = &mut initial {
+                            *repeat = false;
+                        }
+                        self.bindings
+                            .mode_shortcut(
+                                &initial,
+                                vim && !self.vim.allows_formatting(),
+                                self.config.inline_preview,
+                            )
+                            .filter(|a| matches!(a, Action::Undo | Action::Redo))
+                    } else {
+                        None
+                    }
+                });
             if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
                 if self.inline_ready(ctx)
                     && let Some(copilot) = &mut self.copilot
@@ -1911,12 +1990,30 @@ impl Texterm {
         true
     }
 
+    fn toolbar_action(&mut self, action: Action, ctx: &Context) {
+        if action == Action::Compile
+            && let Some(build) = &self.build
+        {
+            if !build.control.cancel() {
+                return;
+            }
+            self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
+            self.build = None;
+            self.queued_compile = None;
+            self.build_status = Some("■ cancel".into());
+            self.compiler_issues.clear();
+            ctx.request_repaint();
+            return;
+        }
+        self.action(action, ctx);
+    }
     fn menu(&mut self, ui: &mut Ui) {
         let (open, chosen) = ui::menu_bar::show(
             ui,
             &self.strings,
             &self.config,
             &self.bindings,
+            self.build.is_some(),
             self.show_pdf,
             (
                 self.buffers[0].path.as_ref().is_some_and(|p| {
@@ -1934,7 +2031,7 @@ impl Texterm {
         if let Some(action) = chosen {
             let dialog = matches!(action, Action::Save | Action::Compile | Action::DraftRun)
                 && self.active().path.is_none();
-            self.action(action, ui.ctx());
+            self.toolbar_action(action, ui.ctx());
             if dialog
                 || self.notices.is_some()
                 || self.pending.is_some()
@@ -1971,15 +2068,8 @@ impl Texterm {
             .or_else(|| self.buffers[0].path.clone())
     }
     fn open_project_file(&mut self, path: PathBuf) -> bool {
-        if self.config.auto_save
-            && !self.buffers[0].review_snapshot
-            && self.buffers[0].dirty
-            && self.buffers[0].path.is_some()
-            && !self.save(0)
-        {
-            return false;
-        }
         if self.buffers[0].path.as_ref() != Some(&path) {
+            self.save_before_switch();
             if let Some(i) = self
                 .buffers
                 .iter()
@@ -2009,10 +2099,7 @@ impl Texterm {
         true
     }
     fn choose_folder(&mut self) {
-        if let Some(root) = rfd::FileDialog::new()
-            .set_title(&self.strings.folder)
-            .pick_folder()
-        {
+        if let Some(root) = file_dialog().set_title(&self.strings.folder).pick_folder() {
             match Project::open(root) {
                 Ok(project) => {
                     for i in 0..self.buffers.len() {
@@ -2252,12 +2339,95 @@ impl Texterm {
         }
     }
 
-    fn autosave(&mut self, ctx: &Context) {
-        if self.figure.is_some() {
+    fn save_before_switch(&mut self) {
+        if self.config.auto_save_on_switch && self.active == 0 {
+            self.queue_autosave();
+        }
+    }
+    fn queue_autosave(&mut self) {
+        let b = &self.buffers[0];
+        let Some(path) = b.path.clone() else { return };
+        if !self.config.auto_save
+            || self.figure.is_some()
+            || !b.dirty
+            || b.review_snapshot
+            || b.kind != BufferKind::Tex
+        {
             return;
         }
+        let rope = b.rope.clone();
+        if self
+            .saving
+            .iter()
+            .any(|job| job.path == path && job.rope.is_instance(&rope))
+        {
+            return;
+        }
+        let (tx, result) = std::sync::mpsc::channel();
+        let job = PendingSave {
+            path: path.clone(),
+            rope: rope.clone(),
+            result,
+        };
+        std::thread::spawn(move || {
+            let staged = config::stage_file(&path, |file| {
+                let mut writer = std::io::BufWriter::new(file);
+                rope.write_to(&mut writer)?;
+                std::io::Write::flush(&mut writer)
+            });
+            let _ = tx.send(staged);
+        });
+        self.saving.push(job);
+    }
+    fn poll_saves(&mut self, ctx: &Context) {
+        for i in (0..self.saving.len()).rev() {
+            let staged = match self.saving[i].result.try_recv() {
+                Ok(result) => result,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                    continue;
+                }
+                Err(_) => Err(std::io::Error::other("Auto-save worker stopped")),
+            };
+            let job = self.saving.swap_remove(i);
+            // Only publish if the same revision is still dirty, even after tab reordering.
+            let Some(index) = self.buffers.iter().position(|b| {
+                b.dirty
+                    && !b.review_snapshot
+                    && b.path.as_ref() == Some(&job.path)
+                    && b.rope.is_instance(&job.rope)
+            }) else {
+                continue;
+            };
+            let result = staged
+                .and_then(|file| file.persist(&job.path).map_err(|e| e.error))
+                .and_then(|_| self.buffers[index].finish_save(job.path));
+            match result {
+                Ok(()) => {
+                    self.after_save(index);
+                    if index == 0 {
+                        self.resolve_document();
+                    }
+                    if let Some(recovery) = &mut self.recovery
+                        && let Err(e) = recovery.update(&self.buffers, true)
+                    {
+                        self.recovery_error(e);
+                    }
+                }
+                Err(e) => self.report(&self.strings.save_error.clone(), &e.to_string()),
+            }
+        }
+    }
+    fn autosave(&mut self, ctx: &Context) {
+        let away = !ctx.input(|i| i.focused) || self.show_pdf && PdfView::focused(ctx);
+        if away && !self.focus_away && self.config.auto_save_on_focus_lost && self.active == 0 {
+            self.queue_autosave();
+        }
+        self.focus_away = away;
         let b = &self.buffers[0];
-        if !self.config.auto_save
+        if self.figure.is_some()
+            || !self.config.auto_save
+            || !self.config.auto_save_on_pause
             || b.review_snapshot
             || !b.dirty
             || b.path.is_none()
@@ -2274,20 +2444,23 @@ impl Texterm {
             self.autosave = Some((b.rope.clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
-        if let Some(wait) = std::time::Duration::from_millis(800).checked_sub(elapsed) {
+        if let Some(wait) =
+            std::time::Duration::from_millis(self.config.auto_save_delay_ms).checked_sub(elapsed)
+        {
             ctx.request_repaint_after(wait);
         } else if self.notices.is_none() {
-            self.save(0);
+            self.queue_autosave();
             self.autosave = None;
         }
     }
-    fn statusline(&mut self, ui: &mut Ui) {
+    fn statusline(&mut self, ui: &mut Ui) -> bool {
+        let mut dropup_open = false;
         let buffer = self.active();
         let vim = self.config.editor_mode == "vim";
         let style = ui::styles::active(&self.config);
         let terminal = style.terminal_labels();
         let strings = &self.strings;
-        // lualine speaks `NORMAL` / `[COMPILE]` / `12:4`; VS Code speaks
+        // lualine speaks `NORMAL` / `[COMPILER]` / `12:4`; VS Code speaks
         // `Vim: Normal` / `LuaLaTeX` / `Ln 12, Col 4`.
         let modes = if terminal {
             if vim {
@@ -2321,19 +2494,37 @@ impl Texterm {
         } else {
             strings.status_standard.clone()
         };
-        let workflow = match (terminal, self.config.inline_preview) {
-            (true, true) => strings.fast.clone(),
-            (true, false) => strings.compile_mode.clone(),
-            (false, true) => strings.status_fast.clone(),
-            (false, false) => self.config.selected_recipe().name.clone(),
+        let workflow = if self.config.inline_preview {
+            "FAST"
+        } else {
+            "COMPILER"
+        };
+        let workflow = if terminal {
+            format!("[{workflow}]")
+        } else {
+            workflow.into()
         };
         let palette = crate::theme::palette(&self.config);
         let badges = |ui: &mut Ui| {
             let mut action = None;
-            if style.mode_block(ui, &self.config, &modes).clicked() {
-                action = Some(Action::SetVim(!vim));
+            let measure = |text: &str| {
+                ui.painter()
+                    .layout_no_wrap(
+                        text.to_owned(),
+                        FontId::monospace(self.config.ui_font_size),
+                        palette.fg,
+                    )
+                    .size()
+                    .x
+            };
+            let full =
+                measure(&modes.to_uppercase()) + measure(&workflow) + 24. + 3. * style.status_gap();
+            if !terminal || ui.available_width() >= full {
+                if style.mode_block(ui, &self.config, &modes).clicked() {
+                    action = Some(Action::SetVim(!vim));
+                }
+                style.status_divider(ui, palette);
             }
-            style.status_divider(ui, palette);
             if style.badge(ui, &self.config, &workflow).clicked() {
                 action = Some(Action::TogglePreview);
             }
@@ -2364,6 +2555,17 @@ impl Texterm {
         let mut recipe = None;
         let mut chosen = None;
         ui.spacing_mut().item_spacing.x = style.status_gap();
+        let reserve = if terminal {
+            let font = FontId::monospace(self.config.ui_font_size);
+            ui.painter()
+                .layout_no_wrap(format!("{workflow}  {position}"), font, palette.fg)
+                .size()
+                .x
+                + 6. * style.status_gap()
+                + 4.
+        } else {
+            0.
+        };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.active > 0 && !self.config.enable_editor_tabs {
                 go_back =
@@ -2386,36 +2588,41 @@ impl Texterm {
                 });
                 return;
             }
-            if buffer.kind == BufferKind::Tex {
-                (chosen, recipe) =
-                    ui::status_bar::actions(ui, &self.strings, &self.config, &self.bindings);
-                let warnings = self.issues.iter().filter(|d| d.warning).count();
-                problems = ui::widgets::diagnostics(
+            if buffer.kind == BufferKind::Tex
+                && (!terminal || ui.available_width() >= reserve + 9. * self.config.ui_font_size)
+            {
+                (chosen, recipe, dropup_open) = ui::status_bar::actions(
                     ui,
-                    &self.config,
                     &self.strings,
-                    self.issues.len() - warnings,
-                    warnings,
-                )
-                .on_hover_ui(|ui| {
-                    ui.label(&self.strings.problems);
-                    for issue in self.issues.iter().take(8) {
-                        ui.label(format!("{}:{} {}", issue.line, issue.column, issue.message));
-                    }
-                })
-                .clicked();
+                    &self.config,
+                    &self.bindings,
+                    self.build.is_some(),
+                );
+                let warnings = self.issues.iter().filter(|d| d.warning).count();
+                if !terminal || ui.available_width() >= reserve + 8. * self.config.ui_font_size {
+                    problems = ui::widgets::diagnostics(
+                        ui,
+                        &self.config,
+                        &self.strings,
+                        self.issues.len() - warnings,
+                        warnings,
+                    )
+                    .on_hover_ui(|ui| {
+                        ui.label(&self.strings.problems);
+                        for issue in self.issues.iter().take(8) {
+                            ui.label(format!("{}:{} {}", issue.line, issue.column, issue.message));
+                        }
+                    })
+                    .clicked();
+                }
             }
             if buffer.kind == BufferKind::Tex {
                 style.status_divider(ui, palette);
             }
-            if self.can_save_version()
-                && ui::widgets::tool_text(ui, &self.config, "History")
-                    .on_hover_text(Action::VersionHistory.label(&self.strings))
-                    .clicked()
-            {
-                chosen = Some(Action::VersionHistory);
-            }
             if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
+                && (!terminal
+                    || ui.available_width()
+                        >= reserve + ui::widgets::tool_width(ui, &self.config, &badge))
                 && style
                     .badge(ui, &self.config, &badge)
                     .on_hover_text(&self.strings.git_title)
@@ -2424,7 +2631,17 @@ impl Texterm {
                 chosen = Some(Action::Git);
             }
             style.status_divider(ui, palette);
-            ui.label(RichText::new(position));
+            if terminal {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(position).font(FontId::monospace(self.config.ui_font_size)),
+                    )
+                    .extend(),
+                );
+                ui.add_space(6.);
+            } else {
+                ui.label(RichText::new(position));
+            }
             if vim && let Some(command) = self.vim.pending_command() {
                 let color = self.config.vim_showcmd_color.map_or_else(
                     || crate::theme::palette(&self.config).fg.gamma_multiply(0.55),
@@ -2451,12 +2668,12 @@ impl Texterm {
                     ui.add(egui::Label::new(filename).truncate().selectable(false));
                 }
                 if let Some(status) = &self.build_status {
-                    ui.add(egui::Label::new(status).truncate());
+                    ui::status_bar::build_label(ui, status);
                 }
             });
         });
         if let Some(action) = chosen {
-            self.action(action, ui.ctx());
+            self.toolbar_action(action, ui.ctx());
         }
         if recipe.is_some() {
             self.build(ui.ctx(), runner::BuildMode::Full, recipe);
@@ -2467,6 +2684,7 @@ impl Texterm {
         if go_back {
             self.action(Action::BackToTex, ui.ctx());
         }
+        dropup_open
     }
 
     fn editor(&mut self, ui: &mut Ui) {
@@ -2515,7 +2733,7 @@ impl Texterm {
         let gutter = if show_numbers {
             ui.painter()
                 .layout_no_wrap(
-                    "0".repeat(buffer.rope.len_lines().to_string().len()),
+                    "0".repeat(buffer.rope.len_lines().to_string().len().max(3)),
                     font.clone(),
                     foreground,
                 )
@@ -2528,15 +2746,19 @@ impl Texterm {
         let number_width = if show_numbers { gutter + 6. } else { 0. };
         // Keep the text column fixed when the first fold becomes available.
         let gutter = number_width + if kind == BufferKind::Tex { 13. } else { 0. };
-        let width = (ui.available_width()
-            - gutter
-            - if self.config.scrollbar_mode == "always" {
-                self.config.scrollbar_width + 8.
-            } else {
-                0.
-            }
-            - 10.)
-            .max(50.);
+        // Hover scrollbars cover content when expanded. Reserve their full
+        // width too, and leave room for the snapped right-hand stroke.
+        let bar = if matches!(self.config.scrollbar_mode.as_str(), "always" | "hover") {
+            self.config.scrollbar_width + 8.
+        } else {
+            0.
+        };
+        let pixel = 1. / ui.ctx().pixels_per_point();
+        let content = self.editor_rect.intersect(ui.clip_rect());
+        let width = ((content.width() - gutter - bar - 10. - pixel) / pixel)
+            .floor()
+            .max(1.)
+            * pixel;
         let style = crate::preview::renderer::Style {
             left: [
                 &self.config.equation_alignment,
@@ -2567,9 +2789,11 @@ impl Texterm {
         };
         let cards =
             if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
-                self.fast_preview
-                    .get_or_insert_default()
-                    .cards(buffer, &mut view)
+                self.fast_preview.get_or_insert_default().project_cards(
+                    buffer,
+                    &mut view,
+                    self.project.revision,
+                )
             } else {
                 Default::default()
             };
@@ -2609,10 +2833,22 @@ impl Texterm {
         if reveal_cursor {
             let cursor_line = view.display_line(buffer.line());
             let cursor_y = cache.top(cursor_line);
-            if cache.top(cursor_line + 1) <= cache.scroll
-                || cursor_y >= cache.scroll + self.editor_rect.height()
+            let bottom = cache.top(cursor_line + 1);
+            let height = content.height();
+            if bottom <= cache.scroll || cursor_y >= cache.scroll + height {
+                offset = Some(
+                    if cursor_y >= cache.scroll + height
+                        && cursor_y <= cache.scroll + height + cache.base_height()
+                    {
+                        (bottom - height).max(0.)
+                    } else {
+                        (cursor_y - height * 0.4).max(0.)
+                    },
+                );
+            } else if bottom - cursor_y <= cache.base_height() + pixel
+                && bottom > cache.scroll + height
             {
-                offset = Some((cursor_y - self.editor_rect.height() * 0.4).max(0.));
+                offset = Some((bottom - height).max(0.));
             }
         }
         let mut scroll_area = egui::ScrollArea::new([!wrap, true])
@@ -2639,6 +2875,19 @@ impl Texterm {
             );
         }
         let scroll_result = scroll_area.show_viewport(ui, |ui, viewport| {
+            let origin = ui.max_rect().min;
+            let clip = ui
+                .clip_rect()
+                .intersect(viewport.translate(origin.to_vec2()))
+                .intersect(content);
+            // The scroll area's content can be wider than the pane. Measure
+            // bounded blocks against the visible column even with wrap off.
+            let width = width.min(
+                ((clip.right() - origin.x - gutter - 10. - pixel) / pixel)
+                    .floor()
+                    .max(1.)
+                    * pixel,
+            );
             let range = cache.range(viewport);
             let first = view.source_line(range.start);
             let end = view.source_line(range.end);
@@ -2652,10 +2901,6 @@ impl Texterm {
             }
             let anchor = cache.at(viewport.top());
             let anchor_top = cache.top(anchor);
-            let origin = ui.max_rect().min;
-            let clip = ui
-                .clip_rect()
-                .intersect(viewport.translate(origin.to_vec2()));
             let galley = cache.layout(ui, buffer, &view, range.clone(), &font, &visible_cards);
             // Correct newly measured rows above the viewport without moving the visible anchor.
             let correction = cache.top(anchor) - anchor_top;
@@ -2678,7 +2923,7 @@ impl Texterm {
             let mut layouter = |_: &Ui, _: &dyn egui::TextBuffer, _: f32| galley.clone();
             ui.set_height(cache.height());
             if !wrap {
-                ui.set_min_width(gutter + cache.extent);
+                ui.set_min_width(gutter + cache.extent + self.config.cursor_width.max(pixel) + 4.);
             }
             let mut rect = ui.max_rect();
             rect.min.y = origin.y + cache.top(range.start) - correction;
@@ -2730,7 +2975,56 @@ impl Texterm {
                 blank.min.y = blank
                     .top()
                     .max(output.galley_pos.y + output.galley.size().y);
-                if interactive
+                let (pressed, down, released, pointer, moving) = ui.input(|i| {
+                    (
+                        i.pointer.primary_pressed(),
+                        i.pointer.primary_down(),
+                        i.pointer.primary_released(),
+                        i.pointer.interact_pos(),
+                        i.pointer.is_decidedly_dragging(),
+                    )
+                });
+                if pressed || !interactive || !(down || released) {
+                    self.selection_drag = None;
+                }
+                let canvas_top = output.galley_pos.y - cache.top(range.start);
+                let card_at = |point: Pos2| {
+                    let line = view.source_line(cache.at(point.y - canvas_top));
+                    let card = visible_cards
+                        .get(visible_cards.partition_point(|c| c.end < line))
+                        .filter(|c| c.start <= line)?;
+                    let top = cache.top(view.display_line(card.start));
+                    let height = cache.top(view.display_line(card.end) + 1) - top;
+                    Some((
+                        card,
+                        point - pos2(output.galley_pos.x, canvas_top + top),
+                        height,
+                    ))
+                };
+                if let Some((owner, anchor, captured)) = self.selection_drag
+                    && owner == id
+                    && (captured || moving)
+                    && let Some(pos) = pointer
+                    && clip.is_positive()
+                {
+                    self.selection_drag = Some((id, anchor, true));
+                    let (point, speed) = crate::editor::buffer::drag_target(clip, pos);
+                    let cursor = output.galley.cursor_from_pos(point - output.galley_pos);
+                    let position = card_at(point)
+                        .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
+                        .unwrap_or_else(|| view.source(usize::from(cursor.index)));
+                    buffer.drag_to(anchor, position);
+                    if speed != 0. && down {
+                        ui.scroll_with_delta_animation(
+                            vec2(
+                                0.,
+                                speed * ui.input(|i| (i.stable_dt * 60.).clamp(0.25, 2.)),
+                            ),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                        ui.ctx().request_repaint();
+                    }
+                } else if interactive
                     && end == buffer.rope.len_lines()
                     && blank.is_positive()
                     && ui
@@ -2761,7 +3055,14 @@ impl Texterm {
                             }),
                     );
                 }
-                let canvas_top = output.galley_pos.y - cache.top(range.start);
+                if pressed && interactive && output.response.is_pointer_button_down_on() {
+                    self.selection_drag =
+                        Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
+                    output.response.request_focus();
+                }
+                if released {
+                    self.selection_drag = None;
+                }
                 if interactive
                     && kind == BufferKind::Tex
                     && (output.response.double_clicked()
@@ -2802,9 +3103,16 @@ impl Texterm {
                     let bottom = canvas_top + cache.top(view.display_line(card.end) + 1);
                     let rect = Rect::from_min_size(
                         pos2(output.galley_pos.x, top),
-                        vec2(width.max(card.width()), bottom - top),
+                        vec2(
+                            if card.bounded() {
+                                width
+                            } else {
+                                width.max(card.width())
+                            },
+                            bottom - top,
+                        ),
                     );
-                    card.paint(ui, rect);
+                    card.paint(ui, rect, &self.config);
                 }
                 if interactive
                     && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
@@ -2812,29 +3120,31 @@ impl Texterm {
                     && pointer.x >= output.galley_pos.x
                     && pointer.y >= canvas_top
                     && pointer.y < canvas_top + cache.height()
-                    && (ui.input(|i| i.pointer.primary_pressed()) || output.response.dragged())
+                    && pressed
+                    && let Some((card, local, height)) = card_at(pointer)
                 {
-                    let line = view.source_line(cache.at(pointer.y - canvas_top));
-                    if let Some(card) = visible_cards
-                        .get(visible_cards.partition_point(|c| c.end < line))
-                        .filter(|c| c.start <= line)
-                    {
-                        let dragging = output.response.dragged();
-                        let target = if dragging { line } else { card.start };
-                        let cell = ui
-                            .painter()
-                            .layout_no_wrap("0".into(), font.clone(), palette.fg)
-                            .size()
-                            .x
-                            .max(1.);
-                        let column = ((pointer.x - output.galley_pos.x) / cell).floor() as usize;
-                        let position = (buffer.rope.line_to_char(target) + column)
-                            .min(buffer.line_end(target));
-                        buffer.move_to(position, dragging || ui.input(|i| i.modifiers.shift));
-                        self.focus_editor = true;
-                        self.reveal_cursor = true;
-                        ui.ctx().request_repaint();
-                    }
+                    let jump = card.source_target(local.y, height);
+                    let target = jump.unwrap_or(card.start);
+                    let cell = ui
+                        .painter()
+                        .layout_no_wrap("0".into(), font.clone(), palette.fg)
+                        .size()
+                        .x
+                        .max(1.);
+                    let column = ((pointer.x - output.galley_pos.x) / cell).floor() as usize;
+                    let column = if jump.is_some() { 0 } else { column };
+                    let target = target.min(buffer.rope.len_lines() - 1);
+                    let position = card
+                        .accent_target(buffer, local, height)
+                        .unwrap_or_else(|| {
+                            (buffer.rope.line_to_char(target) + column).min(buffer.line_end(target))
+                        });
+                    buffer.move_to(position, ui.input(|i| i.modifiers.shift));
+                    self.selection_drag =
+                        Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
+                    self.focus_editor = true;
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
                 }
                 if interactive && self.config.editor_mode == "vim" {
                     let dragging = output.response.dragged_by(egui::PointerButton::Primary)
@@ -2858,29 +3168,33 @@ impl Texterm {
                     .pos_from_cursor(CCursor::new(view.visible(buffer.cursor)))
                     .translate(output.galley_pos.to_vec2());
                 let mut row = ui.clip_rect();
+                let mut caret_paint = None;
                 row.min.y = caret.top();
                 row.max.y = caret.bottom();
                 if view.contains(buffer.cursor) {
                     ui.painter()
                         .set(line_shape, egui::Shape::rect_filled(row, 0., palette.line));
-                    if interactive
-                        && output.response.has_focus()
-                        && (buffer.selected().is_empty()
-                            || (self.config.editor_mode == "vim"
-                                && self.vim.mode == VimMode::Visual))
-                        && !view.hidden(buffer.cursor)
+                    // Use the same focus owner as handle_input. Response::has_focus
+                    // also requires native window activation, which can lag egui focus.
+                    if interactive && ui.memory(|m| m.has_focus(id)) && !view.hidden(buffer.cursor)
                     {
-                        if let Some(copilot) = &self.copilot {
+                        if output.response.gained_focus() || pressed || output.response.dragged() {
+                            self.caret_steady_until = now + 0.55;
+                        }
+                        if buffer.selected().is_empty()
+                            && let Some(copilot) = &self.copilot
+                        {
                             copilot.paint(ui, buffer, caret, &font, palette);
                         }
                         let phase = (now - self.caret_steady_until).max(0.) % 1.;
-                        if self.config.cursor_blink {
+                        let blink = self.config.cursor_blink && ui.input(|i| i.focused);
+                        if blink {
                             let delay = (self.caret_steady_until - now).max(0.)
                                 + if phase < 0.5 { 0.5 - phase } else { 1. - phase };
                             ui.ctx()
                                 .request_repaint_after(std::time::Duration::from_secs_f64(delay));
                         }
-                        if !self.config.cursor_blink || phase < 0.5 {
+                        if !blink || phase < 0.5 {
                             let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
                             let pixel = 1. / ui.ctx().pixels_per_point();
                             let mode = if self.config.editor_mode == "vim" {
@@ -2913,11 +3227,20 @@ impl Texterm {
                                 .map(|[r, g, b, a]| {
                                     egui::Color32::from_rgba_unmultiplied(r, g, b, a)
                                 })
+                                .filter(|c| c.a() > 0)
                                 .unwrap_or(palette.cursor);
+                            let color = if color.a() == 0
+                                || color.to_opaque() == palette.line.to_opaque()
+                                || color.to_opaque() == palette.bg.to_opaque()
+                            {
+                                palette.fg.to_opaque()
+                            } else {
+                                color.to_opaque()
+                            };
                             let height = if underline {
                                 2. * pixel
                             } else {
-                                caret.height()
+                                caret.height().max(pixel)
                             };
                             let top = if underline {
                                 caret.bottom() - height
@@ -2925,25 +3248,22 @@ impl Texterm {
                                 caret.top()
                             };
                             let rect = Rect::from_min_size(
-                                pos2((caret.left() / pixel).round() * pixel, top),
+                                pos2(
+                                    if caret.left() <= clip.right() {
+                                        ((caret.left() / pixel).round() * pixel)
+                                            .min(clip.right() - width)
+                                    } else {
+                                        caret.left()
+                                    },
+                                    top,
+                                ),
                                 vec2(width, height),
                             );
-                            ui.painter().rect_filled(rect, 0., color);
-                            if block && glyph_width > 0. && next.top() == caret.top() {
-                                let luminance = egui::Rgba::from(color).intensity();
-                                let foreground = if luminance > 0.18 {
-                                    egui::Color32::BLACK
-                                } else {
-                                    egui::Color32::WHITE
-                                };
-                                ui.painter()
-                                    .with_clip_rect(rect)
-                                    .galley_with_override_text_color(
-                                        output.galley_pos,
-                                        output.galley.clone(),
-                                        foreground,
-                                    );
-                            }
+                            caret_paint = Some((
+                                rect,
+                                color,
+                                block && glyph_width > 0. && next.top() == caret.top(),
+                            ));
                         }
                     }
                 }
@@ -2992,7 +3312,7 @@ impl Texterm {
                 if reveal_cursor
                     && view.contains(buffer.cursor)
                     && correction.abs() <= 0.01
-                    && (!wrap || !clip.contains_rect(caret))
+                    && !clip.contains_rect(caret.expand2(vec2(pixel, 0.)))
                 {
                     ui.scroll_to_rect_animation(
                         caret.expand(3.0),
@@ -3100,6 +3420,25 @@ impl Texterm {
                         }
                     }
                 }
+                // A right-aligned fold label and diagnostic overlays can cover
+                // the insertion point. Keep it last on the editor layer.
+                if let Some((rect, color, redraw_glyph)) = caret_paint {
+                    painter.rect_filled(rect, 0., color);
+                    if redraw_glyph {
+                        let foreground = if egui::Rgba::from(color).intensity() > 0.18 {
+                            egui::Color32::BLACK
+                        } else {
+                            egui::Color32::WHITE
+                        };
+                        painter
+                            .with_clip_rect(rect)
+                            .galley_with_override_text_color(
+                                output.galley_pos,
+                                output.galley.clone(),
+                                foreground,
+                            );
+                    }
+                }
                 if let Some(line) = toggle {
                     buffer.move_to(buffer.line_end(line), false);
                     buffer.toggle_fold();
@@ -3150,42 +3489,85 @@ impl Texterm {
             .as_ref()
             .map(|p| p.with_extension("tex"))
             .or_else(|| self.build_path());
-        let Some((path, line, column)) = self
-            .sync_index(pdf.as_deref())
-            .and_then(|index| index.inverse(&target))
-        else {
-            self.build_status = Some(self.strings.sync_missing.clone());
-            return;
-        };
-        if !path.is_file() {
-            self.build_status = Some(self.strings.sync_missing.clone());
+        let inverse = self.sync_index(pdf.as_deref()).and_then(|index| {
+            let (path, line, column) = index.inverse(&target)?;
+            let stale = index.stale_for(&path);
+            path.is_file().then_some((path, line, column, stale))
+        });
+        let span = if let Some((path, line, column, stale)) = inverse {
+            if !self.open_project_file(path.clone()) {
+                return;
+            }
+            let column = column.or_else(|| {
+                let len = self.buffers[0].rope.get_line(line)?.len_chars();
+                self.sync_index(pdf.as_deref())?
+                    .estimated_column(&target, &path, line, len)
+            });
+            let buffer = &self.buffers[0];
+            if (stale || buffer.dirty) && target.neighbors.iter().any(|word| !word.is_empty()) {
+                crate::compiler::synctex::context_span(
+                    buffer,
+                    Some(line),
+                    &target.word,
+                    &target.neighbors,
+                )
+                .unwrap_or_else(|| crate::compiler::synctex::approximate(buffer, line, column))
+            } else {
+                crate::compiler::synctex::refine(
+                    buffer,
+                    line,
+                    column,
+                    &target.word,
+                    &target.neighbors,
+                )
+            }
+        } else {
             self.sync_index = None;
-            return;
-        }
-        if !self.open_project_file(path.clone()) {
-            return;
-        }
+            let search = |b: &DocumentBuffer| {
+                crate::compiler::synctex::context_span(b, None, &target.word, &target.neighbors)
+            };
+            let current = &self.buffers[0];
+            let found = search(current).map(|span| (None, span)).or_else(|| {
+                let path = main
+                    .as_ref()
+                    .filter(|p| Some(*p) != current.path.as_ref())?;
+                let span =
+                    if let Some(b) = self.buffers.iter().find(|b| b.path.as_ref() == Some(path)) {
+                        search(b)?
+                    } else {
+                        search(&DocumentBuffer::open(path.clone(), BufferKind::Tex).ok()?)?
+                    };
+                Some((Some(path.clone()), span))
+            });
+            let Some((path, span)) = found else {
+                self.build_status = Some(self.strings.sync_missing.clone());
+                return;
+            };
+            if let Some(path) = path {
+                if !self.open_project_file(path) {
+                    return;
+                }
+            } else if self.active != 0 {
+                self.switch(0);
+            }
+            span
+        };
         // Opening a subfile can select a different nearby root. Keep the document
         // whose SyncTeX index actually identified this source.
         if let Some(main) = main.filter(|path| path.is_file()) {
             self.project.main_tex = Some(main);
             self.viewer.selected = None;
         }
-        let column = column.or_else(|| {
-            let len = self.buffers[0].rope.get_line(line)?.len_chars();
-            self.sync_index(pdf.as_deref())?
-                .estimated_column(&target, &path, line, len)
-        });
-        let span = crate::compiler::synctex::refine(
-            &self.buffers[0],
-            line,
-            column,
-            &target.word,
-            &target.neighbors,
+        crate::compiler::synctex::apply_jump(
+            &mut self.buffers[0],
+            span.clone(),
+            self.config.synctex_focus_editor,
         );
-        self.buffers[0].move_to(span.start, false);
         self.sync_highlight = Some((span, ctx.input(|i| i.time)));
-        ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+        self.focus_editor = self.config.synctex_focus_editor;
+        if self.focus_editor {
+            ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+        }
         self.reveal_cursor = true;
         ctx.request_repaint();
     }
@@ -3235,6 +3617,7 @@ impl Texterm {
         if index != self.active {
             self.cancel_figure();
             if self.buffers[index].kind == BufferKind::Tex {
+                self.save_before_switch();
                 self.buffers.swap(0, index);
                 self.switch(0);
             } else {
@@ -3299,7 +3682,7 @@ impl Texterm {
             path.as_deref(),
             self.project.project_root.as_deref(),
             status_height,
-            &self.config,
+            self.settings.as_ref().unwrap_or(&self.config),
             &self.strings,
             &self.bindings,
             resizing,
@@ -3320,7 +3703,7 @@ impl Texterm {
                 }
             }
         }
-        canvas.rect
+        canvas
     }
 
     fn dialogs(&mut self, ctx: &Context) {
@@ -3355,11 +3738,17 @@ impl Texterm {
                 })
                 .inner;
             if let Some(restore) = decision {
-                if let Err(error) = recovery.resolve(&mut self.buffers, restore) {
-                    self.recovery_error(error);
-                } else if restore {
-                    self.hints = false;
-                    self.switch(0);
+                // Resolve into a staging copy so even a partially decoded
+                // recovery cannot replace the current editor on failure.
+                let mut buffers = self.buffers.clone();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    recovery.resolve(&mut buffers, restore)
+                }))
+                .unwrap_or_else(|_| Err(io::Error::other("Could not restore the crash buffer")));
+                match result {
+                    Err(error) => self.recovery_error(error),
+                    Ok(_) if restore && !buffers.is_empty() => self.restore_buffers(buffers),
+                    Ok(_) => {}
                 }
                 ctx.request_repaint();
             }
@@ -3396,14 +3785,19 @@ impl Texterm {
             && let Some(draft) = &mut self.settings
         {
             use crate::ui::settings_modal::{self, SettingsAction};
-            if let Some(action) = settings_modal::show(
+            let previous = (draft.window_backdrop, draft.needs_alpha());
+            let action = settings_modal::show(
                 ctx,
                 draft,
                 &self.strings,
                 &mut self.settings_tab,
                 self.loaded,
                 &mut self.settings_models,
-            ) {
+            );
+            if previous != (draft.window_backdrop, draft.needs_alpha()) {
+                ui::styles::backdrop::apply(draft);
+            }
+            if let Some(action) = action {
                 match action {
                     SettingsAction::ClearProject => {
                         self.action(Action::CleanBuild, ctx);
@@ -3435,7 +3829,7 @@ impl Texterm {
                             self.request(Pending::Restart, ctx);
                         }
                     }
-                    SettingsAction::Cancel => {}
+                    SettingsAction::Cancel => ui::styles::backdrop::apply(&self.config),
                 }
                 if self.notices.is_none() {
                     self.settings = None;
@@ -3788,8 +4182,7 @@ impl eframe::App for Texterm {
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         let active = self.settings.as_ref().unwrap_or(&self.config);
-        if active.window_backdrop != config::WindowBackdrop::Solid || active.window_opacity < 0.999
-        {
+        if active.needs_alpha() {
             [0.0, 0.0, 0.0, 0.0]
         } else {
             crate::theme::palette(active)
@@ -3905,6 +4298,12 @@ impl eframe::App for Texterm {
                 Some(ViewportCommand::BeginResize(direction))
             } else {
                 let hit = ui::window_controls::hit(rect, *pos);
+                if let Some(index) = hit
+                    && !ui::window_controls::click_ready(ctx, index)
+                {
+                    suppress_release = true;
+                    return false;
+                }
                 if hit == Some(0) {
                     self.action(Action::AlwaysOnTop, ctx);
                     suppress_release = true;
@@ -4060,13 +4459,14 @@ impl eframe::App for Texterm {
                     };
                     [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
                 } else if vertical {
+                    let limit = tree_width_limit(bounds.width(), self.show_pdf);
                     let (width, x) = match self.config.project_tree_side {
                         config::PaneSide::Left => {
-                            let width = (pos.x - bounds.left()).clamp(160., 560.);
+                            let width = (pos.x - bounds.left()).clamp(160., limit);
                             (width, bounds.left() + width)
                         }
                         config::PaneSide::Right => {
-                            let width = (bounds.right() - pos.x).clamp(160., 560.);
+                            let width = (bounds.right() - pos.x).clamp(160., limit);
                             (width, bounds.right() - width)
                         }
                     };
@@ -4119,7 +4519,14 @@ impl eframe::App for Texterm {
             self.resolve_document();
         }
         self.check_build();
-        crate::theme::style(&ctx, &self.config, self.ui_font.clone());
+        crate::theme::style(
+            &ctx,
+            self.settings.as_ref().unwrap_or(&self.config),
+            self.ui_font.clone(),
+        );
+        // Keep popup backgrounds opaque throughout the first visible frame.
+        let animation_time = ctx.global_style().animation_time;
+        ctx.global_style_mut(|style| style.animation_time = 0.);
         ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         if !self.config.show_project_tree {
@@ -4150,7 +4557,6 @@ impl eframe::App for Texterm {
         {
             self.notices = Some(error);
         }
-        self.autosave(&ctx);
         self.analyzer
             .update(&ctx, &self.buffers[self.active], &self.strings);
         self.issues = self.analyzer.diagnostics(self.active());
@@ -4165,14 +4571,18 @@ impl eframe::App for Texterm {
         self.issues.extend(self.compiler_issues.iter().cloned());
         ui.visuals_mut().override_text_color = Some(crate::theme::palette(&self.config).fg);
         ui.visuals_mut().selection.bg_fill = crate::theme::palette(&self.config).selection;
-        let opacity = self
-            .settings
-            .as_ref()
-            .unwrap_or(&self.config)
-            .window_opacity;
-        let background = crate::theme::palette(&self.config)
-            .bg
-            .gamma_multiply(opacity);
+        let active = self.settings.as_ref().unwrap_or(&self.config);
+        let background = ui::styles::backdrop::pane_base(active);
+        if cfg!(debug_assertions) && self.last_backdrop != Some(active.window_backdrop) {
+            self.last_backdrop = Some(active.window_backdrop);
+            eprintln!(
+                "backdrop={:?} with_transparent={} clear_color={:?} root_fill_alpha={}",
+                active.window_backdrop,
+                crate::TRANSPARENT_VIEWPORT,
+                <Self as eframe::App>::clear_color(self, ui.visuals()),
+                background.a()
+            );
+        }
         let style = ui::styles::active(&self.config);
         let cards = style.layout() == ui::styles::PanelLayout::FloatingCards;
         // Thick borders must never overlap content, so they widen the inset.
@@ -4232,13 +4642,17 @@ impl eframe::App for Texterm {
                     let old = self.config.hide_build_files;
                     let area = ui.available_rect_before_wrap();
                     let mut tree = area;
+                    let tree_width = self
+                        .config
+                        .project_tree_width
+                        .min(tree_width_limit(area.width(), self.show_pdf));
                     let grip_center = match self.config.project_tree_side {
                         config::PaneSide::Left => {
-                            tree.max.x = tree.min.x + self.config.project_tree_width;
+                            tree.max.x = tree.min.x + tree_width;
                             tree.right_center()
                         }
                         config::PaneSide::Right => {
-                            tree.min.x = tree.max.x - self.config.project_tree_width;
+                            tree.min.x = tree.max.x - tree_width;
                             tree.left_center()
                         }
                     };
@@ -4258,7 +4672,7 @@ impl eframe::App for Texterm {
                     };
                     let tree_panel = panel
                         .resizable(false)
-                        .exact_size(self.config.project_tree_width)
+                        .exact_size(tree_width)
                         .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| {
                             self.tree
@@ -4342,21 +4756,18 @@ impl eframe::App for Texterm {
                         };
                         panes.push(inset(panel.response.rect, status));
                     }
+                    if let Some(model) = chat.changed_model.take() {
+                        let mut config = self.config.clone();
+                        config.ai_model = model;
+                        self.persist(config, &ctx);
+                    }
                     let x = panel.response.rect.left();
                     chat_edge = Some([pos2(x, bounds.top()), pos2(x, bounds.bottom())]);
                     if let Some(edit) = panel.inner {
                         self.cancel_figure();
                         self.completion = None;
                         self.tabstops = None;
-                        let buffer = &mut self.buffers[self.active];
-                        match edit {
-                            ui::ai_panel::Edit::Insert(text) => {
-                                buffer.replace(buffer.cursor..buffer.cursor, &text)
-                            }
-                            ui::ai_panel::Edit::Replace(text) => {
-                                buffer.replace(buffer.selected(), &text)
-                            }
-                        }
+                        edit.apply(&mut self.buffers[self.active]);
                         self.focus_editor = true;
                         self.reveal_cursor = true;
                     }
@@ -4408,23 +4819,36 @@ impl eframe::App for Texterm {
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
+                        .show_separator_line(!cards)
                         .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| self.editor_tabs(ui));
                     editor_pane = inset(bar.response.rect, 0.);
                 }
+                let mut dropup_open = false;
                 if self.config.show_status_bar || self.vim.mode == VimMode::Command {
-                    let status = egui::Panel::bottom("statusline")
+                    egui::Panel::bottom("statusline")
+                        .show_separator_line(!cards)
                         .exact_size(status_height)
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
                         .show(ui, |ui| {
                             ui.style_mut().override_font_id =
                                 Some(FontId::new(self.config.ui_font_size, self.ui_font.clone()));
-                            self.statusline(ui);
+                            dropup_open = self.statusline(ui);
                         });
-                    raised_rects.push(status.response.rect);
                 }
-                if self.config.show_problems_panel {
+                if self.config.live_preview_strip
+                    && !dropup_open
+                    && self.buffers[self.active].kind == BufferKind::Tex
+                {
+                    self.live_strip.show(
+                        ui,
+                        &self.buffers[self.active],
+                        &self.config,
+                        &self.strings,
+                    );
+                }
+                if self.config.show_problems_panel && self.problems_before_status_hide.is_none() {
                     let mut bounds = ui.available_rect_before_wrap();
                     if canvas.is_positive() {
                         match self.config.pdf_viewer_side {
@@ -4461,7 +4885,7 @@ impl eframe::App for Texterm {
                                 &self.strings,
                                 &self.config,
                                 &mut self.compiler_tab,
-                                &self.build_log,
+                                (&self.build_log, &self.build_summary),
                                 main.as_deref().and_then(Path::parent),
                             )
                         });
@@ -4474,18 +4898,21 @@ impl eframe::App for Texterm {
                         self.action(Action::Problems, &ctx)
                     }
                     if let Some(d) = jump
-                        && (d.path == self.active().path
-                            || d.path
-                                .clone()
-                                .is_some_and(|path| self.open_project_file(path)))
+                        && d.target(main.as_deref()).is_none_or(|path| {
+                            Some(&path) == self.active().path.as_ref()
+                                || self.open_project_file(path)
+                        })
                     {
                         if let Some(main) = main {
                             self.project.main_tex = Some(main);
                         }
                         let pos = d.position(self.active());
-                        self.buffers[self.active].move_to(pos, false);
+                        self.buffers[self.active].reveal_position(pos);
                         self.reveal_cursor = true;
                         self.focus_editor = true;
+                        self.selection_drag = None;
+                        ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+                        ctx.request_repaint();
                     }
                 }
                 let central = egui::CentralPanel::default()
@@ -4497,7 +4924,9 @@ impl eframe::App for Texterm {
                                 right: h,
                                 // The tab bar above already holds the top gap.
                                 top: if topbar { 0 } else { h },
-                                bottom: if self.config.show_problems_panel {
+                                bottom: if self.config.show_problems_panel
+                                    && self.problems_before_status_hide.is_none()
+                                {
                                     h
                                 } else {
                                     0
@@ -4508,7 +4937,9 @@ impl eframe::App for Texterm {
                 if pane.is_some() {
                     let r = central.response.rect;
                     let top = if topbar { 0. } else { hf };
-                    let bottom = if self.config.show_problems_panel {
+                    let bottom = if self.config.show_problems_panel
+                        && self.problems_before_status_hide.is_none()
+                    {
                         hf
                     } else {
                         0.
@@ -4526,8 +4957,21 @@ impl eframe::App for Texterm {
         if let Some(f) = pane {
             for rect in &panes {
                 lifted.push(if rect.intersects(canvas) {
-                    // The PDF canvas draws its own background.
-                    ui::widgets::background_around(*rect, [canvas], f.fill)
+                    // Only the tab row remains above the viewer's own fill.
+                    let mut tabs = *rect;
+                    tabs.max.y = canvas.top();
+                    if !tabs.is_positive() {
+                        continue;
+                    }
+                    egui::Shape::rect_filled(
+                        tabs,
+                        egui::CornerRadius {
+                            nw: radius as u8,
+                            ne: radius as u8,
+                            ..Default::default()
+                        },
+                        f.fill,
+                    )
                 } else {
                     egui::Shape::rect_filled(*rect, radius, f.fill)
                 });
@@ -4542,7 +4986,12 @@ impl eframe::App for Texterm {
         ui.painter().set(raised, egui::Shape::Vec(lifted));
         ui.painter().set(
             grain,
-            ui::styles::backdrop::grain(&ctx, frame.response.rect, &self.config),
+            ui::styles::backdrop::grain_around(
+                &ctx,
+                frame.response.rect,
+                canvas,
+                self.settings.as_ref().unwrap_or(&self.config),
+            ),
         );
         let palette = crate::theme::palette(&self.config);
         if self.config.padding > 0. && self.config.padding_border {
@@ -4562,12 +5011,9 @@ impl eframe::App for Texterm {
             );
         }
         if let Some(f) = pane {
-            // Round square content (PDF canvas, tab track) into each pane and
-            // draw its hairline border above everything inside.
+            // Each surface rounds its own fill. A second translucent mask
+            // over the workbench would darken all four corners.
             for rect in &panes {
-                ui.painter().add(ui::widgets::corner_masks(
-                    *rect, f.radius, background, [true; 4],
-                ));
                 ui.painter()
                     .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
             }
@@ -4712,6 +5158,12 @@ impl eframe::App for Texterm {
             self.versions = None;
         }
         self.dialogs(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = animation_time);
+        self.poll_saves(&ctx);
+        self.autosave(&ctx);
+        if !self.saving.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
         self.sync_history(&ctx);
         self.track_edits(&ctx);
         #[cfg(windows)]
@@ -4786,6 +5238,11 @@ fn open_external_pdf(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn tree_width_limit(width: f32, pdf: bool) -> f32 {
+    // Reserve a column each for the editor and any docked preview.
+    (width - if pdf { 320. } else { 160. }).clamp(160., 560.)
+}
+
 fn editor_min_ratio(width: f32, chat_open: bool) -> f32 {
     if chat_open {
         (300. / width).clamp(0.2, 0.65)
@@ -4797,6 +5254,25 @@ fn editor_min_ratio(width: f32, chat_open: bool) -> f32 {
 fn pdf_grip_rect(bounds: Rect, x: f32) -> Rect {
     Rect::from_center_size(pos2(x, bounds.center().y), vec2(8., bounds.height()))
 }
+fn set_status_visibility(
+    config: &mut Config,
+    saved_problems: &mut Option<bool>,
+    value: Option<bool>,
+) {
+    let show = value.unwrap_or(!config.show_status_bar);
+    if show != config.show_status_bar {
+        if show {
+            if let Some(open) = saved_problems.take() {
+                config.show_problems_panel = open;
+            }
+        } else {
+            *saved_problems = Some(config.show_problems_panel);
+            config.show_problems_panel = false;
+        }
+        config.show_status_bar = show;
+    }
+}
+
 fn apply_window_level(ctx: &Context, pinned: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if pinned {
         egui::WindowLevel::AlwaysOnTop
@@ -4924,8 +5400,43 @@ fn resize_zone(rect: Rect, position: Pos2) -> Option<(ResizeDirection, CursorIco
     Some(zone)
 }
 
+pub(crate) fn file_dialog() -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new();
+    #[cfg(windows)]
+    if let Some(owner) = DIALOG_OWNER.get() {
+        return dialog.set_parent(&owner);
+    }
+    dialog
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct DialogOwner(raw_window_handle::Win32WindowHandle);
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for DialogOwner {
+    fn display_handle(
+        &self,
+    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for DialogOwner {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // Only used on the window thread, between subclass installation and WM_NCDESTROY.
+        Ok(unsafe {
+            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
+                self.0,
+            ))
+        })
+    }
+}
+
 #[cfg(windows)]
 thread_local! {
+    static DIALOG_OWNER: std::cell::Cell<Option<DialogOwner>> = const { std::cell::Cell::new(None) };
     static WINDOW_SCALE:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
     static TREE_FOCUSED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static CLIPBOARD_KEYS:std::cell::RefCell<Vec<Event>>=const{std::cell::RefCell::new(Vec::new())};
@@ -4957,6 +5468,34 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         id: usize,
         _: usize,
     ) -> LRESULT {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsZoomed, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
+        };
+        match event {
+            WM_NCACTIVATE => return 1,
+            WM_NCPAINT => return 0,
+            WM_NCCALCSIZE => {
+                // The first RECT has the same address in both forms of WM_NCCALCSIZE.
+                // A maximized thick frame extends beyond the monitor's work area.
+                if lparam != 0 && unsafe { IsZoomed(window) } != 0 {
+                    use windows_sys::Win32::Graphics::Gdi::{
+                        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+                    };
+                    let bounds =
+                        unsafe { &mut *(lparam as *mut windows_sys::Win32::Foundation::RECT) };
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    let monitor = unsafe { MonitorFromRect(bounds, MONITOR_DEFAULTTONEAREST) };
+                    if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+                        *bounds = info.rcWork;
+                    }
+                }
+                return 0;
+            }
+            _ => {}
+        }
         if resize_outline::handle(window, event, wparam, lparam) {
             return 0;
         }
@@ -5058,8 +5597,7 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         if event == WM_STYLECHANGING && wparam as i32 == GWL_STYLE {
             // Keep winit's style updates from restoring WS_CAPTION / WS_SYSMENU.
             let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
-            styles.styleNew = (styles.styleNew & !(WS_CAPTION | WS_SYSMENU))
-                | WS_POPUP
+            styles.styleNew = (styles.styleNew & !(WS_POPUP | WS_CAPTION | WS_SYSMENU))
                 | WS_THICKFRAME
                 | WS_MINIMIZEBOX
                 | WS_MAXIMIZEBOX;
@@ -5071,6 +5609,7 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         // Windows calls this on the window thread with the live window handle.
         unsafe {
             if event == WM_NCDESTROY {
+                DIALOG_OWNER.set(None);
                 RemoveWindowSubclass(window, Some(window_proc), id);
             }
             DefSubclassProc(window, event, wparam, lparam)
@@ -5082,7 +5621,9 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     {
         // eframe creates the HWND on this thread before constructing the app.
         unsafe {
-            SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0);
+            if SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0) != 0 {
+                DIALOG_OWNER.set(Some(DialogOwner(window)));
+            }
         }
     }
 }
@@ -5093,6 +5634,205 @@ mod tests {
     use eframe::App;
     use egui::Modifiers;
 
+    #[test]
+    fn status_toggle_restores_only_previously_open_problems() {
+        for style in ["tui", "modern_gui"] {
+            for open in [false, true] {
+                let mut config = Config {
+                    ui_style: style.into(),
+                    show_status_bar: true,
+                    show_problems_panel: open,
+                    ..Default::default()
+                };
+                let mut saved = None;
+                set_status_visibility(&mut config, &mut saved, None);
+                assert!(!config.show_status_bar && !config.show_problems_panel);
+                assert_eq!(saved, Some(open));
+                set_status_visibility(&mut config, &mut saved, Some(false));
+                assert_eq!(saved, Some(open));
+                set_status_visibility(&mut config, &mut saved, None);
+                assert!(config.show_status_bar);
+                assert_eq!(config.show_problems_panel, open);
+                assert_eq!(saved, None);
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_tui_status_keeps_workflow_clear_of_position() {
+        for size in [vec2(800., 600.), vec2(1280., 720.)] {
+            let ctx = Context::default();
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Config {
+                    ui_style: "tui".into(),
+                    show_hints_on_startup: false,
+                    show_status_bar: true,
+                    enable_viewer_tabs: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.show_pdf = true;
+            app.buffers[0] = DocumentBuffer::new(
+                None,
+                BufferKind::Tex,
+                &format!("{}{}", "\r\n".repeat(84), "é".repeat(307)),
+            );
+            let end = app.active().len();
+            app.buffers[0].move_to(end, false);
+            app.reveal_cursor = true;
+            app.config.cursor_blink = false;
+            let mut frame = eframe::Frame::_new_kittest();
+            let input = || egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            ctx.run_ui(input(), |ui| app.ui(ui, &mut frame))
+                .textures_delta
+                .clear();
+            let mut out = ctx.run_ui(input(), |ui| app.ui(ui, &mut frame));
+            out.textures_delta.clear();
+            let label = |name: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == name => {
+                            let rect = Rect::from_min_size(t.pos, t.galley.size());
+                            assert!(
+                                s.clip_rect.expand(1.).contains_rect(rect),
+                                "{name} {rect:?} {:?}",
+                                s.clip_rect
+                            );
+                            Some(rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {name}"))
+            };
+            assert!(label("[COMPILER]").right() + 6. <= label("85:308").left());
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.fill.a()>0 && r.rect.width() == app.config.cursor_width
+                && r.rect.height() >= app.layout_cache.base_height()-1.
+                && r.rect.intersect(s.clip_rect).intersect(app.editor_rect).width()>=1.
+                && app.editor_rect.contains(r.rect.center()))),
+                "caret missing at 85:308"
+            );
+        }
+    }
+
+    #[test]
+    fn status_modes_use_names_and_omit_history_in_both_styles() {
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(
+                &creation,
+                Config {
+                    ui_style: style.into(),
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.buffers[0] = DocumentBuffer::new(
+                Some(PathBuf::from("status.tex")),
+                BufferKind::Tex,
+                "ç ã é 🙂",
+            );
+            app.config.history_enabled = true;
+            app.project.project_root = Some(PathBuf::from("."));
+            assert!(app.can_save_version());
+            for fast in [false, true] {
+                app.config.inline_preview = fast;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 40.))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.statusline(ui);
+                    },
+                );
+                output.textures_delta.clear();
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+                let mode = if fast { "FAST" } else { "COMPILER" };
+                let expected = if style == "tui" {
+                    format!("[{mode}]")
+                } else {
+                    mode.into()
+                };
+                assert!(labels.contains(&expected), "{style}: {labels:?}");
+                assert!(
+                    !labels
+                        .iter()
+                        .any(|label| label.contains("History") || label.contains("Save Version")),
+                    "{labels:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn autosave_only_commits_current_named_revision() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                auto_save: true,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("test.tex");
+        let poll = |app: &mut Texterm| {
+            let start = std::time::Instant::now();
+            while !app.saving.is_empty() {
+                assert!(start.elapsed().as_secs() < 5);
+                app.poll_saves(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🦀\r\n");
+        app.buffers[0].dirty = true;
+        app.queue_autosave();
+        assert!(app.saving.is_empty());
+        app.buffers[0].path = Some(path.clone());
+        app.save_before_switch();
+        app.buffers[0].insert("new", 4);
+        poll(&mut app);
+        assert!(app.buffers[0].dirty && !path.exists());
+        app.save_before_switch();
+        poll(&mut app);
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            app.buffers[0].rope.to_string()
+        );
+        assert!(!app.buffers[0].dirty);
+        app.buffers[0].path = Some(root.path().join("missing/test.tex"));
+        app.buffers[0].dirty = true;
+        app.queue_autosave();
+        poll(&mut app);
+        assert!(app.buffers[0].dirty);
+    }
     #[test]
     fn disabled_modules_stay_unloaded_until_restart() {
         let ctx = Context::default();
@@ -5112,6 +5852,12 @@ mod tests {
             false,
         );
         assert!(!app.config.inline_preview);
+        app.settings_tab = 3;
+        app.action(Action::Settings, &ctx);
+        assert_eq!(app.settings_tab, 3);
+        app.settings = None;
+        app.action(Action::Ai, &ctx);
+        assert!(app.chat.is_none() && app.copilot.is_none());
         app.set_config(
             Config {
                 ai_enabled: true,
@@ -5130,6 +5876,353 @@ mod tests {
         assert!(app.git.is_none() && app.chat.is_none() && app.copilot.is_none());
         assert!(app.pdf.is_none() && app.fast_preview.is_none());
         assert!(!app.show_pdf && !app.config.inline_preview);
+    }
+
+    #[test]
+    fn recovered_source_starts_without_preview() {
+        let ctx = Context::default();
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx),
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        app.config.inline_preview = true;
+        app.config.live_preview_strip = true;
+        let source = "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ntext \\item x\r\n\\end{itemize}";
+        app.restore_buffers(vec![DocumentBuffer::new(None, BufferKind::Tex, source)]);
+        assert_eq!(app.active().rope, source);
+        assert!(
+            !app.config.inline_preview
+                && !app.config.live_preview_strip
+                && app.fast_preview.is_none()
+        );
+    }
+
+    #[test]
+    fn list_edits_keep_scroll_origin_and_paint_the_caret_in_full_frames() {
+        for style in ["tui", "modern_gui"] {
+            for fast in [false, true] {
+                let ctx = Context::default();
+                let config = Config {
+                    ui_style: style.into(),
+                    show_hints_on_startup: false,
+                    inline_preview: fast,
+                    fast_render_enabled: true,
+                    word_wrap: true,
+                    relative_line_numbers: false,
+                    line_numbers: true,
+                    cursor_color: Some([17, 231, 129, 255]),
+                    cursor_width: 2.,
+                    ..Default::default()
+                };
+                let mut app = Texterm::new(
+                    &eframe::CreationContext::_new_kittest(ctx.clone()),
+                    config,
+                    Strings::default(),
+                    None,
+                    false,
+                );
+                app.notices = None;
+                app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+                let env = if fast { "enumerate" } else { "itemize" };
+                let prefix = format!(
+                    "{}\r\n{}\\begin{{{env}}}\r\n  \\item ç ã é 🙂",
+                    "wrap ".repeat(120),
+                    "anchor\r\n".repeat(60)
+                );
+                let source = format!("{prefix}\r\n\\end{{{env}}}\r\n{}", "tail\r\n".repeat(50));
+                app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &source);
+                let mut frame = eframe::Frame::_new_kittest();
+                let mut run = |app: &mut Texterm, events, focused| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                            time: Some(2.0),
+                            focused,
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| app.ui(ui, &mut frame),
+                    )
+                };
+                run(&mut app, vec![], true).textures_delta.clear();
+                app.buffers[0].move_to(prefix.chars().count(), false);
+                app.reveal_cursor = true;
+                run(&mut app, vec![], true).textures_delta.clear();
+                let mut baseline = None;
+                for (step, input) in [
+                    (0, None),
+                    (1, Some((Key::Enter, Modifiers::NONE))),
+                    (2, Some((Key::Enter, Modifiers::SHIFT))),
+                    (3, Some((Key::Enter, Modifiers::NONE))),
+                    (4, Some((Key::Enter, Modifiers::SHIFT))),
+                    (3, Some((Key::Z, Modifiers::CTRL))),
+                    (2, Some((Key::Z, Modifiers::CTRL))),
+                    (1, Some((Key::Z, Modifiers::CTRL))),
+                    (0, Some((Key::Z, Modifiers::CTRL))),
+                    (1, Some((Key::Y, Modifiers::CTRL))),
+                    (0, Some((Key::Z, Modifiers::CTRL))),
+                ] {
+                    for pass in 0..3 {
+                        let events = input
+                            .filter(|_| pass == 0)
+                            .map(|(key, modifiers)| Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                            })
+                            .into_iter()
+                            .collect();
+                        let mut full_output = run(&mut app, events, step != 4 || pass != 2);
+                        full_output.textures_delta.clear();
+                        if step == 4 && pass == 2 {
+                            assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
+                            assert!(!ctx.read_response(app.editor_id()).unwrap().has_focus());
+                        }
+                        assert_eq!(app.active().line(), 62 + step);
+                        if step == 0 {
+                            assert_eq!(app.active().rope, source.as_str());
+                        }
+                        let mut origin = None;
+                        let mut cursor = None;
+                        for clipped in &full_output.shapes {
+                            match &clipped.shape {
+                                egui::Shape::Text(t) if t.galley.text() == "61" => {
+                                    origin = Some(t.pos)
+                                }
+                                egui::Shape::Rect(r)
+                                    if r.fill == egui::Color32::from_rgb(17, 231, 129) =>
+                                {
+                                    let visible = r
+                                        .rect
+                                        .intersect(clipped.clip_rect)
+                                        .intersect(app.editor_rect);
+                                    assert!(
+                                        visible.width() * ctx.pixels_per_point() >= 1.
+                                            && visible.height() >= 2.
+                                            && r.fill.a() > 0
+                                    );
+                                    cursor = Some(visible.center());
+                                }
+                                egui::Shape::Rect(r) if r.fill.a() == 255 => {
+                                    assert!(!cursor.is_some_and(|p| {
+                                        r.rect.intersect(clipped.clip_rect).contains(p)
+                                    }));
+                                }
+                                _ => {}
+                            }
+                        }
+                        assert!(
+                            cursor.is_some(),
+                            "{style} fast={fast} step={step} pass={pass} focus={:?}",
+                            ctx.memory(|m| m.focused())
+                        );
+                        let measured = (
+                            app.layout_cache.scroll,
+                            origin.expect("visible gutter anchor"),
+                        );
+                        assert!(measured.0 > 0.);
+                        assert_eq!(
+                            *baseline.get_or_insert(measured),
+                            measured,
+                            "{style} fast={fast} step={step} pass={pass}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_frames_fit_docked_editor_and_preserve_accent_clicks() {
+        for style in ["tui", "modern_gui"] {
+            for size in [vec2(800., 600.), vec2(1280., 720.)] {
+                let ctx = Context::default();
+                let config = Config {
+                    ui_style: style.into(),
+                    show_hints_on_startup: false,
+                    inline_preview: true,
+                    fast_render_enabled: true,
+                    enable_viewer_tabs: false,
+                    scrollbar_mode: "always".into(),
+                    ..Default::default()
+                };
+                let mut app = Texterm::new(
+                    &eframe::CreationContext::_new_kittest(ctx.clone()),
+                    config,
+                    Strings::default(),
+                    None,
+                    false,
+                );
+                app.notices = None;
+                app.show_pdf = true;
+                let source = r"edit
+\begin{lstlisting}[language=Rust]
+let x = 1;
+\end{lstlisting}
+\begin{tikzpicture}
+a
+b
+c
+d
+e
+f
+g
+\caption{Mec\^anica}
+\end{tikzpicture}
+\section{Implementa\c{c}\~ao}
+\begin{itemize}
+\item quadril\'ateros
+\end{itemize}
+tr\^es"
+                    .replace('\n', "\r\n");
+                app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &source);
+                let mut frame = eframe::Frame::_new_kittest();
+                let mut run = |app: &mut Texterm, events| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| app.ui(ui, &mut frame),
+                    )
+                };
+                run(&mut app, vec![]).textures_delta.clear();
+                let mut out = run(&mut app, vec![]);
+                out.textures_delta.clear();
+                let label = |name: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == name => {
+                                let r = Rect::from_min_size(t.pos, t.galley.size());
+                                assert!(
+                                    s.clip_rect.expand(0.5).contains_rect(r),
+                                    "{name} {r:?} {:?}",
+                                    s.clip_rect
+                                );
+                                Some(r)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {name} {style} {size:?}"))
+                };
+                let text_column = ctx.read_response(app.editor_id()).unwrap().rect;
+                let mut content_rect = app.editor_rect;
+                content_rect.min.x = text_column.left();
+                content_rect.max.x -= app.config.scrollbar_width + 4.;
+                let caption = label("Mecânica");
+                for name in ["Rust", "TikZ"] {
+                    let badge = label(name);
+                    let border = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if r.stroke.width > 0.
+                                    && r.rect.width() > 100.
+                                    && r.rect.contains_rect(badge)
+                                    && r.rect.left() >= text_column.left() - 1. =>
+                            {
+                                assert!(s.clip_rect.expand(0.5).contains_rect(r.rect));
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                        .expect("card border");
+                    assert!(
+                        border.right() <= content_rect.right(),
+                        "{border:?} {content_rect:?}"
+                    );
+                    assert!(badge.center().x > border.center().x);
+                    if name == "TikZ" {
+                        assert!(
+                            (border.height() - 10. * app.layout_cache.base_height()).abs() <= 1.
+                        );
+                        assert!(border.center().distance(caption.center()) <= 1.);
+                    }
+                }
+                for name in ["Implementação", "quadriláteros", "três"] {
+                    label(name);
+                }
+                let pos = caption.right_center() - vec2(1., 0.);
+                run(
+                    &mut app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                )
+                .textures_delta
+                .clear();
+                let expected = source.split_once("nica}").unwrap().0.chars().count() + 4;
+                assert_eq!(app.active().cursor, expected);
+                run(&mut app, vec![]).textures_delta.clear();
+                assert_eq!(app.active().rope, source.as_str());
+                assert_eq!(app.active().line(), 12);
+            }
+        }
+    }
+
+    #[test]
+    fn focused_editor_paints_visible_caret_after_selection() {
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let config = Config {
+                ui_style: style.into(),
+                show_hints_on_startup: false,
+                cursor_blink: true,
+                cursor_color: Some([17, 231, 129, 255]),
+                ..Default::default()
+            };
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                config,
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            for fast in [false, true] {
+                app.config.inline_preview = fast;
+                app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nnext");
+                for span in [0..0, 2..5] {
+                    crate::compiler::synctex::apply_jump(&mut app.buffers[0], span, true);
+                    app.reveal_cursor = true;
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
+                            focused: true,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.memory_mut(|m| m.request_focus(app.editor_id()));
+                            app.editor(ui);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.fill == egui::Color32::from_rgb(17, 231, 129) && r.fill.a() > 0
+                        && r.rect.intersect(s.clip_rect).is_positive())),
+                        "{style} fast={fast}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -5387,6 +6480,131 @@ mod tests {
         );
     }
 
+    #[test]
+    fn problems_splitter_stays_above_live_strip_and_status() {
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(
+                &creation,
+                Config {
+                    ui_style: style.into(),
+                    show_hints_on_startup: false,
+                    show_problems_panel: true,
+                    show_status_bar: true,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$x$");
+            app.buffers[0].move_to(2, false);
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut run = |app: &mut Texterm| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
+                        ..Default::default()
+                    },
+                    |ui| app.ui(ui, &mut frame),
+                )
+                .textures_delta
+                .clear();
+            };
+            let panel = |id: &str| {
+                egui::containers::PanelState::load(&ctx, Id::new(id))
+                    .unwrap()
+                    .outer_rect
+            };
+            run(&mut app);
+            std::thread::sleep(std::time::Duration::from_millis(110));
+            run(&mut app);
+            let strip = panel("live_preview_strip");
+            let problems = panel("problems");
+            assert!(strip.height() > 20.);
+            assert!(app.editor_rect.bottom() <= problems.top() + 1.);
+            assert!(problems.bottom() <= strip.top() + 1.);
+            assert!(strip.bottom() <= panel("statusline").top() + 1.);
+            app.buffers[0].move_to(3, false);
+            run(&mut app);
+            assert!(panel("problems").bottom() > strip.top() + 10.);
+        }
+    }
+
+    #[test]
+    fn warning_click_opens_nested_source_and_focuses_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main.tex");
+        let child = dir.path().join("chapters/one.tex");
+        std::fs::create_dir(child.parent().unwrap()).unwrap();
+        std::fs::write(&main, r"\documentclass{article}\input{chapters/one}").unwrap();
+        std::fs::write(&child, format!("{}ç ã é 🙂", "line\r\n".repeat(120))).unwrap();
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                show_hints_on_startup: false,
+                show_project_tree: false,
+                show_problems_panel: true,
+                remember_project_state: false,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.show_pdf = false;
+        app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Tex).unwrap();
+        app.project.main_tex = Some(main.clone());
+        app.compiler_tab = false;
+        app.compiler_issues.push(Diagnostic {
+            path: Some("chapters/one.tex".into()),
+            line: 121,
+            column: 7,
+            length: 1,
+            warning: true,
+            compiler: true,
+            message: "nested warning".into(),
+        });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut Texterm, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 640.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            );
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "nested warning" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        run(&mut app, vec![]);
+        let pos = run(&mut app, vec![]).unwrap();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        run(&mut app, vec![Event::PointerMoved(pos), button(true)]);
+        run(&mut app, vec![button(false)]);
+        run(&mut app, vec![]);
+        assert_eq!(app.active().path.as_ref(), Some(&child));
+        assert_eq!(app.project.main_tex, Some(main));
+        assert_eq!(app.active().rope.char(app.active().cursor), '🙂');
+        assert!(app.layout_cache.scroll > 0.);
+        assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
+    }
     #[test]
     fn problems_splitter_stays_inside_the_editor_column() {
         let ctx = Context::default();
@@ -6239,6 +7457,24 @@ Second page.
             modifiers,
         };
         run(&mut app, vec![Event::Text("alpha beta".into())]);
+        run(&mut app, vec![Event::Text("🙂".into())]);
+        for (k, steps) in [(Key::Z, [10, 6, 5, 0]), (Key::Y, [5, 6, 10, 11])] {
+            for (index, len) in steps.into_iter().enumerate() {
+                let repeat = index > 0;
+                run(
+                    &mut app,
+                    vec![Event::Key {
+                        key: k,
+                        physical_key: None,
+                        pressed: true,
+                        repeat,
+                        modifiers: Modifiers::CTRL,
+                    }],
+                );
+                assert_eq!((app.active().len(), app.active().cursor), (len, len));
+            }
+        }
+        run(&mut app, vec![key(Key::Z, Modifiers::CTRL)]);
         run(
             &mut app,
             vec![
@@ -6289,7 +7525,34 @@ Second page.
         assert_eq!(app.active().cursor, 5);
         run(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
         assert_eq!(app.active().rope.to_string(), "a\r\nβd");
-
+        app.buffers[0] = DocumentBuffer::new(
+            None,
+            BufferKind::Tex,
+            &format!("çãé🙂\r\n\r\n{}", "word ".repeat(55)),
+        );
+        run(&mut app, vec![]);
+        let start = ctx.read_response(app.editor_id()).unwrap().rect.min + vec2(1., 5.);
+        let end = app.editor_rect.max + vec2(15., 15.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        run(
+            &mut app,
+            vec![Event::PointerMoved(start), button(start, true)],
+        );
+        run(&mut app, vec![Event::PointerMoved(end)]);
+        let anchor = app.active().selection.unwrap();
+        assert!(app.active().cursor >= 8);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(start + vec2(0., size.y))],
+        );
+        assert_eq!(app.active().selection, Some(anchor));
+        run(&mut app, vec![Event::PointerMoved(end), button(end, false)]);
+        assert!(app.selection_drag.is_none());
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
         run(
             &mut app,
@@ -6466,6 +7729,142 @@ Second page.
     }
 
     #[test]
+    fn missing_index_finds_macro_argument_and_selects_it() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        app.buffers[0] =
+            DocumentBuffer::new(None, BufferKind::Tex, "ç 🙂\r\nantes~\\emph{ação} depois");
+        app.sync_inverse(
+            crate::compiler::synctex::Destination {
+                page: 0,
+                point: Pos2::ZERO,
+                word: "ação".into(),
+                neighbors: ["antes".into(), "depois".into()],
+            },
+            &ctx,
+        );
+        assert_eq!(app.active().rope.slice(app.active().selected()), "ação");
+        assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
+    }
+
+    #[test]
+    fn plain_alpha_editor_has_no_opaque_backing_panel() {
+        fn check(shape: &egui::Shape, point: Pos2, fills: &mut Vec<u8>) {
+            match shape {
+                egui::Shape::Vec(items) => {
+                    for item in items {
+                        check(item, point, fills);
+                    }
+                }
+                egui::Shape::Rect(r) if r.rect.contains(point) => fills.push(r.fill.a()),
+                _ => {}
+            }
+        }
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let config = Config {
+                ui_style: style.into(),
+                show_hints_on_startup: false,
+                window_backdrop: config::WindowBackdrop::PlainAlpha,
+                window_opacity: 0.35,
+                show_status_bar: true,
+                enable_viewer_tabs: true,
+                pdf_match_interface_opacity: true,
+                pdf_canvas_match_theme: true,
+                ..Default::default()
+            };
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                config,
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.))),
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            let sample = |output: &egui::FullOutput, point: Pos2| {
+                let mut fills = vec![];
+                for shape in &output.shapes {
+                    if shape.clip_rect.contains(point) {
+                        check(&shape.shape, point, &mut fills);
+                    }
+                }
+                fills.retain(|&a| a > 0);
+                fills
+            };
+            let fills = sample(&output, app.editor_rect.center());
+            assert!(
+                fills.contains(&89) && !fills.contains(&255),
+                "{style}: {fills:?}"
+            );
+            app.show_pdf = true;
+            app.viewer.open(PathBuf::from("main.pdf"), true, None);
+            app.config.window_backdrop = config::WindowBackdrop::Acrylic;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.))),
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            let canvas = ctx.read_response(PdfView::id()).unwrap().rect;
+            assert!(
+                output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == "main.pdf" && t.pos.y < canvas.top()))
+            );
+            // Compare pixels below the active tab and the recessed track.
+            // Neither the canvas nor the status strip should inherit its veil.
+            for y in [canvas.top() + 10., canvas.center().y, canvas.bottom() + 8.] {
+                let left = sample(&output, pos2(canvas.left() + 12., y));
+                let right = sample(&output, pos2(canvas.right() - 12., y));
+                assert_eq!(left, right, "{style} at y={y}");
+            }
+            assert_eq!(
+                sample(&output, canvas.center()),
+                sample(&output, app.editor_rect.center())
+            );
+            let strip = sample(&output, canvas.center_bottom() + vec2(0., 8.));
+            assert_eq!(strip, vec![89], "{style} PDF status strip");
+            let status = pos2(app.editor_rect.center().x, canvas.bottom() + 8.);
+            assert_eq!(
+                sample(&output, status),
+                vec![89],
+                "{style} editor status strip"
+            );
+        }
+    }
+
+    #[test]
+    fn native_viewport_uses_default_transparent_window_setup() {
+        let options = crate::window_options();
+        assert_eq!(options.viewport.transparent, Some(true));
+        assert_eq!(options.viewport.decorations, Some(false));
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_options.wgpu_setup else {
+            panic!("expected default eframe device creation");
+        };
+        assert!(setup.native_adapter_selector.is_none());
+    }
+
+    #[test]
     fn clear_color_is_transparent_when_translucent_or_backdrop_active() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -6480,6 +7879,22 @@ Second page.
 
         app.config.window_backdrop = config::WindowBackdrop::Solid;
         app.config.window_opacity = 1.0;
+        for (backdrop, opacity, alpha) in [
+            (config::WindowBackdrop::Solid, 0.6, 0.),
+            (config::WindowBackdrop::PlainAlpha, 0.35, 0.),
+            (config::WindowBackdrop::PlainAlpha, 0., 0.),
+            (config::WindowBackdrop::Mica, 1., 0.),
+            (config::WindowBackdrop::Acrylic, 1., 0.),
+            (config::WindowBackdrop::Solid, 1., 1.),
+        ] {
+            app.config.window_backdrop = backdrop;
+            app.config.window_opacity = opacity;
+            assert_eq!(app.clear_color(&visuals)[3], alpha);
+            assert_eq!(
+                ui::styles::backdrop::pane_base(&app.config).a(),
+                (opacity * 255.).round() as u8
+            );
+        }
         assert_eq!(app.clear_color(&visuals)[3], 1.0);
 
         app.config.window_opacity = 0.7;
@@ -6494,6 +7909,64 @@ Second page.
 
         app.config.window_backdrop = config::WindowBackdrop::Mica;
         assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn swapped_tree_and_pdf_same_side_keep_editor_at_narrow_width() {
+        for style in ["tui", "modern_gui"] {
+            for side in [config::PaneSide::Left, config::PaneSide::Right] {
+                let ctx = Context::default();
+                let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+                let mut app = Texterm::new(
+                    &creation,
+                    Config {
+                        ui_style: style.into(),
+                        show_hints_on_startup: false,
+                        show_project_tree: true,
+                        project_tree_side: side,
+                        pdf_viewer_side: side,
+                        project_tree_width: 560.,
+                        ..Default::default()
+                    },
+                    Strings::default(),
+                    None,
+                    false,
+                );
+                app.notices = None;
+                app.show_pdf = true;
+                let mut frame = eframe::Frame::_new_kittest();
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
+                        ..Default::default()
+                    },
+                    |ui| app.ui(ui, &mut frame),
+                )
+                .textures_delta
+                .clear();
+                let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
+                assert!(app.editor_rect.width() > 100. && pdf.width() > 100.);
+                match side {
+                    config::PaneSide::Left => assert!(
+                        app.pdf_bounds.left() > 280.
+                            && pdf.left() >= app.pdf_bounds.left() - 1.
+                            && pdf.right() <= app.editor_rect.left() + 1.,
+                        "{style} {pdf:?} {:?} {:?}",
+                        app.editor_rect,
+                        app.pdf_bounds
+                    ),
+                    config::PaneSide::Right => assert!(
+                        app.pdf_bounds.right() < 360.
+                            && pdf.right() <= app.pdf_bounds.right() + 1.
+                            && pdf.left() >= app.editor_rect.right() - 1.,
+                        "{style} {pdf:?} {:?} {:?}",
+                        app.editor_rect,
+                        app.pdf_bounds
+                    ),
+                }
+                assert_eq!(app.config.project_tree_width, 560.);
+            }
+        }
     }
 
     #[test]

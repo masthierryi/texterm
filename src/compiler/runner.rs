@@ -210,7 +210,7 @@ pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
 
 impl Cache {
     pub fn synctex(&self, source: &Path) -> Option<PathBuf> {
-        (self.source == source).then(|| self.output().with_extension("synctex.gz"))
+        (self.source == source).then(|| self.output().with_extension("viewer.synctex.gz"))
     }
     pub fn new(source: PathBuf, mode: BuildMode) -> io::Result<Self> {
         let source = std::path::absolute(source)?;
@@ -319,7 +319,103 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
     cmd
 }
 
-fn execute(mut cmd: Command, emit: &(impl Fn(Progress) + Sync)) -> io::Result<(bool, String)> {
+#[derive(Default, Clone)]
+pub struct Control(std::sync::Arc<std::sync::Mutex<Process>>);
+
+#[cfg(windows)]
+mod process_tree {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *const std::ffi::c_void, name: *const u16) -> RawHandle;
+        fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
+        fn TerminateJobObject(job: RawHandle, code: u32) -> i32;
+    }
+
+    pub fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
+        // A private unnamed job with a non-inheritable handle. Descendants join
+        // the job automatically, even if their parent exits before Stop.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: CreateJobObjectW returned a fresh owned handle. Both handles
+        // remain live for the call, including on hosts rejecting nested jobs.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        (assigned != 0).then_some(job)
+    }
+
+    pub fn terminate(job: &OwnedHandle) -> bool {
+        // SAFETY: the worker owns the job until the child has been reaped.
+        unsafe { TerminateJobObject(job.as_raw_handle(), 1) != 0 }
+    }
+}
+
+#[derive(Default)]
+struct Process {
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    cancelled: bool,
+    finished: bool,
+    child: Option<std::process::Child>,
+}
+impl Control {
+    pub fn cancel(&self) -> bool {
+        let mut state = self.0.lock().unwrap();
+        if state.finished || state.cancelled {
+            return false;
+        }
+        state.cancelled = true;
+        #[cfg(windows)]
+        if state.job.as_ref().is_some_and(process_tree::terminate) {
+            return true;
+        }
+        if state.child.is_none() {
+            return true;
+        }
+        drop(state);
+        let control = self.clone();
+        std::thread::spawn(move || {
+            let mut state = control.0.lock().unwrap();
+            let Some(child) = state.child.as_mut() else {
+                return;
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = Command::new("taskkill.exe")
+                    .args(["/T", "/F", "/PID", &child.id().to_string()])
+                    .creation_flags(0x08000000)
+                    .output();
+            }
+            #[cfg(unix)]
+            {
+                let _ = Command::new("kill")
+                    .args(["-KILL", "--", &format!("-{}", child.id())])
+                    .status();
+            }
+            let _ = child.kill();
+        });
+        true
+    }
+}
+fn execute(
+    mut cmd: Command,
+    control: &Control,
+    emit: &(impl Fn(Progress) + Sync),
+) -> io::Result<(bool, String)> {
+    let mut state = control.0.lock().unwrap();
+    if state.cancelled {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -330,8 +426,14 @@ fn execute(mut cmd: Command, emit: &(impl Fn(Progress) + Sync)) -> io::Result<(b
                 format!("Cannot run {}. {err}", cmd.get_program().to_string_lossy()),
             )
         })?;
+    #[cfg(windows)]
+    {
+        state.job = process_tree::attach(&child);
+    }
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
+    state.child = Some(child);
+    drop(state);
     let text = std::thread::scope(|scope| {
         let read = |input: &mut dyn io::Read| {
             let mut text = String::new();
@@ -348,7 +450,24 @@ fn execute(mut cmd: Command, emit: &(impl Fn(Progress) + Sync)) -> io::Result<(b
         let errors = read(&mut { stderr });
         output.join().unwrap() + &errors
     });
-    Ok((child.wait()?.success(), text))
+    let mut state = control.0.lock().unwrap();
+    let status = loop {
+        if let Some(status) = state.child.as_mut().unwrap().try_wait()? {
+            break status;
+        }
+        drop(state);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        state = control.0.lock().unwrap();
+    };
+    state.child = None;
+    #[cfg(windows)]
+    {
+        state.job = None;
+    }
+    if state.cancelled {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    Ok((status.success(), text))
 }
 
 fn arguments(
@@ -599,12 +718,111 @@ fn draft_prefix(mode: BuildMode, config: &Config) -> String {
     prefix
 }
 
+#[cfg(test)]
 fn pipeline(cache: &Cache, config: &Config, emit: &(impl Fn(Progress) + Sync)) -> io::Result<bool> {
+    controlled(&Control::default(), cache, config, emit)
+}
+fn controlled(
+    control: &Control,
+    cache: &Cache,
+    config: &Config,
+    emit: &(impl Fn(Progress) + Sync),
+) -> io::Result<bool> {
     let strings = crate::i18n::Strings::default();
     let mut packages = Packages::default();
-    let result = build(cache, config, emit, &strings, &mut packages);
+    let result = build(cache, config, emit, &strings, &mut packages, control);
     if let Some(summary) = packages.summary(&strings) {
         emit(Progress::Line(summary));
+    }
+    result
+}
+
+// This guard lives inside the build.lock lifetime. Never follow links into the project.
+struct Cycle<'a> {
+    directory: &'a Path,
+    control: &'a Control,
+}
+impl Drop for Cycle<'_> {
+    fn drop(&mut self) {
+        if self.control.0.lock().unwrap().cancelled {
+            clean_cycle(self.directory);
+        }
+    }
+}
+
+fn clean_cycle(dir: &Path) {
+    const AUX: &[&str] = &[
+        ".aux",
+        ".toc",
+        ".lof",
+        ".lot",
+        ".out",
+        ".bbl",
+        ".bcf",
+        ".blg",
+        ".run.xml",
+        ".idx",
+        ".fdb_latexmk",
+        ".fls",
+    ];
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            clean_cycle(&entry.path());
+        } else if kind.is_file() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if AUX.iter().any(|ext| name.ends_with(ext)) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn publish(cache: &Cache, control: &Control) -> io::Result<()> {
+    let output = cache.output();
+    let target = cache.source.with_extension("pdf");
+    let mut staged = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
+    io::copy(
+        &mut fs::File::open(output.with_extension("pdf"))?,
+        staged.as_file_mut(),
+    )?;
+    staged.as_file().sync_all()?;
+    let sync = output.with_extension("synctex.gz");
+    let viewer = cache.synctex(&cache.source).unwrap();
+    let backup = tempfile::tempdir_in(&cache.directory)?;
+    let old = backup.path().join("previous.gz");
+    let next = backup.path().join("next.gz");
+    if sync.try_exists()? {
+        fs::copy(sync, &next)?;
+    }
+    // Serialize the final renames with Stop, leaving the large copy interruptible.
+    let mut state = control.0.lock().unwrap();
+    if state.cancelled {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if viewer.try_exists()? {
+        fs::rename(&viewer, &old)?;
+    }
+    let result = (|| {
+        if next.try_exists()? {
+            fs::rename(&next, &viewer)?;
+        }
+        staged.persist(target).map_err(|e| e.error)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        if old.exists() {
+            fs::rename(old, viewer)?;
+        } else {
+            let _ = fs::remove_file(viewer);
+        }
+    } else {
+        state.finished = true;
     }
     result
 }
@@ -615,6 +833,7 @@ fn build(
     emit: &(impl Fn(Progress) + Sync),
     strings: &crate::i18n::Strings,
     packages: &mut Packages,
+    control: &Control,
 ) -> io::Result<bool> {
     let _access = CACHE_ACCESS.read().unwrap();
     let mut job = cache.clone();
@@ -634,6 +853,12 @@ fn build(
         .open(cache.directory.join("build.lock"))?;
     lock.try_lock()
         .map_err(|_| io::Error::other(strings.cache_busy.clone()))?;
+    let _cycle = Cycle {
+        directory: &cache.directory,
+        control,
+    };
+    let mut format_used = None;
+    let mut rejected_format = None;
     let full = cache.mode == BuildMode::Full;
     let output = cache.output();
     let pdf = output.with_extension("pdf");
@@ -667,7 +892,11 @@ fn build(
                 emit(Progress::Line(
                     "Skipping Biber because this document has no bibliography.".into(),
                 ));
-                emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+                emit(Progress::Skipped(
+                    i + 1,
+                    steps.len(),
+                    format!("{} (no bibliography)", step.program),
+                ));
                 continue;
             }
             if optimized
@@ -677,7 +906,11 @@ fn build(
                 && fs::read_to_string(&stamp).is_ok_and(|saved| saved == key)
             {
                 emit(Progress::Line(strings.skipped_biber.clone()));
-                emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+                emit(Progress::Skipped(
+                    i + 1,
+                    steps.len(),
+                    format!("{} (unchanged inputs)", step.program),
+                ));
                 continue;
             }
             if stamp.try_exists()? {
@@ -685,7 +918,11 @@ fn build(
             }
         }
         if optimized && settled_pass == Some(step) && pdf.is_file() {
-            emit(Progress::Skipped(i + 1, steps.len(), step.program.clone()));
+            emit(Progress::Skipped(
+                i + 1,
+                steps.len(),
+                format!("{} (references settled)", step.program),
+            ));
             continue;
         }
         settled_pass = None;
@@ -699,19 +936,27 @@ fn build(
             }
         }
         let managed = tex || matches!(tool.as_str(), "latexmk" | "tectonic");
+        if managed && output.with_extension("synctex.gz").try_exists()? {
+            fs::remove_file(output.with_extension("synctex.gz"))?;
+        }
         if managed && pdf.try_exists()? {
             fs::remove_file(&pdf)?;
         }
         if managed && log.try_exists()? {
             fs::remove_file(&log)?;
         }
-        let format = if full && (optimized || config.precompile_preamble) && tex {
-            preamble::prepare(cache, step, tikz, emit, strings, packages)
+        let format = if full
+            && (optimized || config.precompile_preamble)
+            && tex
+            && rejected_format.is_none()
+        {
+            preamble::prepare(cache, step, tikz, emit, strings, packages, control)
         } else {
             None
         };
         let mut run = |fmt: Option<&Path>| -> io::Result<_> {
-            let (success, text) = execute(arguments(step, cache, &prefix, fmt, tikz), emit)?;
+            let (success, text) =
+                execute(arguments(step, cache, &prefix, fmt, tikz), control, emit)?;
             let contents = managed
                 .then(|| fs::read(&log).ok())
                 .flatten()
@@ -726,13 +971,25 @@ fn build(
         };
         let (mut success, mut text, mut contents) =
             run(format.as_ref().map(|fmt| fmt.path.as_path()))?;
+        if let Some(fmt) = &format {
+            format_used = fmt
+                .path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned());
+        }
         if let Some(fmt) = format
             && (!success || !pdf.is_file())
         {
             emit(Progress::Line(format_failure(&log, &text, strings)));
-            fmt.reject();
+            // A failed pass may be a document error. Defer invalidation until
+            // the entire recipe succeeds without this format.
+            rejected_format = Some(fmt.path.clone());
+            drop(fmt);
             if pdf.try_exists()? {
                 fs::remove_file(&pdf)?;
+            }
+            if output.with_extension("synctex.gz").try_exists()? {
+                fs::remove_file(output.with_extension("synctex.gz"))?;
             }
             (success, text, contents) = run(None)?;
         }
@@ -784,10 +1041,12 @@ fn build(
         if !pdf.is_file() {
             return Err(io::Error::other(strings.missing_pdf.clone()));
         }
-        crate::config::write_file(&cache.source.with_extension("pdf"), |target| {
-            io::copy(&mut fs::File::open(&pdf)?, target)?;
-            Ok(())
-        })?;
+        publish(cache, control)?;
+        if let Some(path) = rejected_format {
+            preamble::reject(path);
+        } else if let Some(job) = format_used {
+            let _ = preamble::remove_superseded(&cache.directory, &job);
+        }
     }
     Ok(true)
 }
@@ -798,7 +1057,137 @@ mod engine_matrix;
 #[path = "preamble.rs"]
 mod preamble;
 
+#[cfg(test)]
 pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progress> {
+    start(ctx, config, cache, Control::default())
+}
+static ACTIVE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+struct Lease(std::path::PathBuf);
+impl Lease {
+    fn acquire(path: &Path) -> Option<Self> {
+        let path = path.canonicalize().unwrap_or_else(|_| path.into());
+        let mut active = ACTIVE.lock().unwrap();
+        if active.contains(&path) {
+            return None;
+        }
+        active.push(path.clone());
+        Some(Self(path))
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        ACTIVE.lock().unwrap().retain(|p| p != &self.0);
+    }
+}
+#[test]
+fn cancelled_cycle_preserves_published_pair_and_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cache = Cache::new(dir.path().join("ç ã é 🙂.tex"), BuildMode::Full).unwrap();
+    cache.directory = dir.path().join("build");
+    fs::create_dir_all(cache.directory.join("chapters")).unwrap();
+    for ext in ["pdf", "synctex.gz"] {
+        fs::write(cache.output().with_extension(ext), "good").unwrap();
+    }
+    publish(&cache, &Control::default()).unwrap();
+    let control = Control::default();
+    let cycle = Cycle {
+        directory: &cache.directory,
+        control: &control,
+    };
+    for file in [
+        "main.fmt",
+        "other.xml",
+        "main.log",
+        "chapters/a.aux",
+        "main.run.xml",
+        "main.fdb_latexmk",
+        "main.fls",
+    ] {
+        fs::write(cache.directory.join(file), "keep").unwrap();
+    }
+    for ext in ["pdf", "synctex.gz"] {
+        fs::write(cache.output().with_extension(ext), "bad").unwrap();
+    }
+    assert!(control.cancel());
+    assert_eq!(
+        publish(&cache, &control).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    drop(cycle);
+    for file in ["main.fmt", "other.xml", "main.log"] {
+        assert!(cache.directory.join(file).is_file());
+    }
+    for file in [
+        "chapters/a.aux",
+        "main.run.xml",
+        "main.fdb_latexmk",
+        "main.fls",
+    ] {
+        assert!(!cache.directory.join(file).exists());
+    }
+    for path in [
+        cache.source.with_extension("pdf"),
+        cache.synctex(&cache.source).unwrap(),
+    ] {
+        assert_eq!(fs::read_to_string(path).unwrap(), "good");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn stop_terminates_wrapper_and_descendant_with_inherited_pipes() {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("cmd.exe");
+    cmd.creation_flags(0x08000000).args([
+        "/D",
+        "/C",
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Write-Output ready; Start-Sleep -Seconds 20",
+    ]);
+    let control = Control::default();
+    let (tx, rx) = mpsc::channel();
+    let worker = control.clone();
+    let job = std::thread::spawn(move || {
+        execute(cmd, &worker, &|event| {
+            if matches!(event, Progress::Line(ref line) if line.trim()=="ready") {
+                let _ = tx.send(());
+            }
+        })
+    });
+    let ready = rx.recv_timeout(std::time::Duration::from_secs(12));
+    let start = std::time::Instant::now();
+    assert!(control.cancel());
+    ready.unwrap();
+    assert_eq!(
+        job.join().unwrap().unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+#[test]
+fn cancelled_job_cannot_spawn_another_step() {
+    let control = Control::default();
+    control.cancel();
+    let result = execute(Command::new("missing-tex-engine"), &control, &|_| {});
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+}
+#[test]
+fn duplicate_compilation_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let lease = Lease::acquire(dir.path()).unwrap();
+    assert!(Lease::acquire(dir.path()).is_none());
+    drop(lease);
+    assert!(Lease::acquire(dir.path()).is_some());
+}
+pub fn start(
+    ctx: &egui::Context,
+    config: &Config,
+    cache: Cache,
+    control: Control,
+) -> Receiver<Progress> {
     let config = config.clone();
     let (send, result) = mpsc::channel();
     let ctx = ctx.clone();
@@ -807,7 +1196,13 @@ pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progr
             let _ = send.send(event);
             ctx.request_repaint();
         };
-        emit(Progress::Done(pipeline(&cache, &config, &emit)));
+        let outcome =
+            if let Some(_lease) = Lease::acquire(cache.root.as_deref().unwrap_or(&cache.source)) {
+                controlled(&control, &cache, &config, &emit)
+            } else {
+                Err(io::Error::other("Compilation already running"))
+            };
+        emit(Progress::Done(outcome));
     });
     result
 }

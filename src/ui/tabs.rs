@@ -42,10 +42,9 @@ pub fn strip(
     super::widgets::hover_scrollbar(ui, 3.);
     let font = egui::TextStyle::Button.resolve(ui.style());
     let ch = ui.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.);
-    let width = ch * f32::from(config.tab_width_ch) + 2. * ui.spacing().button_padding.x;
+    let width = (ch * f32::from(config.tab_width_ch) + 2. * ui.spacing().button_padding.x).ceil();
     let line = ui.max_rect().x_range();
     let track = ui.painter().add(egui::Shape::Noop);
-    let hover_close = widgets::close_on_hover(ui);
     widgets::take_active_tab(ui.ctx());
     let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
         ui.horizontal_top(|ui| {
@@ -95,13 +94,13 @@ pub fn strip(
                     let control = ui
                         .interact(hit, close_id, egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if !hover_close
-                        || active == tab.index
-                        || response.hovered()
-                        || control.hovered()
-                    {
-                        widgets::marker(ui.painter(), &control, config, widgets::Marker::Close);
-                    }
+                    super::styles::active(config).paint_marker(
+                        ui.painter(),
+                        control.rect,
+                        palette,
+                        widgets::Marker::Close,
+                        false,
+                    );
                     control.on_hover_text(&s.close).clicked()
                 };
                 if let Some(path) = tab.path {
@@ -111,15 +110,77 @@ pub fn strip(
                     action = Some(Action::Close(tab.index));
                 }
             }
-        });
+        })
+        .response
+        .rect
     });
-    let bar = egui::Rect::from_x_y_ranges(line, scroll.inner_rect.y_range());
+    // A horizontal ScrollArea's inner rect may include the entire PDF pane.
+    // Only the actual row belongs to the recessed track and its divider.
+    let bar = egui::Rect::from_x_y_ranges(line, scroll.inner.y_range());
     let open = widgets::take_active_tab(ui.ctx());
-    super::styles::active(config).paint_tab_track(ui.painter(), track, bar, palette, open);
+    super::styles::active(config).paint_tab_track(
+        ui.painter(),
+        track,
+        bar,
+        palette,
+        open,
+        config.corner_radius.min(12),
+    );
     ui.spacing_mut().scroll = previous_scroll;
     action
 }
 
+#[test]
+fn hover_preserves_tab_rects() {
+    for name in ["tui", "modern_gui"] {
+        let ctx = egui::Context::default();
+        let c = Config {
+            ui_style: name.into(),
+            ..Default::default()
+        };
+        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        let draw = |events| {
+            let mut rects = Vec::new();
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    widgets::sync_style(&ctx, &c);
+                    ui.horizontal(|ui| {
+                        rects.clear();
+                        for label in ["ç ã é 🦀 •", "two.tex"] {
+                            rects.push(
+                                widgets::tab_with_layout(
+                                    ui,
+                                    crate::theme::palette(&c),
+                                    label,
+                                    false,
+                                    |ui, b| {
+                                        ui.add(b.right_text(egui::Atom::custom(
+                                            ui.id().with(label),
+                                            egui::vec2(15., 15.),
+                                        )))
+                                    },
+                                )
+                                .rect,
+                            );
+                        }
+                    });
+                },
+            )
+            .textures_delta
+            .clear();
+            rects
+        };
+        let before = draw(vec![]);
+        assert_eq!(
+            before,
+            draw(vec![egui::Event::PointerMoved(before[0].center())])
+        );
+    }
+}
 #[test]
 fn tabs_share_one_row_with_and_without_close_buttons() {
     for tab_sizing in [TabSizing::FitText, TabSizing::EqualWidth] {

@@ -85,10 +85,10 @@ fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response 
     let font = egui::FontId::proportional(c.ui_font_size * 0.9);
     // Narrow bars ellipsize the label instead of overflowing its neighbours.
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 24.).max(0.));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.).max(0.));
     let galley = ui.painter().layout_job(job);
     let height = ui.available_height().max(galley.size().y + 4.);
-    let width = (galley.size().x + 24.).min(ui.available_width().max(0.));
+    let width = (galley.size().x + 20.).min(ui.available_width().max(0.));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.hovered() {
         ui.painter()
@@ -144,8 +144,9 @@ impl UiStyle for Modern {
         v.window_shadow = shadow(18, 70);
         v.popup_shadow = shadow(12, 70);
         v.window_stroke = Stroke::NONE;
+        v.panel_fill = Color32::TRANSPARENT;
         // Menu bar dropdowns and every other popup share this surface.
-        v.window_fill = p.bg.lerp_to_gamma(p.surface, 0.6);
+        v.window_fill = p.bg.lerp_to_gamma(p.surface, 0.6).to_opaque();
         // Inputs read as recessed fields instead of outlined boxes.
         v.extreme_bg_color = field_fill(p);
         v.slider_trailing_fill = true;
@@ -246,7 +247,7 @@ impl UiStyle for Modern {
         let p = crate::theme::palette(c);
         ui.add_space(18.);
         egui::Frame::new()
-            .fill(card_fill(p))
+            .fill(card_fill(p).to_opaque())
             .corner_radius(8)
             .shadow(shadow(8, 40))
             .inner_margin(egui::Margin::symmetric(18, 16))
@@ -265,7 +266,7 @@ impl UiStyle for Modern {
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         egui::Frame::popup(style)
-            .fill(modal_fill(p))
+            .fill(modal_fill(p).to_opaque())
             .stroke(Stroke::NONE)
             .corner_radius(8)
             .shadow(shadow(24, 90))
@@ -310,10 +311,10 @@ impl UiStyle for Modern {
         }
     }
     fn status_gap(&self) -> f32 {
-        8.
+        3.
     }
     fn icon_padding(&self) -> f32 {
-        12.
+        2.
     }
     fn icon_style(&self) -> IconStyle {
         IconStyle::Vector
@@ -342,37 +343,72 @@ impl UiStyle for Modern {
         rect: Rect,
         p: Palette,
         active: Option<Rect>,
+        outer_radius: u8,
     ) {
-        let hole = active.map(|a| Rect::from_x_y_ranges(a.x_range(), rect.y_range()));
         let track = Color32::from_black_alpha(46);
-        let mut fill = vec![crate::ui::widgets::background_around(rect, hole, track)];
-        if let Some(h) = hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) {
-            // Rounded top corners on the open tab.
+        let stroke = Stroke::new(1., p.border.gamma_multiply(0.7));
+        let y = rect.bottom() - 0.5;
+        let Some(tab) = active.map(|a| a.intersect(rect)).filter(Rect::is_positive) else {
+            let corners = egui::CornerRadius {
+                nw: outer_radius,
+                ne: outer_radius,
+                ..Default::default()
+            };
+            painter.set(behind, Shape::rect_filled(rect, corners, track));
+            painter.hline(rect.x_range(), y, stroke);
+            return;
+        };
+        let mut fill = Vec::new();
+        // Mirror the same continuous shoulder on either side. At a pane
+        // edge the pane's own rounded border already outlines the tab.
+        for (edge, end, dir) in [
+            (tab.left(), rect.left(), -1.),
+            (tab.right(), rect.right(), 1.),
+        ] {
+            let space = (end - edge) * dir;
+            if space <= 0.5 {
+                continue;
+            }
+            let r = TAB_RADIUS
+                .min(space)
+                .min(tab.width() * 0.5)
+                .min((rect.height() - 1.).max(0.) * 0.5);
+            let band = Rect::from_two_pos(pos2(edge, rect.top()), pos2(end, rect.bottom()));
+            let corners = if dir > 0. {
+                egui::CornerRadius {
+                    ne: outer_radius,
+                    sw: r as u8,
+                    ..Default::default()
+                }
+            } else {
+                egui::CornerRadius {
+                    nw: outer_radius,
+                    se: r as u8,
+                    ..Default::default()
+                }
+            };
+            fill.push(Shape::rect_filled(band, corners, track));
             fill.push(crate::ui::widgets::corner_masks(
-                h,
-                TAB_RADIUS,
+                tab,
+                r,
                 track,
-                [true, true, false, false],
+                [dir < 0., dir > 0., false, false],
             ));
+            let mut path = Vec::with_capacity(19);
+            let top = rect.top() + 0.5;
+            for step in 0..=8 {
+                let (sin, cos) = (std::f32::consts::FRAC_PI_2 * step as f32 / 8.).sin_cos();
+                path.push(pos2(edge - dir * r * (1. - sin), top + r * (1. - cos)));
+            }
+            for step in 0..=8 {
+                let (sin, cos) = (std::f32::consts::FRAC_PI_2 * step as f32 / 8.).sin_cos();
+                path.push(pos2(edge + dir * r * (1. - cos), y - r * (1. - sin)));
+            }
+            path.push(pos2(end, y));
+            painter.add(Shape::line(path, stroke));
         }
         painter.set(behind, Shape::Vec(fill));
-        let y = rect.bottom() - 0.5;
-        let stroke = (1., p.border.gamma_multiply(0.6));
-        match hole.map(|h| h.intersect(rect)).filter(|h| h.is_positive()) {
-            Some(h) => {
-                for x in [rect.left()..=h.left(), h.right()..=rect.right()] {
-                    if x.end() > x.start() {
-                        painter.hline(x, y, stroke);
-                    }
-                }
-            }
-            None => {
-                painter.hline(rect.x_range(), y, stroke);
-            }
-        }
     }
-    /// Flat tab: inactive tabs stay transparent, the open one gets a 2 px
-    /// accent top; hover only tints.
     fn paint_tab(
         &self,
         painter: &Painter,
@@ -388,14 +424,6 @@ impl UiStyle for Modern {
             Color32::TRANSPARENT
         };
         painter.set(behind, Shape::rect_filled(rect, 0., fill));
-        if active {
-            // Kept inside the rounded top corners.
-            let x = rect.left() + TAB_RADIUS * 0.4..=rect.right() - TAB_RADIUS * 0.4;
-            painter.hline(x, rect.top() + 1., (2., p.accent));
-        }
-    }
-    fn close_on_hover(&self) -> bool {
-        true
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
         let center = rect.center();
@@ -530,31 +558,34 @@ fn modern_tabs_have_no_outlines_and_merge_into_the_pane() {
             .iter()
             .any(|item| matches!(&item.shape, egui::Shape::Rect(rect) if rect.stroke.width > 0.))
     );
-    let lines: Vec<_> = output
-        .shapes
-        .iter()
-        .filter_map(|item| match &item.shape {
-            egui::Shape::LineSegment { points, stroke } => Some((
-                points[0].x.min(points[1].x),
-                points[0].x.max(points[1].x),
-                *stroke,
-            )),
-            _ => None,
-        })
-        .collect();
-    let (accents, dividers): (Vec<&(f32, f32, egui::Stroke)>, Vec<_>) =
-        lines.iter().partition(|(_, _, s)| s.color == p.accent);
-    // One 2 px top line marks the open tab.
-    assert_eq!(accents.len(), 1, "{lines:?}");
-    assert_eq!(accents[0].2.width, 2.);
-    // The bottom divider runs on both sides but never under the open tab.
-    assert_eq!(dividers.len(), 2, "{lines:?}");
-    for (left, right, _) in dividers {
-        assert!(
-            *right <= active.left() + 0.5 || *left >= active.right() - 0.5,
-            "{lines:?}"
-        );
+    let mut sides = 0;
+    for item in &output.shapes {
+        match &item.shape {
+            Shape::LineSegment { stroke, .. } => assert_ne!(stroke.color, p.accent),
+            Shape::Path(path) => {
+                let points = &path.points;
+                let end = *points.last().unwrap();
+                let side = if end.x > active.right() {
+                    active.right()
+                } else {
+                    active.left()
+                };
+                assert!(
+                    points
+                        .iter()
+                        .any(|q| (q.x - side).abs() < 0.1 && q.y < end.y - 2.)
+                );
+                assert!(
+                    points
+                        .iter()
+                        .any(|q| (q.x - side).abs() > 0.1 && q.y > end.y - 2. && q.y < end.y)
+                );
+                sides += 1;
+            }
+            _ => {}
+        }
     }
+    assert_eq!(sides, 2);
     assert_eq!(Modern.default_ui_font().1, egui::FontFamily::Proportional);
     #[cfg(windows)]
     assert_eq!(Modern.default_ui_font().0, "Segoe UI");

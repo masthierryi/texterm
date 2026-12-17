@@ -31,6 +31,40 @@ macro_rules! fixture {
     };
 }
 
+fixture!(wave_b);
+fixture!(outline_spacing);
+fixture!(preview_regressions);
+
+#[test]
+fn bounded_layout_and_plain_outlines() {
+    for fixture in ["wave_b", "outline_spacing", "preview_regressions"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_texterm"))
+            .arg("--check-fast-mode")
+            .arg(format!("tests/fixtures/{fixture}.tex"))
+            .arg("--layout")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        let mut lines = report.lines();
+        let height: f32 = lines
+            .next()
+            .unwrap()
+            .strip_prefix("height ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((300.0..2500.0).contains(&height), "{fixture} {report}");
+        assert!(
+            lines.next().is_none(),
+            "unexpected jump in {fixture}: {report}"
+        );
+    }
+}
 fixture!(math);
 fixture!(nested_lists);
 fixture!(tabular);

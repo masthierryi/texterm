@@ -5,12 +5,90 @@ use crate::{
     keybinds::Bindings,
 };
 use egui::Ui;
+#[derive(Default)]
+pub struct Steps {
+    pub ran: Vec<String>,
+    pub skipped: Vec<String>,
+}
+impl Steps {
+    pub fn summary(&self, seconds: f64) -> String {
+        let list = |items: &[String]| {
+            if items.is_empty() {
+                "-".to_owned()
+            } else {
+                items.join(", ").replace(['\r', '\n'], " ")
+            }
+        };
+        format!(
+            "Summary: {seconds:.1} s | ran: {} | skipped: {}",
+            list(&self.ran),
+            list(&self.skipped)
+        )
+    }
+    pub fn finished(&self, seconds: f64, ok: bool) -> String {
+        let n = self.ran.len();
+        let k = self.skipped.len();
+        if !ok {
+            format!("✗ err · {seconds:.1} s")
+        } else if k == 0 {
+            format!("✓ {seconds:.1} s")
+        } else {
+            format!("✓ {n}/{} ({k} skip) · {seconds:.1} s", n + k)
+        }
+    }
+}
+pub fn build_label(ui: &mut Ui, status: &str) {
+    let Some((mark, label)) = status
+        .split_once(' ')
+        .filter(|(m, _)| matches!(*m, "✓" | "●" | "✗" | "■"))
+    else {
+        ui.add(egui::Label::new(status).truncate());
+        return;
+    };
+    let (r, _) = ui.allocate_exact_size(egui::vec2(11., 11.), egui::Sense::hover());
+    let p = ui.painter();
+    let ink = ui.visuals().text_color();
+    let stroke = egui::Stroke::new(1.6, ink);
+    let r = r.shrink(1.);
+    match mark {
+        "✓" => {
+            p.line_segment([r.left_center(), r.center_bottom()], stroke);
+            p.line_segment([r.center_bottom(), r.right_top()], stroke);
+        }
+        "✗" => {
+            p.line_segment([r.left_top(), r.right_bottom()], stroke);
+            p.line_segment([r.left_bottom(), r.right_top()], stroke);
+        }
+        "■" => {
+            p.rect_filled(r, 0., ink);
+        }
+        _ => {
+            p.circle_filled(r.center(), 4., ink);
+        }
+    }
+    ui.add(egui::Label::new(label).truncate());
+}
+#[test]
+fn compact_build_report() {
+    let mut steps = Steps::default();
+    assert_eq!(steps.finished(2.4, true), "✓ 2.4 s");
+    assert_eq!(steps.finished(1.8, false), "✗ err · 1.8 s");
+    steps.ran = vec!["tex".into(), "tex".into()];
+    steps.skipped.push("biber (unchanged inputs)".into());
+    assert_eq!(steps.finished(2.4, true), "✓ 2/3 (1 skip) · 2.4 s");
+    assert_eq!(
+        steps.summary(2.4),
+        "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
+    );
+}
 pub fn actions(
     ui: &mut Ui,
     s: &Strings,
     c: &Config,
     keys: &Bindings,
-) -> (Option<Action>, Option<String>) {
+    running: bool,
+) -> (Option<Action>, Option<String>, bool) {
+    let mut dropup_open = false;
     let mut recipe = None;
     let mut chosen = None;
     let tip = |action: Action, label: &str| {
@@ -31,7 +109,11 @@ pub fn actions(
     let palette = crate::theme::palette(c);
     let accent = palette.accent;
     let size = c.ui_font_size;
-    let outline = |ui: &mut Ui, width| super::widgets::tool(ui, c, width);
+    let modern = !super::styles::active(c).terminal_labels();
+    let outline = |ui: &mut Ui, width: f32| {
+        let width = if modern { size * 1.65 } else { width };
+        super::widgets::tool(ui, c, width - 2.)
+    };
     if c.inline_preview {
         let terminal = super::styles::active(c).terminal_labels();
         let width = if terminal && c.toolbar_style == "ascii" {
@@ -87,7 +169,9 @@ pub fn actions(
         }
     } else {
         for action in [Compile, DraftRun, TogglePdf] {
-            let (rect, response) = if action == Compile {
+            let (rect, response) = if action == Compile && running {
+                outline(ui, size * 3.4)
+            } else if action == Compile {
                 let spacing = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = 0.;
                 let (run, arrow) = if ui.layout().main_dir() == egui::Direction::RightToLeft {
@@ -110,7 +194,7 @@ pub fn actions(
                 let button = arrow.1.on_hover_text(&s.run_recipe);
                 let height =
                     (button.rect.top() - ui.ctx().content_rect().top() - 28.).clamp(32., 360.);
-                egui::Popup::menu(&button)
+                dropup_open = egui::Popup::menu(&button)
                     .align(egui::RectAlign::TOP_END)
                     .align_alternatives(&[egui::RectAlign::TOP_START])
                     .frame(super::styles::active(c).popup_frame(ui.style(), palette))
@@ -141,7 +225,8 @@ pub fn actions(
                                     }
                                 }
                             });
-                    });
+                    })
+                    .is_some();
                 run
             } else {
                 outline(ui, size * 2.35)
@@ -149,7 +234,7 @@ pub fn actions(
             let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
             let filled = c.toolbar_style == "filled";
             let glyph = |vertices| super::widgets::glyph(ui, vertices, accent, filled);
-            if c.toolbar_style == "ascii" {
+            if c.toolbar_style == "ascii" && !(running && action == Compile) {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -188,12 +273,21 @@ pub fn actions(
             } else if action == DraftRun {
                 glyph(vec![point(3., -9.), point(-6., 1.), point(1., 1.)]);
                 glyph(vec![point(-1., -1.), point(6., -1.), point(-3., 9.)]);
+            } else if running {
+                glyph(vec![
+                    point(-6., -6.),
+                    point(6., -6.),
+                    point(6., 6.),
+                    point(-6., 6.),
+                ]);
             } else {
                 glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
             }
             if response
                 .on_hover_text(if action == DraftRun {
                     format!("{}\n{}", tip(action, action.label(s)), s.draft_help)
+                } else if action == Compile && running {
+                    "Stop".to_owned()
                 } else if action == Compile {
                     format!(
                         "{}\n{}",
@@ -210,7 +304,7 @@ pub fn actions(
         }
     }
 
-    (chosen, recipe)
+    (chosen, recipe, dropup_open)
 }
 
 #[test]
@@ -233,7 +327,7 @@ fn dropup_runs_once_above_the_status_bar() {
                     .exact_size(24.)
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            selected = actions(ui, &s, &c, &keys).1;
+                            selected = actions(ui, &s, &c, &keys, false).1;
                         });
                     });
             },

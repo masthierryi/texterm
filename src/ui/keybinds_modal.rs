@@ -40,6 +40,7 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
                 Git,
                 ToggleMenu,
                 Status(None),
+                Wrap,
                 Settings,
                 SnippetRef,
                 KeyRef,

@@ -26,6 +26,8 @@ struct Node {
 }
 #[derive(Default)]
 pub struct Index {
+    map: PathBuf,
+    modified: Option<std::time::SystemTime>,
     files: HashMap<usize, PathBuf>,
     nodes: Vec<Node>,
 }
@@ -96,6 +98,11 @@ fn suffix_match(input: &Path, parent: &Path, files: &[PathBuf]) -> Option<PathBu
 }
 
 impl Index {
+    pub fn stale_for(&self, path: &Path) -> bool {
+        let modified = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+        modified(&self.map) != self.modified || modified(path) > self.modified
+    }
+
     pub fn load(
         main: &Path,
         cache: Option<&super::runner::Cache>,
@@ -103,7 +110,6 @@ impl Index {
     ) -> io::Result<Self> {
         let file = cache
             .and_then(|c| c.synctex(main))
-            .filter(|p| p.is_file())
             .unwrap_or_else(|| main.with_extension("synctex.gz"));
         if !file.is_file() {
             return Err(io::ErrorKind::NotFound.into());
@@ -117,7 +123,11 @@ impl Index {
         file: &Path,
         root: Option<&Path>,
     ) -> io::Result<Self> {
-        let mut index = Self::default();
+        let mut index = Self {
+            map: file.to_owned(),
+            modified: file.metadata().and_then(|m| m.modified()).ok(),
+            ..Default::default()
+        };
         let mut page = None;
         let mut last_y = None;
         let mut unit = 1f32;
@@ -348,6 +358,289 @@ pub fn word_at(buffer: &DocumentBuffer, position: usize) -> Option<(usize, usize
     }
     Some((line, i, n, text.slice(i..end).to_string()))
 }
+pub fn apply_jump(buffer: &mut DocumentBuffer, span: std::ops::Range<usize>, focus: bool) {
+    buffer.move_to(span.start, false);
+    if focus {
+        buffer.move_to(span.end, true);
+    }
+}
+#[test]
+fn focus_selects_unicode_word() {
+    let mut b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, "🙂\r\nçãé");
+    let span = refine(&b, 1, None, "çãé", &Default::default());
+    apply_jump(&mut b, span.clone(), false);
+    assert!(b.selected().is_empty());
+    apply_jump(&mut b, span, true);
+    assert_eq!(b.rope.slice(b.selected()).to_string(), "çãé");
+}
+// Decode one TeX accent, retaining the number of source characters it occupied.
+pub(crate) fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
+    if chars.next()? != '\\' {
+        return None;
+    }
+    let command = chars.next()?;
+    let (letters, accented) = match command {
+        '\'' => ("aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
+        '\x60' => ("aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
+        '^' => ("aeiouAEIOU", "âêîôûÂÊÎÔÛ"),
+        '~' => ("anoANO", "ãñõÃÑÕ"),
+        '"' => ("aeiouyAEIOUY", "äëïöüÿÄËÏÖÜŸ"),
+        'c' => ("csCS", "çşÇŞ"),
+        'r' => ("aA", "åÅ"),
+        'v' => ("cszCSZ", "čšžČŠŽ"),
+        _ => return None,
+    };
+    let mut i = 2;
+    let mut base = chars.next()?;
+    if command.is_ascii_alphabetic() && base.is_ascii_alphabetic() {
+        return None; // e.g. \chapter
+    }
+    while matches!(base, ' ' | '\t') {
+        i += 1;
+        base = chars.next()?;
+    }
+    if base == '{' {
+        base = chars.next()?;
+        if chars.next()? != '}' {
+            return None;
+        }
+        i += 2;
+    }
+    let value = letters
+        .chars()
+        .zip(accented.chars())
+        .find(|&(c, _)| c == base)?
+        .1;
+    Some((value, i + 1))
+}
+
+// Both sides use the same tokenizer. Ranges always refer to the original Rope.
+fn tokens(chars: &[char], origin: usize) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut result = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        let mut text = String::new();
+        while let Some(&c) = chars.get(i) {
+            if word_char(c) {
+                text.push(c);
+                i += 1;
+            } else if c == '\\'
+                && let Some((letter, count)) = accent(chars[i..].iter().copied())
+            {
+                text.push(letter);
+                i += count;
+            } else {
+                break;
+            }
+        }
+        if i != start {
+            result.push((origin + start..origin + i, text.to_lowercase()));
+            continue;
+        }
+        match chars[i] {
+            '%' => {
+                while i < chars.len() && !matches!(chars[i], '\r' | '\n') {
+                    i += 1;
+                }
+            }
+            '\\' => {
+                i += 1;
+                if chars.get(i).is_some_and(char::is_ascii_alphabetic) {
+                    while chars.get(i).is_some_and(char::is_ascii_alphabetic) {
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    result
+}
+
+fn normalized(word: &str) -> String {
+    tokens(&word.chars().collect::<Vec<_>>(), 0)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+}
+
+// The PDF's next token may be a generated number or body text, while the
+// source has a label. Relax that neighbor only at the end of a heading.
+fn heading_end(chars: &[char], span: std::ops::Range<usize>, single_word: bool) -> bool {
+    let start = chars[..span.start]
+        .iter()
+        .rposition(|c| matches!(c, '\n' | '\r'))
+        .map_or(0, |i| i + 1);
+    let prefix: String = chars[start..span.start].iter().collect();
+    let Some(tail) = [
+        "\\section",
+        "\\subsection",
+        "\\subsubsection",
+        "\\chapter",
+        "\\paragraph",
+    ]
+    .iter()
+    .find_map(|cmd| prefix.trim_start().strip_prefix(cmd)) else {
+        return false;
+    };
+    let tail = tail.trim_start_matches('*').trim_start();
+    let tail = if tail.starts_with('[') {
+        tail.split_once(']')
+            .map_or(tail, |(_, rest)| rest.trim_start())
+    } else {
+        tail
+    };
+    if !tail.starts_with('{') || single_word && tail.trim_end() != "{" {
+        return false;
+    }
+    let mut depth = 0;
+    for c in tail.chars() {
+        if c == '{' {
+            depth += 1;
+        }
+        if c == '}' {
+            depth -= 1;
+            if depth == 0 {
+                return false;
+            }
+        }
+    }
+    for &c in &chars[span.end..] {
+        if c == '}' {
+            depth -= 1;
+            if depth == 0 {
+                return true;
+            }
+        } else if !c.is_whitespace()
+            && !matches!(c, '.' | ',' | '!' | '?' | ':' | ';' | '…' | ')' | '”')
+        {
+            break;
+        }
+    }
+    false
+}
+
+pub fn context_span(
+    buffer: &DocumentBuffer,
+    line: Option<usize>,
+    word: &str,
+    neighbors: &[String; 2],
+) -> Option<std::ops::Range<usize>> {
+    if word.is_empty() || neighbors.iter().all(String::is_empty) {
+        return None;
+    }
+    let n = buffer.rope.len_lines();
+    let (first, end) = match line.filter(|&l| l < n) {
+        Some(l) => (l.saturating_sub(4), (l + 5).min(n)),
+        None => (0, n),
+    };
+    let start = buffer.rope.line_to_char(first);
+    let chars: Vec<_> = buffer
+        .rope
+        .slice(start..buffer.rope.line_to_char(end))
+        .chars()
+        .collect();
+    let tokens = tokens(&chars, start);
+    let word = normalized(word);
+    let [before, after] = neighbors.each_ref().map(|s| normalized(s));
+    if before.is_empty() && after.is_empty() {
+        return None;
+    }
+    let mut hits = tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, (range, text))| {
+            if *text != word {
+                return false;
+            }
+            let left = *i > 0 && tokens[i - 1].1 == before;
+            let right = tokens.get(i + 1).is_some_and(|t| t.1 == after);
+            if (left || before.is_empty()) && (right || after.is_empty()) {
+                return true;
+            }
+            // A one-word title may only have a generated section number
+            // before it. Never use this weaker match outside a local index.
+            let numbered =
+                line.is_some_and(|l| l < n) && before.chars().all(|c| c.is_ascii_digit());
+            (left || numbered) && heading_end(&chars, range.start - start..range.end - start, !left)
+        })
+        .map(|(_, (range, _))| range.clone());
+    let hit = hits.next()?;
+    hits.next().is_none().then_some(hit)
+}
+
+#[test]
+fn context_is_unique_local_macro_and_unicode_safe() {
+    let paragraph = "🙂 ç~\\textbf{ãé}\r\n\\emph{depois} % ç ãé depois\r\n";
+    let text = format!("{paragraph}{}{paragraph}", "\r\n".repeat(50));
+    let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
+    let around = ["ç".into(), "depois".into()];
+    assert!(context_span(&b, None, "ãé", &around).is_none());
+    assert!(context_span(&b, Some(6), "ãé", &around).is_none());
+    let hit = context_span(&b, Some(4), "ãé", &around).unwrap();
+    assert_eq!(b.rope.slice(hit.clone()), "ãé");
+    assert_eq!(b.rope.char_to_line(hit.start), 0);
+    let near = DocumentBuffer::new(
+        None,
+        crate::editor::buffer::BufferKind::Tex,
+        &paragraph.repeat(2),
+    );
+    assert!(context_span(&near, Some(0), "ãé", &around).is_none());
+}
+
+#[test]
+fn final_heading_word_ignores_label_but_stays_local() {
+    for (command, source, clicked) in [
+        ("section", "Estudo", "Estudo}"),
+        ("subsection", r"Compila\c{c}\~ao", "Compilação."),
+        ("subsubsection", r"Refer\^encia", "Referência"),
+    ] {
+        let text = format!(
+            "🙂 ç ã é\r\n\\{command}*{{Sobre {source}!}}\\label{{sec:key}}\r\nTexto{}",
+            "\r\n".repeat(6)
+        );
+        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
+        let nearby = ["Sobre".into(), "Texto".into()];
+        let span = refine(&b, 5, None, clicked, &nearby);
+        assert_eq!(b.rope.slice(span), source);
+        assert!(context_span(&b, Some(6), clicked, &nearby).is_none());
+        let text = format!("🙂\r\n\\{command}{{{source}}}\\label{{sec:key}}\r\nTexto");
+        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
+        let span = refine(&b, 1, None, clicked, &["2".into(), "Texto".into()]);
+        assert_eq!(b.rope.slice(span), source);
+    }
+}
+
+#[test]
+fn accents_preserve_original_spans_and_local_context() {
+    let tex = r"a\c{c}\~ao";
+    for (source, target) in [
+        (tex, "ação"),
+        ("ação", tex),
+        (r"\c c", "ç"),
+        (r"\'a", "á"),
+        ("á", r"\'{a}"),
+    ] {
+        let text = format!("🙂 ç ã é\r\nantes {source} depois\r\n");
+        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
+        let hit = context_span(&b, Some(0), target, &["antes".into(), "depois".into()]).unwrap();
+        assert_eq!(b.rope.slice(hit), source);
+    }
+    assert_eq!(normalized(r#"\^e\`a\"u"#), "êàü");
+    let text = format!(
+        "aqui\r\nantes ação errado{}antes ação depois",
+        "\r\n".repeat(40)
+    );
+    let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
+    assert_eq!(
+        refine(&b, 0, Some(2), "ação", &["antes".into(), "depois".into()]),
+        2..2
+    );
+}
+
 pub fn refine(
     buffer: &DocumentBuffer,
     line: usize,
@@ -355,45 +648,38 @@ pub fn refine(
     word: &str,
     neighbors: &[String; 2],
 ) -> std::ops::Range<usize> {
+    let valid = line < buffer.rope.len_lines();
+    if neighbors.iter().any(|s| !s.is_empty()) {
+        if let Some(hit) = context_span(buffer, valid.then_some(line), word, neighbors) {
+            return hit;
+        }
+    } else if valid && !word.is_empty() {
+        // With no PDF context only refine an exact, unique word on the indexed line.
+        let start = buffer.rope.line_to_char(line);
+        let chars: Vec<_> = buffer
+            .rope
+            .slice(start..buffer.line_end(line))
+            .chars()
+            .collect();
+        let word = normalized(word);
+        let mut hits = tokens(&chars, start)
+            .into_iter()
+            .filter(|(_, s)| *s == word);
+        if let Some((range, _)) = hits.next()
+            && hits.next().is_none()
+        {
+            return range;
+        }
+    }
+    approximate(buffer, line, col)
+}
+
+pub fn approximate(
+    buffer: &DocumentBuffer,
+    line: usize,
+    col: Option<usize>,
+) -> std::ops::Range<usize> {
     let line = line.min(buffer.rope.len_lines() - 1);
-    let mut choices = vec![];
-    for i in line.saturating_sub(2)..=(line + 2).min(buffer.rope.len_lines() - 1) {
-        let start = buffer.rope.line_to_char(i);
-        let text = buffer.rope.slice(start..buffer.line_end(i)).to_string();
-        if word.is_empty() {
-            break;
-        }
-        for (offset, _) in text.match_indices(word) {
-            if text[..offset].chars().next_back().is_some_and(word_char)
-                || text[offset + word.len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(word_char)
-            {
-                continue;
-            }
-            let x = text[..offset].chars().count();
-            let left = text[..offset]
-                .rsplit(|c| !word_char(c))
-                .find(|s| !s.is_empty());
-            let right = text[offset + word.len()..]
-                .split(|c| !word_char(c))
-                .find(|s| !s.is_empty());
-            let misses = [left, right]
-                .into_iter()
-                .zip(neighbors)
-                .filter(|(a, b)| !b.is_empty() && *a != Some(b.as_str()))
-                .count();
-            choices.push((
-                line.abs_diff(i) + misses * 3,
-                x.abs_diff(col.unwrap_or(0)),
-                start + x,
-            ));
-        }
-    }
-    if let Some((_, _, pos)) = choices.into_iter().min() {
-        return pos..pos + word.chars().count();
-    }
     let pos = buffer
         .rope
         .line_to_char(line)
@@ -429,6 +715,9 @@ fn compressed_records_and_unicode_refinement() {
     writeln!(writer,"Input:1:./main.tex\nUnit:1\nMagnification:1000\n{{2\nx1,3,5:11162458,8865054\ng1,4:21582701,=\n}}2").unwrap();
     writer.finish().unwrap();
     let index = Index::load(&path, None, None).unwrap();
+    assert!(!index.stale_for(&path));
+    std::fs::remove_file(path.with_extension("synctex.gz")).unwrap();
+    assert!(index.stale_for(&path));
     let target = index.forward(&path, 2, 4, 20, "alpha".into()).unwrap();
     assert_eq!(target.page, 1);
     assert!((target.point - egui::pos2(169.69, 134.76)).length() < 0.1);
@@ -438,8 +727,12 @@ fn compressed_records_and_unicode_refinement() {
         crate::editor::buffer::BufferKind::Tex,
         "α beta\nalpha alphabet\n\n",
     );
-    let range = refine(&b, 2, None, "alpha", &Default::default());
+    let range = refine(&b, 1, None, "alpha", &Default::default());
     assert_eq!(range, 7..12);
+    assert_eq!(
+        refine(&b, 2, None, "alpha", &Default::default()),
+        approximate(&b, 2, None)
+    );
     assert_eq!(word_at(&b, 9).unwrap().3, "alpha");
 }
 

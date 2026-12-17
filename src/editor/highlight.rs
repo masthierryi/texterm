@@ -142,6 +142,7 @@ use crate::preview::renderer::HeightMap;
 // Unmeasured lines occupy one row. Shape only the visible window and overscan.
 #[derive(Default)]
 pub struct Viewport {
+    inline_item: Option<(usize, Arc<str>)>,
     pub comment_opacity: Option<f32>,
     active_line: usize,
     source: Option<ropey::Rope>,
@@ -171,12 +172,13 @@ impl Viewport {
         } else {
             1.
         };
-        if view.preview && self.active_line != b.line() {
+        if self.inline_item != view.inline_item || view.preview && self.active_line != b.line() {
+            self.inline_item.clone_from(&view.inline_item);
             self.layouts.remove(&view.display_line(self.active_line));
             self.layouts.remove(&view.display_line(b.line()));
             self.window = None;
         }
-        self.active_line = b.line();
+        let previous_line = std::mem::replace(&mut self.active_line, b.line());
         let key = LayoutKey {
             comment_opacity,
             preview: view.preview,
@@ -192,6 +194,27 @@ impl Viewport {
         let same_source = self.source.as_ref().is_some_and(|s| b.same_revision(s));
         if same_style && same_source && self.gaps == view.gaps {
             return None;
+        }
+        // A line split and its undo are inverse edits. Keep the measured
+        // prefix and suffix in both directions, even outside the viewport.
+        let first = previous_line.min(self.active_line);
+        let removed = previous_line - first;
+        let inserted = self.active_line - first;
+        if same_style
+            && lines != self.lines
+            && self.lines + inserted == lines + removed
+            && let Some(old) = &self.source
+            && old.len_lines() + inserted == b.rope.len_lines() + removed
+            && old.line_to_char(first) == b.rope.line_to_char(first)
+        {
+            let row = view.display_line(first);
+            if row + removed < self.lines
+                && Projection::source_line_in(&self.gaps, row + removed) == previous_line
+                && view.display_line(self.active_line) == row + inserted
+            {
+                self.map.replace_rows(row + 1, removed, inserted);
+                self.lines = lines;
+            }
         }
         // Character offsets can shift without moving the displayed rows. Keep
         // measured heights as estimates until those rows are visible again.
@@ -213,6 +236,7 @@ impl Viewport {
             HashMap::new()
         };
         *self = Self {
+            inline_item: view.inline_item.clone(),
             active_line: b.line(),
             comment_opacity: self.comment_opacity,
             source: Some(b.rope.clone()),
