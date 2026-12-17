@@ -66,8 +66,8 @@ impl UiStyle for Tui {
         style.spacing.menu_margin = egui::Margin::symmetric(1, 2);
         let v = &mut style.visuals;
         // Floats share the editor background instead of a lighter box.
-        v.window_fill = p.bg;
-        v.panel_fill = p.bg;
+        v.window_fill = p.bg.to_opaque();
+        v.panel_fill = Color32::TRANSPARENT;
         v.extreme_bg_color = p.bg;
         // Visuals persist across style switches: undo Modern's extras.
         v.weak_text_color = None;
@@ -123,11 +123,12 @@ impl UiStyle for Tui {
     }
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         let label = RichText::new(text)
-            .monospace()
+            .font(FontId::monospace(c.ui_font_size))
             .strong()
             .color(crate::theme::palette(c).accent);
         ui.add(
             egui::Label::new(label)
+                .extend()
                 .selectable(false)
                 .sense(Sense::click()),
         )
@@ -183,6 +184,7 @@ impl UiStyle for Tui {
         let p = crate::theme::palette(c);
         ui.add_space(10.);
         let frame = egui::Frame::new()
+            .fill(p.bg.to_opaque())
             .stroke((1., p.border))
             .inner_margin(egui::Margin {
                 left: 10,
@@ -199,7 +201,7 @@ impl UiStyle for Tui {
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         egui::Frame::popup(style)
-            .fill(p.bg)
+            .fill(style.visuals.window_fill)
             .stroke((1., p.border))
             .corner_radius(0)
             .shadow(egui::Shadow::NONE)
@@ -273,6 +275,7 @@ impl UiStyle for Tui {
         rect: Rect,
         p: Palette,
         _: Option<Rect>,
+        _: u8,
     ) {
         painter.hline(rect.x_range(), rect.bottom() - 0.5, (1., p.border));
     }

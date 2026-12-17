@@ -384,6 +384,7 @@ pub trait UiStyle: Send + Sync {
         rect: Rect,
         p: Palette,
         active: Option<Rect>,
+        outer_radius: u8,
     );
     /// Fills one tab behind its label (`behind`) and draws its edges.
     #[allow(clippy::too_many_arguments)]
@@ -399,10 +400,6 @@ pub trait UiStyle: Send + Sync {
     /// Full contrast for the open tab, muted for the rest.
     fn tab_text(&self, p: Palette, active: bool) -> Color32 {
         if active { p.fg } else { p.muted }
-    }
-    /// Whether a tab's close control shows only while hovered or active.
-    fn close_on_hover(&self) -> bool {
-        false
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool);
     /// The help toggle next to a setting (`[?]` or an info glyph).
@@ -583,8 +580,10 @@ impl UiStyle for Custom {
         rect: Rect,
         p: Palette,
         active: Option<Rect>,
+        outer_radius: u8,
     ) {
-        self.base.paint_tab_track(painter, behind, rect, p, active)
+        self.base
+            .paint_tab_track(painter, behind, rect, p, active, outer_radius)
     }
     fn paint_tab(
         &self,
@@ -600,9 +599,6 @@ impl UiStyle for Custom {
     }
     fn tab_text(&self, p: Palette, active: bool) -> Color32 {
         self.base.tab_text(p, active)
-    }
-    fn close_on_hover(&self) -> bool {
-        self.base.close_on_hover()
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
         self.base.paint_marker(painter, rect, p, kind, hovered)

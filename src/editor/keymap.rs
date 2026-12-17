@@ -16,6 +16,7 @@ pub enum Action {
     Open,
     Compile,
     TogglePdf,
+    LiveStrip,
     TogglePreview,
     Snippets,
     Themes,
@@ -87,6 +88,7 @@ impl Action {
             Self::Open => &strings.open,
             Self::Compile => &strings.compile,
             Self::TogglePdf => &strings.toggle_pdf,
+            Self::LiveStrip => "Live preview strip",
             Self::TogglePreview => &strings.toggle_preview,
             Self::Snippets => &strings.edit_snippets,
             Self::Recipes => &strings.edit_recipes,
@@ -252,7 +254,12 @@ fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
 
 fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
     match event {
-        Event::Text(text) => buffer.type_text(text, config.indent_width),
+        Event::Text(text) => buffer.type_text(
+            text,
+            config.indent_width,
+            config.editor_mode != "vim"
+                && config.undo_grouping == crate::config::UndoGrouping::Smart,
+        ),
         Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) => {
             buffer.insert(text, config.indent_width);
         }
@@ -324,7 +331,9 @@ fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> 
                     },
                     "",
                 ),
-                Key::Enter if !control && !modifiers.alt => buffer.enter(config.indent_width),
+                Key::Enter if !control && !modifiers.alt => {
+                    buffer.enter_line(config.indent_width, !extend)
+                }
                 Key::Tab if !control && !modifiers.alt => {
                     buffer.indent(config.indent_width, modifiers.shift)
                 }
@@ -1470,6 +1479,75 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shared_list_line_breaks_at_the_caret() {
+        for inline_preview in [false, true] {
+            for (env, nested, nl) in [("itemize", false, "\n"), ("enumerate", true, "\r\n")] {
+                let parent = if nested {
+                    "\\begin{itemize}\r\n\\item parent\r\n"
+                } else {
+                    ""
+                };
+                let indent = if nested { "\t   " } else { " " };
+                let left = format!("{parent}\\begin{{{env}}}{nl}{indent}\\item ç ã é 🙂");
+                for tail in ["", "continua"] {
+                    let right = format!("{tail}{nl}{indent}\\item next{nl}\\end{{{env}}}");
+                    for shift in [false, true] {
+                        let mut b =
+                            DocumentBuffer::new(None, BufferKind::Tex, &format!("{left}{right}"));
+                        b.move_to(left.chars().count(), false);
+                        let config = Config {
+                            inline_preview,
+                            ..Default::default()
+                        };
+                        insert_input(
+                            &Event::Key {
+                                key: Key::Enter,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: Modifiers {
+                                    shift,
+                                    ..Default::default()
+                                },
+                            },
+                            &mut b,
+                            &config,
+                        );
+                        let prefix =
+                            format!("{left}{nl}{indent}{}", if shift { "" } else { r"\item " });
+                        assert_eq!(b.cursor, prefix.chars().count());
+                        assert_eq!(b.rope.to_string(), format!("{prefix}{right}"));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn repeated_history_shortcuts() {
+        let keys = crate::keybinds::Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        for s in ["ç", "ã", "é", "🙂"] {
+            b.replace(b.len()..b.len(), s);
+        }
+        for (key, len) in [(Key::Z, 0), (Key::Y, 4)] {
+            for repeat in [false, true, true, true] {
+                let event = Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat,
+                    modifiers: Modifiers::CTRL,
+                };
+                match keys.shortcut(&event, false) {
+                    Some(Action::Undo) => b.undo(),
+                    Some(Action::Redo) => b.redo(),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert_eq!((b.len(), b.cursor), (len, len));
+        }
+    }
     #[test]
     fn logical_insert_ignores_scancodes_and_repeat() {
         let config = Config::default();

@@ -188,6 +188,7 @@ impl Tab {
 }
 
 pub struct Panel {
+    pub changed_model: Option<String>,
     pub models: widgets::Models,
     pub open: bool,
     pub width: f32,
@@ -204,6 +205,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            changed_model: None,
             models: Default::default(),
             open: false,
             width: 340.,
@@ -223,6 +225,15 @@ impl Default for Panel {
 pub enum Edit {
     Insert(String),
     Replace(String),
+}
+
+impl Edit {
+    pub fn apply(self, buffer: &mut DocumentBuffer) {
+        match self {
+            Self::Insert(text) => buffer.replace(buffer.cursor..buffer.cursor, &text),
+            Self::Replace(text) => buffer.replace(buffer.selected(), &text),
+        }
+    }
 }
 
 impl Panel {
@@ -433,8 +444,7 @@ impl Panel {
             };
             rule(ui);
             ui.horizontal(|ui| {
-                let reserve = widgets::label_width(ui, [s.ai_clear.as_str()].into_iter(), 16.)
-                    + ui.spacing().item_spacing.x;
+                let reserve = widgets::tool_width(ui, c, &s.ai_clear) + ui.spacing().item_spacing.x;
                 if self.models.selector(
                     ui,
                     c,
@@ -442,6 +452,7 @@ impl Panel {
                     &mut tab.history.model,
                     ui.available_width() - reserve,
                 ) {
+                    self.changed_model = Some(tab.history.model.clone());
                     tab.save(dir, s);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -457,7 +468,7 @@ impl Panel {
             let gap = ui.spacing().item_spacing.y;
             let actions =
                 widgets::row_height(ui).max(ui.text_style_height(&egui::TextStyle::Body)) + 2.;
-            let prompt_height = (ui.text_style_height(&egui::TextStyle::Body) * 3. + 12.)
+            let prompt_height = (ui.text_style_height(&egui::TextStyle::Body) * 5. + 12.)
                 .min((bounds.height() - actions - 2. * gap).max(0.));
             let footer = bounds.bottom() - actions;
             let top = footer - gap - prompt_height;
@@ -543,6 +554,90 @@ impl Panel {
     }
 }
 
+// Plain layout jobs only: assistant markup cannot request remote images
+// or open links. Fenced snippets keep their original text.
+#[derive(Debug, PartialEq)]
+enum Markdown<'a> {
+    Line(&'a str),
+    Code(&'a str),
+}
+
+fn markdown(mut rest: &str) -> impl Iterator<Item = Markdown<'_>> {
+    std::iter::from_fn(move || {
+        let line = rest.split_inclusive('\n').next()?;
+        rest = rest.strip_prefix(line)?;
+        let line = line.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim_start();
+        let marker = match trimmed.chars().next() {
+            Some(c @ ('`' | '~')) if trimmed.chars().take_while(|&v| v == c).count() >= 3 => c,
+            _ => return Some(Markdown::Line(line)),
+        };
+        let width = trimmed.chars().take_while(|&v| v == marker).count();
+        let body = rest;
+        for next in body.split_inclusive('\n') {
+            let remaining = rest;
+            rest = rest.strip_prefix(next)?;
+            let close = next.trim();
+            if close.len() >= width && close.chars().all(|c| c == marker) {
+                return Some(Markdown::Code(body.strip_suffix(remaining)?));
+            }
+        }
+        Some(Markdown::Code(body))
+    })
+}
+
+fn markdown_line(line: &str, size: f32, p: theme::Palette) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let hashes = line.chars().take_while(|&ch| ch == '#').count();
+    let heading = (1..=6).contains(&hashes) && line.trim_start_matches('#').starts_with(' ');
+    let mut text = line;
+    let mut normal = egui::TextFormat::simple(egui::FontId::proportional(size), p.fg);
+    if heading {
+        normal.font_id.size *= if hashes == 1 { 1.45 } else { 1.2 };
+        normal.color = p.accent;
+        text = line.trim_start_matches('#').trim_start();
+    } else if let Some(rest) = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|prefix| line.trim_start().strip_prefix(prefix))
+    {
+        job.append("  • ", 0., normal.clone());
+        text = rest;
+    } else if let Some((number, rest)) = line.trim_start().split_once(['.', ')'])
+        && (1..=9).contains(&number.len())
+        && number.chars().all(|c| c.is_ascii_digit())
+        && rest.starts_with(char::is_whitespace)
+    {
+        job.append(&format!("  {number}. "), 0., normal.clone());
+        text = rest.trim_start();
+    }
+    while let Some((before, tail)) = text.split_once('`')
+        && let Some((code, after)) = tail.split_once('`')
+    {
+        job.append(before, 0., normal.clone());
+        let mut fmt = normal.clone();
+        fmt.font_id = egui::FontId::monospace(size);
+        fmt.background = p.surface;
+        fmt.color = p.accent;
+        job.append(code, 0., fmt);
+        text = after;
+    }
+    job.append(text, 0., normal);
+    job
+}
+#[test]
+fn markdown_headings_lists_and_code() {
+    let p = theme::palette(&Config::default());
+    assert_eq!(markdown_line("## Ação", 14., p).text, "Ação");
+    assert_eq!(markdown_line("12) ação", 14., p).text, "  12. ação");
+    assert_eq!(markdown_line("1.23 `literal", 14., p).text, "1.23 `literal");
+    let job = markdown_line("- `ç ã é🙂`", 14., p);
+    assert_eq!(job.text, "  • ç ã é🙂");
+    assert!(
+        job.sections
+            .iter()
+            .any(|s| s.format.background == p.surface)
+    );
+}
 fn transcript(
     ui: &mut Ui,
     c: &Config,
@@ -577,20 +672,30 @@ fn transcript(
                 ui.colored_label(palette.warning, message(&s.ai_truncated, "file", name));
             }
         } else {
-            for (i, part) in m.content.split(FENCE).enumerate() {
-                if i % 2 == 0 {
-                    if !part.is_empty() {
-                        ui.label(RichText::new(part).monospace().color(palette.fg));
+            for part in markdown(&m.content) {
+                let code = match part {
+                    Markdown::Line(line) => {
+                        if line.is_empty() {
+                            ui.add_space(5.);
+                        } else {
+                            ui.add(
+                                egui::Label::new(markdown_line(line, c.ui_font_size, palette))
+                                    .wrap(),
+                            );
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                let code = part.split_once('\n').map_or(part, |(_, body)| body);
+                    Markdown::Code(code) => code,
+                };
                 egui::Frame::new()
                     .stroke((1., palette.border))
                     .inner_margin(6)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
+                            if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
+                                ui.ctx().copy_text(code.into());
+                            }
                             if widgets::tool_text(ui, c, &s.ai_insert).clicked() {
                                 edit = Some(Edit::Insert(code.into()));
                             }
@@ -645,7 +750,123 @@ fn load_saved_tabs_without_keys_or_drafts() {
     assert_eq!(restored.tabs[1].history.model, c.ai_model);
 }
 
-const FENCE: &str = "```";
+#[test]
+fn fences_preserve_unicode_crlf_and_unclosed_bodies() {
+    use Markdown::{Code, Line};
+    let input = "Ação ``` inline\r\n````tex\r\nç ã é 🙂\r\n```\r\n````\r\nfim\n~~~\nsem fim🙂";
+    assert_eq!(
+        markdown(input).collect::<Vec<_>>(),
+        [
+            Line("Ação ``` inline"),
+            Code("ç ã é 🙂\r\n```\r\n"),
+            Line("fim"),
+            Code("sem fim🙂")
+        ]
+    );
+    assert_eq!(markdown("```tex\nç 🙂").next(), Some(Code("ç 🙂")));
+    assert_eq!(markdown("```tex").next(), Some(Code("")));
+}
+
+#[test]
+fn insert_button_applies_fenced_code_at_unicode_cursor() {
+    for style in ["tui", "modern_gui"] {
+        let ctx = egui::Context::default();
+        let c = Config {
+            ui_style: style.into(),
+            ..Default::default()
+        };
+        let s = Strings::default();
+        let messages = [Message::new("assistant", "```tex\nç ã é 🙂\n```".into())];
+        let frame = |events| {
+            let mut edit = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    edit = transcript(ui, &c, &s, &messages, true);
+                },
+            );
+            out.textures_delta.clear();
+            (edit, out.shapes)
+        };
+        let pos = frame(vec![])
+            .1
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(&s.ai_insert) => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        let edit = frame(vec![
+            egui::Event::PointerMoved(pos),
+            click(true),
+            click(false),
+        ])
+        .0
+        .unwrap();
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "🙂é\r\nfim");
+        b.move_to(1, true);
+        edit.apply(&mut b);
+        assert_eq!(b.rope.to_string(), "🙂ç ã é 🙂\r\né\r\nfim");
+    }
+}
+
+#[test]
+fn multiline_prompt_sends_only_on_plain_enter() {
+    let ctx = egui::Context::default();
+    let mut text = String::new();
+    let mut candidates = Candidates::default();
+    let mut frame = |events, focus| {
+        let mut send = false;
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                send = prompt(
+                    ui,
+                    &mut text,
+                    &mut candidates,
+                    &Strings::default(),
+                    &Project::default(),
+                    focus,
+                );
+            },
+        )
+        .textures_delta
+        .clear();
+        send
+    };
+    let enter = |modifiers| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    assert!(!frame(vec![], true));
+    assert!(!frame(
+        vec![
+            egui::Event::Text("ç ã é 🙂".into()),
+            enter(egui::Modifiers::SHIFT),
+            egui::Event::Text("2\n3\n4\n5\n6".into())
+        ],
+        false
+    ));
+    assert!(frame(vec![enter(egui::Modifiers::NONE)], false));
+    assert_eq!(text, "ç ã é 🙂\n2\n3\n4\n5\n6");
+}
 
 fn estimate(tab: &Tab, c: &Config, b: &DocumentBuffer) -> usize {
     let context = if c.ai_include_active_context && b.kind == BufferKind::Tex {
@@ -695,7 +916,7 @@ fn prompt(
             TextEdit::multiline(text)
                 .id(id)
                 .hint_text(&s.ai_prompt)
-                .desired_rows(3)
+                .desired_rows(5)
                 .desired_width(f32::INFINITY)
                 .show(ui)
         })

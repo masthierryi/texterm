@@ -4235,7 +4235,7 @@ dependencies = [
 
 [[package]]
 name = "texterm"
-version = "0.1.0"
+version = "0.2.0-alpha.2"
 dependencies = [
  "arboard",
  "dirs",

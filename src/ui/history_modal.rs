@@ -22,6 +22,9 @@ fn badge(version: &Snapshot) -> &'static str {
 
 // Gregorian calendar, splitting Unix days into 400-year cycles starting in March.
 fn day(days: u64) -> String {
+    format!("{} UTC", calendar_date(days))
+}
+pub(crate) fn calendar_date(days: u64) -> String {
     let z = days + 719468;
     let era = z / 146097;
     let d = z % 146097;
@@ -31,7 +34,7 @@ fn day(days: u64) -> String {
     let date = ordinal - (153 * m + 2) / 5 + 1;
     let month = (m + 2) % 12 + 1;
     let year = era * 400 + y + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{date:02} UTC")
+    format!("{year:04}-{month:02}-{date:02}")
 }
 
 fn changed_files(version: &Snapshot, prev: Option<&Snapshot>) -> usize {

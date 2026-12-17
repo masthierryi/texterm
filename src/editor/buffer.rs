@@ -21,6 +21,7 @@ pub struct DocumentBuffer {
     pub rope: Rope,
     pub cursor: usize,
     pub selection: Option<usize>,
+    typing: Option<(usize, std::time::Instant)>,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     saved: Rope,
@@ -43,7 +44,31 @@ struct Snapshot {
     collapsed: std::collections::BTreeSet<usize>,
 }
 
+pub fn drag_target(clip: egui::Rect, pos: egui::Pos2) -> (egui::Pos2, f32) {
+    let edge = 16_f32.min(clip.height() / 2.);
+    let speed = (clip.top() + edge - pos.y).max(0.) - (pos.y - clip.bottom() + edge).max(0.);
+    (clip.clamp(pos), (speed * 0.3).clamp(-9., 9.))
+}
+#[test]
+fn drag_outside_across_blank_lines() {
+    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "çã\r\n\r\né🙂");
+    let rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(80., 60.));
+    for (y, target, expected) in [(90., 100, 8), (30., 5, 4), (-20., 0, 0)] {
+        let (p, speed) = drag_target(rect, egui::pos2(110., y));
+        assert!(rect.contains(p));
+        assert_eq!(speed.signum(), (30.0 - y).signum());
+        b.drag_to(1, target);
+        assert_eq!((b.selection, b.cursor), (Some(1), expected));
+    }
+}
 impl DocumentBuffer {
+    pub fn drag_to(&mut self, anchor: usize, target: usize) {
+        self.cursor = target.min(self.len());
+        self.cursor = self.cursor.min(self.line_end(self.line()));
+        let anchor = anchor.min(self.len());
+        self.selection = Some(anchor.min(self.line_end(self.rope.char_to_line(anchor))));
+        self.typing = None;
+    }
     pub fn new(path: Option<PathBuf>, kind: BufferKind, text: &str) -> Self {
         let rope = Rope::from_str(text);
         Self {
@@ -56,6 +81,7 @@ impl DocumentBuffer {
             rope,
             cursor: 0,
             selection: None,
+            typing: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             dirty: false,
@@ -121,7 +147,11 @@ impl DocumentBuffer {
             self.rope.write_to(&mut file)?;
             io::Write::flush(&mut file)
         })?;
+        self.finish_save(path)
+    }
+    pub fn finish_save(&mut self, path: PathBuf) -> io::Result<()> {
         self.path = Some(path);
+        self.typing = None;
         self.saved = self.rope.clone();
         self.dirty = false;
         self.review_snapshot = false;
@@ -169,10 +199,21 @@ impl DocumentBuffer {
     }
 
     pub fn move_to(&mut self, position: usize, extend: bool) {
+        self.typing = None;
         self.selection = extend.then_some(self.selection.unwrap_or(self.cursor));
         self.cursor = position.min(self.len());
     }
 
+    pub fn reveal_position(&mut self, pos: usize) {
+        self.move_to(pos, false);
+        if !self.collapsed.is_empty() {
+            let line = self.line();
+            let folds = self.cached_folds();
+            self.collapsed.retain(|start| {
+                !(*start < line && folds.get(start).is_some_and(|end| line <= *end))
+            });
+        }
+    }
     pub fn vertical(&mut self, offset: isize, extend: bool) {
         let mut target = self
             .line()
@@ -211,6 +252,7 @@ impl DocumentBuffer {
     }
 
     fn checkpoint(&mut self) {
+        self.typing = None;
         if self.undo_stack.len() == 256 {
             self.undo_stack.remove(0);
         }
@@ -219,6 +261,7 @@ impl DocumentBuffer {
     }
 
     fn restore(&mut self, state: Snapshot) {
+        self.typing = None;
         self.snippet_session = Default::default();
         self.review_snapshot = state.review_snapshot;
         self.rope = state.rope;
@@ -316,11 +359,16 @@ impl DocumentBuffer {
     }
 
     pub fn insert(&mut self, text: &str, width: usize) {
+        self.insert_edit(text, width, false);
+    }
+    fn insert_edit(&mut self, text: &str, width: usize, join: bool) {
         if text.is_empty() {
             return;
         }
         let text = self.normalize_newlines(text);
-        self.checkpoint();
+        if !join {
+            self.checkpoint();
+        }
         self.edit(self.selected(), &text);
         if self.kind == BufferKind::Tex
             && !text.contains('\n')
@@ -345,7 +393,7 @@ impl DocumentBuffer {
         }
     }
 
-    pub fn type_text(&mut self, text: &str, width: usize) {
+    pub fn type_text(&mut self, text: &str, width: usize, smart: bool) {
         if self.kind == BufferKind::Tex && text.len() == 1 && self.selected().is_empty() {
             let c = text.chars().next().unwrap();
             let escaped = self
@@ -386,7 +434,18 @@ impl DocumentBuffer {
                 return;
             }
         }
-        self.insert(text, width);
+        let word = smart
+            && self.selected().is_empty()
+            && text.chars().count() == 1
+            && text.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let now = std::time::Instant::now();
+        let join = word
+            && self.typing.is_some_and(|(cursor, time)| {
+                cursor == self.cursor
+                    && now.duration_since(time) < std::time::Duration::from_millis(500)
+            });
+        self.insert_edit(text, width, join);
+        self.typing = word.then_some((self.cursor, now));
     }
 
     fn selected_lines(&self) -> (usize, usize) {
@@ -496,14 +555,19 @@ impl DocumentBuffer {
     }
 
     pub fn enter(&mut self, width: usize) {
+        self.enter_line(width, false);
+    }
+    pub fn enter_line(&mut self, width: usize, list_item: bool) {
         let range = self.selected();
         let line = self.rope.char_to_line(range.start);
         let prefix = self
             .rope
             .slice(self.rope.line_to_char(line)..range.start)
             .to_string();
-        let leading = prefix.len() - prefix.trim_start_matches([' ', '\t']).len();
-        let mut indent = prefix[..leading].to_owned();
+        let mut indent: String = prefix
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect();
         if self.kind == BufferKind::Tex {
             let mut state = Indentation::default();
             for previous in self.rope.lines().take(line) {
@@ -512,7 +576,12 @@ impl DocumentBuffer {
             let before = state.depth(prefix.trim_start());
             state.advance(&prefix);
             let after = state.depth("");
-            if after > before {
+            if state.nesting.last().is_some_and(is_list) {
+                // Keep the actual row indentation, including tabs and custom list spacing.
+                if list_item {
+                    indent.push_str(r"\item ");
+                }
+            } else if after > before {
                 indent.push_str(&" ".repeat((after - before) * width));
             }
         }
@@ -663,6 +732,28 @@ impl Indentation {
     }
 }
 
+#[test]
+fn typing_transactions() {
+    for smart in [true, false] {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        for s in ["🙂", " ", "ç", "ã", "é"] {
+            b.type_text(s, 2, smart);
+        }
+        b.undo();
+        assert_eq!(b.rope.to_string(), if smart { "🙂 " } else { "🙂 çã" });
+        b.redo();
+        b.enter(2);
+        b.undo();
+        assert_eq!(b.rope.to_string(), "🙂 çãé");
+        b.type_text("x", 2, smart);
+        if let Some((_, time)) = &mut b.typing {
+            *time -= std::time::Duration::from_secs(1);
+        }
+        b.type_text("y", 2, smart);
+        b.undo();
+        assert_eq!(b.rope.to_string(), "🙂 çãéx");
+    }
+}
 fn is_list(scope: &Scope) -> bool {
     matches!(scope, Scope::Environment { name, .. } if matches!(name.as_str(), "itemize" | "enumerate"))
 }

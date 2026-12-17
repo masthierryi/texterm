@@ -15,6 +15,7 @@ git_source_control = "F10 | Ctrl+Shift+G"
 open_cheatsheets = "F11"
 toggle_menu = "F2"
 toggle_status_bar = "F3"
+toggle_word_wrap = "Alt+Z"
 open_snippets = ""
 open_keybinds = ""
 open_settings = "Ctrl+,"
@@ -143,6 +144,7 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("editor", "inline_accept", Action::InlineAccept),
     ("global", "toggle_menu", Action::ToggleMenu),
     ("global", "toggle_status_bar", Action::Status(None)),
+    ("global", "toggle_word_wrap", Action::Wrap),
     ("global", "open_snippets", Action::SnippetRef),
     ("global", "open_keybinds", Action::KeyRef),
     ("global", "open_settings", Action::Settings),
@@ -351,7 +353,7 @@ impl Bindings {
             key,
             pressed: true,
             modifiers,
-            repeat: false,
+            repeat,
             ..
         } = event
         else {
@@ -370,6 +372,9 @@ impl Bindings {
             _ => *key,
         };
         self.entries.iter().find_map(|(a, chord)| {
+            if *repeat && !matches!(a, Action::Undo | Action::Redo) {
+                return None;
+            }
             if vim_normal
                 && matches!(
                     a,
@@ -484,6 +489,7 @@ fn upgrade(existing: &str) -> io::Result<String> {
             "toggle_render",
             "toggle_project_tree",
             "toggle_problems",
+            "toggle_word_wrap",
         ] {
             let default = defaults["global"][key].as_str().unwrap();
             let old = default.split_once(" | ").map(|(first, _)| first);
@@ -803,4 +809,48 @@ fn function_key_layout_migrates_untouched_defaults_only() {
     assert_eq!(keys.chord(Action::KeyRef), "Alt+K");
     assert_eq!(keys.pdf_chords(PdfAction::Help), "?");
     assert_eq!(upgrade(&upgraded).unwrap(), upgraded);
+}
+
+#[test]
+fn word_wrap_alt_z_is_unique_and_editable_round_trip() {
+    use egui::{Event, Key, Modifiers};
+    let keys = Bindings::parse(TEMPLATE).unwrap();
+    let upgraded = upgrade("[global]\ntoggle_status_bar='F3'\n").unwrap();
+    assert!(upgraded.contains("toggle_word_wrap = \"Alt+Z\""));
+    assert_eq!(keys.chord(Action::Wrap), "Alt+Z");
+    assert_eq!(
+        keys.entries
+            .iter()
+            .filter(|(_, chord)| chord.split('|').any(|part| part.trim() == "Alt+Z"))
+            .count(),
+        1
+    );
+    let event = Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::ALT,
+    };
+    for vim in [false, true] {
+        assert_eq!(keys.shortcut(&event, vim), Some(Action::Wrap));
+    }
+    let mut doc = TEMPLATE.parse::<toml_edit::DocumentMut>().unwrap();
+    doc["global"]["toggle_word_wrap"] = toml_edit::value("Alt+W");
+    let custom = Bindings::parse(&doc.to_string()).unwrap();
+    assert_eq!(custom.chord(Action::Wrap), "Alt+W");
+    assert_eq!(
+        Bindings::parse(&upgrade(&doc.to_string()).unwrap())
+            .unwrap()
+            .chord(Action::Wrap),
+        "Alt+W"
+    );
+    assert_eq!(custom.shortcut(&event, false), None);
+    doc["global"]["toggle_word_wrap"] = toml_edit::value("");
+    assert_eq!(
+        Bindings::parse(&doc.to_string())
+            .unwrap()
+            .chord(Action::Wrap),
+        ""
+    );
 }

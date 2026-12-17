@@ -117,13 +117,15 @@ fn measure(mut work: impl FnMut() -> io::Result<()>) -> io::Result<f64> {
     Ok(median(times))
 }
 
-fn layout(source: &str) {
+pub fn layout(source: &str, report: bool) {
     use crate::editor::{
         buffer::{BufferKind, DocumentBuffer},
         folding::Projection,
     };
     use crate::preview::renderer::{HeightMap, Preview, Style};
     let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, source);
+    // Leave the final empty line active so the first line can be an outline.
+    buffer.move_to(buffer.len(), false);
     let mut view = Projection::new(&mut buffer);
     let mut preview = Preview::default();
     let mut cards = preview.cards(&buffer, &mut view).to_vec();
@@ -142,17 +144,34 @@ fn layout(source: &str) {
         files: &[],
     };
     let ctx = egui::Context::default();
-    let mut heights = HeightMap::new(buffer.rope.len_lines(), 20.);
+    let rows = view.display_line(buffer.rope.len_lines());
+    let mut heights = HeightMap::new(rows, 20.);
     let mut output = ctx.run_ui(Default::default(), |ui| {
         ui.scope(|ui| {
             preview.measure(ui, &mut cards, &style, 800., 20.);
             for card in &cards {
-                heights.set(card.start, card.height);
+                let start = view.display_line(card.start);
+                let end = view.display_line(card.end);
+                heights.set(end, heights.block_line(end, start, end, card.height));
             }
             heights.commit();
         });
     });
     output.textures_delta.clear();
+    if report {
+        println!("height {}", heights.top(rows));
+        for card in &cards {
+            for target in card.outline_targets() {
+                let row = view.display_line(target);
+                println!(
+                    "jump {} row {} source {}",
+                    target + 1,
+                    row + 1,
+                    view.source_line(row) + 1
+                );
+            }
+        }
+    }
     std::hint::black_box((cards, heights));
 }
 
@@ -240,7 +259,7 @@ pub fn run(path: &Path) -> io::Result<()> {
     })?;
     println!("| Config + theme + snippet load | {load:.3} ms |");
     let fast = measure(|| {
-        layout(&source);
+        layout(&source, false);
         Ok(())
     })?;
     println!("| Fast Mode HeightMap + math layout | {fast:.3} ms |");

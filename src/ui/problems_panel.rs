@@ -7,6 +7,25 @@ use crate::{
 };
 use egui::{Ui, pos2};
 impl Diagnostic {
+    pub fn target(&self, main: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+        let path = self.path.as_ref()?;
+        if path.is_absolute() {
+            return Some(path.clone());
+        }
+        let nested = main
+            .and_then(std::path::Path::parent)
+            .map(|dir| dir.join(path));
+        nested
+            .map(|p| {
+                if !p.is_file() && p.extension().is_none() && p.with_extension("tex").is_file() {
+                    p.with_extension("tex")
+                } else {
+                    p
+                }
+            })
+            .filter(|p| p.is_file() || !path.is_file())
+            .or_else(|| Some(path.clone()))
+    }
     pub fn position(&self, b: &DocumentBuffer) -> usize {
         let line = self.line.saturating_sub(1).min(b.rope.len_lines() - 1);
         b.line_range(line)
@@ -59,9 +78,10 @@ pub fn panel(
     s: &Strings,
     config: &crate::config::Config,
     compiler: &mut bool,
-    log: &str,
+    output: (&str, &str),
     base: Option<&std::path::Path>,
 ) -> (bool, Option<Diagnostic>) {
+    let (log, summary) = output;
     let p = crate::theme::palette(config);
     let mut selected = None;
     let count = items.iter().filter(|d| d.compiler).count();
@@ -84,7 +104,7 @@ pub fn panel(
         }
         if *compiler {
             if widgets::tool_text(ui, config, &s.copy_log).clicked() {
-                ui.ctx().copy_text(log.to_owned());
+                ui.ctx().copy_text(format!("{summary}\n{log}"));
             }
         } else if widgets::tool_text(ui, config, &s.copy_all).clicked() {
             ui.ctx().copy_text(
@@ -97,6 +117,10 @@ pub fn panel(
         }
         close
     });
+    if *compiler && !summary.is_empty() {
+        ui.add(egui::Label::new(summary).truncate())
+            .on_hover_text(summary);
+    }
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .id_salt(("issues", *compiler))
@@ -130,21 +154,30 @@ pub fn panel(
                                     .sense(egui::Sense::click()),
                                 )
                             });
+                        let mut row = pill.response.rect;
                         if pill.inner.clicked() {
                             selected = Some(d.clone());
                         }
                         for text in [&d.location(base), &d.message] {
-                            if ui
-                                .add(
-                                    egui::Label::new(text)
-                                        .extend()
-                                        .selectable(true)
-                                        .sense(egui::Sense::click()),
-                                )
-                                .clicked()
-                            {
+                            let label = ui.add(
+                                egui::Label::new(text)
+                                    .extend()
+                                    .selectable(true)
+                                    .sense(egui::Sense::click()),
+                            );
+                            row = row.union(label.rect);
+                            if label.clicked() {
                                 selected = Some(d.clone());
                             }
+                        }
+                        row.max.x = row.right().max(ui.clip_rect().right());
+                        if ui.rect_contains_pointer(row)
+                            && ui.input(|i| {
+                                i.pointer.primary_clicked()
+                                    && i.pointer.press_origin().is_some_and(|p| row.contains(p))
+                            })
+                        {
+                            selected = Some(d.clone());
                         }
                         ui.end_row();
                     }
@@ -250,6 +283,73 @@ impl PaneCache {
     }
 }
 
+#[test]
+fn diagnostic_click_nested_unicode() {
+    let d = Diagnostic {
+        path: Some("sub/a.tex".into()),
+        line: 2,
+        column: 3,
+        warning: false,
+        message: String::new(),
+        compiler: true,
+        length: 1,
+    };
+    let ctx = egui::Context::default();
+    let render = |events| {
+        let mut hit = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                hit = panel(
+                    ui,
+                    std::slice::from_ref(&d),
+                    &Strings::default(),
+                    &Default::default(),
+                    &mut false,
+                    ("", ""),
+                    None,
+                )
+                .1;
+            },
+        );
+        out.textures_delta.clear();
+        (out, hit)
+    };
+    render(vec![]);
+    let out = render(vec![]).0;
+    let pos = out
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text().contains("a.tex") => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    render(vec![egui::Event::PointerMoved(pos), button(true)]);
+    let d = render(vec![button(false)])
+        .1
+        .expect("click selects nested file");
+    let path = d.target(Some(std::path::Path::new("book/main.tex")));
+    assert_eq!(path, Some("book/sub/a.tex".into()));
+    let b = DocumentBuffer::new(path, crate::editor::buffer::BufferKind::Tex, "🙂\r\nçãé");
+    assert_eq!(b.rope.char(d.position(&b)), 'é');
+    let mut warning = d;
+    warning.warning = true;
+    warning.column = usize::MAX;
+    warning.line = 1;
+    assert_eq!(warning.position(&b), 1);
+}
 #[test]
 fn clipboard_uses_relative_paths_and_live_columns() {
     let mut d = Diagnostic {

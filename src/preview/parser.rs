@@ -1,5 +1,6 @@
 use crate::snippets::context::display_math;
 use ropey::Rope;
+use std::path::{Path, PathBuf};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +28,10 @@ pub struct Metadata {
     pub alignment: Option<bool>,
     pub number: Option<usize>,
     pub rows: Vec<EquationRow>,
+    pub equation_source: String,
     pub first_note: usize,
     pub adjacent: bool,
+    pub outline_files: Vec<Option<PathBuf>>,
 }
 #[derive(Debug)]
 pub struct Statement {
@@ -65,8 +68,13 @@ pub enum ColAlign {
     Center,
     Right,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ListItem {
+    pub line: usize,
+    pub last: usize,
+    // End of this item including nested lists. A continuation has no new marker.
+    pub item_end: Option<usize>,
+    pub depth: usize,
     pub label: Option<Vec<InlineSpan>>,
     pub body: Vec<InlineSpan>,
 }
@@ -146,8 +154,9 @@ pub enum Kind {
         body: Vec<InlineSpan>,
     },
     TikzPlaceholder {
-        line_count: usize,
+        caption: Option<String>,
     },
+    Outline(Vec<(usize, u8, Vec<InlineSpan>)>),
     ListBlock {
         ordered: bool,
         items: Vec<ListItem>,
@@ -165,6 +174,8 @@ pub struct Block {
 }
 #[derive(Default)]
 pub struct Parser {
+    document: Option<PathBuf>,
+    revision: u64,
     previous: Option<Rope>,
     blocks: Vec<Block>,
     cache: HashMap<String, Arc<Kind>>,
@@ -253,6 +264,26 @@ fn strip_labels(mut s: &str) -> String {
 pub fn inline(s: &str) -> Vec<InlineSpan> {
     parse_inline(s, 0)
 }
+
+// Each emitted glyph retains its original character span. Byte boundaries
+// come only from the UTF-8 iterator, never from a galley cursor.
+pub(super) fn projected_chars(
+    s: &str,
+) -> impl Iterator<Item = (char, std::ops::Range<usize>)> + '_ {
+    let mut chars = s.chars();
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        let start = index;
+        let (glyph, count) = if let Some(accent) = crate::compiler::synctex::accent(chars.clone()) {
+            chars.nth(accent.1 - 1);
+            accent
+        } else {
+            (chars.next()?, 1)
+        };
+        index += count;
+        Some((glyph, start..index))
+    })
+}
 fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     use InlineSpan::*;
     if depth > 24 {
@@ -274,27 +305,57 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
             break;
         }
         if let Some(rest) = s.strip_prefix('\\') {
+            if let Some((glyph, count)) = crate::compiler::synctex::accent(s.chars()) {
+                let mut chars = s.chars();
+                chars.nth(count - 1);
+                s = chars.as_str();
+                let n = s.find(['$', '\\']).unwrap_or(s.len());
+                let suffix = s[..n].replace('\n', " ");
+                s = &s[n..];
+                if let Some(Text(text)) = spans.last_mut() {
+                    text.push(glyph);
+                    text.push_str(&suffix);
+                } else {
+                    spans.push(Text(format!("{glyph}{suffix}")));
+                }
+                continue;
+            }
             let n = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
             let cmd = &rest[..n];
             let tail = &rest[n..];
+            if cmd == "today" {
+                let days = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs()
+                    / 86400;
+                spans.push(Text(crate::ui::history_modal::calendar_date(days)));
+                s = tail;
+                continue;
+            }
             if matches!(
                 cmd,
-                "noindent"
+                "hspace"
+                    | "vspace"
+                    | "vfill"
                     | "clearpage"
                     | "newpage"
-                    | "centering"
-                    | "raggedright"
                     | "smallskip"
                     | "medskip"
                     | "bigskip"
             ) {
-                s = tail.trim_start();
+                let next = if matches!(cmd, "hspace" | "vspace") {
+                    arg(tail.trim_start_matches('*').trim_start()).map_or(tail, |(_, next)| next)
+                } else {
+                    tail
+                };
+                let literal = s.strip_suffix(next).unwrap_or(s);
+                spans.push(Styled("spacing".into(), vec![Text(literal.into())]));
+                s = next;
                 continue;
             }
-            if matches!(cmd, "hspace" | "vspace")
-                && let Some((_, rest)) = arg(tail.trim_start_matches('*'))
-            {
-                s = rest;
+            if matches!(cmd, "noindent" | "centering" | "raggedright") {
+                s = tail.trim_start();
                 continue;
             }
             if n != 0
@@ -302,7 +363,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
             {
                 let mut end = next;
                 let span = match cmd {
-                    "textbf" | "textit" | "emph" | "texttt" | "underline" => {
+                    "fbox" | "textbf" | "textit" | "emph" | "texttt" | "underline" => {
                         Styled(cmd.into(), parse_inline(value, depth + 1))
                     }
                     "textcolor" | "href" => {
@@ -455,12 +516,181 @@ fn figure(mut s: &str) -> Kind {
             sub: false,
         });
     }
+    if images.is_empty() && outer.contains(r"\includegraphics") {
+        images.push(Picture {
+            path: "?".into(),
+            caption: None,
+            sub: false,
+        });
+    }
     Kind::FigureBlock {
         images,
         caption: command(&outer, r"\caption"),
     }
 }
-fn environment(name: &str, body: &str, count: usize) -> Option<Kind> {
+fn list_tokens(body: &str) -> impl Iterator<Item = (usize, &'static str)> + '_ {
+    body.match_indices('\\').filter_map(|(offset, _)| {
+        if escaped(body, offset) {
+            return None;
+        }
+        let tail = &body[offset..];
+        [
+            r"\begin{itemize}",
+            r"\begin{enumerate}",
+            r"\end{itemize}",
+            r"\end{enumerate}",
+            r"\item",
+        ]
+        .into_iter()
+        .find(|t| {
+            tail.strip_prefix(t).is_some_and(|rest| {
+                *t != r"\item" || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            })
+        })
+        .map(|token| (offset, token))
+    })
+}
+
+// Multiple items may share one physical row. Keep pointer and edit positions
+// identical by replacing hidden control words with zero-width padding.
+pub(super) fn shared_list_row(
+    line: &str,
+    column: usize,
+    items: &[ListItem],
+) -> Option<(usize, String)> {
+    let tokens: Vec<_> = list_tokens(clean(line)).collect();
+    let starts: Vec<_> = tokens
+        .iter()
+        .filter(|(_, token)| *token == r"\item")
+        .map(|(at, _)| line[..*at].chars().count())
+        .collect();
+    if starts.len() < 2 || starts.len() != items.len() {
+        return None;
+    }
+    let active = starts
+        .partition_point(|&pos| pos <= column)
+        .saturating_sub(1);
+    let mut text: Vec<_> = line.chars().collect();
+    let mut next = 0;
+    for (at, token) in tokens {
+        let mut label = "";
+        if token == r"\item" {
+            let index = next;
+            next += 1;
+            if index == active {
+                continue;
+            }
+            label = match items[index].label.as_deref() {
+                Some([InlineSpan::Text(mark)]) => mark,
+                _ => "•",
+            };
+        }
+        let start = line[..at].chars().count();
+        let slots = &mut text[start..start + token.chars().count()];
+        slots.fill('\u{200b}');
+        for (slot, c) in slots.iter_mut().zip(label.chars()) {
+            *slot = c;
+        }
+    }
+    Some((active, text.into_iter().collect()))
+}
+
+fn list_items(body: &str, ordered: bool) -> Vec<ListItem> {
+    let mut stack = vec![(ordered, 0usize, None::<usize>)];
+    let mut items: Vec<ListItem> = vec![];
+    let mut line = 0;
+    let mut active = false;
+    let mut start = 0;
+    let segment =
+        |items: &mut Vec<ListItem>, text: &str, line: usize, active: bool, owner: Option<usize>| {
+            let last = line + text.trim_end().matches('\n').count();
+            if active && let Some(item) = items.last_mut() {
+                let (label, rest) = options(text.trim());
+                if !label.is_empty() {
+                    item.label = Some(inline(label));
+                }
+                item.body = inline(rest.trim());
+                item.last = last;
+            } else if let Some(owner) = owner
+                && !text.trim().is_empty()
+            {
+                let depth = items[owner].depth;
+                items.push(ListItem {
+                    line: line
+                        + text
+                            .chars()
+                            .take_while(|c| c.is_whitespace())
+                            .filter(|&c| c == '\n')
+                            .count(),
+                    last,
+                    item_end: None,
+                    depth,
+                    label: Some(vec![]),
+                    body: inline(text.trim()),
+                });
+            }
+        };
+    for (offset, token) in list_tokens(body) {
+        let text = &body[start..offset];
+        let owner = stack.last().unwrap().2;
+        segment(&mut items, text, line, active, owner);
+        line += text.matches('\n').count();
+        active = false;
+        if !token.starts_with(r"\begin")
+            && let Some(index) = owner
+        {
+            items[index].item_end = Some(line.saturating_sub(1).max(items[index].line));
+        }
+        start = offset + token.len();
+        if token.starts_with(r"\begin") {
+            stack.push((token.ends_with("{enumerate}"), 0, None));
+        } else if token.starts_with(r"\end") {
+            if stack.len() > 1 {
+                stack.pop();
+            }
+        } else {
+            active = true;
+            let depth = (stack.len() - 1).min(3);
+            let (numbered, n, owner) = stack.last_mut().unwrap();
+            *owner = Some(items.len());
+            *n += 1;
+            let mark = if *numbered {
+                match depth {
+                    0 => format!("{n}."),
+                    1 => format!("({})", (((*n - 1) % 26) as u8 + b'a') as char),
+                    2 => format!(
+                        "{}.",
+                        ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"]
+                            .get(*n - 1)
+                            .map_or_else(|| n.to_string(), |s| s.to_string())
+                    ),
+                    _ => format!("{}.", (((*n - 1) % 26) as u8 + b'A') as char),
+                }
+            } else {
+                ["•", "–", "◦", "▪"][depth].to_owned()
+            };
+            items.push(ListItem {
+                line,
+                last: line,
+                item_end: None,
+                depth,
+                label: Some(vec![InlineSpan::Text(mark)]),
+                body: vec![],
+            });
+        }
+    }
+    let rest = &body[start..];
+    let owner = stack.last().unwrap().2;
+    segment(&mut items, rest, line, active, owner);
+    let end = line + rest.trim_end().matches('\n').count();
+    for (_, _, index) in stack {
+        if let Some(index) = index {
+            items[index].item_end = Some(end);
+        }
+    }
+    items
+}
+fn environment(name: &str, body: &str) -> Option<Kind> {
     let (opts, rest) = options(body);
     let prop = |key: &str| -> Option<String> {
         let value = opts
@@ -476,13 +706,24 @@ fn environment(name: &str, body: &str, count: usize) -> Option<Kind> {
         )
     };
     Some(match name.trim_end_matches('*') {
+        "figure"
+            if body.contains(r"\begin{tikzpicture}")
+                && body.contains(r"\end{tikzpicture}")
+                && !body.contains(r"\includegraphics") =>
+        {
+            Kind::TikzPlaceholder {
+                caption: command(body, r"\caption"),
+            }
+        }
         "figure" => figure(body),
         "lstlisting" => Kind::ListingBlock {
             language: prop("language"),
             caption: prop("caption"),
             code: rest.trim_matches(['\n', '\r']).into(),
         },
-        "tikzpicture" => Kind::TikzPlaceholder { line_count: count },
+        "tikzpicture" => Kind::TikzPlaceholder {
+            caption: command(body, r"\caption"),
+        },
         "table" => {
             let (name, body_inner) =
                 ["tabularx", "tabular", "longtable"]
@@ -492,7 +733,7 @@ fn environment(name: &str, body: &str, count: usize) -> Option<Kind> {
                         Some((name, rest.split_once(&format!(r"\end{{{name}}}"))?.0))
                     })?;
             Kind::TableBlock {
-                grid: Box::new(environment(name, body_inner, count)?),
+                grid: Box::new(environment(name, body_inner)?),
                 caption: command(body, r"\caption"),
             }
         }
@@ -538,17 +779,7 @@ fn environment(name: &str, body: &str, count: usize) -> Option<Kind> {
         },
         "enumerate" | "itemize" | "description" => Kind::ListBlock {
             ordered: name == "enumerate",
-            items: body
-                .split(r"\item")
-                .skip(1)
-                .map(|item| {
-                    let (label, text) = options(item);
-                    ListItem {
-                        label: (!label.is_empty()).then(|| inline(label)),
-                        body: inline(text.trim()),
-                    }
-                })
-                .collect(),
+            items: list_items(body, name == "enumerate"),
         },
         _ => return None,
     })
@@ -640,7 +871,13 @@ fn parse_kind(key: &str, count: usize) -> Option<Kind> {
         }
         return Some(kind);
     }
-    if spacing(s) || matches!(s, r"\twocolumn" | r"\onecolumn") {
+    if s.starts_with(r"\includegraphics") {
+        return Some(figure(s));
+    }
+    if s == r"\tableofcontents" {
+        return Some(Kind::Outline(vec![]));
+    }
+    if (spacing(s) && !s.contains(r"\hspace")) || matches!(s, r"\twocolumn" | r"\onecolumn") {
         return Some(Kind::TextParagraph { spans: vec![] });
     }
     if matches!(s, r"\begin{document}" | r"\end{document}") {
@@ -664,7 +901,7 @@ fn parse_kind(key: &str, count: usize) -> Option<Kind> {
     }
     if let Some((name, body)) = s.strip_prefix(r"\begin").and_then(arg) {
         let body = body.strip_suffix(&format!(r"\end{{{name}}}"))?;
-        return environment(name, body, count);
+        return environment(name, body);
     }
     for (open, close) in [("$$", "$$"), (r"\[", r"\]")] {
         if let Some(body) = s.strip_prefix(open) {
@@ -1043,6 +1280,7 @@ fn index_labels(
             Kind::DisplayMath {
                 env_name, numbered, ..
             } => {
+                meta.equation_source = raw[block.start_line..=block.end_line].join("\n");
                 meta.rows = equation_rows(
                     &body.join("\n"),
                     env_name,
@@ -1096,7 +1334,96 @@ fn index_labels(
     labels
 }
 
+#[derive(Default)]
+struct Outline {
+    entries: Vec<(usize, u8, Vec<InlineSpan>)>,
+    files: Vec<Option<PathBuf>>,
+    visited: std::collections::HashSet<PathBuf>,
+}
+impl Outline {
+    fn collect(&mut self, root: &Path, path: &Path, source: &str, depth: usize) {
+        if depth > 48 || !self.visited.insert(path.to_owned()) {
+            return;
+        }
+        let mut literal: Option<String> = None;
+        for (line, raw) in source.lines().enumerate() {
+            if let Some(close) = &literal {
+                if raw.contains(close) {
+                    literal = None;
+                }
+                continue;
+            }
+            let text = clean(raw).trim();
+            if let Some((name, rest)) = text.strip_prefix(r"\begin").and_then(arg)
+                && matches!(name, "lstlisting" | "verbatim" | "minted" | "comment")
+            {
+                let close = format!(r"\end{{{name}}}");
+                if !rest.contains(&close) {
+                    literal = Some(close);
+                }
+                continue;
+            }
+            if let Some((level, tail)) = heading(text)
+                && let Some((title, _)) = arg(options(tail).1)
+            {
+                self.entries.push((line, level, inline(title)));
+                self.files.push((depth > 0).then(|| path.to_owned()));
+            }
+            for (offset, _) in text.match_indices('\\') {
+                if escaped(text, offset) {
+                    continue;
+                }
+                let command = &text[offset..];
+                let Some((name, _)) = command
+                    .strip_prefix(r"\input")
+                    .or_else(|| command.strip_prefix(r"\include"))
+                    .and_then(arg)
+                else {
+                    continue;
+                };
+                let mut file = PathBuf::from(name.trim());
+                if file.is_absolute() || name.contains([':', '\\']) {
+                    continue;
+                }
+                if file.extension().is_none() {
+                    file.set_extension("tex");
+                }
+                if !file
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("tex"))
+                {
+                    continue;
+                }
+                for base in [path.parent().unwrap_or(root), root] {
+                    let Ok(child) = base.join(&file).canonicalize() else {
+                        continue;
+                    };
+                    if !child.starts_with(root) || self.visited.contains(&child) {
+                        break;
+                    }
+                    if child.is_file()
+                        && let Ok(contents) = std::fs::read_to_string(&child)
+                    {
+                        self.collect(root, &child, &contents, depth + 1);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
 impl Parser {
+    pub(super) fn set_document(&mut self, path: Option<&Path>, revision: u64) -> bool {
+        if self.document.as_deref() == path && self.revision == revision {
+            return false;
+        }
+        self.document = path.map(Path::to_owned);
+        self.revision = revision;
+        self.previous = None;
+        true
+    }
+
     // Rope clones retain the revision identity. Only changed block bodies need new spans.
     pub fn parse(&mut self, rope: &Rope) -> &[Block] {
         if self
@@ -1163,12 +1490,9 @@ impl Parser {
             if s == r"\onecolumn" {
                 two = false;
             }
-            let kind = if matches!(
-                s,
-                r"\columnbreak" | r"\newpage" | r"\clearpage" | r"\cleardoublepage"
-            ) {
+            let kind = if matches!(s, r"\columnbreak" | r"\cleardoublepage") {
                 Arc::new(Kind::Divider {
-                    column: two && matches!(s, r"\columnbreak" | r"\newpage"),
+                    column: two && s == r"\columnbreak",
                 })
             } else if let Some(tail) = s.strip_prefix(r"\printbibliography") {
                 let (opts, _) = options(tail);
@@ -1258,19 +1582,51 @@ impl Parser {
                         .map(|r| (r, "$$".into()))
                         .or_else(|| s.strip_prefix(r"\[").map(|r| (r, r"\]".into())))
                 };
-                if let Some((first, close)) = delimiter
+                if let Some((name, _)) = env
+                    && matches!(name, "itemize" | "enumerate")
+                {
+                    let open = format!(r"\begin{{{name}}}");
+                    let close = format!(r"\end{{{name}}}");
+                    let mut depth = 0isize;
+                    let Some(last) = raw[start..].iter().position(|line| {
+                        depth += line.matches(&open).count() as isize
+                            - line.matches(&close).count() as isize;
+                        depth <= 0
+                    }) else {
+                        continue;
+                    };
+                    i = start + last + 1;
+                } else if let Some((first, close)) = delimiter
                     && split_unescaped(first, &close).is_none()
                 {
                     if missing_closers.contains(&close) {
                         continue;
                     }
-                    let Some(end) = raw[i..]
-                        .iter()
-                        .position(|l| split_unescaped(l, &close).is_some())
-                    else {
+                    let opener = env.map_or_else(
+                        || {
+                            if s.starts_with("$$") {
+                                "$$".to_owned()
+                            } else {
+                                r"\[".to_owned()
+                            }
+                        },
+                        |(name, _)| format!(r"\begin{{{name}}}"),
+                    );
+                    let Some(end) = raw[i..].iter().position(|l| {
+                        let next = l.trim_start();
+                        split_unescaped(l, &close).is_some()
+                            || (opener != "$$" && next.starts_with(&opener))
+                            || (opener == "$$" && next.starts_with("$$") && next.len() > 2)
+                    }) else {
                         missing_closers.insert(close);
                         continue;
                     };
+                    let next = raw[i + end].trim_start();
+                    if (opener != "$$" && next.starts_with(&opener))
+                        || (opener == "$$" && next.starts_with("$$") && next.len() > 2)
+                    {
+                        continue;
+                    }
                     i += end + 1;
                 }
                 // Prose stays line-local so editing one line never exposes its neighbors.
@@ -1321,6 +1677,35 @@ impl Parser {
                 meta: Arc::default(),
             });
         }
+        if self
+            .blocks
+            .iter()
+            .any(|b| matches!(&*b.kind, Kind::Outline(_)))
+        {
+            let mut outline = Outline::default();
+            if let Some(path) = self.document.as_ref().and_then(|p| p.canonicalize().ok())
+                && let Some(root) = path.parent()
+            {
+                outline.collect(root, &path, &source, 0);
+            } else {
+                for block in &self.blocks {
+                    if let Kind::Section { level, title, .. } = &*block.kind {
+                        outline
+                            .entries
+                            .push((block.start_line, *level, title.clone()));
+                    }
+                }
+            }
+            let entries = Arc::new(Kind::Outline(outline.entries));
+            for b in &mut self.blocks {
+                if matches!(&*b.kind, Kind::Outline(_)) {
+                    b.kind = entries.clone();
+                    Arc::make_mut(&mut b.meta)
+                        .outline_files
+                        .clone_from(&outline.files);
+                }
+            }
+        }
         let labels = index_labels(&mut self.blocks, &cleaned, &lines);
         if labels != self.labels {
             self.labels = labels;
@@ -1337,6 +1722,79 @@ mod tests {
     use super::*;
     use crate::i18n::Strings;
     use crate::preview::renderer::rich::reference;
+    #[test]
+    fn thesis_blocks_have_disjoint_source_ranges() {
+        let rope = Rope::from_str(include_str!("../../examples/thesis_benchmark/main.tex"));
+        let mut parser = Parser::default();
+        let blocks = parser.parse(&rope);
+        assert!(!blocks.is_empty());
+        assert!(
+            blocks
+                .windows(2)
+                .all(|pair| pair[0].end_line < pair[1].start_line)
+        );
+        assert!(
+            blocks
+                .iter()
+                .all(|b| b.start_line <= b.end_line && b.end_line < rope.len_lines())
+        );
+    }
+    #[test]
+    fn recursive_outline_is_ordered_cycle_safe_and_confined() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("chapters")).unwrap();
+        let main = root.join("main.tex");
+        let source = "\\tableofcontents\r\n\\section{ç}\r\n\\input{chapters/a}\r\n\\section{End}";
+        std::fs::write(&main, source).unwrap();
+        std::fs::write(
+            root.join("chapters/a.tex"),
+            "% \\section{ignore}\r\n\\chapter{ã}\r\n\\include{b.tex}",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("chapters/b.tex"),
+            "\\input{../main}\r\n\\input{../../escape}\r\n\\section{é 🙂}",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("escape.tex"), r"\section{outside}").unwrap();
+        let mut parser = Parser::default();
+        parser.set_document(Some(&main), 1);
+        let toc = &parser.parse(&Rope::from_str(source))[0];
+        let Kind::Outline(entries) = &*toc.kind else {
+            panic!()
+        };
+        assert_eq!(
+            entries.iter().map(|e| e.0).collect::<Vec<_>>(),
+            [1, 1, 2, 3]
+        );
+        assert!(
+            toc.meta.outline_files[2]
+                .as_ref()
+                .unwrap()
+                .ends_with("chapters/b.tex")
+        );
+        assert!(toc.meta.outline_files[3].is_none());
+    }
+    #[test]
+    fn malformed_iteration_does_not_swallow_math_or_graphics() {
+        let text = Rope::from_str(
+            r"\foreach \k in {1,2} {
+\[x_{
+\[a+b\]
+\includegraphics[width=.5\linewidth]{ç ã é 🙂.png}",
+        );
+        let mut parser = Parser::default();
+        let blocks = parser.parse(&text);
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b.start_line == 2 && matches!(&*b.kind, Kind::DisplayMath { .. }))
+        );
+        assert!(blocks.iter().any(|b| b.start_line == 3
+            && matches!(&*b.kind,Kind::FigureBlock{images,..} if images.len()==1)));
+    }
+
     #[test]
     fn document_marker_and_scoped_alignment_survive_projection() {
         let mut parser = Parser::default();
@@ -1423,6 +1881,24 @@ c &=\begin{split}a\\b\end{split}\label{split}
         }
     }
     #[test]
+    fn loose_commands_preserve_source() {
+        for command in [
+            r"\vspace*{3em}",
+            r"\hspace{1cm}",
+            r"\vfill",
+            r"\clearpage",
+            r"\newpage",
+            r"\smallskip",
+            r"\medskip",
+            r"\bigskip",
+        ] {
+            assert!(
+                matches!(parse_kind(command,1),Some(Kind::TextParagraph{spans}) if matches!(spans.as_slice(),[InlineSpan::Styled(name,children)] if name=="spacing" && matches!(children.as_slice(),[InlineSpan::Text(text)] if text==command))),
+                "{command}"
+            );
+        }
+    }
+    #[test]
     fn column_transitions_respect_paragraphs_and_local_column_counts() {
         let mut parser = Parser::default();
         let doc = Rope::from_str(
@@ -1452,7 +1928,7 @@ A\columnbreak B\columnbreak C
                 }
             })
             .collect();
-        assert_eq!(dividers, [true, true, false, false]);
+        assert_eq!(dividers, [true]);
         let mini: Vec<_> = b
             .iter()
             .filter(|b| matches!(&*b.kind, Kind::Minipages(_)))
@@ -1504,6 +1980,60 @@ A\columnbreak B\columnbreak C
         );
     }
     #[test]
+    fn four_list_levels_and_crlf_outline() {
+        let source = include_str!("../../tests/fixtures/wave_b.tex")
+            .lines()
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let mut parser = Parser::default();
+        let blocks = parser.parse(&Rope::from_str(&source));
+        let Kind::Outline(entries) = &*blocks[0].kind else {
+            panic!()
+        };
+        assert_eq!(entries.iter().map(|e| e.0).collect::<Vec<_>>(), [1, 2, 3]);
+        let Kind::ListBlock { items, .. } = &*blocks[4].kind else {
+            panic!()
+        };
+        assert_eq!(
+            items.iter().map(|i| i.depth).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 0]
+        );
+        for (item, marker) in items.iter().zip(["•", "(a)", "◦", "A.", "•"]) {
+            assert!(matches!(item.label.as_deref(), Some([InlineSpan::Text(t)]) if t == marker));
+        }
+        assert!(
+            matches!(&inline(r"\today")[..], [InlineSpan::Text(t)] if t.len() == 10 && t.matches('-').count() == 2)
+        );
+        assert!(
+            matches!(parse_kind(r"\vspace{1em}ç ã é 🙂", 1), Some(Kind::TextParagraph { spans }) if matches!(spans.last(), Some(InlineSpan::Text(t)) if t.contains('🙂')))
+        );
+    }
+
+    #[test]
+    fn prose_accents_preserve_char_and_utf8_boundaries() {
+        let text =
+            r#"🙂 ç ã é Implementa\c{c}\~ao quadril\'ateros Mec\^anica tr\^es \'{a} \c c \"u"#;
+        let projected = "🙂 ç ã é Implementação quadriláteros Mecânica três á ç ü";
+        assert!(matches!(inline(text).as_slice(), [InlineSpan::Text(s)] if s == projected));
+        let rope = Rope::from_str(text);
+        let glyphs: Vec<_> = projected_chars(text).collect();
+        assert_eq!(glyphs.iter().map(|g| g.0).collect::<String>(), projected);
+        for (glyph, span) in glyphs {
+            let source = rope.slice(span.clone()).to_string();
+            assert_eq!(
+                source.len(),
+                rope.char_to_byte(span.end) - rope.char_to_byte(span.start)
+            );
+            if span.len() > 1 {
+                assert_eq!(
+                    crate::compiler::synctex::accent(source.chars()),
+                    Some((glyph, span.len()))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn nested_styles_and_escaped_delimiters() {
         let spans = inline(
             r"\noindent\textbf{\textit{nested {words}}} \$5 $x^2$ \(a+b\)\smallskip\vspace{2em}",
@@ -1525,7 +2055,9 @@ A\columnbreak B\columnbreak C
             })
             .collect();
         assert_eq!(math, [r"$x^2$", r"\(a+b\)"]);
-        assert!(matches!(spans.last(), Some(InlineSpan::Math(_))));
+        assert!(
+            matches!(spans.as_slice(), [.., InlineSpan::Math(_), InlineSpan::Styled(a, _), InlineSpan::Styled(b, _)] if a == "spacing" && b == "spacing")
+        );
     }
     #[test]
     fn preamble_and_numbered_references_follow_revisions() {

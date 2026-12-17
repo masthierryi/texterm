@@ -29,6 +29,22 @@ fn window_icon() -> egui::IconData {
     }
 }
 
+const TRANSPARENT_VIEWPORT: bool = true;
+// Match the original transparent viewport. Let eframe choose the native
+// presentation backend and configure its surface at window creation.
+fn window_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        multisampling: 4,
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(window_icon())
+            .with_decorations(false)
+            .with_transparent(TRANSPARENT_VIEWPORT)
+            .with_inner_size([900.0, 640.0])
+            .with_min_inner_size([360.0, 240.0]),
+        ..Default::default()
+    }
+}
+
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
@@ -65,20 +81,15 @@ fn main() -> eframe::Result {
                 eprintln!("Cannot read TeX file: {error}");
                 std::process::exit(1);
             });
-            preview::parser::Parser::default().parse(&ropey::Rope::from_str(&source));
+            if args.next().is_some_and(|arg| arg == "--layout") {
+                benchmark::layout(&source, true);
+            } else {
+                preview::parser::Parser::default().parse(&ropey::Rope::from_str(&source));
+            }
             return Ok(());
         }
     }
-    let options = eframe::NativeOptions {
-        multisampling: 4,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(window_icon())
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([360.0, 240.0]),
-        ..Default::default()
-    };
+    let options = window_options();
     let (mut config, first_launch, config_error) = config::Config::start();
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);

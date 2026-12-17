@@ -1,6 +1,6 @@
 //! Window backdrop: Windows DWM glass (Acrylic / Mica) and a procedural grain overlay.
 use crate::config::Config;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use crate::config::WindowBackdrop;
 
 const GRAIN: usize = 128;
@@ -24,26 +24,119 @@ pub fn grain_image() -> egui::ColorImage {
     }
 }
 
-/// Grain over `rect` when `backdrop_noise > 0`. The texture is created once.
+#[test]
+fn floating_fill_keeps_labels_opaque() {
+    for name in ["tui", "modern_gui"] {
+        let c = Config {
+            ui_style: name.into(),
+            window_opacity: 0.25,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        let style = ctx.global_style();
+        assert_eq!(style.visuals.text_color().a(), 255);
+        assert_eq!(egui::Frame::menu(&style).fill.a(), 255);
+        assert_eq!(
+            super::active(&c)
+                .popup_frame(&style, crate::theme::palette(&c))
+                .fill
+                .a(),
+            255
+        );
+        assert_eq!(
+            super::active(&c)
+                .modal_frame(&style, crate::theme::palette(&c))
+                .fill
+                .a(),
+            255
+        );
+    }
+}
+pub fn pane_base(c: &Config) -> egui::Color32 {
+    crate::theme::palette(c)
+        .bg
+        .to_opaque()
+        .gamma_multiply(c.window_opacity.clamp(0., 1.))
+}
+pub fn grain_around(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    hole: egui::Rect,
+    c: &Config,
+) -> egui::Shape {
+    use egui::{Rect, pos2};
+    if c.window_opacity >= 1. {
+        return egui::Shape::Noop;
+    }
+    let hole = hole.intersect(rect);
+    if !hole.is_positive() || c.backdrop_noise <= 0. {
+        return grain(ctx, rect, c);
+    }
+    let parts = [
+        Rect::from_min_max(rect.min, pos2(rect.right(), hole.top())),
+        Rect::from_min_max(pos2(rect.left(), hole.bottom()), rect.max),
+        Rect::from_min_max(pos2(rect.left(), hole.top()), hole.left_bottom()),
+        Rect::from_min_max(hole.right_top(), pos2(rect.right(), hole.bottom())),
+    ];
+    egui::Shape::Vec(parts.into_iter().map(|r| grain(ctx, r, c)).collect())
+}
+pub fn preload(ctx: &egui::Context) {
+    let id = egui::Id::new("backdrop_grain");
+    if ctx
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .is_none()
+    {
+        let texture = ctx.load_texture(
+            "backdrop_grain",
+            grain_image(),
+            egui::TextureOptions::NEAREST_REPEAT,
+        );
+        ctx.data_mut(|d| d.insert_temp(id, texture));
+    }
+}
+#[test]
+fn grain_ready_before_first_frame() {
+    let ctx = egui::Context::default();
+    preload(&ctx);
+    let c = Config {
+        backdrop_noise: 0.5,
+        ..Default::default()
+    };
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(50.));
+    let texture = || match grain(&ctx, rect, &c) {
+        egui::Shape::Mesh(m) => m.texture_id,
+        _ => panic!(),
+    };
+    let first = texture();
+    preload(&ctx);
+    assert_eq!(first, texture());
+}
+pub fn supports_mica() -> bool {
+    #[cfg(windows)]
+    {
+        windows_build() >= SYSTEM_BACKDROP_BUILD
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
     if c.backdrop_noise <= 0. || !rect.is_positive() {
         return egui::Shape::Noop;
     }
-    let id = egui::Id::new("backdrop_grain");
-    let texture = match ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        Some(t) => t,
-        None => {
-            let t = ctx.load_texture(
-                "backdrop_grain",
-                grain_image(),
-                egui::TextureOptions::NEAREST_REPEAT,
-            );
-            ctx.data_mut(|d| d.insert_temp(id, t.clone()));
-            t
-        }
+    let Some(texture) =
+        ctx.data(|d| d.get_temp::<egui::TextureHandle>(egui::Id::new("backdrop_grain")))
+    else {
+        return egui::Shape::Noop;
     };
     let ppp = ctx.pixels_per_point();
-    let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, rect.size() * ppp / GRAIN as f32);
+    let uv = egui::Rect::from_min_size(
+        (rect.min.to_vec2() * ppp / GRAIN as f32).to_pos2(),
+        rect.size() * ppp / GRAIN as f32,
+    );
     // Zero alpha makes the tint additive: grain lightens and never darkens the glass.
     let k = (c.backdrop_noise.clamp(0., 1.) * 0.12 * 255.) as u8;
     let tint = egui::Color32::from_rgba_premultiplied(k, k, k, 0);
@@ -145,6 +238,72 @@ fn windows_build() -> u32 {
 #[cfg(windows)]
 const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 
+// Only system materials need a full glass frame. Plain alpha uses winit's
+// transparent client area, including legacy Solid configs below 100%.
+#[cfg(any(windows, test))]
+fn client_composition(c: &Config, system_materials: bool) -> (i32, bool) {
+    match c.window_backdrop {
+        WindowBackdrop::Mica | WindowBackdrop::Acrylic => {
+            (if system_materials { -1 } else { 0 }, false)
+        }
+        WindowBackdrop::PlainAlpha | WindowBackdrop::Solid => (0, c.needs_alpha()),
+    }
+}
+
+#[test]
+fn frame_tracks_live_backdrop_switches() {
+    use WindowBackdrop::*;
+    for (mode, opacity, modern, transparent) in [
+        (Solid, 1., 0, false),
+        (PlainAlpha, 0.45, 0, true),
+        (PlainAlpha, 1., 0, true),
+        (Solid, 0.45, 0, true),
+        (Mica, 1., -1, false),
+        (Acrylic, 0.45, -1, false),
+    ] {
+        let c = Config {
+            window_backdrop: mode,
+            window_opacity: opacity,
+            ..Default::default()
+        };
+        assert_eq!(client_composition(&c, true), (modern, transparent));
+        assert_eq!(client_composition(&c, false), (0, transparent));
+    }
+}
+
+// Restore the same empty region winit installs for with_transparent(true).
+// Changing a native material can reset it after the window was created.
+#[cfg(windows)]
+fn transparent_client(hwnd: windows_sys::Win32::Foundation::HWND, enable: bool) {
+    use windows_sys::Win32::Graphics::{
+        Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
+        Gdi::{CreateRectRgn, DeleteObject},
+    };
+    // SAFETY: hwnd belongs to the UI thread. DWM copies the region during
+    // the call, so it is safe to release our GDI handle immediately after.
+    unsafe {
+        let mut settings = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE,
+            fEnable: i32::from(enable),
+            ..Default::default()
+        };
+        if enable {
+            settings.hRgnBlur = CreateRectRgn(0, 0, -1, -1);
+            if settings.hRgnBlur.is_null() {
+                return;
+            }
+            settings.dwFlags |= DWM_BB_BLURREGION;
+        }
+        let result = DwmEnableBlurBehindWindow(hwnd, &settings);
+        if enable {
+            DeleteObject(settings.hRgnBlur);
+        }
+        if result < 0 {
+            eprintln!("DWM client transparency failed ({result:#x})");
+        }
+    }
+}
+
 /// Applies the backdrop. Translucency comes from per-pixel swapchain alpha so
 /// text and icons stay crisp.
 #[cfg(windows)]
@@ -164,11 +323,18 @@ pub fn apply(c: &Config) {
     strip_native_caption(hwnd);
     let palette = crate::theme::palette(c);
     let dark = i32::from(palette.bg.r() < 128);
-    let needs_alpha = c.window_backdrop != WindowBackdrop::Solid || c.window_opacity < 0.999;
     let win11 = windows_build() >= SYSTEM_BACKDROP_BUILD;
 
     // SAFETY: hwnd belongs to this process' live eframe window; pointers outlive the calls.
     unsafe {
+        // DWMWA_COLOR_NONE suppresses the DWM border in both activation states.
+        let none = 0xffff_fffeu32;
+        DwmSetWindowAttribute(
+            hwnd,
+            windows_sys::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR as u32,
+            (&none as *const u32).cast(),
+            4,
+        );
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -177,16 +343,19 @@ pub fn apply(c: &Config) {
         );
     }
 
+    let (extend, transparent) = client_composition(c, win11);
+    if !transparent {
+        transparent_client(hwnd, false);
+    }
+    let margins = MARGINS {
+        cxLeftWidth: extend,
+        cxRightWidth: extend,
+        cyTopHeight: extend,
+        cyBottomHeight: extend,
+    };
     if win11 {
-        let extend = if needs_alpha { -1 } else { 0 };
-        let margins = MARGINS {
-            cxLeftWidth: extend,
-            cxRightWidth: extend,
-            cyTopHeight: extend,
-            cyBottomHeight: extend,
-        };
         let kind = match c.window_backdrop {
-            WindowBackdrop::Solid => DWMSBT_NONE,
+            WindowBackdrop::Solid | WindowBackdrop::PlainAlpha => DWMSBT_NONE,
             WindowBackdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
             WindowBackdrop::Mica => DWMSBT_MAINWINDOW,
         };
@@ -200,16 +369,12 @@ pub fn apply(c: &Config) {
                 4,
             );
         }
-    } else if c.window_backdrop == WindowBackdrop::Solid {
+    } else if matches!(
+        c.window_backdrop,
+        WindowBackdrop::Solid | WindowBackdrop::PlainAlpha
+    ) {
         // Windows 10 / early 11 regular per-pixel transparency (no blur).
         accent_policy(hwnd, 0, 0);
-        let extend = if needs_alpha { -1 } else { 0 };
-        let margins = MARGINS {
-            cxLeftWidth: extend,
-            cxRightWidth: extend,
-            cyTopHeight: extend,
-            cyBottomHeight: extend,
-        };
         // SAFETY: hwnd is live.
         unsafe {
             DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -217,12 +382,6 @@ pub fn apply(c: &Config) {
     } else {
         // Windows 10 Acrylic/Blur fallback: avoid extending DWM margins over WCA
         // and keep tint alpha >= 0x18 so DWM does not black out Acrylic.
-        let margins = MARGINS {
-            cxLeftWidth: 0,
-            cxRightWidth: 0,
-            cyTopHeight: 0,
-            cyBottomHeight: 0,
-        };
         // SAFETY: hwnd is live.
         unsafe {
             DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -231,6 +390,9 @@ pub fn apply(c: &Config) {
         let alpha: u32 = 0x18;
         let tint = (alpha << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
         accent_policy(hwnd, 4, tint);
+    }
+    if transparent {
+        transparent_client(hwnd, true);
     }
 }
 

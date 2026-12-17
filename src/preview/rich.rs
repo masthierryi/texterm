@@ -157,13 +157,17 @@ fn normalize(latex: &str) -> String {
     text
 }
 impl Builder<'_> {
-    pub(super) fn equations(&mut self, env: &str, width: f32, rows: &[EquationRow]) -> Drawing {
+    pub(super) fn equations(
+        &mut self,
+        env: &str,
+        width: f32,
+        rows: &[EquationRow],
+    ) -> Option<Drawing> {
         let p = self.style.palette;
         let mut d = Drawing::default();
         let mut measured = vec![];
         let mut badge_width = 0f32;
         let mut widths = Vec::<f32>::new();
-        let mut scalable = true;
         let env = env.trim_end_matches('*');
         for row in rows {
             let badge = row.right_number.map(|n| {
@@ -195,11 +199,8 @@ impl Builder<'_> {
                     cells.push(None);
                     continue;
                 }
-                let run = self
-                    .formula(cell.trim(), true, p.math, Vec2::INFINITY)
-                    .unwrap_or_else(|| self.fallback(cell));
+                let run = self.formula(cell.trim(), true, p.math, Vec2::INFINITY)?;
                 widths[i] = widths[i].max(run.drawing.size.x);
-                scalable &= run.math;
                 above = above.max(run.baseline);
                 below = below.max(run.drawing.size.y - run.baseline);
                 cells.push(Some(run));
@@ -208,7 +209,7 @@ impl Builder<'_> {
         }
         let gap = 4.;
         let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
-        let scale = if self.style.wrap && scalable {
+        let scale = if self.style.wrap {
             ((width - badge_width).max(1.) / total.max(1.)).min(1.)
         } else {
             1.
@@ -231,7 +232,7 @@ impl Builder<'_> {
             let baseline = y + (h + (above - below) * scale) * 0.5;
             for (i, cell) in cells.into_iter().enumerate() {
                 if let Some(mut run) = cell {
-                    let factor = if run.math { scale } else { 1. };
+                    let factor = scale;
                     if let Some((_, Part::Math(_, size))) = run.drawing.parts.first_mut() {
                         *size *= factor;
                         run.drawing.size *= factor;
@@ -253,7 +254,7 @@ impl Builder<'_> {
             d.size.y = d.size.y.max(y + h) + gap;
         }
         d.size.y = (d.size.y - gap).max(0.);
-        d
+        Some(d)
     }
     fn divider(&self, label: &str, width: f32) -> Drawing {
         let p = self.style.palette;
@@ -335,7 +336,7 @@ impl Builder<'_> {
             Kind::TableBlock { grid, caption: cap } => {
                 let title = caption(&s.table_name, meta.number, cap, s);
                 d.aligned(self.body(&inline(&title), width), width, self.left(4));
-                d.place(self.block(grid, width, meta), 0., d.size.y + 4.);
+                d.place(self.block(grid, width, meta, 0.), 0., d.size.y + 4.);
             }
             Kind::Algorithm {
                 caption: cap,

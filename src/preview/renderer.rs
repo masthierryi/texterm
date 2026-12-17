@@ -58,7 +58,15 @@ impl HeightMap {
             self.dirty = self.dirty.min(line);
         }
     }
+    pub(crate) fn replace_rows(&mut self, at: usize, removed: usize, inserted: usize) {
+        self.line_heights
+            .splice(at..at + removed, std::iter::repeat_n(self.base, inserted));
+        self.y_offsets.resize(self.line_heights.len() + 1, 0.);
+        self.dirty = self.dirty.min(at);
+        self.commit();
+    }
     pub fn block_line(&self, line: usize, start: usize, end: usize, height: f32) -> f32 {
+        debug_assert!(start <= end, "inverted preview row span {start}..={end}");
         if line == end {
             self.base.max(height - (end - start) as f32 * self.base)
         } else {
@@ -100,6 +108,7 @@ pub struct Preview {
 }
 type CachedDrawing = (Arc<Kind>, Arc<Metadata>, Arc<Drawing>);
 struct PreviewProjection {
+    shared: Option<(usize, Arc<str>)>,
     source: ropey::Rope,
     selected_lines: (usize, usize),
     folds: Arc<Vec<Gap>>,
@@ -128,6 +137,28 @@ pub struct Style<'a> {
     pub files: &'a [PathBuf],
 }
 impl Preview {
+    pub(super) fn snippet(&mut self, text: &str) -> Option<Card> {
+        let b = self.parser.parse(&ropey::Rope::from_str(text)).first()?;
+        Some(Card {
+            start: b.start_line,
+            end: b.end_line,
+            height: 0.,
+            kind: b.kind.clone(),
+            meta: b.meta.clone(),
+            drawing: None,
+        })
+    }
+    pub fn project_cards(
+        &mut self,
+        b: &DocumentBuffer,
+        view: &mut Projection,
+        revision: u64,
+    ) -> Arc<[Card]> {
+        if self.parser.set_document(b.path.as_deref(), revision) {
+            self.projection = None;
+        }
+        self.cards(b, view)
+    }
     pub fn cards(&mut self, b: &DocumentBuffer, view: &mut Projection) -> Arc<[Card]> {
         if b.kind != BufferKind::Tex {
             return Arc::default();
@@ -139,8 +170,13 @@ impl Preview {
         if let Some(cache) = &self.projection
             && b.same_revision(&cache.source)
             && cache.selected_lines == (first, last)
+            && cache
+                .shared
+                .as_ref()
+                .is_none_or(|(cursor, _)| *cursor == b.cursor)
             && cache.folds == view.gaps
         {
+            view.inline_item = cache.shared.as_ref().map(|(_, text)| (first, text.clone()));
             view.gaps = cache.gaps.clone();
             return cache.cards.clone();
         }
@@ -157,7 +193,76 @@ impl Preview {
             }
             let start = block.start_line;
             let end = block.end_line;
-            if start <= last && end >= first || view.overlaps_fold(start, end) {
+            if view.overlaps_fold(start, end) {
+                continue;
+            }
+            if start <= last && end >= first {
+                // The projection reserves whole source rows. Keep marks and indentation
+                // from the complete list when exposing just the selected item's rows.
+                if let Kind::ListBlock { ordered, items } = &*block.kind {
+                    let same_line = &items[items.partition_point(|item| start + item.line < first)
+                        ..items.partition_point(|item| start + item.line <= first)];
+                    let shared = if same_line.len() > 1 && first == last {
+                        let origin = b.rope.line_to_char(first);
+                        let line = b.rope.slice(origin..b.line_end(first)).to_string();
+                        super::parser::shared_list_row(&line, b.cursor - origin, same_line).map(
+                            |(index, text)| {
+                                view.inline_item = Some((first, text.into()));
+                                (
+                                    first,
+                                    start + same_line[index].item_end.unwrap_or(first - start),
+                                )
+                            },
+                        )
+                    } else {
+                        None
+                    };
+                    let (raw_start, raw_end) = shared
+                        .or_else(|| {
+                            items.iter().rev().find_map(|item| {
+                                let end = start + item.item_end?;
+                                (start + item.line <= first && first <= end)
+                                    .then_some((start + item.line, end.max(last)))
+                            })
+                        })
+                        .unwrap_or((first, last));
+                    let mut row = start;
+                    let mut remaining = items.as_slice();
+                    while row <= end {
+                        // A multiline item can end on the same physical row as the
+                        // next marker. Consume the entire connected group before
+                        // advancing, so no item is assigned to a later, empty row.
+                        let mut through = row;
+                        let mut count = 0;
+                        for item in remaining {
+                            if start + item.line > through {
+                                break;
+                            }
+                            through = through.max(start + item.last).min(end);
+                            count += 1;
+                        }
+                        let (here, rest) = remaining.split_at(count);
+                        remaining = rest;
+                        if through < raw_start || row > raw_end {
+                            let mut group = here.to_vec();
+                            for item in &mut group {
+                                item.line = start + item.line - row;
+                            }
+                            cards.push(Card {
+                                start: row,
+                                end: through,
+                                height: 0.,
+                                kind: Arc::new(Kind::ListBlock {
+                                    ordered: *ordered,
+                                    items: group,
+                                }),
+                                meta: block.meta.clone(),
+                                drawing: None,
+                            });
+                        }
+                        row = through + 1;
+                    }
+                }
                 continue;
             }
             cards.push(Card {
@@ -188,6 +293,10 @@ impl Preview {
         );
         let cards: Arc<[Card]> = cards.into();
         self.projection = Some(PreviewProjection {
+            shared: view
+                .inline_item
+                .as_ref()
+                .map(|(_, text)| (b.cursor, text.clone())),
             source: b.rope.clone(),
             selected_lines: (first, last),
             folds,
@@ -249,7 +358,12 @@ impl Preview {
                         (
                             card.kind.clone(),
                             card.meta.clone(),
-                            Arc::new(builder.block(&card.kind, width, &card.meta)),
+                            Arc::new(builder.block(
+                                &card.kind,
+                                width,
+                                &card.meta,
+                                (card.end + 1 - card.start) as f32 * base,
+                            )),
                         )
                     })
             });
@@ -264,26 +378,146 @@ impl Preview {
     }
 }
 impl Card {
+    pub fn outline_targets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.drawing
+            .iter()
+            .filter(|_| matches!(&*self.kind, Kind::Outline(_)))
+            .flat_map(|d| d.links.iter().map(|(_, line)| *line))
+    }
+    pub fn source_target(&self, y: f32, height: f32) -> Option<usize> {
+        let drawing = self.drawing.as_ref()?;
+        let y = y - (height - drawing.size.y).max(0.) * 0.5;
+        drawing
+            .links
+            .iter()
+            .find_map(|(range, line)| range.contains(&y).then_some(self.start + line))
+    }
     pub fn width(&self) -> f32 {
         self.drawing.as_ref().map_or(0., |d| d.size.x)
     }
-    pub fn paint(&self, ui: &Ui, rect: Rect) {
+    pub fn bounded(&self) -> bool {
+        matches!(
+            &*self.kind,
+            Kind::ListingBlock { .. } | Kind::TikzPlaceholder { .. }
+        )
+    }
+    // Resolve the click against the actual shaped runs, including wrapped
+    // rows and centered captions. Build a map only for pointer interaction.
+    pub fn accent_target(&self, b: &DocumentBuffer, point: Vec2, height: f32) -> Option<usize> {
+        let drawing = self.drawing.as_ref()?;
+        if !matches!(
+            &*self.kind,
+            Kind::Section { .. }
+                | Kind::TextParagraph { .. }
+                | Kind::ListBlock { .. }
+                | Kind::FigureBlock { .. }
+                | Kind::TikzPlaceholder { .. }
+                | Kind::ListingBlock { .. }
+                | Kind::TableBlock { .. }
+                | Kind::Algorithm { .. }
+        ) {
+            return None;
+        }
+        let start = b.rope.line_to_char(self.start);
+        let source = b.rope.slice(start..b.line_end(self.end)).to_string();
+        if !source.contains('\\') {
+            return None;
+        }
+        let (glyphs, spans): (Vec<_>, Vec<_>) = super::parser::projected_chars(&source).unzip();
+        if !spans.iter().any(|span| span.len() > 1) {
+            return None;
+        }
+        let point = point - vec2(0., (height - drawing.size.y).max(0.) * 0.5);
+        let mut from = 0;
+        for (offset, part) in &drawing.parts {
+            let Part::Shape(Shape::Text(run)) = part else {
+                continue;
+            };
+            // Synthetic bold draws a second copy one pixel to the right.
+            if run.pos != Pos2::ZERO {
+                continue;
+            }
+            let text: Vec<_> = run.galley.text().trim_end().chars().collect();
+            if text.is_empty() {
+                continue;
+            }
+            let Some(index) = glyphs[from..].windows(text.len()).position(|w| w == text) else {
+                continue;
+            };
+            let begin = from + index;
+            from = begin + text.len();
+            let local = point - *offset;
+            if Rect::from_min_size(Pos2::ZERO, run.galley.size()).contains(local.to_pos2()) {
+                let col = usize::from(run.galley.cursor_from_pos(local).index);
+                return Some(
+                    start
+                        + if col >= text.len() {
+                            spans[from - 1].end
+                        } else {
+                            spans[begin + col].start
+                        },
+                );
+            }
+        }
+        None
+    }
+    fn surface_alpha(&self, c: &crate::config::Config) -> f32 {
+        if c.fast_blocks_inherit
+            && matches!(
+                &*self.kind,
+                Kind::ListingBlock { .. } | Kind::FigureBlock { .. } | Kind::TikzPlaceholder { .. }
+            )
+        {
+            c.window_opacity.min(0.5)
+        } else {
+            c.block_alpha()
+        }
+    }
+    pub fn paint(&self, ui: &Ui, rect: Rect, c: &crate::config::Config) {
         let Some(drawing) = &self.drawing else {
             return;
+        };
+        let ppp = ui.ctx().pixels_per_point();
+        let rect = if self.bounded() {
+            Rect::from_min_max(
+                (rect.min * ppp).round() / ppp,
+                (rect.max * ppp).round() / ppp,
+            )
+        } else {
+            rect
         };
         let clip = ui.clip_rect().intersect(rect);
         if !clip.is_positive() {
             return;
         }
         let painter = ui.painter().with_clip_rect(clip);
-        let ppp = ui.ctx().pixels_per_point();
+        let radius = if self.bounded() {
+            crate::ui::styles::active(c).button_radius(c)
+        } else {
+            3
+        };
         let origin = rect.min.to_vec2() + vec2(0., (rect.height() - drawing.size.y).max(0.) * 0.5);
         for (offset, part) in &drawing.parts {
             let delta = ((origin + *offset) * ppp).round() / ppp;
             match part {
+                Part::Surface(rect, fill) => {
+                    let rect = rect.translate(delta);
+                    painter.rect_filled(
+                        rect,
+                        radius,
+                        fill.to_opaque().gamma_multiply(self.surface_alpha(c)),
+                    );
+                    painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), rect, c));
+                }
                 Part::Shape(shape) => {
                     if clip.intersects(shape.visual_bounding_rect().translate(delta)) {
                         let mut shape = shape.clone();
+                        if self.bounded()
+                            && let Shape::Rect(r) = &mut shape
+                            && r.stroke.width > 0.
+                        {
+                            r.corner_radius = radius.into();
+                        }
                         shape.translate(delta);
                         painter.add(shape);
                     }
@@ -320,6 +554,7 @@ impl Card {
 }
 
 enum Part {
+    Surface(Rect, C),
     Tip(Vec2, String),
     Shape(Shape),
     Math(Arc<Formula>, f32),
@@ -328,6 +563,7 @@ enum Part {
 struct Drawing {
     size: Vec2,
     parts: Vec<(Vec2, Part)>,
+    links: Vec<(std::ops::Range<f32>, usize)>,
 }
 impl Drawing {
     fn shape(&mut self, shape: Shape) {
@@ -350,18 +586,18 @@ impl Drawing {
         let x = ((width - child.size.x) * 0.5).max(0.);
         self.place(child, x, self.size.y);
     }
+    fn bounded_frame(mut self, width: f32, pad: f32, p: Palette, stroke: f32) -> Self {
+        // A single oversized glyph must not push the frame past the viewport.
+        self.size.x = self.size.x.min((width - 2. * pad).max(0.));
+        self.frame(width, pad, p, stroke)
+    }
     fn frame(self, width: f32, pad: f32, p: Palette, stroke: f32) -> Self {
         let mut out = Self::default();
         out.place(self, pad, pad);
         out.size = vec2(width.max(out.size.x + pad), out.size.y + pad);
         let rect = Rect::from_min_size(Pos2::ZERO, out.size);
-        out.parts.insert(
-            0,
-            (
-                Vec2::ZERO,
-                Part::Shape(Shape::rect_filled(rect, 3., p.surface)),
-            ),
-        );
+        out.parts
+            .insert(0, (Vec2::ZERO, Part::Surface(rect, p.surface)));
         out.shape(Shape::rect_stroke(
             rect,
             3.,
@@ -427,6 +663,15 @@ impl Builder<'_> {
             math_fallback(raw, &self.style.font, self.style.palette),
             false,
         );
+        if raw.split('\\').skip(1).any(|tail| {
+            let command = tail
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .next()
+                .unwrap_or("");
+            matches!(command, "k" | "numexpr" | "foreach")
+        }) {
+            return run;
+        }
         let step = (2. * self.ppp).round().max(1.) / self.ppp;
         let amplitude = (self.ppp.round().max(1.)) / self.ppp;
         let width = run.drawing.size.x;
@@ -462,6 +707,7 @@ impl Builder<'_> {
             math: true,
             drawing: Drawing {
                 size: formula.size * scale,
+                links: vec![],
                 parts: vec![(Vec2::ZERO, Part::Math(formula, scale))],
             },
         })
@@ -492,6 +738,18 @@ impl Builder<'_> {
                 }
                 InlineSpan::Styled(cmd, children) => {
                     match cmd.as_str() {
+                        "fbox" => {
+                            let drawing = self
+                                .flow(children, (width - 8.).max(1.), f.color, bold, heading)
+                                .frame(0., 4., p, 1. / self.ppp);
+                            out.push(Run {
+                                baseline: self.base * 0.8 + 4.,
+                                drawing,
+                                math: true,
+                            });
+                            continue;
+                        }
+                        "spacing" => f.color = p.muted,
                         "textbf" => {}
                         "textit" | "emph" => f.italics = true,
                         "texttt" => f.background = p.surface,
@@ -675,19 +933,47 @@ impl Builder<'_> {
     fn body(&mut self, spans: &[InlineSpan], width: f32) -> Drawing {
         self.flow(spans, width, self.style.palette.fg, false, false)
     }
-    fn block(&mut self, kind: &Kind, width: f32, meta: &Metadata) -> Drawing {
+    fn badge(&self, d: &mut Drawing, label: &str, inner: f32) -> f32 {
+        let p = self.style.palette;
+        let mut job = LayoutJob::default();
+        job.append(
+            label,
+            0.,
+            TextFormat::simple(self.style.font.clone(), p.accent),
+        );
+        job.wrap.max_width = (inner - 12.).max(1.);
+        let text = self.text(job, false).drawing;
+        let mut badge = Drawing {
+            size: text.size + vec2(12., 2.),
+            ..Default::default()
+        };
+        badge.shape(Shape::rect_filled(
+            Rect::from_min_size(Pos2::ZERO, badge.size),
+            8.,
+            p.selection,
+        ));
+        badge.place(text, 6., 1.);
+        let width = badge.size.x;
+        let x = (inner - width).max(0.);
+        d.place(badge, x, 0.);
+        width
+    }
+    fn block(&mut self, kind: &Kind, width: f32, meta: &Metadata, span: f32) -> Drawing {
         let p = self.style.palette;
         let s = self.style.strings;
         let px = 1. / self.ppp;
         let mut d = Drawing::default();
-        let inner = (width - 16.).max(1.);
+        let pad = (8. + px).min(width * 0.5);
+        let inner = (width - 2. * pad).max(1.);
         match kind {
             Kind::PreambleHidden { line_count } => {
                 let text = s.preamble_card.replace("{count}", &line_count.to_string());
-                d.shape(Shape::rect_filled(
-                    Rect::from_min_size(Pos2::ZERO, vec2(width, self.base)),
-                    2.,
-                    p.surface,
+                d.parts.push((
+                    Vec2::ZERO,
+                    Part::Surface(
+                        Rect::from_min_size(Pos2::ZERO, vec2(width, self.base)),
+                        p.surface,
+                    ),
                 ));
                 d.place(self.plain(&text, p.comment, false), 5., 0.);
                 d.size.y = self.base;
@@ -758,10 +1044,30 @@ impl Builder<'_> {
             Kind::DisplayMath {
                 env_name, latex, ..
             } => {
-                if meta.rows.is_empty() && !latex.trim().is_empty() {
-                    return self.fallback(latex).drawing;
+                if !meta.rows.is_empty()
+                    && let Some(drawing) = self.equations(env_name, width, &meta.rows)
+                {
+                    return drawing;
                 }
-                return self.equations(env_name, width, &meta.rows);
+                let raw = if meta.equation_source.is_empty() {
+                    latex
+                } else {
+                    &meta.equation_source
+                };
+                let mut job = math_fallback(raw, &self.style.font, p);
+                if self.style.wrap {
+                    job.wrap.max_width = width;
+                }
+                return self.text(job, false).drawing;
+            }
+            Kind::Outline(entries) => {
+                for (_, level, title) in entries {
+                    let x = f32::from(level.saturating_sub(2)) * self.base;
+                    let y = d.size.y;
+                    let text = self.flow(title, (width - x).max(1.), p.fg, *level == 2, false);
+                    d.place(text, x, y);
+                    d.size.y = d.size.y.max(y + self.base);
+                }
             }
             Kind::ListBlock { ordered, items } => {
                 for (i, item) in items.iter().enumerate() {
@@ -775,16 +1081,37 @@ impl Builder<'_> {
                         };
                         self.plain(&label, p.accent, false)
                     };
-                    let x = mark.size.x + 16.;
+                    let indent = item.depth as f32 * self.base;
+                    let x = mark.size.x + 16. + indent;
                     let body = self.body(&item.body, (width - x).max(1.));
                     let y = d.size.y;
-                    d.place(mark, 8., y);
+                    d.place(mark, 8. + indent, y);
                     d.place(body, x, y);
+                    d.links.push((y..d.size.y, item.line));
                 }
             }
-            Kind::TikzPlaceholder { line_count } => {
-                let text = s.tikz_card.replace("{count}", &line_count.to_string());
-                return self.plain(&text, p.accent, false).frame(width, 5., p, px);
+            Kind::TikzPlaceholder { caption } => {
+                // Reduce padding on short environments before growing them
+                // to accommodate a wrapped caption or oversized glyph.
+                let pad = pad.min(((span - 3. * self.base - 4.) * 0.5).max(px));
+                let inner = (width - 2. * pad).max(1.);
+                let badge_width = self.badge(&mut d, "TikZ", inner);
+                let label = caption
+                    .as_deref()
+                    .map(|text| self.body(&inline(text), inner));
+                let height = (span - 2. * pad).max(label.as_ref().map_or(d.size.y, |l| {
+                    if l.size.x + 2. * badge_width < inner {
+                        d.size.y.max(l.size.y)
+                    } else {
+                        2. * d.size.y + l.size.y
+                    }
+                }));
+                if let Some(label) = label {
+                    d.size.y = (height - label.size.y) * 0.5;
+                    d.centered(label, inner);
+                }
+                d.size.y = height;
+                return d.bounded_frame(width, pad, p, px);
             }
             Kind::CalloutBlock { kind, title, body } => {
                 let name = rich::theorem(kind, s);
@@ -815,13 +1142,7 @@ impl Builder<'_> {
                 code,
             } => {
                 if let Some(language) = language {
-                    let mut job = LayoutJob::default();
-                    let mut fmt = TextFormat::simple(self.style.font.clone(), p.accent);
-                    fmt.background = p.selection;
-                    job.append(&format!(" {language} "), 0., fmt);
-                    let badge = self.text(job, false).drawing;
-                    let x = (inner - badge.size.x).max(0.);
-                    d.place(badge, x, 0.);
+                    self.badge(&mut d, language, inner);
                 }
                 let digits = code.lines().count().to_string().len().max(2);
                 let indent = self.plain(&"0".repeat(digits), p.muted, false).size.x + 12.;
@@ -831,15 +1152,15 @@ impl Builder<'_> {
                     let x = (indent - n.size.x - 12.).max(0.);
                     d.place(n, x, y);
                     let mut job = code_job(line, self.style);
-                    if self.style.wrap {
-                        job.wrap.max_width = (inner - indent).max(1.);
-                    }
+                    // A listing is a bounded card even when prose wrapping is off.
+                    job.wrap.max_width = (inner - indent).max(1.);
+                    job.wrap.break_anywhere = true;
                     d.place(self.text(job, false).drawing, indent, y);
                 }
                 if let Some(label) = caption {
                     d.aligned(self.body(&inline(label), inner), inner, self.left(4));
                 }
-                return d.frame(width, 8., p, px);
+                return d.bounded_frame(width, pad, p, px);
             }
             Kind::TabularBlock { alignments, rows } => {
                 let count = rows
@@ -912,6 +1233,9 @@ impl Builder<'_> {
                         if let Some(image) = image {
                             let size = image.size_vec2();
                             let size = size * (available / size.x).min(220. / size.y);
+                            let slot = Rect::from_min_size(Pos2::ZERO, vec2(available, size.y));
+                            cell.parts
+                                .push((Vec2::ZERO, Part::Surface(slot, p.surface)));
                             cell.shape(Shape::image(
                                 image.id(),
                                 Rect::from_min_size(pos2((available - size.x) * 0.5, 0.), size),
@@ -919,6 +1243,12 @@ impl Builder<'_> {
                                 C::WHITE,
                             ));
                             cell.size = vec2(available, size.y);
+                            cell.shape(Shape::rect_stroke(
+                                slot,
+                                3.,
+                                (px, p.border),
+                                egui::StrokeKind::Inside,
+                            ));
                         } else {
                             let label = s.missing_picture.replace("{path}", &item.path);
                             let mut job = LayoutJob::default();
@@ -928,10 +1258,12 @@ impl Builder<'_> {
                                 TextFormat::simple(self.style.font.clone(), p.comment),
                             );
                             job.wrap.max_width = (available - 12.).max(1.);
+                            job.wrap.max_rows = 3;
                             let text = self.text(job, false).drawing;
                             let h = (self.base * 4.).max(text.size.y + 12.);
                             let rect = Rect::from_min_size(Pos2::ZERO, vec2(available, h));
-                            cell.shape(Shape::rect_filled(rect, 3., p.surface));
+                            cell.parts
+                                .push((Vec2::ZERO, Part::Surface(rect, p.surface)));
                             cell.shape(Shape::rect_stroke(
                                 rect,
                                 3.,
@@ -1071,7 +1403,11 @@ mod tests {
                 math: &mut MathCache::default(), images: &mut HashMap::new(),
                 labels: &HashMap::new(), note: 1, bibliography: &mut HashMap::new(),
             };
-            let raw = r"$\frac{1}{";
+let literal=r"\vspace{99em}";
+let loose=builder.body(&super::super::parser::inline(literal),300.);
+assert!(loose.size.y<32.);
+assert!(loose.parts.iter().any(|(_,part)|matches!(part,Part::Shape(Shape::Text(t)) if t.galley.text()==literal && t.galley.job.sections[0].format.color==style.palette.muted)));
+let raw = r"$\frac{1}{";
             let drawing = builder.body(&[InlineSpan::RawMath(raw.into())], 300.);
             let wave = drawing.parts.iter().find_map(|(_, part)| match part {
                 Part::Shape(Shape::Path(path)) => Some(path),
@@ -1082,7 +1418,95 @@ mod tests {
             assert_eq!(wave.points[0].y, wave.points[2].y);
             assert!(matches!(wave.stroke.color, egui::epaint::ColorMode::Solid(c) if c == style.palette.error));
             assert!(wave.points.iter().all(|point| point.y <= drawing.size.y));
+            for raw in [r"$\k$",r"$\numexpr 2$",r"$\foreach \x in {1,2}$"] {
+                let fallback = builder.fallback(raw);
+                assert!(!fallback.drawing.parts.iter().any(|(_,part)|matches!(part, Part::Shape(Shape::Path(_)))));
+            }
         }).textures_delta.clear();
+    }
+
+    #[test]
+    fn overlapping_list_rows_never_invert_height_ranges() {
+        let mut preview = Preview::default();
+        for text in [
+            "",
+            "x",
+            "\\",
+            "\\item",
+            "\\begin{itemize}\n\\item\n",
+            "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ncontinued \\item two\r\n\\end{itemize}",
+        ] {
+            let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+            // With row 0 active the former loop emitted 1..=2 then 3..=2.
+            for pos in 0..=b.len() {
+                b.move_to(pos, false);
+                let mut view = Projection::new(&mut b);
+                let cards = preview.cards(&b, &mut view);
+                let mut map = HeightMap::new(b.rope.len_lines(), 18.);
+                assert!(cards.windows(2).all(|w| w[0].end < w[1].start));
+                for c in cards.iter() {
+                    let start = view.display_line(c.start);
+                    let end = view.display_line(c.end);
+                    map.set(end, map.block_line(end, start, end, 54.));
+                    assert!(start <= end);
+                    assert!(!(c.start..=c.end).contains(&b.line()));
+                }
+                map.commit();
+                assert!(map.y_offsets.windows(2).all(|pair| pair[1] > pair[0]));
+            }
+        }
+    }
+
+    #[test]
+    fn same_row_items_switch_at_unicode_character_boundaries() {
+        let text = "\\begin{enumerate}\r\n\\item ç ã é 🙂 \\item two\r\n\\end{enumerate}";
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut preview = Preview::default();
+        for (pos, visible) in [
+            (b.rope.line_to_char(1) + 6, r"\item ç"),
+            (b.line_end(1), r"\item two"),
+        ] {
+            b.move_to(pos, false);
+            let mut view = Projection::new(&mut b);
+            preview.cards(&b, &mut view);
+            let row = view.line_text(&b, 1);
+            assert!(row.contains(visible));
+            assert_eq!(row.matches(r"\item").count(), 1);
+            assert_eq!(row.chars().count() + 1, b.rope.line(1).len_chars());
+            assert_eq!(view.source(view.visible(pos)), pos);
+        }
+    }
+
+    #[test]
+    fn active_child_keeps_parent_and_siblings_rendered() {
+        let text = r"\begin{itemize}
+\item ç ã é 🙂
+\begin{enumerate}
+\item one
+continued
+\item two
+\end{enumerate}
+after child
+\item three
+\end{itemize}"
+            .replace('\n', "\r\n");
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+        b.move_to(b.rope.line_to_char(4), false);
+        let mut projection = Projection::new(&mut b);
+        let cards = Preview::default().cards(&b, &mut projection);
+        for line in [1, 5, 7, 8] {
+            assert!(cards.iter().any(|c| c.start == line
+                && matches!(&*c.kind,Kind::ListBlock{items,..} if items.len()==1)));
+        }
+        assert!(!cards.iter().any(|c| c.start <= 4 && c.end >= 3));
+        assert_eq!(projection.line_text(&b, 3), "\\item one\r");
+        assert_eq!(projection.source(projection.visible(b.cursor)), b.cursor);
+        assert!(cards.windows(2).all(|w| w[0].end < w[1].start));
+        b.move_to(b.rope.line_to_char(7), false);
+        let mut projection = Projection::new(&mut b);
+        let cards = Preview::default().cards(&b, &mut projection);
+        assert!(!cards.iter().any(|c| (1..=7).contains(&c.start)));
+        assert!(cards.iter().any(|c| c.start == 8));
     }
 
     #[test]
@@ -1108,6 +1532,91 @@ mod tests {
         map.set(2, 16.);
         map.commit();
         assert_eq!(map.top(7), 112.);
+    }
+
+    #[test]
+    fn listing_picture_and_tikz_inherit_at_most_half_opacity() {
+        for source in [
+            r"\begin{lstlisting}x\end{lstlisting}",
+            r"\includegraphics{missing.png}",
+            r"\begin{tikzpicture}\end{tikzpicture}",
+        ] {
+            let card = Preview::default().snippet(source).unwrap();
+            let mut config = crate::config::Config::default();
+            assert_eq!(card.surface_alpha(&config), 0.5);
+            config.window_opacity = 0.35;
+            assert_eq!(card.surface_alpha(&config), 0.35);
+            config.fast_blocks_inherit = false;
+            config.fast_blocks_opacity = 0.8;
+            assert_eq!(card.surface_alpha(&config), 0.8);
+        }
+    }
+
+    #[test]
+    fn measured_equations_listings_tikz_and_outline() {
+        let mut b = DocumentBuffer::new(
+            None,
+            BufferKind::Tex,
+            include_str!("../../tests/fixtures/preview_regressions.tex"),
+        );
+        let mut preview = Preview::default();
+        let mut view = Projection::new(&mut b);
+        let mut cards = preview.cards(&b, &mut view).to_vec();
+        let strings = Strings::default();
+        let style = Style {
+            left: [false; 5],
+            comment_opacity: 0.45,
+            project_revision: 0,
+            files: &[],
+            palette: crate::theme::palette(&Default::default()),
+            font: FontId::monospace(14.),
+            strings: &strings,
+            root: None,
+            parent: None,
+            wrap: false,
+        };
+        egui::Context::default().run_ui(Default::default(), |ui| {
+            let width = 210.;
+            preview.measure(ui, &mut cards, &style, width, 18.);
+            let mut seen = [false; 5];
+            for card in &cards {
+                let drawing = card.drawing.as_ref().unwrap();
+                let parts = &drawing.parts;
+                let math = parts.iter().any(|(_, part)| matches!(part, Part::Math(..)));
+                match &*card.kind {
+                    Kind::DisplayMath { env_name, .. } if env_name == "align" => {
+                        assert!(!math);
+                        assert!(parts.iter().any(|(_, part)| matches!(part, Part::Shape(Shape::Text(t)) if t.galley.text() == card.meta.equation_source)));
+                        seen[0] = true;
+                    }
+                    Kind::DisplayMath { .. } => {
+                        assert!(math);
+                        assert!(!parts.iter().any(|(_,part)| matches!(part, Part::Shape(Shape::Path(_)))));
+                        seen[1] = true;
+                    }
+                    Kind::ListingBlock { .. } => {
+                        assert!(card.width() <= width);
+                        assert!(parts.iter().any(|(_,part)| matches!(part, Part::Shape(Shape::Rect(r)) if r.rect.right() <= width && r.stroke.width > 0.)));
+                        seen[2] = true;
+                    }
+                    Kind::TikzPlaceholder { .. } => {
+                        for label in ["TikZ", "Diagram"] {
+                            assert!(parts.iter().any(|(_,part)| matches!(part, Part::Shape(Shape::Text(t)) if t.galley.text() == label)));
+                        }
+                        assert!(parts.iter().any(|(_,part)| matches!(part, Part::Surface(..))));
+                        seen[3] = true;
+                    }
+                    Kind::Outline(entries) => {
+                        assert!(!entries.is_empty() && !parts.is_empty());
+                        assert!(card.outline_targets().next().is_none());
+                        assert_eq!(card.source_target(1., card.height), None);
+                        seen[4] = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(seen.into_iter().all(|v| v), "{seen:?}");
+        }).textures_delta.clear();
     }
 
     #[test]

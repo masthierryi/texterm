@@ -266,6 +266,8 @@ pub struct Gap {
     preview: bool,
 }
 pub struct Projection {
+    // Mixed raw/preview list row. Its character count matches the source row.
+    pub inline_item: Option<(usize, Arc<str>)>,
     pub folds: Arc<BTreeMap<usize, usize>>,
     pub gaps: Arc<Vec<Gap>>,
     base: usize,
@@ -282,6 +284,7 @@ impl Projection {
                 .is_some_and(|end| cursor <= *start || cursor > *end)
         });
         let mut view = Self {
+            inline_item: None,
             folds,
             gaps: Arc::default(),
             base: 0,
@@ -374,13 +377,16 @@ impl Projection {
             .binary_search_by_key(&line, |g| g.line)
             .ok()
             .map(|idx| &self.gaps[idx]);
-        let mut text = if gap.is_some_and(|g| g.preview) {
-            " ".to_owned()
-        } else {
-            b.rope
-                .slice(b.rope.line_to_char(line)..b.line_end(line))
-                .to_string()
-        };
+        let mut text =
+            if let Some((_, text)) = self.inline_item.as_ref().filter(|(row, _)| *row == line) {
+                text.to_string()
+            } else if gap.is_some_and(|g| g.preview) {
+                " ".to_owned()
+            } else {
+                b.rope
+                    .slice(b.rope.line_to_char(line)..b.line_end(line))
+                    .to_string()
+            };
         let last = gap.map_or(line, |g| g.last);
         if b.rope.get_char(b.line_end(last)) == Some('\r') {
             text.push('\r');
