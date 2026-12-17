@@ -4246,6 +4246,7 @@ dependencies = [
  "fontdb",
  "image",
  "latex-rust",
+ "libc",
  "notify",
  "pdfium-render",
  "raw-window-handle",

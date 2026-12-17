@@ -1,7 +1,7 @@
 //! Structural look of the interface. Themes only carry colors; everything about
 //! geometry, panel framing, tab shapes, buttons, toggles, badges, cards and icons
 //! lives here. Each style declares its own options (`schema`), saved per style in
-//! `%APPDATA%\termtex\styles\<id>.toml` and mirrored into `Config` at runtime.
+//! the application config directory under styles/<id>.toml and mirrored into Config at runtime.
 use crate::{
     config::{Config, TabSizing},
     i18n::Strings,
@@ -448,7 +448,7 @@ pub fn unbracket(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-/// A user style saved as `%APPDATA%\termtex\styles\<name>.toml`.
+/// A user style saved under styles/<name>.toml in the application config directory.
 pub struct Custom {
     name: String,
     base: Arc<dyn UiStyle>,

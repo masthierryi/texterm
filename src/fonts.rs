@@ -49,16 +49,9 @@ pub fn cheatsheet_family() -> FontFamily {
 fn register_cheatsheet(defs: &mut egui::FontDefinitions) {
     let mut faces = Vec::new();
     #[cfg(windows)]
-    {
-        let windows = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
-        let fonts = std::path::PathBuf::from(windows).join("Fonts");
-        for file in ["cour.ttf", "consola.ttf"] {
-            if let Ok(bytes) = std::fs::read(fonts.join(file)) {
-                let key = format!("cheatsheet_{file}");
-                defs.font_data
-                    .insert(key.clone(), egui::FontData::from_owned(bytes).into());
-                faces.push(key);
-            }
+    for name in ["Courier New", "Consolas"] {
+        if let FontFamily::Name(key) = family(defs, database(), name) {
+            faces.push(key.to_string());
         }
     }
     faces.extend(defs.families[&FontFamily::Monospace].iter().cloned());
@@ -70,18 +63,6 @@ fn database() -> &'static fontdb::Database {
     static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
-        #[cfg(windows)]
-        {
-            for (var, path) in [
-                ("WINDIR", "Fonts"),
-                ("LOCALAPPDATA", r"Microsoft\Windows\Fonts"),
-            ] {
-                if let Some(root) = std::env::var_os(var) {
-                    db.load_fonts_dir(std::path::PathBuf::from(root).join(path));
-                }
-            }
-        }
-        #[cfg(not(windows))]
         db.load_system_fonts();
         db
     })
@@ -135,7 +116,6 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     let mut defs = egui::FontDefinitions::default();
     let editor = family(&mut defs, db, &c.editor_font_family);
     let gui = if c.interface_font.trim().is_empty() {
-        // No explicit choice: the interface style decides (Iosevka / Segoe UI).
         let (name, fallback) = crate::ui::styles::active(c).default_ui_font();
         family_or(&mut defs, db, name, fallback)
     } else {

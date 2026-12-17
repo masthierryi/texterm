@@ -1,10 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod benchmark;
 mod compiler;
 mod config;
 mod editor;
 mod fonts;
+pub mod history;
 mod i18n;
 mod integrations;
 mod keybinds;
@@ -30,8 +32,28 @@ fn window_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
+        #[cfg(all(windows, not(debug_assertions)))]
+        if flag == "--bench" || flag == "--version" || flag == "--check-fast-mode" {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn AttachConsole(process_id: u32) -> i32;
+            }
+            // Release GUI binaries need to attach to the invoking terminal.
+            unsafe { AttachConsole(u32::MAX) };
+        }
         if flag == "--version" {
             println!("texterm {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        if flag == "--bench" {
+            let Some(path) = args.next() else {
+                eprintln!("Expected a TeX file path");
+                std::process::exit(2);
+            };
+            if let Err(error) = benchmark::run(std::path::Path::new(&path)) {
+                eprintln!("Benchmark failed: {error}");
+                std::process::exit(1);
+            }
             return Ok(());
         }
         if flag == "--check-fast-mode" {
@@ -39,7 +61,7 @@ fn main() -> eframe::Result {
                 eprintln!("Expected a TeX file path");
                 std::process::exit(2);
             };
-            let source = std::fs::read_to_string(path).unwrap_or_else(|error| {
+            let source = benchmark::source(std::path::Path::new(&path)).unwrap_or_else(|error| {
                 eprintln!("Cannot read TeX file: {error}");
                 std::process::exit(1);
             });

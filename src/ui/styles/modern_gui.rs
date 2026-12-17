@@ -322,7 +322,12 @@ impl UiStyle for Modern {
         c.pin_window_controls
     }
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
-        ("Segoe UI", egui::FontFamily::Proportional)
+        let name = if cfg!(windows) {
+            "Segoe UI"
+        } else {
+            "Proportional"
+        };
+        (name, egui::FontFamily::Proportional)
     }
     fn terminal_labels(&self) -> bool {
         false
@@ -551,6 +556,10 @@ fn modern_tabs_have_no_outlines_and_merge_into_the_pane() {
         );
     }
     assert_eq!(Modern.default_ui_font().1, egui::FontFamily::Proportional);
+    #[cfg(windows)]
+    assert_eq!(Modern.default_ui_font().0, "Segoe UI");
+    #[cfg(not(windows))]
+    assert_eq!(Modern.default_ui_font().0, "Proportional");
     assert!(!Modern.terminal_labels());
 }
 

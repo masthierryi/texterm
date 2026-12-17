@@ -10,19 +10,62 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn pdfium_paths(
+    override_path: Option<PathBuf>,
+    executable: Option<&Path>,
+) -> impl Iterator<Item = PathBuf> {
+    let configured = override_path
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| {
+            if path.is_dir() {
+                Pdfium::pdfium_platform_library_name_at_path(&path)
+            } else {
+                path
+            }
+        });
+    let bundled = executable
+        .and_then(Path::parent)
+        .map(Pdfium::pdfium_platform_library_name_at_path);
+    configured.into_iter().chain(bundled)
+}
+
+#[test]
+fn pdfium_search_prefers_override_then_native_sibling() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("ç ã é 🦀");
+    let exe = Path::new("bin/texterm");
+    let name = Pdfium::pdfium_platform_library_name();
+    let sibling = Path::new("bin").join(&name);
+    assert_eq!(
+        pdfium_paths(Some(file.clone()), Some(exe)).collect::<Vec<_>>(),
+        [file, sibling.clone()]
+    );
+    assert_eq!(
+        pdfium_paths(Some(directory.path().into()), None).next(),
+        Some(directory.path().join(name))
+    );
+    assert_eq!(
+        pdfium_paths(Some(PathBuf::new()), Some(exe)).next(),
+        Some(sibling)
+    );
+    assert_eq!(pdfium_paths(None, None).next(), None);
+}
+
 fn pdfium() -> Result<&'static Pdfium, String> {
     static PDFIUM: std::sync::OnceLock<Result<Pdfium, String>> = std::sync::OnceLock::new();
     PDFIUM
         .get_or_init(|| {
-            let beside_executable = std::env::current_exe().ok().and_then(|exe| {
-                exe.parent()
-                    .map(Pdfium::pdfium_platform_library_name_at_path)
-            });
-            let bindings = match beside_executable.filter(|dll| dll.is_file()) {
-                Some(dll) => Pdfium::bind_to_library(dll),
-                None => Pdfium::bind_to_system_library(),
-            };
-            bindings.map(Pdfium::new).map_err(|e| e.to_string())
+            let configured = std::env::var_os("TEXTERM_PDFIUM_PATH").map(PathBuf::from);
+            let executable = std::env::current_exe().ok();
+            for path in pdfium_paths(configured, executable.as_deref()) {
+                if let Ok(bindings) = Pdfium::bind_to_library(path) {
+                    return Ok(Pdfium::new(bindings));
+                }
+            }
+            Pdfium::bind_to_system_library().map(Pdfium::new).map_err(|e| {
+                let name = Pdfium::pdfium_platform_library_name();
+                format!("Could not load PDFium ({}). Set TEXTERM_PDFIUM_PATH to a compatible library, place it beside the executable, or install it system-wide. Restart termtex after installing. System loader: {e}", name.to_string_lossy())
+            })
         })
         .as_ref()
         .map_err(Clone::clone)

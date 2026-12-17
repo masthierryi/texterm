@@ -648,20 +648,62 @@ fn popup_row_accepts_clicks_at_the_far_edge() {
     assert!(run(vec![Event::PointerMoved(pos), button(true), button(false)]).1);
 }
 
+fn endpoint_label(url: &str) -> &'static str {
+    let local = url.trim().split_once("://").is_some_and(|(scheme, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .split(':')
+            .next()
+            .unwrap_or_default();
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1")
+    });
+    if local {
+        "Local / Offline"
+    } else {
+        "Remote API"
+    }
+}
+
+pub fn endpoint_badge(ui: &mut Ui, c: &crate::config::Config) {
+    ui.label(
+        egui::RichText::new(endpoint_label(&c.ai_base_url))
+            .small()
+            .strong()
+            .background_color(ui.visuals().faint_bg_color),
+    )
+    .on_hover_text(&c.ai_base_url);
+}
+
+#[test]
+fn endpoint_badge_checks_the_host() {
+    for url in ["http://LOCALHOST:11434/v1", "https://127.0.0.1/"] {
+        assert_eq!(endpoint_label(url), "Local / Offline");
+    }
+    for url in [
+        "https://localhost.example",
+        "http://localhost@remote",
+        "https://remote/localhost",
+    ] {
+        assert_eq!(endpoint_label(url), "Remote API");
+    }
+}
+
 #[derive(Default)]
 pub struct Models {
     models: std::collections::BTreeMap<String, bool>,
     pending: Option<std::sync::mpsc::Receiver<Option<std::collections::BTreeMap<String, bool>>>>,
     source: String,
-    enabled: bool,
 }
 impl Models {
     pub fn refresh(&mut self, ctx: &egui::Context, c: &crate::config::Config) {
         self.source = c.ai_base_url.clone();
-        self.enabled = c.ai_enabled;
         self.models.clear();
         self.pending = None;
-        if self.source.trim().is_empty() {
+        if !c.ai_enabled || self.source.trim().is_empty() {
             return;
         }
         let url = self.source.clone();
@@ -683,10 +725,6 @@ impl Models {
             self.pending = None;
             self.source = c.ai_base_url.clone();
         }
-        if c.ai_enabled && !self.enabled {
-            self.refresh(ui.ctx(), c);
-        }
-        self.enabled = c.ai_enabled;
         if let Some(rx) = &self.pending
             && let Ok(models) = rx.try_recv()
         {

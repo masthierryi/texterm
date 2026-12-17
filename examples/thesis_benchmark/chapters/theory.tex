@@ -1,0 +1,17 @@
+\chapter{Theory}\label{chap:theory}
+Consider a scalar iteration with a fixed target $y$.
+\begin{equation}\label{eq:update}
+x_{k+1}=x_k-\alpha(x_k-y),\qquad 0<\alpha<1.
+\end{equation}
+\begin{theorem}\label{thm:convergence}
+The iteration in \eqref{eq:update} converges to $y$ for every real $x_0$.
+\end{theorem}
+\begin{proof}
+Subtracting $y$ from both sides gives
+\begin{equation}\label{eq:error}
+x_{k+1}-y=(1-\alpha)(x_k-y).
+\end{equation}
+By induction, $|x_k-y|=(1-\alpha)^k|x_0-y|$.
+Since $0<1-\alpha<1$, this expression tends to zero.
+\end{proof}
+Equation~\eqref{eq:error} provides the error model used in our results.

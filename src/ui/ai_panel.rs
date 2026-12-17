@@ -422,6 +422,7 @@ impl Panel {
         let tab = &mut self.tabs[self.active];
         let dir = self.dir.as_deref();
         let mut edit = None;
+        widgets::endpoint_badge(ui, c);
         ui.push_id((&self.root, tab.id), |ui| {
             let rule = |ui: &mut Ui| {
                 let (r, _) = ui.allocate_exact_size(

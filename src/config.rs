@@ -16,11 +16,11 @@ fast_mode_enabled = true
 
 # AI Assistant
 ai_enabled = false
-ai_inline_copilot = true
+ghost_text_enabled = false
 ai_include_active_context = true
-ai_base_url = "https://api.openai.com/v1"
+ai_base_url = "http://localhost:11434/v1"
 ai_api_key = ""
-ai_model = "gpt-4.1-mini"
+ai_model = "llama3.2"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
 theme = "Gruvbox Material Dark"
@@ -69,7 +69,7 @@ icon_style = "match" # project tree icons: match (the interface style's), vector
 show_status_bar = false
 show_menu_hint = false
 border_width = 1.0
-interface_font = "" # empty: the interface style's font (TUI: Iosevka, Modern GUI: Segoe UI)
+interface_font = "" # empty: TUI uses Iosevka, Modern GUI uses Segoe UI on Windows or proportional elsewhere
 ui_font_size = 14.0
 language = "en"
 editor_font_size = 14.0
@@ -453,7 +453,8 @@ pub struct Config {
     pub tex_distribution: String,
     pub tex_custom_bin_dir: String,
     pub ai_enabled: bool,
-    pub ai_inline_copilot: bool,
+    #[serde(alias = "ai_inline_copilot")]
+    pub ghost_text_enabled: bool,
     pub ai_include_active_context: bool,
     pub ai_base_url: String,
     pub ai_api_key: String,
@@ -591,11 +592,11 @@ impl Default for Config {
             tex_distribution: "Auto".into(),
             tex_custom_bin_dir: String::new(),
             ai_enabled: false,
-            ai_inline_copilot: true,
+            ghost_text_enabled: false,
             ai_include_active_context: true,
-            ai_base_url: "https://api.openai.com/v1".into(),
+            ai_base_url: "http://localhost:11434/v1".into(),
             ai_api_key: String::new(),
-            ai_model: "gpt-4.1-mini".into(),
+            ai_model: "llama3.2".into(),
             theme: "Gruvbox Material Dark".into(),
             relative_line_numbers: false,
             ui_style: "tui".into(),
@@ -727,6 +728,17 @@ pub fn config_dir() -> PathBuf {
     #[cfg(not(test))]
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
+        .join("termtex")
+}
+
+pub fn cache_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        test_data().join("cache")
+    }
+    #[cfg(not(test))]
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
         .join("termtex")
 }
 
@@ -1087,6 +1099,7 @@ impl Config {
             .map_err(io::Error::other)?;
         for name in [
             "recipes",
+            "ai_inline_copilot",
             "draft_skip_images",
             "pdf_dark_invert",
             "pdf_status_match_bg",
@@ -1237,11 +1250,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ai_defaults_are_local_and_opt_in() {
+        let c = Config::default();
+        assert!(!c.ai_enabled);
+        assert!(!c.ghost_text_enabled);
+        assert_eq!(c.ai_base_url, "http://localhost:11434/v1");
+        assert!(c.ai_api_key.is_empty());
+    }
+
+    #[test]
+    fn legacy_inline_preference_survives_save() {
+        let old = "ai_inline_copilot = true";
+        let c = Config::parse(old).unwrap();
+        assert!(c.ghost_text_enabled);
+        assert!(
+            Config::parse(&c.update_document(old).unwrap())
+                .unwrap()
+                .ghost_text_enabled
+        );
+    }
+
+    #[test]
     fn ai_settings_migrate_and_round_trip() {
         let mut c = Config::parse("auto_save = false").unwrap();
-        assert!(!c.ai_enabled && c.ai_inline_copilot && c.ai_include_active_context);
-        assert_eq!(c.ai_model, "gpt-4.1-mini");
-        assert_eq!(c.ai_base_url, "https://api.openai.com/v1");
+        assert!(!c.ai_enabled && !c.ghost_text_enabled && c.ai_include_active_context);
+        assert_eq!(c.ai_model, "llama3.2");
+        assert_eq!(c.ai_base_url, "http://localhost:11434/v1");
         assert!(c.ai_api_key.is_empty());
         c.ai_enabled = true;
         c.ai_include_active_context = false;
