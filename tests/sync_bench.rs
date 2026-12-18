@@ -1,7 +1,8 @@
 //! Run with cargo test --test sync_bench -- --ignored --nocapture.
 //! Exact is conditional on answers. Coverage, wrong-word FP and correct line
 //! use all resolved probes (including abstentions). A missing stale flag is
-//! counted on stale answers. Timing covers only SyncEngineMode::resolve.
+//! counted on stale answers. Timing covers resolution on prepared indexes,
+//! including reprojection of an unsaved buffer when it changes.
 #[path = "sync_bench/corpus.rs"]
 mod corpus;
 #[path = "sync_bench/oracle.rs"]
@@ -144,6 +145,28 @@ impl Scores {
             }
     }
 
+    fn metrics(&self) -> String {
+        let n = self.times.len().max(1) as f64;
+        let exact = if self.answered == 0 {
+            "n/a".into()
+        } else {
+            format!("{:.4}", self.exact as f64 / self.answered as f64)
+        };
+        format!(
+            "{exact} / {:.4} / {:.4}",
+            self.answered as f64 / n,
+            self.fp as f64 / n
+        )
+    }
+
+    fn p95(&self) -> f64 {
+        let n = self.times.len();
+        if n == 0 {
+            return f64::INFINITY;
+        }
+        self.times[(n * 95).div_ceil(100) - 1]
+    }
+
     fn report(&mut self, split: &str, category: &str, gates: &Gates) -> bool {
         let n = self.times.len();
         if n == 0 {
@@ -151,8 +174,7 @@ impl Scores {
             return false;
         }
         self.times.sort_by(f64::total_cmp);
-        let pct = |p: usize| self.times[(n * p).div_ceil(100) - 1];
-        let (p50, p95, max) = (pct(50), pct(95), pct(100));
+        let (p95, max) = (self.p95(), self.times[n - 1]);
         let rate = |v: usize| v as f64 / n as f64;
         let exact = self.exact as f64 / self.answered.max(1) as f64;
         let (coverage, fp, line) = (rate(self.answered), rate(self.fp), rate(self.line));
@@ -170,17 +192,11 @@ impl Scores {
             _ => unreachable!(),
         };
         let latency = p95 <= gates.latency.p95_ms && max <= gates.latency.hard_cap_ms;
-        let verdict = |ok| if ok { "PASS" } else { "FAIL" };
-        let exact = if self.answered == 0 {
-            "n/a".into()
-        } else {
-            format!("{exact:.4}")
-        };
-        println!(
-            "{split:9} {category:15} {n:3} {exact:>6} {coverage:.4} {fp:.4} {line:.4} {missing:.4} {p50:7.3} {p95:7.3} {max:7.3} {} {}",
-            verdict(accuracy),
-            verdict(latency)
-        );
+        if !accuracy || !latency {
+            println!(
+                "{split} {category} n={n} line={line:.4} missing_stale={missing:.4} max_ms={max:.3}"
+            );
+        }
         accuracy && latency
     }
 }
@@ -310,7 +326,7 @@ fn gates_use_answered_exact_all_probe_coverage_and_tail_latency() {
 // the existing disabled-viewer regression. No CLI or release code is added.
 #[test]
 #[ignore = "Requires pdflatex and PDFium"]
-fn legacy_baseline() {
+fn compare_engines() {
     const DISABLED: &str = "app::tests::disabled_modules_stay_unloaded_until_restart";
     let mut cmd = Command::new(env!("CARGO"));
     cmd.args([
@@ -323,7 +339,7 @@ fn legacy_baseline() {
         "--nocapture",
         "--test-threads=1",
         "--exact",
-        "pdf_viewer::selection::sync_bench::legacy",
+        "pdf_viewer::selection::sync_bench::compare",
         DISABLED,
     ]);
     let local = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -341,82 +357,75 @@ fn legacy_baseline() {
         .lines()
         .filter_map(|l| l.split_once("SYNC_RESULT ").map(|(_, s)| s))
     {
-        let (split, id, run): (String, String, Run) = serde_json::from_str(json).unwrap();
-        assert!(runs.insert((split, id), run).is_none());
+        let (split, id, mode, run): (String, String, String, Run) =
+            serde_json::from_str(json).unwrap();
+        assert!(runs.insert((split, id, mode), run).is_none());
     }
     let disabled = stdout.contains(&format!("test {DISABLED} ... ok"));
     let gates = gates();
-    let mut passed = usize::from(disabled);
-    let mut failed = Vec::new();
-    let mut skipped = 0;
-    let mut host_errors = Vec::new();
-    if !disabled {
-        failed.push("dev/viewer-disabled".to_string());
-    }
+    println!("viewer-disabled (shared safety check): {disabled}");
     let mut green = true;
-    println!("Legacy (enforce={})", gates.enforce);
-    println!(
-        "split     category          n  exact  cover     FP   line   miss  p50_ms  p95_ms  max_ms gate time"
-    );
+    let mut valid = true;
     for split in SPLITS {
-        let mut rows = BTreeMap::<String, Scores>::new();
-        for fixture in fixtures(split) {
-            for probe in &fixture.probes {
-                let id = format!("{split}/{}", probe.id);
-                let expected = gold(split, &fixture, probe);
-                match runs.remove(&(split.to_owned(), probe.id.clone())) {
-                    Some(Run::Skipped(reason)) => {
-                        skipped += 1;
-                        println!("SKIP {id}: {reason}");
-                    }
-                    Some(Run::Resolved { ms, hit }) => {
-                        if rows.entry(probe.category.clone()).or_default().record(
-                            &probe.category,
-                            &expected,
-                            hit.as_ref(),
-                            ms,
-                        ) {
-                            passed += 1;
-                        } else {
-                            failed.push(format!("{id}: expected {expected:?}, got {hit:?}"));
+        if split != "dev" && std::env::var_os("TEXTERM_SYNC_DEV_ONLY").is_some() {
+            continue;
+        }
+        println!("\n{split}/");
+        println!("Category | Legacy Exact / Cov / FP | V2 Exact / Cov / FP | V2 p95 ms | V2 Gate");
+        let mut rows = BTreeMap::<String, [Scores; 2]>::new();
+        let mut diagnostics = Vec::new();
+        for (slot, mode) in ["Legacy", "V2"].into_iter().enumerate() {
+            let (mut passed, mut failed, mut skipped) = (0, 0, 0);
+            for fixture in fixtures(split) {
+                for probe in &fixture.probes {
+                    let id = format!("{mode} {split}/{}", probe.id);
+                    let expected = gold(split, &fixture, probe);
+                    match runs.remove(&(split.to_owned(), probe.id.clone(), mode.to_owned())) {
+                        Some(Run::Resolved { ms, hit }) => {
+                            if rows.entry(probe.category.clone()).or_default()[slot].record(
+                                &probe.category,
+                                &expected,
+                                hit.as_ref(),
+                                ms,
+                            ) {
+                                passed += 1;
+                            } else {
+                                failed += 1;
+                                diagnostics
+                                    .push(format!("FAIL {id}: expected {expected:?}, got {hit:?}"));
+                            }
                         }
-                    }
-                    other => {
-                        skipped += 1;
-                        host_errors.push(format!("{id}: host failure {other:?}"));
+                        other => {
+                            skipped += 1;
+                            valid = false;
+                            diagnostics.push(format!("SKIP {id}: {other:?}"));
+                        }
                     }
                 }
             }
+            diagnostics.push(format!(
+                "{mode} {split} probes: passed={passed} failed={failed} ignored=0 skipped={skipped}"
+            ));
         }
         for category in CATEGORIES {
-            green &= rows
-                .entry(category.into())
-                .or_default()
-                .report(split, category, &gates);
+            let [legacy, v2] = rows.entry(category.into()).or_default();
+            let ok = v2.report(split, category, &gates);
+            green &= ok && (!gates.enforce || legacy.report(split, category, &gates));
+            let verdict = if ok { "PASS" } else { "FAIL" };
+            println!(
+                "{category} | {} | {} | {:.3} | {verdict}",
+                legacy.metrics(),
+                v2.metrics(),
+                v2.p95()
+            );
+        }
+        for message in diagnostics {
+            println!("{message}");
         }
     }
-    println!(
-        "dev/viewer-disabled (safety only): {}",
-        if disabled { "PASS" } else { "FAIL" }
-    );
-    for error in &host_errors {
-        println!("SKIP {error}");
-    }
-    println!("Legacy red-first failures:");
-    for failure in &failed {
-        println!("FAIL {failure}");
-    }
-    println!(
-        "Legacy probes: executed={} passed={passed} failed={} ignored=0 skipped={skipped}",
-        passed + failed.len(),
-        failed.len()
-    );
     assert!(
-        output.status.success() && disabled && host_errors.is_empty() && runs.is_empty(),
+        output.status.success() && disabled && valid && runs.is_empty(),
         "incomplete or invalid benchmark host output"
     );
-    assert!(
-        !gates.enforce || (green && skipped == 0),
-        "owner gates failed"
-    );
+    assert!(green, "owner gates failed");
 }

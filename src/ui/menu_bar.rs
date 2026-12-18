@@ -54,8 +54,9 @@ pub fn show(
                 &[TogglePreview],
                 &[DraftRun, Compile],
                 &[CompileOnSave],
-                &[CleanBuild],
+                &[CleanAuxRebuild, CleanBuild],
                 &[SetMain, ClearMain],
+                &[ReportBadJump],
             ],
         ),
         (
@@ -335,6 +336,8 @@ fn view_stays_open_across_mode_changes() {
         (&s.draft_run, DraftRun),
         (&s.compile, Compile),
         (&s.clean_build, CleanBuild),
+        (&String::from("Clean aux rebuild"), CleanAuxRebuild),
+        (&String::from("Report bad jump"), ReportBadJump),
     ] {
         let ((open, _), out) = frame(vec![], &c);
         assert!(open);

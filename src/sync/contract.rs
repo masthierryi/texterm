@@ -1,13 +1,13 @@
 use std::{ops::Range, path::PathBuf};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SyncEngineMode {
     #[default]
     Legacy,
     V2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrecisionLevel {
     ExactSourceSpan,
     WordApprox,
@@ -16,7 +16,7 @@ pub enum PrecisionLevel {
     Ambiguous,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncLayer {
     PdfWord,
     SyncTexBox,
@@ -27,7 +27,7 @@ pub enum SyncLayer {
 
 /// Like SyncResult, uses zero-based lines and half-open, document-wide
 /// Unicode scalar offsets after stripping the initial BOM and normalizing LF.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub file: PathBuf,
     pub line: usize,
@@ -37,7 +37,7 @@ pub struct Candidate {
 }
 
 /// Source coordinates only. Fast Mode projects to visual offsets at display time.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct SyncResult {
     pub file: PathBuf,
     pub line: usize,

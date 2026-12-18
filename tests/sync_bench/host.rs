@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     compiler::synctex::Index,
     editor::buffer::{BufferKind, DocumentBuffer},
-    sync::{PrecisionLevel, SyncEngineMode},
+    sync::{PrecisionLevel, SyncEngineMode, SyncIndex, aligner::Aligner},
 };
 use corpus::*;
 use std::{fs, process::Command, time::Instant};
@@ -16,6 +16,8 @@ struct Build {
     dir: tempfile::TempDir,
     main: PathBuf,
     index: Index,
+    aligner: Aligner,
+    edited: bool,
     view: PdfView,
     texture: egui::TextureHandle,
     errors: bool,
@@ -55,6 +57,7 @@ impl Build {
             ));
         }
         let index = Index::load(&main, None, None).map_err(|e| e.to_string())?;
+        let aligner = Aligner::load(&main, &[]).map_err(|e| e.to_string())?;
         let doc = load(&main.with_extension("pdf"))?;
         let mut view = PdfView::default();
         let mut top = 0.;
@@ -83,13 +86,15 @@ impl Build {
             dir,
             main,
             index,
+            aligner,
+            edited: false,
             view,
             texture,
             errors,
         })
     }
 
-    fn click(&mut self, probe: &Probe) -> Result<Destination, String> {
+    fn click(&mut self, probe: &Probe) -> Result<(Destination, Pos2), String> {
         let view = &mut self.view;
         let label = probe.click.as_ref().unwrap_or(&probe.source);
         // Expand ligatures only for finding the click. Pass the original viewer
@@ -124,19 +129,35 @@ impl Build {
             .0;
         let pos = rect.min + bounds.center().to_vec2() * rect.size();
         let (target, _) = view.clicked_word(pos).ok_or("viewer missed click")?;
-        Ok(target)
+        Ok((
+            target,
+            (bounds.center().to_vec2() * view.sizes[page]).to_pos2(),
+        ))
     }
 
     fn run(&mut self, mode: SyncEngineMode, probe: &Probe) -> Result<Run, String> {
-        let target = self.click(probe)?;
+        let (mut target, click) = self.click(probe)?;
         let raw = fs::read_to_string(&self.main).map_err(|e| e.to_string())?;
         let mut buffer = DocumentBuffer::new(Some(self.main.clone()), BufferKind::Tex, &raw);
         if probe.category == "stale_remapped" {
             buffer.replace(0..buffer.len(), &probe.edited(&raw));
         }
         let start = Instant::now();
+        let index = match mode {
+            SyncEngineMode::Legacy => SyncIndex::Legacy(Some(&self.index)),
+            SyncEngineMode::V2 => {
+                // Legacy's Destination stores the word's bottom edge. V2 hit
+                // tests the actual pointer, including either half of a wrap.
+                target.point = click;
+                if buffer.dirty || self.edited {
+                    self.aligner.update(&buffer);
+                }
+                self.edited = buffer.dirty;
+                SyncIndex::V2(&self.aligner)
+            }
+        };
         let result = mode.resolve(
-            Some(&self.index),
+            index,
             &target,
             std::slice::from_ref(&buffer),
             Some(&self.main),
@@ -173,8 +194,7 @@ impl Build {
 
 #[test]
 #[ignore = "Requires pdflatex and PDFium. Run via --test sync_bench -- --ignored --nocapture"]
-fn legacy() {
-    let mode = SyncEngineMode::Legacy;
+fn compare() {
     let tools = Command::new("pdflatex")
         .arg("--version")
         .output()
@@ -187,18 +207,24 @@ fn legacy() {
         })
         .and_then(|_| pdfium().map(|_| ()));
     for split in SPLITS {
+        if split != "dev" && std::env::var_os("TEXTERM_SYNC_DEV_ONLY").is_some() {
+            continue;
+        }
         for fixture in fixtures(split) {
             let mut build = tools.as_ref().ok().map(|_| Build::compile(split, &fixture));
             for probe in &fixture.probes {
-                let run = match &mut build {
-                    None => Run::Skipped(tools.as_ref().unwrap_err().clone()),
-                    Some(Err(e)) => Run::Failed(format!("{}: {e}", fixture.main)),
-                    Some(Ok(b)) => b.run(mode, probe).unwrap_or_else(Run::Failed),
-                };
-                println!(
-                    "SYNC_RESULT {}",
-                    serde_json::to_string(&(split, &probe.id, run)).unwrap()
-                );
+                for mode in [SyncEngineMode::Legacy, SyncEngineMode::V2] {
+                    let run = match &mut build {
+                        None => Run::Skipped(tools.as_ref().unwrap_err().clone()),
+                        Some(Err(e)) => Run::Failed(format!("{}: {e}", fixture.main)),
+                        Some(Ok(b)) => b.run(mode, probe).unwrap_or_else(Run::Failed),
+                    };
+                    println!(
+                        "SYNC_RESULT {}",
+                        serde_json::to_string(&(split, &probe.id, format!("{mode:?}"), run))
+                            .unwrap()
+                    );
+                }
             }
         }
     }

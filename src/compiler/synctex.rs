@@ -1,4 +1,5 @@
 use crate::editor::buffer::DocumentBuffer;
+use crate::sync::build_state;
 use egui::Pos2;
 use flate2::read::GzDecoder;
 use std::{
@@ -26,6 +27,8 @@ struct Node {
 }
 #[derive(Default)]
 pub struct Index {
+    pub(crate) sources: build_state::Sources,
+    pub(crate) has_errors: bool,
     map: PathBuf,
     modified: Option<std::time::SystemTime>,
     files: HashMap<usize, PathBuf>,
@@ -108,14 +111,33 @@ impl Index {
         cache: Option<&super::runner::Cache>,
         root: Option<&Path>,
     ) -> io::Result<Self> {
-        let file = cache
+        let cached = cache
             .and_then(|c| c.synctex(main))
+            .or_else(|| build_state::viewer(main));
+        let file = cached
+            .clone()
             .unwrap_or_else(|| main.with_extension("synctex.gz"));
         if !file.is_file() {
             return Err(io::ErrorKind::NotFound.into());
         }
         let stream = BufReader::new(GzDecoder::new(std::fs::File::open(&file)?));
-        Self::parse(stream, main, &file, root)
+        let mut index = Self::parse(stream, main, &file, root)?;
+        if let Some(file) = cached {
+            if let Some(pair) = file.parent().and_then(build_state::active) {
+                (index.sources, index.has_errors) = pair;
+            }
+        } else {
+            // Standalone SyncTeX has no managed snapshot. Pin only inputs
+            // which still match the map when the index is opened.
+            for path in index.files.values() {
+                if !index.stale_for(path)
+                    && let Ok(text) = std::fs::read_to_string(path)
+                {
+                    index.sources.capture(path, &text);
+                }
+            }
+        }
+        Ok(index)
     }
     fn parse(
         reader: impl BufRead,
@@ -359,7 +381,7 @@ pub fn word_at(buffer: &DocumentBuffer, position: usize) -> Option<(usize, usize
     Some((line, i, n, text.slice(i..end).to_string()))
 }
 pub fn apply_jump(buffer: &mut DocumentBuffer, span: std::ops::Range<usize>, focus: bool) {
-    buffer.move_to(span.start, false);
+    buffer.reveal_position(span.start);
     if focus {
         buffer.move_to(span.end, true);
     }

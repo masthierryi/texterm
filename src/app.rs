@@ -1,3 +1,4 @@
+mod jumps;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
     compiler::runner::{self, Diagnostic},
@@ -78,6 +79,7 @@ pub struct Texterm {
     queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
     build_cache: Option<runner::Cache>,
+    jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
     hints: bool,
@@ -255,6 +257,7 @@ impl Texterm {
             queued_compile: None,
             build: None,
             build_cache: None,
+            jumps: Default::default(),
             sync_index: None,
             sync_highlight: None,
             hints,
@@ -978,6 +981,13 @@ impl Texterm {
             let Ok(event) = build.result.try_recv() else {
                 break;
             };
+            if build.control.cancelled() {
+                if matches!(event, runner::Progress::Done(_)) {
+                    self.build = None;
+                    return;
+                }
+                continue;
+            }
             if self.build_path().as_ref() != Some(&path) {
                 if matches!(event, runner::Progress::Done(_)) {
                     self.build = None;
@@ -1007,12 +1017,14 @@ impl Texterm {
                 }
                 runner::Progress::Done(result) => {
                     let finished = self.build.take().unwrap();
+                    self.jumps.failed =
+                        (!matches!(result, Ok(true))).then(|| finished.path.clone());
                     let seconds = finished.started.elapsed().as_secs_f64();
                     self.build_summary = finished.steps.summary(seconds);
                     self.build_status =
                         Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
-                    if matches!(result, Ok(true)) {
+                    if finished.control.published() || matches!(result, Ok(true)) {
                         self.viewer.selected = None;
                         self.build_cache = Some(finished.cache);
                         self.sync_index = None;
@@ -1022,7 +1034,8 @@ impl Texterm {
                         if let Some(pdf) = &mut self.pdf {
                             pdf.reload();
                         }
-                    } else {
+                    }
+                    if !matches!(result, Ok(true)) {
                         self.problems_before_status_hide = None;
                         self.config.show_problems_panel = true;
                         self.compiler_tab = true;
@@ -1259,7 +1272,9 @@ impl Texterm {
                 return;
             }
             Action::Compile => return self.build(ctx, runner::BuildMode::Full, None),
+            Action::ReportBadJump => return self.report_jump(),
             Action::DraftRun => return self.build(ctx, runner::BuildMode::Draft, None),
+            Action::CleanAuxRebuild => return self.build(ctx, runner::BuildMode::CleanAux, None),
             Action::CleanBuild => {
                 if self.build.is_some() {
                     self.build_status = Some(self.strings.cache_busy.clone());
@@ -2005,7 +2020,7 @@ impl Texterm {
                 return;
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
-            self.build = None;
+            // Keep the receiver until rollback completes under build.lock.
             self.queued_compile = None;
             self.build_status = Some("■ cancel".into());
             self.compiler_issues.clear();
@@ -2036,8 +2051,10 @@ impl Texterm {
         );
         self.menu_open = open;
         if let Some(action) = chosen {
-            let dialog = matches!(action, Action::Save | Action::Compile | Action::DraftRun)
-                && self.active().path.is_none();
+            let dialog = matches!(
+                action,
+                Action::Save | Action::Compile | Action::DraftRun | Action::CleanAuxRebuild
+            ) && self.active().path.is_none();
             self.toolbar_action(action, ui.ctx());
             if dialog
                 || self.notices.is_some()
@@ -3081,11 +3098,12 @@ impl Texterm {
                     && let Some(pos) = output.response.interact_pointer_pos()
                 {
                     let cursor = output.galley.cursor_from_pos(pos - output.galley_pos);
-                    let index = view.source(usize::from(cursor.index)).min(buffer.len());
-                    if let Some(word) = crate::compiler::synctex::word_at(buffer, index)
-                        && let Some(path) = buffer.path.clone()
-                    {
-                        sync_click = Some((path, word));
+                    let index = card_at(pos)
+                        .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
+                        .unwrap_or_else(|| view.source(usize::from(cursor.index)))
+                        .min(buffer.len());
+                    if let Some(path) = buffer.path.clone() {
+                        sync_click = Some((path, index));
                     }
                 }
                 if let Some((span, time)) = &self.sync_highlight {
@@ -3155,6 +3173,11 @@ impl Texterm {
                         .unwrap_or_else(|| {
                             (buffer.rope.line_to_char(target) + column).min(buffer.line_end(target))
                         });
+                    if ui.input(|i| i.modifiers.ctrl)
+                        && let Some(path) = buffer.path.clone()
+                    {
+                        sync_click = Some((path, position));
+                    }
                     buffer.move_to(position, ui.input(|i| i.modifiers.shift));
                     self.selection_drag =
                         Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
@@ -3461,21 +3484,9 @@ impl Texterm {
         });
         cache.scroll = scroll_result.state.offset.y;
         if self.loaded.pdf
-            && let Some((path, (line, column, len, word))) = sync_click
+            && let Some((path, index)) = sync_click
         {
-            if let Some(target) = self
-                .sync_index(None)
-                .and_then(|index| index.forward(&path, line, column, len, word))
-            {
-                self.show_pdf = true;
-                self.viewer.selected = None;
-                let path = self.build_path();
-                if let Some(pdf) = &mut self.pdf {
-                    pdf.navigate(path, target);
-                }
-            } else {
-                self.build_status = Some(self.strings.sync_missing.clone());
-            }
+            self.sync_forward(path, index);
             ui.ctx().request_repaint();
         }
     }
@@ -3495,78 +3506,6 @@ impl Texterm {
         }
         self.sync_index.as_ref().map(|(_, index)| index)
     }
-    fn sync_inverse(&mut self, target: crate::compiler::synctex::Destination, ctx: &Context) {
-        let pdf = self.viewer.selected.clone();
-        let main = pdf
-            .as_ref()
-            .map(|p| p.with_extension("tex"))
-            .or_else(|| self.build_path());
-        let inverse = self.sync_index(pdf.as_deref()).and_then(|index| {
-            let (path, line, column) = index.inverse(&target)?;
-            let stale = index.stale_for(&path);
-            path.is_file().then_some((path, line, column, stale))
-        });
-        let span = if let Some((path, line, column, stale)) = inverse {
-            if !self.open_project_file(path.clone()) {
-                return;
-            }
-            let column = column.or_else(|| {
-                let len = self.buffers[0].rope.get_line(line)?.len_chars();
-                self.sync_index(pdf.as_deref())?
-                    .estimated_column(&target, &path, line, len)
-            });
-            crate::sync::legacy_span(&self.buffers[0], &target, line, column, stale)
-        } else {
-            self.sync_index = None;
-            let search = |b: &DocumentBuffer| {
-                crate::compiler::synctex::context_span(b, None, &target.word, &target.neighbors)
-            };
-            let current = &self.buffers[0];
-            let found = search(current).map(|span| (None, span)).or_else(|| {
-                let path = main
-                    .as_ref()
-                    .filter(|p| Some(*p) != current.path.as_ref())?;
-                let span =
-                    if let Some(b) = self.buffers.iter().find(|b| b.path.as_ref() == Some(path)) {
-                        search(b)?
-                    } else {
-                        search(&DocumentBuffer::open(path.clone(), BufferKind::Tex).ok()?)?
-                    };
-                Some((Some(path.clone()), span))
-            });
-            let Some((path, span)) = found else {
-                self.build_status = Some(self.strings.sync_missing.clone());
-                return;
-            };
-            if let Some(path) = path {
-                if !self.open_project_file(path) {
-                    return;
-                }
-            } else if self.active != 0 {
-                self.switch(0);
-            }
-            span
-        };
-        // Opening a subfile can select a different nearby root. Keep the document
-        // whose SyncTeX index actually identified this source.
-        if let Some(main) = main.filter(|path| path.is_file()) {
-            self.project.main_tex = Some(main);
-            self.viewer.selected = None;
-        }
-        crate::compiler::synctex::apply_jump(
-            &mut self.buffers[0],
-            span.clone(),
-            self.config.synctex_focus_editor,
-        );
-        self.sync_highlight = Some((span, ctx.input(|i| i.time)));
-        self.focus_editor = self.config.synctex_focus_editor;
-        if self.focus_editor {
-            ctx.memory_mut(|m| m.request_focus(self.editor_id()));
-        }
-        self.reveal_cursor = true;
-        ctx.request_repaint();
-    }
-
     fn pdf_action(&mut self, action: PdfAction, ctx: &Context) {
         let Some(pdf) = &mut self.pdf else { return };
         if matches!(
@@ -3687,6 +3626,8 @@ impl Texterm {
             match event {
                 ViewerEvent::Action(action) => self.pdf_action(action, ui.ctx()),
                 ViewerEvent::Reload => self.reset_viewer(),
+                ViewerEvent::Report => self.report_jump(),
+                ViewerEvent::Choose(candidate) => self.choose_jump(candidate, ui.ctx()),
                 ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
                 ViewerEvent::External => {
                     if let Some(path) = path.filter(|path| path.is_file()) {
@@ -3702,6 +3643,7 @@ impl Texterm {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        self.jump_dialog(ctx);
         if self.notices.is_none()
             && self.pending.is_none()
             && let Some(recovery) = &mut self.recovery
@@ -4169,6 +4111,15 @@ impl Texterm {
 
 impl eframe::App for Texterm {
     fn on_exit(&mut self) {
+        if let Some(build) = self.build.take() {
+            build.control.cancel();
+            while let Ok(event) = build.result.recv() {
+                if matches!(event, runner::Progress::Done(_)) {
+                    break;
+                }
+            }
+        }
+        crate::sync::build_state::shutdown();
         self.history.finish(self.config.history_max_unpinned);
         if let Some(recovery) = &self.recovery {
             recovery.clean_exit();
@@ -5898,6 +5849,20 @@ mod tests {
             false,
         );
         assert!(!app.config.inline_preview);
+        let previous_notice = app.notices.clone();
+        app.sync_forward("main.tex".into(), 0);
+        app.sync_inverse(
+            crate::compiler::synctex::Destination {
+                page: 0,
+                point: Pos2::ZERO,
+                word: "test".into(),
+                neighbors: Default::default(),
+            },
+            &ctx,
+        );
+        app.action(Action::ReportBadJump, &ctx);
+        assert!(app.pdf.is_none() && app.sync_highlight.is_none());
+        assert_eq!(app.notices, previous_notice);
         app.settings_tab = 3;
         app.action(Action::Settings, &ctx);
         assert_eq!(app.settings_tab, 3);
