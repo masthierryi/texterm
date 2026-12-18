@@ -1,6 +1,7 @@
 use super::diagnostics;
 pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config, RecipeOption};
+use crate::sync::build_state::{self, Publication, Sidecar};
 #[path = "bibliography.rs"]
 mod bibliography;
 #[path = "distribution.rs"]
@@ -37,6 +38,7 @@ fn expand(arg: &str, path: &Path) -> String {
 pub enum BuildMode {
     Draft,
     Full,
+    CleanAux,
 }
 
 #[derive(Clone)]
@@ -48,7 +50,7 @@ pub struct Cache {
     mode: BuildMode,
 }
 
-fn build_directory(source: &Path) -> io::Result<PathBuf> {
+pub(crate) fn build_directory(source: &Path) -> io::Result<PathBuf> {
     let path = crate::project::normalize(&std::path::absolute(source)?);
     let hash = digest(path.as_os_str().as_encoded_bytes());
     Ok(build_root().join(&hash[..24]))
@@ -360,9 +362,16 @@ struct Process {
     job: Option<std::os::windows::io::OwnedHandle>,
     cancelled: bool,
     finished: bool,
+    published: bool,
     child: Option<std::process::Child>,
 }
 impl Control {
+    pub fn published(&self) -> bool {
+        self.0.lock().unwrap().published
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.lock().unwrap().cancelled
+    }
     pub fn cancel(&self) -> bool {
         let mut state = self.0.lock().unwrap();
         if state.finished || state.cancelled {
@@ -737,94 +746,36 @@ fn controlled(
     result
 }
 
-// This guard lives inside the build.lock lifetime. Never follow links into the project.
-struct Cycle<'a> {
-    directory: &'a Path,
-    control: &'a Control,
-}
-impl Drop for Cycle<'_> {
-    fn drop(&mut self) {
-        if self.control.0.lock().unwrap().cancelled {
-            clean_cycle(self.directory);
-        }
-    }
-}
-
-fn clean_cycle(dir: &Path) {
-    const AUX: &[&str] = &[
-        ".aux",
-        ".toc",
-        ".lof",
-        ".lot",
-        ".out",
-        ".bbl",
-        ".bcf",
-        ".blg",
-        ".run.xml",
-        ".idx",
-        ".fdb_latexmk",
-        ".fls",
-    ];
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            clean_cycle(&entry.path());
-        } else if kind.is_file() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if AUX.iter().any(|ext| name.ends_with(ext)) {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-    }
-}
-
-fn publish(cache: &Cache, control: &Control) -> io::Result<()> {
-    let output = cache.output();
-    let target = cache.source.with_extension("pdf");
-    let mut staged = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
-    io::copy(
-        &mut fs::File::open(output.with_extension("pdf"))?,
-        staged.as_file_mut(),
+fn publish(
+    cache: &Cache,
+    control: &Control,
+    sources: &build_state::Sources,
+    errors: bool,
+    config: &Config,
+) -> io::Result<()> {
+    let pending = Publication::prepare(
+        &cache.output(),
+        &cache.source,
+        sources,
+        errors,
+        config.pdf_last_clean_on_error,
     )?;
-    staged.as_file().sync_all()?;
-    let sync = output.with_extension("synctex.gz");
-    let viewer = cache.synctex(&cache.source).unwrap();
-    let backup = tempfile::tempdir_in(&cache.directory)?;
-    let old = backup.path().join("previous.gz");
-    let next = backup.path().join("next.gz");
-    if sync.try_exists()? {
-        fs::copy(sync, &next)?;
-    }
-    // Serialize the final renames with Stop, leaving the large copy interruptible.
+    // Only the final renames serialize with Stop. The child has been reaped.
     let mut state = control.0.lock().unwrap();
     if state.cancelled {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    if viewer.try_exists()? {
-        fs::rename(&viewer, &old)?;
+    if let Some(publication) = pending {
+        publication.commit()?;
+        state.published = true;
+    } else if !errors {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Incomplete PDF or SyncTeX output",
+        ));
     }
-    let result = (|| {
-        if next.try_exists()? {
-            fs::rename(&next, &viewer)?;
-        }
-        staged.persist(target).map_err(|e| e.error)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        if old.exists() {
-            fs::rename(old, viewer)?;
-        } else {
-            let _ = fs::remove_file(viewer);
-        }
-    } else {
-        state.finished = true;
-    }
-    result
+    state.finished = true;
+    Ok(())
 }
 
 fn build(
@@ -836,7 +787,11 @@ fn build(
     control: &Control,
 ) -> io::Result<bool> {
     let _access = CACHE_ACCESS.read().unwrap();
+    let clean = cache.mode == BuildMode::CleanAux;
     let mut job = cache.clone();
+    if clean {
+        job.mode = BuildMode::Full;
+    }
     let options = &config.selected_recipe().options;
     let optimized = options.contains(&RecipeOption::Optimized);
     if options.contains(&RecipeOption::Draft) {
@@ -853,10 +808,8 @@ fn build(
         .open(cache.directory.join("build.lock"))?;
     lock.try_lock()
         .map_err(|_| io::Error::other(strings.cache_busy.clone()))?;
-    let _cycle = Cycle {
-        directory: &cache.directory,
-        control,
-    };
+    // Drop restores on Stop or an aborted pipeline, still inside build.lock.
+    let mut sidecar = Sidecar::begin(&cache.directory, clean)?;
     let mut format_used = None;
     let mut rejected_format = None;
     let full = cache.mode == BuildMode::Full;
@@ -871,7 +824,7 @@ fn build(
     let prefix = draft_prefix(cache.mode, config);
     let inputs = if steps
         .iter()
-        .any(|step| engine(step) || program(step) == "latexmk")
+        .any(|step| engine(step) || matches!(program(step).as_str(), "latexmk" | "tectonic"))
     {
         preamble::prepare_inputs(cache, full && (optimized || config.tikz_externalize))?
     } else {
@@ -939,8 +892,8 @@ fn build(
         if managed && output.with_extension("synctex.gz").try_exists()? {
             fs::remove_file(output.with_extension("synctex.gz"))?;
         }
-        if managed && pdf.try_exists()? {
-            fs::remove_file(&pdf)?;
+        if managed {
+            build_state::clear_scratch(&pdf)?;
         }
         if managed && log.try_exists()? {
             fs::remove_file(&log)?;
@@ -985,9 +938,7 @@ fn build(
             // the entire recipe succeeds without this format.
             rejected_format = Some(fmt.path.clone());
             drop(fmt);
-            if pdf.try_exists()? {
-                fs::remove_file(&pdf)?;
-            }
+            build_state::clear_scratch(&pdf)?;
             if output.with_extension("synctex.gz").try_exists()? {
                 fs::remove_file(output.with_extension("synctex.gz"))?;
             }
@@ -1028,6 +979,9 @@ fn build(
             issues.iter().chain(&tool_issues).cloned().collect(),
         ));
         if !success {
+            if !first {
+                publish(cache, control, &inputs.sources, true, config)?;
+            }
             return Ok(false);
         }
         if biber
@@ -1041,13 +995,18 @@ fn build(
         if !pdf.is_file() {
             return Err(io::Error::other(strings.missing_pdf.clone()));
         }
-        publish(cache, control)?;
+        let errors = issues.iter().chain(&tool_issues).any(|d| !d.warning);
+        publish(cache, control, &inputs.sources, errors, config)?;
+        if errors {
+            return Ok(false);
+        }
         if let Some(path) = rejected_format {
             preamble::reject(path);
         } else if let Some(job) = format_used {
             let _ = preamble::remove_superseded(&cache.directory, &job);
         }
     }
+    sidecar.commit();
     Ok(true)
 }
 
@@ -1085,51 +1044,64 @@ fn cancelled_cycle_preserves_published_pair_and_formats() {
     let mut cache = Cache::new(dir.path().join("ç ã é 🙂.tex"), BuildMode::Full).unwrap();
     cache.directory = dir.path().join("build");
     fs::create_dir_all(cache.directory.join("chapters")).unwrap();
-    for ext in ["pdf", "synctex.gz"] {
-        fs::write(cache.output().with_extension(ext), "good").unwrap();
-    }
-    publish(&cache, &Control::default()).unwrap();
-    let control = Control::default();
-    let cycle = Cycle {
-        directory: &cache.directory,
-        control: &control,
-    };
+    let aux = cache.directory.join("chapters/a.aux");
+    fs::write(&aux, "ç ã é 🙂\n").unwrap();
     for file in [
         "main.fmt",
         "other.xml",
         "main.log",
-        "chapters/a.aux",
         "main.run.xml",
         "main.fdb_latexmk",
         "main.fls",
+        "photo.png",
     ] {
         fs::write(cache.directory.join(file), "keep").unwrap();
     }
+    let pair = [
+        cache.source.with_extension("pdf"),
+        cache.output().with_extension("viewer.pdf"),
+        cache.synctex(&cache.source).unwrap(),
+    ];
+    for file in &pair {
+        fs::write(file, "good").unwrap();
+    }
+    let control = Control::default();
+    let sidecar = Sidecar::begin(&cache.directory, false).unwrap();
+    fs::write(&aux, "broken").unwrap();
     for ext in ["pdf", "synctex.gz"] {
         fs::write(cache.output().with_extension(ext), "bad").unwrap();
     }
     assert!(control.cancel());
     assert_eq!(
-        publish(&cache, &control).unwrap_err().kind(),
+        publish(
+            &cache,
+            &control,
+            &build_state::Sources::default(),
+            false,
+            &Config::default()
+        )
+        .unwrap_err()
+        .kind(),
         io::ErrorKind::Interrupted
     );
-    drop(cycle);
-    for file in ["main.fmt", "other.xml", "main.log"] {
-        assert!(cache.directory.join(file).is_file());
-    }
+    drop(sidecar);
+    assert_eq!(fs::read_to_string(aux).unwrap(), "ç ã é 🙂\n");
     for file in [
-        "chapters/a.aux",
+        "main.fmt",
+        "other.xml",
+        "main.log",
         "main.run.xml",
         "main.fdb_latexmk",
         "main.fls",
+        "photo.png",
     ] {
-        assert!(!cache.directory.join(file).exists());
+        assert_eq!(
+            fs::read_to_string(cache.directory.join(file)).unwrap(),
+            "keep"
+        );
     }
-    for path in [
-        cache.source.with_extension("pdf"),
-        cache.synctex(&cache.source).unwrap(),
-    ] {
-        assert_eq!(fs::read_to_string(path).unwrap(), "good");
+    for file in pair {
+        assert_eq!(fs::read_to_string(file).unwrap(), "good");
     }
 }
 

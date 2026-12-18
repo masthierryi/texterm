@@ -1218,6 +1218,14 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
         );
     });
     card(ui, &p, &s.pdf_colors, |ui| {
+        if visible(ui, "SyncTeX engine Legacy V2") {
+            ui.horizontal_wrapped(|ui| {
+                use crate::sync::SyncEngineMode::*;
+                ui.label("SyncTeX engine");
+                ui.selectable_value(&mut c.sync_engine, Legacy, "Legacy");
+                ui.selectable_value(&mut c.sync_engine, V2, "V2");
+            });
+        }
         toggles(
             ui,
             vec![
@@ -1227,6 +1235,10 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                     &mut c.synctex_focus_editor,
                 ),
                 (&s.invert_colors, &mut c.pdf_invert_colors),
+                (
+                    "Show last clean PDF on compilation errors",
+                    &mut c.pdf_last_clean_on_error,
+                ),
             ],
         );
 

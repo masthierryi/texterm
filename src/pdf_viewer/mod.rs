@@ -89,11 +89,27 @@ struct Position {
 }
 
 use crate::compiler::synctex::Destination;
+fn overlay_bounds(canvas: Rect, choices: usize) -> Rect {
+    Rect::from_min_size(canvas.min, vec2(340., 46. + choices.min(3) as f32 * 30.)).intersect(canvas)
+}
+
+#[test]
+fn sync_overlay_stays_inside_canvas_above_status_strip() {
+    for width in [80., 540.] {
+        let canvas = Rect::from_min_size(pos2(32., 12.), vec2(width, 92.));
+        let overlay = overlay_bounds(canvas, 5);
+        assert!(canvas.contains_rect(overlay));
+        assert!(overlay.bottom() <= canvas.bottom());
+    }
+}
+
 pub enum ViewerEvent {
     Action(PdfAction),
     Reload,
     External,
     Inverse(Destination),
+    Report,
+    Choose(crate::sync::Candidate),
 }
 #[derive(Default)]
 pub struct PdfView {
@@ -103,7 +119,11 @@ pub struct PdfView {
     next_check: Option<std::time::Instant>,
     missing: bool,
     inverse: Option<Destination>,
+    pub(crate) click_point: Option<egui::Pos2>,
     jump: Option<Destination>,
+    pub(crate) review: Option<(String, Vec<crate::sync::Candidate>)>,
+    pub(crate) quads: Vec<Rect>,
+    pub(crate) subtle: bool,
     pulse: Option<(usize, Rect, f64)>,
     source: Option<PathBuf>,
     document: Option<RasterWorker>,
@@ -377,6 +397,8 @@ impl PdfView {
         self.menu = None;
         self.inverse = None;
         self.jump = None;
+        self.review = None;
+        self.quads.clear();
         self.pulse = None;
         self.selection = None;
         self.error = None;
@@ -628,7 +650,7 @@ impl PdfView {
         requests
     }
 
-    fn set_source(&mut self, source: Option<PathBuf>) {
+    pub(crate) fn set_source(&mut self, source: Option<PathBuf>) {
         if self.source != source {
             *self = Self {
                 source,
@@ -1122,13 +1144,48 @@ impl PdfView {
                 );
             }
         }
-        let event = if reload {
+        let mut event = if reload {
             Some(ViewerEvent::Reload)
         } else if resizing {
             None
         } else {
             self.popup(&response, s, c)
         };
+        if !resizing && let Some((message, choices)) = &self.review {
+            let rect = overlay_bounds(area, choices.len());
+            let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            overlay.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let mut close = false;
+            egui::Frame::popup(ui.style()).show(&mut overlay, |ui| {
+                ui.set_width((rect.width() - 20.).max(1.));
+                ui.horizontal(|ui| {
+                    close = ui.small_button("×").clicked();
+                    ui.add(egui::Label::new(message).truncate())
+                        .on_hover_text(message);
+                });
+                for (n, candidate) in choices.iter().take(3).enumerate() {
+                    let name = candidate
+                        .file
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let label = format!(
+                        "{}  {} · line {} · char {}",
+                        n + 1,
+                        name,
+                        candidate.line + 1,
+                        candidate.char_start + 1
+                    );
+                    if ui.add(egui::Button::new(label).truncate()).clicked() {
+                        event = Some(ViewerEvent::Choose(candidate.clone()));
+                        close = true;
+                    }
+                }
+            });
+            if close {
+                self.review = None;
+            }
+        }
         // The strip paints its own background too. Exclude both from the window fill.
         (bounds, event)
     }

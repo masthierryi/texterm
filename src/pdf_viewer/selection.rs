@@ -183,6 +183,7 @@ impl PdfView {
                                 (target.page, start),
                                 (target.page, start + target.word.chars().count() - 1),
                             ));
+                            self.click_point = self.page_point(pos);
                             self.inverse = Some(target);
                         }
                     }
@@ -231,9 +232,12 @@ impl PdfView {
                     &s.pdf_external,
                     &s.source,
                 ];
-                let width = rows_width(ui, items.iter().map(|s| s.as_str()))
-                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
-                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
+                let width = rows_width(
+                    ui,
+                    items.iter().map(|s| s.as_str()).chain(["Report bad jump"]),
+                )
+                .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
+                .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
                 ui.set_width(width);
                 for (label, key) in [
                     (&s.pdf_fit_width, PdfAction::Width),
@@ -268,9 +272,13 @@ impl PdfView {
                 if let Some((target, _)) = self.clicked_word(pos)
                     && row(ui, &s.source, "", None).clicked()
                 {
+                    self.click_point = self.page_point(pos);
                     action = Some(ViewerEvent::Inverse(target));
                 }
                 ui.separator();
+                if row(ui, "Report bad jump", "", None).clicked() {
+                    action = Some(ViewerEvent::Report);
+                }
                 if row(ui, &s.reload_viewer, "", None).clicked() {
                     action = Some(ViewerEvent::Reload);
                 }
@@ -337,6 +345,10 @@ impl PdfView {
         }
     }
 
+    fn page_point(&self, pos: Pos2) -> Option<Pos2> {
+        let (rect, _, page) = self.displayed.iter().find(|(r, _, _)| r.contains(pos))?;
+        Some(((pos - rect.min) / rect.size() * *self.sizes.get(*page)?).to_pos2())
+    }
     fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize)> {
         let (rect, _, page) = self
             .displayed
@@ -380,6 +392,9 @@ impl PdfView {
         self.motion = 0.;
         self.menu = None;
         self.pulse = None;
+        self.quads.clear();
+        self.review = None;
+        self.subtle = false;
         self.jump = Some(target);
     }
     pub(super) fn center_word(&mut self, ui: &Ui, area: Rect, continuous: bool) -> Vec2 {
@@ -402,24 +417,26 @@ impl PdfView {
         let Some(glyphs) = self.text.get(&target.page) else {
             return Vec2::ZERO;
         };
-        let bounds = words(glyphs)
-            .filter(|(_, word, _)| word.eq_ignore_ascii_case(&target.word))
-            .min_by(|(a, _, _), (b, _, _)| {
-                let score = |r: Rect| {
-                    let delta = r.center().to_vec2() * size - target.point.to_vec2();
-                    delta.x.abs() + delta.y.abs() * 5.
-                };
-                score(*a).total_cmp(&score(*b))
-            })
-            .map_or_else(
-                || {
-                    Rect::from_center_size(
-                        (target.point.to_vec2() / size).to_pos2(),
-                        vec2(0.01, 0.015),
-                    )
-                },
-                |p| p.0,
-            );
+        let bounds = self.quads.first().copied().unwrap_or_else(|| {
+            words(glyphs)
+                .filter(|(_, word, _)| word.eq_ignore_ascii_case(&target.word))
+                .min_by(|(a, _, _), (b, _, _)| {
+                    let score = |r: Rect| {
+                        let delta = r.center().to_vec2() * size - target.point.to_vec2();
+                        delta.x.abs() + delta.y.abs() * 5.
+                    };
+                    score(*a).total_cmp(&score(*b))
+                })
+                .map_or_else(
+                    || {
+                        Rect::from_center_size(
+                            (target.point.to_vec2() / size).to_pos2(),
+                            vec2(0.01, 0.015),
+                        )
+                    },
+                    |p| p.0,
+                )
+        });
         let offset = |i: usize| {
             if continuous {
                 self.offsets[i] * zoom + i as f32 * GAP
@@ -468,11 +485,19 @@ impl PdfView {
             if let Some((rect, _, _)) = self.displayed.iter().find(|(_, _, p)| *p == page) {
                 let screen =
                     RectTransform::from_to(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), *rect);
-                painter.rect_filled(
-                    screen.transform_rect(bounds).expand(2.),
-                    2.,
-                    Color32::from_rgba_unmultiplied(255, 187, 38, (155. * remaining) as u8),
-                );
+                let rects = if self.quads.is_empty() {
+                    std::slice::from_ref(&bounds)
+                } else {
+                    &self.quads
+                };
+                let alpha = if self.subtle { 70. } else { 155. };
+                for &r in rects {
+                    painter.rect_filled(
+                        screen.transform_rect(r),
+                        2.,
+                        Color32::from_rgba_unmultiplied(255, 187, 38, (alpha * remaining) as u8),
+                    );
+                }
             }
             ui.ctx().request_repaint();
         }

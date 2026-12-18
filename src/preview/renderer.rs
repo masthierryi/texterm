@@ -1377,6 +1377,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fast_sync_unfolds_and_roundtrips_accent_boundaries() {
+        use crate::sync::normalize_source_lf;
+        let raw = "\u{feff}ç ã é 🙂\r\n\\section{Start}\r\nantes \\c{c}\\~ao depois\r\n\r\nend";
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
+        let (lf, map) = normalize_source_lf(raw);
+        let token = crate::sync::projector::project_band(&lf, 0..lf.chars().count())
+            .into_iter()
+            .find(|t| t.folded_key == "cao")
+            .unwrap();
+        let span = map.to_editor_char_offset(token.raw_char_start).unwrap()
+            ..map.to_editor_char_offset(token.raw_char_end).unwrap();
+        b.collapsed.insert(1);
+        crate::compiler::synctex::apply_jump(&mut b, span.clone(), true);
+        let mut view = Projection::new(&mut b);
+        Preview::default().project_cards(&b, &mut view, 0);
+        let selected = b.rope.slice(b.selected()).to_string();
+        assert_eq!(selected, r"\c{c}\~ao");
+        let glyphs = super::super::parser::projected_chars(&selected).collect::<Vec<_>>();
+        assert_eq!(glyphs.iter().map(|p| p.0).collect::<String>(), "ção");
+        for (_, range) in glyphs {
+            for i in [range.start, range.end] {
+                let pos = span.start + i;
+                assert_eq!(view.source(view.visible(pos)), pos);
+                assert_eq!(
+                    map.from_editor_char_offset(pos),
+                    Some(token.raw_char_start + i)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn incomplete_math_keeps_readable_syntax_colors() {
         let palette = crate::theme::palette(&Default::default());
         let raw = r"$\frac{1}{";

@@ -48,6 +48,7 @@ static INPUT: LazyLock<Regex> =
 
 #[derive(Default)]
 pub(super) struct Inputs {
+    pub sources: build_state::Sources,
     pub tikz: bool,
     pub biblatex: bool,
     pub bibliography: bool,
@@ -64,6 +65,11 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<Inp
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
+        if crate::project::tex(&path)
+            && let Ok(raw) = std::str::from_utf8(&bytes)
+        {
+            inputs.sources.capture(&path, raw);
+        }
         let text = code(&String::from_utf8_lossy(&bytes));
         inputs.tikz |= detect_tikz && package(&text, &["tikz", "pgfplots"]).is_some();
         inputs.biblatex |= package(&text, &["biblatex"]).is_some()

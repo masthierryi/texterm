@@ -122,6 +122,9 @@ pdf_bg_match_theme = false
 pdf_status_mode = "theme"
 pdf_view_mode = "single"
 synctex_focus_editor = true
+sync_engine = "Legacy"
+# Show the last clean PDF instead of the current PDF on compilation errors.
+pdf_last_clean_on_error = true
 pdf_invert_colors = false
 pdf_recolor_enabled = false
 pdf_fg_color = [255, 255, 255, 255]
@@ -586,6 +589,8 @@ pub struct Config {
     pub pdf_view_mode: String,
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
+    pub sync_engine: crate::sync::SyncEngineMode,
+    pub pdf_last_clean_on_error: bool,
     pub pdf_invert_colors: bool,
     pub pdf_recolor_enabled: bool,
     pub pdf_fg_color: [u8; 4],
@@ -726,6 +731,8 @@ impl Default for Config {
             pdf_view_mode: "single".into(),
             live_preview_strip: true,
             synctex_focus_editor: true,
+            sync_engine: Default::default(),
+            pdf_last_clean_on_error: true,
             pdf_invert_colors: false,
             pdf_recolor_enabled: false,
             pdf_fg_color: [255, 255, 255, 255],
@@ -1814,4 +1821,13 @@ fn layout_sides_and_pin_indicator_roundtrip() {
         Config::parse(&c.update_document(&saved).unwrap()).unwrap(),
         c
     );
+}
+
+#[test]
+fn sync_engine_is_manual_and_defaults_to_legacy() {
+    use crate::sync::SyncEngineMode;
+    let old: Config = toml::from_str("").unwrap();
+    assert_eq!(old.sync_engine, SyncEngineMode::Legacy);
+    let changed: Config = toml::from_str("sync_engine = 'V2'").unwrap();
+    assert_eq!(changed.sync_engine, SyncEngineMode::V2);
 }
