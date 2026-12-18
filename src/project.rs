@@ -118,7 +118,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
 fn source(path: &Path) -> String {
     strip_comments(&fs::read_to_string(path).unwrap_or_default())
 }
-fn strip_comments(text: &str) -> String {
+pub(crate) fn strip_comments(text: &str) -> String {
     let mut code = String::new();
     for line in text.lines() {
         let mut escaped = false;
@@ -133,7 +133,7 @@ fn strip_comments(text: &str) -> String {
     }
     code
 }
-fn standalone(text: &str) -> bool {
+pub(crate) fn standalone(text: &str) -> bool {
     static CLASS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap()
     });

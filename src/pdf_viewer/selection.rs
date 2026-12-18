@@ -714,6 +714,10 @@ fn copy_spans_pages_and_keeps_unicode() {
 }
 
 #[cfg(test)]
+#[path = "../../tests/sync_bench/host.rs"]
+mod sync_bench;
+
+#[cfg(test)]
 pub(crate) fn verify_text(
     doc: &PdfDocument<'_>,
     target: &Destination,

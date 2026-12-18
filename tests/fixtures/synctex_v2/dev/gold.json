@@ -1,0 +1,62 @@
+[
+  { "main": "shift.tex", "probes": [
+    {"id": "linha-l1", "category": "clean_prose", "source": "linha", "nth": 1},
+    {"id": "linha-l2", "category": "clean_prose", "source": "linha", "nth": 2},
+    {"id": "linha-l3", "category": "clean_prose", "source": "linha", "nth": 3},
+    {"id": "linha-l4", "category": "clean_prose", "source": "linha", "nth": 4},
+    {"id": "linha-l5", "category": "clean_prose", "source": "linha", "nth": 5},
+    {"id": "linha-l6", "category": "clean_prose", "source": "linha", "nth": 6},
+    {"id": "muda-l2", "category": "clean_prose", "source": "muda"}
+  ] },
+  { "main": "main.tex", "probes": [
+    {"id": "input-final", "category": "hard_prose", "source": "palavra", "file": "sec_sync_sub.tex"},
+    {"id": "single", "category": "clean_prose", "source": "bússola"},
+    {"id": "continuous", "category": "clean_prose", "source": "bússola", "continuous": true}
+  ] },
+  { "main": "crlf.tex", "probes": [
+    {"id": "section", "category": "hard_prose", "source": "Equa\\c{c}\\~oes", "click": "Equações"},
+    {"id": "section-end", "category": "hard_prose", "source": "Refer\\^encia", "click": "Referência"},
+    {"id": "texorpdfstring", "category": "hard_prose", "source": "An\\'alise", "click": "Análise"},
+    {"id": "math-sigma", "category": "hard_non_prose", "source": "\\bm{\\sigma}_x", "click": "σx"},
+    {"id": "subsection-end", "category": "hard_prose", "source": "Compila\\c{c}\\~ao", "click": "Compilação"},
+    {"id": "footnote", "category": "hard_prose", "source": "rodap\\'e", "click": "rodapé"},
+    {"id": "footnote-end", "category": "hard_prose", "source": "acentua\\c{c}\\~ao", "click": "acentuação"},
+    {"id": "perfil", "category": "hard_prose", "source": "perfil"},
+    {"id": "superfície", "category": "hard_prose", "source": "superfície"},
+    {"id": "fluxo", "category": "hard_prose", "source": "fluxo"},
+    {"id": "eficiência", "category": "hard_prose", "source": "eficiência"},
+    {"id": "ajuste", "category": "hard_prose", "source": "ajuste"},
+    {"id": "Ultima", "category": "hard_prose", "source": "Ultima"},
+    {"id": "Estudo", "category": "hard_prose", "source": "Estudo"}
+  ] },
+  { "main": "hyphens.tex", "probes": [
+    {"id": "discretionary", "category": "hard_prose", "source": "co\\-ordenada", "click": "coordenada"},
+    {"id": "soft-hyphen", "category": "hard_prose", "source": "trans­parente", "click": "transparente"},
+    {"id": "wrap-start", "category": "hard_prose", "source": "incompreensibilidade", "click": "incompreen"},
+    {"id": "wrap-end", "category": "hard_prose", "source": "descaracterização", "click": "rização"},
+    {"id": "literal-ascii", "category": "hard_prose", "source": "u00AD"}
+  ] },
+  { "main": "repeat.tex", "probes": [
+    {"id": "repeat-first", "category": "hard_prose", "source": "convergência"},
+    {"id": "repeat-second", "category": "hard_prose", "source": "convergência", "nth": 2},
+    {"id": "alfa-first", "category": "hard_prose", "source": "alfa"},
+    {"id": "beta", "category": "hard_prose", "source": "beta"},
+    {"id": "alfa-second", "category": "hard_prose", "source": "alfa", "nth": 2}
+  ] },
+  { "main": "long.tex", "probes": [
+    {"id": "long-paragraph", "category": "hard_prose", "source": "derradeiro"}
+  ] },
+  { "main": "float.tex", "probes": [
+    {"id": "float-jump", "category": "hard_prose", "source": "orbital"}
+  ] },
+  { "main": "stale.tex", "probes": [
+    {"id": "stale+8", "category": "stale_remapped", "source": "corrigida", "insert": 8},
+    {"id": "stale+40-15", "category": "stale_remapped", "source": "corrigida", "insert": 40,"remove": 15}
+  ] },
+  { "main": "error.tex", "errors": true, "probes": [
+    {"id": "nonstopmode", "category": "hard_prose", "source": "resgate"}
+  ] },
+  { "main": "ot1.tex", "probes": [
+    {"id": "ot1-oficina", "category": "hard_prose", "source": "oficina"}
+  ] }
+]

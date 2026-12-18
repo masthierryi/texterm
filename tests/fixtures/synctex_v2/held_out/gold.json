@@ -1,0 +1,24 @@
+[
+  { "main": "crlf.tex", "probes": [
+    {"id": "section", "category": "hard_prose", "source": "Marés"},
+    {"id": "texorpdfstring", "category": "hard_prose", "source": "Vestígios"},
+    {"id": "math-lambda", "category": "hard_non_prose", "source": "\\lambda", "click": "λ"},
+    {"id": "footnote", "category": "hard_prose", "source": "navegador"},
+    {"id": "two-column-first", "category": "hard_prose", "source": "neblina"},
+    {"id": "two-column-second", "category": "hard_prose", "source": "neblina", "nth": 2},
+    {"id": "estreito", "category": "clean_prose", "source": "estreito"},
+    {"id": "enseada", "category": "clean_prose", "source": "enseada"},
+    {"id": "changed-coast", "category": "stale_remapped", "source": "madrugada", "insert": 8}
+  ] },
+  { "main": "ot1.tex", "probes": [
+    {"id": "macro", "category": "hard_prose", "source": "planaltos"},
+    {"id": "ot1-ligature", "category": "hard_prose", "source": "affiches"},
+    {"id": "wrap", "category": "hard_prose", "source": "cartographic", "click": "graphic"},
+    {"id": "carimbo", "category": "clean_prose", "source": "carimbo"}
+  ] },
+  { "main": "table.tex", "probes": [
+    {"id": "table-cell", "category": "hard_non_prose", "source": "Basalto"},
+    {"id": "table-value", "category": "hard_non_prose", "source": "23"},
+    {"id": "museu", "category": "clean_prose", "source": "museu"}
+  ] }
+]
