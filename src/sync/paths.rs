@@ -37,6 +37,31 @@ pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// SyncTeX paths are relative to TeX's working directory, which may be
+/// below the project root. Normalize separators before joining a verbatim
+/// Windows path (where '/' would otherwise be a literal character).
+pub(crate) fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
+    let dir = std::path::absolute(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })?;
+    #[cfg(windows)]
+    if let Some(name) = name.to_str() {
+        let name = name.replace('/', "\\");
+        let name = name
+            .strip_prefix(r"\\?\")
+            .filter(|p| p.as_bytes().get(1) == Some(&b':'))
+            .unwrap_or(&name);
+        return Ok(dir.join(name));
+    }
+    Ok(dir.join(name))
+}
+
+pub(crate) fn same_source(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 fn source_path(root: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     let mut path = dir.join(name.trim().trim_matches(['"', '\'']));
     if path.extension().is_none() {
@@ -47,7 +72,7 @@ fn source_path(root: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
 
 /// Only a standalone include followed by a shipout can transfer attribution.
 /// Blank lines and comments are common between the two commands.
-pub(super) fn break_inputs(root: &Path, text: &str) -> Vec<(usize, PathBuf)> {
+pub(super) fn break_inputs(root: &Path, dir: &Path, text: &str) -> Vec<(usize, PathBuf)> {
     static INCLUDE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\\(?:input|include)\s*\{([^{}\\%]+)\}$").unwrap());
     let mut inputs = Vec::new();
@@ -61,7 +86,7 @@ pub(super) fn break_inputs(root: &Path, text: &str) -> Vec<(usize, PathBuf)> {
             code,
             r"\clearpage" | r"\cleardoublepage" | r"\newpage" | r"\pagebreak" | r"\end{document}"
         ) && let Some(cap) = INCLUDE.captures(previous)
-            && let Ok(child) = source_path(root, Path::new(""), &cap[1])
+            && let Ok(child) = source_path(root, dir, &cap[1])
         {
             inputs.push((line, child));
         }

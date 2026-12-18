@@ -2,7 +2,7 @@
 //! of the click. No PDFium handles or viewer state are needed during alignment.
 use super::{
     Candidate, PrecisionLevel, SourceChar, SyncLayer, SyncResult, build_state,
-    paths::canonical_source,
+    paths::{canonical_source, input_path},
     pdf_words::{self, ClickedPdfContext, PageWords, WordBox},
     projector::{ProjectedToken, TokenKind, project_band},
     remap::{Remap, Snapshot},
@@ -163,6 +163,7 @@ impl Aligner {
             index,
             pages.into_iter().map(Some).collect(),
             root,
+            root,
             buffers,
             None,
         )
@@ -172,6 +173,7 @@ impl Aligner {
         index: Index,
         pages: Vec<Option<PageWords>>,
         root: &Path,
+        dir: &Path,
         buffers: &[DocumentBuffer],
         captured: Option<(build_state::Sources, bool)>,
     ) -> io::Result<Self> {
@@ -189,7 +191,8 @@ impl Aligner {
             {
                 continue;
             }
-            let Ok(canonical) = canonical_source(root, name) else {
+            let path = input_path(dir, name)?;
+            let Ok(canonical) = canonical_source(root, &path) else {
                 continue;
             };
             let open = buffers.iter().find(|b| {
@@ -198,9 +201,7 @@ impl Aligner {
                         .as_ref()
                         .is_some_and(|p| p.canonicalize().ok().as_ref() == Some(&canonical))
             });
-            let path = open
-                .and_then(|b| b.path.clone())
-                .unwrap_or_else(|| root.join(name).components().collect::<PathBuf>());
+            let path = open.and_then(|b| b.path.clone()).unwrap_or(path);
             let disk = std::fs::read_to_string(&canonical)?;
             let saved = captured.as_ref().and_then(|(s, _)| s.get(&canonical));
             let mut source = match saved {
@@ -216,7 +217,7 @@ impl Aligner {
             sources.insert(tag, source);
         }
         for (&tag, source) in &mut sources {
-            for (line, child) in super::paths::break_inputs(root, &source.snapshot.text) {
+            for (line, child) in super::paths::break_inputs(root, dir, &source.snapshot.text) {
                 if let Some(&id) = tags.get(&child)
                     && id != tag
                 {
@@ -233,7 +234,7 @@ impl Aligner {
     }
 
     pub fn load(main: &Path, buffers: &[DocumentBuffer]) -> io::Result<Self> {
-        fallback::load(main, buffers, None)
+        fallback::load(main, buffers, None, None)
     }
 
     /// Interactive inverse search needs only the clicked page, even for a thesis.
@@ -241,8 +242,9 @@ impl Aligner {
         main: &Path,
         buffers: &[DocumentBuffer],
         page: usize,
+        project_root: Option<&Path>,
     ) -> io::Result<Self> {
-        fallback::load(main, buffers, Some(page))
+        fallback::load(main, buffers, Some(page), project_root)
     }
 }
 
@@ -945,6 +947,29 @@ pub(crate) mod tests {
             pages: vec![Some(page(pdf))],
             sources,
         }
+    }
+
+    #[test]
+    fn nested_main_resolves_relative_tags_within_project_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let base = root.join("book");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("main.tex"), "\\input{../child}\n\\clearpage").unwrap();
+        std::fs::write(root.join("child.tex"), "ç ã é 🙂\r\neco").unwrap();
+        std::fs::write(dir.path().join("outside.tex"), "eco").unwrap();
+        let map = "SyncTeX Version:1\nInput:1:main.tex\nInput:2:../child.tex\nInput:3:../../outside.tex\nUnit:65536\nContent:\n{1\n(2,2:0,10:80,8,0\nx2,2:15,10\n)\n}1\n";
+        let index = Index::parse(map.as_bytes()).unwrap();
+        let engine =
+            Aligner::prepare(index, vec![Some(page("eco"))], &root, &base, &[], None).unwrap();
+        assert!(!engine.sources.contains_key(&3));
+        assert_eq!(engine.sources[&1].break_inputs.get(&1), Some(&2));
+        let hit = engine.inverse(0, pos2(5., 6.), false).unwrap();
+        assert_eq!(
+            hit.file.canonicalize().unwrap(),
+            root.join("child.tex").canonicalize().unwrap()
+        );
+        assert_eq!(hit.char_start..hit.char_end, 8..11);
     }
 
     #[test]

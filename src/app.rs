@@ -561,6 +561,7 @@ impl Texterm {
             self.save_before_switch();
         }
         self.sync_highlight = None;
+        self.jumps.focus = None;
         self.cancel_figure();
         self.analyzer = Default::default();
         self.autosave = None;
@@ -2090,14 +2091,19 @@ impl Texterm {
             .clone()
             .or_else(|| self.buffers[0].path.clone())
     }
+    fn tex_buffer_index(&self, path: &Path) -> Option<usize> {
+        self.buffers.iter().position(|b| {
+            b.kind == BufferKind::Tex
+                && b.path
+                    .as_deref()
+                    .is_some_and(|p| crate::sync::paths::same_source(p, path))
+        })
+    }
     fn open_project_file(&mut self, path: PathBuf) -> bool {
-        if self.buffers[0].path.as_ref() != Some(&path) {
+        let existing = self.tex_buffer_index(&path);
+        if existing != Some(0) {
             self.save_before_switch();
-            if let Some(i) = self
-                .buffers
-                .iter()
-                .position(|b| b.kind == BufferKind::Tex && b.path.as_ref() == Some(&path))
-            {
+            if let Some(i) = existing {
                 self.buffers.swap(0, i);
             } else {
                 match DocumentBuffer::open(path, BufferKind::Tex) {
@@ -3482,6 +3488,11 @@ impl Texterm {
             });
         });
         cache.scroll = scroll_result.state.offset.y;
+        // The editor is drawn after the PDF. egui can surrender focus
+        // during TextEdit::show because the click was outside its rect.
+        if let Some(target) = self.jumps.focus.take() {
+            ui.memory_mut(|m| m.request_focus(target));
+        }
         if self.loaded.pdf
             && let Some((path, index)) = sync_click
         {

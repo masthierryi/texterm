@@ -123,9 +123,12 @@ impl SyncEngineMode {
             (Self::Legacy, SyncIndex::V2(_)) => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let open = |path: &Path| {
-            buffers
-                .iter()
-                .find(|b| b.kind == BufferKind::Tex && b.path.as_deref() == Some(path))
+            buffers.iter().find(|b| {
+                b.kind == BufferKind::Tex
+                    && b.path
+                        .as_deref()
+                        .is_some_and(|p| paths::same_source(p, path))
+            })
         };
         let result = |buffer: &DocumentBuffer, span: Range<usize>, stale: bool, layer| {
             let (source, map) = normalize_source_lf(&buffer.rope.to_string());

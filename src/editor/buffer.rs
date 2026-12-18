@@ -393,7 +393,8 @@ impl DocumentBuffer {
         }
     }
 
-    pub fn type_text(&mut self, text: &str, width: usize, smart: bool) {
+    pub fn type_text(&mut self, text: &str, config: &crate::config::Config) {
+        let width = config.indent_width;
         if self.kind == BufferKind::Tex && text.len() == 1 && self.selected().is_empty() {
             let c = text.chars().next().unwrap();
             let escaped = self
@@ -434,18 +435,22 @@ impl DocumentBuffer {
                 return;
             }
         }
-        let word = smart
-            && self.selected().is_empty()
+        let word = config.undo_grouping == crate::config::UndoGrouping::Smart
             && text.chars().count() == 1
             && text.chars().all(|c| c.is_alphanumeric() || c == '_');
+        // Replacing a selection starts a new undo step. Let the rest of
+        // that word join it, keeping ordinary Vim insertion per character.
+        let replacing = !self.selected().is_empty();
         let now = std::time::Instant::now();
         let join = word
+            && !replacing
             && self.typing.is_some_and(|(cursor, time)| {
                 cursor == self.cursor
                     && now.duration_since(time) < std::time::Duration::from_millis(500)
             });
         self.insert_edit(text, width, join);
-        self.typing = word.then_some((self.cursor, now));
+        self.typing = (word && (config.editor_mode != "vim" || replacing || join))
+            .then_some((self.cursor, now));
     }
 
     fn selected_lines(&self) -> (usize, usize) {
@@ -734,10 +739,20 @@ impl Indentation {
 
 #[test]
 fn typing_transactions() {
+    use crate::config::{Config, UndoGrouping};
     for smart in [true, false] {
+        let config = Config {
+            indent_width: 2,
+            undo_grouping: if smart {
+                UndoGrouping::Smart
+            } else {
+                UndoGrouping::Character
+            },
+            ..Default::default()
+        };
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
         for s in ["🙂", " ", "ç", "ã", "é"] {
-            b.type_text(s, 2, smart);
+            b.type_text(s, &config);
         }
         b.undo();
         assert_eq!(b.rope.to_string(), if smart { "🙂 " } else { "🙂 çã" });
@@ -745,13 +760,20 @@ fn typing_transactions() {
         b.enter(2);
         b.undo();
         assert_eq!(b.rope.to_string(), "🙂 çãé");
-        b.type_text("x", 2, smart);
+        b.type_text("x", &config);
         if let Some((_, time)) = &mut b.typing {
             *time -= std::time::Duration::from_secs(1);
         }
-        b.type_text("y", 2, smart);
+        b.type_text("y", &config);
         b.undo();
         assert_eq!(b.rope.to_string(), "🙂 çãéx");
+        b.move_to(2, false);
+        b.move_to(b.len(), true);
+        for ch in ["é", "ç", "ã"] {
+            b.type_text(ch, &config);
+        }
+        b.undo();
+        assert_eq!(b.rope.to_string(), if smart { "🙂 çãéx" } else { "🙂 éç" });
     }
 }
 fn is_list(scope: &Scope) -> bool {

@@ -33,8 +33,10 @@ pub(super) fn load(
     main: &Path,
     buffers: &[DocumentBuffer],
     only_page: Option<usize>,
+    project_root: Option<&Path>,
 ) -> io::Result<Aligner> {
-    let root = main.parent().unwrap_or(Path::new("."));
+    let base = main.parent().unwrap_or(Path::new("."));
+    let root = project_root.unwrap_or(base);
     let mut pdf = main.with_extension("pdf");
     let cache = build_state::viewer(main);
     let pinned = cache
@@ -98,7 +100,7 @@ pub(super) fn load(
             has_errors: captured.is_some_and(|(_, e)| e),
         });
     }
-    let mut engine = Aligner::prepare(index, pages, root, buffers, captured)?;
+    let mut engine = Aligner::prepare(index, pages, root, base, buffers, captured)?;
     if let Some(built) = stamp {
         for source in engine.sources.values_mut() {
             source.stale |= source.path.metadata()?.modified()? > built;
