@@ -73,24 +73,9 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
     let pinned = ui_style.pinned_window_controls(c);
     let reveal_t =
         ctx.animate_bool_with_time("controls_hover".into(), pinned || active.is_some(), 0.15);
-    let now = ctx.input(|i| i.time);
-    let pin_ready = ctx.data_mut(|data| {
-        let start = data.get_temp_mut_or_default::<Option<f64>>("pin_reveal_start".into());
-        if active.is_none() {
-            *start = None;
-            return false;
-        }
-        now >= *start.get_or_insert(now) + 0.4
-    });
-    let mut ready = [false; 4];
-    for (index, slot) in ready.iter_mut().enumerate() {
-        let hover = ctx.animate_bool_with_time(
-            egui::Id::new(("window_hover", index)),
-            active == Some(index),
-            0.15,
-        );
-        *slot = reveal_t == 1. && hover == 1. && (index != 0 || pin_ready);
-    }
+    // Hit testing already identifies the control. Hover animations must not
+    // delay an intentional click.
+    let ready = [true; 4];
     ctx.data_mut(|data| data.insert_temp("window_controls_ready".into(), ready));
     if !c.always_on_top && reveal_t <= 0. {
         return;
@@ -168,30 +153,39 @@ pub fn show(ctx: &Context, c: &Config, s: &Strings) {
             );
         }
         if symbols || mac {
-            painter.text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                label,
-                egui::FontId::proportional(if mac { 12. } else { 15. } * scale),
+            let color = if mac {
+                Color32::BLACK
+            } else if i == 0 && c.always_on_top {
+                p.accent
+            } else {
+                p.fg
+            }
+            .lerp_to_gamma(
                 if mac {
                     Color32::BLACK
                 } else if i == 0 && c.always_on_top {
-                    p.accent
-                } else {
                     p.fg
-                }
-                .lerp_to_gamma(
-                    if mac {
-                        Color32::BLACK
-                    } else if i == 0 && c.always_on_top {
-                        p.fg
-                    } else {
-                        colors[i]
-                    },
-                    hover,
-                )
-                .gamma_multiply(opacity),
-            );
+                } else {
+                    colors[i]
+                },
+                hover,
+            )
+            .gamma_multiply(opacity);
+            if symbols && i == 0 {
+                painter.circle_stroke(
+                    center,
+                    3.5 * scale,
+                    egui::Stroke::new(1. / ctx.pixels_per_point(), color),
+                );
+            } else {
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
+                    color,
+                );
+            }
         }
     }
 }
@@ -202,7 +196,7 @@ mod tests {
     use crate::config::PinIndicator;
 
     #[test]
-    fn clicks_wait_for_the_current_controls_animation() {
+    fn clicks_are_ready_during_controls_animation() {
         let ctx = Context::default();
         let c = Config {
             always_on_top: true,
@@ -226,11 +220,11 @@ mod tests {
         };
         run(0., 0);
         run(0.01, 1);
-        assert!(!click_ready(&ctx, 1));
+        assert!(click_ready(&ctx, 1));
         run(0.3, 1);
         assert!(click_ready(&ctx, 1));
         run(0.31, 2);
-        assert!(!click_ready(&ctx, 2));
+        assert!(click_ready(&ctx, 2));
         run(0.32, 3);
         run(0.55, 3);
         assert!(click_ready(&ctx, 3));
@@ -254,7 +248,7 @@ mod tests {
         };
         reveal(0., 0);
         reveal(0.399, 0);
-        assert!(!click_ready(&fresh, 0));
+        assert!(click_ready(&fresh, 0));
         reveal(0.4, 0);
         assert!(click_ready(&fresh, 0));
     }
@@ -292,7 +286,10 @@ mod tests {
             render(&Context::default(), &c, Some(pointer))
                 .into_iter()
                 .find_map(|shape| match shape {
-                    egui::Shape::Text(text) => Some(text.fallback_color),
+                    egui::Shape::Circle(dot) if dot.radius <= 3.5 => {
+                        assert_eq!(dot.center, pos2(slot_x(area, 0), area.center().y));
+                        Some(dot.stroke.color)
+                    }
                     _ => None,
                 })
                 .unwrap()

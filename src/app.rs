@@ -1023,6 +1023,7 @@ impl Texterm {
                             pdf.reload();
                         }
                     } else {
+                        self.problems_before_status_hide = None;
                         self.config.show_problems_panel = true;
                         self.compiler_tab = true;
                         let reason = match result {
@@ -1363,7 +1364,13 @@ impl Texterm {
             }
             Action::ToggleRelative => config.relative_line_numbers = !config.relative_line_numbers,
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
-            Action::Problems => config.show_problems_panel = !config.show_problems_panel,
+            Action::Problems => {
+                self.problems_before_status_hide = None;
+                config.show_problems_panel = !config.show_problems_panel;
+                if config.show_problems_panel {
+                    self.compiler_tab = false;
+                }
+            }
             Action::Wrap => config.word_wrap = !config.word_wrap,
             Action::EnableSnippets => config.snippets_enabled = !config.snippets_enabled,
             Action::Undo => self.buffers[self.active].undo(),
@@ -2679,7 +2686,11 @@ impl Texterm {
             self.build(ui.ctx(), runner::BuildMode::Full, recipe);
         }
         if problems {
-            self.action(Action::Problems, ui.ctx());
+            if self.config.show_problems_panel && self.compiler_tab {
+                self.compiler_tab = false;
+            } else {
+                self.action(Action::Problems, ui.ctx());
+            }
         }
         if go_back {
             self.action(Action::BackToTex, ui.ctx());
@@ -4485,7 +4496,10 @@ impl eframe::App for Texterm {
                 };
                 if ctx.input(|i| i.pointer.primary_down()) {
                     self.resize_cache.paint(ui, ui.max_rect());
-                    ui::widgets::pane_separator(ui, edge, crate::theme::palette(&self.config), 1.);
+                    ui.painter().line_segment(
+                        edge,
+                        egui::Stroke::new(2., crate::theme::palette(&self.config).accent),
+                    );
                     ctx.set_cursor_icon(if vertical {
                         CursorIcon::ResizeHorizontal
                     } else {
@@ -4657,11 +4671,17 @@ impl eframe::App for Texterm {
                         }
                     };
                     let grip = Rect::from_center_size(grip_center, vec2(8., tree.height()));
-                    if ui.rect_contains_pointer(grip) && !self.menu_open {
-                        ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
-                        if ctx.input(|i| i.pointer.primary_pressed()) {
-                            self.split_drag = Some(true);
-                        }
+                    if !self.menu_open
+                        && self.settings.is_none()
+                        && self.info.is_none()
+                        && ui::widgets::splitter(
+                            ui,
+                            Id::new("tree_splitter"),
+                            grip,
+                            CursorIcon::ResizeHorizontal,
+                        )
+                    {
+                        self.split_drag = Some(true);
                     }
                     if self.split_drag == Some(true) {
                         self.split_bounds = area;
@@ -4778,19 +4798,6 @@ impl eframe::App for Texterm {
                     let minimum =
                         editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
                     let ratio = self.pdf_split_ratio.max(minimum);
-                    let x = match self.config.pdf_viewer_side {
-                        config::PaneSide::Right => self.pdf_bounds.left() + width * ratio,
-                        config::PaneSide::Left => self.pdf_bounds.right() - width * ratio,
-                    };
-                    if !self.menu_open
-                        && self.split_drag.is_none()
-                        && self.settings.is_none()
-                        && self.info.is_none()
-                        && ui.rect_contains_pointer(pdf_grip_rect(self.pdf_bounds, x))
-                        && ctx.input(|i| i.pointer.primary_pressed())
-                    {
-                        self.pdf_drag = true;
-                    }
                     let panel = match self.config.pdf_viewer_side {
                         config::PaneSide::Right => egui::Panel::right("pdf_dock"),
                         config::PaneSide::Left => egui::Panel::left("pdf_dock"),
@@ -5024,7 +5031,7 @@ impl eframe::App for Texterm {
             && let Some(chat) = &mut self.chat
         {
             let grip = pdf_grip_rect(chat.bounds, edge[0].x);
-            ui::widgets::splitter(
+            let pressed = ui::widgets::splitter(
                 ui,
                 Id::new("ai_splitter"),
                 grip,
@@ -5035,8 +5042,7 @@ impl eframe::App for Texterm {
                 && self.split_drag.is_none()
                 && self.settings.is_none()
                 && self.info.is_none()
-                && ui.rect_contains_pointer(grip)
-                && ctx.input(|i| i.pointer.primary_pressed())
+                && pressed
             {
                 chat.dragging = true;
                 dragging_edge = Some(edge);
@@ -5066,33 +5072,38 @@ impl eframe::App for Texterm {
                 pos2(x, self.pdf_bounds.top()),
                 pos2(x, self.pdf_bounds.bottom()),
             ];
+            if !self.menu_open
+                && self.split_drag.is_none()
+                && self.settings.is_none()
+                && self.info.is_none()
+                && !self.chat.as_ref().is_some_and(|chat| chat.dragging)
+                && ui::widgets::splitter(
+                    ui,
+                    Id::new("pdf_splitter"),
+                    pdf_grip_rect(self.pdf_bounds, x),
+                    CursorIcon::ResizeHorizontal,
+                )
+            {
+                self.pdf_drag = true;
+            }
             if self.pdf_drag {
                 dragging_edge = Some(edge);
             } else if !framed {
                 ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
             }
-            ui::widgets::splitter(
-                ui,
-                Id::new("pdf_splitter"),
-                pdf_grip_rect(self.pdf_bounds, x),
-                CursorIcon::ResizeHorizontal,
-            );
         }
         if let Some((bounds, top)) = problems_grip {
             let edge = [pos2(bounds.left(), top), pos2(bounds.right(), top)];
             if !self.menu_open && !self.pdf_drag && self.settings.is_none() && self.info.is_none() {
                 let grip =
                     Rect::from_center_size(pos2(bounds.center().x, top), vec2(bounds.width(), 8.));
-                ui::widgets::splitter(
+                let pressed = ui::widgets::splitter(
                     ui,
                     Id::new("problems_splitter"),
                     grip,
                     CursorIcon::ResizeVertical,
                 );
-                if self.split_drag.is_none()
-                    && ui.rect_contains_pointer(grip)
-                    && ctx.input(|i| i.pointer.primary_pressed())
-                {
+                if self.split_drag.is_none() && pressed {
                     self.split_bounds = bounds;
                     self.split_drag = Some(false);
                 }
@@ -5147,7 +5158,8 @@ impl eframe::App for Texterm {
             self.resize_cache.capture(ui);
             // Keep the moving line out of the cached pane contents.
             if let Some(edge) = dragging_edge {
-                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
+                ui.painter()
+                    .line_segment(edge, egui::Stroke::new(2., palette.accent));
             }
             if let Some(drag) = &mut self.secondary_resize {
                 drag.captured = true;
@@ -5474,6 +5486,30 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         match event {
             WM_NCACTIVATE => return 1,
             WM_NCPAINT => return 0,
+            windows_sys::Win32::UI::WindowsAndMessaging::WM_GETMINMAXINFO if lparam != 0 => {
+                use windows_sys::Win32::{
+                    Graphics::Gdi::{
+                        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+                    },
+                    UI::WindowsAndMessaging::MINMAXINFO,
+                };
+                // Keep winit's tracking limits, but constrain the outer frame too.
+                let result = unsafe { DefSubclassProc(window, event, wparam, lparam) };
+                let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+                    let limits = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                    let work = info.rcWork;
+                    limits.ptMaxPosition.x = work.left - info.rcMonitor.left;
+                    limits.ptMaxPosition.y = work.top - info.rcMonitor.top;
+                    limits.ptMaxSize.x = work.right - work.left;
+                    limits.ptMaxSize.y = work.bottom - work.top;
+                }
+                return result;
+            }
             WM_NCCALCSIZE => {
                 // The first RECT has the same address in both forms of WM_NCCALCSIZE.
                 // A maximized thick frame extends beyond the monitor's work area.
@@ -6635,7 +6671,12 @@ tr\^es"
                 },
                 |ui| app.ui(ui, &mut frame),
             );
-            let border = egui::Stroke::new(1., crate::theme::palette(&app.config).border);
+            let palette = crate::theme::palette(&app.config);
+            let border = if app.split_drag == Some(false) {
+                egui::Stroke::new(2., palette.accent)
+            } else {
+                egui::Stroke::new(1., palette.border)
+            };
             let separators = output.shapes.iter().filter(|item| {
                 matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
                     if *stroke == border && points[0].y == points[1].y
@@ -6745,7 +6786,11 @@ tr\^es"
         };
         run(
             &mut app,
-            vec![Event::PointerMoved(start), button(start, true)],
+            vec![
+                Event::PointerMoved(start),
+                button(start, true),
+                Event::PointerMoved(start + vec2(16., 0.)),
+            ],
         );
         assert!(app.pdf_drag);
         let original_editor = app.editor_rect;

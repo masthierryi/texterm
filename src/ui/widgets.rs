@@ -136,12 +136,33 @@ pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Pal
         .line_segment(edge, Stroke::new(width, palette.border));
 }
 
-pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIcon) {
+pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIcon) -> bool {
     let response = ui.interact(grip, id, egui::Sense::drag());
     if response.hovered() || response.is_pointer_button_down_on() || ui.rect_contains_pointer(grip)
     {
         ui.ctx().set_cursor_icon(cursor);
     }
+    // A move may arrive in the same frame as the press, already outside the grip.
+    let press = ui.input(|i| {
+        i.events.iter().find_map(|event| match event {
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    });
+    response.drag_started_by(egui::PointerButton::Primary)
+        || press.is_some_and(|pos| {
+            grip.contains(pos)
+                && ui.clip_rect().contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == ui.layer_id())
+        })
 }
 
 /// A small on/off indicator inside a toolbar button whose left edge is
