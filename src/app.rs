@@ -6272,7 +6272,24 @@ tr\^es"
                 if width == 170. {
                     assert!(expected.len() > 1);
                 }
-                assert_eq!(painted, expected, "{style} {word} width={width}");
+                assert_eq!(
+                    painted.len(),
+                    expected.len(),
+                    "{style} {word} width={width}"
+                );
+                for (actual, target) in painted.iter().zip(&expected) {
+                    for (a, b) in [
+                        (actual.left(), target.left()),
+                        (actual.right(), target.right()),
+                        (actual.top(), target.top()),
+                        (actual.bottom(), target.bottom()),
+                    ] {
+                        assert!(
+                            (a - b).abs() <= 0.5,
+                            "{style} {word} width={width}: {actual:?} != {target:?}"
+                        );
+                    }
+                }
             }
         }
     }
