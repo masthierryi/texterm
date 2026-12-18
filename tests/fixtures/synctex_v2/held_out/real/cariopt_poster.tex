@@ -1,0 +1,166 @@
+% Self-contained banner/poster probe for SyncTeX V2 held_out/real.
+% Compiles standalone with: pdflatex cariopt_poster.tex  (or xelatex/lualatex)
+% No external .cls, no images, no .bib.
+\documentclass[11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage[a0paper,portrait,margin=3cm]{geometry}
+
+\usepackage{amsfonts, amsmath, amsthm, amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{multicol}
+\usepackage[svgnames]{xcolor}
+\definecolor{DarkBlueVibrant}{HTML}{0657a5}
+\usepackage{times}
+\usepackage[linesnumbered]{algorithm2e}
+\RestyleAlgo{ruled}
+\usepackage{setspace}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+% --- banner-style sizes (mimics a0poster.cls) ---
+\renewcommand{\normalsize}{\fontsize{27}{30}\selectfont}
+\renewcommand{\large}{\fontsize{28}{35}\selectfont}
+\renewcommand{\Large}{\fontsize{34}{42}\selectfont}
+\renewcommand{\huge}{\fontsize{40}{50}\selectfont}
+
+\pagestyle{empty}
+\setlength{\columnsep}{100pt}
+\setlength{\columnseprule}{3pt}
+
+\begin{document}
+\onehalfspacing
+
+% ============ HEADER (banner) ============
+\begin{center}
+  \vspace{-1em}
+  {\fontsize{55}{60}\selectfont \bfseries
+   \textsc{Parallelizing the}\\
+   \textsc{Circumcentered-Reflection Method}\par}
+  \vspace{1.5em}
+  {\fontsize{28}{32}\selectfont
+   \textsc{Pablo Behling Guigues}\par
+   \vspace{0.4em}
+   School of Applied Mathematics, FGV \quad\textbullet\quad Department of Mathematics, UFSC\par}
+\end{center}
+
+\vspace{2cm}
+
+% ============ BODY: 2 columns ============
+\begin{multicols}{2}
+
+\section*{\centering\textsc{Abstract}}
+We develop the \textcolor{DarkBlueVibrant}{Parallelized Circumcentered-Reflection Method} (P-CRM), a new algorithm for the Best Approximation Problem over affine subspaces. Our theoretical analysis demonstrates that the method \textcolor{DarkBlueVibrant}{achieves linear convergence}, with a rate at least as fast as, and potentially superior to, the best convergence rate of the Simultaneous Projection Method.
+
+\section*{\centering\textsc{Problem formulation}}
+
+The Convex Feasibility Problem involves finding a point within a nonempty intersection of closed convex sets. For affine subspaces $U_1, \ldots, U_m \subseteq \mathbb{R}^n$, it is expressed as
+\begin{equation}\label{CFP}
+\text{find } s^{\star} \in \bigcap_{i=1}^{m} U_i .
+\end{equation}
+
+Solving a consistent linear system $Ax = b$, with $A \in \mathbb{R}^{m \times n}$ and $b \in \mathbb{R}^m$, is a special case of \eqref{CFP}: denoting the rows of $A$ as $a_1^\top, \ldots, a_m^\top$, the system can be reformulated as an intersection of affine sets.
+
+P-CRM addresses a stronger version of \eqref{CFP} for affine sets: the problem of projecting onto the intersection $S$ given that $U_1, \ldots, U_m$ are affine subspaces, also known as the \textit{linear best approximation problem}. It is stated as
+\begin{equation}\label{LBAP}
+\text{given } x \in \mathbb{R}^n, \text{ find } \overline{x} \in S \text{ such that } \|\overline{x} - x\| = \min_{s \in S} \|s - x\| .
+\end{equation}
+
+CRM for solving \eqref{LBAP} works as follows~\cite{behling2018}: given the current point $z_k \in \mathbb{R}^n$, the next iterate is
+\[
+z_{k+1}^{\text{CRM}} = T_{\text{CRM}}(z_k) := \operatorname{circ}\bigl(z_k,\, R_{U_1}(z_k),\, R_{U_2}(z_k)\bigr),
+\]
+where $\operatorname{circ}$ denotes the circumcenter of the given points.
+
+P-CRM replaces the sequential reflections with parallelized versions, defining the next iterate as
+\[
+z_{k+1}^{\text{P-CRM}} = C_{\text{P}}(z_k) := \operatorname{circ}\bigl(z_k,\, R_{U_1}(z_k),\, \ldots,\, R_{U_m}(z_k)\bigr),
+\]
+allowing the reflections to be computed simultaneously. This parallelized formulation offers a computational advantage, particularly in parallel processing environments.
+
+\section*{\centering\textsc{Algorithms P-CRM and F-SPM}}
+
+\noindent\textbf{Parallelized Circumcentered-Reflection Method (P-CRM).}
+The P-CRM computes, at each iteration, the circumcenter of the current point and its simultaneous reflections across the subspaces.
+
+\begin{algorithm}[H]
+\caption{P-CRM (Parallelized Circumcentered-Reflection Method)}
+\KwIn{Initial point $x \in \mathbb{R}^n$, affine subspaces $U_1, \ldots, U_m$}
+\KwOut{Approximate solution to \eqref{LBAP}}
+\While{not converged}{
+    Compute reflections $R_{U_m}(x)$\;
+    Find $C_{\text{P}}(x)$ satisfying (P1)\;
+    Update $x \gets C_{\text{P}}(x)$\;
+}
+\end{algorithm}
+
+\noindent\textbf{Framework for Simultaneous Projection Method (F-SPM).}
+The F-SPM iteratively updates the current point through a weighted average of projections (Cimmino's method).
+
+\begin{algorithm}[H]
+\caption{F-SPM (Framework for Simultaneous Projection Method)}
+\KwIn{Initial point $x \in \mathbb{R}^n$, affine subspaces $U_1, \ldots, U_m$, weights $p_0, \ldots, p_m$ such that $\sum_{i=0}^{m} p_i = 1$}
+\KwOut{Approximate solution to \eqref{LBAP}}
+\While{not converged}{
+    Compute the weighted average of the projections\;
+}
+\end{algorithm}
+
+\section*{\centering\textsc{Convergence analysis}}
+
+Let an initial point be given and assume the affine subspaces satisfy the usual regularity conditions.
+
+\begin{theorem}[Convergence of P-CRM]
+There exists a constant $r_{\text{P-CRM}} < 1$ such that
+\[
+\|C_{\text{P}}(x) - s^\star\| \le r_{\text{P-CRM}} \, \|x - s^\star\| .
+\]
+\end{theorem}
+
+\begin{theorem}[Convergence of F-SPM]
+There exists a constant $r_{\text{F-SPM}} < 1$ such that
+\[
+\|T_{\text{F-SPM}}(x) - s^\star\| \le r_{\text{F-SPM}} \, \|x - s^\star\| .
+\]
+\end{theorem}
+
+\begin{proposition}
+The convergence rate of P-CRM is at least as fast as that of F-SPM, i.e.,
+\[
+r_{\text{P-CRM}} \le r_{\text{F-SPM}} .
+\]
+\end{proposition}
+
+\section*{\centering\textsc{Numerical experiments}}
+
+Numerical experiments (Table~\ref{tab:perf}) compare P-CRM and CRM on a system of affine subspaces.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|c|cc|cc|cc|}
+\hline
+\multirow{2}{*}{Blocks} & \multicolumn{2}{c|}{Distance to Solution} & \multicolumn{2}{c|}{Total Projections} & \multicolumn{2}{c|}{Wall-clock Time (s)} \\
+ & P-CRM & CRM & P-CRM & CRM & P-CRM & CRM \\
+\hline
+$14$ & $1.79 \times 10^{-5}$ & $3.85 \times 10^{-6}$ & $112$ & $98$ & $0.356$ & $0.398$ \\
+$15$ & $3.46 \times 10^{-5}$ & $6.70 \times 10^{-6}$ & $120$ & $105$ & $0.405$ & $0.395$ \\
+$16$ & $2.24 \times 10^{-5}$ & $8.66 \times 10^{-6}$ & $144$ & $112$ & $0.312$ & $0.394$ \\
+$17$ & $2.76 \times 10^{-5}$ & $1.38 \times 10^{-5}$ & $153$ & $119$ & $0.363$ & $0.442$ \\
+\hline
+\end{tabular}
+\caption{Performance comparison between P-CRM and CRM.}
+\label{tab:perf}
+\end{table}
+
+\section*{\centering\textsc{References}}
+\noindent [1] R. Behling, Y. Bello-Cruz, and L. R. Santos. Circumcentering the Douglas--Rachford method. \emph{Numerical Algorithms}, \textbf{78}(3):759--776, 2018.
+
+\end{multicols}
+
+\end{document}
