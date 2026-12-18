@@ -6,7 +6,6 @@ pub mod paths;
 pub mod pdf_words;
 pub mod projector;
 pub mod remap;
-pub mod report;
 pub mod synctex_parser;
 
 use crate::{

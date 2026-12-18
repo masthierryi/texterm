@@ -90,14 +90,16 @@ struct Position {
 
 use crate::compiler::synctex::Destination;
 fn overlay_bounds(canvas: Rect, choices: usize) -> Rect {
-    Rect::from_min_size(canvas.min, vec2(340., 46. + choices.min(3) as f32 * 30.)).intersect(canvas)
+    Rect::from_min_size(canvas.min, vec2(196. + choices.min(2) as f32 * 30., 36.)).intersect(canvas)
 }
 
 #[test]
 fn sync_overlay_stays_inside_canvas_above_status_strip() {
     for width in [80., 540.] {
         let canvas = Rect::from_min_size(pos2(32., 12.), vec2(width, 92.));
-        let overlay = overlay_bounds(canvas, 5);
+        let overlay = overlay_bounds(canvas, 2);
+        assert_eq!(overlay.height(), overlay_bounds(canvas, 0).height());
+        assert!(overlay.height() <= 36.);
         assert!(canvas.contains_rect(overlay));
         assert!(overlay.bottom() <= canvas.bottom());
     }
@@ -108,7 +110,6 @@ pub enum ViewerEvent {
     Reload,
     External,
     Inverse(Destination),
-    Report,
     Choose(crate::sync::Candidate),
 }
 #[derive(Default)]
@@ -1157,30 +1158,32 @@ impl PdfView {
             overlay.set_clip_rect(rect.intersect(ui.clip_rect()));
             let mut close = false;
             egui::Frame::popup(ui.style()).show(&mut overlay, |ui| {
-                ui.set_width((rect.width() - 20.).max(1.));
                 ui.horizontal(|ui| {
                     close = ui.small_button("×").clicked();
-                    ui.add(egui::Label::new(message).truncate())
+                    for (n, candidate) in choices.iter().enumerate() {
+                        let name = candidate
+                            .file
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        let hint = format!(
+                            "{} · line {} · char {}",
+                            name,
+                            candidate.line + 1,
+                            candidate.char_start + 1
+                        );
+                        if ui
+                            .small_button((n + 2).to_string())
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            event = Some(ViewerEvent::Choose(candidate.clone()));
+                            close = true;
+                        }
+                    }
+                    ui.add(egui::Label::new(egui::RichText::new(message).small()).truncate())
                         .on_hover_text(message);
                 });
-                for (n, candidate) in choices.iter().take(3).enumerate() {
-                    let name = candidate
-                        .file
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy();
-                    let label = format!(
-                        "{}  {} · line {} · char {}",
-                        n + 1,
-                        name,
-                        candidate.line + 1,
-                        candidate.char_start + 1
-                    );
-                    if ui.add(egui::Button::new(label).truncate()).clicked() {
-                        event = Some(ViewerEvent::Choose(candidate.clone()));
-                        close = true;
-                    }
-                }
             });
             if close {
                 self.review = None;

@@ -24,7 +24,7 @@ struct Build {
 }
 
 impl Build {
-    fn compile(split: &str, fixture: &Fixture) -> Result<Self, String> {
+    fn compile(split: &str, fixture: &Fixture, engine: &str) -> Result<Self, String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let main = dir.path().join(&fixture.main);
         for name in fixture.inputs() {
@@ -32,7 +32,7 @@ impl Build {
             fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
             fs::copy(root(split).join(name), dest).map_err(|e| e.to_string())?;
         }
-        let out = Command::new("pdflatex")
+        let out = Command::new(engine)
             .args(["-no-shell-escape", "-interaction=nonstopmode", "-synctex=1"])
             .arg(main.file_name().unwrap())
             .current_dir(main.parent().unwrap())
@@ -46,7 +46,7 @@ impl Build {
             || !main.with_extension("synctex.gz").is_file()
         {
             return Err(format!(
-                "pdflatex {}: {} {}",
+                "{engine} {}: {} {}",
                 out.status,
                 log.lines()
                     .filter(|l| l.starts_with('!'))
@@ -128,7 +128,7 @@ impl Build {
             .ok_or("page outside viewport")?
             .0;
         let pos = rect.min + bounds.center().to_vec2() * rect.size();
-        let (target, _) = view.clicked_word(pos).ok_or("viewer missed click")?;
+        let (target, _, _) = view.clicked_word(pos).ok_or("viewer missed click")?;
         Ok((
             target,
             (bounds.center().to_vec2() * view.sizes[page]).to_pos2(),
@@ -164,8 +164,12 @@ impl Build {
             self.errors,
         );
         let ms = start.elapsed().as_secs_f64() * 1000.;
-        let hit = result
-            .map_err(|e| e.to_string())?
+        let hit = self.hit(result.map_err(|e| e.to_string())?);
+        Ok(Run::Resolved { ms, hit })
+    }
+
+    fn hit(&self, result: Option<crate::sync::SyncResult>) -> Option<Hit> {
+        result
             .filter(|r| {
                 !matches!(
                     r.precision,
@@ -187,8 +191,7 @@ impl Build {
                 ),
                 stale: r.is_stale,
                 errors: r.has_errors,
-            });
-        Ok(Run::Resolved { ms, hit })
+            })
     }
 }
 
@@ -211,7 +214,10 @@ fn compare() {
             continue;
         }
         for fixture in fixtures(split) {
-            let mut build = tools.as_ref().ok().map(|_| Build::compile(split, &fixture));
+            let mut build = tools
+                .as_ref()
+                .ok()
+                .map(|_| Build::compile(split, &fixture, "pdflatex"));
             for probe in &fixture.probes {
                 for mode in [SyncEngineMode::Legacy, SyncEngineMode::V2] {
                     let run = match &mut build {
@@ -225,6 +231,62 @@ fn compare() {
                             .unwrap()
                     );
                 }
+            }
+        }
+    }
+    if std::env::var_os("TEXTERM_SYNC_DEV_ONLY").is_none()
+        && let Some(path) = std::env::var_os("TEXTERM_SYNC_LABELS")
+    {
+        score_labels(&fs::read_to_string(path).unwrap());
+    }
+}
+
+// Use the original PDF box centres. Never choose the engine command or
+// fixture path from an external labels file.
+fn score_labels(json: &str) {
+    #[derive(serde::Deserialize)]
+    struct Label {
+        split: String,
+        engine: String,
+        main: String,
+        page: usize,
+        box_pt: [f32; 4],
+        orig_file: String,
+        orig_char_start: usize,
+        orig_char_end: usize,
+    }
+    let labels: Vec<Label> = json
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    for engine in ["pdflatex", "xelatex", "lualatex"] {
+        for main in ["real/cariopt_poster.tex", "real/many.tex"] {
+            let mut subset = labels
+                .iter()
+                .filter(|l| l.split == "held_out" && l.engine == engine && l.main == main)
+                .peekable();
+            if subset.peek().is_none() {
+                continue;
+            }
+            let fixture = Fixture {
+                main: main.into(),
+                errors: false,
+                probes: vec![],
+            };
+            let build = Build::compile("held_out", &fixture, engine).unwrap();
+            let source =
+                crate::sync::normalize_source_lf(&fs::read_to_string(&build.main).unwrap()).0;
+            let rope = ropey::Rope::from_str(&source);
+            for label in subset {
+                assert_eq!(label.orig_file.replace('\\', "/"), main);
+                let [x, y, right, bottom] = label.box_pt;
+                let point = pos2((x + right) * 0.5, (y + bottom) * 0.5);
+                let hit = build.hit(build.aligner.inverse(label.page - 1, point, false));
+                let start = label.orig_char_start;
+                let end = label.orig_char_end;
+                assert!(start < end && end <= rope.len_chars());
+                let row = (engine, main, rope.char_to_line(start), start, end, hit);
+                println!("SYNC_ORACLE {}", serde_json::to_string(&row).unwrap());
             }
         }
     }
