@@ -40,6 +40,7 @@ pub struct Aligner {
 /// Native PDF rectangles, including both halves of a discretionary break.
 #[derive(Debug)]
 pub struct Highlight {
+    pub has_errors: bool,
     pub is_stale: bool,
     pub confidence: f32,
     pub page: usize,
@@ -51,6 +52,7 @@ struct Source {
     stale: bool,
     starts: Vec<usize>,
     boundaries: Vec<usize>,
+    break_inputs: BTreeMap<usize, u32>,
     snapshot: Snapshot,
     remap: Option<Remap>,
     tokens: Vec<ProjectedToken>,
@@ -100,6 +102,7 @@ impl Source {
             stale,
             starts,
             boundaries,
+            break_inputs: BTreeMap::new(),
             snapshot,
             remap: None,
             tokens,
@@ -178,6 +181,7 @@ impl Aligner {
             root
         };
         let mut sources = BTreeMap::new();
+        let mut tags = BTreeMap::new();
         for (&tag, name) in &index.inputs {
             if !name
                 .extension()
@@ -208,7 +212,17 @@ impl Aligner {
             } else if saved.is_some() {
                 source.update_rope(&ropey::Rope::from_str(&disk));
             }
+            tags.insert(canonical, tag);
             sources.insert(tag, source);
+        }
+        for (&tag, source) in &mut sources {
+            for (line, child) in super::paths::break_inputs(root, &source.snapshot.text) {
+                if let Some(&id) = tags.get(&child)
+                    && id != tag
+                {
+                    source.break_inputs.insert(line, id);
+                }
+            }
         }
         Ok(Self {
             has_errors: captured.is_some_and(|(_, e)| e),
@@ -559,11 +573,11 @@ fn rank(
 fn resolve(
     source: &Source,
     band: &Band,
+    limits: Range<usize>,
     pdf: &Slice<'_>,
     errors: bool,
     deadline: Instant,
 ) -> SyncResult {
-    let limits = source.limits(band.line);
     let line = band.line.min(source.starts.len() - 2);
     let mut best = Vec::new();
     let mut previous = None;
@@ -669,14 +683,34 @@ impl Aligner {
         let tree = self.index.pages.get(&(page as u32 + 1))?;
         let row = row_at(tree, point, deadline)?;
         let band = leaf_band(tree, row, point.x.into(), deadline)?;
-        let source = self.sources.get(&band.tag)?;
+        let mut source = self.sources.get(&band.tag)?;
+        let pdf = Slice::new(&ctx);
+        let errors = has_errors || self.has_errors;
         let mut hit = resolve(
             source,
             &band,
-            &Slice::new(&ctx),
-            has_errors || self.has_errors,
+            source.limits(band.line),
+            &pdf,
+            errors,
             deadline,
         );
+        // A shipout can tag even the middle of a child word with the parent's
+        // break line. Never search unrelated tags or override local evidence.
+        if hit.candidates.is_empty()
+            && let Some(child) = source
+                .break_inputs
+                .get(&band.line)
+                .and_then(|id| self.sources.get(id))
+            && let Some(last) = child.tokens.last()
+        {
+            let line = child.line(last.raw_char_start);
+            let tail = line.saturating_sub(6)..line + 1;
+            let retry = resolve(child, &Band { line, ..band }, tail, &pdf, errors, deadline);
+            if retry.precision == PrecisionLevel::ExactSourceSpan {
+                source = child;
+                hit = retry;
+            }
+        }
         if let Some(diff) = &source.remap {
             let mapped = diff.to_live(hit.char_start..hit.char_end);
             hit.is_stale = true;
@@ -797,6 +831,7 @@ impl Aligner {
         }
         let (_, page, word, score) = best?;
         (!tied && Instant::now() < deadline).then(|| Highlight {
+            has_errors: self.has_errors,
             page,
             quads: word.quads.clone(),
             is_stale: source.stale || source.remap.is_some() || self.has_errors,
@@ -806,7 +841,7 @@ impl Aligner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::pdf_words::tests::page;
     use super::*;
     use egui::pos2;
@@ -822,7 +857,14 @@ mod tests {
         };
         let words = page(pdf);
         let ctx = words.at_point(point).unwrap();
-        resolve(&source, &band, &Slice::new(&ctx), false, deadline)
+        resolve(
+            &source,
+            &band,
+            source.limits(band.line),
+            &Slice::new(&ctx),
+            false,
+            deadline,
+        )
     }
 
     #[test]
@@ -886,7 +928,7 @@ mod tests {
         );
     }
 
-    fn fixture(pdf: &str, nodes: &str, text: &str) -> Aligner {
+    pub(crate) fn fixture(pdf: &str, nodes: &str, text: &str) -> Aligner {
         let map = format!(
             "SyncTeX Version:1\nInput:1:main.tex\nInput:2:sub.tex\nUnit:65536\nContent:\n{{1\n[1,8:0,100:200,100,0\n{nodes}]\n}}1\n"
         );
@@ -902,6 +944,54 @@ mod tests {
             index,
             pages: vec![Some(page(pdf))],
             sources,
+        }
+    }
+
+    #[test]
+    fn shipout_checks_only_the_preceding_child_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let child = root.join("sec_sync_sub_crlf.tex");
+        let raw = "ç ã é 🙂\r\n\\begin{itemize}\r\n\\item Outra palavra\r\n\\end{itemize}\r\n\\section{Ultima Palavra sem Escape}\r\n";
+        std::fs::write(&child, raw).unwrap();
+        let query = |include: &str, gap: &str, cmd: &str| {
+            let text = format!(
+                "{}{include}\n{gap}\n{cmd}\n\n\\section{{Ultima Palavra sem Escape}}",
+                "\n".repeat(29)
+            );
+            std::fs::write(root.join("main.tex"), text).unwrap();
+            let map = "SyncTeX Version:1\nInput:1:main.tex\nInput:2:sec_sync_sub_crlf.tex\nUnit:65536\nContent:\n{1\n(2,5:0,10:190,8,0\nx2,5:50,10\nx1,32:84,10\nx2,5:100,10\n)\n}1\n";
+            let mut index = Index::parse(map.as_bytes()).unwrap();
+            index.complete = true;
+            Aligner::new(index, vec![page("2 Ultima Palavra sem Escape")], root, &[])
+                .unwrap()
+                .inverse(0, pos2(66., 6.), false)
+                .unwrap()
+        };
+        for (include, cmd) in [
+            (r"\input{sec_sync_sub_crlf}", r"\clearpage"),
+            (r"\include{sec_sync_sub_crlf.tex}", r"\end{document}"),
+        ] {
+            let hit = query(include, "", cmd);
+            assert_eq!(hit.file, child);
+            assert_eq!(hit.line, 4);
+            assert_eq!(hit.precision, PrecisionLevel::ExactSourceSpan);
+            assert!(hit.confidence > 0.8);
+            let lf = raw.replace("\r\n", "\n");
+            assert_eq!(
+                lf.chars()
+                    .skip(hit.char_start)
+                    .take(hit.char_end - hit.char_start)
+                    .collect::<String>(),
+                "Palavra"
+            );
+        }
+        for (include, gap, cmd) in [
+            (r"\input{sec_sync_sub_crlf}", "intervening", r"\clearpage"),
+            (r"\input{wrong/sec_sync_sub_crlf}", "", r"\newpage"),
+            (r"\input{sec_sync_sub_crlf}", "", r"\clearpageextra"),
+        ] {
+            assert!(query(include, gap, cmd).candidates.is_empty());
         }
     }
 

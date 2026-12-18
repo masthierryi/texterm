@@ -1272,7 +1272,6 @@ impl Texterm {
                 return;
             }
             Action::Compile => return self.build(ctx, runner::BuildMode::Full, None),
-            Action::ReportBadJump => return self.report_jump(),
             Action::DraftRun => return self.build(ctx, runner::BuildMode::Draft, None),
             Action::CleanAuxRebuild => return self.build(ctx, runner::BuildMode::CleanAux, None),
             Action::CleanBuild => {
@@ -3626,7 +3625,6 @@ impl Texterm {
             match event {
                 ViewerEvent::Action(action) => self.pdf_action(action, ui.ctx()),
                 ViewerEvent::Reload => self.reset_viewer(),
-                ViewerEvent::Report => self.report_jump(),
                 ViewerEvent::Choose(candidate) => self.choose_jump(candidate, ui.ctx()),
                 ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
                 ViewerEvent::External => {
@@ -3643,7 +3641,6 @@ impl Texterm {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
-        self.jump_dialog(ctx);
         if self.notices.is_none()
             && self.pending.is_none()
             && let Some(recovery) = &mut self.recovery
@@ -5860,7 +5857,6 @@ mod tests {
             },
             &ctx,
         );
-        app.action(Action::ReportBadJump, &ctx);
         assert!(app.pdf.is_none() && app.sync_highlight.is_none());
         assert_eq!(app.notices, previous_notice);
         app.settings_tab = 3;

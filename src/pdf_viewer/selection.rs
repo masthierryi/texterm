@@ -177,13 +177,13 @@ impl PdfView {
                     } else {
                         self.selection = None;
                         if input.pointer.button_double_clicked(PointerButton::Primary)
-                            && let Some((target, start)) = self.clicked_word(pos)
+                            && let Some((target, start, click)) = self.clicked_word(pos)
                         {
                             self.selection = Some((
                                 (target.page, start),
                                 (target.page, start + target.word.chars().count() - 1),
                             ));
-                            self.click_point = self.page_point(pos);
+                            self.click_point = Some(click);
                             self.inverse = Some(target);
                         }
                     }
@@ -232,12 +232,9 @@ impl PdfView {
                     &s.pdf_external,
                     &s.source,
                 ];
-                let width = rows_width(
-                    ui,
-                    items.iter().map(|s| s.as_str()).chain(["Report bad jump"]),
-                )
-                .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
-                .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
+                let width = rows_width(ui, items.iter().map(|s| s.as_str()))
+                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
+                    .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
                 ui.set_width(width);
                 for (label, key) in [
                     (&s.pdf_fit_width, PdfAction::Width),
@@ -269,16 +266,13 @@ impl PdfView {
                     ui.ctx().copy_text(self.selected_text(a.min(b), a.max(b)));
                     ui.close();
                 }
-                if let Some((target, _)) = self.clicked_word(pos)
+                if let Some((target, _, click)) = self.clicked_word(pos)
                     && row(ui, &s.source, "", None).clicked()
                 {
-                    self.click_point = self.page_point(pos);
+                    self.click_point = Some(click);
                     action = Some(ViewerEvent::Inverse(target));
                 }
                 ui.separator();
-                if row(ui, "Report bad jump", "", None).clicked() {
-                    action = Some(ViewerEvent::Report);
-                }
                 if row(ui, &s.reload_viewer, "", None).clicked() {
                     action = Some(ViewerEvent::Reload);
                 }
@@ -345,11 +339,7 @@ impl PdfView {
         }
     }
 
-    fn page_point(&self, pos: Pos2) -> Option<Pos2> {
-        let (rect, _, page) = self.displayed.iter().find(|(r, _, _)| r.contains(pos))?;
-        Some(((pos - rect.min) / rect.size() * *self.sizes.get(*page)?).to_pos2())
-    }
-    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize)> {
+    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize, Pos2)> {
         let (rect, _, page) = self
             .displayed
             .iter()
@@ -367,6 +357,13 @@ impl PdfView {
                 a.0.distance_sq_to_pos(relative.to_pos2())
                     .total_cmp(&b.0.distance_sq_to_pos(relative.to_pos2()))
             })?;
+        // The picker accepts a two-point margin, but V2 requires an actual
+        // glyph hit. Keep interior clicks (including wrapped halves) intact.
+        let click = if bounds.contains(relative.to_pos2()) {
+            relative
+        } else {
+            bounds.center().to_vec2()
+        };
         let point = pos2(bounds.center().x * size.x, bounds.bottom() * size.y);
         let glyphs = self.text.get(page)?;
         let before = words(&glyphs[..start])
@@ -385,6 +382,7 @@ impl PdfView {
                 neighbors: [before, after],
             },
             start,
+            (click * size).to_pos2(),
         ))
     }
     pub fn navigate(&mut self, source: Option<PathBuf>, target: Destination) {
@@ -555,10 +553,53 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
         0,
     ));
     view.text.insert(0, glyphs);
-    let (target, start) = view.clicked_word(pos2(85., 76.)).unwrap();
+    let (target, start, _) = view.clicked_word(pos2(85., 76.)).unwrap();
     assert_eq!(target.word, "two");
     assert!((target.point.x - 192.).abs() < 0.01);
     assert!(start > 0);
+}
+
+#[test]
+fn primeiro_wrapped_item() {
+    let engine = crate::sync::aligner::tests::fixture(
+        "• Primeiro item com hifenização automática em uma palavra longa como incompreensibili-\ndade e descaracterização para forçar quebra de linha.",
+        "(2,3:10,10:450,8,0\n(2,2:10,10:0,4,0\nx2,2:10,10\n)\nx2,2:50,10\ng2,2:55,10\nx2,2:75,10\n)\n",
+        concat!(
+            "\\begin{itemize}\r\n",
+            r"  \item Primeiro item com hifeniza\c{c}\~ao autom\'atica em uma palavra longa como incompreensibilidade e descaracteriza\c{c}\~ao para for\c{c}ar quebra de linha.",
+            "\r\n\\end{itemize}"
+        ),
+    );
+    let mut view = PdfView::default();
+    let size = vec2(200., 100.);
+    view.sizes.push(size);
+    view.displayed.push((
+        Rect::from_min_size(Pos2::ZERO, size),
+        Context::default().load_texture(
+            "page",
+            egui::ColorImage::filled([1, 1], Color32::WHITE),
+            Default::default(),
+        ),
+        0,
+    ));
+    view.text.insert(
+        0,
+        "• Primeiro"
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| Glyph {
+                ch,
+                bounds: Rect::from_min_size(pos2(i as f32 * 0.025, 0.02), vec2(0.025, 0.08)),
+            })
+            .collect(),
+    );
+    // A double-click just inside the viewer's two-point picking margin.
+    let pos = pos2(9., 6.);
+    let (target, _, click) = view.clicked_word(pos).unwrap();
+    assert_eq!(target.word, "Primeiro");
+    let hit = engine.inverse(0, click, false).unwrap();
+    assert_eq!(hit.precision, crate::sync::PrecisionLevel::ExactSourceSpan);
+    assert_eq!((hit.line, hit.char_start, hit.char_end), (1, 24, 32));
 }
 
 #[test]

@@ -325,7 +325,7 @@ fn gates_use_answered_exact_all_probe_coverage_and_tail_latency() {
 // The binary has no library target. Run exactly the private test adapter and
 // the existing disabled-viewer regression. No CLI or release code is added.
 #[test]
-#[ignore = "Requires pdflatex and PDFium"]
+#[ignore = "Requires pdflatex and PDFium. Set TEXTERM_SYNC_LABELS to an existing oracle labels.jsonl for real-document diagnostics."]
 fn compare_engines() {
     const DISABLED: &str = "app::tests::disabled_modules_stay_unloaded_until_restart";
     let mut cmd = Command::new(env!("CARGO"));
@@ -360,6 +360,45 @@ fn compare_engines() {
         let (split, id, mode, run): (String, String, String, Run) =
             serde_json::from_str(json).unwrap();
         assert!(runs.insert((split, id, mode), run).is_none());
+    }
+    let mut oracle = BTreeMap::<(String, String), Scores>::new();
+    for json in stdout
+        .lines()
+        .filter_map(|l| l.split_once("SYNC_ORACLE ").map(|(_, s)| s))
+    {
+        let (engine, main, line, start, end, hit): (
+            String,
+            String,
+            usize,
+            usize,
+            usize,
+            Option<Hit>,
+        ) = serde_json::from_str(json).unwrap();
+        let expected = Gold {
+            file: PathBuf::from(&main),
+            line,
+            start,
+            end,
+            errors: false,
+        };
+        oracle.entry((engine, main)).or_default().record(
+            "clean_prose",
+            &expected,
+            hit.as_ref(),
+            0.,
+        );
+    }
+    if std::env::var_os("TEXTERM_SYNC_LABELS").is_some()
+        && std::env::var_os("TEXTERM_SYNC_DEV_ONLY").is_none()
+    {
+        assert!(!oracle.is_empty(), "no real held-out oracle labels found");
+    }
+    for ((engine, main), s) in oracle {
+        let n = s.times.len();
+        println!(
+            "Oracle V2 {engine} {main}: exact={}/{n} answered_exact={}/{} coverage={}/{n} FP={}/{n} line_or_better={}/{n}",
+            s.exact, s.exact, s.answered, s.answered, s.fp, s.line
+        );
     }
     let disabled = stdout.contains(&format!("test {DISABLED} ... ok"));
     let gates = gates();
