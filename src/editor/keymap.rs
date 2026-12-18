@@ -256,12 +256,7 @@ fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
 
 fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
     match event {
-        Event::Text(text) => buffer.type_text(
-            text,
-            config.indent_width,
-            config.editor_mode != "vim"
-                && config.undo_grouping == crate::config::UndoGrouping::Smart,
-        ),
+        Event::Text(text) => buffer.type_text(text, config),
         Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) => {
             buffer.insert(text, config.indent_width);
         }

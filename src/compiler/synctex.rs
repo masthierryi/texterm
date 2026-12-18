@@ -380,9 +380,9 @@ pub fn word_at(buffer: &DocumentBuffer, position: usize) -> Option<(usize, usize
     }
     Some((line, i, n, text.slice(i..end).to_string()))
 }
-pub fn apply_jump(buffer: &mut DocumentBuffer, span: std::ops::Range<usize>, focus: bool) {
+pub fn apply_jump(buffer: &mut DocumentBuffer, span: std::ops::Range<usize>, select: bool) {
     buffer.reveal_position(span.start);
-    if focus {
+    if select && !span.is_empty() {
         buffer.move_to(span.end, true);
     }
 }

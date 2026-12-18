@@ -131,11 +131,29 @@ fn word(s: &[char], start: usize) -> (String, usize) {
 /// the beginning for context when a band starts inside a comment, argument,
 /// escape or formula. Math is an opaque barrier with empty comparison keys.
 pub fn project_band(source_lf: &str, band: Range<usize>) -> Vec<ProjectedToken> {
+    project(source_lf, band.end, |start, end| {
+        start >= band.start && end <= band.end
+    })
+}
+
+/// Parse with full TeX context, but only materialize the token at the caret.
+pub(crate) fn token_at(source_lf: &str, pos: usize) -> Option<ProjectedToken> {
+    project(source_lf, pos.saturating_add(1), |start, end| {
+        start <= pos && pos < end
+    })
+    .pop()
+}
+
+fn project(
+    source_lf: &str,
+    limit: usize,
+    include: impl Fn(usize, usize) -> bool,
+) -> Vec<ProjectedToken> {
     let s: Vec<char> = source_lf.chars().collect();
     let mut tokens = Vec::new();
     let mut groups = Vec::new();
     let mut i = 0;
-    while i < s.len().min(band.end) {
+    while i < s.len().min(limit) {
         let start = i;
         let (text, end) = word(&s, i);
         let token_kind = if end > i {
@@ -206,7 +224,7 @@ pub fn project_band(source_lf: &str, band: Range<usize>) -> Vec<ProjectedToken> 
             }
             TokenKind::Math
         };
-        if start >= band.start && i <= band.end {
+        if include(start, i) {
             tokens.push(ProjectedToken {
                 folded_key: folded_key(&text),
                 exact_key: exact_key(&text),

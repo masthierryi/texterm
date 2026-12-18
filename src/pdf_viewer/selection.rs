@@ -193,7 +193,9 @@ impl PdfView {
                 }
             }
         });
-        if self.press.is_some() || pan || self.menu.is_some() || r.clicked() {
+        if self.inverse.is_none()
+            && (self.press.is_some() || pan || self.menu.is_some() || r.clicked())
+        {
             r.request_focus();
         }
         if r.hovered() || pan {
@@ -282,7 +284,9 @@ impl PdfView {
             });
         if !open || action.is_some() {
             self.menu = None;
-            r.request_focus();
+            if !matches!(action, Some(ViewerEvent::Inverse(_))) {
+                r.request_focus();
+            }
         }
         action
     }
