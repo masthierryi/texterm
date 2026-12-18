@@ -1,0 +1,82 @@
+% Self-contained probe for SyncTeX V2 held_out/real.
+% Covers: \texorpdfstring, accented \section/\subsection, \footnote,
+%         \input cross-file, dense Portuguese prose + ligatures, CRLF tail.
+% Compiles standalone with: pdflatex main.tex  (or xelatex/lualatex)
+% Second file needed in same dir: sec_sync_sub.tex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{amsmath,amssymb}
+\usepackage{bm}
+
+\title{\texorpdfstring{Equa\c{c}\~oes de Refer\^encia e Compila\c{c}\~ao}{Equacoes de Referencia e Compilacao}}
+\author{Probe Autor}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Equa\c{c}\~oes de Refer\^encia}
+\label{sec:equacoes}
+
+Este documento exercita t\'itulos acentuados com escapes TeX e o comando
+\texorpdfstring{que separa a vers\~ao renderizada da vers\~ao de bookmark}{que separa a versao renderizada da versao de bookmark}.
+A se\c{c}\~ao seguinte cont\'em prosa densa em portugu\^es com ligaduras
+tipogr\'aficas e uma nota de rodap\'e.
+
+O perfil da superf\'icie de cada fluxo foi medido com efici\^encia
+experimental. O perfil obtido para a superf\'icie ativa difere do perfil
+te\'orico apenas na regi\~ao de entrada, onde o fluxo ainda n\~ao atingiu
+o regime permanente. A efici\^encia global do processo depende do perfil
+de velocidade imposto na fronteira e da superf\'icie de contato entre as
+camadas de fluido.\footnote{Texto isolado no rodap\'e com acentua\c{c}\~ao e
+refer\^encia \`a superf\'icie de controle.}
+
+\begin{equation}\label{eq:fluxo}
+  \frac{\partial \rho}{\partial t} + \nabla \cdot (\rho \mathbf{u}) = 0
+\end{equation}
+
+A equa\c{c}\~ao~\eqref{eq:fluxo} descreve a conserva\c{c}\~ao de massa.
+O perfil de velocidade na superf\'icie \'e imposto pela condi\c{c}\~ao de
+contorno; a efici\^encia num\'erica do esquema depende do tratamento do
+fluxo num\'erico nas faces.
+
+\subsection{\texorpdfstring{An\'alise de $\bm{\sigma}_x$ e Compila\c{c}\~ao}{Analise de sigma\_x e Compilacao}}
+\label{sec:analise}
+
+A an\'alise de tens\~oes $\bm{\sigma}_x$ e a compila\c{c}\~ao dos
+resultados foram realizadas em paralelo. O perfil de tens\~ao na
+superf\'icie livre foi comparado com a solu\c{c}\~ao anal\'itica. A
+efici\^encia do m\'etodo iterativo foi avaliada em fun\c{c}\~ao do n\'umero
+de itera\c{c}\~oes e do res\'iduo final.
+
+\section{Refer\^encias Cruzadas}
+\label{sec:referencias}
+
+O arquivo auxiliar \texttt{sec\_sync\_sub.tex} \'e inclu\'ido a seguir
+via \verb|\input|. A \'ultima palavra do arquivo inclu\'ido n\~ao deve
+vazar para o \verb|\clearpage| seguinte.
+
+\section{Estudo de Implementa\c{c}\~ao}
+Este arquivo secund\'ario deve abrir automaticamente no salto do PDF.
+\begin{itemize}
+  \item Primeiro item com hifeniza\c{c}\~ao autom\'atica em uma palavra longa como incompreensibilidade e descaracteriza\c{c}\~ao para for\c{c}ar quebra de linha.
+  \item Segundo item com f\'ormula inline $\Lambda_k = \kappa_s G A L^2 / (E I)$ no meio da frase.
+\end{itemize}
+\section{Ultima Palavra sem Escape}
+
+\clearpage
+
+\section{Encerramento}
+\label{sec:fim}
+
+Texto de encerramento ap\'os o \verb|\clearpage|. A palavra
+\textbf{palavra} aparece aqui de novo, mas n\~ao deve ser confundida com a
+ocorr\^encia no fim do arquivo inclu\'ido.
+
+\end{document}

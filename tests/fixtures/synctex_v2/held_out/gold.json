@@ -20,5 +20,22 @@
     {"id": "table-cell", "category": "hard_non_prose", "source": "Basalto"},
     {"id": "table-value", "category": "hard_non_prose", "source": "23"},
     {"id": "museu", "category": "clean_prose", "source": "museu"}
+  ] },
+  { "main": "manual/borracha_beamer.tex", "probes": [
+    {"id": "beamer-independently", "category": "hard_prose", "source": "independently"},
+    {"id": "beamer-stretches", "category": "hard_prose", "source": "stretches"},
+    {"id": "beamer-psi", "category": "hard_non_prose", "source": "\\Psi", "click": "Ψ"},
+    {"id": "beamer-macromolecular", "category": "hard_prose", "source": "macromolecular"},
+    {"id": "beamer-uniquely", "category": "clean_prose", "source": "uniquely"},
+    {"id": "beamer-subclass", "category": "clean_prose", "source": "subclass"},
+    {"id": "beamer-arbitrarily", "category": "hard_prose", "source": "arbitrarily"},
+    {"id": "beamer-gamma", "category": "hard_non_prose", "source": "\\gamma", "click": "γ"},
+    {"id": "beamer-treloar", "category": "hard_prose", "source": "Treloar"},
+    {"id": "beamer-mechanics", "category": "hard_prose", "source": "Mechanics", "click": "MECHANICS"},
+    {"id": "beamer-subnotation", "category": "hard_prose", "source": "Subnotation"},
+    {"id": "beamer-tracking", "category": "hard_prose", "source": "tracking"},
+    {"id": "beamer-designates", "category": "hard_prose", "source": "designates"},
+    {"id": "beamer-redundant", "category": "hard_prose", "source": "redundant"},
+    {"id": "beamer-omitting", "category": "hard_prose", "source": "omitting"}
   ] }
 ]

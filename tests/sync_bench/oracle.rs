@@ -29,10 +29,16 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '\'' | '’' | '-')
 }
 
+// Manual gold is scored by the benchmark only, never by shadow compilation.
+const MANUAL: &str = "manual";
+
 fn collect(base: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
+        if path == base.join(MANUAL) {
+            continue;
+        }
         let kind = entry.file_type()?;
         if kind.is_dir() {
             collect(base, &path, files)?;
@@ -48,6 +54,7 @@ fn prepare(split: &str, output: &Path) -> Result<(Vec<Fixture>, Vec<PathBuf>, So
     let mut files = vec![];
     collect(&base, &base, &mut files)?;
     let mut cases = fixtures(split);
+    cases.retain(|case| !Path::new(&case.main).starts_with(MANUAL));
     let mut sources = Sources::new();
     for path in &files {
         if path.extension().is_some_and(|s| s == "tex") {
@@ -72,6 +79,18 @@ fn prepare(split: &str, output: &Path) -> Result<(Vec<Fixture>, Vec<PathBuf>, So
         &sources,
     )?;
     Ok((cases, files, sources))
+}
+
+#[test]
+fn manual_gold_stays_out_of_shadow_compilation() -> Result<()> {
+    let deck = "manual/borracha_beamer.tex";
+    assert!(fixtures("held_out").iter().any(|case| case.main == deck));
+    let output = tempfile::tempdir()?;
+    let (cases, files, sources) = prepare("held_out", output.path())?;
+    assert!(!cases.iter().any(|case| case.main == deck));
+    assert!(!files.contains(&PathBuf::from(deck)));
+    assert!(!sources.contains_key(Path::new(deck)));
+    Ok(())
 }
 
 struct Batch<'a> {
