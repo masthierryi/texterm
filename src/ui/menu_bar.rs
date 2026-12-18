@@ -73,9 +73,24 @@ pub fn show(
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let width = groups
+                .iter()
+                .map(|(title, _)| {
+                    ui.painter()
+                        .layout_no_wrap((*title).into(), font.clone(), ui.visuals().text_color())
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max)
+                .ceil()
+                + 2. * ui.spacing().button_padding.x;
+            ui.spacing_mut().item_spacing.x = 4.;
             for (title, sections) in groups {
-                open |= ui
-                    .menu_button(title, |ui| {
+                let button = egui::Button::new(title)
+                    .min_size(egui::vec2(width, ui.spacing().interact_size.y));
+                open |= egui::containers::menu::MenuButton::from_button(button)
+                    .ui(ui, |ui| {
                         // Rows are contiguous grid lines; the popup is as wide as
                         // its widest label plus shortcut, so they never collide.
                         ui.spacing_mut().item_spacing.y = 0.;
@@ -198,7 +213,7 @@ pub fn show(
                             }
                         }
                     })
-                    .inner
+                    .1
                     .is_some();
             }
         });

@@ -395,6 +395,9 @@ impl Card {
     pub fn width(&self) -> f32 {
         self.drawing.as_ref().map_or(0., |d| d.size.x)
     }
+    fn has_subfigures(&self) -> bool {
+        matches!(&*self.kind, Kind::FigureBlock { images, .. } if images.iter().any(|item| item.sub))
+    }
     pub fn bounded(&self) -> bool {
         matches!(
             &*self.kind,
@@ -491,6 +494,15 @@ impl Card {
             return;
         }
         let painter = ui.painter().with_clip_rect(clip);
+        // The height map may reserve more rows than the images themselves need.
+        if self.has_subfigures() {
+            painter.rect_stroke(
+                rect,
+                crate::ui::styles::active(c).button_radius(c),
+                (1. / ppp, crate::theme::palette(c).border),
+                egui::StrokeKind::Inside,
+            );
+        }
         let radius = if self.bounded() {
             crate::ui::styles::active(c).button_radius(c)
         } else {
@@ -1731,6 +1743,8 @@ next",
             preview.measure(ui,&mut cards,&style,780.,18.);
             let parts=|i:usize|&cards[i].drawing.as_ref().unwrap().parts;
             assert!(parts(0).iter().any(|(_,part)|matches!(part,Part::Math(..))));
+            assert!(cards[1].has_subfigures());
+            assert!(!cards[0].has_subfigures());
             let labels:Vec<_>=parts(1).iter().filter_map(|(pos,part)|{
                 if let Part::Shape(Shape::Text(t))=part && t.galley.text().starts_with('(') {
                     Some((t.galley.text().trim(),pos.y))

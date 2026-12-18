@@ -534,7 +534,10 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     let p = c.clone();
     card(ui, &p, "Components", |ui| {
         if query(ui).is_empty() {
-            ui.label("[?]").on_hover_text("Restart texterm to apply changes. Disabling unused components can reduce startup time and memory use.");
+            let help = "Enabled components can load resources on first use (lazy loading), so the first use may take longer. Disable unused components to reduce startup work and memory use. Save your changes and restart texterm to enable or disable components.";
+            if super::widgets::info_badge(ui, &p, &s.cache_badge, help) {
+                ui.add(egui::Label::new(egui::RichText::new(help).weak()).wrap());
+            }
         }
         toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
         toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
@@ -1522,6 +1525,54 @@ fn integrations_share_settings_edges() {
         }
     }
 }
+#[test]
+fn component_help_opens_on_click() {
+    let ctx = Context::default();
+    let mut c = Config::default();
+    let mut render = |events| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(480.);
+                general(ui, &mut c, &Strings::default(), &mut None);
+            },
+        );
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let pos = render(vec![])
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Circle(circle) => Some(circle.center),
+            egui::Shape::Text(t) if t.galley.text().contains('?') => {
+                Some(t.pos + egui::vec2(3., 4.))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(vec![
+        egui::Event::PointerMoved(pos),
+        button(true),
+        button(false),
+    ]);
+    let expanded = render(vec![egui::Event::PointerGone]);
+    assert!(
+        expanded
+            .iter()
+            .any(|item| matches!(&item.shape, egui::Shape::Text(t)
+        if t.galley.text().contains("lazy loading") && t.galley.text().contains("restart")))
+    );
+}
+
 #[test]
 fn search_filters_rows_and_prints_section_headings_once() {
     let ctx = Context::default();
