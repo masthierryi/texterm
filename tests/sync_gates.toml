@@ -1,0 +1,26 @@
+# OWNER-CONTROLLED: Codex must NOT modify thresholds after initial review
+# Provisional. Score each split independently. Latency applies to every row.
+enforce = false
+
+[clean_prose]
+exact = 0.95
+coverage = 0.90
+max_fp = 0.01
+
+[hard_prose]
+exact = 0.85
+coverage = 0.80
+max_fp = 0.02
+
+[hard_non_prose]
+# Abstention is allowed.
+max_fp = 0.01
+
+[stale_remapped]
+line_or_better = 0.90
+coverage = 0.85
+missing_stale_flag = 0.0
+
+[latency]
+p95_ms = 25.0
+hard_cap_ms = 50.0

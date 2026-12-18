@@ -1,0 +1,205 @@
+//! Test-only access to the binary's private PDF word picker and resolver.
+#[path = "corpus.rs"]
+mod corpus;
+
+use super::*;
+use crate::{
+    compiler::synctex::Index,
+    editor::buffer::{BufferKind, DocumentBuffer},
+    sync::{PrecisionLevel, SyncEngineMode},
+};
+use corpus::*;
+use std::{fs, process::Command, time::Instant};
+use unicode_normalization::UnicodeNormalization;
+
+struct Build {
+    dir: tempfile::TempDir,
+    main: PathBuf,
+    index: Index,
+    view: PdfView,
+    texture: egui::TextureHandle,
+    errors: bool,
+}
+
+impl Build {
+    fn compile(split: &str, fixture: &Fixture) -> Result<Self, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let main = dir.path().join(&fixture.main);
+        for name in fixture.inputs() {
+            let dest = dir.path().join(name);
+            fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::copy(root(split).join(name), dest).map_err(|e| e.to_string())?;
+        }
+        let out = Command::new("pdflatex")
+            .args(["-no-shell-escape", "-interaction=nonstopmode", "-synctex=1"])
+            .arg(main.file_name().unwrap())
+            .current_dir(main.parent().unwrap())
+            .output()
+            .map_err(|e| e.to_string())?;
+        let errors = !out.status.success();
+        let log = String::from_utf8_lossy(&out.stdout);
+        if errors != fixture.errors
+            || (errors && !log.contains("Undefined control sequence"))
+            || !main.with_extension("pdf").is_file()
+            || !main.with_extension("synctex.gz").is_file()
+        {
+            return Err(format!(
+                "pdflatex {}: {} {}",
+                out.status,
+                log.lines()
+                    .filter(|l| l.starts_with('!'))
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        let index = Index::load(&main, None, None).map_err(|e| e.to_string())?;
+        let doc = load(&main.with_extension("pdf"))?;
+        let mut view = PdfView::default();
+        let mut top = 0.;
+        for (i, page) in doc
+            .pages()
+            .page_sizes()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .enumerate()
+        {
+            let size = vec2(page.width().value, page.height().value);
+            view.sizes.push(size);
+            view.offsets.push(top);
+            view.page_extent = view.page_extent.max(size);
+            top += size.y;
+            view.text
+                .insert(i, extract(&doc, i).map_err(|e| e.to_string())?);
+        }
+        // Only the page rectangle is needed for hit testing, not a full raster.
+        let texture = Context::default().load_texture(
+            "bench",
+            egui::ColorImage::filled([1, 1], Color32::WHITE),
+            Default::default(),
+        );
+        Ok(Self {
+            dir,
+            main,
+            index,
+            view,
+            texture,
+            errors,
+        })
+    }
+
+    fn click(&mut self, probe: &Probe) -> Result<Destination, String> {
+        let view = &mut self.view;
+        let label = probe.click.as_ref().unwrap_or(&probe.source);
+        // Expand ligatures only for finding the click. Pass the original viewer
+        // word, neighbors and page coordinates to the engine unchanged.
+        let (page, bounds) = (0..view.sizes.len())
+            .flat_map(|i| words(&view.text[&i]).map(move |(rect, word, _)| (i, rect, word)))
+            .filter(|(_, _, word)| word.nfkc().eq(label.nfkc()))
+            .nth(probe.nth.unwrap_or(1) - 1)
+            .map(|(page, rect, _)| (page, rect))
+            .ok_or_else(|| {
+                let sample: Vec<_> = (0..view.sizes.len())
+                    .flat_map(|i| words(&view.text[&i]).map(|w| w.1))
+                    .take(55)
+                    .collect();
+                format!("PDF label {label:?} missing: {sample:?}")
+            })?;
+        view.position = Position {
+            page,
+            ..Default::default()
+        };
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(900., 1000.));
+        view.displayed = view
+            .layout(area, probe.continuous, Vec2::ZERO, 0., area.center())
+            .into_iter()
+            .map(|(i, r)| (r, self.texture.clone(), i))
+            .collect();
+        let rect = view
+            .displayed
+            .iter()
+            .find(|(_, _, i)| *i == page)
+            .ok_or("page outside viewport")?
+            .0;
+        let pos = rect.min + bounds.center().to_vec2() * rect.size();
+        let (target, _) = view.clicked_word(pos).ok_or("viewer missed click")?;
+        Ok(target)
+    }
+
+    fn run(&mut self, mode: SyncEngineMode, probe: &Probe) -> Result<Run, String> {
+        let target = self.click(probe)?;
+        let raw = fs::read_to_string(&self.main).map_err(|e| e.to_string())?;
+        let mut buffer = DocumentBuffer::new(Some(self.main.clone()), BufferKind::Tex, &raw);
+        if probe.category == "stale_remapped" {
+            buffer.replace(0..buffer.len(), &probe.edited(&raw));
+        }
+        let start = Instant::now();
+        let result = mode.resolve(
+            Some(&self.index),
+            &target,
+            std::slice::from_ref(&buffer),
+            Some(&self.main),
+            self.errors,
+        );
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        let hit = result
+            .map_err(|e| e.to_string())?
+            .filter(|r| {
+                !matches!(
+                    r.precision,
+                    PrecisionLevel::Ambiguous | PrecisionLevel::Region
+                )
+            })
+            .map(|r| Hit {
+                file: r
+                    .file
+                    .strip_prefix(self.dir.path())
+                    .unwrap_or(&r.file)
+                    .to_owned(),
+                line: r.line,
+                start: r.char_start,
+                end: r.char_end,
+                word: matches!(
+                    r.precision,
+                    PrecisionLevel::ExactSourceSpan | PrecisionLevel::WordApprox
+                ),
+                stale: r.is_stale,
+                errors: r.has_errors,
+            });
+        Ok(Run::Resolved { ms, hit })
+    }
+}
+
+#[test]
+#[ignore = "Requires pdflatex and PDFium. Run via --test sync_bench -- --ignored --nocapture"]
+fn legacy() {
+    let mode = SyncEngineMode::Legacy;
+    let tools = Command::new("pdflatex")
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("pdflatex: {e}"))
+        .and_then(|o| {
+            o.status
+                .success()
+                .then_some(())
+                .ok_or_else(|| format!("pdflatex: {}", o.status))
+        })
+        .and_then(|_| pdfium().map(|_| ()));
+    for split in SPLITS {
+        for fixture in fixtures(split) {
+            let mut build = tools.as_ref().ok().map(|_| Build::compile(split, &fixture));
+            for probe in &fixture.probes {
+                let run = match &mut build {
+                    None => Run::Skipped(tools.as_ref().unwrap_err().clone()),
+                    Some(Err(e)) => Run::Failed(format!("{}: {e}", fixture.main)),
+                    Some(Ok(b)) => b.run(mode, probe).unwrap_or_else(Run::Failed),
+                };
+                println!(
+                    "SYNC_RESULT {}",
+                    serde_json::to_string(&(split, &probe.id, run)).unwrap()
+                );
+            }
+        }
+    }
+}

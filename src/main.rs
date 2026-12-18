@@ -15,6 +15,7 @@ mod preview;
 mod project;
 mod recovery;
 mod snippets;
+pub mod sync;
 mod theme;
 mod ui;
 

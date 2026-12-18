@@ -3093,19 +3093,24 @@ impl Texterm {
                     if alpha <= 0. || span.end > buffer.len() {
                         self.sync_highlight = None;
                     } else if view.contains(span.start) {
-                        let point = |index| {
-                            output
-                                .galley
-                                .pos_from_cursor(CCursor::new(view.visible(index)))
-                        };
-                        let rect = point(span.start)
-                            .union(point(span.end))
-                            .translate(output.galley_pos.to_vec2());
-                        ui.painter().rect_filled(
-                            rect.expand(1.),
-                            2.,
-                            palette.accent.gamma_multiply(0.42 * alpha),
-                        );
+                        let fill = palette.accent.gamma_multiply(0.42 * alpha);
+                        let start = view.visible(span.start);
+                        if span.is_empty() {
+                            let caret = output.galley.pos_from_cursor(CCursor::new(start));
+                            ui.painter().rect_filled(
+                                caret.translate(output.galley_pos.to_vec2()).expand(1.),
+                                2.,
+                                fill,
+                            );
+                        } else {
+                            paint_editor_span(
+                                ui.painter(),
+                                &output,
+                                start..view.visible(span.end),
+                                2,
+                                fill,
+                            );
+                        }
                         ui.ctx().request_repaint();
                     }
                 }
@@ -3308,15 +3313,11 @@ impl Texterm {
                     && !buffer.selected().is_empty()
                 {
                     let range = buffer.selected();
-                    let start = output
-                        .galley
-                        .pos_from_cursor(CCursor::new(view.visible(range.start)));
-                    let end = output
-                        .galley
-                        .pos_from_cursor(CCursor::new(view.visible(range.end)));
-                    ui.painter().rect_filled(
-                        start.union(end).translate(output.galley_pos.to_vec2()),
-                        1.,
+                    paint_editor_span(
+                        ui.painter(),
+                        &output,
+                        view.visible(range.start)..view.visible(range.end),
+                        1,
                         palette.accent.gamma_multiply(0.35),
                     );
                 }
@@ -3514,24 +3515,7 @@ impl Texterm {
                 self.sync_index(pdf.as_deref())?
                     .estimated_column(&target, &path, line, len)
             });
-            let buffer = &self.buffers[0];
-            if (stale || buffer.dirty) && target.neighbors.iter().any(|word| !word.is_empty()) {
-                crate::compiler::synctex::context_span(
-                    buffer,
-                    Some(line),
-                    &target.word,
-                    &target.neighbors,
-                )
-                .unwrap_or_else(|| crate::compiler::synctex::approximate(buffer, line, column))
-            } else {
-                crate::compiler::synctex::refine(
-                    buffer,
-                    line,
-                    column,
-                    &target.word,
-                    &target.neighbors,
-                )
-            }
+            crate::sync::legacy_span(&self.buffers[0], &target, line, column, stale)
         } else {
             self.sync_index = None;
             let search = |b: &DocumentBuffer| {
@@ -5200,6 +5184,32 @@ fn bibliography(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
 }
 
+// A soft wrap has two caret positions at one character index. Intersect
+// the projected half-open span with each row before converting to pixels.
+fn paint_editor_span(
+    painter: &egui::Painter,
+    output: &egui::text_edit::TextEditOutput,
+    span: std::ops::Range<usize>,
+    radius: u8,
+    fill: egui::Color32,
+) {
+    let mut base = 0;
+    for row in &output.galley.rows {
+        if base >= span.end {
+            break;
+        }
+        let start = span.start.saturating_sub(base);
+        let end = (span.end - base).min(row.glyphs.len());
+        if start < end {
+            let mut rect = row.rect().translate(output.galley_pos.to_vec2());
+            rect.max.x = rect.min.x + row.x_offset(end.into());
+            rect.min.x += row.x_offset(start.into());
+            painter.rect_filled(rect, radius, fill);
+        }
+        base += usize::from(row.char_count_including_newline());
+    }
+}
+
 fn ensure_file(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -6206,6 +6216,91 @@ tr\^es"
                 run(&mut app, vec![]).textures_delta.clear();
                 assert_eq!(app.active().rope, source.as_str());
                 assert_eq!(app.active().line(), 12);
+            }
+        }
+    }
+
+    #[test]
+    fn sync_highlight_paints_only_selected_glyphs_across_wraps() {
+        let source = "ç ã é 🙂\r\nantes descaracterização incompreensibilidade fim";
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Config {
+                    ui_style: style.into(),
+                    show_hints_on_startup: false,
+                    word_wrap: true,
+                    inline_preview: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
+            let fill = crate::theme::palette(&app.config)
+                .accent
+                .gamma_multiply(0.42);
+            for (prefix, word, width) in [
+                ("antes descaracterização ", "incompreensibilidade", 300.),
+                ("antes ", "descaracterização", 300.),
+                ("antes descaracterização ", "incompreensibilidade", 170.),
+            ] {
+                let start = app.buffers[0].rope.line_to_char(1) + prefix.chars().count();
+                let span = start..start + word.chars().count();
+                crate::compiler::synctex::apply_jump(&mut app.buffers[0], span.clone(), true);
+                let mut full_output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 480.))),
+                        focused: true,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.sync_highlight = Some((span.clone(), ui.input(|i| i.time)));
+                        ui.memory_mut(|m| m.request_focus(app.editor_id()));
+                        app.editor(ui);
+                    },
+                );
+                full_output.textures_delta.clear();
+                let selected = app.buffers[0].selected();
+                assert_eq!(app.buffers[0].rope.slice(selected.clone()), word);
+                let mut painted = Vec::new();
+                let mut expected = Vec::new();
+                for shape in &full_output.shapes {
+                    match &shape.shape {
+                        egui::Shape::Rect(r) if r.fill == fill => {
+                            painted.push(r.rect.intersect(shape.clip_rect));
+                        }
+                        egui::Shape::Text(t) if t.galley.text() == source => {
+                            // Build an independent oracle from the rendered glyph cells.
+                            let mut index = 0;
+                            for row in &t.galley.rows {
+                                let mut cells = Rect::NOTHING;
+                                for glyph in &row.glyphs {
+                                    if selected.contains(&index) {
+                                        cells = cells.union(glyph.logical_rect());
+                                    }
+                                    index += 1;
+                                }
+                                index += usize::from(row.ends_with_newline);
+                                if cells.is_positive() {
+                                    let mut rect = row.rect().translate(t.pos.to_vec2());
+                                    rect.min.x += cells.left();
+                                    rect.max.x = t.pos.x + row.pos.x + cells.right();
+                                    expected.push(rect);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(!expected.is_empty());
+                if width == 170. {
+                    assert!(expected.len() > 1);
+                }
+                assert_eq!(painted, expected, "{style} {word} width={width}");
             }
         }
     }
