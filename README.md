@@ -5,7 +5,7 @@
 <h1 align="center">texterm</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a> or <a href="LICENSE-APACHE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <a href="https://github.com/masthierryi/texterm/actions"><img src="https://img.shields.io/badge/CI_status-see_runs-lightgrey.svg" alt="CI status"></a>
   <a href="#platform-status"><img src="https://img.shields.io/badge/Windows-tested-blue.svg" alt="Windows tested"></a>
   <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
@@ -275,6 +275,6 @@ Development is AI-assisted, using GPT, Claude, and Gemini. The author reviews an
 - AI and inline completion remain under development and testing. UI styles, keybindings, and TOML schemas may change.
 - Benchmarks describe the recorded `0.1.0` environment; extension versions and Copilot state were not recorded, limiting reproducibility.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under [MIT](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under your choice of the [MIT License](LICENSE) or the [Apache License 2.0](LICENSE-APACHE).
 
 
