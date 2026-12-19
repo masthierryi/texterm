@@ -1,9 +1,92 @@
 # Roadmap
 
-These milestones are planned work, not released features. No delivery dates are committed.
 
-1. **Self-hosted collaboration:** explore shared LaTeX editing with a server that research groups can operate themselves; define synchronization, access control, and conflict handling before release.
-2. **Local Zotero bridge:** connect to Zotero Desktop for local citation lookup and bibliography workflows, with explicit user control over access.
-3. **Typst/Markdown:** explore editing and preview workflows for Typst and Markdown while preserving the LaTeX workflow.
 
-Each milestone needs implementation, author review, and documented verification before it is advertised as available.
+## Core editor
+
+- [x] Native Rust binary (no Electron/Node)
+- [x] Borderless window ergonomics (`Alt+Left-Drag` move, `Alt+Right-Drag` resize)
+- [x] Always-on-Top control
+- [x] VIM modes (NORMAL, INSERT, VISUAL, COMMAND) and Standard editing
+- [x] Context-aware UltiSnips snippets with nested tabstops and visual wrapping
+- [x] Code folding
+- [x] 16+ color themes; per-style TOML; layout side toggles
+- [x] Windows 10/11 Acrylic/Mica backdrops
+- [x] TUI-style and Modern GUI rendered through egui
+- [x] Modular Rust UI/styles (disable unused modules)
+- [x] Cheatsheets (`F11`)
+- [x] Clipboard image paste (`Ctrl+Alt+V`)
+- [ ] First-run onboarding system: TUI default, "Getting Started" as a learning guide (not only a keybinding sheet), configurable first-run defaults
+
+## Fast Mode preview
+
+- [x] In-place math rendering (inline and display)
+- [x] `HeightMap` line geometry without overlap
+- [x] Subfigures, `booktabs` tables, theorem callouts
+- [x] Bibliography rendering
+- [x] Equation numbering from `\label`
+- [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
+- [ ] Fast Mode rendered symbol preview in autocomplete (symbol + snippet preview + search by name/synonym)
+
+## Build pipeline
+
+- [x] Out-of-source builds under `%LOCALAPPDATA%\texterm\build\<project_hash>\`
+- [x] Only `<main>.pdf` copied back; clean folder for OneDrive/iCloud/Git
+- [x] Multi-engine recipes (`pdflatex`, `lualatex`, `xelatex`, `bibtex`, `biber`, `latexmk`)
+- [x] Conditional `biber`/rerun pass skipping
+- [x] Precompiled `.fmt` preamble
+- [x] TikZ externalization
+- [x] Granular Draft Run (`F6`): exclude images, tables, listings, references
+- [x] TeX Live 2026 local matrix: 16/16 integration tests (Windows)
+- [ ] Incremental continuous LaTeX compilation (build-on-idle / build-on-change, debounced)
+
+## PDF viewer and SyncTeX
+
+- [x] PDFium-based viewer
+- [x] Single-page and continuous scroll
+- [x] Text selection
+- [x] Theme-synced duotone recoloring and transparency
+- [x] Double-click bidirectional word-level SyncTeX
+- [x] Optional V2 SyncTeX engine (selection-aware, cross-file, fallbacks)
+- [x] Background page prefetching
+- [ ] PDF viewer in a separate window (multi-monitor)
+
+## Project tools
+
+- [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
+- [x] Version History modal (`File -> Version History...`)
+- [ ] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore
+- [ ] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
+- [ ] Table generator (including merged cells)
+- [ ] Equation generator / visual equation builder
+- [ ] Offline spell and grammar check (lazy-loaded dictionaries, multi-language)
+- [ ] Symbol palette (view over the same symbol/snippet database as autocomplete)
+- [ ] Searchable CTAN / package docs inside the editor
+
+## Modules
+
+- [ ] AI Assistant (`F9`) and inline completion: opt-in, off by default, local Ollama, zero telemetry
+- [ ] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
+- [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
+- [ ] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
+- [ ] At-mention in comments (collaborator notification)
+- [ ] SQLite persistence for collaboration sessions
+
+## Integrations
+
+- [ ] Zotero integration (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3 sync)
+- [ ] Literature / BibTeX tools (arXiv, Crossref, Semantic Scholar search; automated BibTeX formatting)
+- [ ] Templates gallery
+
+## Platform and distribution
+
+- [x] Windows x64 tested
+- [ ] Linux verified matrix
+- [ ] macOS verified matrix
+- [ ] Signed Windows installer / MSIX
+- [ ] Code signing (SmartScreen)
+
+## Typesetting
+
+- [ ] Typst support
+- [ ] Markdown support
