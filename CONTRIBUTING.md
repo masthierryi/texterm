@@ -22,4 +22,4 @@ Describe what changed, why, validation results, and remaining limitations. For e
 
 Document only implemented and tested behavior. Keep headless benchmark memory separate from GUI memory and report hardware, build profile, and comparison methodology. AI-assisted contributions are welcome; contributors remain responsible for reviewing and testing their submissions.
 
-Contributions are provided under the project's MIT license.
+Contributions are provided under both the [MIT License](LICENSE) and the [Apache License 2.0](LICENSE-APACHE). Recipients may choose either license.
