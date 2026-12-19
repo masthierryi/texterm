@@ -270,7 +270,7 @@ impl Timeline {
             .history
             .contents(&self.versions[self.selected], &self.file)?;
         let current = if let Some(index) = self.buffer(&self.file, buffers)? {
-            buffers[index].rope.to_string()
+            buffers[index].rope().to_string()
         } else {
             match fs::read_to_string(self.history.path(&self.file)?) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
@@ -295,7 +295,7 @@ impl Timeline {
             {
                 let b = &buffers[index];
                 if b.dirty {
-                    edits.insert(name.clone(), b.rope.to_string());
+                    edits.insert(name.clone(), b.rope().to_string());
                 }
                 open.insert(name.clone(), index);
             }
@@ -307,8 +307,7 @@ impl Timeline {
             |name, text| {
                 self.changed = true;
                 if let Some(&index) = open.get(name) {
-                    let b = &mut buffers[index];
-                    *b = DocumentBuffer::new(b.path.clone(), b.kind, text);
+                    buffers[index].restore_history(text);
                 }
             },
         )
@@ -720,8 +719,12 @@ mod tests {
         let mut buffers = [DocumentBuffer::new(Some(file), BufferKind::Tex, "ç ã é 🦀")];
         buffers[0].dirty = true;
         assert_eq!(timeline.preview(&buffers).unwrap().current, "ç ã é 🦀");
+        let changes = buffers[0].trace_mutations();
         timeline.restore(false, &mut buffers).unwrap();
-        assert_eq!(buffers[0].rope.to_string(), "old");
+        let (origin, revision, range, text) = changes.try_recv().unwrap();
+        assert_eq!(origin, crate::editor::buffer::MutationOrigin::Restore);
+        assert_eq!((revision, range, text.as_str()), (1, 0..7, "old"));
+        assert_eq!(buffers[0].rope().to_string(), "old");
         assert!(!buffers[0].dirty);
         let versions = h.snapshots().unwrap();
         assert_eq!(

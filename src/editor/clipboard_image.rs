@@ -17,7 +17,7 @@ pub fn image_root(b: &DocumentBuffer, project: &crate::project::Project) -> Opti
             path,
             workspace,
             project.manual_main_tex.as_deref(),
-            Some(&b.rope.to_string()),
+            Some(&b.rope().to_string()),
         )
     } else {
         crate::project::resolve_main_tex(path, workspace, project.manual_main_tex.as_deref())
@@ -89,6 +89,7 @@ pub fn save(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let root = root.canonicalize()?;
+    let _writer = crate::collab::writer::ProjectWriter::local(&root.join(path))?;
     let mut dir = root.clone();
     for part in path.parent().unwrap().components() {
         dir.push(part);

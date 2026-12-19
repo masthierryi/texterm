@@ -61,6 +61,15 @@ pub struct OffsetMap {
     boundaries: Vec<(usize, usize)>,
 }
 
+/// Convert a fragment without treating an embedded U+FEFF as a file signature.
+pub(crate) fn fragment_lf(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n").into()
+    } else {
+        text.into()
+    }
+}
+
 pub fn normalize_source_lf(raw: &str) -> (String, OffsetMap) {
     let mut text = String::with_capacity(raw.len());
     let mut chars = raw.char_indices().peekable();

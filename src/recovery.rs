@@ -1,6 +1,6 @@
 use crate::{
     config,
-    editor::buffer::{BufferKind, DocumentBuffer},
+    editor::buffer::{BufferKind, DocumentBuffer, LineEnding},
 };
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,8 @@ struct Entry<T> {
     kind: BufferKind,
     cursor: usize,
     text: T,
+    #[serde(default)]
+    line_ending: Option<LineEnding>,
 }
 
 // One atomic file per session keeps untitled tabs distinct even when tabs move.
@@ -60,6 +62,7 @@ impl Session {
                     kind: item.kind,
                     cursor: item.cursor,
                     text: item.text.to_string(),
+                    line_ending: item.line_ending,
                 })?;
             }
             seq.end().map_err(io::Error::other)
@@ -143,10 +146,7 @@ impl Recovery {
                         .and_then(|p| fs::read_to_string(p).ok())
                         .unwrap_or_default();
                     let mut buffer = DocumentBuffer::new(path, entry.kind, &saved);
-                    buffer.rope = Rope::from_str(&entry.text);
-                    buffer.cursor = entry.cursor.min(buffer.len());
-                    buffer.dirty = true;
-                    buffer.review_snapshot = true;
+                    buffer.recover(&entry.text, entry.cursor, entry.line_ending);
                     if buffer.kind == BufferKind::Tex
                         && !buffers[0].dirty
                         && buffers[0].path.is_none()
@@ -178,20 +178,22 @@ impl Recovery {
         let mut count = 0;
         for b in buffers.iter().filter(|b| b.dirty) {
             if let Some(entry) = entries.get_mut(count) {
-                if !entry.text.is_instance(&b.rope) {
-                    entry.text = b.rope.clone();
+                if !entry.text.is_instance(b.rope()) {
+                    entry.text = b.rope().clone();
                 }
                 if entry.path != b.path {
                     entry.path.clone_from(&b.path);
                 }
                 entry.cursor = b.cursor;
                 entry.kind = b.kind;
+                entry.line_ending = Some(b.line_ending());
             } else {
                 entries.push(Entry {
                     path: b.path.clone(),
                     kind: b.kind,
                     cursor: b.cursor,
-                    text: b.rope.clone(),
+                    text: b.rope().clone(),
+                    line_ending: Some(b.line_ending()),
                 });
             }
             count += 1;
@@ -223,10 +225,10 @@ fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = Recovery::open(dir.path()).unwrap();
     let mut buffers = vec![
-        DocumentBuffer::new(None, BufferKind::Tex, "saved"),
+        DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\n"),
         DocumentBuffer::new(None, BufferKind::Tex, ""),
     ];
-    buffers[0].replace(0..5, "");
+    buffers[0].replace(0..9, "");
     buffers[1].replace(0..0, "λ");
     assert_eq!(session.update(&buffers, false).unwrap(), Some(PERIOD));
     assert!(!session.session.path.exists());
@@ -240,7 +242,9 @@ fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
     next.resolve(&mut tabs, true).unwrap();
     assert_eq!(tabs.len(), 2);
     assert!(tabs.iter().all(|b| b.dirty && b.review_snapshot));
-    assert_eq!(tabs[1].rope, "λ");
+    assert_eq!(*tabs[1].rope(), "λ");
+    assert_eq!(tabs[0].len(), 0);
+    assert_eq!(tabs[0].line_ending(), LineEnding::Crlf);
     tabs[0].save_to(dir.path().join("saved.tex")).unwrap();
     next.update(&tabs, false).unwrap();
     drop(next);

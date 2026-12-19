@@ -12,6 +12,8 @@ egui = "=0.36.2"
 egui_extras = { version = "=0.36.2", features = ["image"] }
 fontdb = "0.24"
 flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
 image = { version = "0.25", features = ["jpeg", "png"] }
 latex-rust = { version = "3.0.3", features = ["egui"] }
 pdfium-render = "0.9.6"
@@ -21,11 +23,15 @@ unicode-normalization = "0.1"
 resvg = { version = "0.44", default-features = false }
 rfd = "0.15"
 ropey = "1.6.1"
+yrs = { version = "=0.28.2", features = ["sync"] }
 serde = { version = "1.0.228", features = ["derive"] }
 tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros", "net", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toml_edit = "0.25"
 sha2 = "0.10"
+subtle = "2.6.1"
 similar = { version = "2.7", default-features = false }
 serde_json = "1"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }

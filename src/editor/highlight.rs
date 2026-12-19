@@ -190,7 +190,7 @@ impl Viewport {
             kind: b.kind,
         };
         let same_style = self.key.as_ref() == Some(&key);
-        let lines = view.display_line(b.rope.len_lines());
+        let lines = view.display_line(b.rope().len_lines());
         let same_source = self.source.as_ref().is_some_and(|s| b.same_revision(s));
         if same_style && same_source && self.gaps == view.gaps {
             return None;
@@ -204,8 +204,8 @@ impl Viewport {
             && lines != self.lines
             && self.lines + inserted == lines + removed
             && let Some(old) = &self.source
-            && old.len_lines() + inserted == b.rope.len_lines() + removed
-            && old.line_to_char(first) == b.rope.line_to_char(first)
+            && old.len_lines() + inserted == b.rope().len_lines() + removed
+            && old.line_to_char(first) == b.rope().line_to_char(first)
         {
             let row = view.display_line(first);
             if row + removed < self.lines
@@ -219,7 +219,7 @@ impl Viewport {
         // Character offsets can shift without moving the displayed rows. Keep
         // measured heights as estimates until those rows are visible again.
         if same_style && self.lines == lines {
-            self.source = Some(b.rope.clone());
+            self.source = Some(b.rope().clone());
             self.gaps.clone_from(&view.gaps);
             self.window = None;
             self.extent = 0.;
@@ -239,7 +239,7 @@ impl Viewport {
             inline_item: view.inline_item.clone(),
             active_line: b.line(),
             comment_opacity: self.comment_opacity,
-            source: Some(b.rope.clone()),
+            source: Some(b.rope().clone()),
             key: Some(key),
             gaps: view.gaps.clone(),
             lines,
@@ -455,7 +455,7 @@ fn typing_and_small_scroll_steps_reuse_wrapped_rows() {
         let old = cache.layouts[&1].clone();
         cache.scroll = cache.top(3) + cache.row * 1.5;
         let y = cache.scroll;
-        let pos = b.rope.line_to_char(4);
+        let pos = b.rope().line_to_char(4);
         b.replace(pos..pos, "x");
         let view = Projection::new(&mut b);
         assert!(cache.prepare(ui, &b, &view, 110., &font, palette).is_none());
@@ -494,7 +494,7 @@ fn large_document_shapes_only_the_window_and_reuses_lines() {
             assert!(cache.prepare(ui, &b, &view, 140., &font, palette).is_none());
             let again = cache.layout(ui, &b, &view, range.clone(), &font, &[]);
             assert!(Arc::ptr_eq(&galley, &again));
-            let start = b.rope.line_to_char(range.start);
+            let start = b.rope().line_to_char(range.start);
             view.window(start, galley.text().chars().count());
             assert_eq!(view.source(view.visible(start + 12)), start + 12);
             let first = cache.layouts[&(range.start + 1)].clone();

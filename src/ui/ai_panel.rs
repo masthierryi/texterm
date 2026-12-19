@@ -169,7 +169,7 @@ impl Tab {
         let mut messages = history[history.len().saturating_sub(ai::MAX_HISTORY_TURNS)..].to_vec();
         let client = ai::Client::new(c, &self.history.model);
         let context = (c.ai_include_active_context && b.kind == BufferKind::Tex && b.len() > 0)
-            .then(|| (b.rope.clone(), b.cursor));
+            .then(|| (b.rope().clone(), b.cursor));
         let strings = s.clone();
         self.draft.error = None;
         self.draft.pending = Some(background(ctx, move || {
@@ -816,8 +816,16 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
         .unwrap();
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "🙂é\r\nfim");
         b.move_to(1, true);
+        let changes = b.trace_mutations();
         edit.apply(&mut b);
-        assert_eq!(b.rope.to_string(), "🙂ç ã é 🙂\r\né\r\nfim");
+        let (origin, revision, range, text) = changes.try_recv().unwrap();
+        assert_eq!(origin, crate::editor::buffer::MutationOrigin::LocalUser);
+        assert_eq!((revision, range, text.as_str()), (1, 1..1, "ç ã é 🙂\n"));
+        assert_eq!(b.rope().to_string(), "🙂ç ã é 🙂\r\né\r\nfim");
+        b.move_to(1, true);
+        Edit::Replace("🙂\né".into()).apply(&mut b);
+        assert_eq!(changes.try_recv().unwrap().2, 1..9);
+        assert_eq!(b.rope().to_string(), "🙂🙂\r\néé\r\nfim");
     }
 }
 
@@ -870,8 +878,9 @@ fn multiline_prompt_sends_only_on_plain_enter() {
 
 fn estimate(tab: &Tab, c: &Config, b: &DocumentBuffer) -> usize {
     let context = if c.ai_include_active_context && b.kind == BufferKind::Tex {
-        b.rope.line_to_char((b.line() + 61).min(b.rope.len_lines()))
-            - b.rope.line_to_char(b.line().saturating_sub(60))
+        b.rope()
+            .line_to_char((b.line() + 61).min(b.rope().len_lines()))
+            - b.rope().line_to_char(b.line().saturating_sub(60))
     } else {
         0
     };

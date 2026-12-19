@@ -360,9 +360,9 @@ pub fn word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '\'' | '’' | '-')
 }
 pub fn word_at(buffer: &DocumentBuffer, position: usize) -> Option<(usize, usize, usize, String)> {
-    let line = buffer.rope.char_to_line(position.min(buffer.len()));
-    let start = buffer.rope.line_to_char(line);
-    let text = buffer.rope.slice(start..buffer.line_end(line));
+    let line = buffer.rope().char_to_line(position.min(buffer.len()));
+    let start = buffer.rope().line_to_char(line);
+    let text = buffer.rope().slice(start..buffer.line_end(line));
     let n = text.len_chars();
     let mut i = position.saturating_sub(start).min(n);
     if !text.get_char(i).is_some_and(word_char) {
@@ -393,7 +393,7 @@ fn focus_selects_unicode_word() {
     apply_jump(&mut b, span.clone(), false);
     assert!(b.selected().is_empty());
     apply_jump(&mut b, span, true);
-    assert_eq!(b.rope.slice(b.selected()).to_string(), "çãé");
+    assert_eq!(b.rope().slice(b.selected()).to_string(), "çãé");
 }
 // Decode one TeX accent, retaining the number of source characters it occupied.
 pub(crate) fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
@@ -554,15 +554,15 @@ pub fn context_span(
     if word.is_empty() || neighbors.iter().all(String::is_empty) {
         return None;
     }
-    let n = buffer.rope.len_lines();
+    let n = buffer.rope().len_lines();
     let (first, end) = match line.filter(|&l| l < n) {
         Some(l) => (l.saturating_sub(4), (l + 5).min(n)),
         None => (0, n),
     };
-    let start = buffer.rope.line_to_char(first);
+    let start = buffer.rope().line_to_char(first);
     let chars: Vec<_> = buffer
-        .rope
-        .slice(start..buffer.rope.line_to_char(end))
+        .rope()
+        .slice(start..buffer.rope().line_to_char(end))
         .chars()
         .collect();
     let tokens = tokens(&chars, start);
@@ -603,8 +603,8 @@ fn context_is_unique_local_macro_and_unicode_safe() {
     assert!(context_span(&b, None, "ãé", &around).is_none());
     assert!(context_span(&b, Some(6), "ãé", &around).is_none());
     let hit = context_span(&b, Some(4), "ãé", &around).unwrap();
-    assert_eq!(b.rope.slice(hit.clone()), "ãé");
-    assert_eq!(b.rope.char_to_line(hit.start), 0);
+    assert_eq!(b.rope().slice(hit.clone()), "ãé");
+    assert_eq!(b.rope().char_to_line(hit.start), 0);
     let near = DocumentBuffer::new(
         None,
         crate::editor::buffer::BufferKind::Tex,
@@ -627,12 +627,12 @@ fn final_heading_word_ignores_label_but_stays_local() {
         let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
         let nearby = ["Sobre".into(), "Texto".into()];
         let span = refine(&b, 5, None, clicked, &nearby);
-        assert_eq!(b.rope.slice(span), source);
+        assert_eq!(b.rope().slice(span), source);
         assert!(context_span(&b, Some(6), clicked, &nearby).is_none());
         let text = format!("🙂\r\n\\{command}{{{source}}}\\label{{sec:key}}\r\nTexto");
         let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
         let span = refine(&b, 1, None, clicked, &["2".into(), "Texto".into()]);
-        assert_eq!(b.rope.slice(span), source);
+        assert_eq!(b.rope().slice(span), source);
     }
 }
 
@@ -649,7 +649,7 @@ fn accents_preserve_original_spans_and_local_context() {
         let text = format!("🙂 ç ã é\r\nantes {source} depois\r\n");
         let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
         let hit = context_span(&b, Some(0), target, &["antes".into(), "depois".into()]).unwrap();
-        assert_eq!(b.rope.slice(hit), source);
+        assert_eq!(b.rope().slice(hit), source);
     }
     assert_eq!(normalized(r#"\^e\`a\"u"#), "êàü");
     let text = format!(
@@ -670,16 +670,16 @@ pub fn refine(
     word: &str,
     neighbors: &[String; 2],
 ) -> std::ops::Range<usize> {
-    let valid = line < buffer.rope.len_lines();
+    let valid = line < buffer.rope().len_lines();
     if neighbors.iter().any(|s| !s.is_empty()) {
         if let Some(hit) = context_span(buffer, valid.then_some(line), word, neighbors) {
             return hit;
         }
     } else if valid && !word.is_empty() {
         // With no PDF context only refine an exact, unique word on the indexed line.
-        let start = buffer.rope.line_to_char(line);
+        let start = buffer.rope().line_to_char(line);
         let chars: Vec<_> = buffer
-            .rope
+            .rope()
             .slice(start..buffer.line_end(line))
             .chars()
             .collect();
@@ -701,9 +701,9 @@ pub fn approximate(
     line: usize,
     col: Option<usize>,
 ) -> std::ops::Range<usize> {
-    let line = line.min(buffer.rope.len_lines() - 1);
+    let line = line.min(buffer.rope().len_lines() - 1);
     let pos = buffer
-        .rope
+        .rope()
         .line_to_char(line)
         .saturating_add(col.unwrap_or(0))
         .min(buffer.line_end(line));

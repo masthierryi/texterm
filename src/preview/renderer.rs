@@ -65,6 +65,11 @@ impl HeightMap {
         self.dirty = self.dirty.min(at);
         self.commit();
     }
+    /// Structural edits can also change the projection of later rows.
+    pub(crate) fn invalidate_from(&mut self, first: usize, lines: usize) {
+        let at = first.min(self.line_heights.len()).min(lines);
+        self.replace_rows(at, self.line_heights.len() - at, lines - at);
+    }
     pub fn block_line(&self, line: usize, start: usize, end: usize, height: f32) -> f32 {
         debug_assert!(start <= end, "inverted preview row span {start}..={end}");
         if line == end {
@@ -165,8 +170,8 @@ impl Preview {
         }
         view.preview = true;
         let selection = b.selected();
-        let first = b.rope.char_to_line(selection.start);
-        let last = b.rope.char_to_line(selection.end);
+        let first = b.rope().char_to_line(selection.start);
+        let last = b.rope().char_to_line(selection.end);
         if let Some(cache) = &self.projection
             && b.same_revision(&cache.source)
             && cache.selected_lines == (first, last)
@@ -187,7 +192,7 @@ impl Preview {
         let label_revision = self.parser.label_revision;
         let mut paths = std::collections::HashSet::new();
         let mut cards = vec![];
-        for block in self.parser.parse(&b.rope) {
+        for block in self.parser.parse(b.rope()) {
             if changed && let Kind::FigureBlock { images, .. } = &*block.kind {
                 paths.extend(images.iter().map(|image| image.path.as_str()));
             }
@@ -203,8 +208,8 @@ impl Preview {
                     let same_line = &items[items.partition_point(|item| start + item.line < first)
                         ..items.partition_point(|item| start + item.line <= first)];
                     let shared = if same_line.len() > 1 && first == last {
-                        let origin = b.rope.line_to_char(first);
-                        let line = b.rope.slice(origin..b.line_end(first)).to_string();
+                        let origin = b.rope().line_to_char(first);
+                        let line = b.rope().slice(origin..b.line_end(first)).to_string();
                         super::parser::shared_list_row(&line, b.cursor - origin, same_line).map(
                             |(index, text)| {
                                 view.inline_item = Some((first, text.into()));
@@ -297,7 +302,7 @@ impl Preview {
                 .inline_item
                 .as_ref()
                 .map(|(_, text)| (b.cursor, text.clone())),
-            source: b.rope.clone(),
+            source: b.rope().clone(),
             selected_lines: (first, last),
             folds,
             gaps: view.gaps.clone(),
@@ -421,8 +426,8 @@ impl Card {
         ) {
             return None;
         }
-        let start = b.rope.line_to_char(self.start);
-        let source = b.rope.slice(start..b.line_end(self.end)).to_string();
+        let start = b.rope().line_to_char(self.start);
+        let source = b.rope().slice(start..b.line_end(self.end)).to_string();
         if !source.contains('\\') {
             return None;
         }
@@ -1392,7 +1397,7 @@ mod tests {
         crate::compiler::synctex::apply_jump(&mut b, span.clone(), true);
         let mut view = Projection::new(&mut b);
         Preview::default().project_cards(&b, &mut view, 0);
-        let selected = b.rope.slice(b.selected()).to_string();
+        let selected = b.rope().slice(b.selected()).to_string();
         assert_eq!(selected, r"\c{c}\~ao");
         let glyphs = super::super::parser::projected_chars(&selected).collect::<Vec<_>>();
         assert_eq!(glyphs.iter().map(|p| p.0).collect::<String>(), "ção");
@@ -1486,7 +1491,7 @@ let raw = r"$\frac{1}{";
                 b.move_to(pos, false);
                 let mut view = Projection::new(&mut b);
                 let cards = preview.cards(&b, &mut view);
-                let mut map = HeightMap::new(b.rope.len_lines(), 18.);
+                let mut map = HeightMap::new(b.rope().len_lines(), 18.);
                 assert!(cards.windows(2).all(|w| w[0].end < w[1].start));
                 for c in cards.iter() {
                     let start = view.display_line(c.start);
@@ -1507,7 +1512,7 @@ let raw = r"$\frac{1}{";
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
         let mut preview = Preview::default();
         for (pos, visible) in [
-            (b.rope.line_to_char(1) + 6, r"\item ç"),
+            (b.rope().line_to_char(1) + 6, r"\item ç"),
             (b.line_end(1), r"\item two"),
         ] {
             b.move_to(pos, false);
@@ -1516,7 +1521,7 @@ let raw = r"$\frac{1}{";
             let row = view.line_text(&b, 1);
             assert!(row.contains(visible));
             assert_eq!(row.matches(r"\item").count(), 1);
-            assert_eq!(row.chars().count() + 1, b.rope.line(1).len_chars());
+            assert_eq!(row.chars().count() + 1, b.rope().line(1).len_chars());
             assert_eq!(view.source(view.visible(pos)), pos);
         }
     }
@@ -1535,7 +1540,7 @@ after child
 \end{itemize}"
             .replace('\n', "\r\n");
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
-        b.move_to(b.rope.line_to_char(4), false);
+        b.move_to(b.rope().line_to_char(4), false);
         let mut projection = Projection::new(&mut b);
         let cards = Preview::default().cards(&b, &mut projection);
         for line in [1, 5, 7, 8] {
@@ -1546,7 +1551,7 @@ after child
         assert_eq!(projection.line_text(&b, 3), "\\item one\r");
         assert_eq!(projection.source(projection.visible(b.cursor)), b.cursor);
         assert!(cards.windows(2).all(|w| w[0].end < w[1].start));
-        b.move_to(b.rope.line_to_char(7), false);
+        b.move_to(b.rope().line_to_char(7), false);
         let mut projection = Projection::new(&mut b);
         let cards = Preview::default().cards(&b, &mut projection);
         assert!(!cards.iter().any(|c| (1..=7).contains(&c.start)));
@@ -1734,7 +1739,7 @@ next",
                 assert_eq!(view.source_line(i), i);
             }
             assert!((cache.top(10) - cache.top(6) - cards[3].height).abs() < 0.01);
-            b.move_to(b.rope.line_to_char(4), false);
+            b.move_to(b.rope().line_to_char(4), false);
             let mut view = Projection::new(&mut b);
             let cards = preview.cards(&b, &mut view);
             assert!(!cards.iter().any(|card| card.start == 3));
@@ -1870,7 +1875,7 @@ next",
         assert_eq!(view.display_line(4), 3);
         assert_eq!(view.source_line(1), 2);
         assert_eq!(view.source(view.visible(b.cursor)), b.cursor);
-        b.move_to(b.rope.line_to_char(1), false);
+        b.move_to(b.rope().line_to_char(1), false);
         let mut view = Projection::new(&mut b);
         preview.cards(&b, &mut view);
         assert_eq!(view.display_line(4), 4);

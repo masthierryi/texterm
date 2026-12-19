@@ -109,7 +109,7 @@ impl Texterm {
                 .buffers
                 .iter()
                 .find(|b| b.path.as_ref() == Some(&path))?;
-            let pos = normalize_source_lf(&b.rope.to_string())
+            let pos = normalize_source_lf(&b.rope().to_string())
                 .1
                 .from_editor_char_offset(index)?;
             let engine = Aligner::load(&main, &self.buffers).ok()?;
@@ -288,7 +288,7 @@ impl Texterm {
     fn jump_snapshot(&self, main: &Path, file: &Path) -> Option<ropey::Rope> {
         let path = self.jump_path(main, file).ok()?;
         if let Some(index) = self.tex_buffer_index(&path) {
-            return Some(self.buffers[index].rope.clone());
+            return Some(self.buffers[index].rope().clone());
         }
         Some(ropey::Rope::from_str(&fs::read_to_string(path).ok()?))
     }
@@ -312,7 +312,7 @@ impl Texterm {
             self.project.main_tex = Some(main.to_owned());
             self.viewer.selected = None;
         }
-        let (source, map) = normalize_source_lf(&self.buffers[0].rope.to_string());
+        let (source, map) = normalize_source_lf(&self.buffers[0].rope().to_string());
         let range = source_span(&source, range, clicked);
         if let (Some(a), Some(b)) = (
             map.to_editor_char_offset(range.start),
@@ -436,7 +436,7 @@ fn ambiguous_stale_click_jumps_first_and_keeps_only_alternatives() {
     hit.candidates[1] = other.clone();
     app.follow_hit(file.clone(), hit.clone(), "um", &ctx);
     app.choose_jump(other.clone(), &ctx);
-    assert_eq!(app.active().rope.slice(app.active().selected()), "três");
+    assert_eq!(app.active().rope().slice(app.active().selected()), "três");
     app.follow_hit(file.clone(), hit.clone(), "um", &ctx);
     fs::write(&child, "changed").unwrap();
     app.choose_jump(other, &ctx);
@@ -560,7 +560,7 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
                 &child
             ));
             assert_eq!(app.active().selected(), offset..offset + 3);
-            assert_eq!(app.active().rope.slice(app.active().selected()), "eco");
+            assert_eq!(app.active().rope().slice(app.active().selected()), "eco");
             assert_eq!(ctx.memory(|m| m.has_focus(app.editor_id())), focus);
             assert_eq!(PdfView::focused(&ctx), !focus);
         };
@@ -605,7 +605,7 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
         let _ = run(&mut app, vec![Event::Text("ação".into())]);
         if focus {
             assert_eq!(
-                app.active().rope.to_string(),
+                app.active().rope().to_string(),
                 format!("{prefix}eco ação,\r\n")
             );
             let _ = run(
@@ -619,6 +619,6 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
                 }],
             );
         }
-        assert_eq!(app.active().rope.to_string(), raw);
+        assert_eq!(app.active().rope().to_string(), raw);
     }
 }

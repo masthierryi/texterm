@@ -1,4 +1,5 @@
 use crate::{
+    collab::gui::Collaboration,
     config::{Config, F4Action, PaneSide, PinIndicator, WindowBackdrop},
     i18n::Strings,
     theme,
@@ -520,7 +521,147 @@ fn integrations(
     });
 }
 
+fn collaboration(
+    ui: &mut Ui,
+    c: &mut Config,
+    loaded: bool,
+    state: &mut Collaboration,
+    result: &mut Option<SettingsAction>,
+) {
+    use crate::{collab::tailscale::Status, config::CollabBindMode};
+    let p = c.clone();
+    card(ui, &p, "Collaboration", |ui| {
+        if !loaded || !c.collab_enabled {
+            if visible(ui, "Enable Collaboration") {
+                ui.label("Enable Collaboration in General → Components, save and restart.");
+            }
+            if state.running() && buttons(ui, c, &["Stop Server"]).is_some() {
+                state.stop();
+            }
+            return;
+        }
+        ui.add_enabled_ui(!state.running(), |ui| {
+            pick(
+                ui,
+                "Bind mode",
+                &mut c.collab_bind_mode,
+                &[
+                    (CollabBindMode::Localhost, "Localhost"),
+                    (CollabBindMode::Tailscale, "Tailscale"),
+                ],
+            );
+            row(ui, "Port", |ui| {
+                ui.add_sized(
+                    [ui.available_width(), ui.spacing().interact_size.y],
+                    egui::DragValue::new(&mut c.collab_port).range(1..=65535),
+                );
+            });
+            row(ui, "Data directory", |ui| {
+                let mut data = c
+                    .collab_data_dir
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut data)
+                            .hint_text(".texterm/collab")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+                {
+                    c.collab_data_dir = (!data.trim().is_empty()).then(|| data.into());
+                }
+            });
+            toggle(ui, "Host compile", &mut c.collab_host_compile);
+            toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
+        });
+        if visible(ui, "Tailscale status") {
+            if state.status.is_none() {
+                state.detect();
+            }
+            let label = match state.status {
+                None => "Checking…".into(),
+                Some(Status::Connected(ip)) => format!("Connected ({ip})"),
+                Some(Status::NeedsLogin) => "Needs Login".into(),
+                Some(Status::Stopped) => "Stopped".into(),
+                Some(Status::NotInstalled) => "Not Installed".into(),
+            };
+            ui.label(format!("Tailscale · {label}"));
+        }
+        if visible(ui, "Start Server invite security and host compile") {
+            ui.label("Invitees need Tailscale installed and logged in on the same tailnet for Tailscale sharing. Localhost works only on this computer.");
+            ui.label("Outside loopback or verified Tailscale, ws:// sends the token and text in clear text.");
+            ui.label("Use --host-compile only with trusted collaborators. A project .latexmkrc can execute code.");
+        }
+        if let Some(error) = state.error
+            && query(ui).is_empty()
+        {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        if state.running() {
+            if let Some(invite) = state.invite() {
+                if query(ui).is_empty() {
+                    ui.label("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
+                }
+                match buttons(ui, c, &["Copy Invite", "Rotate Token"]) {
+                    Some(0) => ui.ctx().copy_text(invite.to_owned()),
+                    Some(1) => state.rotate(),
+                    _ => {}
+                }
+            } else if query(ui).is_empty() {
+                ui.label("Connecting as Host…");
+            }
+            if let Some(id) = state.pending() {
+                ui.label(format!("Compile request {id}"));
+                if let Some(choice) = buttons(ui, c, &["Allow compile", "Deny compile"]) {
+                    state.confirm(choice == 0);
+                }
+            }
+            if buttons(ui, c, &["Stop Server"]).is_some() {
+                state.stop();
+            }
+        } else if buttons(ui, c, &["Start Server"]).is_some() {
+            *result = Some(SettingsAction::StartServer);
+        }
+    });
+    if !loaded || !c.collab_enabled {
+        return;
+    }
+    card(ui, &p, "Setup commands", |ui| {
+        const COMMANDS: &str = "tailscale login\ntailscale status\ntailscale ip -4";
+        if visible(ui, "Tailscale terminal commands") {
+            ui.label("After installation, run these in your terminal.");
+            ui.monospace(COMMANDS);
+        }
+        match buttons(
+            ui,
+            c,
+            &[
+                "Copy commands",
+                "Refresh status",
+                "Download Tailscale",
+                "Admin docs",
+                "Invite external user",
+            ],
+        ) {
+            Some(0) => ui.ctx().copy_text(COMMANDS.into()),
+            Some(1) => state.detect(),
+            Some(i) => {
+                let url = match i {
+                    2 => "https://tailscale.com/download",
+                    3 => "https://tailscale.com/docs/features/sharing/how-to/invite-any-user",
+                    _ => "https://login.tailscale.com/admin/users",
+                };
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            None => {}
+        }
+    });
+}
+
 pub enum SettingsAction {
+    StartServer,
     Save,
     Restart,
     Cancel,
@@ -546,6 +687,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
         }
         toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
         toggle(ui, "Git source control", &mut c.git_enabled);
+        toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
@@ -1316,6 +1458,7 @@ pub fn show(
     tab: &mut usize,
     loaded: crate::config::Modules,
     models: &mut super::widgets::Models,
+    collab: &mut Collaboration,
 ) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
@@ -1380,6 +1523,7 @@ pub fn show(
                 &s.latex_build_tab,
                 &s.pdf_viewer_tab,
                 &s.integrations,
+                "Collaboration",
             ];
             // Sized from the widest rendered category so no name is clipped.
             let rail_width = (super::widgets::rows_width(ui, labels.iter().copied()) + 8.)
@@ -1427,7 +1571,7 @@ pub fn show(
                             ui.set_width(ui.available_width().min(width));
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                             let pages: Vec<usize> = if searching {
-                                (0..6).collect()
+                                (0..labels.len()).collect()
                             } else {
                                 vec![*tab]
                             };
@@ -1438,7 +1582,8 @@ pub fn show(
                                     2 => appearance(ui, c, s, &mut result),
                                     3 => latex(ui, ctx, c, s, &mut result),
                                     4 => pdf(ui, c, s),
-                                    _ => integrations(ui, c, s, models, loaded.ai),
+                                    5 => integrations(ui, c, s, models, loaded.ai),
+                                    _ => collaboration(ui, c, loaded.collab, collab, &mut result),
                                 }
                             }
                         });
@@ -1483,6 +1628,54 @@ pub fn show(
         ctx.data_mut(|data| data.remove::<String>(Id::new("settings_cache_usage")));
     }
     result
+}
+
+#[test]
+fn collaboration_shares_settings_edges() {
+    for style in ["tui", "modern_gui"] {
+        for (w, h) in [(800., 600.), (1280., 720.)] {
+            let ctx = Context::default();
+            let mut config = Config {
+                ui_style: style.into(),
+                collab_enabled: true,
+                collab_data_dir: Some("ç ã é 😀".repeat(100).into()),
+                ..Default::default()
+            };
+            let mut state = Collaboration::default();
+            state.status = Some(crate::collab::tailscale::Status::NotInstalled);
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let width = (w - 300.).min(560.);
+                    let left = ui.cursor().left();
+                    ui.set_width(width);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    collaboration(ui, &mut config, true, &mut state, &mut None);
+                    let rects = ui
+                        .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
+                        .unwrap();
+                    assert!(rects.len() >= 3);
+                    for r in &rects {
+                        assert!(
+                            (r.left() - rects[0].left()).abs() < 1.
+                                && (r.right() - rects[0].right()).abs() < 1.
+                                && r.right() <= left + width + 1.,
+                            "{style} {rects:?}"
+                        );
+                    }
+                    assert!(ui.min_rect().right() <= left + width + 1.);
+                },
+            )
+            .textures_delta
+            .clear();
+        }
+    }
 }
 
 #[test]
@@ -1669,6 +1862,7 @@ fn interface_fits_constrained_width() {
                             &mut 2,
                             loaded,
                             &mut Default::default(),
+                            &mut Default::default(),
                         );
                     },
                 )
@@ -1715,6 +1909,7 @@ fn settings_restores_scroll() {
                     tab,
                     Config::default().modules(),
                     &mut Default::default(),
+                    &mut Default::default(),
                 );
             },
         )
@@ -1732,32 +1927,45 @@ fn settings_restores_scroll() {
 }
 #[test]
 fn settings_tabs_fit_short_windows() {
-    let ctx = Context::default();
-    let mut config = Config::default();
-    let strings = Strings::default();
-    for mut tab in 0..6 {
-        for height in [640., 240., 240.] {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(640., height),
-                )),
-                ..Default::default()
-            };
-            ctx.run_ui(input, |_| {
-                show(
-                    &ctx,
-                    &mut config,
-                    &strings,
-                    &mut tab,
-                    Config::default().modules(),
-                    &mut Default::default(),
-                );
-            })
-            .textures_delta
-            .clear();
-            let rect = ctx.memory(|m| m.area_rect("settings")).unwrap();
-            assert!(rect.height() <= height - 31., "{tab}: {rect:?}");
+    for style in ["tui", "modern_gui"] {
+        let ctx = Context::default();
+        let mut config = Config {
+            ui_style: style.into(),
+            collab_enabled: true,
+            ..Default::default()
+        };
+        let loaded = config.modules();
+        let mut state = Collaboration::default();
+        state.status = Some(crate::collab::tailscale::Status::Stopped);
+        let strings = Strings::default();
+        for mut tab in 0..7 {
+            for (width, height) in [(800., 600.), (640., 640.), (640., 240.), (640., 240.)] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |_| {
+                    show(
+                        &ctx,
+                        &mut config,
+                        &strings,
+                        &mut tab,
+                        loaded,
+                        &mut Default::default(),
+                        &mut state,
+                    );
+                })
+                .textures_delta
+                .clear();
+                let rect = ctx.memory(|m| m.area_rect("settings")).unwrap();
+                assert!(rect.height() <= height - 31., "{tab}: {rect:?}");
+                if tab == 6 {
+                    assert!(rect.width() <= width - 31., "{style} {rect:?}");
+                }
+            }
         }
     }
 }

@@ -12,6 +12,19 @@ pub struct Snapshot {
     sha256: String,
 }
 
+/// A source sequence is scoped to the host session. Snapshots remain tied
+/// to the exact build even when edits arrive during the two downloads.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GuestRevision {
+    pub build_version: u64,
+    pub source_snapshot_seq: u64,
+}
+impl GuestRevision {
+    pub fn stale(self, latest: u64, local_changed: bool) -> bool {
+        self.build_version != 0 && (local_changed || latest > self.source_snapshot_seq)
+    }
+}
+
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -25,6 +38,9 @@ impl Snapshot {
         }
     }
 
+    pub(crate) fn differs(&self, live: &Rope) -> bool {
+        self.sha256 != hash(&normalize_source_lf(&live.to_string()).0)
+    }
     pub fn compare(&self, live: &Rope) -> Remap {
         let text = normalize_source_lf(&live.to_string()).0;
         let is_stale = self.sha256 != hash(&text);
@@ -182,6 +198,18 @@ impl Remap {
             confidence,
         }
     }
+}
+
+#[test]
+fn guest_revision_remaps_after_download() {
+    let revision = GuestRevision {
+        build_version: 2,
+        source_snapshot_seq: 8,
+    };
+    let remap = Snapshot::new("ç ã é 🙂").compare(&Rope::from_str("new\nç ã é 🙂"));
+    assert!(!revision.stale(8, false));
+    assert!(revision.stale(9, false) && revision.stale(8, remap.is_stale));
+    assert_eq!(remap.to_live(0..7).chars, 4..11);
 }
 
 #[cfg(test)]

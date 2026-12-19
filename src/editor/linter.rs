@@ -27,12 +27,12 @@ impl Analyzer {
         if self
             .source
             .as_ref()
-            .is_none_or(|old| !old.is_instance(&b.rope))
+            .is_none_or(|old| !old.is_instance(b.rope()))
         {
-            self.source = Some(b.rope.clone());
+            self.source = Some(b.rope().clone());
             self.issues.clear();
             self.pairs.clear();
-            if b.rope.len_bytes() <= 32 * 1024 {
+            if b.rope().len_bytes() <= 32 * 1024 {
                 self.due = None;
                 self.scan(b, s);
             } else {
@@ -51,7 +51,7 @@ impl Analyzer {
     pub(crate) fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
         self.pairs.clear();
         self.issues.clear();
-        let text = b.rope.to_string();
+        let text = b.rope().to_string();
         let mut environments: Vec<(&str, Span)> = Vec::new();
         let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
         // Resume tokenization *after* each literal. Filtering captures from a
@@ -78,7 +78,7 @@ impl Analyzer {
                     continue;
                 }
             }
-            let span = b.rope.byte_to_char(m.start())..b.rope.byte_to_char(m.end());
+            let span = b.rope().byte_to_char(m.start())..b.rope().byte_to_char(m.end());
             if let Some(name) = cap.get(2) {
                 let name = name.as_str();
                 self.pairs.push((
@@ -141,7 +141,7 @@ impl Analyzer {
             }
         }
         for (_, span) in environments {
-            let token = b.rope.slice(span.clone()).to_string();
+            let token = b.rope().slice(span.clone()).to_string();
             self.issues
                 .push((span, false, s.unclosed.replace("{token}", &token)))
         }
@@ -160,7 +160,7 @@ impl Analyzer {
         self.issues
             .iter()
             .map(|(span, warning, message)| {
-                let line = b.rope.char_to_line(span.start);
+                let line = b.rope().char_to_line(span.start);
                 crate::compiler::runner::Diagnostic {
                     path: b.path.clone(),
                     line: line + 1,
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(analyzer.issues.len(), 5);
         assert_eq!(analyzer.issues.iter().filter(|i| i.1).count(), 1);
         assert_eq!(
-            b.rope.slice(analyzer.issues[0].0.clone()).to_string(),
+            b.rope().slice(analyzer.issues[0].0.clone()).to_string(),
             r"\end{cases}"
         );
         let b = DocumentBuffer::new(

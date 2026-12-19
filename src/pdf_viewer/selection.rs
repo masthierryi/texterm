@@ -840,7 +840,7 @@ pub(crate) fn verify_text(
             .unwrap();
     let span =
         crate::compiler::synctex::refine(&buffer, line, column, &clicked.word, &clicked.neighbors);
-    assert_eq!(buffer.rope.slice(span), target.word.as_str());
+    assert_eq!(buffer.rope().slice(span), target.word.as_str());
     let first = view.text[&target.page]
         .iter()
         .find(|g| target.word.starts_with(g.ch))

@@ -314,10 +314,10 @@ impl Live {
             if self
                 .open
                 .get(path)
-                .is_none_or(|(old, _)| !old.is_instance(&b.rope))
+                .is_none_or(|(old, _)| !old.is_instance(b.rope()))
             {
                 self.open
-                    .insert(path.clone(), (b.rope.clone(), syntax(b, strings)));
+                    .insert(path.clone(), (b.rope().clone(), syntax(b, strings)));
             }
             issues.extend(self.open[path].1.iter().cloned());
         }
