@@ -1,42 +1,166 @@
-<p align="center"><img src="assets/logo/logo.jpeg" width="156" alt="texterm logo"></p>
+<p align="center">
+  <img src="assets/logo/logo.jpeg" width="156" alt="texterm logo">
+</p>
 
-# texterm
+<h1 align="center">texterm</h1>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI status: see runs](https://img.shields.io/badge/CI_status-see_runs-lightgrey.svg)](https://github.com/masthierryi/texterm/actions)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](#platform-status)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://github.com/masthierryi/texterm/actions"><img src="https://img.shields.io/badge/CI_status-see_runs-lightgrey.svg" alt="CI status"></a>
+  <a href="#platform-status"><img src="https://img.shields.io/badge/Windows-tested-blue.svg" alt="Windows tested"></a>
+  <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
+</p>
 
-texterm is a native Rust LaTeX editor for academic writing, with modal Vim editing, UltiSnips snippets, an embedded PDF viewer, and an in-place Fast Mode preview. It brings a Vim/Neovim-inspired workflow to a standalone desktop application with isolated builds and local version history.
+texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level improved (V2) **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
 
-**Alpha release: `0.2.0-alpha.2`.** Interfaces, shortcuts, and configuration formats may change.
+It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
 
-## Four pillars
+**Alpha release: `0.2.0-alpha.3`.** Collaboration (`texterm serve`) is in development for `0.3.0` and is not in a tagged release yet. Interfaces, shortcuts, and configuration formats may change.
 
-### Out-of-Source Build
+## Getting started
 
-Build artifacts stay in `%LOCALAPPDATA%\texterm\build\<project_hash>\`; only the resulting PDF is copied back to the project. Configurable recipes and conditional build passes support a clean thesis or paper workspace.
+- **`F11`** — cheatsheets (snippets, keybindings, interface & PDF)
+- **`F1`–`F4`** — UI and panes (project tree, menu bar, status bar, editor/PDF tabs)
+- **`F5`–`F7`** — LaTeX build (compile, Draft Run, problems)
+- **`F8`** — toggle PDF viewer
+- **`F9`–`F10`** — modules (AI assistant, Git)
+- **`Alt+Left-Drag` / `Alt+Right-Drag`** — move / resize the borderless window
 
-The verified local **TeX Live 2026 matrix passed 16/16 real TeX integration tests**, covering `pdflatex`, `lualatex`, `xelatex`, `bibtex`, `biber`, and `latexmk`. This result describes that local matrix, not universal engine or package compatibility.
 
-### Embedded PDFium & Word-Level SyncTeX
 
-Read the compiled PDF inside the editor using PDFium, with single-page or continuous scrolling and text selection. Double-click bidirectional word-level SyncTeX connects source text and PDF output.
+## Installation
 
-![SyncTex](assets/screenshots/GIF-pdf-to-source.gif)
+**Windows x64 (tested).** Extract the [latest ZIP](https://github.com/masthierryi/texterm/releases) into a folder, install a TeX distribution on `PATH` (tested with TeX Live 2026), and run `texterm.exe`. SmartScreen may warn once because the binary is unsigned. 
 
-### Modal Vim/UltiSnips & Fast Mode Preview
+<details>
+<summary>Details</summary>
 
-Use NORMAL, INSERT, VISUAL, and COMMAND modes, or Standard editing. Context-aware UltiSnips snippets provide nested tabstops and visual wrapping; Fast Mode renders supported math and document structures in place without invoking TeX.
+Config lives in `%APPDATA%\texterm\`. Linux and macOS are experimental.
+
+### If you want to verify download 
+
+`SHA256SUMS.txt` ships with each release. In PowerShell:
+
+```powershell
+Get-FileHash .\texterm-v*-windows-x64.zip -Algorithm SHA256
+```
+
+### To build from source:
+```sh
+cargo build --release --locked
+```
+
+Place pdfium.dll in the same folder as texterm.exe.
+
+</details> 
+
+
+
+
+
+## Features
+
+
+<table>
+<tr>
+<td valign="top" width="30%">
+
+### Fast Mode: instant in-place preview
+
+Fast Mode renders supported math, tables, subfigures, theorem-like environments, and document structure inline as you type — no TeX invocation, no KaTeX, no external runtime. It is meant to make LaTeX feel closer to a notepad when you do not need a full build yet, and it stays out of the way of the real build. An Always-on-top option is available.
+
+</td>
+<td valign="top" width="70%">
 
 ![FAST MODE](assets/screenshots/GIF-1-FAST-mode.gif)
 
-### Dual TUI/GUI & Zero-Git History
+</td>
+</tr>
+</table>
 
-Choose the Neovim-inspired **TUI** style or **Modern GUI**, both rendered through egui. Local version history works without a Git repository: use **File -> Save Version...** (`Ctrl+Alt+S`) to save a snapshot and **File -> Version History...** to browse and restore versions.
 
-(It also supports Git)
+
+<table>
+<tr>
+<td valign="top" width="30%">
+
+### Embedded PDF viewer and improved (V2) SyncTeX
+
+PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click bidirectional word-level SyncTeX jumps between source and PDF, with an optional V2 SyncTeX engine (selectable in Settings) that adds selection-aware, cross-file jumps, and improved precision and fallbacks.
+
+</td>
+<td valign="top" width="70%">
+
+![SyncTex](assets/screenshots/GIF-pdf-to-source.gif)
+
+</td>
+</tr>
+</table>
+
+
+
+
+
+
+<table>
+<tr>
+<td valign="top" width="30%">
+
+### Local version history (and Git — to be tested)
+
+Local snapshot-based history: **`File -> Save Version...`** (`Ctrl+Alt+S`) saves a version, and **`File -> Version History...`** browses and restores. Git source control is also available via `F10` as a module.
+
+</td>
+<td valign="top" width="70%">
 
 ![Offline History](assets/screenshots/GIF-history.gif)
+
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td valign="top" width="50%">
+
+### Modal editing and UltiSnips
+
+VIM or Standard editing; **Context-aware** UltiSnips snippets with nested tabstops or auto-trigger (see [castel.dev](https://castel.dev/post/lecture-notes-1/) or UltiSnips docs); MATLAB like code folding and auto-identing; Tex keyword suggestions.
+
+</td>
+<td valign="top" width="50%">
+
+### Modular, hackable UI and tools
+
+TUI-style and Modern GUI render through egui by default, with per-style TOML. Appearance is customizable at several levels: color themes, per-style TOML or layout toggles, and Rust modular style files (built for ricers). Borderless window ergonomics, animated Always on Top controls, and Windows 10/11 Acrylic/Mica backdrops.
+
+Features like AI chat/completion, Git integration, LaTeX assisting tools, and online collaboration are modular and disableable. The fewer features you use, the faster texterm runs.
+
+</td>
+</tr>
+</table>
+
+
+<table>
+<tr>
+  <td>
+
+### Out-of-source builds + Optimized compilation
+    
+Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a granular **Draft Run** (`F6`) that can exclude images, tables, listings, and references.
+
+All auxiliary artifacts (`.aux`, `.log`, `.bcf`, `.bbl`, `.toc`, `.synctex.gz`, `.fmt`, TikZ externalized figures) go to `%LOCALAPPDATA%\texterm\build\<project_hash>\`; only `<main>.pdf` is copied back. The main win is a project folder clean enough for OneDrive, iCloud, Git, and other folder synchronization services.
+
+A local TeX Live 2026 matrix passed **16/16** integration tests across `pdflatex`, `lualatex`, `xelatex`, `bibtex`, `biber`, and `latexmk`. That is a local Windows matrix, not a universal engine or package compatibility claim.
+</td>
+</tr>
+</table>
+
+
+
+
+
+
 
 ## Screenshots
 
@@ -48,33 +172,70 @@ Choose the Neovim-inspired **TUI** style or **Modern GUI**, both rendered throug
 | --- | --- |
 | ![Cheatsheets](assets/screenshots/snippets-cheatsheet.png) | ![Settings](assets/screenshots/settings-and-toml-files.png) |
 
-## Installation and use
 
-1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from [Releases](https://github.com/masthierryi/texterm/releases). Verify the archive with `Get-FileHash .\texterm-v*-windows-x64.zip -Algorithm SHA256` in PowerShell.
-2. Extract it with `texterm.exe` and `pdfium.dll` in the same directory. Windows may show a SmartScreen reputation warning for the unsigned executable.
-3. Install a TeX distribution and put the tools required by your build recipe on `PATH`. The integration matrix above was tested with TeX Live 2026.
 
-Press `F5` to compile, `F6` for Draft Run, `F8` to toggle the PDF viewer, and `F11` for cheatsheets. Windows configuration files, recipes, themes, keybindings, and snippets live under `%APPDATA%\texterm\`.
 
-To build from source:
 
-```sh
-cargo build --release --locked
-```
 
-For PDF viewing on Windows x64, place `pdfium.dll` beside `target/release/texterm.exe`.
 
-## Platform status
 
-| Platform | Status |
-| --- | --- |
-| Windows x64 | Tested |
-| Linux | Experimental; no verified matrix reported here |
-| macOS | Experimental; no verified matrix reported here |
+
+
+
+
+
+
+
+
+
+
+## Modules
+
+<table>
+<tr>
+<td valign="top" width="50%">
+
+### AI Assistant (in development)
+
+The AI Assistant and inline completion are **off by default**. With a locally installed Ollama model they work offline and require **no API key**: enable AI in **Settings > Integrations**, select the model, and use `http://localhost:11434/v1` with a blank key.
+
+texterm has **zero telemetry** and makes no built-in HTTP requests at startup or when opening a project. See [NETWORK.md](NETWORK.md) for triggers, payloads, and external-program boundaries.
+
+</td>
+<td valign="top" width="50%">
+
+### Self-hosted collaboration (in development)
+
+`texterm serve` is a single-binary self-hosted collaboration server built on `yrs` CRDT over WebSocket, designed to stay private and local-first: loopback by default, optional `--tailscale` verified IP, optional `--host-compile` PDF streaming so guests need no local TeX. Margin comments use `yrs::StickyIndex`, stored out-of-band.
+
+No web client, no third-party relay, no telemetry. Windows-first; Linux/macOS pending. In development toward `0.3.0`.
+
+</td>
+</tr>
+</table>
+
+
+
+
+
+
+## Roadmap
+
+Short-term milestones (details in [ROADMAP.md](ROADMAP.md)):
+
+1. **`0.3.0`** — self-hosted collaboration (`texterm serve`, SyncTeX on guests, margin comments).
+2. **Next** — Zotero integration, literature/BibTeX tools, WYSIWYG matrices and tables, offline spellcheck.
+3. **Later** — Typst and Markdown support, signed Windows installer/MSIX, code signing.
+
+
+
+
+
+
 
 ## Benchmarks
 
-These historical measurements come from [bench/COMPARISON.md](bench/COMPARISON.md), using **texterm `0.1.0`**, not the upcoming `0.2.0-alpha.2` release. Environment: **Windows x86_64; Intel Xeon E5-2640 v4 (`Intel64 Family 6 Model 79 Stepping 1`); 15.9 GB RAM; TeX Live 2026**. No GPU model or more specific Windows version was recorded in that report.
+Historical measurements from [bench/COMPARISON.md](bench/COMPARISON.md), using **texterm `0.1.0`**, not the current alpha. Environment: Windows x86_64; Intel Xeon E5-2640 v4; 15.9 GB RAM; TeX Live 2026.
 
 ### Headless `--bench` (median of 5 runs)
 
@@ -86,36 +247,34 @@ These historical measurements come from [bench/COMPARISON.md](bench/COMPARISON.m
 | Incremental rebuild (`latexmk`, engine-bound) | 4090.628 ms | 4057.408 ms |
 | Peak RSS (headless `texterm` process only) | 26.871 MiB | 16.402 MiB |
 
-**Headless RAM is not GUI RAM.** The 16.402 MiB measurement excludes a `wgpu` window, GPU swapchain, and PDFium context.
-
 ### GUI comparison (pre-compiled PDF + folder open)
 
 | Editor | Private RAM (MiB) | Total Working Set Sum (MiB) | Peak Working Set Sum (MiB) | Time to Display Pre-Compiled PDF | Live Side Preview Latency |
 | --- | ---: | ---: | ---: | --- | --- |
-| texterm (`--release`) | 151 | 213.1 | 222.7 | Instant | 17.3 ms layout (Fast Mode, no TeX) |
-| TeXworks (2 processes) | 24.5* | 83.1 (55.7 + 27.4) | 91.9 (64.3 + 27.6) | Instant | None |
+| texterm (`--release`) | 151 | 213.1 | 222.7 | Instant | Instant (Fast Mode, no TeX) |
+| TeXworks (2 processes) | 24.5* | 83.1 (55.7 + 27.4) | 91.9 (64.3 + 27.6) | Instant | Don't have the feature |
 | VS Code + LaTeX Workshop | 1339 | 1899.3** | 2538.4* | ~2 s | 2–3 s (SnapTeX) |
 
-The source report's markers are retained: * its parity note lists LaTeX Workshop, SnapTex, and HyperSnips extensions to approximate texterm's functionality, and warns that multi-process Electron working-set sums overcount shared OS/Chromium DLL pages; ** only `main.tex` was loaded, not all files in the folder. **Copilot's enabled/disabled state was not recorded in the supplied report**, so these figures do not establish a Copilot-controlled comparison.
+Headless RAM is not GUI RAM: the 16.402 MiB figure excludes a `wgpu` window, GPU swapchain, and PDFium context. `latexmk` timings measure external TeX engine cost on this machine; local editors may use different recipes and flags, and Overleaf runs on remote hardware, so cross-editor compile times are not compared. * LaTeX Workshop figures include extra extensions to approximate texterm's functionality. ** Only `main.tex` was loaded, not the whole folder.
 
-PowerShell `1MB` means 1,048,576 bytes (MiB). TeXworks uses Qt/Poppler without texterm's GPU rendering pipeline, Fast Mode caches, snippet/folding engines, or backdrop composition. Fast Mode layout latency is not a TeX compilation time; local editors can use different recipes and flags, and Overleaf runs on remote hardware, so cross-editor compile times are not compared. The `latexmk` timings measure external TeX engine cost on this machine.
 
-## Optional Integrations
 
-The **Local AI Assistant** and inline completion are **off by default**. With a locally installed Ollama model, they work offline and require **no API key**: enable AI in **Settings > Integrations**, select the model, and use `http://localhost:11434/v1` with a blank key.
 
-texterm has **zero telemetry** and makes no built-in HTTP requests at startup or when opening a project. AI requests send chat, requested attachments, or surrounding editor text to the configured server when triggered; a localhost badge cannot establish whether that server forwards requests. See [NETWORK.md](NETWORK.md) for triggers, payloads, remote-provider behavior, and external-program boundaries. AI remains an alpha integration under development and testing.
+
+
 
 ## How this was built
 
-Development is AI-assisted, using GPT, Claude, and Gemini. The author reviews and tests the work; AI assistance is part of the development process, not a substitute for that review.
+Development is AI-assisted, using GPT, Claude, and Gemini. The author reviews and tests the work; AI assistance is part of the development process, not a substitute for that review. You can also tell bugs and suggestion in Discussion github tab. I will see them all before first release.
 
 ## Known Limitations (Alpha)
 
 - Linux and macOS are experimental; the reported integration and benchmark results are local Windows results.
-- Fast Mode previews supported constructs and does not replace a full TeX build for final academic output.
+- Fast Mode previews supported constructs and does not replace a full TeX build for final output.
 - PDF viewing requires the PDFium runtime; source builds need a Rust toolchain and compilation needs external TeX tools.
 - AI and inline completion remain under development and testing. UI styles, keybindings, and TOML schemas may change.
 - Benchmarks describe the recorded `0.1.0` environment; extension versions and Copilot state were not recorded, limiting reproducibility.
 
-See [ROADMAP.md](ROADMAP.md) for planned milestones and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under [MIT](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under [MIT](LICENSE).
+
+
