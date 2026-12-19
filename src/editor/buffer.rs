@@ -1,6 +1,10 @@
+use crate::sync::contract::fragment_lf;
 use regex::Regex;
 use ropey::Rope;
 use std::{fs, io, ops::Range, path::PathBuf, sync::LazyLock};
+
+#[path = "../collab/mod.rs"]
+pub mod collab;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BufferKind {
@@ -11,6 +15,54 @@ pub enum BufferKind {
     Recipes,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+impl LineEnding {
+    fn detect(text: &str) -> Option<Self> {
+        text.split_once('\n').map(|(first, _)| {
+            if first.ends_with('\r') {
+                Self::Crlf
+            } else {
+                Self::Lf
+            }
+        })
+    }
+
+    fn render(self, text: &str) -> std::borrow::Cow<'_, str> {
+        let lf = fragment_lf(text);
+        if self == Self::Crlf && lf.contains('\n') {
+            lf.replace('\n', "\r\n").into()
+        } else {
+            lf
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MutationOrigin {
+    LocalUser,
+    Remote,
+    Undo,
+    Redo,
+    Rollback,
+    ExternalReload,
+    Restore,
+    Recovery,
+}
+
+/// Origin, post-edit revision, pre-edit LF scalar range, LF replacement.
+type MutationHook = std::sync::Arc<dyn Fn(MutationOrigin, u64, Range<usize>, &str) + Send + Sync>;
+
+enum Replacement<'a> {
+    Text(&'a str),
+    // Keep structural sharing and exact disk bytes for whole-buffer snapshots.
+    Snapshot(Rope),
+}
+
 #[derive(Clone)]
 pub struct DocumentBuffer {
     pub snippet_session: crate::snippets::engine::SnippetSession,
@@ -18,7 +70,11 @@ pub struct DocumentBuffer {
     pub session_created_images: Vec<PathBuf>,
     image_versions: std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>)>,
     pub kind: BufferKind,
-    pub rope: Rope,
+    rope: Rope,
+    revision: u64,
+    line_ending: LineEnding,
+    pub(crate) on_mutation: Option<MutationHook>,
+    binding: collab::Binding,
     pub cursor: usize,
     pub selection: Option<usize>,
     typing: Option<(usize, std::time::Instant)>,
@@ -77,6 +133,10 @@ impl DocumentBuffer {
             kind,
             session_created_images: vec![],
             image_versions: Default::default(),
+            revision: 0,
+            on_mutation: None,
+            binding: Default::default(),
+            line_ending: LineEnding::detect(text).unwrap_or(LineEnding::Lf),
             saved: rope.clone(),
             rope,
             cursor: 0,
@@ -118,6 +178,7 @@ impl DocumentBuffer {
             });
             if !retained {
                 let remove = || -> io::Result<()> {
+                    let _writer = crate::collab::writer::ProjectWriter::local(path)?;
                     let metadata = fs::symlink_metadata(path)?;
                     if !metadata.is_file() || path.canonicalize()? != *path {
                         return Ok(());
@@ -142,6 +203,7 @@ impl DocumentBuffer {
         error.map_or(Ok(()), Err)
     }
     pub fn save_to(&mut self, path: PathBuf) -> io::Result<()> {
+        let _writer = crate::collab::writer::ProjectWriter::local(&path)?;
         crate::config::write_file(&path, |file| {
             let mut file = io::BufWriter::new(file);
             self.rope.write_to(&mut file)?;
@@ -159,6 +221,26 @@ impl DocumentBuffer {
             return Ok(());
         }
         self.settle_images(Some(&self.rope.to_string()))
+    }
+
+    pub fn rope(&self) -> &Rope {
+        &self.rope
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trace_mutations(
+        &mut self,
+    ) -> std::sync::mpsc::Receiver<(MutationOrigin, u64, Range<usize>, String)> {
+        let (send, changes) = std::sync::mpsc::channel();
+        self.on_mutation = Some(std::sync::Arc::new(move |origin, revision, range, text| {
+            send.send((origin, revision, range, text.to_owned()))
+                .unwrap();
+        }));
+        changes
+    }
+
+    pub fn line_ending(&self) -> LineEnding {
+        self.line_ending
     }
 
     pub fn len(&self) -> usize {
@@ -201,7 +283,8 @@ impl DocumentBuffer {
     pub fn move_to(&mut self, position: usize, extend: bool) {
         self.typing = None;
         self.selection = extend.then_some(self.selection.unwrap_or(self.cursor));
-        self.cursor = position.min(self.len());
+        let at = position.min(self.len());
+        self.cursor = at - usize::from(self.splits_crlf(at));
     }
 
     pub fn reveal_position(&mut self, pos: usize) {
@@ -253,6 +336,10 @@ impl DocumentBuffer {
 
     fn checkpoint(&mut self) {
         self.typing = None;
+        if let Some(file) = &mut self.binding.0 {
+            file.checkpoint();
+            return;
+        }
         if self.undo_stack.len() == 256 {
             self.undo_stack.remove(0);
         }
@@ -260,32 +347,93 @@ impl DocumentBuffer {
         self.redo_stack.clear();
     }
 
-    fn restore(&mut self, state: Snapshot) {
+    fn restore(&mut self, state: Snapshot, origin: MutationOrigin) {
         self.typing = None;
         self.snippet_session = Default::default();
         self.review_snapshot = state.review_snapshot;
-        self.rope = state.rope;
+        self.apply_edit(0..self.len(), Replacement::Snapshot(state.rope), origin);
         self.cursor = state.cursor;
         self.selection = state.selection;
         self.collapsed = state.collapsed;
-        self.dirty = self.rope != self.saved;
     }
 
     pub fn undo(&mut self) {
-        if let Some(state) = self.undo_stack.pop() {
+        if self.binding.0.is_some() {
+            self.replay_history(MutationOrigin::Undo);
+        } else if let Some(state) = self.undo_stack.pop() {
             self.redo_stack.push(self.snapshot());
-            self.restore(state);
+            self.restore(state, MutationOrigin::Undo);
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(state) = self.redo_stack.pop() {
+        if self.binding.0.is_some() {
+            self.replay_history(MutationOrigin::Redo);
+        } else if let Some(state) = self.redo_stack.pop() {
             self.undo_stack.push(self.snapshot());
-            self.restore(state);
+            self.restore(state, MutationOrigin::Redo);
         }
     }
 
-    pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
+    /// Cancel a provisional figure or reject a filename edit without rewinding
+    /// the live revision, detaching the observer or adding an undo step.
+    pub(crate) fn rollback(&mut self, before: Self) {
+        if !self.same_revision(&before.rope) {
+            self.restore(before.snapshot(), MutationOrigin::Rollback);
+        }
+        self.cursor = before.cursor;
+        self.selection = before.selection;
+        self.typing = before.typing;
+        self.snippet_session = before.snippet_session;
+        self.undo_stack = before.undo_stack;
+        self.redo_stack = before.redo_stack;
+        self.dirty = before.dirty;
+    }
+
+    fn splits_crlf(&self, at: usize) -> bool {
+        at > 0 && self.rope.get_char(at) == Some('\n') && self.rope.char(at - 1) == '\r'
+    }
+
+    /// The only write to the live rope. Callers own undo grouping and any
+    /// selection policy other than placing the caret after the replacement.
+    fn apply_edit(
+        &mut self,
+        mut range: Range<usize>,
+        replacement: Replacement<'_>,
+        origin: MutationOrigin,
+    ) {
+        assert!(range.start <= range.end && range.end <= self.len());
+        // A caret inside CRLF belongs before it. A deletion touching either
+        // half consumes both so the file and LF transaction cannot diverge.
+        if self.splits_crlf(range.end) {
+            if range.is_empty() {
+                range.end -= 1;
+            } else {
+                range.end += 1;
+            }
+        }
+        if self.splits_crlf(range.start) {
+            range.start -= 1;
+        }
+        #[cfg(debug_assertions)]
+        let (old_revision, old_len) = {
+            for at in [range.start, range.end] {
+                debug_assert_eq!(self.rope.byte_to_char(self.rope.char_to_byte(at)), at);
+            }
+            (self.revision, self.len())
+        };
+        // Avoid building a document-wide offset map when there is no subscriber.
+        let publish = self.binding.0.is_some()
+            && !matches!(
+                origin,
+                MutationOrigin::Remote | MutationOrigin::Undo | MutationOrigin::Redo
+            );
+        let transaction = (self.on_mutation.is_some() || publish).then(|| {
+            let offsets = self.positions();
+            let start = offsets.source(range.start).unwrap();
+            let end = offsets.source(range.end).unwrap();
+            start..end
+        });
         let lines = self.rope.len_lines();
         let last = self.rope.char_to_line(range.end);
         let first = self.rope.char_to_line(range.start);
@@ -296,10 +444,33 @@ impl DocumentBuffer {
                 .as_ref()
                 .is_some_and(|(source, _)| self.same_revision(source))
             && self.ordinary_line(first);
-        self.cursor = range.start + text.chars().count();
+        let inserted = match replacement {
+            Replacement::Text(text) => {
+                let text = self.line_ending.render(text);
+                self.rope.remove(range.clone());
+                self.rope.insert(range.start, &text);
+                text.chars().count()
+            }
+            Replacement::Snapshot(rope) => {
+                assert_eq!(range, 0..self.len());
+                self.rope = rope;
+                self.len()
+            }
+        };
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("buffer revision exhausted");
+        self.cursor = range.start + inserted;
         self.selection = None;
-        self.rope.remove(range.clone());
-        self.rope.insert(range.start, text);
+        #[cfg(debug_assertions)]
+        {
+            debug_assert_eq!(self.revision, old_revision + 1);
+            debug_assert_eq!(self.len(), old_len - range.len() + inserted);
+            for at in [range.start, self.cursor] {
+                debug_assert_eq!(self.rope.byte_to_char(self.rope.char_to_byte(at)), at);
+            }
+        }
         if ordinary
             && lines == self.rope.len_lines()
             && self.ordinary_line(first)
@@ -324,38 +495,104 @@ impl DocumentBuffer {
                 .collect();
         }
         self.dirty = self.rope != self.saved;
+        if let Some(mut span) = transaction {
+            let mut text = self.rope.slice(range.start..self.cursor).to_string();
+            if range.start == 0 {
+                // A leading BOM is outside source coordinates. If a splice
+                // exposes or displaces it, include that scalar in the change.
+                if self.rope.get_char(self.cursor) == Some('\u{feff}') {
+                    span.end += usize::from(range.end != 0);
+                    text.push('\u{feff}');
+                }
+                if text.starts_with('\u{feff}') {
+                    text.remove(0);
+                }
+            }
+            let text = fragment_lf(&text);
+            if publish && let Some(file) = &mut self.binding.0 {
+                file.edit(origin, span.clone(), &text, self.line_ending);
+            }
+            if let Some(hook) = &self.on_mutation {
+                hook(origin, self.revision, span, &text);
+            }
+        }
+    }
+
+    /// Join an existing undo group (typing, mirrored fields, indentation).
+    pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
+        self.apply_edit(range, Replacement::Text(text), MutationOrigin::LocalUser);
     }
 
     pub fn restore_snapshot(&mut self, text: &str) {
-        self.replace(0..self.len(), text);
+        self.checkpoint();
+        self.apply_edit(
+            0..self.len(),
+            Replacement::Text(text),
+            MutationOrigin::Restore,
+        );
         self.move_to(0, false);
         self.review_snapshot = self.dirty;
+    }
+
+    /// History has already persisted the exact blob. Watchers likewise supply
+    /// disk text, so both must adopt its EOL and reset the saved baseline.
+    fn load_disk_text(&mut self, text: &str, origin: MutationOrigin, cursor: usize) {
+        self.line_ending = LineEnding::detect(text).unwrap_or(self.line_ending);
+        self.apply_edit(
+            0..self.len(),
+            Replacement::Snapshot(Rope::from_str(text)),
+            origin,
+        );
+        self.saved = self.rope.clone();
+        self.dirty = false;
+        self.review_snapshot = false;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.snippet_session = Default::default();
+        self.collapsed.clear();
+        self.fold_cache = None;
+        self.move_to(cursor, false);
+    }
+
+    pub(crate) fn reload_external(&mut self, text: &str) -> bool {
+        if self.dirty || self.rope == text {
+            return false;
+        }
+        self.load_disk_text(text, MutationOrigin::ExternalReload, self.cursor);
+        true
+    }
+
+    pub(crate) fn restore_history(&mut self, text: &str) {
+        self.load_disk_text(text, MutationOrigin::Restore, 0);
+    }
+
+    pub(crate) fn recover(&mut self, text: &str, cursor: usize, ending: Option<LineEnding>) {
+        self.line_ending = ending
+            .or_else(|| LineEnding::detect(text))
+            .unwrap_or(self.line_ending);
+        self.apply_edit(
+            0..self.len(),
+            Replacement::Snapshot(Rope::from_str(text)),
+            MutationOrigin::Recovery,
+        );
+        self.move_to(cursor, false);
+        self.dirty = true;
+        self.review_snapshot = true;
     }
 
     pub fn replace(&mut self, range: Range<usize>, text: &str) {
         if range.is_empty() && text.is_empty() {
             return;
         }
-        let text = self.normalize_newlines(text);
         self.checkpoint();
-        self.edit(range, &text);
+        self.edit(range, text);
     }
 
     pub fn newline(&self) -> &'static str {
-        let line = self.rope.line(0);
-        let mut ending = line.chars_at(line.len_chars()).reversed();
-        if ending.next() == Some('\n') && ending.next() == Some('\r') {
-            "\r\n"
-        } else {
-            "\n"
+        match self.line_ending {
+            LineEnding::Lf => "\n",
+            LineEnding::Crlf => "\r\n",
         }
-    }
-
-    fn normalize_newlines<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        if self.newline() == "\r\n" && text.contains('\n') {
-            return text.replace("\r\n", "\n").replace('\n', "\r\n").into();
-        }
-        text.into()
     }
 
     pub fn insert(&mut self, text: &str, width: usize) {
@@ -365,11 +602,10 @@ impl DocumentBuffer {
         if text.is_empty() {
             return;
         }
-        let text = self.normalize_newlines(text);
         if !join {
             self.checkpoint();
         }
-        self.edit(self.selected(), &text);
+        self.edit(self.selected(), text);
         if self.kind == BufferKind::Tex
             && !text.contains('\n')
             && self.cursor == self.line_end(self.line())
@@ -498,20 +734,27 @@ impl DocumentBuffer {
         for i in (a..=b).rev() {
             let start = self.rope.line_to_char(i);
             let (old, new) = edit(&self.rope.line(i).to_string());
-            let shift = |p: usize| {
-                if p < start {
-                    p
-                } else {
-                    start + new.chars().count() + p.saturating_sub(start + old)
-                }
-            };
-            self.selection = self.selection.map(shift);
-            self.cursor = shift(self.cursor);
-            self.rope.remove(start..start + old);
-            self.rope.insert(start, &new);
+            self.edit_prefix(start, old, &new);
         }
-        self.dirty = self.rope != self.saved;
     }
+
+    fn edit_prefix(&mut self, start: usize, old: usize, new: &str) {
+        if old == 0 && new.is_empty() {
+            return;
+        }
+        let (cursor, selection) = (self.cursor, self.selection);
+        self.edit(start..start + old, new);
+        let shift = |p: usize| {
+            if p < start {
+                p
+            } else {
+                self.cursor + p.saturating_sub(start + old)
+            }
+        };
+        self.selection = selection.map(shift);
+        self.cursor = shift(cursor);
+    }
+
     pub fn move_lines(&mut self, down: bool) {
         let (a, b) = self.selected_lines();
         if (!down && a == 0) || (down && b + 1 >= self.rope.len_lines()) {
@@ -624,21 +867,8 @@ impl DocumentBuffer {
         }
         self.checkpoint();
         for &(start, old, new) in edits.iter().rev() {
-            self.rope.remove(start..start + old);
-            self.rope.insert(start, &" ".repeat(new));
-            let shift = |position: usize| {
-                if position < start {
-                    position
-                } else if position <= start + old {
-                    start + new
-                } else {
-                    position - old + new
-                }
-            };
-            self.selection = self.selection.map(shift);
-            self.cursor = shift(self.cursor);
+            self.edit_prefix(start, old, &" ".repeat(new));
         }
-        self.dirty = self.rope != self.saved;
     }
 }
 
@@ -783,6 +1013,93 @@ fn is_list(scope: &Scope) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::contract::normalize_source_lf;
+
+    #[test]
+    fn canonical_mutations_replay_across_edits_and_snapshots() {
+        use MutationOrigin::*;
+        let raw = "\u{feff}ç ã é 🙂\r\nfim";
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
+        let changes = b.trace_mutations();
+        let mut source = normalize_source_lf(raw).0.chars().collect::<Vec<_>>();
+        let mut revision = 0;
+        let mut check = |b: &DocumentBuffer, expected| {
+            let (origin, next, range, text) = changes.try_recv().unwrap();
+            revision += 1;
+            assert_eq!((origin, next), (expected, revision));
+            assert!(!text.contains('\r'));
+            source.splice(range, text.chars());
+            assert_eq!(
+                source.iter().collect::<String>(),
+                normalize_source_lf(&b.rope.to_string()).0
+            );
+        };
+        b.replace(b.len() - 3..b.len(), "é\n🙂");
+        check(&b, LocalUser);
+        b.undo();
+        check(&b, Undo);
+        b.redo();
+        check(&b, Redo);
+        b.restore_snapshot("ç\nã\né");
+        check(&b, Restore);
+        b.restore_history(raw);
+        check(&b, Restore);
+        b.recover("🙂\r\né", 99, None);
+        check(&b, Recovery);
+        assert_eq!(b.cursor, b.len());
+        assert!(b.dirty && b.review_snapshot);
+        assert!(!b.reload_external("ignored"));
+        assert!(changes.try_recv().is_err());
+    }
+
+    #[test]
+    fn crlf_round_trip_after_deleting_all_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ação.tex");
+        let raw = "ç ã é 🙂\r\nfim\r\n";
+        fs::write(&path, raw).unwrap();
+        let mut b = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+        let changes = b.trace_mutations();
+        b.replace(0..b.len(), "");
+        b.insert("ç ã é 🙂\nfim\r\n", 4);
+        b.save_to(path.clone()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), raw.as_bytes());
+        assert_eq!(changes.try_recv().unwrap().2, 0..12);
+        assert_eq!(changes.try_recv().unwrap().3, "ç ã é 🙂\nfim\n");
+        b.replace(8..9, "");
+        assert_eq!(b.rope, "ç ã é 🙂fim\r\n");
+        assert_eq!(changes.try_recv().unwrap().2, 7..8);
+        b.undo();
+        assert_eq!(b.rope, raw);
+        assert!(!b.dirty);
+    }
+
+    #[test]
+    fn prefixes_move_and_reindent_emit_ordered_edits() {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç\r\nã\r\né🙂");
+        let changes = b.trace_mutations();
+        b.move_to(4, true);
+        b.indent(2, false);
+        b.indent(2, true);
+        b.comment();
+        b.comment();
+        b.move_lines(true);
+        assert_eq!(b.rope, "é🙂\r\nç\r\nã");
+        b.move_to(0, false);
+        b.insert("  ", 2);
+        b.smart_reindent(0..b.len(), 2);
+        let events = changes.try_iter().collect::<Vec<_>>();
+        assert_eq!(events.len(), 11);
+        assert_eq!(events[0].2, 2..2);
+        assert_eq!(events[1].2, 0..0);
+        assert_eq!(events[8].3, "é🙂\nç\nã");
+        for (i, (origin, revision, _, _)) in events.iter().enumerate() {
+            assert_eq!(
+                (*origin, *revision),
+                (MutationOrigin::LocalUser, i as u64 + 1)
+            );
+        }
+    }
 
     #[test]
     fn indentation_preserves_crlf_and_aligns_list_items() {

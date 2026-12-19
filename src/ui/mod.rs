@@ -58,24 +58,24 @@ impl Find {
                 return;
             }
             if all {
-                let text = b.rope.to_string().replace(&self.query, &self.replacement);
+                let text = b.rope().to_string().replace(&self.query, &self.replacement);
                 b.replace(0..b.len(), &text);
                 *reveal = true;
             } else if next || replace || query.changed() {
-                if replace && b.rope.slice(b.selected()) == self.query.as_str() {
+                if replace && b.rope().slice(b.selected()) == self.query.as_str() {
                     b.replace(b.selected(), &self.replacement);
                 }
-                let text = b.rope.to_string();
-                let start = b
-                    .rope
-                    .char_to_byte(if query.changed() { 0 } else { b.selected().end });
+                let text = b.rope().to_string();
+                let start =
+                    b.rope()
+                        .char_to_byte(if query.changed() { 0 } else { b.selected().end });
                 if let Some(pos) = text[start..]
                     .find(&self.query)
                     .map(|i| i + start)
                     .or_else(|| text.find(&self.query))
                 {
-                    b.move_to(b.rope.byte_to_char(pos), false);
-                    b.move_to(b.rope.byte_to_char(pos + self.query.len()), true);
+                    b.move_to(b.rope().byte_to_char(pos), false);
+                    b.move_to(b.rope().byte_to_char(pos + self.query.len()), true);
                     *reveal = true;
                 } else {
                     b.selection = None;

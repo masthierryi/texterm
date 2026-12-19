@@ -96,7 +96,8 @@ pub struct Project {
     last: Option<Workspace>,
     watch: Option<notify::RecommendedWatcher>,
     rescan_at: Option<std::time::Instant>,
-    changes: Option<std::sync::mpsc::Receiver<()>>,
+    changes: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    changed_sources: HashSet<PathBuf>,
 }
 pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
@@ -360,7 +361,7 @@ impl Project {
         use std::io::Write;
         write_data_file(path, |file| file.write_all(text.as_bytes()))
     }
-    pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<()> {
+    pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<HashSet<PathBuf>> {
         use notify::Watcher;
         if self.changes.is_none()
             && let Some(root) = &self.project_root
@@ -378,11 +379,12 @@ impl Project {
                                 | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
                                 | notify::EventKind::Any
                         ) || e.paths.iter().any(|p| {
-                            p.extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
+                            tex(p)
+                                || p.extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
                         }) && matches!(e.kind, notify::EventKind::Modify(_)))
                     {
-                        let _ = tx.send(());
+                        let _ = tx.send(e.paths);
                         ctx.request_repaint();
                     }
                 })
@@ -392,14 +394,14 @@ impl Project {
                 .map_err(io::Error::other)?;
             self.watch = Some(watcher);
         }
-        if self
-            .changes
-            .as_ref()
-            .is_some_and(|rx| rx.try_iter().count() > 0)
-        {
-            self.rescan_at.get_or_insert_with(|| {
-                std::time::Instant::now() + std::time::Duration::from_millis(160)
-            });
+        if let Some(rx) = &self.changes {
+            for paths in rx.try_iter() {
+                self.changed_sources
+                    .extend(paths.into_iter().filter(|p| tex(p)));
+                self.rescan_at.get_or_insert_with(|| {
+                    std::time::Instant::now() + std::time::Duration::from_millis(160)
+                });
+            }
         }
         if let Some(due) = self.rescan_at {
             if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
@@ -407,9 +409,10 @@ impl Project {
             } else {
                 self.rescan_at = None;
                 self.refresh()?;
+                return Ok(std::mem::take(&mut self.changed_sources));
             }
         }
-        Ok(())
+        Ok(HashSet::new())
     }
     pub fn refresh(&mut self) -> io::Result<()> {
         let mut entries = Vec::new();
@@ -434,6 +437,7 @@ impl Project {
         self.change_into(op, path, name, None)
     }
     pub fn overwrite(&mut self, op: Operation, base: &Path, name: &str) -> io::Result<PathBuf> {
+        let _writer = crate::collab::writer::ProjectWriter::local(base)?;
         let target = base.join(name);
         if !matches!(op, Operation::File | Operation::Folder)
             || !self.entries.contains(&target)
@@ -494,6 +498,7 @@ impl Project {
             }
             target = directory.join(copy);
         }
+        let _writer = crate::collab::writer::ProjectWriter::local(directory)?;
         copy_entry(source, &target)?;
         Ok(target)
     }
@@ -521,6 +526,10 @@ impl Project {
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let _writer = crate::collab::writer::ProjectWriter::local(path)?;
+        let _destination = destination
+            .map(crate::collab::writer::ProjectWriter::local)
+            .transpose()?;
         let target = match op {
             Operation::File | Operation::Folder => {
                 let target = path.join(name);
@@ -709,6 +718,23 @@ fn moving_folder_tracks_main_and_protects_existing_files() {
     );
     assert!(build_file(Path::new("main.synctex.gz")));
     assert!(!build_file(Path::new("main.tex")));
+}
+
+#[test]
+fn notify_batches_only_tex_reload_paths() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut project = Project {
+        changes: Some(rx),
+        rescan_at: Some(std::time::Instant::now()),
+        ..Default::default()
+    };
+    let path = PathBuf::from("ç ã é 🙂.TeX");
+    tx.send(vec![path.clone(), PathBuf::from("other.bib")])
+        .unwrap();
+    tx.send(vec![path.clone()]).unwrap();
+    let ctx = egui::Context::default();
+    assert_eq!(project.poll(&ctx).unwrap(), HashSet::from([path]));
+    assert!(project.poll(&ctx).unwrap().is_empty());
 }
 
 #[test]

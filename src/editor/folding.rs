@@ -86,7 +86,7 @@ impl DocumentBuffer {
         let mut comments = None;
         let mut stack: Vec<(usize, usize)> = Vec::new();
         let mut literal: Option<(usize, String)> = None;
-        for (line, text) in self.rope.lines().enumerate() {
+        for (line, text) in self.rope().lines().enumerate() {
             let text = std::borrow::Cow::from(text);
             let previous = last_content;
             let trimmed = text.trim();
@@ -215,7 +215,7 @@ impl DocumentBuffer {
     // Ordinary prose edits cannot change the fold stack or separator placement.
     // Be conservative with blank lines, banners and literal environment closers.
     pub(super) fn ordinary_line(&self, line: usize) -> bool {
-        let text = std::borrow::Cow::from(self.rope.line(line));
+        let text = std::borrow::Cow::from(self.rope().line(line));
         let body = text.trim_start();
         !body.is_empty() && !body.starts_with(['%', '\\']) && !body.contains(r"\end{")
     }
@@ -226,7 +226,7 @@ impl DocumentBuffer {
             return map.clone();
         }
         let map = Arc::new(self.folds());
-        self.fold_cache = Some((self.rope.clone(), map.clone()));
+        self.fold_cache = Some((self.rope().clone(), map.clone()));
         map
     }
     pub fn toggle_fold(&mut self) {
@@ -383,19 +383,19 @@ impl Projection {
             } else if gap.is_some_and(|g| g.preview) {
                 " ".to_owned()
             } else {
-                b.rope
-                    .slice(b.rope.line_to_char(line)..b.line_end(line))
+                b.rope()
+                    .slice(b.rope().line_to_char(line)..b.line_end(line))
                     .to_string()
             };
         let last = gap.map_or(line, |g| g.last);
-        if b.rope.get_char(b.line_end(last)) == Some('\r') {
+        if b.rope().get_char(b.line_end(last)) == Some('\r') {
             text.push('\r');
         }
         text
     }
     #[cfg(test)]
     fn text(&self, b: &DocumentBuffer) -> String {
-        (0..self.display_line(b.rope.len_lines()))
+        (0..self.display_line(b.rope().len_lines()))
             .map(|i| self.line_text(b, self.source_line(i)))
             .collect::<Vec<_>>()
             .join("\n")
@@ -485,7 +485,7 @@ fn literal_folds_respect_comments_and_preserve_preview_rows() {
         assert_eq!(view.source_line(i), i);
         assert_eq!(view.display_line(i), i);
     }
-    b.move_to(b.rope.line_to_char(6), false);
+    b.move_to(b.rope().line_to_char(6), false);
     b.toggle_fold();
     assert_eq!(b.line(), 5);
     let mut view = Projection::new(&mut b);
@@ -570,7 +570,7 @@ fn crlf_section_banner_and_separator_stay_visible() {
         "\\section{First}\r\n\r\n \t\r\n% ====\r\n\\section{Next}\r\nMore\r\n\r\n\\end{document}"
     );
     for line in 2..=5 {
-        let offset = b.rope.line_to_char(line);
+        let offset = b.rope().line_to_char(line);
         assert!(!view.hidden(offset));
         assert_eq!(view.source(view.visible(offset)), offset);
     }

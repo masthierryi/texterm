@@ -74,19 +74,19 @@ mod tests {
         let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, "Text\r\n  sec");
         buffer.move_to(buffer.len(), false);
         let mut stops = snippets.expand(&mut buffer, false).unwrap();
-        assert_eq!(buffer.rope.slice(buffer.selected()).to_string(), "Title");
+        assert_eq!(buffer.rope().slice(buffer.selected()).to_string(), "Title");
         buffer.insert("Longer title", 4);
         assert!(stops.advance(&mut buffer));
         assert!(stops.finished());
         assert!(stops.navigate(&mut buffer, true));
         assert_eq!(
-            buffer.rope.slice(buffer.selected()).to_string(),
+            buffer.rope().slice(buffer.selected()).to_string(),
             "Longer title"
         );
         assert!(stops.advance(&mut buffer));
         assert_eq!(buffer.cursor, buffer.len());
         assert_eq!(
-            buffer.rope.to_string(),
+            buffer.rope().to_string(),
             "Text\r\n  \\section{Longer title}\r\n  "
         );
     }

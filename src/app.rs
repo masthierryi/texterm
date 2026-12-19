@@ -131,6 +131,7 @@ pub struct Texterm {
     next_fonts: Option<(FontFamily, FontFamily)>,
     settings: Option<Config>,
     settings_models: ui::widgets::Models,
+    collaboration: crate::collab::gui::Collaboration,
     settings_tab: usize,
     recipe_watch: Option<keybinds::Watch>,
     secondary_resize: Option<ResizeDrag>,
@@ -305,6 +306,7 @@ impl Texterm {
             next_fonts: None,
             settings: None,
             settings_models: Default::default(),
+            collaboration: Default::default(),
             settings_tab: 0,
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
@@ -449,6 +451,34 @@ impl Texterm {
         }
     }
 
+    fn reload_sources(&mut self, changed: &std::collections::HashSet<PathBuf>) {
+        for (index, b) in self.buffers.iter_mut().enumerate() {
+            if b.kind != BufferKind::Tex || b.dirty {
+                continue;
+            }
+            let Some(path) = b.path.as_ref().filter(|path| changed.contains(*path)) else {
+                continue;
+            };
+            match fs::read_to_string(path) {
+                Ok(text) => {
+                    if b.reload_external(&text) && index == self.active {
+                        self.tabstops = None;
+                        self.completion = None;
+                        self.reveal_cursor = true;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    self.notices = Some(message(
+                        &self.strings.project_error,
+                        "error",
+                        &e.to_string(),
+                    ))
+                }
+            }
+        }
+    }
+
     fn reload(&mut self, ctx: &Context) {
         if self
             .recipe_watch
@@ -464,12 +494,12 @@ impl Texterm {
                     if let Some(draft) = &mut self.settings {
                         draft.install_recipes(recipes);
                     }
-                    if let Some(buffer) = self.buffers.iter_mut().find(|b| {
-                        b.kind == BufferKind::Recipes && !b.dirty && b.rope != text.as_str()
-                    }) {
-                        let cursor = buffer.cursor;
-                        *buffer = DocumentBuffer::new(Some(path), BufferKind::Recipes, &text);
-                        buffer.move_to(cursor, false);
+                    if let Some(buffer) = self
+                        .buffers
+                        .iter_mut()
+                        .find(|b| b.kind == BufferKind::Recipes)
+                    {
+                        buffer.reload_external(&text);
                     }
                 }
                 Err(e) => {
@@ -487,16 +517,9 @@ impl Texterm {
                     if let Some(b) = self
                         .buffers
                         .iter_mut()
-                        .find(|b| b.kind == BufferKind::Themes && !b.dirty)
-                        && b.rope != text.as_str()
+                        .find(|b| b.kind == BufferKind::Themes)
                     {
-                        let cursor = b.cursor;
-                        *b = DocumentBuffer::new(
-                            Some(crate::theme::path()),
-                            BufferKind::Themes,
-                            &text,
-                        );
-                        b.move_to(cursor, false);
+                        b.reload_external(&text);
                     }
                 }
                 Err(e) => {
@@ -522,16 +545,9 @@ impl Texterm {
                     if let Some(b) = self
                         .buffers
                         .iter_mut()
-                        .find(|b| b.kind == BufferKind::Keybinds && !b.dirty)
-                        && b.rope != text.as_str()
+                        .find(|b| b.kind == BufferKind::Keybinds)
                     {
-                        let cursor = b.cursor;
-                        *b = DocumentBuffer::new(
-                            Some(keybinds::path()),
-                            BufferKind::Keybinds,
-                            &text,
-                        );
-                        b.move_to(cursor, false);
+                        b.reload_external(&text);
                     }
                 }
                 Err(e) => {
@@ -684,7 +700,7 @@ impl Texterm {
         }
         let buffer = &mut self.buffers[index];
         let recipes = if buffer.kind == BufferKind::Recipes {
-            match config::parse_recipes(&buffer.rope.to_string()) {
+            match config::parse_recipes(&buffer.rope().to_string()) {
                 Ok(recipes) => Some(recipes),
                 Err(e) => {
                     self.notices = Some(message(
@@ -699,7 +715,7 @@ impl Texterm {
             None
         };
         let catalog = if buffer.kind == BufferKind::Themes {
-            match crate::theme::Catalog::parse(&buffer.rope.to_string()) {
+            match crate::theme::Catalog::parse(&buffer.rope().to_string()) {
                 Ok(t) => Some(t),
                 Err(e) => {
                     self.notices =
@@ -711,7 +727,7 @@ impl Texterm {
             None
         };
         let parsed = if buffer.kind == BufferKind::Keybinds {
-            match Bindings::parse(&buffer.rope.to_string()) {
+            match Bindings::parse(&buffer.rope().to_string()) {
                 Ok(keys) => Some(keys),
                 Err(e) => {
                     self.notices = Some(message(&self.strings.keys_error, "error", &e.to_string()));
@@ -722,13 +738,22 @@ impl Texterm {
             None
         };
         if ask && buffer.kind != BufferKind::Tex {
-            if let Err(e) = config::write_file(&path, |f| buffer.rope.write_to(f)) {
+            if let Err(e) = crate::collab::writer::ProjectWriter::local(&path)
+                .and_then(|_writer| config::write_file(&path, |f| buffer.rope().write_to(f)))
+            {
                 self.notices = Some(message(&self.strings.save_error, "error", &e.to_string()));
                 return false;
             }
             return true;
         }
-        if let Err(error) = buffer.save_to(path) {
+        let saved = if self.collaboration.owns(&path) {
+            self.collaboration
+                .save_buffer(&path, buffer)
+                .and_then(|()| buffer.finish_save(path))
+        } else {
+            buffer.save_to(path)
+        };
+        if let Err(error) = saved {
             self.report(&self.strings.save_error.clone(), &error.to_string());
             return false;
         }
@@ -899,6 +924,14 @@ impl Texterm {
     fn build(&mut self, ctx: &Context, mode: runner::BuildMode, recipe: Option<String>) {
         if self.build.is_some() {
             return;
+        }
+        if self.collaboration.uses_host_compile() {
+            self.collaboration
+                .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+            if self.collaboration.request_compile() {
+                self.show_pdf = self.loaded.pdf;
+                return;
+            }
         }
         if (self.buffers[0].dirty || self.build_path().is_none()) && !self.write_buffer(0, false) {
             self.build_status = Some(self.strings.save_cancelled.clone());
@@ -1169,7 +1202,7 @@ impl Texterm {
                     ctx.copy_text(text);
                 }
                 if !f.sync(b) {
-                    *b = before;
+                    b.rollback(before);
                 }
             }
             _ => {
@@ -2080,7 +2113,7 @@ impl Texterm {
                     self.project.project_root.as_deref(),
                     self.project.manual_main_tex.as_deref(),
                     (!bibliography(p))
-                        .then(|| document.rope.to_string())
+                        .then(|| document.rope().to_string())
                         .as_deref(),
                 )
             });
@@ -2199,7 +2232,50 @@ impl Texterm {
         ) {
             self.cancel_figure();
         }
+        if self.collaboration.running() {
+            match &request {
+                Request::CopyInto(..) => return,
+                Request::Edit(op, path, name, dest) => {
+                    if *op == Operation::Delete && self.unsaved_under(path) {
+                        self.notices = Some(self.strings.unsaved.clone());
+                        return;
+                    }
+                    if let Err(e) =
+                        self.collaboration
+                            .edit_tree(*op, path, name, dest.as_deref(), false)
+                    {
+                        if e.kind() == io::ErrorKind::AlreadyExists
+                            && *op == Operation::File
+                            && let Ok(conflict) = crate::editor::clipboard_image::Conflict::suggest(
+                                path,
+                                name.clone(),
+                                false,
+                            )
+                        {
+                            self.tree.overwrite = Some((*op, path.clone(), conflict));
+                        } else {
+                            self.report(&self.strings.project_error.clone(), &e.to_string());
+                        }
+                    }
+                    return;
+                }
+                Request::Overwrite(op, base, name) => {
+                    if self.unsaved_under(&base.join(name)) {
+                        self.notices = Some(self.strings.unsaved.clone());
+                    } else if let Err(e) = self.collaboration.edit_tree(*op, base, name, None, true)
+                    {
+                        self.report(&self.strings.project_error.clone(), &e.to_string());
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         match request {
+            Request::Initialize => {
+                self.collaboration
+                    .initialize(self.project.project_root.as_deref(), &self.config);
+            }
             Request::Main(path) => {
                 self.project.manual_main_tex = path;
                 self.resolve_document();
@@ -2219,6 +2295,7 @@ impl Texterm {
                 }
             }
             Request::Open(path) => {
+                self.collaboration.request_asset(&path);
                 if ui::tabs::supported(&path) && !self.loaded.pdf {
                     self.notices = Some(self.strings.module_disabled.clone());
                 } else if ui::tabs::supported(&path) {
@@ -2357,10 +2434,16 @@ impl Texterm {
         }
     }
     fn can_save_version(&self) -> bool {
-        self.config.history_enabled && self.project.project_root.is_some()
+        self.config.history_enabled
+            && self.project.project_root.is_some()
+            && !self.collaboration.running()
     }
 
     fn sync_history(&mut self, ctx: &Context) {
+        if self.collaboration.running() {
+            self.history.reset_project();
+            return;
+        }
         self.history
             .poll(ctx, self.project.project_root.as_deref(), &self.config);
         if self.notices.is_none() {
@@ -2376,7 +2459,8 @@ impl Texterm {
     fn queue_autosave(&mut self) {
         let b = &self.buffers[0];
         let Some(path) = b.path.clone() else { return };
-        if !self.config.auto_save
+        if self.collaboration.owns(&path)
+            || !self.config.auto_save
             || self.figure.is_some()
             || !b.dirty
             || b.review_snapshot
@@ -2384,7 +2468,7 @@ impl Texterm {
         {
             return;
         }
-        let rope = b.rope.clone();
+        let rope = b.rope().clone();
         if self
             .saving
             .iter()
@@ -2399,10 +2483,12 @@ impl Texterm {
             result,
         };
         std::thread::spawn(move || {
-            let staged = config::stage_file(&path, |file| {
-                let mut writer = std::io::BufWriter::new(file);
-                rope.write_to(&mut writer)?;
-                std::io::Write::flush(&mut writer)
+            let staged = crate::collab::writer::ProjectWriter::local(&path).and_then(|_writer| {
+                config::stage_file(&path, |file| {
+                    let mut writer = std::io::BufWriter::new(file);
+                    rope.write_to(&mut writer)?;
+                    std::io::Write::flush(&mut writer)
+                })
             });
             let _ = tx.send(staged);
         });
@@ -2419,17 +2505,23 @@ impl Texterm {
                 Err(_) => Err(std::io::Error::other("Auto-save worker stopped")),
             };
             let job = self.saving.swap_remove(i);
+            if self.collaboration.owns(&job.path) {
+                continue;
+            }
             // Only publish if the same revision is still dirty, even after tab reordering.
             let Some(index) = self.buffers.iter().position(|b| {
                 b.dirty
                     && !b.review_snapshot
                     && b.path.as_ref() == Some(&job.path)
-                    && b.rope.is_instance(&job.rope)
+                    && b.rope().is_instance(&job.rope)
             }) else {
                 continue;
             };
             let result = staged
-                .and_then(|file| file.persist(&job.path).map_err(|e| e.error))
+                .and_then(|file| {
+                    let _writer = crate::collab::writer::ProjectWriter::local(&job.path)?;
+                    file.persist(&job.path).map_err(|e| e.error)
+                })
                 .and_then(|_| self.buffers[index].finish_save(job.path));
             match result {
                 Ok(()) => {
@@ -2448,6 +2540,10 @@ impl Texterm {
         }
     }
     fn autosave(&mut self, ctx: &Context) {
+        if self.figure.is_none() {
+            self.collaboration
+                .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+        }
         let away = !ctx.input(|i| i.focused) || self.show_pdf && PdfView::focused(ctx);
         if away && !self.focus_away && self.config.auto_save_on_focus_lost && self.active == 0 {
             self.queue_autosave();
@@ -2455,6 +2551,9 @@ impl Texterm {
         self.focus_away = away;
         let b = &self.buffers[0];
         if self.figure.is_some()
+            || b.path
+                .as_deref()
+                .is_some_and(|path| self.collaboration.owns(path))
             || !self.config.auto_save
             || !self.config.auto_save_on_pause
             || b.review_snapshot
@@ -2468,9 +2567,9 @@ impl Texterm {
         if self
             .autosave
             .as_ref()
-            .is_none_or(|(rope, _)| !rope.is_instance(&b.rope))
+            .is_none_or(|(rope, _)| !rope.is_instance(b.rope()))
         {
-            self.autosave = Some((b.rope.clone(), std::time::Instant::now()));
+            self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
         if let Some(wait) =
@@ -2766,7 +2865,7 @@ impl Texterm {
         let gutter = if show_numbers {
             ui.painter()
                 .layout_no_wrap(
-                    "0".repeat(buffer.rope.len_lines().to_string().len().max(3)),
+                    "0".repeat(buffer.rope().len_lines().to_string().len().max(3)),
                     font.clone(),
                     foreground,
                 )
@@ -2944,7 +3043,7 @@ impl Texterm {
                 );
             }
             let mut text = std::borrow::Cow::Borrowed(galley.text());
-            view.window(buffer.rope.line_to_char(first), text.chars().count());
+            view.window(buffer.rope().line_to_char(first), text.chars().count());
             let selection = CCursorRange {
                 primary: CCursor::new(view.visible(buffer.cursor)),
                 secondary: CCursor::new(view.visible(buffer.selection.unwrap_or(buffer.cursor))),
@@ -3058,7 +3157,7 @@ impl Texterm {
                         ui.ctx().request_repaint();
                     }
                 } else if interactive
-                    && end == buffer.rope.len_lines()
+                    && end == buffer.rope().len_lines()
                     && blank.is_positive()
                     && ui
                         .interact(blank, id.with("after_text"), egui::Sense::click())
@@ -3172,11 +3271,12 @@ impl Texterm {
                         .max(1.);
                     let column = ((pointer.x - output.galley_pos.x) / cell).floor() as usize;
                     let column = if jump.is_some() { 0 } else { column };
-                    let target = target.min(buffer.rope.len_lines() - 1);
+                    let target = target.min(buffer.rope().len_lines() - 1);
                     let position = card
                         .accent_target(buffer, local, height)
                         .unwrap_or_else(|| {
-                            (buffer.rope.line_to_char(target) + column).min(buffer.line_end(target))
+                            (buffer.rope().line_to_char(target) + column)
+                                .min(buffer.line_end(target))
                         });
                     if ui.input(|i| i.modifiers.ctrl)
                         && let Some(path) = buffer.path.clone()
@@ -3631,6 +3731,11 @@ impl Texterm {
             &self.bindings,
             resizing,
         );
+        if self.viewer.selected.is_none()
+            && let Some(text) = self.collaboration.overlay(&self.buffers)
+        {
+            PdfView::host_overlay(ui, canvas, text);
+        }
         use crate::pdf_viewer::ViewerEvent;
         if let Some(event) = toggle {
             match event {
@@ -3652,6 +3757,27 @@ impl Texterm {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        const HOST_WARNING: &str =
+            "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
+        if self.collaboration.pending().is_some() {
+            let modal=egui::Modal::new(Id::new("approve-compile")).show(ctx,|ui|{
+                ui.heading("Host compile approval");
+                ui.label(HOST_WARNING);
+                if self.collaboration.approving_rc(){
+                    ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
+                }
+                ui.horizontal(|ui|{
+                    if ui.button("Deny").clicked(){Some(false)}
+                    else if ui.button("Allow").clicked(){Some(true)}else{None}
+                }).inner
+            });
+            if let Some(allow) = modal.inner {
+                self.collaboration.confirm(allow)
+            } else if modal.should_close() {
+                self.collaboration.confirm(false)
+            }
+            return;
+        }
         if self.notices.is_none()
             && self.pending.is_none()
             && let Some(recovery) = &mut self.recovery
@@ -3738,12 +3864,29 @@ impl Texterm {
                 &mut self.settings_tab,
                 self.loaded,
                 &mut self.settings_models,
+                &mut self.collaboration,
             );
+            if draft.collab_enabled && draft.collab_host_compile {
+                egui::Area::new(Id::new("host-compile-warning"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_TOP, vec2(0., 6.))
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.colored_label(ui.visuals().warn_fg_color, HOST_WARNING);
+                        });
+                    });
+            }
             if previous != (draft.window_backdrop, draft.needs_alpha()) {
                 ui::styles::backdrop::apply(draft);
             }
             if let Some(action) = action {
                 match action {
+                    SettingsAction::StartServer => {
+                        self.collaboration
+                            .start(self.project.project_root.as_deref(), draft);
+                        ctx.request_repaint();
+                        return;
+                    }
                     SettingsAction::ClearProject => {
                         self.action(Action::CleanBuild, ctx);
                         ctx.request_repaint();
@@ -4119,6 +4262,7 @@ impl Texterm {
 
 impl eframe::App for Texterm {
     fn on_exit(&mut self) {
+        self.collaboration.stop();
         if let Some(build) = self.build.take() {
             build.control.cancel();
             while let Ok(event) = build.result.recv() {
@@ -4465,12 +4609,16 @@ impl eframe::App for Texterm {
         }
         self.reload(&ctx);
         let revision = self.project.revision;
-        if let Err(e) = self.project.poll(&ctx) {
-            self.notices = Some(message(
-                &self.strings.project_error,
-                "error",
-                &e.to_string(),
-            ));
+        match self.project.poll(&ctx) {
+            Ok(changed) if !changed.is_empty() => self.reload_sources(&changed),
+            Ok(_) => {}
+            Err(e) => {
+                self.notices = Some(message(
+                    &self.strings.project_error,
+                    "error",
+                    &e.to_string(),
+                ))
+            }
         }
         if revision != self.project.revision {
             self.resolve_document();
@@ -5111,6 +5259,57 @@ impl eframe::App for Texterm {
         if !self.can_save_version() {
             self.version_label = None;
             self.versions = None;
+        }
+        if !self.config.collab_enabled {
+            self.collaboration.stop();
+        }
+        let previous_error = self.collaboration.error;
+        self.collaboration
+            .poll(&ctx, self.project.project_root.as_deref());
+        if let Some(error) = self.collaboration.error
+            && previous_error != Some(error)
+        {
+            self.notices = Some(error.to_owned());
+        }
+        self.tree.collaboration(
+            self.collaboration.running(),
+            self.collaboration.tree_online(),
+        );
+        if let Some(changes) = self.collaboration.take_changes() {
+            for change in changes {
+                self.viewer.change(&change.old, change.new.as_deref());
+                if self.project.manual_main_tex.as_ref() == Some(&change.old) {
+                    self.project.manual_main_tex = change.new.clone();
+                }
+                for b in &mut self.buffers {
+                    if b.path.as_ref() == Some(&change.old) {
+                        b.path = change.new.clone();
+                        if b.path.is_none() {
+                            b.detach_shared_text();
+                            b.dirty = true;
+                        }
+                    }
+                }
+            }
+            if let Err(e) = self.project.refresh() {
+                self.report(&self.strings.project_error.clone(), &e.to_string());
+            }
+            self.resolve_document();
+        }
+        if let Some(main) = self.collaboration.take_pdf() {
+            self.project.main_tex = Some(main.clone());
+            self.build_cache = runner::Cache::new(main, runner::BuildMode::Full).ok();
+            self.sync_index = None;
+            self.viewer.selected = None;
+            self.show_pdf = self.loaded.pdf;
+            if let Some(pdf) = &mut self.pdf {
+                pdf.reload();
+            }
+        }
+        if std::mem::take(&mut self.collaboration.asset_reload)
+            && let Some(pdf) = &mut self.pdf
+        {
+            pdf.reload();
         }
         self.dialogs(&ctx);
         ctx.global_style_mut(|style| style.animation_time = animation_time);
@@ -5793,6 +5992,49 @@ mod tests {
     }
 
     #[test]
+    fn notify_reload_only_updates_clean_changed_sources() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx);
+        let mut app = Texterm::new(
+            &creation,
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ação.tex");
+        fs::write(&path, "original").unwrap();
+        app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+        app.buffers[0].move_to(8, false);
+        let changes = app.buffers[0].trace_mutations();
+        fs::write(&path, "ç ã é 🙂\r\nfim").unwrap();
+        let paths = std::collections::HashSet::from([path.clone()]);
+        app.reload_sources(&paths);
+        assert_eq!(
+            changes.try_recv().unwrap(),
+            (
+                crate::editor::buffer::MutationOrigin::ExternalReload,
+                1,
+                0..8,
+                "ç ã é 🙂\nfim".into()
+            )
+        );
+        assert!(!app.active().dirty);
+        assert_eq!(app.active().newline(), "\r\n");
+        app.reload_sources(&paths);
+        assert!(changes.try_recv().is_err());
+        app.buffers[0].move_to(0, false);
+        app.buffers[0].insert("🙂\n", 2);
+        fs::write(&path, "external").unwrap();
+        app.reload_sources(&paths);
+        assert_eq!(app.active().rope().to_string(), "🙂\r\nç ã é 🙂\r\nfim");
+        assert!(app.active().dirty);
+        app.buffers[0].undo();
+        assert!(!app.active().dirty);
+    }
+
+    #[test]
     fn autosave_only_commits_current_named_revision() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -5829,7 +6071,7 @@ mod tests {
         poll(&mut app);
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
-            app.buffers[0].rope.to_string()
+            app.buffers[0].rope().to_string()
         );
         assert!(!app.buffers[0].dirty);
         app.buffers[0].path = Some(root.path().join("missing/test.tex"));
@@ -5910,7 +6152,7 @@ mod tests {
         app.config.live_preview_strip = true;
         let source = "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ntext \\item x\r\n\\end{itemize}";
         app.restore_buffers(vec![DocumentBuffer::new(None, BufferKind::Tex, source)]);
-        assert_eq!(app.active().rope, source);
+        assert_eq!(*app.active().rope(), source);
         assert!(
             !app.config.inline_preview
                 && !app.config.live_preview_strip
@@ -6003,7 +6245,7 @@ mod tests {
                         }
                         assert_eq!(app.active().line(), 62 + step);
                         if step == 0 {
-                            assert_eq!(app.active().rope, source.as_str());
+                            assert_eq!(*app.active().rope(), source.as_str());
                         }
                         let mut origin = None;
                         let mut cursor = None;
@@ -6186,7 +6428,7 @@ tr\^es"
                 let expected = source.split_once("nica}").unwrap().0.chars().count() + 4;
                 assert_eq!(app.active().cursor, expected);
                 run(&mut app, vec![]).textures_delta.clear();
-                assert_eq!(app.active().rope, source.as_str());
+                assert_eq!(*app.active().rope(), source.as_str());
                 assert_eq!(app.active().line(), 12);
             }
         }
@@ -6220,7 +6462,7 @@ tr\^es"
                 ("antes ", "descaracterização", 300.),
                 ("antes descaracterização ", "incompreensibilidade", 170.),
             ] {
-                let start = app.buffers[0].rope.line_to_char(1) + prefix.chars().count();
+                let start = app.buffers[0].rope().line_to_char(1) + prefix.chars().count();
                 let span = start..start + word.chars().count();
                 crate::compiler::synctex::apply_jump(&mut app.buffers[0], span.clone(), true);
                 let mut full_output = ctx.run_ui(
@@ -6237,7 +6479,7 @@ tr\^es"
                 );
                 full_output.textures_delta.clear();
                 let selected = app.buffers[0].selected();
-                assert_eq!(app.buffers[0].rope.slice(selected.clone()), word);
+                assert_eq!(app.buffers[0].rope().slice(selected.clone()), word);
                 let mut painted = Vec::new();
                 let mut expected = Vec::new();
                 for shape in &full_output.shapes {
@@ -6402,7 +6644,7 @@ tr\^es"
         run(&mut app, vec![button(false)]);
         assert_eq!(app.active().line(), 1);
         assert_eq!(app.layout_cache.top(5), 5. * app.layout_cache.base_height());
-        assert_eq!(app.active().rope, source);
+        assert_eq!(*app.active().rope(), source);
 
         let source = format!(
             "first\n\\begin{{lstlisting}}\n{}\\end{{lstlisting}}\nlast",
@@ -6721,7 +6963,7 @@ tr\^es"
         run(&mut app, vec![]);
         assert_eq!(app.active().path.as_ref(), Some(&child));
         assert_eq!(app.project.main_tex, Some(main));
-        assert_eq!(app.active().rope.char(app.active().cursor), '🙂');
+        assert_eq!(app.active().rope().char(app.active().cursor), '🙂');
         assert!(app.layout_cache.scroll > 0.);
         assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
     }
@@ -7333,7 +7575,7 @@ Second page.
         app.buffers[0].insert("unsaved", 4);
         app.project_request(Request::Folder);
         assert!(matches!(app.pending, Some(Pending::Folder)));
-        assert_eq!(app.buffers[0].rope.to_string(), "unsaved");
+        assert_eq!(app.buffers[0].rope().to_string(), "unsaved");
     }
     #[test]
     fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
@@ -7370,7 +7612,7 @@ Second page.
             &mut app,
             vec![key(Key::C, Modifiers::CTRL | Modifiers::SHIFT)],
         );
-        assert_eq!(app.active().rope.slice(app.active().selected()), "red");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "red");
         run(
             &mut app,
             vec![
@@ -7380,13 +7622,13 @@ Second page.
                 tab(),
             ],
         );
-        assert_eq!(app.active().rope.to_string(), r"\textcolor{blue}{XYZ}");
+        assert_eq!(app.active().rope().to_string(), r"\textcolor{blue}{XYZ}");
         assert_eq!(app.active().cursor, app.active().len());
         assert!(app.tabstops.is_none());
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$");
         app.buffers[0].move_to(1, false);
         run(&mut app, vec![Event::Text("a_".into()), tab()]);
-        assert_eq!(app.active().rope.to_string(), "$a_{}");
+        assert_eq!(app.active().rope().to_string(), "$a_{}");
         assert_eq!(app.active().cursor, 5);
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
         run(
@@ -7397,16 +7639,16 @@ Second page.
                 Event::Text("y".into()),
             ],
         );
-        assert_eq!(app.active().rope.to_string(), r"$\frac{x^2}{y}$");
+        assert_eq!(app.active().rope().to_string(), r"$\frac{x^2}{y}$");
         run(&mut app, vec![key(Key::Tab, Modifiers::SHIFT)]);
-        assert_eq!(app.active().rope.slice(app.active().selected()), "x^2");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "x^2");
         run(&mut app, vec![tab(), tab(), tab()]);
         assert!(app.tabstops.is_none());
         assert_eq!(app.active().cursor, app.active().len());
         run(&mut app, vec![Event::Text(" mk".into())]);
-        assert_eq!(app.active().rope.to_string(), r"$\frac{x^2}{y}$ $$");
+        assert_eq!(app.active().rope().to_string(), r"$\frac{x^2}{y}$ $$");
         run(&mut app, vec![key(Key::Z, Modifiers::CTRL)]);
-        assert_eq!(app.active().rope.to_string(), r"$\frac{x^2}{y}$ mk");
+        assert_eq!(app.active().rope().to_string(), r"$\frac{x^2}{y}$ mk");
         assert!(app.tabstops.is_none());
         app.config.editor_mode = "vim".into();
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$words$");
@@ -7414,10 +7656,10 @@ Second page.
         app.buffers[0].move_to(6, true);
         app.vim.mode = VimMode::Visual;
         run(&mut app, vec![tab()]);
-        assert_eq!(app.active().rope.to_string(), "$$");
+        assert_eq!(app.active().rope().to_string(), "$$");
         run(&mut app, vec![Event::Text("sq".into()), tab()]);
-        assert_eq!(app.active().rope.to_string(), r"$\sqrt{words}$");
-        assert_eq!(app.active().rope.slice(app.active().selected()), "words");
+        assert_eq!(app.active().rope().to_string(), r"$\sqrt{words}$");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "words");
         assert_eq!(app.vim.mode, VimMode::Insert);
         run(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
         assert_eq!(app.vim.mode, VimMode::Normal);
@@ -7442,15 +7684,15 @@ Second page.
             run(&mut app, vec![Event::PointerMoved(end)]);
             run(&mut app, vec![pointer(end, false)]);
             assert_eq!(app.vim.mode, VimMode::Visual);
-            assert_eq!(app.active().rope.slice(app.active().selected()), "words");
+            assert_eq!(app.active().rope().slice(app.active().selected()), "words");
             run(&mut app, vec![tab(), Event::Text("s".into())]);
             assert_eq!(
                 app.active().snippet_session.stashed_visual.as_deref(),
                 Some("words")
             );
             run(&mut app, vec![Event::Text("q".into()), tab()]);
-            assert_eq!(app.active().rope.to_string(), r"\sqrt{words}");
-            assert_eq!(app.active().rope.slice(app.active().selected()), "words");
+            assert_eq!(app.active().rope().to_string(), r"\sqrt{words}");
+            assert_eq!(app.active().rope().slice(app.active().selected()), "words");
             run(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
         }
     }
@@ -7553,7 +7795,7 @@ Second page.
         render(&mut app, tap(Key::F9));
         assert!(!app.chat.as_ref().unwrap().open);
         render(&mut app, vec![Event::Text("editor".into())]);
-        assert_eq!(app.active().rope, "editor");
+        assert_eq!(*app.active().rope(), "editor");
     }
 
     #[test]
@@ -7613,7 +7855,7 @@ Second page.
         );
         assert_eq!(app.active().selected(), 8..10);
         run(&mut app, vec![key(Key::B, Modifiers::CTRL)]);
-        assert_eq!(app.active().rope.to_string(), "alpha be\\textbf{ta}");
+        assert_eq!(app.active().rope().to_string(), "alpha be\\textbf{ta}");
 
         let rect = ctx.read_response(app.editor_id()).unwrap().rect;
         let pos = rect.min + vec2(1.0, 6.0);
@@ -7626,13 +7868,13 @@ Second page.
         run(&mut app, vec![Event::PointerMoved(pos), pointer(true)]);
         run(&mut app, vec![pointer(false)]);
         run(&mut app, vec![Event::Text("X".into())]);
-        assert_eq!(app.active().rope.to_string(), "Xalpha be\\textbf{ta}");
+        assert_eq!(app.active().rope().to_string(), "Xalpha be\\textbf{ta}");
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "a\r\nβcd");
         app.buffers[0].move_to(5, false);
         run(&mut app, vec![Event::Text("X".into())]);
-        assert_eq!(app.active().rope.to_string(), "a\r\nβcXd");
+        assert_eq!(app.active().rope().to_string(), "a\r\nβcXd");
         run(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
-        assert_eq!(app.active().rope.to_string(), "a\r\nβcd");
+        assert_eq!(app.active().rope().to_string(), "a\r\nβcd");
         assert_eq!(app.active().cursor, 5);
         let rect = ctx.read_response(app.editor_id()).unwrap().rect;
         let font = FontId::new(app.config.editor_font_size, app.font.clone());
@@ -7653,7 +7895,7 @@ Second page.
         run(&mut app, vec![press(false)]);
         assert_eq!(app.active().cursor, 5);
         run(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
-        assert_eq!(app.active().rope.to_string(), "a\r\nβd");
+        assert_eq!(app.active().rope().to_string(), "a\r\nβd");
         app.buffers[0] = DocumentBuffer::new(
             None,
             BufferKind::Tex,
@@ -7697,12 +7939,12 @@ Second page.
             vec![key(Key::N, Modifiers::CTRL), key(Key::Tab, Modifiers::NONE)],
         );
         assert_eq!(
-            app.active().rope.to_string(),
+            app.active().rope().to_string(),
             "\\begin{align*}\n    \n\\end{align*}"
         );
         run(&mut app, vec![key(Key::Tab, Modifiers::SHIFT)]);
         assert_eq!(
-            app.active().rope.to_string(),
+            app.active().rope().to_string(),
             "\\begin{align*}\n\n\\end{align*}"
         );
         run(&mut app, vec![key(Key::Comma, Modifiers::CTRL)]);
@@ -7766,7 +8008,7 @@ Second page.
         assert!(!path.exists());
         run(&mut app, vec![key(Key::Tab, Modifiers::NONE)]);
         assert!(path.exists());
-        assert_eq!(app.active().rope.slice(app.active().selected()), "0.5");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "0.5");
         run(&mut app, vec![key(Key::Tab, Modifiers::NONE)]);
         assert_eq!(app.active().cursor, app.active().len());
         app.config.inline_preview = true;
@@ -7775,7 +8017,7 @@ Second page.
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, doc);
         app.focus_editor = true;
         run(&mut app, vec![]);
-        assert_eq!(app.active().rope, doc);
+        assert_eq!(*app.active().rope(), doc);
         let rect = ctx.read_response(app.editor_id()).unwrap().rect;
         let target = rect.min
             + vec2(
@@ -7794,7 +8036,7 @@ Second page.
         app.buffers[0].move_to(12, false);
         run(&mut app, vec![]);
         assert_eq!(app.active().cursor, 12);
-        assert_eq!(app.active().rope, doc);
+        assert_eq!(*app.active().rope(), doc);
         let main = root.path().join("main.tex");
         let chapter = root.path().join("chapter.tex");
         fs::write(&main, r"\documentclass{book}\input{chapter}").unwrap();
@@ -7841,7 +8083,7 @@ Second page.
         run(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
         assert!(app.image_conflict.is_none());
         assert_eq!(
-            app.active().rope.slice(app.active().selected()),
+            app.active().rope().slice(app.active().selected()),
             "images/figure.png"
         );
         run(&mut app, vec![key(Key::Tab, Modifiers::NONE)]);
@@ -7849,7 +8091,7 @@ Second page.
         run(&mut app, vec![Event::Text("revised".into())]);
         run(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
         assert!(app.image_conflict.is_none());
-        assert_eq!(app.active().rope.slice(app.active().selected()), "0.5");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "0.5");
         let renamed = root.path().join("images/revised.png");
         assert!(renamed.exists());
         app.finish(Pending::CloseBuffer, &ctx);
@@ -7879,7 +8121,7 @@ Second page.
             },
             &ctx,
         );
-        assert_eq!(app.active().rope.slice(app.active().selected()), "ação");
+        assert_eq!(app.active().rope().slice(app.active().selected()), "ação");
         assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
     }
 

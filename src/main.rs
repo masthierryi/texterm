@@ -2,6 +2,8 @@
 
 mod app;
 mod benchmark;
+#[path = "collab/host.rs"]
+pub mod collab;
 mod compiler;
 mod config;
 mod editor;
@@ -50,13 +52,24 @@ fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
         #[cfg(all(windows, not(debug_assertions)))]
-        if flag == "--bench" || flag == "--version" || flag == "--check-fast-mode" {
+        if flag == "--bench"
+            || flag == "--version"
+            || flag == "--check-fast-mode"
+            || flag == "serve"
+        {
             #[link(name = "kernel32")]
             unsafe extern "system" {
                 fn AttachConsole(process_id: u32) -> i32;
             }
             // Release GUI binaries need to attach to the invoking terminal.
             unsafe { AttachConsole(u32::MAX) };
+        }
+        if flag == "serve" {
+            if let Err(error) = collab::run(args) {
+                eprintln!("texterm serve: {error}");
+                std::process::exit(1);
+            }
+            return Ok(());
         }
         if flag == "--version" {
             println!("texterm {}", env!("CARGO_PKG_VERSION"));

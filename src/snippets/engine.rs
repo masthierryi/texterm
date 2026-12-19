@@ -60,7 +60,7 @@ impl Frame {
                 return false;
             }
             let value =
-                value.get_or_insert_with(|| b.rope.slice(self.active().clone()).to_string());
+                value.get_or_insert_with(|| b.rope().slice(self.active().clone()).to_string());
             let stem;
             let value = if label {
                 stem = Path::new(&value.replace('\\', "/"))
@@ -72,7 +72,7 @@ impl Frame {
             } else {
                 &*value
             };
-            if b.rope.slice(mirror.clone()) != value.as_str() {
+            if b.rope().slice(mirror.clone()) != value.as_str() {
                 let saved = (b.cursor, b.selection);
                 let change = value.chars().count() as isize - mirror.len() as isize;
                 // Join the originating edit's undo transaction.
@@ -94,6 +94,44 @@ pub struct Tabstops {
     frames: Vec<Frame>,
 }
 impl Tabstops {
+    pub(crate) fn ranges(&self) -> impl Iterator<Item = &Range<usize>> {
+        self.frames
+            .iter()
+            .flat_map(|frame| frame.fields.iter().map(|(_, range)| range))
+    }
+
+    /// Resolve every occurrence in the same order as ranges(), including
+    /// mirrors and parent frames. Never promote a mirror to a deleted primary.
+    pub(crate) fn rebase(
+        &mut self,
+        length: usize,
+        mut resolve: impl FnMut() -> Option<Range<usize>>,
+    ) -> bool {
+        for frame in &mut self.frames {
+            let mut indices = Vec::with_capacity(frame.fields.len());
+            let mut kept = 0;
+            frame.fields.retain_mut(|(_, range)| {
+                let mapped = resolve().filter(|r| r.start <= r.end && r.end <= length);
+                indices.push(mapped.as_ref().map(|_| kept));
+                if let Some(mapped) = mapped {
+                    *range = mapped;
+                    kept += 1;
+                    true
+                } else {
+                    false
+                }
+            });
+            let Some(active) = indices[frame.order[frame.current]] else {
+                // The active field vanished. The caller discards this session.
+                return false;
+            };
+            frame.order = frame.order.iter().filter_map(|&i| indices[i]).collect();
+            frame.current = frame.order.iter().position(|&i| i == active).unwrap();
+            frame.length = length;
+        }
+        true
+    }
+
     pub fn start(
         b: &mut DocumentBuffer,
         active: Range<usize>,
@@ -224,15 +262,15 @@ pub(super) fn expand(
     {
         return None;
     }
-    let line_start = b.rope.line_to_char(b.rope.char_to_line(selected.start));
+    let line_start = b.rope().line_to_char(b.rope().char_to_line(selected.start));
     let first = line_start.max(limit);
     if first > selected.start {
         return None;
     }
-    let prefix = b.rope.slice(first..selected.start).to_string();
+    let prefix = b.rope().slice(first..selected.start).to_string();
     let balanced = if auto
         && prefix.ends_with(")/")
-        && eval_context("math() and not comment()", &b.rope, selected.start - 1)
+        && eval_context("math() and not comment()", b.rope(), selected.start - 1)
     {
         fraction(&prefix, first)
     } else {
@@ -248,14 +286,14 @@ pub(super) fn expand(
             .rev()
             .filter(|d| !auto || d.automatic)
             .filter_map(|d| {
-                let (start, groups) = d.matches(&prefix, &b.rope, first)?;
+                let (start, groups) = d.matches(&prefix, b.rope(), first)?;
                 Some((start, d, groups))
             })
             .min_by_key(|(start, _, _)| *start)?;
         image_label = matches!(def.trigger.as_str(), "img" | "fig")
             && def.body.contains(r"\label{fig:${4:image}}");
         let indent: String = b
-            .rope
+            .rope()
             .slice(line_start..start)
             .chars()
             .take_while(|c| matches!(c, ' ' | '\t'))
@@ -265,7 +303,7 @@ pub(super) fn expand(
             b.snippet_session
                 .stashed_visual
                 .take()
-                .unwrap_or_else(|| b.rope.slice(selected.clone()).to_string())
+                .unwrap_or_else(|| b.rope().slice(selected.clone()).to_string())
         } else {
             String::new()
         };
@@ -389,7 +427,7 @@ impl Figure {
         }
     }
     pub fn cancel(self, b: &mut DocumentBuffer) {
-        *b = self.original;
+        b.rollback(self.original);
     }
     pub fn contains(&self, b: &DocumentBuffer) -> bool {
         let r = b.selected();
@@ -416,7 +454,7 @@ impl Figure {
         }
         if let Some(span) = &mut self.label {
             let path = b
-                .rope
+                .rope()
                 .slice(self.path.clone())
                 .to_string()
                 .replace('\\', "/");
@@ -424,7 +462,7 @@ impl Figure {
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy();
-            if b.rope.slice(span.clone()) != stem.as_ref() {
+            if b.rope().slice(span.clone()) != stem.as_ref() {
                 let cursor = (b.cursor, b.selection);
                 b.edit(span.clone(), &stem);
                 span.end = b.cursor;
@@ -438,7 +476,7 @@ impl Figure {
         true
     }
     fn name(&self, b: &DocumentBuffer) -> io::Result<String> {
-        let raw = b.rope.slice(self.path.clone()).to_string();
+        let raw = b.rope().slice(self.path.clone()).to_string();
         let mut name = raw.trim().replace('\\', "/");
         if name.is_empty()
             || name.ends_with('/')
@@ -466,7 +504,7 @@ impl Figure {
         rename: Option<&str>,
         overwrite: bool,
     ) -> io::Result<Tabstops> {
-        let raw = b.rope.slice(self.path.clone()).to_string();
+        let raw = b.rope().slice(self.path.clone()).to_string();
         let mut name = self.name(b)?;
         if let Some(filename) = rename {
             let filename = filename.trim();
@@ -558,7 +596,7 @@ mod tests {
         ] {
             let mut b = buffer(if input.starts_with('$') { "$" } else { "" });
             type_in(&store, &mut b, &mut None, input.trim_start_matches('$'));
-            assert_eq!(b.rope.to_string(), expected, "{input}");
+            assert_eq!(b.rope().to_string(), expected, "{input}");
         }
     }
     #[test]
@@ -569,21 +607,24 @@ mod tests {
         let mut b = buffer("");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "wrapmk//xsr");
-        assert_eq!(b.rope.to_string(), r"[$\frac{x^2}{}$] $\frac{x^2}{}$ ()");
+        assert_eq!(b.rope().to_string(), r"[$\frac{x^2}{}$] $\frac{x^2}{}$ ()");
         assert!(session.as_mut().unwrap().advance(&mut b));
         type_in(&store, &mut b, &mut session, "β");
         let stops = session.as_mut().unwrap();
         assert!(stops.navigate(&mut b, true));
-        assert_eq!(b.rope.slice(b.selected()), "x^2");
+        assert_eq!(b.rope().slice(b.selected()), "x^2");
         assert!(stops.advance(&mut b));
-        assert_eq!(b.rope.slice(b.selected()), "β");
+        assert_eq!(b.rope().slice(b.selected()), "β");
         assert!(stops.advance(&mut b)); // Leave the fraction.
-        assert_eq!(b.rope.char(b.cursor), '$');
+        assert_eq!(b.rope().char(b.cursor), '$');
         assert!(stops.advance(&mut b)); // Leave inline math.
-        assert_eq!(b.rope.char(b.cursor), ']');
+        assert_eq!(b.rope().char(b.cursor), ']');
         assert!(stops.advance(&mut b));
         type_in(&store, &mut b, &mut session, "δ");
-        assert_eq!(b.rope.to_string(), r"[$\frac{x^2}{β}$] $\frac{x^2}{β}$ (δ)");
+        assert_eq!(
+            b.rope().to_string(),
+            r"[$\frac{x^2}{β}$] $\frac{x^2}{β}$ (δ)"
+        );
         let stops = session.as_mut().unwrap();
         assert!(stops.advance(&mut b));
         assert!(stops.finished());
@@ -595,12 +636,12 @@ mod tests {
         let mut b = buffer("$λ + (a + (b + c))");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "/");
-        assert_eq!(b.rope.to_string(), r"$λ + \frac{a + (b + c)}{}");
+        assert_eq!(b.rope().to_string(), r"$λ + \frac{a + (b + c)}{}");
         assert_eq!(b.cursor, b.len() - 1);
         b.undo();
-        assert_eq!(b.rope.to_string(), "$λ + (a + (b + c))/");
+        assert_eq!(b.rope().to_string(), "$λ + (a + (b + c))/");
         b.redo();
-        assert_eq!(b.rope.to_string(), r"$λ + \frac{a + (b + c)}{}");
+        assert_eq!(b.rope().to_string(), r"$λ + \frac{a + (b + c)}{}");
         for text in ["(x)/", "$x)/", "$a\n(b))/"] {
             assert!(store.expand(&mut buffer(text), true).is_none());
         }
@@ -614,20 +655,30 @@ snippet "wrap" "Wrap text" "w"
 endsnippet"#,
         );
         let mut b = buffer("wrapαβ");
+        let changes = b.trace_mutations();
         b.move_to(4, true);
         let mut stops = store.expand(&mut b, false).unwrap();
-        assert_eq!(b.rope.to_string(), "# αβ été/été/");
+        assert_eq!(b.rope().to_string(), "# αβ été/été/");
         b.insert("新", 4);
         assert!(stops.sync(&mut b));
-        assert_eq!(b.rope.to_string(), "# αβ 新/新/");
+        assert_eq!(b.rope().to_string(), "# αβ 新/新/");
+        let edits = changes.try_iter().collect::<Vec<_>>();
+        assert_eq!(edits.len(), 3);
+        assert_eq!(edits[0].2, 0..6);
+        assert_eq!(edits[2].3, "新");
+        assert!(
+            edits
+                .iter()
+                .all(|edit| edit.0 == crate::editor::buffer::MutationOrigin::LocalUser)
+        );
         b.undo();
-        assert_eq!(b.rope.to_string(), "# αβ été/été/");
+        assert_eq!(b.rope().to_string(), "# αβ été/été/");
         b.undo();
-        assert_eq!(b.rope.to_string(), "wrapαβ");
+        assert_eq!(b.rope().to_string(), "wrapαβ");
         assert!(store.expand(&mut buffer("xwrap"), false).is_none());
         let mut b = buffer("wrap");
         store.expand(&mut b, false).unwrap();
-        assert_eq!(b.rope.to_string(), "#  été/été/");
+        assert_eq!(b.rope().to_string(), "#  été/été/");
     }
     #[test]
     fn vim_insert_and_escape_and_disabled_snippets() {
@@ -644,7 +695,7 @@ endsnippet"#,
             &store,
             &mut session,
         );
-        assert_eq!(b.rope.to_string(), "$x^2$");
+        assert_eq!(b.rope().to_string(), "$x^2$");
         assert!(session.is_some());
         handle(
             &mut vim,
@@ -670,7 +721,7 @@ endsnippet"#,
             &store,
             &mut session,
         );
-        assert_eq!(b.rope.to_string(), "$xsr$");
+        assert_eq!(b.rope().to_string(), "$xsr$");
         config.snippets_enabled = false;
         handle(
             &mut StandardKeyHandler::default(),
@@ -680,21 +731,21 @@ endsnippet"#,
             &store,
             &mut session,
         );
-        assert_eq!(b.rope.to_string(), "$xsrsr$");
+        assert_eq!(b.rope().to_string(), "$xsrsr$");
     }
     #[test]
     fn image_path_initializes_an_editable_label() {
         let mut b = buffer("img");
         let mut session = SnippetStore::parse(DEFAULT).expand(&mut b, false).unwrap();
-        assert_eq!(b.rope.slice(b.selected()), "images/image.png");
+        assert_eq!(b.rope().slice(b.selected()), "images/image.png");
         b.replace(b.selected(), "images/plot.png");
         for _ in 0..3 {
             assert!(session.advance(&mut b));
         }
-        assert_eq!(b.rope.slice(b.selected()), "plot");
+        assert_eq!(b.rope().slice(b.selected()), "plot");
         b.replace(b.selected(), "alternate");
         assert!(session.advance(&mut b));
-        assert!(b.rope.to_string().contains("images/plot.png"));
+        assert!(b.rope().to_string().contains("images/plot.png"));
     }
     fn pixels() -> arboard::ImageData<'static> {
         arboard::ImageData {
@@ -714,11 +765,11 @@ endsnippet"#,
             &Strings::default(),
             pixels(),
         );
-        assert!(b.rope.slice(b.selected()).to_string().starts_with("img_"));
+        assert!(b.rope().slice(b.selected()).to_string().starts_with("img_"));
         f.select(&mut b);
         b.replace(b.selected(), "figures/plot");
         assert!(f.sync(&mut b));
-        assert!(b.rope.to_string().contains(r"\label{fig:plot}"));
+        assert!(b.rope().to_string().contains(r"\label{fig:plot}"));
         assert!(!root.path().join("figures").exists());
         let mut stops = f.commit(&mut b).unwrap();
         assert_eq!(
@@ -728,24 +779,25 @@ endsnippet"#,
                 .as_raw(),
             &[1, 2, 3, 255]
         );
-        assert_eq!(b.rope.slice(b.selected()), "0.5");
+        assert_eq!(b.rope().slice(b.selected()), "0.5");
         assert!(
-            b.rope
+            b.rope()
                 .to_string()
                 .contains(r"width=0.5\linewidth]{figures/plot.png}")
         );
         b.replace(b.selected(), "3cm");
         assert!(stops.advance(&mut b));
-        assert_eq!(b.rope.slice(b.selected()), "Caption");
+        assert_eq!(b.rope().slice(b.selected()), "Caption");
         assert!(stops.advance(&mut b));
-        assert_eq!(b.rope.slice(b.selected()), "plot");
+        assert_eq!(b.rope().slice(b.selected()), "plot");
         assert!(stops.advance(&mut b));
-        assert_eq!(b.rope.slice(b.cursor..), "a\r\nb");
+        assert_eq!(b.rope().slice(b.cursor..), "a\r\nb");
     }
     #[test]
     fn cancel_restores_selection_and_writes_nothing() {
         let root = tempfile::tempdir().unwrap();
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "original");
+        let changes = b.trace_mutations();
         b.move_to(4, true);
         let f = Figure::insert(
             &mut b,
@@ -755,7 +807,11 @@ endsnippet"#,
             pixels(),
         );
         f.cancel(&mut b);
-        assert_eq!(b.rope.slice(b.selected()), "orig");
+        use crate::editor::buffer::MutationOrigin::*;
+        assert_eq!(changes.try_recv().unwrap().0, LocalUser);
+        let (origin, revision, _, text) = changes.try_recv().unwrap();
+        assert_eq!((origin, revision, text.as_str()), (Rollback, 2, "original"));
+        assert_eq!(b.rope().slice(b.selected()), "orig");
         assert!(!b.dirty);
         assert_eq!(root.path().read_dir().unwrap().count(), 0);
     }
@@ -786,9 +842,9 @@ endsnippet"#,
         assert!(f.resolve(&mut b, Some("a_1.png"), false).is_err());
         assert!(f.resolve(&mut b, Some("../unsafe"), false).is_err());
         f.resolve(&mut b, Some(&conflict.filename), false).unwrap();
-        assert_eq!(b.rope.slice(b.selected()), "0.5");
-        assert!(b.rope.to_string().contains(r"\label{fig:a_2}"));
-        assert!(b.rope.to_string().contains("images/a_2.png"));
+        assert_eq!(b.rope().slice(b.selected()), "0.5");
+        assert!(b.rope().to_string().contains(r"\label{fig:a_2}"));
+        assert!(b.rope().to_string().contains("images/a_2.png"));
         assert_eq!(b.session_created_images.len(), 1);
         b.discard_images().unwrap();
         assert!(!root.join("images/a_2.png").exists());
@@ -811,7 +867,7 @@ endsnippet"#,
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
         let mut f = pending(&mut b, root);
         f.resolve(&mut b, None, true).unwrap();
-        assert_eq!(b.rope.slice(b.selected()), "0.5");
+        assert_eq!(b.rope().slice(b.selected()), "0.5");
         assert!(b.session_created_images.is_empty());
         b.discard_images().unwrap();
         assert_eq!(

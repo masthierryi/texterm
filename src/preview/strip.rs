@@ -115,11 +115,11 @@ impl Strip {
                 let range = &mut self.ranges[*id];
                 let end = range
                     .end
-                    .saturating_add(b.rope.len_chars())
+                    .saturating_add(b.rope().len_chars())
                     .saturating_sub(old.len_chars());
                 if range.start < b.cursor
                     && b.cursor < end
-                    && b.rope
+                    && b.rope()
                         .get_slice(range.start..end)
                         .is_some_and(|s| blocks(s).next() == Some(0..s.len_chars()))
                 {
@@ -128,7 +128,7 @@ impl Strip {
                     self.current = None;
                 }
             }
-            self.source = Some(b.rope.clone());
+            self.source = Some(b.rope().clone());
             self.due = Some(now + Duration::from_millis(100));
         }
         if let Some(due) = self.due {
@@ -139,7 +139,7 @@ impl Strip {
                 });
             }
             self.ranges.clear();
-            self.ranges.extend(blocks(b.rope.slice(..)));
+            self.ranges.extend(blocks(b.rope().slice(..)));
             self.current = None;
             self.due = None;
         }
@@ -148,7 +148,7 @@ impl Strip {
             return false;
         };
         if self.current.as_ref().is_none_or(|(id, _)| *id != i) {
-            let mut text = b.rope.slice(range.clone()).to_string();
+            let mut text = b.rope().slice(range.clone()).to_string();
             if text.starts_with('$') && !text.starts_with("$$") {
                 text = format!("${}$", text);
             }

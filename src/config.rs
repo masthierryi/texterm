@@ -10,6 +10,11 @@ use std::{
 pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 
 # Modules loaded on startup
+collab_enabled = false
+collab_bind_mode = "Localhost"
+collab_port = 8420
+collab_host_compile = false
+allow_latexmkrc = false
 git_enabled = true
 pdf_viewer_enabled = true
 fast_mode_enabled = true
@@ -469,9 +474,22 @@ pub enum TabSizing {
     EqualWidth,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CollabBindMode {
+    #[default]
+    Localhost,
+    Tailscale,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub collab_enabled: bool,
+    pub collab_bind_mode: CollabBindMode,
+    pub collab_port: u16,
+    pub collab_host_compile: bool,
+    pub allow_latexmkrc: bool,
+    pub collab_data_dir: Option<PathBuf>,
     pub git_enabled: bool,
     pub pdf_viewer_enabled: bool,
     pub fast_mode_enabled: bool,
@@ -626,6 +644,12 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            collab_enabled: false,
+            collab_bind_mode: CollabBindMode::Localhost,
+            collab_port: 8420,
+            collab_host_compile: false,
+            allow_latexmkrc: false,
+            collab_data_dir: None,
             git_enabled: true,
             pdf_viewer_enabled: true,
             fast_mode_enabled: true,
@@ -868,6 +892,7 @@ pub fn config_path() -> PathBuf {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Modules {
+    pub collab: bool,
     pub ai: bool,
     pub git: bool,
     pub pdf: bool,
@@ -933,6 +958,7 @@ impl Config {
     }
     pub fn modules(&self) -> Modules {
         Modules {
+            collab: self.collab_enabled,
             ai: self.ai_enabled,
             git: self.git_enabled,
             pdf: self.pdf_viewer_enabled,
@@ -1386,6 +1412,34 @@ impl ConfigWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collaboration_settings_exclude_credentials() {
+        for source in ["", DEFAULT_CONFIG] {
+            let c = Config::parse(source).unwrap();
+            assert!(!c.modules().collab && !c.collab_host_compile && !c.allow_latexmkrc);
+            assert_eq!(c.collab_bind_mode, CollabBindMode::Localhost);
+            assert_eq!(c.collab_port, 8420);
+            assert_eq!(c.collab_data_dir, None);
+        }
+        let mut c = Config::parse(
+            "collab_token='secret-test'\ncollab_invite='texterm://example#secret-test'",
+        )
+        .unwrap();
+        c.collab_enabled = true;
+        c.collab_bind_mode = CollabBindMode::Tailscale;
+        c.collab_port = 9001;
+        c.collab_host_compile = true;
+        c.allow_latexmkrc = true;
+        c.collab_data_dir = Some("ç ã é 😀".into());
+        let saved = toml::to_string(&c).unwrap();
+        assert!(!saved.contains("secret-test") && !saved.contains("texterm://"));
+        let loaded = Config::parse(&saved).unwrap();
+        assert!(loaded.modules().collab && loaded.collab_host_compile && loaded.allow_latexmkrc);
+        assert_eq!(loaded.collab_bind_mode, c.collab_bind_mode);
+        assert_eq!(loaded.collab_port, 9001);
+        assert_eq!(loaded.collab_data_dir, c.collab_data_dir);
+    }
 
     #[test]
     fn history_defaults_and_overrides_round_trip() {

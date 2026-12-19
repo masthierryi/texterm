@@ -5,6 +5,7 @@ use crate::{
 use egui::Ui;
 use std::path::{Path, PathBuf};
 pub enum Request {
+    Initialize,
     Main(Option<PathBuf>),
     Open(PathBuf),
     CopyInto(PathBuf, PathBuf),
@@ -15,6 +16,8 @@ pub enum Request {
 }
 #[derive(Default)]
 pub struct Tree {
+    hosting: bool,
+    offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
     selected: Option<PathBuf>,
     focus: bool,
@@ -24,11 +27,23 @@ pub struct Tree {
     pub edit: Option<(Operation, PathBuf, String)>,
 }
 impl Tree {
+    pub fn collaboration(&mut self, hosting: bool, online: bool) {
+        self.hosting = hosting;
+        self.offline = hosting && !online;
+        if self.offline {
+            self.edit = None;
+            self.overwrite = None;
+        }
+    }
+
     pub fn focus_id() -> egui::Id {
         egui::Id::new("project_tree_focus")
     }
 
     fn transfer(&mut self, key: egui::Key, path: &Path, dir: bool, root: bool) -> Option<Request> {
+        if self.hosting {
+            return None;
+        }
         let (source, destination) = match key {
             egui::Key::C if !root => {
                 self.clipboard = Some(path.to_owned());
@@ -131,7 +146,13 @@ impl Tree {
             if !create && root {
                 continue;
             }
-            if super::widgets::item(ui, label).clicked() {
+            let enabled =
+                !(self.offline || self.hosting && (op == Operation::Folder || dir && !create));
+            if ui
+                .add_enabled_ui(enabled, |ui| super::widgets::item(ui, label))
+                .inner
+                .clicked()
+            {
                 let base = if create && !dir {
                     path.parent().unwrap()
                 } else {
@@ -154,13 +175,16 @@ impl Tree {
             if root && key != egui::Key::V {
                 continue;
             }
-            ui.add_enabled_ui(key != egui::Key::V || self.clipboard.is_some(), |ui| {
-                if super::widgets::item(ui, label).clicked() {
-                    *request = self.transfer(key, path, dir, root);
-                    ui.memory_mut(|m| m.request_focus(Self::focus_id()));
-                    ui.close();
-                }
-            });
+            ui.add_enabled_ui(
+                !self.hosting && (key != egui::Key::V || self.clipboard.is_some()),
+                |ui| {
+                    if super::widgets::item(ui, label).clicked() {
+                        *request = self.transfer(key, path, dir, root);
+                        ui.memory_mut(|m| m.request_focus(Self::focus_id()));
+                        ui.close();
+                    }
+                },
+            );
         }
         if !dir && crate::project::tex(path) {
             if super::widgets::item(ui, &s.set_main).clicked() {
@@ -178,6 +202,9 @@ impl Tree {
         }
     }
     fn begin(&mut self, op: Operation, path: &Path, name: String) {
+        if self.offline {
+            return;
+        }
         if matches!(op, Operation::File | Operation::Folder) {
             self.expanded.insert(path.to_owned());
         }
@@ -222,7 +249,8 @@ impl Tree {
         }
     }
     fn drop_on(&mut self, r: &egui::Response, dir: &Path, req: &mut Option<Request>) {
-        if let Some(src) = r.dnd_release_payload::<PathBuf>()
+        if !self.offline
+            && let Some(src) = r.dnd_release_payload::<PathBuf>()
             && src.parent() != Some(dir)
             && !dir.starts_with(src.as_path())
         {
@@ -277,7 +305,16 @@ impl Tree {
             focus.request_focus();
         }
         self.drop_on(&header, root, &mut request);
-        header.context_menu(|ui| self.actions(ui, s, root, true, true, false, &mut request));
+        header.context_menu(|ui| {
+            if c.collab_enabled
+                && !self.hosting
+                && ui.button("Initialize collaborative session").clicked()
+            {
+                request = Some(Request::Initialize);
+                ui.close();
+            }
+            self.actions(ui, s, root, true, true, false, &mut request);
+        });
         egui::Panel::bottom("tree_tools")
             .exact_size(super::styles::active(c).row_height(c))
             .resizable(false)
@@ -290,60 +327,64 @@ impl Tree {
                         (Operation::File, &s.new_file),
                         (Operation::Folder, &s.new_folder),
                     ] {
-                        let (rect, r) = super::widgets::tool(ui, c, button_width);
-                        if c.toolbar_style == "ascii" {
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                if op == Operation::File {
-                                    &s.file_symbol
-                                } else {
-                                    &s.folder_symbol
-                                },
-                                egui::FontId::monospace(c.ui_font_size),
-                                colors.accent,
-                            );
-                        } else {
-                            let pos = |x: f32, y: f32| {
-                                rect.center() + egui::vec2(x - 12., y - 12.) * (rect.height() / 26.)
-                            };
-                            let color = colors.accent;
-                            let stroke = egui::Stroke::new(1.3, color);
-                            let filled = c.toolbar_style == "filled";
-                            let outline = if op == Operation::File {
-                                vec![
-                                    pos(4., 20.),
-                                    pos(4., 3.),
-                                    pos(12., 3.),
-                                    pos(17., 8.),
-                                    pos(17., 20.),
-                                ]
-                            } else {
-                                vec![
-                                    pos(2., 19.),
-                                    pos(2., 5.),
-                                    pos(9., 5.),
-                                    pos(11., 8.),
-                                    pos(21., 8.),
-                                    pos(21., 19.),
-                                ]
-                            };
-                            super::widgets::glyph(ui, outline, color, filled);
-                            if filled {
-                                ui.painter().circle_filled(
-                                    pos(17., 17.),
-                                    rect.height() / 4.,
-                                    colors.bg,
+                        let enabled = !(self.offline || self.hosting && op == Operation::Folder);
+                        ui.add_enabled_ui(enabled, |ui| {
+                            let (rect, r) = super::widgets::tool(ui, c, button_width);
+                            if c.toolbar_style == "ascii" {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    if op == Operation::File {
+                                        &s.file_symbol
+                                    } else {
+                                        &s.folder_symbol
+                                    },
+                                    egui::FontId::monospace(c.ui_font_size),
+                                    colors.accent,
                                 );
+                            } else {
+                                let pos = |x: f32, y: f32| {
+                                    rect.center()
+                                        + egui::vec2(x - 12., y - 12.) * (rect.height() / 26.)
+                                };
+                                let color = colors.accent;
+                                let stroke = egui::Stroke::new(1.3, color);
+                                let filled = c.toolbar_style == "filled";
+                                let outline = if op == Operation::File {
+                                    vec![
+                                        pos(4., 20.),
+                                        pos(4., 3.),
+                                        pos(12., 3.),
+                                        pos(17., 8.),
+                                        pos(17., 20.),
+                                    ]
+                                } else {
+                                    vec![
+                                        pos(2., 19.),
+                                        pos(2., 5.),
+                                        pos(9., 5.),
+                                        pos(11., 8.),
+                                        pos(21., 8.),
+                                        pos(21., 19.),
+                                    ]
+                                };
+                                super::widgets::glyph(ui, outline, color, filled);
+                                if filled {
+                                    ui.painter().circle_filled(
+                                        pos(17., 17.),
+                                        rect.height() / 4.,
+                                        colors.bg,
+                                    );
+                                }
+                                ui.painter()
+                                    .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
+                                ui.painter()
+                                    .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
                             }
-                            ui.painter()
-                                .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
-                            ui.painter()
-                                .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
-                        }
-                        if r.on_hover_text(label).clicked() {
-                            self.begin(op, root, String::new());
-                        }
+                            if r.on_hover_text(label).clicked() {
+                                self.begin(op, root, String::new());
+                            }
+                        });
                     }
                     let (icon, reveal) = super::widgets::tool(ui, c, button_width);
                     if c.toolbar_style == "ascii" {
@@ -494,7 +535,9 @@ impl Tree {
                     text,
                     colors.fg,
                 );
-                r.dnd_set_drag_payload(path.clone());
+                if !(self.offline || self.hosting && dir) {
+                    r.dnd_set_drag_payload(path.clone());
+                }
                 if dir {
                     self.drop_on(&r, path, &mut request);
                 }
@@ -702,4 +745,27 @@ fn inline_creation_and_rename_keyboard() {
     frame(&mut tree, vec![]);
     frame(&mut tree, vec![key(egui::Key::Escape)]);
     assert!(tree.edit.is_none());
+}
+
+#[test]
+fn offline_tree_drops_pending_edits_and_disables_transfers() {
+    let mut tree = Tree::default();
+    let path = Path::new("ç ã é 😀.tex");
+    tree.begin(Operation::Rename, path, "other.tex".into());
+    tree.collaboration(true, false);
+    assert!(tree.edit.is_none());
+    for op in [
+        Operation::File,
+        Operation::Folder,
+        Operation::Rename,
+        Operation::Delete,
+    ] {
+        tree.begin(op, path, String::new());
+        assert!(tree.edit.is_none());
+    }
+    assert!(tree.transfer(egui::Key::D, path, false, false).is_none());
+    tree.collaboration(true, true);
+    assert!(tree.edit.is_none());
+    tree.begin(Operation::Rename, path, String::new());
+    assert!(tree.edit.is_some());
 }

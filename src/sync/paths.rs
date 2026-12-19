@@ -37,6 +37,38 @@ pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// Collaboration never follows links, including Windows junctions. The
+/// final component may be absent, but its physical parent must exist.
+pub(crate) fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut path = root.to_owned();
+    let mut parts = relative.components().peekable();
+    while let Some(component) = parts.next() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        };
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x400 != 0 {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                }
+                if meta.is_symlink() || !(meta.is_dir() || meta.is_file()) {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+            }
+            Err(e) if parts.peek().is_none() && e.kind() == io::ErrorKind::NotFound => {
+                return Ok(canonical_source(root, path.parent().unwrap())?.join(name));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    canonical_source(root, &path)
+}
+
 /// SyncTeX paths are relative to TeX's working directory, which may be
 /// below the project root. Normalize separators before joining a verbatim
 /// Windows path (where '/' would otherwise be a literal character).
@@ -56,6 +88,76 @@ pub(crate) fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
         return Ok(dir.join(name));
     }
     Ok(dir.join(name))
+}
+
+/// Interpret foreign paths lexically before using any native path APIs.
+/// Exclude host system packages and never follow a guest symlink.
+pub(crate) fn guest_input(
+    root: &Path,
+    main: &Path,
+    prefix: &str,
+    input: &str,
+) -> io::Result<PathBuf> {
+    let clean = |s: &str| s.replace('\\', "/").trim_start_matches("//?/").to_owned();
+    let clean = |s: &str| {
+        let mut path = clean(s);
+        if path.as_bytes().get(1) == Some(&b':')
+            && path.starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            path.get_mut(..1).unwrap().make_ascii_lowercase();
+        }
+        path
+    };
+    let prefix = clean(prefix);
+    let prefix = prefix.trim_end_matches('/');
+    let input = clean(input);
+    let absolute = input.starts_with('/') || input.as_bytes().get(1) == Some(&b':');
+    let mut relative = PathBuf::new();
+    let name = if absolute {
+        input
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_prefix('/'))
+            .ok_or(io::ErrorKind::PermissionDenied)?
+    } else {
+        relative = main
+            .parent()
+            .and_then(|dir| dir.strip_prefix(root).ok())
+            .ok_or(io::ErrorKind::PermissionDenied)?
+            .to_owned();
+        &input
+    };
+    for part in name.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if relative.pop() => {}
+            ".." => return Err(io::ErrorKind::PermissionDenied.into()),
+            component if component.contains(':') => {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            component => relative.push(component),
+        }
+    }
+    let path = confined_path(root, &relative)?;
+    if !path.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(path)
+}
+
+#[test]
+fn foreign_inputs_match_only_project_components() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let main = root.join("main.tex");
+    let sub = root.join("ç ã é 🙂.tex");
+    fs::write(&sub, "")?;
+    for input in [r"c:\Host\paper\ç ã é 🙂.tex", "./ç ã é 🙂.tex"] {
+        assert_eq!(guest_input(&root, &main, "C:/Host/paper", input)?, sub);
+    }
+    for input in ["C:/Host/paper2/main.tex", "../escape.tex", "missing.tex"] {
+        assert!(guest_input(&root, &main, "C:/Host/paper", input).is_err());
+    }
+    Ok(())
 }
 
 pub(crate) fn same_source(a: &Path, b: &Path) -> bool {

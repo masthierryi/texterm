@@ -265,7 +265,7 @@ fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> 
             if range.is_empty() {
                 return Outcome::Handled;
             }
-            let copied = buffer.rope.slice(range.clone()).to_string();
+            let copied = buffer.rope().slice(range.clone()).to_string();
             if matches!(event, Event::Cut) {
                 buffer.replace(range, "");
             }
@@ -403,16 +403,16 @@ impl VimKeyHandler {
             if command.is_empty() {
                 return Outcome::Handled;
             }
-            let text = buffer.rope.to_string();
+            let text = buffer.rope().to_string();
             let start = buffer
-                .rope
+                .rope()
                 .char_to_byte(adjacent(buffer, buffer.cursor, true));
             if let Some(index) = text[start..]
                 .find(&command)
                 .map(|index| start + index)
                 .or_else(|| text.find(&command))
             {
-                buffer.move_to(buffer.rope.byte_to_char(index), false);
+                buffer.move_to(buffer.rope().byte_to_char(index), false);
                 return Outcome::Handled;
             }
             return Outcome::SearchMiss(command);
@@ -473,7 +473,7 @@ impl VimKeyHandler {
         if let Some(motion) = self.find.take() {
             let cursor = buffer.cursor;
             let forward = matches!(motion, 'f' | 't');
-            let start = buffer.rope.line_to_char(buffer.line());
+            let start = buffer.rope().line_to_char(buffer.line());
             let end = buffer.line_end(buffer.line());
             let mut positions: Box<dyn Iterator<Item = usize>> = if forward {
                 Box::new(cursor + 1..end)
@@ -481,7 +481,7 @@ impl VimKeyHandler {
                 Box::new((start..cursor).rev())
             };
             if let Some(at) = positions.find(|&pos| {
-                if buffer.rope.char(pos) != character {
+                if buffer.rope().char(pos) != character {
                     return false;
                 }
                 self.count = self.count.saturating_sub(1);
@@ -555,7 +555,7 @@ impl VimKeyHandler {
     fn apply_operator(&mut self, buffer: &mut DocumentBuffer, pending: &str, range: Range<usize>) {
         if !range.is_empty() {
             self.register_linewise = false;
-            self.register = buffer.rope.slice(range.clone()).to_string();
+            self.register = buffer.rope().slice(range.clone()).to_string();
             self.save_register(pending.starts_with('y'));
             if !pending.starts_with('y') {
                 buffer.replace(range.clone(), "");
@@ -599,24 +599,24 @@ impl VimKeyHandler {
                     let line = self
                         .count
                         .saturating_sub(1)
-                        .min(buffer.rope.len_lines() - 1);
-                    buffer.move_to(buffer.rope.line_to_char(line), false);
+                        .min(buffer.rope().len_lines() - 1);
+                    buffer.move_to(buffer.rope().line_to_char(line), false);
                     return;
                 }
                 ("=", 'G') => {
                     buffer.smart_reindent(
-                        buffer.rope.line_to_char(buffer.line())..buffer.len(),
+                        buffer.rope().line_to_char(buffer.line())..buffer.len(),
                         config.indent_width,
                     );
                     return;
                 }
                 (">", '>') => {
                     let line = buffer.line();
-                    let start = buffer.rope.line_to_char(line);
+                    let start = buffer.rope().line_to_char(line);
                     buffer.move_to(start, false);
                     buffer.move_to(
                         buffer.line_end(
-                            (line + self.count.max(1) - 1).min(buffer.rope.len_lines() - 1),
+                            (line + self.count.max(1) - 1).min(buffer.rope().len_lines() - 1),
                         ),
                         true,
                     );
@@ -625,22 +625,22 @@ impl VimKeyHandler {
                     return;
                 }
                 ("c", 'c') => {
-                    let start = buffer.rope.line_to_char(buffer.line());
+                    let start = buffer.rope().line_to_char(buffer.line());
                     let end = buffer.line_end(
-                        (buffer.line() + self.count.max(1) - 1).min(buffer.rope.len_lines() - 1),
+                        (buffer.line() + self.count.max(1) - 1).min(buffer.rope().len_lines() - 1),
                     );
                     self.apply_operator(buffer, "c", start..end);
                     return;
                 }
                 ("d", 'd') | ("y", 'y') => {
                     let last =
-                        (buffer.line() + self.count.max(1) - 1).min(buffer.rope.len_lines() - 1);
+                        (buffer.line() + self.count.max(1) - 1).min(buffer.rope().len_lines() - 1);
                     let range =
-                        buffer.rope.line_to_char(buffer.line())..buffer.line_range(last).end;
+                        buffer.rope().line_to_char(buffer.line())..buffer.line_range(last).end;
                     self.register_linewise = true;
                     self.register = format!(
                         "{}{}",
-                        buffer.rope.slice(range.start..buffer.line_end(last)),
+                        buffer.rope().slice(range.start..buffer.line_end(last)),
                         buffer.newline()
                     );
                     self.save_register(character == 'y');
@@ -681,7 +681,7 @@ impl VimKeyHandler {
                             'b' => Some(word_backward(buffer, cursor)..cursor),
                             'e' => Some(cursor..(word_end(buffer, cursor) + 1).min(buffer.len())),
                             '$' => Some(cursor..buffer.line_end(buffer.line())),
-                            '0' => Some(buffer.rope.line_to_char(buffer.line())..cursor),
+                            '0' => Some(buffer.rope().line_to_char(buffer.line())..cursor),
                             _ => None,
                         }
                     };
@@ -695,7 +695,7 @@ impl VimKeyHandler {
         }
         match character {
             'h' => buffer.move_to(
-                adjacent(buffer, cursor, false).max(buffer.rope.line_to_char(buffer.line())),
+                adjacent(buffer, cursor, false).max(buffer.rope().line_to_char(buffer.line())),
                 visual,
             ),
             'l' => buffer.move_to(
@@ -707,10 +707,10 @@ impl VimKeyHandler {
             'w' => buffer.move_to(word_forward(buffer, cursor), visual),
             'b' => buffer.move_to(word_backward(buffer, cursor), visual),
             'e' => buffer.move_to(word_end(buffer, cursor), visual),
-            '0' => buffer.move_to(buffer.rope.line_to_char(buffer.line()), visual),
+            '0' => buffer.move_to(buffer.rope().line_to_char(buffer.line()), visual),
             '$' => buffer.move_to(buffer.line_end(buffer.line()), visual),
             'G' => buffer.move_to(
-                buffer.rope.line_to_char(buffer.rope.len_lines() - 1),
+                buffer.rope().line_to_char(buffer.rope().len_lines() - 1),
                 visual,
             ),
             'g' if visual && pending == "g" => buffer.move_to(0, true),
@@ -724,7 +724,7 @@ impl VimKeyHandler {
                 self.mode = VimMode::Visual;
                 self.linewise = true;
                 let line = buffer.line();
-                buffer.move_to(buffer.rope.line_to_char(line), false);
+                buffer.move_to(buffer.rope().line_to_char(line), false);
                 buffer.move_to(buffer.line_end(line), true);
             }
             'v' => {
@@ -754,9 +754,9 @@ impl VimKeyHandler {
                         buffer.enter(config.indent_width);
                     }
                     'O' => {
-                        let start = buffer.rope.line_to_char(buffer.line());
+                        let start = buffer.rope().line_to_char(buffer.line());
                         let indent: String = buffer
-                            .rope
+                            .rope()
                             .line(buffer.line())
                             .chars()
                             .take_while(|c| matches!(c, ' ' | '\t'))
@@ -773,7 +773,7 @@ impl VimKeyHandler {
                     buffer.indent(config.indent_width, false);
                 } else {
                     self.register_linewise = self.linewise;
-                    self.register = buffer.rope.slice(range.clone()).to_string();
+                    self.register = buffer.rope().slice(range.clone()).to_string();
                     if self.linewise && !self.register.ends_with('\n') {
                         self.register.push_str(buffer.newline());
                     }
@@ -806,7 +806,7 @@ impl VimKeyHandler {
                     return;
                 }
                 if character == 'P' {
-                    let at = buffer.rope.line_to_char(buffer.line());
+                    let at = buffer.rope().line_to_char(buffer.line());
                     buffer.replace(at..at, &self.register);
                     buffer.move_to(at, false);
                     return;
@@ -912,14 +912,14 @@ impl KeyHandler for VimKeyHandler {
                     let mut range = buffer.selected();
                     if self.linewise {
                         range.start = buffer
-                            .rope
-                            .line_to_char(buffer.rope.char_to_line(range.start));
-                        range.end = buffer.line_end(buffer.rope.char_to_line(range.end));
+                            .rope()
+                            .line_to_char(buffer.rope().char_to_line(range.start));
+                        range.end = buffer.line_end(buffer.rope().char_to_line(range.end));
                     } else if range.is_empty() {
                         range.end = adjacent(buffer, range.start, true);
                     }
                     buffer.snippet_session.stashed_visual =
-                        Some(buffer.rope.slice(range.clone()).to_string());
+                        Some(buffer.rope().slice(range.clone()).to_string());
                     buffer.replace(range, "");
                     self.mode = VimMode::Insert;
                     self.linewise = false;
@@ -1018,8 +1018,8 @@ impl KeyHandler for VimKeyHandler {
 
 fn adjacent(buffer: &DocumentBuffer, position: usize, forward: bool) -> usize {
     if forward {
-        let size = if buffer.rope.get_char(position) == Some('\r')
-            && buffer.rope.get_char(position + 1) == Some('\n')
+        let size = if buffer.rope().get_char(position) == Some('\r')
+            && buffer.rope().get_char(position + 1) == Some('\n')
         {
             2
         } else {
@@ -1028,8 +1028,8 @@ fn adjacent(buffer: &DocumentBuffer, position: usize, forward: bool) -> usize {
         (position + size).min(buffer.len())
     } else {
         let size = if position >= 2
-            && buffer.rope.char(position - 1) == '\n'
-            && buffer.rope.char(position - 2) == '\r'
+            && buffer.rope().char(position - 1) == '\n'
+            && buffer.rope().char(position - 2) == '\r'
         {
             2
         } else {
@@ -1043,7 +1043,7 @@ fn move_boundary(b: &mut DocumentBuffer, key: Key, document: bool, extend: bool)
     let to = match (key == Key::Home, document) {
         (true, true) => 0,
         (false, true) => b.len(),
-        (true, false) => b.rope.line_to_char(b.line()),
+        (true, false) => b.rope().line_to_char(b.line()),
         (false, false) => b.line_end(b.line()),
     };
     b.move_to(to, extend);
@@ -1051,34 +1051,34 @@ fn move_boundary(b: &mut DocumentBuffer, key: Key, document: bool, extend: bool)
 
 fn text_object(b: &DocumentBuffer, object: char, around: bool) -> Option<Range<usize>> {
     let cursor = b.cursor;
-    let line = b.rope.line_to_char(b.line())..b.line_end(b.line());
+    let line = b.rope().line_to_char(b.line())..b.line_end(b.line());
     if object == 'w' {
         if line.is_empty() {
             return None;
         }
         let mut start = cursor.min(line.end - 1);
         let mut end = start + 1;
-        let class = word_class(b.rope.char(start));
-        while start > line.start && word_class(b.rope.char(start - 1)) == class {
+        let class = word_class(b.rope().char(start));
+        while start > line.start && word_class(b.rope().char(start - 1)) == class {
             start -= 1;
         }
-        while end < line.end && word_class(b.rope.char(end)) == class {
+        while end < line.end && word_class(b.rope().char(end)) == class {
             end += 1;
         }
         if around {
             let old_end = end;
             if class == 0 && end < line.end {
-                let next = word_class(b.rope.char(end));
-                while end < line.end && word_class(b.rope.char(end)) == next {
+                let next = word_class(b.rope().char(end));
+                while end < line.end && word_class(b.rope().char(end)) == next {
                     end += 1;
                 }
             } else {
-                while end < line.end && b.rope.char(end).is_whitespace() {
+                while end < line.end && b.rope().char(end).is_whitespace() {
                     end += 1;
                 }
             }
             if old_end == end {
-                while start > line.start && b.rope.char(start - 1).is_whitespace() {
+                while start > line.start && b.rope().char(start - 1).is_whitespace() {
                     start -= 1;
                 }
             }
@@ -1096,7 +1096,7 @@ fn text_object(b: &DocumentBuffer, object: char, around: bool) -> Option<Range<u
     let mut stack = Vec::new();
     let mut escaped = false;
     let offset = usize::from(!around);
-    for (i, c) in b.rope.slice(bounds.clone()).chars().enumerate() {
+    for (i, c) in b.rope().slice(bounds.clone()).chars().enumerate() {
         let pos = bounds.start + i;
         if escaped {
             escaped = false;
@@ -1130,16 +1130,20 @@ fn word_class(character: char) -> u8 {
 }
 
 fn word_forward(buffer: &DocumentBuffer, mut index: usize) -> usize {
-    if let Some(character) = buffer.rope.get_char(index) {
+    if let Some(character) = buffer.rope().get_char(index) {
         let class = word_class(character);
         while buffer
-            .rope
+            .rope()
             .get_char(index)
             .is_some_and(|c| word_class(c) == class)
         {
             index += 1;
         }
-        while buffer.rope.get_char(index).is_some_and(char::is_whitespace) {
+        while buffer
+            .rope()
+            .get_char(index)
+            .is_some_and(char::is_whitespace)
+        {
             index += 1;
         }
     }
@@ -1147,12 +1151,12 @@ fn word_forward(buffer: &DocumentBuffer, mut index: usize) -> usize {
 }
 
 fn word_backward(buffer: &DocumentBuffer, mut index: usize) -> usize {
-    while index > 0 && buffer.rope.char(index - 1).is_whitespace() {
+    while index > 0 && buffer.rope().char(index - 1).is_whitespace() {
         index -= 1;
     }
     if index > 0 {
-        let class = word_class(buffer.rope.char(index - 1));
-        while index > 0 && word_class(buffer.rope.char(index - 1)) == class {
+        let class = word_class(buffer.rope().char(index - 1));
+        while index > 0 && word_class(buffer.rope().char(index - 1)) == class {
             index -= 1;
         }
     }
@@ -1161,13 +1165,17 @@ fn word_backward(buffer: &DocumentBuffer, mut index: usize) -> usize {
 
 fn word_end(buffer: &DocumentBuffer, index: usize) -> usize {
     let mut index = (index + 1).min(buffer.len());
-    while buffer.rope.get_char(index).is_some_and(char::is_whitespace) {
+    while buffer
+        .rope()
+        .get_char(index)
+        .is_some_and(char::is_whitespace)
+    {
         index += 1;
     }
-    if let Some(character) = buffer.rope.get_char(index) {
+    if let Some(character) = buffer.rope().get_char(index) {
         let class = word_class(character);
         while buffer
-            .rope
+            .rope()
             .get_char(index + 1)
             .is_some_and(|c| word_class(c) == class)
         {
@@ -1207,7 +1215,7 @@ pub fn format(
     };
     let math = crate::snippets::context::eval_context(
         "math() and not comment()",
-        &buffer.rope,
+        buffer.rope(),
         range.start,
     );
     let (before, after) = match action {
@@ -1222,7 +1230,7 @@ pub fn format(
     if action != Action::TextColor
         && let Some((outer, inner)) = enclosing(buffer, &range, before, after)
     {
-        let content = buffer.rope.slice(inner.clone()).to_string();
+        let content = buffer.rope().slice(inner.clone()).to_string();
         let translate =
             |position: usize| position.clamp(inner.start, inner.end) - inner.start + outer.start;
         let cursor = translate(buffer.cursor);
@@ -1234,7 +1242,7 @@ pub fn format(
         }
         return None;
     }
-    let content = buffer.rope.slice(range.clone()).to_string();
+    let content = buffer.rope().slice(range.clone()).to_string();
     buffer.replace(range.clone(), &format!("{before}{content}{after}"));
     if action == Action::TextColor {
         let start = range.start + before.find("red").unwrap();
@@ -1256,11 +1264,11 @@ pub fn format(
 fn word_at_cursor(buffer: &DocumentBuffer) -> Range<usize> {
     let mut start = buffer.cursor;
     let mut end = start;
-    while start > 0 && word_class(buffer.rope.char(start - 1)) == 1 {
+    while start > 0 && word_class(buffer.rope().char(start - 1)) == 1 {
         start -= 1;
     }
     while buffer
-        .rope
+        .rope()
         .get_char(end)
         .is_some_and(|c| word_class(c) == 1)
     {
@@ -1275,17 +1283,17 @@ fn enclosing(
     before: &str,
     after: &str,
 ) -> Option<(Range<usize>, Range<usize>)> {
-    let text = buffer.rope.to_string();
-    let start = buffer.rope.char_to_byte(range.start);
-    let end = buffer.rope.char_to_byte(range.end);
+    let text = buffer.rope().to_string();
+    let start = buffer.rope().char_to_byte(range.start);
+    let end = buffer.rope().char_to_byte(range.end);
     let ranges = |opening: usize, closing: usize| {
         let inner_start = opening + before.len();
         let outer_end = closing + after.len();
         (start >= inner_start && end <= closing || start == opening && end == outer_end).then(
             || {
                 (
-                    buffer.rope.byte_to_char(opening)..buffer.rope.byte_to_char(outer_end),
-                    buffer.rope.byte_to_char(inner_start)..buffer.rope.byte_to_char(closing),
+                    buffer.rope().byte_to_char(opening)..buffer.rope().byte_to_char(outer_end),
+                    buffer.rope().byte_to_char(inner_start)..buffer.rope().byte_to_char(closing),
                 )
             },
         )
@@ -1361,6 +1369,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vim_mutations_and_non_editing_commands() {
+        use crate::editor::buffer::MutationOrigin::*;
+        let config = Config::default();
+        for (keys, expected) in [
+            ("dw", "ã é 🙂\r\nfim"),
+            ("vld", " ã é 🙂\r\nfim"),
+            ("i🙂", "🙂ç ã é 🙂\r\nfim"),
+            ("R🙂", "🙂 ã é 🙂\r\nfim"),
+            ("yyP", "ç ã é 🙂\r\nç ã é 🙂\r\nfim"),
+        ] {
+            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nfim");
+            let changes = b.trace_mutations();
+            let mut vim = VimKeyHandler::default();
+            vim.handle(&Event::Text(keys.into()), &mut b, &config);
+            assert_eq!(b.rope().to_string(), expected, "{keys}");
+            assert_eq!(changes.try_recv().unwrap().0, LocalUser);
+            assert!(changes.try_recv().is_err());
+        }
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂");
+        let changes = b.trace_mutations();
+        let mut vim = VimKeyHandler::default();
+        vim.handle(&Event::Text("dw".into()), &mut b, &config);
+        assert_eq!(changes.try_recv().unwrap().0, LocalUser);
+        // This keymap has no dot-repeat binding. Command text is separate.
+        vim.handle(&Event::Text(".:w".into()), &mut b, &config);
+        assert!(matches!(vim.submit(&mut b), Outcome::Action(Action::Save)));
+        assert!(changes.try_recv().is_err());
+        assert_eq!(b.rope().to_string(), "ã é 🙂");
+    }
+
+    #[test]
+    fn paste_ime_cut_and_delete_emit_lf_scalar_ranges() {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nfim");
+        let mut handler = StandardKeyHandler::default();
+        let c = Config::default();
+        let changes = b.trace_mutations();
+        b.move_to(9, false);
+        handler.handle(&Event::Paste("é\n🙂".into()), &mut b, &c);
+        let (_, _, range, text) = changes.try_recv().unwrap();
+        assert_eq!((range, text), (8..8, "é\n🙂".to_string()));
+        handler.handle(&Event::Ime(ImeEvent::Commit("ã".into())), &mut b, &c);
+        assert_eq!(changes.try_recv().unwrap().3, "ã");
+        b.move_to(9, true);
+        handler.handle(&Event::Cut, &mut b, &c);
+        assert_eq!(changes.try_recv().unwrap().2, 8..12);
+        for key in [Key::Backspace, Key::Delete] {
+            handler.handle(
+                &Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+                &mut b,
+                &c,
+            );
+            assert_eq!(changes.try_recv().unwrap().2, 7..8);
+        }
+        assert_eq!(b.rope().to_string(), "ç ã é 🙂im");
+    }
+
+    #[test]
     fn vim_operators_motions_and_registers() {
         let config = Config::default();
         for (op, cursor, expected) in [
@@ -1377,7 +1448,7 @@ mod tests {
             b.move_to(cursor, false);
             let mut vim = VimKeyHandler::default();
             vim.handle(&Event::Text(op.into()), &mut b, &config);
-            assert_eq!(b.rope.to_string(), expected, "{op}");
+            assert_eq!(b.rope().to_string(), expected, "{op}");
             assert_eq!(vim.inserting(), op.starts_with('c'));
         }
         for (text, keys, expected) in [
@@ -1395,17 +1466,17 @@ mod tests {
             b.move_to(1, false);
             vim.handle(&Event::Text("P".into()), &mut b, &config);
             assert_eq!(
-                b.rope.to_string(),
+                b.rope().to_string(),
                 format!("{}{expected}{}", &text[..1], &text[1..])
             );
         }
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, "one\r\ntwo three");
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("yyjP".into()), &mut b, &config);
-        assert_eq!(b.rope.to_string(), "one\r\none\r\ntwo three");
+        assert_eq!(b.rope().to_string(), "one\r\none\r\ntwo three");
         b.move_to(b.len(), false);
         vim.handle(&Event::Text("bvb".into()), &mut b, &config);
-        assert_eq!(b.rope.slice(b.selected()), "two ");
+        assert_eq!(b.rope().slice(b.selected()), "two ");
         assert_eq!(b.cursor, 10);
     }
 
@@ -1466,9 +1537,9 @@ mod tests {
                     assert_eq!(vim.pending_command(), None);
                     if op == 'y' {
                         assert!(matches!(outcome, Outcome::Copy(value) if value == expected));
-                        assert_eq!(b.rope, text.as_str());
+                        assert_eq!(*b.rope(), text.as_str());
                     } else {
-                        assert!(!b.rope.to_string().contains("second"));
+                        assert!(!b.rope().to_string().contains("second"));
                         assert_eq!(vim.inserting(), op == 'c');
                     }
                 }
@@ -1514,7 +1585,7 @@ mod tests {
                         let prefix =
                             format!("{left}{nl}{indent}{}", if shift { "" } else { r"\item " });
                         assert_eq!(b.cursor, prefix.chars().count());
-                        assert_eq!(b.rope.to_string(), format!("{prefix}{right}"));
+                        assert_eq!(b.rope().to_string(), format!("{prefix}{right}"));
                     }
                 }
             }
@@ -1565,10 +1636,10 @@ mod tests {
             handler.handle(&key(Some(Key::B), false), &mut b, &config);
             handler.handle(&key(None, true), &mut b, &config);
             handler.handle(&Event::Text("X".into()), &mut b, &config);
-            assert_eq!(b.rope, "Xbc");
+            assert_eq!(*b.rope(), "Xbc");
             handler.handle(&key(None, false), &mut b, &config);
             handler.handle(&Event::Text("Y".into()), &mut b, &config);
-            assert_eq!(b.rope, "XYbc");
+            assert_eq!(*b.rope(), "XYbc");
             b.replace(0..b.len(), "abc");
         }
     }
@@ -1621,7 +1692,7 @@ mod tests {
             b.move_to(1, false);
             b.move_to(2, true);
             format(&mut b, action, &Default::default());
-            assert_eq!(b.rope.to_string(), expected);
+            assert_eq!(b.rope().to_string(), expected);
         }
     }
     #[test]
@@ -1633,7 +1704,7 @@ mod tests {
             vim.pointer_selection(&mut b, true);
             vim.handle(&Event::Text(op.into()), &mut b, &Default::default());
             assert_eq!(
-                b.rope.to_string(),
+                b.rope().to_string(),
                 match op {
                     "y" => "abc",
                     ">" => "    abc",
@@ -1665,13 +1736,13 @@ mod tests {
         vim.handle(&Event::Text("V".into()), &mut b, &config);
         vim.handle(&tab, &mut b, &config);
         assert_eq!(b.snippet_session.stashed_visual.as_deref(), Some("alpha"));
-        assert_eq!(b.rope.to_string(), "\nbeta");
+        assert_eq!(b.rope().to_string(), "\nbeta");
         b.undo();
-        assert_eq!(b.rope.to_string(), "alpha\nbeta");
+        assert_eq!(b.rope().to_string(), "alpha\nbeta");
         config.snippets_enabled = false;
         vim.mode = VimMode::Visual;
         vim.handle(&tab, &mut b, &config);
-        assert!(b.rope.to_string().starts_with("    alpha"));
+        assert!(b.rope().to_string().starts_with("    alpha"));
         assert!(b.snippet_session.stashed_visual.is_none());
     }
     #[test]
@@ -1681,12 +1752,12 @@ mod tests {
         buffer.move_to(2, false);
         buffer.move_to(buffer.len(), true);
         format(&mut buffer, Action::Bold, &config);
-        assert_eq!(buffer.rope.to_string(), "α \\textbf{\\beta}");
+        assert_eq!(buffer.rope().to_string(), "α \\textbf{\\beta}");
         format(&mut buffer, Action::Bold, &config);
-        assert_eq!(buffer.rope.to_string(), "α \\beta");
+        assert_eq!(buffer.rope().to_string(), "α \\beta");
         assert_eq!(buffer.selected(), 2..7);
         format(&mut buffer, Action::TextColor, &config);
-        assert_eq!(buffer.rope.slice(buffer.selected()).to_string(), "red");
+        assert_eq!(buffer.rope().slice(buffer.selected()).to_string(), "red");
     }
 
     #[test]
@@ -1699,7 +1770,7 @@ mod tests {
             vim.handle(&Event::Text(command.into()), &mut buffer, &config);
         }
         assert_eq!(
-            buffer.rope.to_string(),
+            buffer.rope().to_string(),
             "\\begin{align}\n    x\n\\end{align}"
         );
         let enter = Event::Key {

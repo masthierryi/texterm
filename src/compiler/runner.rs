@@ -231,6 +231,188 @@ impl Cache {
             .join(self.source.file_name().unwrap_or_default())
     }
 }
+/// Partial hardening for trusted collaborators only. A fixed host recipe avoids
+/// inheriting local TikZ shell escape, custom commands or precompiled formats.
+/// Tectonic uses a different CLI and is never substituted for this recipe.
+/// TeX Live 2026 on Windows passed strict file policies with the ordinary
+/// writable Lua font cache. A read-only cache breaks luaotfload initialization.
+/// LuaHBTeX still read a parent file with io.open at shell_escape=0. Neither
+/// kpathsea nor the engine's shell policy confines Lua or approved Perl.
+fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
+    let mut cmd = Tools::default().command("latexmk");
+    let name = source
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    if name.starts_with('-')
+        || name.contains([
+            '"', '%', '$', '&', '|', '<', '>', '\n', '\r', '\'', ';', '\x60',
+        ])
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    cmd.current_dir(source.parent().ok_or(io::ErrorKind::InvalidInput)?)
+        .env("openin_any", "p")
+        .env("openout_any", "p")
+        .env("shell_escape", "f")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if !allow_rc {
+        cmd.arg("-norc");
+    }
+    cmd.args([
+        "-pdf",
+        "-no-shell-escape",
+        "-interaction=nonstopmode",
+        "-halt-on-error",
+        "-synctex=1",
+        "-outdir=texterm-out",
+        name,
+    ]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    Ok(cmd)
+}
+
+pub(crate) fn host_compile(
+    source: &Path,
+    allow_rc: bool,
+    timeout: std::time::Duration,
+    cap: u64,
+) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let mut command = host_command(source, allow_rc)?;
+    let dir = source.parent().unwrap().join("texterm-out");
+    fs::create_dir(&dir)?;
+    let output = dir.join(source.file_name().unwrap());
+    let started = std::time::Instant::now();
+    let mut child = command.spawn()?;
+    #[cfg(windows)]
+    let job = process_tree::attach(&child);
+    let result = loop {
+        let error = match child.try_wait() {
+            Ok(Some(status)) if status.success() => break Ok(()),
+            Ok(Some(_)) => break Err(io::Error::other("host recipe failed")),
+            Err(e) => e,
+            Ok(None) if started.elapsed() >= timeout => io::ErrorKind::TimedOut.into(),
+            Ok(None)
+                if [
+                    "pdf",
+                    "synctex.gz",
+                    "synctex(busy)",
+                    "synctex.gz(busy)",
+                    "log",
+                ]
+                .iter()
+                .any(|ext| {
+                    output
+                        .with_extension(ext)
+                        .metadata()
+                        .is_ok_and(|m| m.len() > cap)
+                }) =>
+            {
+                io::ErrorKind::FileTooLarge.into()
+            }
+            Ok(None) => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                continue;
+            }
+        };
+        #[cfg(windows)]
+        if let Some(job) = &job {
+            process_tree::terminate(job);
+        }
+        kill_process_tree(&mut child);
+        let _ = child.wait();
+        break Err(error);
+    };
+    for ext in ["synctex(busy)", "synctex.gz(busy)"] {
+        let _ = fs::remove_file(output.with_extension(ext));
+    }
+    result?;
+    build_state::host_pair(&output, cap)
+}
+
+#[test]
+fn host_policy_never_enables_shell_escape() {
+    for allow in [false, true] {
+        let cmd = host_command(Path::new("project/main.tex"), allow).unwrap();
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args.iter().any(|a| *a == "-norc"), !allow);
+        assert!(args.iter().any(|a| *a == "-no-shell-escape"));
+        for name in ["openin_any", "openout_any"] {
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == name && v == Some("p".as_ref()))
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires TeX Live"]
+fn engine_matrix_host_strict_subpaths_outdir_and_norc() -> io::Result<()> {
+    for allow in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let main = root.join("main.tex");
+        fs::create_dir(root.join("chapters"))?;
+        fs::write(root.join("chapters/sub.tex"), "Subpath")?;
+        fs::write(
+            root.join("latexmkrc"),
+            r#"open(my $fh, '>', 'read-rc.txt') or die; print $fh "ok"; close $fh;"#,
+        )?;
+        fs::write(
+            &main,
+            r"\documentclass{article}\begin{document}\input{chapters/sub}\end{document}",
+        )?;
+        let (pdf, map) = host_compile(&main, allow, std::time::Duration::from_secs(45), 1 << 24)?;
+        assert!(pdf.starts_with(b"%PDF") && !map.is_empty());
+        assert_eq!(root.join("read-rc.txt").is_file(), allow);
+        assert!(build_state::host_pair(&root.join("texterm-out/main.tex"), 8).is_err());
+        assert!(!root.join("main.pdf").exists());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires LuaLaTeX"]
+fn engine_matrix_host_lua_policy_probe() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let sub = root.join("work");
+    fs::create_dir(&sub)?;
+    fs::write(root.join("probe.txt"), "test")?;
+    fs::write(
+        sub.join("main.tex"),
+        r#"\documentclass{article}
+\begin{document}
+\directlua{local f=io.open("../probe.txt","r"); texio.write_nl("HOST-PROBE io="..tostring(not (f==nil)).." os.execute="..tostring(os.execute("echo probe")).." shell="..tostring(status.shell_escape))}
+Probe\end{document}"#,
+    )?;
+    let out = Command::new("lualatex")
+        .current_dir(sub)
+        .env("openin_any", "p")
+        .env("openout_any", "p")
+        .args([
+            "-no-shell-escape",
+            "-halt-on-error",
+            "-interaction=nonstopmode",
+            "main.tex",
+        ])
+        .output()?;
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{log}");
+    println!(
+        "{}",
+        log.lines().find(|s| s.contains("HOST-PROBE")).unwrap()
+    );
+    Ok(())
+}
+
 fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
@@ -325,7 +507,7 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
 pub struct Control(std::sync::Arc<std::sync::Mutex<Process>>);
 
 #[cfg(windows)]
-mod process_tree {
+pub(crate) mod process_tree {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
     #[link(name = "kernel32")]
@@ -392,24 +574,27 @@ impl Control {
             let Some(child) = state.child.as_mut() else {
                 return;
             };
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill.exe")
-                    .args(["/T", "/F", "/PID", &child.id().to_string()])
-                    .creation_flags(0x08000000)
-                    .output();
-            }
-            #[cfg(unix)]
-            {
-                let _ = Command::new("kill")
-                    .args(["-KILL", "--", &format!("-{}", child.id())])
-                    .status();
-            }
-            let _ = child.kill();
+            kill_process_tree(child);
         });
         true
     }
+}
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill.exe")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .creation_flags(0x08000000)
+            .output();
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .status();
+    }
+    let _ = child.kill();
 }
 fn execute(
     mut cmd: Command,

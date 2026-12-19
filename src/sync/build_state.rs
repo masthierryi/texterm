@@ -301,6 +301,49 @@ fn prune(state: &Path, keep: &Pointers) {
 
 // Publication needs a complete gzip stream and trailer, not a full V2 node
 // index. Input names can use the engine's native encoding on Windows.
+/// Read only a complete, bounded pair from the private host job directory.
+pub(crate) fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let pdf = output.with_extension("pdf");
+    let map = output.with_extension("synctex.gz");
+    let mut remaining = cap;
+    for path in [&pdf, &map] {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        remaining = remaining
+            .checked_sub(meta.len())
+            .ok_or(io::ErrorKind::FileTooLarge)?;
+    }
+    if io::copy(
+        &mut GzDecoder::new(fs::File::open(&map)?).take(cap + 1),
+        &mut io::sink(),
+    )? > cap
+    {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    if !valid_pdf(&pdf)? || !valid_map(&map)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((fs::read(pdf)?, fs::read(map)?))
+}
+
+pub(crate) fn install_guest(
+    main: &Path,
+    sources: &Sources,
+    pdf: &[u8],
+    map: &[u8],
+) -> io::Result<()> {
+    let directory = crate::compiler::runner::build_directory(main)?;
+    fs::create_dir_all(&directory)?;
+    let output = directory.join(main.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    fs::write(output.with_extension("pdf"), pdf)?;
+    fs::write(output.with_extension("synctex.gz"), map)?;
+    Publication::prepare(&output, main, sources, false, false)?
+        .ok_or(io::ErrorKind::InvalidData)?
+        .commit()
+}
+
 fn valid_map(path: &Path) -> io::Result<bool> {
     let mut reader = BufReader::new(GzDecoder::new(fs::File::open(path)?));
     let mut line = Vec::new();

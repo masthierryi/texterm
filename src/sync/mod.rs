@@ -26,16 +26,16 @@ pub(crate) fn legacy_span(
     let path = buffer.path.as_deref().unwrap_or(Path::new(""));
     let refine = |b: &DocumentBuffer| {
         let col = column.or_else(|| {
-            index.estimated_column(target, path, line, b.rope.get_line(line)?.len_chars())
+            index.estimated_column(target, path, line, b.rope().get_line(line)?.len_chars())
         });
         synctex::refine(b, line, col, &target.word, &target.neighbors)
     };
     if let Some(snapshot) = index.sources.get(path) {
-        let map = snapshot.compare(&buffer.rope);
+        let map = snapshot.compare(buffer.rope());
         if map.is_stale {
             let old = DocumentBuffer::new(None, BufferKind::Tex, &snapshot.text);
             let hit = map.to_live(refine(&old));
-            let offsets = normalize_source_lf(&buffer.rope.to_string()).1;
+            let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
             let pos = |i| offsets.to_editor_char_offset(i).unwrap_or(buffer.len());
             let start = pos(hit.chars.start);
             let end = if hit.confidence == 0. {
@@ -61,10 +61,11 @@ pub(crate) fn legacy_forward(
 ) -> Option<Destination> {
     let path = buffer.path.as_deref()?;
     if let Some(snapshot) = index.sources.get(path) {
-        let map = snapshot.compare(&buffer.rope);
+        let map = snapshot.compare(buffer.rope());
         if map.is_stale {
-            let offsets = normalize_source_lf(&buffer.rope.to_string()).1;
-            let start = offsets.from_editor_char_offset(buffer.rope.line_to_char(line) + column)?;
+            let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
+            let start =
+                offsets.from_editor_char_offset(buffer.rope().line_to_char(line) + column)?;
             let hit = map.to_snapshot(start..start + word.chars().count());
             if hit.confidence == 0. {
                 return None;
@@ -131,7 +132,7 @@ impl SyncEngineMode {
             })
         };
         let result = |buffer: &DocumentBuffer, span: Range<usize>, stale: bool, layer| {
-            let (source, map) = normalize_source_lf(&buffer.rope.to_string());
+            let (source, map) = normalize_source_lf(&buffer.rope().to_string());
             let char_start = map.from_editor_char_offset(span.start)?;
             let char_end = map.from_editor_char_offset(span.end)?;
             Some(SyncResult {
@@ -237,11 +238,11 @@ fn legacy_inverse_uses_index_and_returns_lf_chars() {
     assert_eq!(moved.line, 9);
     assert_eq!(moved.layer, SyncLayer::DiffRemapped);
     assert!(moved.is_stale);
-    let word = synctex::word_at(&buffer, buffer.rope.line_to_char(9)).unwrap();
+    let word = synctex::word_at(&buffer, buffer.rope().line_to_char(9)).unwrap();
     assert_eq!(
         legacy_forward(&index, &buffer, word).unwrap().point,
         target.point
     );
-    let inserted = synctex::word_at(&buffer, buffer.rope.line_to_char(3)).unwrap();
+    let inserted = synctex::word_at(&buffer, buffer.rope().line_to_char(3)).unwrap();
     assert!(legacy_forward(&index, &buffer, inserted).is_none());
 }

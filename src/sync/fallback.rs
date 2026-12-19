@@ -81,7 +81,7 @@ pub(super) fn load(
         let mut sources = BTreeMap::new();
         let live = buffers.iter().find(|b| b.path.as_deref() == Some(main));
         let raw = match live {
-            Some(b) => b.rope.to_string(),
+            Some(b) => b.rope().to_string(),
             None => std::fs::read_to_string(main)?,
         };
         sources.insert(

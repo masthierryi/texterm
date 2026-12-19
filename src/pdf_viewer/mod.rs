@@ -387,6 +387,27 @@ impl PdfView {
         ctx.memory(|m| m.has_focus(Self::id()))
     }
     // Position is relative to the source page, independent of the build output path.
+    pub(crate) fn host_overlay(ui: &egui::Ui, canvas: Rect, text: &str) {
+        if canvas.width() < 24. || canvas.height() < 24. {
+            return;
+        }
+        let p = ui
+            .painter()
+            .with_clip_rect(canvas.intersect(ui.clip_rect()));
+        let galley = p.layout(
+            text.to_owned(),
+            egui::FontId::proportional(12.),
+            ui.visuals().text_color(),
+            (canvas.width() - 28.).max(1.),
+        );
+        let origin = canvas.left_top() + vec2(14., 10.);
+        p.rect_filled(
+            Rect::from_min_size(origin, galley.size()).expand2(vec2(6., 3.)),
+            4.,
+            ui.visuals().panel_fill,
+        );
+        p.galley(origin, galley, ui.visuals().text_color());
+    }
     pub fn reload(&mut self) {
         self.motion = 0.;
         self.document = None;

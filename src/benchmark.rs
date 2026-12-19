@@ -144,7 +144,7 @@ pub fn layout(source: &str, report: bool) {
         files: &[],
     };
     let ctx = egui::Context::default();
-    let rows = view.display_line(buffer.rope.len_lines());
+    let rows = view.display_line(buffer.rope().len_lines());
     let mut heights = HeightMap::new(rows, 20.);
     let mut output = ctx.run_ui(Default::default(), |ui| {
         ui.scope(|ui| {

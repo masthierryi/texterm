@@ -114,7 +114,7 @@ impl Source {
     }
 
     fn update(&mut self, buffer: &DocumentBuffer) {
-        self.update_rope(&buffer.rope);
+        self.update_rope(buffer.rope());
     }
 
     fn update_rope(&mut self, rope: &ropey::Rope) {

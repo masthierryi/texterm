@@ -27,7 +27,7 @@ impl Diagnostic {
             .or_else(|| Some(path.clone()))
     }
     pub fn position(&self, b: &DocumentBuffer) -> usize {
-        let line = self.line.saturating_sub(1).min(b.rope.len_lines() - 1);
+        let line = self.line.saturating_sub(1).min(b.rope().len_lines() - 1);
         b.line_range(line)
             .start
             .saturating_add(self.column.saturating_sub(1))
@@ -343,7 +343,7 @@ fn diagnostic_click_nested_unicode() {
     let path = d.target(Some(std::path::Path::new("book/main.tex")));
     assert_eq!(path, Some("book/sub/a.tex".into()));
     let b = DocumentBuffer::new(path, crate::editor::buffer::BufferKind::Tex, "🙂\r\nçãé");
-    assert_eq!(b.rope.char(d.position(&b)), 'é');
+    assert_eq!(b.rope().char(d.position(&b)), 'é');
     let mut warning = d;
     warning.warning = true;
     warning.column = usize::MAX;

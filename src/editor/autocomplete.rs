@@ -15,7 +15,7 @@ impl Completion {
             return None;
         }
         let line = b
-            .rope
+            .rope()
             .slice(b.line_range(b.line()).start..b.cursor)
             .to_string();
         let (before, suffix) = line.rsplit_once('\\')?;
@@ -95,7 +95,7 @@ impl Completion {
         let item = self.items[index];
         if self.env {
             let indent: String = b
-                .rope
+                .rope()
                 .line(b.line())
                 .chars()
                 .take_while(|c| matches!(c, ' ' | '\t'))
@@ -107,7 +107,7 @@ impl Completion {
                 " ".repeat(width)
             };
             let first = format!("{item}}}{nl}{indent}{body}");
-            let end = self.end + usize::from(b.rope.get_char(self.end) == Some('}'));
+            let end = self.end + usize::from(b.rope().get_char(self.end) == Some('}'));
             b.replace(
                 self.start..end,
                 &format!("{first}{nl}{indent}\\end{{{item}}}"),
@@ -115,7 +115,7 @@ impl Completion {
             b.move_to(self.start + first.chars().count(), false);
         } else {
             if let Some(i) = item.find(['{', '[']) {
-                let existing = matches!(b.rope.get_char(self.end), Some('{' | '['));
+                let existing = matches!(b.rope().get_char(self.end), Some('{' | '['));
                 b.replace(
                     self.start..self.end,
                     if existing { &item[..i] } else { item },
@@ -205,8 +205,13 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
     ] {
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, input);
         b.move_to(b.len(), false);
+        let changes = b.trace_mutations();
         Completion::detect(&b).unwrap().accept(&mut b, 4, 0);
-        assert_eq!(b.rope.to_string(), expected);
+        assert_eq!(
+            changes.try_recv().unwrap().0,
+            super::buffer::MutationOrigin::LocalUser
+        );
+        assert_eq!(b.rope().to_string(), expected);
         assert_eq!(b.cursor, column);
         assert_eq!(Completion::environment(&b).is_some(), input == r"\beg");
     }

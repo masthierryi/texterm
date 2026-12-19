@@ -64,7 +64,7 @@ impl Copilot {
             self.pending = None;
         }
         self.target = Some(Target {
-            source: b.rope.clone(),
+            source: b.rope().clone(),
             cursor: b.cursor,
             manual,
         });
@@ -199,7 +199,7 @@ mod tests {
             (0..100).map(|n| format!("l{n}\n")).collect::<String>()
         );
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
-        b.cursor = b.rope.line_to_char(62);
+        b.cursor = b.rope().line_to_char(62);
         let mut cp = Copilot::default();
         cp.schedule(&b, false);
         let context = cp.target.as_ref().unwrap().context();
@@ -211,9 +211,20 @@ mod tests {
         b.cursor += 1;
         assert!(!cp.accept(&mut b));
         cp.schedule(&b, true);
-        cp.suggestion = Some("a".into());
+        cp.suggestion = Some("ç ã é 🙂".into());
+        let changes = b.trace_mutations();
+        let at = b.cursor;
         assert!(cp.accept(&mut b));
+        assert_eq!(
+            changes.try_recv().unwrap(),
+            (
+                crate::editor::buffer::MutationOrigin::LocalUser,
+                1,
+                at..at,
+                "ç ã é 🙂".into()
+            )
+        );
         b.undo();
-        assert_eq!(b.rope, text);
+        assert_eq!(*b.rope(), text);
     }
 }

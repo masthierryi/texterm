@@ -346,12 +346,20 @@ impl History {
     ) -> io::Result<()> {
         let _lock = self.writer_lock()?;
         let mut planned = Vec::new();
+        let mut writers = std::collections::BTreeMap::new();
         for name in version
             .files
             .keys()
             .filter(|n| only.is_none_or(|file| file == *n))
         {
             let path = self.path(name)?;
+            let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            if !writers.contains_key(parent) {
+                writers.insert(
+                    parent.to_owned(),
+                    crate::collab::writer::ProjectWriter::local(parent)?,
+                );
+            }
             let text = self.contents(version, name)?;
             planned.push((name, path, text));
         }
