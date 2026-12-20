@@ -37,6 +37,62 @@ impl Steps {
         }
     }
 }
+pub(crate) fn collaborators(ui: &mut Ui, count: Option<usize>, c: &Config) {
+    if let Some(count) = count {
+        let full = format!("{count} online");
+        let compact = if ui.available_width() < 24. * c.ui_font_size {
+            format!("●{count}")
+        } else {
+            full.clone()
+        };
+        ui.add(
+            egui::Label::new(egui::RichText::new(compact).color(crate::theme::palette(c).accent))
+                .truncate()
+                .selectable(false),
+        )
+        .on_hover_text(full);
+    }
+}
+
+#[test]
+fn collaborators_fit_both_styles_at_800() {
+    for style in ["tui", "modern_gui"] {
+        let ctx = egui::Context::default();
+        let config = Config {
+            ui_style: style.into(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 600.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x =
+                        crate::ui::styles::active(&config).status_gap();
+                    ui.add_space(684.);
+                    let position = ui.label("12:4").rect;
+                    let before = ui.cursor().left();
+                    collaborators(ui, None, &config);
+                    assert_eq!(before, ui.cursor().left());
+                    collaborators(ui, Some(64), &config);
+                    assert!(before >= position.right() && ui.min_rect().right() <= 800.);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("64")))
+        );
+    }
+}
+
 pub fn build_label(ui: &mut Ui, status: &str) {
     let Some((mark, label)) = status
         .split_once(' ')

@@ -521,6 +521,16 @@ fn integrations(
     });
 }
 
+const IP_VISIBLE: &str = "settings_tailscale_ip_visible";
+
+fn connected_label(ip: std::net::IpAddr, reveal: bool) -> (String, &'static str) {
+    if reveal {
+        (format!("Connected ({ip})"), "Hide IP")
+    } else {
+        ("Connected (IP hidden)".into(), "Show IP")
+    }
+}
+
 fn collaboration(
     ui: &mut Ui,
     c: &mut Config,
@@ -535,7 +545,7 @@ fn collaboration(
             if visible(ui, "Enable Collaboration") {
                 ui.label("Enable Collaboration in General → Components, save and restart.");
             }
-            if state.running() && buttons(ui, c, &["Stop Server"]).is_some() {
+            if state.running() && !state.guest() && buttons(ui, c, &["Stop Server"]).is_some() {
                 state.stop();
             }
             return;
@@ -576,20 +586,36 @@ fn collaboration(
             toggle(ui, "Host compile", &mut c.collab_host_compile);
             toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
         });
-        if visible(ui, "Tailscale status") {
-            if state.status.is_none() {
+        if visible(ui, "Tailscale status refresh show IP hide IP") {
+            let id = Id::new(IP_VISIBLE);
+            let mut reveal = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_else(|| {
                 state.detect();
-            }
-            let label = match state.status {
-                None => "Checking…".into(),
-                Some(Status::Connected(ip)) => format!("Connected ({ip})"),
-                Some(Status::NeedsLogin) => "Needs Login".into(),
-                Some(Status::Stopped) => "Stopped".into(),
-                Some(Status::NotInstalled) => "Not Installed".into(),
+                ui.ctx().request_repaint();
+                false
+            });
+            let (label, toggle) = match state.status {
+                None => ("Checking…".into(), ""),
+                Some(Status::Connected(ip)) => connected_label(ip, reveal),
+                Some(Status::NeedsLogin) => ("Needs Login".into(), ""),
+                Some(Status::Stopped) => ("Stopped".into(), ""),
+                Some(Status::NotInstalled) => ("Not Installed".into(), ""),
             };
             ui.label(format!("Tailscale · {label}"));
+            ui.horizontal_wrapped(|ui| {
+                if super::widgets::tool_text(ui, c, "Refresh").clicked() {
+                    state.detect();
+                    reveal = false;
+                    ui.ctx().request_repaint();
+                } else if !toggle.is_empty() && super::widgets::tool_text(ui, c, toggle).clicked() {
+                    reveal = !reveal;
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(id, reveal && !toggle.is_empty()));
         }
         if visible(ui, "Start Server invite security and host compile") {
+            if !state.running() {
+                ui.label("Start Server shares all eligible files in the open project folder.");
+            }
             ui.label("Invitees need Tailscale installed and logged in on the same tailnet for Tailscale sharing. Localhost works only on this computer.");
             ui.label("Outside loopback or verified Tailscale, ws:// sends the token and text in clear text.");
             ui.label("Use --host-compile only with trusted collaborators. A project .latexmkrc can execute code.");
@@ -599,7 +625,11 @@ fn collaboration(
         {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        if state.running() {
+        if state.guest() {
+            if query(ui).is_empty() {
+                ui.label("Joined as guest. Use Collab → Exit Session to leave.");
+            }
+        } else if state.running() {
             if let Some(invite) = state.invite() {
                 if query(ui).is_empty() {
                     ui.label("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
@@ -639,18 +669,16 @@ fn collaboration(
             c,
             &[
                 "Copy commands",
-                "Refresh status",
                 "Download Tailscale",
                 "Admin docs",
                 "Invite external user",
             ],
         ) {
             Some(0) => ui.ctx().copy_text(COMMANDS.into()),
-            Some(1) => state.detect(),
             Some(i) => {
                 let url = match i {
-                    2 => "https://tailscale.com/download",
-                    3 => "https://tailscale.com/docs/features/sharing/how-to/invite-any-user",
+                    1 => "https://tailscale.com/download",
+                    2 => "https://tailscale.com/docs/features/sharing/how-to/invite-any-user",
                     _ => "https://login.tailscale.com/admin/users",
                 };
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -1570,6 +1598,9 @@ pub fn show(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width().min(width));
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                            if !searching && *tab != 6 {
+                                ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
+                            }
                             let pages: Vec<usize> = if searching {
                                 (0..labels.len()).collect()
                             } else {
@@ -1618,6 +1649,7 @@ pub fn show(
         ctx.data_mut(|d| {
             d.remove_temp::<String>(Id::new("settings_search_text"));
             d.remove_temp::<Option<String>>(Id::new("new_style_name"));
+            d.remove::<bool>(Id::new(IP_VISIBLE));
         });
     }
     if result.is_some() || *tab != 5 {
@@ -1628,6 +1660,46 @@ pub fn show(
         ctx.data_mut(|data| data.remove::<String>(Id::new("settings_cache_usage")));
     }
     result
+}
+
+#[test]
+fn tailscale_visibility_resets_on_settings_close() {
+    let ip = "100.64.1.2".parse().unwrap();
+    let ctx = Context::default();
+    let id = Id::new(IP_VISIBLE);
+    let label = || connected_label(ip, ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or_default());
+    let hidden = ("Connected (IP hidden)".to_owned(), "Show IP");
+    assert_eq!(label(), hidden);
+    for reveal in [true, false, true] {
+        ctx.data_mut(|d| d.insert_temp(id, reveal));
+        let (text, button) = label();
+        assert_eq!(text.contains("100.64.1.2"), reveal);
+        assert_eq!(button, if reveal { "Hide IP" } else { "Show IP" });
+    }
+    let mut config = Config::default();
+    let loaded = config.modules();
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::S,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::CTRL,
+    });
+    ctx.run_ui(input, |_| {
+        show(
+            &ctx,
+            &mut config,
+            &Strings::default(),
+            &mut 6,
+            loaded,
+            &mut Default::default(),
+            &mut Default::default(),
+        );
+    })
+    .textures_delta
+    .clear();
+    assert_eq!(label(), hidden);
 }
 
 #[test]

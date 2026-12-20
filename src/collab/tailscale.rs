@@ -86,20 +86,12 @@ impl CommandRunner for SystemRunner {
     }
 }
 
-#[derive(Deserialize, Default)]
-struct Addresses {
-    #[serde(rename = "TailscaleIPs")]
-    ips: Option<Vec<IpAddr>>,
-}
-
 #[derive(Deserialize)]
 struct Report {
     #[serde(rename = "BackendState")]
     state: String,
-    #[serde(flatten)]
-    local: Addresses,
-    #[serde(rename = "Self")]
-    node: Option<Addresses>,
+    #[serde(rename = "TailscaleIPs")]
+    ips: Option<Vec<IpAddr>>,
 }
 
 fn usable(ip: Ipv4Addr) -> bool {
@@ -121,30 +113,15 @@ pub fn detect(runner: &impl CommandRunner) -> Status {
             return Status::Stopped;
         };
         match report.state.as_str() {
-            "NeedsLogin" | "NeedsMachineAuth" | "NoState" => return Status::NeedsLogin,
+            "NeedsLogin" | "NeedsMachineAuth" => return Status::NeedsLogin,
             "Running" => {}
             _ => return Status::Stopped,
         }
-        // An assigned IP can outlive a connection. Only consult ip -4
-        // after the local daemon has positively reported Running.
-        let ip = report
-            .local
-            .ips
-            .into_iter()
-            .flatten()
-            .chain(report.node.and_then(|n| n.ips).into_iter().flatten())
-            .find_map(|ip| match ip {
-                IpAddr::V4(v4) if usable(v4) => Some(v4),
-                _ => None,
-            })
-            .or_else(|| {
-                runner
-                    .run(program, &["ip", "-4"])
-                    .ok()?
-                    .lines()
-                    .filter_map(|line| line.trim().parse().ok())
-                    .find(|ip| usable(*ip))
-            });
+        // Self and ip -4 can retain an old assignment after disconnect.
+        let ip = report.ips.into_iter().flatten().find_map(|ip| match ip {
+            IpAddr::V4(v4) if usable(v4) => Some(v4),
+            _ => None,
+        });
         return ip.map_or(Status::Stopped, |ip| Status::Connected(ip.into()));
     }
     Status::NotInstalled
@@ -168,25 +145,19 @@ mod tests {
     }
 
     #[test]
-    fn status_and_fallback() {
-        for (json, expected) in [
-            (
-                r#"{"BackendState":"Running","TailscaleIPs":["::1","100.73.1.1"]}"#,
-                "100.73.1.1",
-            ),
-            (
-                r#"{"BackendState":"Running","Self":{"TailscaleIPs":["100.73.1.2"]}}"#,
-                "100.73.1.2",
-            ),
-            (
-                r#"{"BackendState":"Running","TailscaleIPs":null}"#,
-                "100.73.1.5",
-            ),
+    fn running_requires_current_addresses() {
+        let running = detect(&Mock(Some(
+            r#"{"BackendState":"Running","TailscaleIPs":["::1","100.73.1.1"]}"#,
+        )));
+        assert_eq!(running, Status::Connected("100.73.1.1".parse().unwrap()));
+        for json in [
+            r#"{"BackendState":"NoState","TailscaleIPs":[]}"#,
+            r#"{"BackendState":"NoState","TailscaleIPs":["100.73.1.1"]}"#,
+            r#"{"BackendState":"Running","Self":{"TailscaleIPs":["100.73.1.2"]}}"#,
+            r#"{"BackendState":"Running","TailscaleIPs":null}"#,
+            r#"{"BackendState":"Running","TailscaleIPs":[]}"#,
         ] {
-            assert_eq!(
-                detect(&Mock(Some(json))),
-                Status::Connected(expected.parse().unwrap())
-            );
+            assert_eq!(detect(&Mock(Some(json))), Status::Stopped);
         }
         assert_eq!(
             detect(&Mock(Some(r#"{"BackendState":"NeedsLogin"}"#))),

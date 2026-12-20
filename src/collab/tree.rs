@@ -172,9 +172,16 @@ impl Server {
             .transpose()?;
         if let Some(id) = removed {
             next.files.remove(id);
+            if next.main_id.as_ref() == Some(id) {
+                next.main_id = None;
+            }
             next.comments.retain(|c| c.file_id != *id);
+            next.reviews.remove(id);
         }
         if let Some(name) = &relative_path {
+            if next.main_id.is_none() && name.eq_ignore_ascii_case("main.tex") {
+                next.main_id = Some(file_id.clone());
+            }
             next.files.insert(file_id.clone(), name.into());
         }
         next.seq = next.seq.checked_add(1).ok_or(io::ErrorKind::InvalidData)?;

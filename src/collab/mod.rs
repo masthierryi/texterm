@@ -17,6 +17,7 @@ use yrs::{
 };
 
 mod anchors;
+mod reviews;
 #[cfg(test)]
 mod tests;
 
@@ -97,6 +98,8 @@ pub struct FileDoc {
     undo: UndoManager,
     pending: Arc<Mutex<Vec<Vec<Delta>>>>,
     text: TextRef,
+    comments: yrs::MapRef,
+    review_revision: u64,
     doc: Doc,
     _client: LiveClient,
 }
@@ -127,6 +130,7 @@ impl FileDoc {
         options.offset_kind = OffsetKind::Bytes;
         let doc = Doc::with_options(options);
         let text = doc.get_or_insert_text("text");
+        let comments = doc.get_or_insert_map("comments");
         let mut undo = UndoManager::new();
         undo.expand_scope(&doc, &text);
         undo.include_origin(LOCAL_TEXT_ORIGIN);
@@ -148,6 +152,8 @@ impl FileDoc {
             undo,
             pending,
             text,
+            comments,
+            review_revision: 0,
             doc,
             _client: client,
         }
@@ -367,6 +373,28 @@ impl DocumentBuffer {
         Ok(())
     }
 
+    pub(crate) fn local_offsets(&self) -> (usize, Option<usize>) {
+        let map = self.positions();
+        (
+            map.source(self.cursor).unwrap_or_default(),
+            self.selection.and_then(|i| map.source(i)),
+        )
+    }
+    pub(crate) fn remote_offsets(
+        &self,
+        cursor: usize,
+        selection: Option<usize>,
+    ) -> (usize, Option<usize>) {
+        let map = self.positions();
+        let clamp = |i: usize| {
+            if i >= self.len() {
+                self.len()
+            } else {
+                map.editor(i).unwrap_or(self.len()).min(self.len())
+            }
+        };
+        (clamp(cursor), selection.map(clamp))
+    }
     pub(super) fn positions(&self) -> Positions {
         let len = self.len();
         let identity = self

@@ -1,4 +1,5 @@
 use super::widgets::{row, row_width};
+use crate::collab::gui::Dialog;
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
@@ -6,7 +7,28 @@ use crate::{
     keybinds::Bindings,
 };
 use egui::Ui;
-pub fn show(
+#[derive(Clone, Copy)]
+pub(crate) enum SessionAction {
+    Open(Dialog),
+    Stop,
+    Exit,
+}
+
+fn session_items(running: bool, guest: bool) -> &'static [(&'static str, SessionAction)] {
+    if guest {
+        &[("Exit Session", SessionAction::Exit)]
+    } else if running {
+        &[("Stop Server", SessionAction::Stop)]
+    } else {
+        &[
+            ("Host Local Session...", SessionAction::Open(Dialog::Host)),
+            ("Join Hosted Project...", SessionAction::Open(Dialog::Join)),
+        ]
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show(
     ui: &mut Ui,
     s: &Strings,
     c: &Config,
@@ -14,10 +36,13 @@ pub fn show(
     running: bool,
     pdf: bool,
     main: (bool, bool),
-) -> (bool, Option<Action>) {
+    collab: &crate::collab::gui::Collaboration,
+) -> (bool, Option<Action>, Option<SessionAction>) {
+    let items = session_items(collab.running(), collab.guest());
+    let mut session = None;
     let mut chosen = None;
     let mut open = false;
-    let groups: [(&str, &[&[Action]]); 5] = [
+    let groups: [(&str, &[&[Action]]); 6] = [
         (
             &s.file_menu,
             &[
@@ -58,6 +83,7 @@ pub fn show(
                 &[SetMain, ClearMain],
             ],
         ),
+        ("Collab", &[]),
         (
             &s.help_menu,
             &[
@@ -73,22 +99,10 @@ pub fn show(
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
-            let font = egui::TextStyle::Button.resolve(ui.style());
-            let width = groups
-                .iter()
-                .map(|(title, _)| {
-                    ui.painter()
-                        .layout_no_wrap((*title).into(), font.clone(), ui.visuals().text_color())
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max)
-                .ceil()
-                + 2. * ui.spacing().button_padding.x;
+            // Use natural label widths so the extra menu fits narrow windows.
             ui.spacing_mut().item_spacing.x = 4.;
             for (title, sections) in groups {
-                let button = egui::Button::new(title)
-                    .min_size(egui::vec2(width, ui.spacing().interact_size.y));
+                let button = egui::Button::new(title);
                 open |= egui::containers::menu::MenuButton::from_button(button)
                     .ui(ui, |ui| {
                         // Rows are contiguous grid lines; the popup is as wide as
@@ -111,7 +125,20 @@ pub fn show(
                                 width = width.max(row_width(ui, label, &chord));
                             }
                         }
+                        if sections.is_empty() {
+                            for &(label, _) in items {
+                                width = width.max(row_width(ui, label, ""));
+                            }
+                        }
                         ui.set_width(width);
+                        if sections.is_empty() {
+                            for &(label, action) in items {
+                                if row(ui, label, "", None).clicked() {
+                                    session = Some(action);
+                                    ui.close();
+                                }
+                            }
+                        }
                         for (i, section) in sections.iter().enumerate() {
                             if section.contains(&SetMain) && !main.0 && !main.1 {
                                 continue;
@@ -217,7 +244,77 @@ pub fn show(
                     .is_some();
             }
         });
-    (open, chosen)
+    (open, chosen, session)
+}
+
+#[test]
+fn collab_menu_order_and_session_items() {
+    let labels = |running, guest| {
+        session_items(running, guest)
+            .iter()
+            .map(|i| i.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(false, false),
+        ["Host Local Session...", "Join Hosted Project..."]
+    );
+    assert_eq!(labels(true, false), ["Stop Server"]);
+    assert_eq!(labels(true, true), ["Exit Session"]);
+    for style in ["tui", "modern_gui"] {
+        let ctx = egui::Context::default();
+        let c = Config {
+            ui_style: style.into(),
+            ..Default::default()
+        };
+        let s = Strings::default();
+        crate::theme::style(&ctx, &c, super::styles::active(&c).default_ui_font().1);
+        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480., 240.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                show(
+                    ui,
+                    &s,
+                    &c,
+                    &keys,
+                    false,
+                    false,
+                    (false, false),
+                    &Default::default(),
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let titles: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => {
+                    assert!(t.pos.x + t.galley.size().x <= 480.);
+                    Some(t.galley.text())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                &s.file_menu,
+                &s.edit_menu,
+                &s.view_menu,
+                &s.latex_menu,
+                "Collab",
+                &s.help_menu
+            ]
+        );
+    }
 }
 
 #[test]
@@ -235,7 +332,17 @@ fn view_stays_open_across_mode_changes() {
                 ..Default::default()
             },
             |ui| {
-                result = show(ui, &s, c, &keys, false, false, (false, false));
+                let (open, chosen, _) = show(
+                    ui,
+                    &s,
+                    c,
+                    &keys,
+                    false,
+                    false,
+                    (false, false),
+                    &Default::default(),
+                );
+                result = (open, chosen);
                 ui.horizontal(|ui| {
                     if let Some(a) = super::status_bar::actions(ui, &s, c, &keys, false).0 {
                         result.1 = Some(a);

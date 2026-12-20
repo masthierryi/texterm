@@ -1,5 +1,7 @@
 //! Headless collaboration host. The editor's FileDoc lives under buffer::collab.
 mod auth;
+mod awareness;
+pub(crate) use awareness::sanitize as sanitize_display_name;
 mod boundary;
 mod bundle;
 mod guest;
@@ -238,6 +240,7 @@ struct Compiles {
 
 struct Server {
     project: Mutex<Project>,
+    presence: broadcast::Sender<(u64, Frame)>,
     flight: Arc<tokio::sync::Mutex<()>>,
     sequence: std::sync::atomic::AtomicU64,
     project_id: String,
@@ -251,6 +254,7 @@ impl Server {
     fn new(project: Project, policy: Policy) -> io::Result<Self> {
         Ok(Self {
             project_id: project.id.clone(),
+            presence: broadcast::channel(128).0,
             sequence: project.meta.seq.into(),
             flight: Default::default(),
             project: Mutex::new(project),
@@ -455,11 +459,16 @@ async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();
     // Cover the whole session, including slow peers, bundle writes and approvals.
-    tokio::select! {
+    let mut visible = false;
+    let result = tokio::select! {
         biased;
         _ = revoked.changed() => socket.reject(transport::AUTH_REVOKED).await,
-        result = exchange(&mut socket, &server, id, grant) => result,
+        result = exchange(&mut socket, &server, id, grant,&mut visible) => result,
+    };
+    if visible {
+        let _ = server.presence.send((id, awareness::departed(id)));
     }
+    result
 }
 
 #[cfg(test)]
@@ -482,8 +491,10 @@ async fn exchange(
     server: &Arc<Server>,
     id: u64,
     grant: Grant,
+    visible: &mut bool,
 ) -> io::Result<()> {
     let mut events = server.events.subscribe();
+    let mut presence = server.presence.subscribe();
     let mut transfers = bundle::Transfers::default();
     let (responses, mut replies) = mpsc::channel::<&'static str>(4);
     let mut requests = JoinSet::new();
@@ -509,6 +520,10 @@ async fn exchange(
                 Some(frame) => frame,
                 None => return Ok(()),
             },
+            event=presence.recv()=>{
+                if let Ok((peer,frame))=event && peer!=id {socket.send(frame).await?;}
+                continue
+            }
             _=tokio::task::yield_now(),if transfers.pending()=>{
                 socket.send(transfers.next()).await?;
                 continue
@@ -526,7 +541,7 @@ async fn exchange(
                 if frame.payload.first() != Some(&sync::VERSION) {
                     return socket.reject(transport::VERSION_MISMATCH).await;
                 }
-                match server.sync_text(id, &mut subscriptions, &frame) {
+                match server.sync_text(id, &mut subscriptions, &frame, grant.role == Role::Viewer) {
                     Ok(response) => socket.send(response).await?,
                     Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
                         return socket.reject(transport::FRAME_TOO_LARGE).await;
@@ -591,7 +606,12 @@ async fn exchange(
                 requests.spawn(async move {
                     if let Err(error) = host.compile(sender.clone()).await {
                         eprintln!("Host compilation failed: {}", redact(&error.to_string()));
-                        let _ = sender.send("COMPILE_FAILED").await;
+                        let code = if crate::compiler::runner::host_missing_input(&error) {
+                            "COMPILE_MISSING_INPUT"
+                        } else {
+                            "COMPILE_FAILED"
+                        };
+                        let _ = sender.send(code).await;
                     }
                 });
                 continue;
@@ -605,7 +625,14 @@ async fn exchange(
                 return socket.reject(transport::AUTH_REVOKED).await;
             }
             Action::Cursor if !grant.allow_cursor() => "RATE_LIMITED",
-            Action::Cursor | Action::Edit => {
+            Action::Cursor => {
+                if let Some(frame) = awareness::relay(id, frame) {
+                    *visible = true;
+                    let _ = server.presence.send((id, frame));
+                }
+                continue;
+            }
+            Action::Edit => {
                 let _ = server.events.send((id, Arc::new(frame)));
                 continue;
             }

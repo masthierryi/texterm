@@ -94,6 +94,17 @@ pub struct Tabstops {
     frames: Vec<Frame>,
 }
 impl Tabstops {
+    pub(crate) fn mirrors_active(&self, range: Range<usize>) -> bool {
+        let frame = self.frames.last().unwrap();
+        let index = frame.order[frame.current];
+        *frame.active() == range
+            && frame
+                .fields
+                .iter()
+                .skip(index + 1)
+                .any(|(n, _)| *n == frame.fields[index].0)
+    }
+
     pub(crate) fn ranges(&self) -> impl Iterator<Item = &Range<usize>> {
         self.frames
             .iter()

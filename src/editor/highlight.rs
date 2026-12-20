@@ -157,6 +157,14 @@ pub struct Viewport {
     pub scroll: f32,
 }
 impl Viewport {
+    // Replacing egui's font atlas invalidates glyph UVs even if the editor
+    // family and size are unchanged. Keep the map to recover the scroll anchor.
+    pub fn fonts_reloaded(&mut self) {
+        self.key = None;
+        self.layouts.clear();
+        self.window = None;
+    }
+
     pub fn prepare(
         &mut self,
         ui: &Ui,

@@ -68,6 +68,37 @@ fn move_overwrite_delete_restart_and_comments() -> io::Result<()> {
 }
 
 #[test]
+fn hosting_migrates_a_single_registered_tab_and_preserves_crlf() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let section = "ç ã é 😀\r\nsection\r\n";
+    fs::write(root.join("main.tex"), "main\n")?;
+    fs::write(root.join("sec_crlf.tex"), section)?;
+    fs::write(root.join("figura.png"), [137, 80, 78, 71])?;
+    for name in [".latexmkrc", "texmf.cnf", "decoy.aux", "decoy.log"] {
+        fs::write(root.join(name), "excluded")?;
+    }
+    let old = host(&root, false, false)?;
+    let id = old.open_text(&root, &root.join("main.tex"))?;
+    drop(old);
+    let data = root.join(".texterm");
+    let before = storage::Storage::open(&data)?.1;
+    assert!(!before.initialized && before.files.len() == 1 && before.seq == 1);
+    drop(host(&root, false, true)?);
+    let meta = storage::Storage::open(&data)?.1;
+    assert!(meta.initialized);
+    assert_eq!(meta.files[&id], Path::new("main.tex"));
+    let mut names: Vec<_> = meta.files.values().map(|p| p.as_path()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["figura.png", "main.tex", "sec_crlf.tex"].map(Path::new)
+    );
+    assert_eq!(fs::read(root.join("sec_crlf.tex"))?, section.as_bytes());
+    Ok(())
+}
+
+#[test]
 fn migration_is_explicit_and_preserves_local_history() -> io::Result<()> {
     use crate::history::{History, Trigger};
     let tmp = tempfile::tempdir()?;
