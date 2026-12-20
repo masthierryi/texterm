@@ -267,13 +267,15 @@ async fn viewer_can_fetch_and_send_cursors_but_cannot_publish_updates() -> io::R
         assert_eq!(receive(&mut viewer).await.payload, b"FORBIDDEN");
     }
     command(&mut viewer, "REQUEST_COMPILE", "FORBIDDEN").await;
-    send(&mut viewer, FrameKind::Awareness, b"cursor").await;
-    assert_eq!(
-        receive(&mut editor).await,
-        frame(FrameKind::Awareness, b"cursor")
-    );
+    let cursor=br#"{"display_name":"Alice","accent":[1,2,3],"file_id":"main","cursor":2,"selection":null}"#;
+    send(&mut viewer, FrameKind::Awareness, cursor).await;
+    let forwarded = receive(&mut editor).await;
+    assert_eq!(forwarded.kind, FrameKind::Awareness);
+    assert_eq!(forwarded.payload, cursor);
+    assert_eq!(forwarded.transfer_id, Some(1));
     send(&mut viewer, FrameKind::SyncText, b"update").await;
     disconnected(&mut viewer).await;
+    assert_eq!(receive(&mut editor).await, awareness::departed(1));
     Ok(())
 }
 

@@ -69,6 +69,7 @@ pub(super) struct Published {
 }
 
 struct Job {
+    main: String,
     files: BTreeMap<String, Arc<Vec<u8>>>,
     store: Storage,
     seq: u64,
@@ -96,8 +97,38 @@ impl Job {
             }
             files.insert(name, bytes);
         }
+        let main = p
+            .meta
+            .main_id
+            .as_ref()
+            .and_then(|id| p.meta.files.get(id))
+            .map(|path| boundary::portable(path))
+            .transpose()?
+            .filter(|name| files.contains_key(name))
+            .or_else(|| {
+                files
+                    .iter()
+                    .filter(|(name, _)| crate::project::tex(std::path::Path::new(name)))
+                    .min_by_key(|(name, bytes)| {
+                        let document = std::str::from_utf8(bytes).is_ok_and(|s| {
+                            s.lines().any(|l| {
+                                l.trim_start_matches('\u{feff}')
+                                    .trim_start()
+                                    .starts_with(r"\documentclass")
+                            })
+                        });
+                        (
+                            !name.eq_ignore_ascii_case("main.tex"),
+                            !document,
+                            name.matches('/').count(),
+                        )
+                    })
+                    .map(|(name, _)| name.clone())
+            })
+            .ok_or(io::ErrorKind::InvalidInput)?;
         rc.sort();
         Ok(Self {
+            main,
             files,
             seq,
             store: p.store.clone(),
@@ -120,11 +151,7 @@ impl Job {
                 sources.insert(name, key);
             }
         }
-        let name = sources
-            .keys()
-            .min_by_key(|s| (!s.eq_ignore_ascii_case("main.tex"), s.matches('/').count()))
-            .ok_or(io::ErrorKind::NotFound)?;
-        let main = crate::sync::paths::resolve_root(root, &root.join(name))?;
+        let main = crate::sync::paths::resolve_root(root, &root.join(&self.main))?;
         let relative = boundary::portable(
             main.strip_prefix(root.canonicalize()?)
                 .map_err(io::Error::other)?,
@@ -341,5 +368,29 @@ async fn changed_rc_requires_local_confirmation_even_with_host_role() -> io::Res
         worker.await??;
         assert_eq!(rx.recv().await, Some("COMPILE_DENIED"));
     }
+    Ok(())
+}
+
+#[test]
+fn renamed_main_keeps_its_id_across_restart() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let data = root.join(".texterm");
+    fs::write(
+        root.join("main.tex"),
+        r"\documentclass{article}\input{sec_crlf}",
+    )?;
+    fs::write(root.join("aaa.tex"), r"\documentclass{book}")?;
+    let p = Project::open(root, &data, false, true)?;
+    let id = p.meta.main_id.clone().unwrap();
+    let server = Server::new(p, Default::default())?;
+    server.file_op(super::tree::Command::Rename {
+        file_id: id,
+        relative_path: "maain.tex".into(),
+        overwrite: false,
+    })?;
+    drop(server);
+    let p = Project::open(root, &data, false, true)?;
+    assert_eq!(Job::capture(&p, 0)?.main, "maain.tex");
     Ok(())
 }

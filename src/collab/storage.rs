@@ -22,8 +22,13 @@ pub struct Metadata {
     pub initialized: bool,
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub main_id: Option<String>,
     pub files: BTreeMap<String, PathBuf>,
     pub comments: Vec<Comment>,
+    // Full Yrs updates preserve the item IDs referenced by StickyIndex.
+    #[serde(default)]
+    pub reviews: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -129,8 +134,23 @@ impl Project {
         }
         meta.files
             .retain(|k, path| files.contains_key(k) || dormant(path));
+        if !meta
+            .main_id
+            .as_ref()
+            .is_some_and(|id| meta.files.contains_key(id))
+        {
+            meta.main_id = meta
+                .files
+                .iter()
+                .find(|(_, p)| {
+                    p.to_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("main.tex"))
+                })
+                .map(|(id, _)| id.clone());
+        }
         meta.comments
             .retain(|c| meta.files.contains_key(&c.file_id));
+        meta.reviews.retain(|id, _| meta.files.contains_key(id));
         if previous != meta.files {
             meta.seq = meta.seq.checked_add(1).ok_or(io::ErrorKind::InvalidData)?;
         }
@@ -139,7 +159,11 @@ impl Project {
             if crate::project::tex(relative)
                 && let Some(bytes) = files.remove(key)
             {
-                text.insert(key.clone(), Shared::seed(key, &bytes)?);
+                let mut shared = Shared::seed(key, &bytes)?;
+                if let Some(update) = meta.reviews.get_mut(key) {
+                    shared.restore_reviews(update)?;
+                }
+                text.insert(key.clone(), shared);
             }
         }
         store.save(&meta)?;

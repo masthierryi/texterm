@@ -124,7 +124,7 @@ fn vector(bytes: &[u8]) -> io::Result<StateVector> {
 }
 
 pub(super) struct Shared {
-    buffer: DocumentBuffer,
+    pub(super) buffer: DocumentBuffer,
     due: Option<Instant>,
 }
 
@@ -134,6 +134,21 @@ impl Shared {
         let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
         buffer.seed_shared_text(id)?;
         Ok(Self { buffer, due: None })
+    }
+    pub(super) fn restore_reviews(&mut self, update: &mut Vec<u8>) -> io::Result<()> {
+        let mut restored =
+            DocumentBuffer::new(None, BufferKind::Tex, &self.buffer.rope().to_string());
+        restored.join_shared_text(self.id(), self.buffer.shared_crlf(), update)?;
+        if normalize_source_lf(&restored.rope().to_string()).0
+            == normalize_source_lf(&self.buffer.rope().to_string()).0
+        {
+            self.buffer = restored;
+        } else {
+            // Disk wins. Never guess which occurrence of a quotation was edited.
+            self.buffer.import_orphaned(&restored);
+            *update = self.buffer.shared_diff(&StateVector::default());
+        }
+        Ok(())
     }
     fn id(&self) -> &str {
         self.buffer.shared_id().unwrap()
@@ -242,6 +257,7 @@ impl Server {
         source: u64,
         subscriptions: &mut HashMap<String, String>,
         frame: &Frame,
+        viewer: bool,
     ) -> io::Result<Frame> {
         let p = Packet::parse(frame)?;
         let mut project = self.project.lock().unwrap();
@@ -249,6 +265,7 @@ impl Server {
         let super::Project {
             text: files,
             meta,
+            store,
             boundary,
             sizes,
             ..
@@ -270,14 +287,15 @@ impl Server {
         if p.hello() {
             let state = vector(p.body)?;
             let sv = file.vector();
-            let mut body = vec![u8::from(file.buffer.shared_crlf())];
+            let mut body = vec![u8::from(file.buffer.shared_crlf()) | (u8::from(viewer) << 1)];
             body.extend((sv.len() as u32).to_be_bytes());
             body.extend(sv);
             body.extend(file.buffer.shared_diff(&state));
             subscriptions.insert(p.key.to_owned(), file.id().to_owned());
             return packet(STATE, p.key, file.id(), &body, frame.transfer_id);
         }
-        if !matches!(p.op, UPDATE | SAVE)
+        if viewer
+            || !matches!(p.op, UPDATE | SAVE)
             || p.guid != file.id()
             || subscriptions.get(p.key).map(String::as_str) != Some(p.guid)
         {
@@ -298,6 +316,23 @@ impl Server {
                 0
             };
         super::boundary::check_size(size, other)?;
+        if trial.has_reviews() || meta.reviews.contains_key(p.key) {
+            let update = trial.shared_diff(&StateVector::default());
+            // Ensure that a fresh peer can still receive the complete STATE.
+            if update.len()
+                + trial.file_doc().unwrap().state_vector().encode_v1().len()
+                + 11
+                + p.key.len()
+                + p.guid.len()
+                > transport::CHUNK_SIZE
+            {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let mut next = meta.clone();
+            next.reviews.insert(p.key.to_owned(), update);
+            store.save(&next)?;
+            meta.reviews = next.reviews;
+        }
         let before = file.buffer.rope().clone();
         file.buffer.merge_shared_text(p.body, &mut None)?;
         sizes.insert(p.key.to_owned(), size);
@@ -372,6 +407,8 @@ pub struct ClientFile {
     key: String,
     server: StateVector,
     seen: Option<Rope>,
+    review_revision: u64,
+    pub(super) viewer: bool,
     ready: bool,
     dirty: bool,
     pending: Option<u64>,
@@ -384,6 +421,8 @@ impl ClientFile {
             key,
             server: StateVector::default(),
             seen: None,
+            review_revision: 0,
+            viewer: false,
             ready: false,
             dirty: false,
             pending: None,
@@ -413,6 +452,10 @@ impl ClientFile {
         )
     }
     fn observe(&mut self, b: &DocumentBuffer) {
+        if self.review_revision != b.review_revision() {
+            self.review_revision = b.review_revision();
+            self.dirty = true;
+        }
         if self
             .seen
             .as_ref()
@@ -476,6 +519,7 @@ impl ClientFile {
         match p.op {
             STATE => {
                 let (crlf, rest) = p.body.split_first().ok_or_else(invalid)?;
+                self.viewer = crlf & 2 != 0;
                 let (size, rest) = rest.split_first_chunk::<4>().ok_or_else(invalid)?;
                 let (sv, diff) = rest
                     .split_at_checked(u32::from_be_bytes(*size) as usize)
@@ -484,7 +528,7 @@ impl ClientFile {
                 if b.shared_id().is_some() {
                     b.merge_shared_text(diff, stops)?;
                 } else {
-                    b.join_shared_text(p.guid, *crlf == 1, diff)?;
+                    b.join_shared_text(p.guid, crlf & 1 != 0, diff)?;
                     self.dirty = b.dirty;
                 }
                 self.ready = true;

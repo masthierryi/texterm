@@ -1,4 +1,5 @@
 use super::buffer::{BufferKind, DocumentBuffer};
+use super::snippets::Tabstops;
 use egui::{Event, Key};
 const COMMANDS: &str = "section{} subsection{} subsubsection{} textbf{} textit{} textcolor{}{} texttt{} underline{} emph{} frac{}{} sqrt{} sum int lim usepackage[]{} label{} ref{} eqref{} cite{} citep{} citet{} cref{} Cref{} includegraphics[]{} begin{} end{} documentclass[]{} title{} author{} date{} maketitle item chapter{} paragraph{} caption{} footnote{} href{}{} url{} input{} include{} newcommand{}{} part{} color{} SI{}{} qty{}{} left right times cdot infty partial nabla sin cos tan log exp alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega";
 const ENVS: &str = "equation equation* align align* gather gather* itemize tabular figure cases pmatrix bmatrix document table matrix array center alignat alignat* flalign flalign* eqnarray eqnarray* multline multline* subequations tikzpicture lstlisting algorithm algorithmic theorem proof minipage tabularx longtable enumerate description";
@@ -22,9 +23,14 @@ impl Completion {
         if before.ends_with('\\') || before.replace("\\%", "").contains('%') {
             return None;
         }
-        let env = suffix.starts_with("begin{");
-        let prefix = suffix.strip_prefix("begin{").unwrap_or(suffix);
-        if prefix.is_empty() && !env {
+        let environment = suffix.strip_prefix("begin{");
+        let env = environment.is_some();
+        // Typing '}' moves past the auto-paired brace. Include it in the
+        // replacement range, but never in the environment name lookup.
+        let fragment = environment.unwrap_or(suffix);
+        let closed = environment.and_then(|name| name.strip_suffix('}'));
+        let prefix = closed.unwrap_or(fragment);
+        if prefix.is_empty() && (!env || closed.is_some()) {
             return None;
         }
         let items: Vec<_> = (if env { ENVS } else { COMMANDS })
@@ -35,11 +41,11 @@ impl Completion {
                     .is_some_and(|name| name.starts_with(prefix))
             })
             .collect();
-        if items.is_empty() {
+        if items.is_empty() || closed.is_some() && items.contains(&prefix) {
             return None;
         }
         Some(Self {
-            start: b.cursor - prefix.chars().count(),
+            start: b.cursor - fragment.chars().count(),
             end: b.cursor,
             items,
             env,
@@ -61,7 +67,13 @@ impl Completion {
     pub fn environment(b: &DocumentBuffer) -> Option<Self> {
         Self::detect(b).filter(|c| c.env)
     }
-    pub fn handle(&mut self, event: &Event, b: &mut DocumentBuffer, width: usize) -> Option<bool> {
+    pub fn handle(
+        &mut self,
+        event: &Event,
+        b: &mut DocumentBuffer,
+        width: usize,
+        stops: &mut Option<Tabstops>,
+    ) -> Option<bool> {
         let Event::Key {
             key,
             pressed: true,
@@ -84,16 +96,33 @@ impl Completion {
             }
             (Key::Escape, _, _) => return Some(true),
             (Key::Tab | Key::Enter, false, false) => {
-                self.accept(b, width, self.index);
+                self.accept(b, width, self.index, stops);
                 return Some(true);
             }
             _ => return None,
         }
         Some(false)
     }
-    pub fn accept(&self, b: &mut DocumentBuffer, width: usize, index: usize) {
+    pub fn accept(
+        &self,
+        b: &mut DocumentBuffer,
+        width: usize,
+        index: usize,
+        stops: &mut Option<Tabstops>,
+    ) {
         let item = self.items[index];
-        if self.env {
+        if self.env
+            && let Some(fields) = stops
+                .as_mut()
+                .filter(|s| s.mirrors_active(self.start..self.end))
+        {
+            // The named-environment snippet already owns the body and \end.
+            b.replace(self.start..self.end, item);
+            if !fields.advance(b) || fields.finished() {
+                *stops = None;
+            }
+            return;
+        } else if self.env {
             let indent: String = b
                 .rope()
                 .line(b.line())
@@ -107,7 +136,9 @@ impl Completion {
                 " ".repeat(width)
             };
             let first = format!("{item}}}{nl}{indent}{body}");
-            let end = self.end + usize::from(b.rope().get_char(self.end) == Some('}'));
+            let paired = b.rope().get_char(self.end - 1) != Some('}')
+                && b.rope().get_char(self.end) == Some('}');
+            let end = self.end + usize::from(paired);
             b.replace(
                 self.start..end,
                 &format!("{first}{nl}{indent}\\end{{{item}}}"),
@@ -125,6 +156,9 @@ impl Completion {
                 b.replace(self.start..self.end, item);
             }
         }
+        if stops.as_mut().is_some_and(|s| !s.sync(b)) {
+            *stops = None;
+        }
     }
     pub fn layer() -> egui::LayerId {
         egui::LayerId::new(egui::Order::Foreground, "completion".into())
@@ -139,6 +173,7 @@ impl Completion {
         egui::Area::new(Self::layer().id)
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
+            .fade_in(false)
             .movable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
@@ -206,7 +241,9 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, input);
         b.move_to(b.len(), false);
         let changes = b.trace_mutations();
-        Completion::detect(&b).unwrap().accept(&mut b, 4, 0);
+        Completion::detect(&b)
+            .unwrap()
+            .accept(&mut b, 4, 0, &mut None);
         assert_eq!(
             changes.try_recv().unwrap().0,
             super::buffer::MutationOrigin::LocalUser
@@ -214,5 +251,39 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
         assert_eq!(b.rope().to_string(), expected);
         assert_eq!(b.cursor, column);
         assert_eq!(Completion::environment(&b).is_some(), input == r"\beg");
+    }
+}
+
+#[test]
+fn environment_candidates_are_visible_in_local_and_shared_buffers() {
+    for style in ["tui", "modern_gui"] {
+        for shared in [false, true] {
+            let ctx = egui::Context::default();
+            let c = crate::config::Config {
+                ui_style: style.into(),
+                ..Default::default()
+            };
+            crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 😀\r\n\\begin{doc}");
+            if shared {
+                b.seed_shared_text("secondary").unwrap();
+            }
+            b.move_to(b.len(), false);
+            let menu = Completion::detect(&b).unwrap();
+            let render = || {
+                ctx.run_ui(Default::default(), |_| {
+                    menu.show(&ctx, egui::pos2(40., 40.), crate::theme::palette(&c));
+                })
+            };
+            render().textures_delta.clear();
+            let mut out = render();
+            out.textures_delta.clear();
+            assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="document" && s.clip_rect.intersects(egui::Rect::from_min_size(t.pos,t.galley.size())))));
+            menu.accept(&mut b, 4, 0, &mut None);
+            assert_eq!(
+                b.rope().to_string(),
+                "ç ã é 😀\r\n\\begin{document}\r\n\r\n\\end{document}"
+            );
+        }
     }
 }

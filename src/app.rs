@@ -36,6 +36,8 @@ use crate::{
 #[derive(Clone, Copy)]
 enum Pending {
     Folder,
+    Join,
+    ExitSession,
     Open,
     CloseBuffer,
     Quit,
@@ -404,6 +406,7 @@ impl Texterm {
         if self.config.editor_mode != config.editor_mode
             || self.config.snippets_enabled && !config.snippets_enabled
         {
+            self.completion = None;
             self.tabstops = None;
             self.buffers[self.active].snippet_session = Default::default();
         }
@@ -794,9 +797,11 @@ impl Texterm {
                 (!self.config.enable_editor_tabs && self.buffers[0].dirty).then_some(0)
             }
             Pending::CloseBuffer => self.active().dirty.then_some(self.active),
-            Pending::Folder | Pending::Quit | Pending::Restart => {
-                self.buffers.iter().position(|buffer| buffer.dirty)
-            }
+            Pending::Folder
+            | Pending::Join
+            | Pending::ExitSession
+            | Pending::Quit
+            | Pending::Restart => self.buffers.iter().position(|buffer| buffer.dirty),
         }
     }
 
@@ -825,6 +830,34 @@ impl Texterm {
         self.pending = None;
         match pending {
             Pending::Folder => self.choose_folder(),
+            Pending::ExitSession => {
+                self.buffers.retain(|b| {
+                    !b.path
+                        .as_deref()
+                        .is_some_and(|p| self.collaboration.owns(p))
+                });
+                if self.buffers.is_empty() {
+                    self.buffers
+                        .push(DocumentBuffer::new(None, BufferKind::Tex, ""));
+                }
+                self.project.global(&mut self.config);
+                self.project = Project::default();
+                self.tree = Default::default();
+                self.viewer = Default::default();
+                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.show_pdf = false;
+                self.build_cache = None;
+                self.sync_index = None;
+                self.queued_compile = None;
+                self.history.reset_project();
+                self.collaboration.exit_guest();
+                self.switch(0);
+            }
+            Pending::Join => {
+                if let Some(root) = self.collaboration.prepared_root() {
+                    self.open_folder(root, true);
+                }
+            }
             Pending::Open => {
                 if let Some(path) = file_dialog()
                     .set_title(&self.strings.open)
@@ -1848,12 +1881,13 @@ impl Texterm {
                 self.completion = None;
             }
             if focused
-                && self.tabstops.is_none()
+                && (self.tabstops.is_none() || !matches!(event, Event::Key { key: Key::Tab, .. }))
                 && let Some(menu) = &mut self.completion
                 && let Some(close) = menu.handle(
                     event,
                     &mut self.buffers[self.active],
                     self.config.indent_width,
+                    &mut self.tabstops,
                 )
             {
                 if close {
@@ -1959,10 +1993,12 @@ impl Texterm {
                     consumed[index] = true;
                     self.reveal_cursor = true;
                     if inserting
-                        && self.tabstops.is_none()
+                        && self.config.snippets_enabled
                         && matches!(
                             event,
                             Event::Text(_)
+                                | Event::Paste(_)
+                                | Event::Ime(egui::ImeEvent::Commit(_))
                                 | Event::Key {
                                     key: Key::Backspace,
                                     ..
@@ -2063,7 +2099,7 @@ impl Texterm {
         self.action(action, ctx);
     }
     fn menu(&mut self, ui: &mut Ui) {
-        let (open, chosen) = ui::menu_bar::show(
+        let (open, chosen, session) = ui::menu_bar::show(
             ui,
             &self.strings,
             &self.config,
@@ -2081,7 +2117,18 @@ impl Texterm {
                 }),
                 self.project.manual_main_tex.is_some(),
             ),
+            &self.collaboration,
         );
+        use ui::menu_bar::SessionAction;
+        match session {
+            Some(SessionAction::Open(dialog)) => {
+                self.collaboration.dialog = Some(dialog);
+                self.collaboration.error = None;
+            }
+            Some(SessionAction::Stop) => self.collaboration.stop(),
+            Some(SessionAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
+            None => {}
+        }
         self.menu_open = open;
         if let Some(action) = chosen {
             let dialog = matches!(
@@ -2162,61 +2209,74 @@ impl Texterm {
     }
     fn choose_folder(&mut self) {
         if let Some(root) = file_dialog().set_title(&self.strings.folder).pick_folder() {
-            match Project::open(root) {
-                Ok(project) => {
-                    for i in 0..self.buffers.len() {
-                        if !self.discard_images(i) {
-                            return;
-                        }
-                    }
-                    self.buffers = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
-                    self.switch(0);
-                    self.tree = Default::default();
-                    self.viewer = Default::default();
-                    self.project.global(&mut self.config);
-                    self.project = project;
-                    self.history.reset_project();
-                    self.version_label = None;
-                    self.versions = None;
-                    if let Err(e) = self.project.restore(&mut self.config) {
-                        self.notices = Some(message(
-                            &self.strings.project_error,
-                            "error",
-                            &e.to_string(),
-                        ));
-                    }
-                    if self.config.inline_preview {
-                        self.show_pdf = false;
-                    }
-                    self.pdf = self.loaded.pdf.then(PdfView::default);
-                    self.compiler_issues.clear();
-                    if let Some(main) = self.project.main_tex.clone().or_else(|| {
-                        self.project
-                            .entries
-                            .iter()
-                            .find(|p| crate::project::tex(p))
-                            .cloned()
-                    }) {
-                        self.open_project_file(main);
-                    } else {
-                        let old = std::mem::replace(
-                            &mut self.buffers[0],
-                            DocumentBuffer::new(None, BufferKind::Tex, ""),
-                        );
-                        if old.dirty || old.path.is_some() || !old.session_created_images.is_empty()
-                        {
-                            self.buffers.push(old)
-                        }
-                        self.switch(0);
+            self.open_folder(root, false);
+        }
+    }
+    fn open_folder(&mut self, root: PathBuf, guest: bool) {
+        match Project::open(root) {
+            Ok(project) => {
+                for i in 0..self.buffers.len() {
+                    if !self.discard_images(i) {
+                        return;
                     }
                 }
-                Err(e) => {
+                if guest {
+                    self.collaboration.activate_guest();
+                    self.build_cache = None;
+                    self.sync_index = None;
+                    self.queued_compile = None;
+                } else {
+                    self.collaboration.stop();
+                }
+                self.buffers = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+                self.switch(0);
+                self.tree = Default::default();
+                self.viewer = Default::default();
+                self.project.global(&mut self.config);
+                self.project = project;
+                if guest {
+                    self.config.collab_enabled = true;
+                }
+                self.history.reset_project();
+                self.version_label = None;
+                self.versions = None;
+                if let Err(e) = self.project.restore(&mut self.config) {
                     self.notices = Some(message(
                         &self.strings.project_error,
                         "error",
                         &e.to_string(),
-                    ))
+                    ));
                 }
+                if self.config.inline_preview {
+                    self.show_pdf = false;
+                }
+                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.compiler_issues.clear();
+                if let Some(main) = self.project.main_tex.clone().or_else(|| {
+                    self.project
+                        .entries
+                        .iter()
+                        .find(|p| crate::project::tex(p))
+                        .cloned()
+                }) {
+                    self.open_project_file(main);
+                } else {
+                    let old = std::mem::replace(
+                        &mut self.buffers[0],
+                        DocumentBuffer::new(None, BufferKind::Tex, ""),
+                    );
+                    if old.dirty || old.path.is_some() || !old.session_created_images.is_empty() {
+                        self.buffers.push(old)
+                    }
+                    self.switch(0);
+                }
+            }
+            Err(e) => {
+                self.notices = Some(message(
+                    &self.strings.project_error,
+                    "error",
+                    &e.to_string(),
+                ))
             }
         }
     }
@@ -2274,7 +2334,7 @@ impl Texterm {
         match request {
             Request::Initialize => {
                 self.collaboration
-                    .initialize(self.project.project_root.as_deref(), &self.config);
+                    .start(self.project.project_root.as_deref(), &self.config);
             }
             Request::Main(path) => {
                 self.project.manual_main_tex = path;
@@ -2635,6 +2695,7 @@ impl Texterm {
         let palette = crate::theme::palette(&self.config);
         let badges = |ui: &mut Ui| {
             let mut action = None;
+            ui::status_bar::collaborators(ui, self.collaboration.count(), &self.config);
             let measure = |text: &str| {
                 ui.painter()
                     .layout_no_wrap(
@@ -2877,7 +2938,12 @@ impl Texterm {
         };
         let number_width = if show_numbers { gutter + 6. } else { 0. };
         // Keep the text column fixed when the first fold becomes available.
-        let gutter = number_width + if kind == BufferKind::Tex { 13. } else { 0. };
+        let review_width = if buffer.shared_id().is_some() {
+            17.
+        } else {
+            0.
+        };
+        let gutter = number_width + review_width + if kind == BufferKind::Tex { 13. } else { 0. };
         // Hover scrollbars cover content when expanded. Reserve their full
         // width too, and leave room for the snapped right-hand stroke.
         let bar = if matches!(self.config.scrollbar_mode.as_str(), "always" | "hover") {
@@ -3428,7 +3494,7 @@ impl Texterm {
                     && output.response.has_focus()
                     && let Some(index) = menu.show(ui.ctx(), caret.left_bottom(), palette)
                 {
-                    menu.accept(buffer, self.config.indent_width, index);
+                    menu.accept(buffer, self.config.indent_width, index, &mut self.tabstops);
                     self.completion = crate::editor::autocomplete::Completion::environment(buffer);
                     self.focus_editor = true;
                     self.reveal_cursor = true;
@@ -3449,6 +3515,61 @@ impl Texterm {
                         palette.accent.gamma_multiply(0.35),
                     );
                 }
+                let painter = ui.painter().with_clip_rect(clip);
+                for peer in self.collaboration.cursors(buffer) {
+                    let [r, g, b] = peer.accent;
+                    let color = egui::Color32::from_rgb(r, g, b);
+                    if let Some(anchor) = peer.selection {
+                        let range = view.visible(anchor.min(peer.cursor))
+                            ..view.visible(anchor.max(peer.cursor));
+                        paint_editor_span(&painter, &output, range, 1, color.gamma_multiply(0.24));
+                    }
+                    if view.hidden(peer.cursor) {
+                        continue;
+                    }
+                    let caret = output
+                        .galley
+                        .pos_from_cursor(CCursor::new(view.visible(peer.cursor)))
+                        .translate(output.galley_pos.to_vec2());
+                    if !clip.intersects(caret.expand(1.)) {
+                        continue;
+                    }
+                    painter.line_segment([caret.left_top(), caret.left_bottom()], (2., color));
+                    let ink = if u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1400 {
+                        egui::Color32::BLACK
+                    } else {
+                        egui::Color32::WHITE
+                    };
+                    let name =
+                        painter.layout_no_wrap(peer.display_name, FontId::proportional(10.), ink);
+                    let size = name.size() + vec2(6., 2.);
+                    if size.x > clip.width() || size.y > clip.height() {
+                        continue;
+                    }
+                    let end = buffer.line_end(buffer.rope().char_to_line(peer.cursor));
+                    let line_end = output
+                        .galley
+                        .pos_from_cursor(CCursor::new(view.visible(end)))
+                        .translate(output.galley_pos.to_vec2());
+                    let after = line_end.right().max(caret.right()) + 6.;
+                    let pos = if after + size.x <= clip.right()
+                        && (line_end.top() - caret.top()).abs() < 1.
+                    {
+                        pos2(after, caret.center().y - size.y / 2.)
+                    } else {
+                        pos2(
+                            caret.left(),
+                            if caret.top() - size.y >= clip.top() {
+                                caret.top() - size.y
+                            } else {
+                                caret.bottom()
+                            },
+                        )
+                    };
+                    let pos = pos.clamp(clip.min, clip.max - size);
+                    painter.rect_filled(Rect::from_min_size(pos, size), 2., color);
+                    painter.galley(pos + vec2(3., 1.), name, ink);
+                }
                 if reveal_cursor
                     && view.contains(buffer.cursor)
                     && correction.abs() <= 0.01
@@ -3468,6 +3589,37 @@ impl Texterm {
                 let painter = ui.painter();
                 let clip = painter.clip_rect();
                 let cursor_line = buffer.line();
+                let mut marks = std::collections::BTreeMap::new();
+                let writable = self.collaboration.review_writable(buffer);
+                for thread in buffer.reviews() {
+                    let line = thread
+                        .span
+                        .as_ref()
+                        .map_or(0, |span| buffer.rope().char_to_line(span.start));
+                    let row = view.display_line(line);
+                    let mark = marks.entry(row).or_insert(0_u8);
+                    *mark = (*mark).max(if thread.span.is_none() {
+                        3
+                    } else if thread.resolved {
+                        1
+                    } else {
+                        2
+                    });
+                    if let Some(span) = thread.span
+                        && !thread.resolved
+                        && !view.hidden(span.start)
+                    {
+                        paint_editor_span(
+                            painter,
+                            &output,
+                            view.visible(span.start)..view.visible(span.end),
+                            1,
+                            palette.fg.gamma_multiply(0.13),
+                        );
+                    }
+                }
+                self.collaboration
+                    .review_overlay(ui.ctx(), buffer, |line| view.display_line(line));
                 for displayed in range.clone() {
                     let index = view.source_line(displayed);
                     let y = canvas_top + cache.top(displayed);
@@ -3494,6 +3646,34 @@ impl Texterm {
                                 palette.muted
                             },
                         );
+                    }
+                    if let Some(file) = buffer.shared_id()
+                        && (writable || marks.contains_key(&displayed))
+                    {
+                        let hit = Rect::from_min_size(
+                            pos2(left + number_width + 13., y),
+                            vec2(review_width, cache.base_height()),
+                        );
+                        let response = ui
+                            .interact(hit, id.with(("review", index)), egui::Sense::click())
+                            .on_hover_text("Review selection or line");
+                        let glyph = match marks.get(&displayed) {
+                            Some(3) => "!",
+                            Some(2) => "●",
+                            Some(1) => "○",
+                            _ if response.hovered() || index == cursor_line => "+",
+                            _ => "",
+                        };
+                        painter.text(
+                            hit.center(),
+                            egui::Align2::CENTER_CENTER,
+                            glyph,
+                            font.clone(),
+                            palette.fg,
+                        );
+                        if response.clicked() {
+                            self.collaboration.open_review(file, index, hit.right_top());
+                        }
                     }
                     if let Some(end) = view.folds.get(&index) {
                         let collapsed = buffer.collapsed.contains(&index);
@@ -3757,6 +3937,7 @@ impl Texterm {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        use crate::collab::gui::Dialog;
         const HOST_WARNING: &str =
             "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
         if self.collaboration.pending().is_some() {
@@ -3775,6 +3956,62 @@ impl Texterm {
                 self.collaboration.confirm(allow)
             } else if modal.should_close() {
                 self.collaboration.confirm(false)
+            }
+            return;
+        }
+        if let Some(dialog) = self.collaboration.dialog
+            && self.pending.is_none()
+            && self.notices.is_none()
+        {
+            let c = &mut self.collaboration;
+            let modal=egui::Modal::new(Id::new("session-dialog"))
+                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(),crate::theme::palette(&self.config)))
+                .show(ctx,|ui|{
+                    ui.set_width(380.);
+                    ui.heading(if dialog==Dialog::Host{"Host Local Session"}else{"Join Hosted Project"});
+                    if let Some(error)=c.error{ui.colored_label(ui.visuals().warn_fg_color,error);}
+                    if (!c.running()||dialog==Dialog::Join) && !c.joining(){
+                        ui.label("Display name");
+                        ui.add(egui::TextEdit::singleline(&mut c.name).char_limit(24));
+                    }
+                    match dialog{
+                        Dialog::Host=>{
+                            ui.label(HOST_WARNING);
+                            if let Some(mut link)=c.invite(){
+                                ui.label("Editor invite · share privately");
+                                ui.add(egui::TextEdit::singleline(&mut link).desired_width(360.));
+                                if ui.button("Copy invite").clicked(){ctx.copy_text(link.to_owned())}
+                                if ui.button("Stop hosting").clicked(){c.stop();}
+                            }else if c.running(){
+                                ui.label(if c.guest(){"Already joined a project."}else{"Starting server…"});
+                            }else if self.project.project_root.is_none(){ui.label("Open a project folder first.");}
+                            else{
+                                ui.label("Shares eligible files in the open project. WebSocket traffic is unencrypted.");
+                                ui.checkbox(&mut self.config.collab_host_compile,"Compile on this host");
+                                if self.config.collab_host_compile{
+                                    ui.checkbox(&mut self.config.allow_latexmkrc,"Allow project latexmkrc with local approval (Perl)");
+                                }
+                                if ui.button("Start hosting").clicked(){
+                                    self.config.collab_enabled=true;
+                                    c.start(self.project.project_root.as_deref(),&self.config);
+                                }
+                            }
+                        }
+                        Dialog::Join=>{
+                            if c.joining(){ui.label("Connecting and downloading project…");}
+                            else{
+                                ui.label("Paste a private texterm:// invite. Use a trusted network.");
+                                ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
+                                ui.add(egui::TextEdit::singleline(&mut c.invite_input).password(true).char_limit(512).desired_width(360.));
+                                if ui.button("Join in temporary folder").clicked() && c.begin_join().is_err(){c.error=Some("Invalid collaboration invite.");}
+                            }
+                        }
+                    }
+                    ui.button("Close").clicked()
+                });
+            if modal.inner || modal.should_close() {
+                c.dialog = None;
+                c.cancel_join();
             }
             return;
         }
@@ -4080,7 +4317,11 @@ impl Texterm {
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| match pending {
-                        Pending::Folder | Pending::Quit | Pending::Restart => true,
+                        Pending::Folder
+                        | Pending::Join
+                        | Pending::ExitSession
+                        | Pending::Quit
+                        | Pending::Restart => true,
                         Pending::Open => *i == 0,
                         Pending::CloseBuffer => *i == self.active,
                     })
@@ -4127,7 +4368,11 @@ impl Texterm {
                     for index in 0..self.buffers.len() {
                         let should_save = self.buffers[index].dirty
                             && match pending {
-                                Pending::Folder | Pending::Quit | Pending::Restart => true,
+                                Pending::Folder
+                                | Pending::Join
+                                | Pending::ExitSession
+                                | Pending::Quit
+                                | Pending::Restart => true,
                                 Pending::Open => index == 0,
                                 Pending::CloseBuffer => index == self.active,
                             };
@@ -4139,10 +4384,16 @@ impl Texterm {
                 }
                 Some(1) => self.finish(pending, ctx),
                 Some(2) => {
+                    if matches!(pending, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
                     self.pending = None;
                     self.focus_editor = true;
                 }
                 _ if modal.should_close() => {
+                    if matches!(pending, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
                     self.pending = None;
                     self.focus_editor = true;
                 }
@@ -4460,6 +4711,7 @@ impl eframe::App for Texterm {
         if let Some((editor, gui)) = self.next_fonts.take() {
             self.font = editor;
             self.ui_font = gui;
+            self.layout_cache.fonts_reloaded();
         }
         let viewport = ctx.viewport_rect().size();
         let changing = self.last_viewport != viewport
@@ -5311,6 +5563,9 @@ impl eframe::App for Texterm {
         {
             pdf.reload();
         }
+        if self.collaboration.join_ready(&ctx) {
+            self.request(Pending::Join, &ctx);
+        }
         self.dialogs(&ctx);
         ctx.global_style_mut(|style| style.animation_time = animation_time);
         self.poll_saves(&ctx);
@@ -6158,6 +6413,76 @@ mod tests {
                 && !app.config.live_preview_strip
                 && app.fast_preview.is_none()
         );
+    }
+
+    #[test]
+    fn live_style_switch_preserves_visible_text() {
+        let ctx = Context::default();
+        let config = Config {
+            ui_style: "modern_gui".into(),
+            show_hints_on_startup: false,
+            inline_preview: false,
+            word_wrap: false,
+            ..Default::default()
+        };
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            config,
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        let source = "anchor ç ã é 😀";
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut prior = None;
+        for style in ["modern_gui", "tui", "modern_gui", "tui", "modern_gui"] {
+            if style != app.config.ui_style {
+                let mut draft = app.config.clone();
+                draft.ui_style = style.into();
+                ui::styles::switch(&mut draft, &app.config.ui_style);
+                app.set_config(draft, &ctx);
+            }
+            let input = || egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input(), |ui| app.ui(ui, &mut frame))
+                .textures_delta
+                .clear();
+            let mut out = ctx.run_ui(input(), |ui| app.ui(ui, &mut frame));
+            out.textures_delta.clear();
+            assert_eq!(app.buffers[0].rope().to_string(), source);
+            let p = crate::theme::palette(&app.config);
+            let v = &ctx.global_style().visuals;
+            for (fg, bg) in [(p.fg, p.bg), (v.text_color(), v.window_fill)] {
+                assert!(fg.a() > 0 && fg != bg);
+            }
+            let cache = &app.layout_cache;
+            assert!(cache.base_height() > 0. && cache.height().is_finite());
+            assert!((0.0..=cache.height()).contains(&cache.scroll));
+            let text = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains(source) => {
+                        let rect = Rect::from_min_size(t.pos, t.galley.size());
+                        assert!(
+                            rect.intersect(s.clip_rect)
+                                .intersect(app.editor_rect)
+                                .is_positive()
+                        );
+                        Some(t.galley.clone())
+                    }
+                    _ => None,
+                })
+                .expect("editor text");
+            if let Some(old) = prior {
+                assert!(!std::sync::Arc::ptr_eq(&old, &text));
+            }
+            prior = Some(text);
+        }
     }
 
     #[test]
@@ -7560,6 +7885,23 @@ Second page.
         }
     }
     #[test]
+    fn join_waits_for_all_unsaved_buffers() {
+        let ctx = Context::default();
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        let mut second = DocumentBuffer::new(None, BufferKind::Tex, "");
+        second.insert("ç ã é 🙂", 4);
+        app.buffers.push(second);
+        app.request(Pending::Join, &ctx);
+        assert!(matches!(app.pending, Some(Pending::Join)));
+        assert_eq!(app.buffers[1].rope().to_string(), "ç ã é 🙂");
+    }
+    #[test]
     fn folder_change_waits_for_unsaved_buffers() {
         let creation = eframe::CreationContext::_new_kittest(Context::default());
         let mut app = Texterm::new(
@@ -7577,6 +7919,145 @@ Second page.
         assert!(matches!(app.pending, Some(Pending::Folder)));
         assert_eq!(app.buffers[0].rope().to_string(), "unsaved");
     }
+    #[test]
+    fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {
+        use std::time::{Duration, Instant};
+        const SOURCE: &str = "ç ã é 😀\r\n";
+        for (shared, style) in [(false, "tui"), (true, "modern_gui")] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().canonicalize()?;
+            let path = root.join("main.tex");
+            fs::write(&path, SOURCE)?;
+            let ctx = Context::default();
+            let config = Config {
+                show_hints_on_startup: false,
+                ui_style: style.into(),
+                collab_enabled: shared,
+                ..Default::default()
+            };
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
+            app.notices = None;
+            app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+            app.project = Project::open(root.clone())?;
+            assert!(app.open_project_file(path));
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut run = |app: &mut Texterm, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                output.textures_delta.clear();
+                output.shapes
+            };
+            if shared {
+                app.collaboration = crate::collab::gui::Collaboration::test_host(&root)?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while app.active().shared_id().is_none() {
+                    run(&mut app, vec![]);
+                    assert!(
+                        Instant::now() < deadline,
+                        "host did not bind: {:?}",
+                        app.collaboration.error
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            let key = |key| Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let typing = |text: &str| {
+                text.chars()
+                    .map(|ch| Event::Text(ch.to_string()))
+                    .collect::<Vec<_>>()
+            };
+            for mode in ["standard", "vim"] {
+                let mut config = app.config.clone();
+                config.editor_mode = mode.into();
+                config.snippets_enabled = true;
+                app.set_config(config, &ctx);
+                if mode == "vim" {
+                    run(&mut app, vec![Event::Text("i".into())]);
+                    assert_eq!(app.vim.mode, VimMode::Insert);
+                }
+                for (input, label) in [
+                    (r"\begin{doc}", "document"),
+                    (r"\begin{ali", "align"),
+                    ("begdoc", "document"),
+                    (r"\sec", r"\section{}"),
+                ] {
+                    let b = &mut app.buffers[0];
+                    b.replace(SOURCE.chars().count()..b.len(), "");
+                    b.move_to(b.len(), false);
+                    // Exercise the paired brace across frames. Batch the other
+                    // keystrokes to stay within the host's frame rate limit.
+                    if input == r"\begin{doc}" {
+                        for event in typing(input) {
+                            run(&mut app, vec![event]);
+                        }
+                    } else {
+                        run(&mut app, typing(input));
+                    }
+                    let shapes = run(&mut app, vec![]);
+                    assert_eq!(app.active().shared_id().is_some(), shared);
+                    assert!(app.notices.is_none(), "{:?}", app.notices);
+                    assert!(
+                        app.completion.is_some(),
+                        "{style} {mode} {input}: {}",
+                        app.active().rope()
+                    );
+                    let visible = shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t)
+                            if t.galley.text() == label && s.clip_rect.intersects(Rect::from_min_size(t.pos, t.galley.size())))
+                    });
+                    assert!(visible, "{style} {mode} {input}: missing visible {label}");
+                    if input == r"\sec" {
+                        continue;
+                    }
+                    run(
+                        &mut app,
+                        vec![key(if input == "begdoc" {
+                            Key::Enter
+                        } else {
+                            Key::Tab
+                        })],
+                    );
+                    let text = app.active().rope().to_string();
+                    assert!(
+                        text.starts_with(&format!("{SOURCE}\\begin{{{label}}}\r\n")),
+                        "{text}"
+                    );
+                    assert!(text.ends_with(&format!("\r\n\\end{{{label}}}")), "{text}");
+                    assert_eq!(text.matches(r"\end{").count(), 1);
+                    assert!(app.completion.is_none());
+                    if input == "begdoc" {
+                        run(&mut app, vec![key(Key::Tab)]);
+                        assert!(app.tabstops.is_none());
+                    }
+                }
+                // Disabling snippets also dismisses an already visible command menu.
+                let mut config = app.config.clone();
+                config.snippets_enabled = false;
+                app.set_config(config, &ctx);
+                assert!(app.completion.is_none());
+                for part in [r"\beg", "in{", "doc", "}"] {
+                    run(&mut app, typing(part));
+                    assert!(app.completion.is_none());
+                }
+                assert!(app.active().rope().to_string().ends_with(r"\begin{doc}"));
+                assert_eq!(app.collaboration.tree_online(), shared);
+            }
+            app.collaboration.stop();
+        }
+        Ok(())
+    }
+
     #[test]
     fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
         let ctx = Context::default();

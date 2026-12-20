@@ -1393,7 +1393,16 @@ mod tests {
             .unwrap();
         let span = map.to_editor_char_offset(token.raw_char_start).unwrap()
             ..map.to_editor_char_offset(token.raw_char_end).unwrap();
+        b.seed_shared_text("accent-review").unwrap();
+        b.create_review(span.clone(), "check accent").unwrap();
+        let anchored = b.reviews().pop().unwrap().span.unwrap();
+        assert_eq!(anchored, span);
         b.collapsed.insert(1);
+        let folded = Projection::new(&mut b);
+        assert_eq!(
+            folded.display_line(b.rope().char_to_line(anchored.start)),
+            1
+        );
         crate::compiler::synctex::apply_jump(&mut b, span.clone(), true);
         let mut view = Projection::new(&mut b);
         Preview::default().project_cards(&b, &mut view, 0);

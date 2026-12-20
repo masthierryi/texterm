@@ -278,6 +278,37 @@ fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
     Ok(cmd)
 }
 
+// Keep compiler output private. Only a fixed diagnostic crosses the host boundary.
+pub(crate) fn host_missing_input(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        && error.get_ref().is_some_and(|e| e.is::<MissingInput>())
+}
+
+#[derive(Debug)]
+struct MissingInput;
+
+impl std::fmt::Display for MissingInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LaTeX input file not found")
+    }
+}
+impl std::error::Error for MissingInput {}
+
+fn host_recipe_error(output: &Path) -> io::Error {
+    use std::io::Read;
+    let mut log = Vec::new();
+    if let Ok(file) = fs::File::open(output.with_extension("log"))
+        && file.take(1024 * 1024).read_to_end(&mut log).is_ok()
+        && String::from_utf8_lossy(&log).lines().any(|line| {
+            line.contains("I can't find file")
+                || line.contains("File ") && line.contains("not found")
+        })
+    {
+        return io::Error::new(io::ErrorKind::NotFound, MissingInput);
+    }
+    io::Error::other("host recipe failed")
+}
+
 pub(crate) fn host_compile(
     source: &Path,
     allow_rc: bool,
@@ -295,7 +326,7 @@ pub(crate) fn host_compile(
     let result = loop {
         let error = match child.try_wait() {
             Ok(Some(status)) if status.success() => break Ok(()),
-            Ok(Some(_)) => break Err(io::Error::other("host recipe failed")),
+            Ok(Some(_)) => break Err(host_recipe_error(&output)),
             Err(e) => e,
             Ok(None) if started.elapsed() >= timeout => io::ErrorKind::TimedOut.into(),
             Ok(None)
@@ -334,6 +365,21 @@ pub(crate) fn host_compile(
     }
     result?;
     build_state::host_pair(&output, cap)
+}
+
+#[test]
+#[ignore = "requires TeX Live"]
+fn engine_matrix_renamed_main_missing_input() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let main = dir.path().join("maain.tex");
+    fs::write(
+        &main,
+        r"\documentclass{article}\begin{document}\input{sec_crlf}\end{document}",
+    )?;
+    let err = host_compile(&main, false, std::time::Duration::from_secs(45), 1 << 24).unwrap_err();
+    assert!(dir.path().join("texterm-out").is_dir());
+    assert!(host_missing_input(&err), "{err}");
+    Ok(())
 }
 
 #[test]

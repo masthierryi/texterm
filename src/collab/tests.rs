@@ -31,6 +31,45 @@ fn file(b: &DocumentBuffer) -> &FileDoc {
     b.file_doc().unwrap()
 }
 
+#[test]
+fn threaded_reviews_follow_concurrent_edits_and_orphan_on_deletion() {
+    let mut a = writer("abç ã é 😀xy");
+    let id = a.create_review_as(2..9, "first", "Host").unwrap();
+    assert!(!file(&a).undo.can_undo());
+    let mut b = peer(&a);
+    a.replace(0..0, "😀");
+    b.replace(1..2, "");
+    a.reply_review(&id, "one", "Host").unwrap();
+    b.reply_review(&id, "two", "Host").unwrap();
+    exchange(&mut a, &mut b);
+    for tab in [&a, &b] {
+        let t = tab.reviews().pop().unwrap();
+        assert_eq!(t.messages.len(), 3);
+        assert_eq!(tab.rope().slice(t.span.unwrap()), "ç ã é 😀");
+    }
+    a.replace(0..a.len(), "");
+    exchange(&mut a, &mut b);
+    assert!(b.reviews()[0].span.is_none());
+}
+
+#[test]
+fn review_status_lww_and_replay() {
+    let mut a = writer("ç ã é 😀");
+    let id = a.create_review_as(0..1, "start", "Host").unwrap();
+    let mut b = peer(&a);
+    a.resolve_review(&id, true).unwrap();
+    b.resolve_review(&id, false).unwrap();
+    let expected = file(&a).doc.client_id().get() > file(&b).doc.client_id().get();
+    let replay = diff(&a, &b);
+    exchange(&mut a, &mut b);
+    b.apply_remote(&replay, &mut None, None).unwrap();
+    assert_eq!(a.reviews()[0].resolved, expected);
+    assert_eq!(b.reviews()[0].resolved, expected);
+    b.resolve_review(&id, !expected).unwrap();
+    exchange(&mut a, &mut b);
+    assert_ne!(a.reviews()[0].resolved, expected);
+}
+
 fn diff(from: &DocumentBuffer, to: &DocumentBuffer) -> FileUpdate {
     file(from).diff(&file(to).state_vector())
 }

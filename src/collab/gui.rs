@@ -34,6 +34,7 @@ fn invalid() -> io::Error {
 
 pub(super) fn parse_invite(link: &str) -> io::Result<(SocketAddr, &str, &str)> {
     let (endpoint, token) = link
+        .trim()
         .strip_prefix("texterm://")
         .and_then(|s| s.split_once('#'))
         .ok_or_else(invalid)?;
@@ -66,6 +67,7 @@ enum Request {
 }
 
 enum Event {
+    Presence(Frame),
     Connected(String, channel::UnboundedSender<Outgoing>, tree::Listing),
     Offline,
     Opened(PathBuf, String),
@@ -76,7 +78,7 @@ enum Event {
     Confirm(u64, bool),
     Sequence(u64),
     Installed(guest::Installed),
-    Unavailable,
+    CompileError(&'static str),
     Asset(bool),
 }
 
@@ -97,11 +99,13 @@ struct Server {
     root: PathBuf,
     child: Option<Child>,
     guest: bool,
+    presence: super::awareness::Presence,
+    profile: (String, [u8; 3]),
     compile: bool,
     revision: u64,
     installed: Option<guest::Installed>,
     reload: bool,
-    unavailable: bool,
+    compile_error: Option<&'static str>,
     rc: bool,
     last_checked: HashMap<PathBuf, (ropey::Rope, bool)>,
     #[cfg(windows)]
@@ -148,6 +152,7 @@ fn command(exe: PathBuf, root: &Path, c: &Config) -> Command {
         "--port",
         &c.collab_port.to_string(),
         "--stdio-control",
+        "--initialize",
     ]);
     if c.collab_bind_mode == CollabBindMode::Tailscale {
         cmd.arg("--tailscale");
@@ -267,25 +272,24 @@ impl Server {
             {
                 continue;
             }
-            let Some(file) = self.files.get_mut(path) else {
-                if !self.opening.contains(path) && path.is_file() {
-                    self.opening.insert(path.clone());
-                    if self.guest {
-                        let name = tree::local_name(&self.root, path)?;
-                        if let Some((key, _)) = self.listing.files.iter().find(|(_, n)| **n == name)
-                        {
-                            self.files
-                                .insert(path.clone(), ClientFile::new(key.clone()));
-                            self.opening.remove(path);
-                        }
-                        continue;
+            if !self.files.contains_key(path) {
+                let name = tree::local_name(&self.root, path)?;
+                if let Some((key, _)) = self.listing.files.iter().find(|(_, n)| **n == name) {
+                    self.files
+                        .insert(path.clone(), ClientFile::new(key.clone()));
+                    self.opening.remove(path);
+                } else {
+                    // A file can be opened before its FileOp arrives. Retry guest
+                    // lookup next frame rather than marking it permanently pending.
+                    if !self.guest && path.is_file() && self.opening.insert(path.clone()) {
+                        self.requests
+                            .send(Request::Open(path.clone()))
+                            .map_err(|_| io::ErrorKind::BrokenPipe)?;
                     }
-                    self.requests
-                        .send(Request::Open(path.clone()))
-                        .map_err(|_| io::ErrorKind::BrokenPipe)?;
+                    continue;
                 }
-                continue;
-            };
+            }
+            let file = self.files.get_mut(path).unwrap();
             let frame = if restart || !file.started() || file.ready() && b.shared_id().is_none() {
                 Some(file.begin(b)?)
             } else {
@@ -296,14 +300,33 @@ impl Server {
                     .map_err(|_| io::ErrorKind::BrokenPipe)?;
             }
         }
+        if let Some(b) = buffers.get(active) {
+            let file_id = b
+                .path
+                .as_ref()
+                .and_then(|p| self.files.get(p))
+                .map(|f| f.key().to_owned());
+            let (cursor, selection) = if file_id.is_some() {
+                b.local_offsets()
+            } else {
+                (0, None)
+            };
+            let cursor = super::awareness::Cursor {
+                display_name: self.profile.0.clone(),
+                accent: self.profile.1,
+                file_id,
+                cursor,
+                selection,
+            };
+            if let Some(frame) = self.presence.update(Instant::now(), cursor) {
+                let _ = link.send(Outgoing::Send(frame, None));
+            }
+        }
         Ok(())
     }
 
-    fn start(root: &Path, c: &Config, initialize: bool) -> io::Result<Self> {
-        let mut cmd = command(std::env::current_exe()?, root, c);
-        if initialize {
-            cmd.arg("--initialize");
-        }
+    fn start(root: &Path, c: &Config) -> io::Result<Self> {
+        let cmd = command(std::env::current_exe()?, root, c);
         let mut server = Self::spawn(root, cmd)?;
         server.compile = c.collab_host_compile;
         Ok(server)
@@ -373,11 +396,13 @@ impl Server {
             changes: Vec::new(),
             child: None,
             guest: false,
+            presence: Default::default(),
+            profile: ("Host".into(), [77, 172, 240]),
             compile: false,
             revision: 0,
             installed: None,
             reload: false,
-            unavailable: false,
+            compile_error: None,
             rc: false,
             last_checked: HashMap::new(),
             #[cfg(windows)]
@@ -477,6 +502,11 @@ async fn session(
     root: &Path,
     guest_link: Option<String>,
 ) -> io::Result<()> {
+    let mut mirror = if let Some(link) = &guest_link {
+        Some(tokio::time::timeout(Duration::from_secs(90), guest::mirror(link, root)).await??)
+    } else {
+        None
+    };
     let mut rotate = false;
     'credentials: loop {
         let (host, invite) = if let Some(link) = &guest_link {
@@ -500,6 +530,13 @@ async fn session(
                 let _ = events.send(Event::Offline);
                 continue;
             };
+            if let Some(tree) = &mut mirror {
+                tokio::time::timeout(
+                    Duration::from_secs(90),
+                    guest::reconcile(&host, root, tree, &listing),
+                )
+                .await??;
+            }
             let mut latest = 0;
             socket.send(control("WATCH_BUILD")).await?;
             let (link, mut outgoing) = channel::unbounded_channel::<Outgoing>();
@@ -511,8 +548,16 @@ async fn session(
                 tokio::select! {
                     frame = socket.receive() => {
                         let Ok(Some(frame)) = frame else { break };
-                        if frame.kind == FrameKind::FileOp {
-                            let _ = events.send(Event::Change(serde_json::from_slice(&frame.payload)?));
+                        if frame.kind==FrameKind::Awareness{
+                            let _=events.send(Event::Presence(frame));
+                        }else if frame.kind == FrameKind::FileOp {
+                            let change: tree::Change = serde_json::from_slice(&frame.payload)?;
+                            if let Some(tree) = &mut mirror
+                                && (change.seq > tree.seq.saturating_add(1)
+                                    || !matches!(tokio::time::timeout(Duration::from_secs(30),guest::apply_change(&host,root,tree,&change)).await,Ok(Ok(())))) {
+                                break;
+                            }
+                            let _ = events.send(Event::Change(change));
                         } else if frame.kind == FrameKind::Control {
                             if let Ok(notice)=serde_json::from_slice::<Notice>(&frame.payload){
                                 match notice{
@@ -523,8 +568,12 @@ async fn session(
                                     Notice::SourceChanged(seq)=>{let _=events.send(Event::Sequence(seq));}
                                     _=>{}
                                 }
-                            }else if matches!(&frame.payload[..],b"COMPILE_DENIED"|b"COMPILE_FAILED"|b"FORBIDDEN"){
-                                let _=events.send(Event::Unavailable);
+                            }else if frame.payload == b"COMPILE_MISSING_INPUT" {
+                                let _=events.send(Event::CompileError(r"LaTeX could not find an input file. Check \input, \include and graphics paths after renames."));
+                            }else if frame.payload == b"COMPILE_FAILED" {
+                                let _=events.send(Event::CompileError(r"Host build failed. Check LaTeX errors and renamed \input or \include files."));
+                            }else if matches!(&frame.payload[..],b"COMPILE_DENIED"|b"FORBIDDEN"){
+                                let _=events.send(Event::CompileError("Host compile denied or disabled."));
                             }else if frame.payload.starts_with(b"FILE_") {
                                 let _ = events.send(Event::Rejected);
                             }
@@ -614,7 +663,7 @@ fn download_worker(
                     .await
                     {
                         Ok(Ok(build)) => Event::Installed(build),
-                        _ => Event::Unavailable,
+                        _ => Event::CompileError("Could not install the host PDF. Check the connection and source filenames."),
                     },
                     Download::Asset(name, digest) => Event::Asset(matches!(
                         tokio::time::timeout(
@@ -634,16 +683,197 @@ fn download_worker(
     tx
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Dialog {
+    Host,
+    Join,
+}
+
 #[derive(Default)]
 pub struct Collaboration {
+    review: Option<ReviewPanel>,
     server: Option<Server>,
     probe: Option<mpsc::Receiver<Status>>,
     pub status: Option<Status>,
     pub error: Option<&'static str>,
     pub asset_reload: bool,
+    pub(crate) dialog: Option<Dialog>,
+    pub(crate) name: String,
+    pub(crate) invite_input: String,
+    candidate: Option<Box<Collaboration>>,
+    mirror: Option<tempfile::TempDir>,
+}
+
+struct ReviewPanel {
+    file: String,
+    row: usize,
+    position: egui::Pos2,
+    reply: Option<String>,
+    draft: String,
+    focus: bool,
+}
+
+fn review_input(ui: &mut egui::Ui, draft: &mut String, focus: &mut bool) {
+    let id = ui.make_persistent_id("review-draft");
+    if std::mem::take(focus) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    ui.scope(|ui| {
+        let color = ui.visuals().text_color().to_opaque();
+        ui.visuals_mut().text_cursor.stroke = egui::Stroke::NONE;
+        let out = egui::TextEdit::multiline(draft)
+            .id(id)
+            .desired_rows(2)
+            .char_limit(2048)
+            .show(ui);
+        if out.response.has_focus()
+            && let Some(range) = out.cursor_range
+        {
+            let caret = out
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(out.galley_pos.to_vec2());
+            let rect = egui::Rect::from_min_size(caret.min, egui::vec2(2., caret.height()));
+            ui.painter()
+                .with_clip_rect(out.response.rect)
+                .rect_filled(rect, 0., color);
+        }
+    });
 }
 
 impl Collaboration {
+    pub(crate) fn review_writable(&self, b: &DocumentBuffer) -> bool {
+        self.server
+            .as_ref()
+            .and_then(|s| s.files.get(b.path.as_ref()?))
+            .is_some_and(|f| f.ready() && !f.viewer)
+    }
+
+    pub(crate) fn open_review(&mut self, file: &str, row: usize, position: egui::Pos2) {
+        self.review = Some(ReviewPanel {
+            file: file.into(),
+            row,
+            position,
+            reply: None,
+            draft: String::new(),
+            focus: true,
+        });
+    }
+
+    pub(crate) fn review_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        b: &mut DocumentBuffer,
+        display: impl Fn(usize) -> usize,
+    ) {
+        let writable = self.review_writable(b);
+        let name = self.server.as_ref().map_or("", |s| s.profile.0.as_str());
+        let Some(panel) = &mut self.review else {
+            return;
+        };
+        if b.shared_id() != Some(&panel.file) {
+            self.review = None;
+            return;
+        }
+        let threads = b.reviews();
+        let mut open = true;
+        egui::Window::new("Review")
+            .id(egui::Id::new("review-overlay"))
+            .fixed_pos(panel.position)
+            .resizable(false)
+            .collapsible(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.set_width(282.);
+                egui::ScrollArea::vertical()
+                    .max_height(230.)
+                    .show(ui, |ui| {
+                        for thread in &threads {
+                            let line = thread
+                                .span
+                                .as_ref()
+                                .map_or(0, |r| b.rope().char_to_line(r.start));
+                            if display(line) != display(panel.row) {
+                                continue;
+                            }
+                            ui.strong(if thread.span.is_none() {
+                                "Orphaned"
+                            } else if thread.resolved {
+                                "Resolved"
+                            } else {
+                                "Open"
+                            });
+                            for (author, body) in &thread.messages {
+                                ui.weak(author);
+                                ui.label(body);
+                            }
+                            if writable {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Reply").clicked() {
+                                        panel.reply = Some(thread.id.clone());
+                                        panel.focus = true;
+                                    }
+                                    if ui
+                                        .small_button(if thread.resolved {
+                                            "Reopen"
+                                        } else {
+                                            "Resolve"
+                                        })
+                                        .clicked()
+                                    {
+                                        b.resolve_review(&thread.id, !thread.resolved);
+                                    }
+                                    if ui.small_button("Delete").clicked() {
+                                        b.delete_review(&thread.id);
+                                        if panel.reply.as_ref() == Some(&thread.id) {
+                                            panel.reply = None;
+                                        }
+                                    }
+                                });
+                            }
+                            ui.separator();
+                        }
+                    });
+                if writable {
+                    if panel.reply.is_some() && ui.small_button("Cancel reply").clicked() {
+                        panel.reply = None;
+                    }
+                    review_input(ui, &mut panel.draft, &mut panel.focus);
+                    let mut span = b.selected();
+                    if span.is_empty()
+                        || display(b.rope().char_to_line(span.start)) != display(panel.row)
+                    {
+                        let row = panel.row.min(b.rope().len_lines() - 1);
+                        span = b.rope().line_to_char(row)..b.line_end(row);
+                    }
+                    let enabled = !panel.draft.trim().is_empty()
+                        && (panel.reply.is_some() || !span.is_empty());
+                    if ui
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(if panel.reply.is_some() {
+                                "Send reply"
+                            } else {
+                                "Add comment"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        let sent = match &panel.reply {
+                            Some(id) => b.reply_review(id, &panel.draft, name),
+                            None => b.create_review_as(span, &panel.draft, name).map(|_| ()),
+                        };
+                        if sent.is_some() {
+                            panel.draft.clear();
+                            panel.reply = None;
+                        }
+                    }
+                }
+            });
+        if !open {
+            self.review = None;
+        }
+    }
     /// Start the guest transport for an empty, caller-owned project mirror.
     /// The worker materializes project files before announcing the first listing.
     pub fn connect_guest(&mut self, root: &Path, link: &str) -> io::Result<()> {
@@ -658,6 +888,12 @@ impl Collaboration {
         let (tx, events) = mpsc::channel();
         let mut server = Server::new(&root, stop, requests, events);
         server.guest = true;
+        let mut color = [0; 3];
+        let _ = getrandom::fill(&mut color);
+        server.profile = (
+            super::awareness::sanitize(&self.name),
+            color.map(|v| 80 + v % 160),
+        );
         server.compile = true;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_io()
@@ -668,16 +904,76 @@ impl Collaboration {
             let mut lines = channel::channel(1).1;
             runtime.block_on(async {
                 tokio::select! {
-                    _=async{
-                        tokio::time::timeout(Duration::from_secs(90),guest::mirror(&link,&root)).await??;
-                        session(&mut sink,&mut lines,&mut rx,&tx,&root,Some(link)).await
-                    }=>{},
+                    _=session(&mut sink,&mut lines,&mut rx,&tx,&root,Some(link))=>{},
                     _=shutdown=>{}
                 }
             });
         });
         self.server = Some(server);
         Ok(())
+    }
+    pub(crate) fn begin_join(&mut self) -> io::Result<()> {
+        let link = std::mem::take(&mut self.invite_input);
+        parse_invite(link.trim())?;
+        let dir = tempfile::tempdir()?;
+        let mut guest = Self {
+            name: self.name.clone(),
+            ..Default::default()
+        };
+        guest.connect_guest(dir.path(), link.trim())?;
+        guest.mirror = Some(dir);
+        self.candidate = Some(Box::new(guest));
+        self.error = None;
+        Ok(())
+    }
+    pub(crate) fn joining(&self) -> bool {
+        self.candidate.is_some()
+    }
+    pub(crate) fn cancel_join(&mut self) {
+        self.candidate = None;
+        self.invite_input.clear();
+    }
+    pub(crate) fn join_ready(&mut self, ctx: &egui::Context) -> bool {
+        if self.dialog != Some(Dialog::Join) {
+            return false;
+        }
+        let Some(candidate) = &mut self.candidate else {
+            return false;
+        };
+        let root = candidate.server.as_ref().map(|s| s.root.clone());
+        candidate.poll(ctx, root.as_deref());
+        if candidate.tree_online() {
+            self.dialog = None;
+            return true;
+        }
+        if candidate.error.is_some() || !candidate.running() {
+            self.error = Some("Could not join. Check the invite and connection.");
+            self.candidate = None;
+        }
+        false
+    }
+    pub(crate) fn prepared_root(&self) -> Option<PathBuf> {
+        Some(self.candidate.as_ref()?.server.as_ref()?.root.clone())
+    }
+    pub(crate) fn activate_guest(&mut self) {
+        if let Some(candidate) = self.candidate.take() {
+            *self = *candidate;
+        }
+    }
+    pub(crate) fn count(&self) -> Option<usize> {
+        self.server
+            .as_ref()
+            .filter(|_| self.tree_online())
+            .map(|s| s.presence.count())
+    }
+    pub(crate) fn cursors(&self, b: &DocumentBuffer) -> Vec<super::awareness::Cursor> {
+        let Some(s) = &self.server else {
+            return Vec::new();
+        };
+        let Some(file) = b.path.as_ref().and_then(|p| s.files.get(p)) else {
+            return Vec::new();
+        };
+        s.presence.visible(file.key(), b)
     }
     pub(crate) fn guest(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.guest)
@@ -689,10 +985,14 @@ impl Collaboration {
         let Some(s) = self.server.as_mut().filter(|s| s.compile) else {
             return false;
         };
-        s.unavailable = s.link.as_ref().is_none_or(|link| {
-            link.send(Outgoing::Send(control("REQUEST_COMPILE"), None))
-                .is_err()
-        });
+        s.compile_error = s
+            .link
+            .as_ref()
+            .is_none_or(|link| {
+                link.send(Outgoing::Send(control("REQUEST_COMPILE"), None))
+                    .is_err()
+            })
+            .then_some("Host compile unavailable");
         true
     }
     pub(crate) fn take_pdf(&mut self) -> Option<PathBuf> {
@@ -704,7 +1004,10 @@ impl Collaboration {
     }
     pub(crate) fn overlay(&mut self, buffers: &[DocumentBuffer]) -> Option<&'static str> {
         let s = self.server.as_mut()?;
-        if (s.compile || s.installed.is_some()) && (s.link.is_none() || s.unavailable) {
+        if let Some(reason) = s.compile_error {
+            return Some(reason);
+        }
+        if (s.compile || s.installed.is_some()) && s.link.is_none() {
             return Some("Host compile unavailable");
         }
         let installed = s.installed.as_ref()?;
@@ -749,6 +1052,10 @@ impl Collaboration {
         self.server.as_ref().is_some_and(|s| s.rc)
     }
     pub fn detect(&mut self) {
+        self.probe_with(|| tailscale::detect(&tailscale::SystemRunner));
+    }
+
+    fn probe_with(&mut self, detect: impl FnOnce() -> Status + Send + 'static) {
         if self.probe.is_some() {
             return;
         }
@@ -756,19 +1063,11 @@ impl Collaboration {
         self.probe = Some(rx);
         self.status = None;
         thread::spawn(move || {
-            let _ = tx.send(tailscale::detect(&tailscale::SystemRunner));
+            let _ = tx.send(detect());
         });
     }
 
     pub fn start(&mut self, root: Option<&Path>, c: &Config) {
-        self.launch(root, c, false);
-    }
-
-    pub(crate) fn initialize(&mut self, root: Option<&Path>, c: &Config) {
-        self.launch(root, c, true);
-    }
-
-    fn launch(&mut self, root: Option<&Path>, c: &Config, initialize: bool) {
         if self.running() || !c.collab_enabled {
             return;
         }
@@ -777,8 +1076,13 @@ impl Collaboration {
             return;
         };
         self.error = None;
-        match Server::start(root, c, initialize) {
-            Ok(server) => self.server = Some(server),
+        match Server::start(root, c) {
+            Ok(mut server) => {
+                if !self.name.trim().is_empty() {
+                    server.profile.0 = super::awareness::sanitize(&self.name)
+                }
+                self.server = Some(server)
+            }
             Err(_) => self.error = Some("Could not start the collaboration server."),
         }
     }
@@ -806,10 +1110,13 @@ impl Collaboration {
             self.stop();
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
+        server.presence.expire(Instant::now());
+        ctx.request_repaint_after(Duration::from_millis(67));
         loop {
             match server.events.try_recv() {
+                Ok(Event::Presence(frame)) => server.presence.receive(Instant::now(), frame),
                 Ok(Event::Connected(link, sender, listing)) => {
+                    server.presence = Default::default();
                     if !server.guest && server.invite.as_ref() != Some(&link) {
                         ctx.copy_text(link.clone());
                     }
@@ -824,6 +1131,7 @@ impl Collaboration {
                 }
                 Ok(Event::Offline) => {
                     server.link = None;
+                    server.presence = Default::default();
                     self.error = Some(
                         "Reconnecting. Offline edits are in memory only and will be lost on exit.",
                     );
@@ -848,11 +1156,14 @@ impl Collaboration {
                         self.error = Some("SyncTeX skipped missing local sources.");
                     }
                     server.installed = Some(build);
-                    server.unavailable = false;
+                    server.compile_error = None;
                     server.reload = true;
                     server.last_checked.clear();
                 }
-                Ok(Event::Unavailable) => server.unavailable = true,
+                Ok(Event::CompileError(reason)) => {
+                    server.compile_error = Some(reason);
+                    self.error = Some(reason);
+                }
                 Ok(Event::Asset(ok)) => {
                     if ok {
                         self.asset_reload = true
@@ -871,6 +1182,7 @@ impl Collaboration {
                     // Keep an established session offline until the user stops it.
                     // Never silently fall back to local tree edits after a crash.
                     server.link = None;
+                    server.presence = Default::default();
                     if !server.guest && server.invite.is_none() {
                         self.stop();
                     }
@@ -985,8 +1297,15 @@ impl Collaboration {
             .map_err(|_| io::ErrorKind::NotConnected.into())
     }
 
+    pub(crate) fn exit_guest(&mut self) {
+        self.stop();
+        self.mirror = None;
+    }
+
     pub fn stop(&mut self) {
         self.server = None;
+        self.review = None;
+        self.error = None;
     }
     pub fn running(&self) -> bool {
         self.server.is_some()
@@ -1095,12 +1414,79 @@ async fn large_listing_reassembles_before_tree_is_enabled() -> io::Result<()> {
 mod tests {
     use super::*;
 
+    const CHILD: &str = "TEXTERM_TEST_COLLAB_CHILD";
+
+    impl Collaboration {
+        pub(crate) fn test_host(root: &Path) -> io::Result<Self> {
+            let mut child = Command::new(std::env::current_exe()?);
+            child
+                .args([
+                    "--exact",
+                    "collab::gui::tests::host_lifecycle",
+                    "--nocapture",
+                    "--quiet",
+                ])
+                .env(CHILD, root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            Ok(Self {
+                server: Some(Server::spawn(root, child)?),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn review_caret_is_focused_and_visible() {
+        for style in ["tui", "modern_gui"] {
+            let ctx = egui::Context::default();
+            let c = Config {
+                ui_style: style.into(),
+                ..Default::default()
+            };
+            crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+            let mut draft = "ç ã é 😀".to_string();
+            let mut focus = true;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                review_input(ui, &mut draft, &mut focus);
+                assert!(ui.memory(|m| m.has_focus(ui.make_persistent_id("review-draft"))));
+            });
+            out.textures_delta.clear();
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.width() == 2. && r.rect.height()>5. && r.fill.a()>0)));
+        }
+    }
+
+    #[test]
+    fn refresh_clears_connected_address_before_no_state_result() {
+        struct NoState;
+        impl tailscale::CommandRunner for NoState {
+            fn run(&self, _: &str, _: &[&str]) -> io::Result<String> {
+                Ok(r#"{"BackendState":"NoState","TailscaleIPs":[]}"#.into())
+            }
+        }
+        let mut state = Collaboration {
+            status: Some(Status::Connected("100.64.1.2".parse().unwrap())),
+            ..Default::default()
+        };
+        state.probe_with(|| tailscale::detect(&NoState));
+        assert_eq!(state.status, None);
+        let ctx = egui::Context::default();
+        let until = Instant::now() + Duration::from_secs(5);
+        while state.status.is_none() {
+            state.poll(&ctx, None);
+            assert!(Instant::now() < until);
+            thread::yield_now();
+        }
+        assert_eq!(state.status, Some(Status::Stopped));
+    }
+
     #[test]
     fn invite_parsing_redacts_errors() {
         let token = "ab".repeat(32);
         let project = "cd".repeat(32);
         let link = format!("texterm://127.0.0.1:8420/{project}#{token}");
-        let (addr, id, secret) = parse_invite(&link).unwrap();
+        let padded = format!("  \r\n{link}\n ");
+        let (addr, id, secret) = parse_invite(&padded).unwrap();
         assert_eq!(addr.port(), 8420);
         assert_eq!(id, project);
         assert_eq!(secret, token);
@@ -1118,34 +1504,22 @@ mod tests {
     #[test]
     fn host_lifecycle() -> io::Result<()> {
         use crate::collab::writer::ProjectWriter;
-        const CHILD: &str = "TEXTERM_TEST_COLLAB_CHILD";
         if let Some(root) = std::env::var_os(CHILD) {
             let c = Config {
                 collab_port: 0,
                 ..Default::default()
             };
             let cmd = command(std::env::current_exe()?, Path::new(&root), &c);
+            assert!(cmd.get_args().any(|arg| arg == "--initialize"));
             return crate::collab::run(cmd.get_args().skip(1).map(ToOwned::to_owned));
         }
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
-        let mut child = Command::new(std::env::current_exe()?);
-        child
-            .args([
-                "--exact",
-                "collab::gui::tests::host_lifecycle",
-                "--nocapture",
-                "--quiet",
-            ])
-            .env(CHILD, &root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let server = Server::spawn(&root, child)?;
-        let pid = server.child.as_ref().unwrap().id();
-        let mut state = Collaboration {
-            server: Some(server),
-            ..Default::default()
-        };
+        let section = "ç ã é 😀\r\ntext\r\n";
+        std::fs::write(root.join("sec_crlf.tex"), section)?;
+        std::fs::write(root.join("figura.png"), [1, 2, 3])?;
+        let mut state = Collaboration::test_host(&root)?;
+        let pid = state.server.as_ref().unwrap().child.as_ref().unwrap().id();
         let ctx = egui::Context::default();
         let wait = |state: &mut Collaboration| {
             let until = Instant::now() + Duration::from_secs(10);
@@ -1171,7 +1545,7 @@ mod tests {
         );
         state.save(&file, "ç ã é 😀".into())?;
         assert_eq!(std::fs::read_to_string(&file)?, "ç ã é 😀");
-        let mut tabs = [DocumentBuffer::new(
+        let mut tabs = vec![DocumentBuffer::new(
             Some(file.clone()),
             BufferKind::Tex,
             "ç ã é 😀",
@@ -1190,21 +1564,79 @@ mod tests {
         tabs[0].replace(0..1, "host");
         state.save_buffer(&file, &tabs[0])?;
         assert_eq!(std::fs::read_to_string(&file)?, "host ã é 😀");
-        let temp = tempfile::tempdir()?;
-        let mirror = temp.path().canonicalize()?;
-        let mut guest = Collaboration::default();
-        guest.connect_guest(&mirror, state.invite().unwrap())?;
+        let mut guest = Collaboration {
+            dialog: Some(Dialog::Join),
+            invite_input: state.invite().unwrap().to_owned(),
+            name: "ç ã é".into(),
+            ..Default::default()
+        };
+        guest.begin_join()?;
+        assert!(guest.invite_input.is_empty());
         let until = Instant::now() + Duration::from_secs(10);
-        while !guest.tree_online() {
-            guest.poll(&ctx, Some(&mirror));
-            assert!(Instant::now() < until, "mirror failed: {:?}", guest.error);
+        while !guest.join_ready(&ctx) {
+            assert!(
+                guest.joining() && Instant::now() < until,
+                "mirror failed: {:?}",
+                guest.error
+            );
             thread::sleep(Duration::from_millis(10));
         }
+        let mirror = guest.prepared_root().unwrap();
+        assert!(!guest.running());
+        guest.activate_guest();
+        assert!(guest.tree_online());
         assert_eq!(
             std::fs::read_to_string(mirror.join("main.tex"))?,
             "host ã é 😀"
         );
-        guest.stop();
+        let mut local = vec![DocumentBuffer::open(
+            mirror.join("main.tex"),
+            BufferKind::Tex,
+        )?];
+        while guest.count() != Some(2)
+            || state.count() != Some(2)
+            || local[0].shared_id().is_none()
+            || state.cursors(&tabs[0]).is_empty()
+        {
+            state.poll(&ctx, Some(&root));
+            state.sync_buffers(&mut tabs, 0, &mut None);
+            guest.poll(&ctx, Some(&mirror));
+            guest.sync_buffers(&mut local, 0, &mut None);
+            assert!(Instant::now() < until, "guest handshake failed");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state.cursors(&tabs[0])[0].display_name, "ç ã é");
+        let mut project = crate::project::Project::open(mirror.clone())?;
+        local.push(DocumentBuffer::open(
+            mirror.join("sec_crlf.tex"),
+            BufferKind::Tex,
+        )?);
+        tabs.push(DocumentBuffer::open(
+            root.join("sec_crlf.tex"),
+            BufferKind::Tex,
+        )?);
+        while state.cursors(&tabs[1]).is_empty() || local[1].shared_id().is_none() {
+            state.poll(&ctx, Some(&root));
+            state.sync_buffers(&mut tabs, 1, &mut None);
+            guest.poll(&ctx, Some(&mirror));
+            guest.sync_buffers(&mut local, 1, &mut None);
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.cursors(&tabs[0]).is_empty());
+        assert_eq!(state.cursors(&tabs[1])[0].display_name, "ç ã é");
+        for (from, to) in [
+            ("sec_crlf.tex", "sec_novo.tex"),
+            ("figura.png", "image.png"),
+        ] {
+            state.edit_tree(
+                crate::project::Operation::Rename,
+                &root.join(from),
+                to,
+                None,
+                false,
+            )?;
+        }
         let shared = tabs[0].shared_id().unwrap().to_owned();
         state.edit_tree(
             crate::project::Operation::Rename,
@@ -1225,6 +1657,96 @@ mod tests {
             assert!(Instant::now() < until, "rename was not acknowledged");
             thread::sleep(Duration::from_millis(10));
         }
+        while !guest
+            .server
+            .as_ref()
+            .unwrap()
+            .listing
+            .files
+            .values()
+            .any(|name| name == "renamed.tex")
+            || !mirror.join("renamed.tex").is_file()
+            || !mirror.join("image.png").is_file()
+            || !mirror.join("sec_novo.tex").is_file()
+        {
+            guest.poll(&ctx, Some(&mirror));
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        guest.poll(&ctx, Some(&mirror));
+        project.refresh()?;
+        for (from, to) in [
+            ("main.tex", "renamed.tex"),
+            ("sec_crlf.tex", "sec_novo.tex"),
+            ("figura.png", "image.png"),
+        ] {
+            assert!(!mirror.join(from).exists());
+            assert!(!project.entries.contains(&mirror.join(from)));
+            assert_eq!(
+                project
+                    .entries
+                    .iter()
+                    .filter(|p| **p == mirror.join(to))
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(
+            std::fs::read(mirror.join("sec_novo.tex"))?,
+            section.as_bytes()
+        );
+        let ids: Vec<_> = local
+            .iter()
+            .map(|b| b.shared_id().unwrap().to_owned())
+            .collect();
+        for change in guest.take_changes().unwrap() {
+            for tab in &mut local {
+                if tab.path.as_ref() == Some(&change.old) {
+                    tab.path.clone_from(&change.new);
+                }
+            }
+        }
+        guest.sync_buffers(&mut local, 1, &mut None);
+        assert_eq!(local.len(), 2);
+        assert_eq!(local[0].path, Some(mirror.join("renamed.tex")));
+        assert_eq!(local[1].path, Some(mirror.join("sec_novo.tex")));
+        assert_eq!(local[1].shared_id(), Some(ids[1].as_str()));
+        state.edit_tree(
+            crate::project::Operation::File,
+            &root,
+            "new.tex",
+            None,
+            false,
+        )?;
+        while !mirror.join("new.tex").is_file()
+            || !state
+                .server
+                .as_ref()
+                .unwrap()
+                .listing
+                .files
+                .values()
+                .any(|n| n == "new.tex")
+        {
+            state.poll(&ctx, Some(&root));
+            guest.poll(&ctx, Some(&mirror));
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        state.edit_tree(
+            crate::project::Operation::Delete,
+            &root.join("new.tex"),
+            "",
+            None,
+            false,
+        )?;
+        while mirror.join("new.tex").exists() {
+            guest.poll(&ctx, Some(&mirror));
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        guest.stop();
+        tabs[1].path = Some(root.join("sec_novo.tex"));
         tabs[0].path = Some(root.join("renamed.tex"));
         state.sync_buffers(&mut tabs, 0, &mut None);
         assert_eq!(tabs[0].shared_id(), Some(shared.as_str()));

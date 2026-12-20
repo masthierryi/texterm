@@ -130,16 +130,16 @@ fn binary(name: &str) -> bool {
     })
 }
 
-pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<()> {
+pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing> {
     let mut download = Download::connect(link).await?;
     let tree = list_tree(&mut download.socket).await?;
     let mut assets = Vec::new();
     let mut texts = String::new();
     let mut cache = HashMap::new();
-    for (id, name) in tree.files {
-        let path = checked(root, &name)?;
-        let bytes = if let Some(digest) = tree.assets.get(&id) {
-            if binary(&name) {
+    for (id, name) in &tree.files {
+        let path = checked(root, name)?;
+        let bytes = if let Some(digest) = tree.assets.get(id) {
+            if binary(name) {
                 assets.push((path, digest.clone()));
                 continue;
             }
@@ -147,7 +147,7 @@ pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<()> {
                 .get("GET_ASSET", digest, boundary::FILE_LIMIT)
                 .await?
         } else {
-            let bytes = download.get("GET_TEXT", &id, boundary::FILE_LIMIT).await?;
+            let bytes = download.get("GET_TEXT", id, boundary::FILE_LIMIT).await?;
             texts.push_str(&String::from_utf8_lossy(&bytes));
             bytes
         };
@@ -167,16 +167,117 @@ pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<()> {
             cache.insert(digest, path);
         }
     }
+    Ok(tree)
+}
+
+// Run on the session worker before notifying the UI. Only touch names from the
+// previous validated listing. A move preserves the exact bytes and lazy assets.
+pub(super) async fn apply_change(
+    link: &str,
+    root: &Path,
+    tree: &mut super::tree::Listing,
+    change: &super::tree::Change,
+) -> io::Result<()> {
+    if change.seq <= tree.seq {
+        return Ok(());
+    }
+    let id = &change.file_id;
+    let old = tree.files.get(id).map(|n| checked(root, n)).transpose()?;
+    let new = change
+        .relative_path
+        .as_deref()
+        .map(|n| checked(root, n))
+        .transpose()?;
+    let replaced = change.replaced.as_ref().and_then(|k| tree.files.get(k));
+    if let Some(dest) = &new {
+        let overwrite = replaced == change.relative_path.as_ref();
+        if !overwrite && dest.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if let Some(src) = old {
+            fs::rename(src, dest)?;
+        } else {
+            let bytes = Download::connect(link)
+                .await?
+                .get("GET_TEXT", id, boundary::FILE_LIMIT)
+                .await?;
+            crate::config::write_file(dest, |f| f.write_all(&bytes))?;
+        }
+    } else if let Some(src) = old {
+        fs::remove_file(src)?;
+    }
+    if let Some(key) = &change.replaced {
+        tree.files.remove(key);
+        tree.assets.remove(key);
+    }
+    if let Some(name) = &change.relative_path {
+        tree.files.insert(id.clone(), name.clone());
+    } else {
+        tree.files.remove(id);
+        tree.assets.remove(id);
+    }
+    tree.seq = change.seq;
+    Ok(())
+}
+
+// A listing may have advanced during the initial download or a disconnect.
+pub(super) async fn reconcile(
+    link: &str,
+    root: &Path,
+    previous: &mut super::tree::Listing,
+    next: &super::tree::Listing,
+) -> io::Result<()> {
+    if previous.files != next.files {
+        let mut pending = Vec::new();
+        for (id, name) in &next.files {
+            if previous.files.get(id) != Some(name) {
+                let dest = checked(root, name)?;
+                if dest.try_exists()? && !previous.files.values().any(|n| n == name) {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                pending.push((id, dest));
+            }
+        }
+        let mut download = Download::connect(link).await?;
+        let mut staged = Vec::new();
+        for (id, dest) in pending {
+            let bytes = download.get("GET_TEXT", id, boundary::FILE_LIMIT).await?;
+            let mut tmp = tempfile::NamedTempFile::new_in(root)?;
+            tmp.write_all(&bytes)?;
+            staged.push((tmp, dest));
+        }
+        for (id, name) in &previous.files {
+            if next.files.get(id) != Some(name) {
+                fs::remove_file(checked(root, name)?)?;
+            }
+        }
+        for (tmp, dest) in staged {
+            tmp.persist_noclobber(dest)?;
+        }
+        previous.files.clone_from(&next.files);
+    }
+    previous.seq = next.seq;
+    previous.assets.clone_from(&next.assets);
     Ok(())
 }
 
 pub(super) async fn asset(link: &str, root: &Path, name: &str, digest: &str) -> io::Result<()> {
+    // Keep a handle to the placeholder. A concurrent rename or deletion must
+    // never recreate the old path after a slow asset download.
+    let path = checked(root, name)?;
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    if file.metadata()?.len() != 0 {
+        return Ok(());
+    }
     let bytes = Download::connect(link)
         .await?
         .get("GET_ASSET", digest, boundary::FILE_LIMIT)
         .await?;
-    let path = checked(root, name)?;
-    crate::config::write_file(&path, |f| f.write_all(&bytes))
+    if let Err(e) = file.write_all(&bytes) {
+        file.set_len(0)?;
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn rebase(
@@ -248,7 +349,11 @@ pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Res
     d.remaining = boundary::SNAPSHOT_LIMIT;
     let mut sources = Sources::default();
     for (name, digest) in manifest.sources {
-        let Ok(path) = paths::guest_input(root, &root.join("main.tex"), &ready.root_prefix, &name)
+        // Manifest names are root-relative, including when the main document
+        // is nested. Only SyncTeX records are relative to the main directory.
+        let Some(path) = paths::confined_path(root, Path::new(&name))
+            .ok()
+            .filter(|p| boundary::allowed(&name, false) && crate::project::tex(p) && p.is_file())
         else {
             missing = true;
             continue;
@@ -284,10 +389,11 @@ async fn engine_matrix_host_publish_guest_sync_and_remap() -> io::Result<()> {
     let host = dir.path();
     fs::create_dir(host.join("chapter"))?;
     fs::write(
-        host.join("main.tex"),
+        host.join("maain.tex"),
         r"\documentclass{article}\begin{document}\input{chapter/test}\end{document}",
     )?;
     fs::write(host.join("chapter/test.tex"), "Hello")?;
+    fs::write(host.join("aaa.tex"), "Secondary")?;
     fs::write(host.join("photo.png"), [77u8; 320000])?;
     let data = host.join(".texterm");
     let server = Arc::new(Server::new(
@@ -342,6 +448,7 @@ async fn engine_matrix_host_publish_guest_sync_and_remap() -> io::Result<()> {
     let sub = root.join("chapter").join("test.tex");
     fs::write(&sub, "ç ã é 🙂\nHello")?;
     let installed = install(&link, &root, ready).await?;
+    assert_eq!(installed.main, root.join("maain.tex"));
     let cache = crate::compiler::runner::Cache::new(
         installed.main.clone(),
         crate::compiler::runner::BuildMode::Full,

@@ -7,6 +7,35 @@ struct Peer {
     file: ClientFile,
     tab: DocumentBuffer,
 }
+
+#[test]
+fn reviewed_tex_is_byte_identical_and_compiles() -> io::Result<()> {
+    let source =
+        "\\documentclass{article}\r\n\\begin{document}\r\n\\c{c}\\~ao\r\n\\end{document}\r\n";
+    let mut shared = crate::collab::sync::Shared::seed("main", source.as_bytes())?;
+    shared
+        .buffer
+        .create_review_as(0..5, r"\undefinedcommand{😀}", "Host")
+        .unwrap();
+    let bytes = shared.bytes();
+    assert_eq!(bytes, source.as_bytes());
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("main.tex"), bytes)?;
+    let result = std::process::Command::new("pdflatex")
+        .current_dir(dir.path())
+        .args([
+            "-no-shell-escape",
+            "-halt-on-error",
+            "-interaction=nonstopmode",
+            "main.tex",
+        ])
+        .output();
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => eprintln!("pdfLaTeX unavailable"),
+        other => assert!(other?.status.success()),
+    }
+    Ok(())
+}
 async fn transmit(ws: &mut Client, frame: Frame) {
     ws.send(Message::binary(frame.encode().unwrap()))
         .await
@@ -58,6 +87,82 @@ impl Peer {
     fn text(&self) -> String {
         self.tab.rope().to_string()
     }
+}
+
+#[tokio::test]
+async fn comments_reconnect_restart_and_disk_change() -> io::Result<()> {
+    let f = Fixture::start().await?;
+    let mut a = f.peer(Role::Editor).await;
+    let mut b = f.peer(Role::Host).await;
+    let id = a
+        .tab
+        .create_review_as(2..7, "review", "guest_test3\n!")
+        .unwrap();
+    a.publish().await;
+    tokio::join!(a.receive(), b.receive());
+    assert_eq!(b.tab.reviews()[0].span, Some(2..7));
+    a.socket.close(None).await.unwrap();
+    b.tab.reply_review(&id, "response", "Host").unwrap();
+    b.tab.resolve_review(&id, true).unwrap();
+    b.publish().await;
+    b.receive().await;
+    a.socket = f.socket(Role::Editor).await;
+    a.begin().await;
+    assert!(a.tab.reviews()[0].resolved);
+    let root = f.dir.path();
+    let data = root.join(".texterm");
+    let path = root.join("main.tex");
+    assert_eq!(std::fs::read_to_string(&path)?, "ç ã é 😀");
+    let reopened = Project::open(root, &data, false, false)?;
+    let t = reopened.text["main"].buffer.reviews().pop().unwrap();
+    assert!(t.resolved);
+    assert_eq!(t.messages.len(), 2);
+    assert_eq!(t.messages[0].0, "guest_test3");
+    assert_eq!(t.messages[1].0, "Host");
+    assert_eq!(t.span, Some(2..7));
+    std::fs::write(&path, "changed externally")?;
+    let changed = Project::open(root, &data, false, false)?;
+    assert!(changed.text["main"].buffer.reviews()[0].span.is_none());
+    assert_eq!(changed.text["main"].bytes(), b"changed externally");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_thread_is_authorized_synced_and_durable() -> io::Result<()> {
+    for role in [Role::Editor, Role::Host] {
+        let f = Fixture::start().await?;
+        let mut author = f.peer(role).await;
+        let id = author.tab.create_review_as(0..1, "test", "Host").unwrap();
+        author.publish().await;
+        author.receive().await;
+        let mut viewer = f.peer(Role::Viewer).await;
+        viewer.tab.delete_review(&id).unwrap();
+        viewer.publish().await;
+        closed(&mut viewer.socket, 4005).await;
+        let mut other = f.peer(Role::Editor).await;
+        assert_eq!(other.tab.reviews().len(), 1);
+        author.tab.delete_review(&id).unwrap();
+        author.publish().await;
+        tokio::join!(author.receive(), other.receive());
+        assert!(other.tab.reviews().is_empty());
+        let root = f.dir.path();
+        let reopened = Project::open(root, &root.join(".texterm"), false, false)?;
+        assert!(reopened.text["main"].buffer.reviews().is_empty());
+        assert_eq!(std::fs::read_to_string(root.join("main.tex"))?, "ç ã é 😀");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn viewer_comment_rejected_before_persistence() -> io::Result<()> {
+    let f = Fixture::start().await?;
+    let mut viewer = f.peer(Role::Viewer).await;
+    assert!(viewer.file.viewer);
+    viewer.tab.create_review_as(0..1, "denied", "Host").unwrap();
+    viewer.publish().await;
+    closed(&mut viewer.socket, 4005).await;
+    assert!(f.server.project.lock().unwrap().meta.reviews.is_empty());
+    Ok(())
 }
 #[tokio::test]
 async fn seed_once_reconnect_converges_with_concurrent_edits_and_deletes() -> io::Result<()> {
