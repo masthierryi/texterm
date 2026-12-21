@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc as channel;
+mod copies;
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid collaboration invite")
@@ -67,6 +68,11 @@ enum Request {
 }
 
 enum Event {
+    Preflight(
+        super::isolation::Preflight,
+        tokio::sync::oneshot::Sender<bool>,
+    ),
+    Recovery,
     Presence(Frame),
     Connected(String, channel::UnboundedSender<Outgoing>, tree::Listing),
     Offline,
@@ -97,6 +103,7 @@ struct Server {
     refresh: bool,
     changes: Vec<TreeChange>,
     root: PathBuf,
+    original: Option<PathBuf>,
     child: Option<Child>,
     guest: bool,
     presence: super::awareness::Presence,
@@ -119,28 +126,49 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        let _ = self.shutdown()();
+    }
+}
+
+impl Server {
+    fn shutdown(&mut self) -> impl FnOnce() -> io::Result<()> + Send + use<> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        let Some(child) = &mut self.child else { return };
-        let deadline = Instant::now() + Duration::from_millis(1200);
-        while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
+        let child = self.child.take();
         #[cfg(windows)]
-        if self
-            .job
-            .as_ref()
-            .is_some_and(runner::process_tree::terminate)
-        {
+        let job = self.job.take();
+        let wait = if self.original.is_some() {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_millis(1200)
+        };
+        move || {
+            let Some(mut child) = child else {
+                return Ok(());
+            };
+            let deadline = Instant::now() + wait;
+            while Instant::now() < deadline {
+                if let Some(status) = child.try_wait()? {
+                    return if status.success() {
+                        Ok(())
+                    } else {
+                        Err(io::Error::other(
+                            "Server flush unconfirmed. Review the session before recovery.",
+                        ))
+                    };
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            #[cfg(windows)]
+            if job.as_ref().is_some_and(runner::process_tree::terminate) {
+                let _ = child.wait();
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            runner::kill_process_tree(&mut child);
             let _ = child.wait();
-            return;
+            Err(io::ErrorKind::TimedOut.into())
         }
-        runner::kill_process_tree(child);
-        let _ = child.wait();
     }
 }
 
@@ -159,6 +187,9 @@ fn command(exe: PathBuf, root: &Path, c: &Config) -> Command {
     }
     if c.collab_host_compile {
         cmd.arg("--host-compile");
+    }
+    if c.collab_isolated_copy {
+        cmd.arg("--isolated-session-copy");
     }
     if c.allow_latexmkrc {
         cmd.arg("--allow-latexmkrc");
@@ -327,7 +358,13 @@ impl Server {
 
     fn start(root: &Path, c: &Config) -> io::Result<Self> {
         let cmd = command(std::env::current_exe()?, root, c);
-        let mut server = Self::spawn(root, cmd)?;
+        let mut server = if c.collab_isolated_copy {
+            let mut server = Self::spawn(&super::isolation::workspace(root)?, cmd)?;
+            server.original = Some(root.to_owned());
+            server
+        } else {
+            Self::spawn(root, cmd)?
+        };
         server.compile = c.collab_host_compile;
         Ok(server)
     }
@@ -346,7 +383,9 @@ impl Server {
             let lines_out = io::BufReader::new(output).lines().map_while(Result::ok);
             // The child in the loopback test also prints a libtest banner.
             #[cfg(test)]
-            let lines_out = lines_out.skip_while(|s| !s.starts_with("READY "));
+            let lines_out = lines_out.skip_while(|s| {
+                !s.starts_with("READY ") && !s.starts_with("PREFLIGHT ") && s != "RECOVERY"
+            });
             for line in lines_out {
                 // Drain through EOF so the child can flush OK SHUTDOWN even
                 // after the session has stopped consuming responses.
@@ -386,6 +425,7 @@ impl Server {
     ) -> Self {
         Self {
             root: root.to_owned(),
+            original: None,
             files: HashMap::new(),
             opening: HashSet::new(),
             inbox: Vec::new(),
@@ -428,19 +468,38 @@ async fn connect(
     input: &mut impl Write,
     lines: &mut Lines,
     rotate: bool,
+    events: &mpsc::Sender<Event>,
 ) -> io::Result<(String, String)> {
     if rotate {
         writeln!(input, "ROTATE_TOKEN")?;
         while next(lines).await? != "OK ROTATE_TOKEN" {}
         writeln!(input, "GET_INVITE editor")?;
-    } else if !next(lines).await?.starts_with("READY ws://") {
-        return Err(invalid());
+    } else {
+        let mut line = tokio::time::timeout(Duration::from_secs(90), next(lines)).await??;
+        if line == "RECOVERY" {
+            let _ = events.send(Event::Recovery);
+            return Err(invalid());
+        }
+        if let Some(report) = line.strip_prefix("PREFLIGHT ") {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            events
+                .send(Event::Preflight(serde_json::from_str(report)?, tx))
+                .map_err(|_| invalid())?;
+            if !rx.await.unwrap_or(false) {
+                return Err(invalid());
+            }
+            writeln!(input, "COPY")?;
+            line = tokio::time::timeout(Duration::from_secs(90), next(lines)).await??;
+        }
+        if !line.starts_with("READY ws://") {
+            return Err(invalid());
+        }
     }
-    let editor = next(lines).await?;
+    let editor = tokio::time::timeout(Duration::from_secs(15), next(lines)).await??;
     let editor = editor.strip_prefix("INVITE ").ok_or_else(invalid)?;
     let (address, project, _) = parse_invite(editor)?;
     writeln!(input, "GET_INVITE host")?;
-    let host = next(lines).await?;
+    let host = tokio::time::timeout(Duration::from_secs(15), next(lines)).await??;
     let host = host.strip_prefix("INVITE ").ok_or_else(invalid)?;
     let (addr, id, _) = parse_invite(host)?;
     if (addr, id) != (address, project) {
@@ -512,7 +571,7 @@ async fn session(
         let (host, invite) = if let Some(link) = &guest_link {
             (link.clone(), String::new())
         } else {
-            tokio::time::timeout(Duration::from_secs(15), connect(input, lines, rotate)).await??
+            connect(input, lines, rotate, events).await?
         };
         let downloads = download_worker(host.clone(), root.to_owned(), events.clone());
 
@@ -691,12 +750,18 @@ pub(crate) enum Dialog {
 
 #[derive(Default)]
 pub struct Collaboration {
+    copies: copies::Copies,
+    pub(crate) stop_requested: bool,
+    pub(crate) end_requested: bool,
+    pub(crate) git_available: bool,
+    pub(crate) setup_root: Option<PathBuf>,
     review: Option<ReviewPanel>,
     server: Option<Server>,
     probe: Option<mpsc::Receiver<Status>>,
     pub status: Option<Status>,
     pub error: Option<&'static str>,
     pub asset_reload: bool,
+    pub(crate) sync_warning: Option<String>,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) name: String,
     pub(crate) invite_input: String,
@@ -1067,7 +1132,7 @@ impl Collaboration {
         });
     }
 
-    pub fn start(&mut self, root: Option<&Path>, c: &Config) {
+    pub fn start(&mut self, root: Option<&Path>, c: &Config, clean: bool) {
         if self.running() || !c.collab_enabled {
             return;
         }
@@ -1075,6 +1140,11 @@ impl Collaboration {
             self.error = Some("Open a project folder first.");
             return;
         };
+        if c.collab_isolated_copy && !clean {
+            self.error =
+                Some("Save open edits and finish builds before starting an isolated copy.");
+            return;
+        }
         self.error = None;
         match Server::start(root, c) {
             Ok(mut server) => {
@@ -1088,6 +1158,11 @@ impl Collaboration {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, root: Option<&Path>) {
+        self.setup_root = self
+            .server
+            .as_ref()
+            .and_then(|s| s.original.clone())
+            .or_else(|| root.map(Path::to_owned));
         if let Some(rx) = &self.probe {
             match rx.try_recv() {
                 Ok(status) => {
@@ -1106,7 +1181,9 @@ impl Collaboration {
         let Some(server) = &mut self.server else {
             return;
         };
-        if root != Some(server.root.as_path()) {
+        if root != Some(server.root.as_path())
+            && (server.original.is_none() || server.original.as_deref() != root)
+        {
             self.stop();
             return;
         }
@@ -1114,6 +1191,12 @@ impl Collaboration {
         ctx.request_repaint_after(Duration::from_millis(67));
         loop {
             match server.events.try_recv() {
+                Ok(Event::Preflight(report, tx)) => self.copies.preflight = Some((report, tx)),
+                Ok(Event::Recovery) => {
+                    self.server = None;
+                    self.copies.discover();
+                    break;
+                }
                 Ok(Event::Presence(frame)) => server.presence.receive(Instant::now(), frame),
                 Ok(Event::Connected(link, sender, listing)) => {
                     server.presence = Default::default();
@@ -1152,9 +1235,12 @@ impl Collaboration {
                 }
                 Ok(Event::Sequence(seq)) => server.revision = seq,
                 Ok(Event::Installed(build)) => {
-                    if build.missing {
-                        self.error = Some("SyncTeX skipped missing local sources.");
-                    }
+                    self.sync_warning = (!build.missing.is_empty()).then(|| {
+                        format!(
+                            "SyncTeX skipped missing project sources · {}",
+                            build.missing.join(", ")
+                        )
+                    });
                     server.installed = Some(build);
                     server.compile_error = None;
                     server.reload = true;
@@ -1184,7 +1270,9 @@ impl Collaboration {
                     server.link = None;
                     server.presence = Default::default();
                     if !server.guest && server.invite.is_none() {
-                        self.stop();
+                        self.server = None;
+                        self.copies.preflight = None;
+                        self.copies.discover();
                     }
                     self.error =
                         Some("Server disconnected. Check the project lock, port and network.");
@@ -1302,7 +1390,29 @@ impl Collaboration {
         self.mirror = None;
     }
 
+    pub(crate) fn request_end(&mut self) {
+        self.end_requested = self.running() && !self.guest();
+    }
+    pub(crate) fn host_root(&self) -> Option<&Path> {
+        let server = self.server.as_ref().filter(|s| !s.guest)?;
+        Some(server.original.as_deref().unwrap_or(&server.root))
+    }
+    pub(crate) fn stop_host(&mut self) -> io::Result<()> {
+        let Some(mut server) = self.server.take() else {
+            return Err(io::Error::other("Host already stopped"));
+        };
+        self.review = None;
+        self.error = None;
+        // A successful child exit acknowledges the final Yrs flush and releases the writer lease.
+        server.shutdown()()
+    }
+
     pub fn stop(&mut self) {
+        self.end_requested = false;
+        if self.isolated() {
+            self.stop_requested = true;
+            return;
+        }
         self.server = None;
         self.review = None;
         self.error = None;
@@ -1418,6 +1528,9 @@ mod tests {
 
     impl Collaboration {
         pub(crate) fn test_host(root: &Path) -> io::Result<Self> {
+            Self::test_host_mode(root, false)
+        }
+        pub(crate) fn test_host_mode(root: &Path, isolated: bool) -> io::Result<Self> {
             let mut child = Command::new(std::env::current_exe()?);
             child
                 .args([
@@ -1427,10 +1540,21 @@ mod tests {
                     "--quiet",
                 ])
                 .env(CHILD, root)
+                .env(
+                    "TEXTERM_TEST_COLLAB_DIR",
+                    crate::config::collaboration_dir()?,
+                )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped());
+            let mut server = if isolated {
+                child.env("TEXTERM_TEST_ISOLATED", "1");
+                Server::spawn(&crate::collab::isolation::workspace(root)?, child)?
+            } else {
+                Server::spawn(root, child)?
+            };
+            server.original = isolated.then(|| root.to_owned());
             Ok(Self {
-                server: Some(Server::spawn(root, child)?),
+                server: Some(server),
                 ..Default::default()
             })
         }
@@ -1502,11 +1626,53 @@ mod tests {
     }
 
     #[test]
+    fn isolated_child_holds_both_leases_and_writes_only_the_copy() -> io::Result<()> {
+        use crate::collab::{isolation, writer::ProjectWriter};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::write(root.join("main.tex"), r"\input{../outside}")?;
+        let mut state = Collaboration::test_host_mode(&root, true)?;
+        let ctx = egui::Context::default();
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut confirmed = false;
+        while state.invite().is_none() {
+            state.poll(&ctx, Some(&root));
+            assert!(
+                state.running() && Instant::now() < until,
+                "{:?}",
+                state.error
+            );
+            if let Some((report, tx)) = state.copies.preflight.take() {
+                assert_eq!(report.external, ["main.tex:1 -> ../outside"]);
+                assert!(!isolation::workspace(&root)?.exists());
+                assert!(ProjectWriter::acquire(dir.path()).is_err());
+                tx.send(true).unwrap();
+                confirmed = true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(confirmed);
+        let copy = state.copy_to_open(Some(&root)).unwrap();
+        assert!(!isolation::pending()?.contains(&copy));
+        assert!(ProjectWriter::local(&copy.join("new.tex")).is_err());
+        assert!(ProjectWriter::local(&root.join("new.tex")).is_err());
+        state.save(&copy.join("new.tex"), "ç ã é 😀".into())?;
+        assert!(!root.join("new.tex").exists());
+        assert_eq!(std::fs::read_to_string(copy.join("new.tex"))?, "ç ã é 😀");
+        drop(state);
+        assert!(isolation::pending()?.contains(&copy));
+        assert!(isolation::merge(&copy, &vec![])?.is_empty());
+        assert_eq!(std::fs::read_to_string(root.join("new.tex"))?, "ç ã é 😀");
+        Ok(())
+    }
+
+    #[test]
     fn host_lifecycle() -> io::Result<()> {
         use crate::collab::writer::ProjectWriter;
         if let Some(root) = std::env::var_os(CHILD) {
             let c = Config {
                 collab_port: 0,
+                collab_isolated_copy: std::env::var_os("TEXTERM_TEST_ISOLATED").is_some(),
                 ..Default::default()
             };
             let cmd = command(std::env::current_exe()?, Path::new(&root), &c);
@@ -1584,6 +1750,8 @@ mod tests {
         let mirror = guest.prepared_root().unwrap();
         assert!(!guest.running());
         guest.activate_guest();
+        guest.request_end();
+        assert!(!guest.end_requested && guest.host_root().is_none());
         assert!(guest.tree_online());
         assert_eq!(
             std::fs::read_to_string(mirror.join("main.tex"))?,

@@ -1,3 +1,4 @@
+mod diffs;
 mod jumps;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
@@ -36,6 +37,7 @@ use crate::{
 #[derive(Clone, Copy)]
 enum Pending {
     Folder,
+    Recovered,
     Join,
     ExitSession,
     Open,
@@ -115,6 +117,7 @@ pub struct Texterm {
     history: crate::history::Sessions,
     version_label: Option<String>,
     versions: Option<ui::history_modal::Timeline>,
+    diffs: ui::diff_view::Tabs,
     tree: Tree,
     compiler_tab: bool,
     build_log: String,
@@ -142,6 +145,15 @@ pub struct Texterm {
     menu_open: bool,
     pending: Option<Pending>,
     permit_close: bool,
+    after_merge: Option<Pending>,
+    switch_prompt: Option<Pending>,
+    switch_file: Option<PathBuf>,
+    after_sync: Option<Pending>,
+    sync_after_copy: Option<PathBuf>,
+    deferred_saves: Vec<ropey::Rope>,
+    quit_notice: Option<std::time::Instant>,
+    discard_on_stop: bool,
+    recovered_project: Option<crate::collab::isolation::Recovered>,
     focus_editor: bool,
     selection_drag: Option<(egui::Id, usize, bool)>,
     reveal_cursor: bool,
@@ -234,7 +246,7 @@ impl Texterm {
         });
         Self {
             loaded: config.modules(),
-            git: config.git_enabled.then(Default::default),
+            git: config.modules().git.then(Default::default),
             chat: config.ai_enabled.then(Default::default),
             copilot: config.ai_enabled.then(Default::default),
             pdf: config.pdf_viewer_enabled.then(Default::default),
@@ -291,6 +303,7 @@ impl Texterm {
             history: Default::default(),
             version_label: None,
             versions: None,
+            diffs: Default::default(),
             tree: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
@@ -308,7 +321,7 @@ impl Texterm {
             next_fonts: None,
             settings: None,
             settings_models: Default::default(),
-            collaboration: Default::default(),
+            collaboration: crate::collab::gui::Collaboration::startup(),
             settings_tab: 0,
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
@@ -317,6 +330,15 @@ impl Texterm {
             menu_open: false,
             pending: None,
             permit_close: false,
+            after_merge: None,
+            switch_prompt: None,
+            switch_file: None,
+            after_sync: None,
+            sync_after_copy: None,
+            deferred_saves: vec![],
+            quit_notice: None,
+            discard_on_stop: false,
+            recovered_project: None,
             focus_editor: !hints,
             selection_drag: None,
             reveal_cursor: false,
@@ -396,6 +418,9 @@ impl Texterm {
             self.focus_editor = true;
         }
         config.inline_preview &= self.loaded.fast;
+        if !config.modules().git && self.info == Some(Action::Git) {
+            self.info = None;
+        }
         if config.inline_preview && !self.config.inline_preview {
             self.show_pdf = false;
             self.focus_editor = true;
@@ -455,8 +480,11 @@ impl Texterm {
     }
 
     fn reload_sources(&mut self, changed: &std::collections::HashSet<PathBuf>) {
+        if !changed.is_empty() {
+            self.diffs.recheck();
+        }
         for (index, b) in self.buffers.iter_mut().enumerate() {
-            if b.kind != BufferKind::Tex || b.dirty {
+            if b.kind != BufferKind::Tex || b.dirty || b.shared_id().is_some() {
                 continue;
             }
             let Some(path) = b.path.as_ref().filter(|path| changed.contains(*path)) else {
@@ -576,6 +604,7 @@ impl Texterm {
     }
 
     fn switch(&mut self, index: usize) {
+        self.diffs.active = None;
         if self.active != index && self.active == 0 {
             self.save_before_switch();
         }
@@ -642,6 +671,7 @@ impl Texterm {
         saved
     }
     fn after_save(&mut self, index: usize) {
+        self.diffs.recheck();
         if let Some(git) = &mut self.git {
             git.refresh = true;
         }
@@ -798,6 +828,7 @@ impl Texterm {
             }
             Pending::CloseBuffer => self.active().dirty.then_some(self.active),
             Pending::Folder
+            | Pending::Recovered
             | Pending::Join
             | Pending::ExitSession
             | Pending::Quit
@@ -828,8 +859,41 @@ impl Texterm {
     }
     fn finish(&mut self, pending: Pending, ctx: &Context) {
         self.pending = None;
+        if !self.collaboration.isolated() && self.collaboration.copy_busy() {
+            return;
+        }
+        if matches!(
+            pending,
+            Pending::Folder | Pending::Join | Pending::Recovered
+        ) && self.session_git_root().is_some()
+        {
+            self.switch_prompt = Some(pending);
+            return;
+        }
+        if matches!(pending, Pending::Quit) && self.session_git_root().is_some() {
+            self.quit_notice = Some(std::time::Instant::now());
+            if !self.collaboration.isolated()
+                && let Err(e) = self.collaboration.stop_host()
+            {
+                self.notices = Some(e.to_string());
+                self.quit_notice = None;
+                return;
+            }
+        }
+        if self.collaboration.isolated() && !matches!(pending, Pending::CloseBuffer | Pending::Open)
+        {
+            self.after_merge = Some(pending);
+            self.collaboration.stop();
+            return;
+        }
         match pending {
             Pending::Folder => self.choose_folder(),
+            Pending::Recovered => {
+                if let Some(recovered) = self.recovered_project.take() {
+                    self.open_folder(recovered.root.clone(), false);
+                    self.open_recovered_sources(recovered);
+                }
+            }
             Pending::ExitSession => {
                 self.buffers.retain(|b| {
                     !b.path
@@ -859,16 +923,28 @@ impl Texterm {
                 }
             }
             Pending::Open => {
-                if let Some(path) = file_dialog()
-                    .set_title(&self.strings.open)
-                    .add_filter(&self.strings.tex_file_type, &["tex"])
-                    .pick_file()
-                {
+                if let Some(path) = self.switch_file.take().or_else(|| {
+                    file_dialog()
+                        .set_title(&self.strings.open)
+                        .add_filter(&self.strings.tex_file_type, &["tex"])
+                        .pick_file()
+                }) {
                     let outside = self
                         .project
                         .project_root
                         .as_ref()
                         .is_none_or(|root| !path.starts_with(root));
+                    if outside && self.session_git_root().is_some() {
+                        self.switch_file = Some(path);
+                        self.switch_prompt = Some(Pending::Open);
+                        return;
+                    }
+                    if self.collaboration.isolated() && outside {
+                        self.switch_file = Some(path);
+                        self.after_merge = Some(Pending::Open);
+                        self.collaboration.stop();
+                        return;
+                    }
                     if self.config.enable_editor_tabs {
                         if self.open_project_file(path)
                             && outside
@@ -949,13 +1025,19 @@ impl Texterm {
                     return;
                 }
                 self.permit_close = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                if self.quit_notice.is_some() {
+                    self.quit_notice =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(1400));
+                    ctx.request_repaint();
+                } else {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
             }
         }
     }
 
     fn build(&mut self, ctx: &Context, mode: runner::BuildMode, recipe: Option<String>) {
-        if self.build.is_some() {
+        if self.build.is_some() || self.collaboration.copy_busy() {
             return;
         }
         if self.collaboration.uses_host_compile() {
@@ -1002,6 +1084,28 @@ impl Texterm {
         mode: runner::BuildMode,
         recipe: Option<String>,
     ) {
+        if self
+            .git
+            .as_ref()
+            .is_some_and(|g| self.config.modules().git && g.blocks_build())
+        {
+            self.notices = Some(
+                "Wait for Git or resolve conflicts in Git source control before compiling.".into(),
+            );
+            return;
+        }
+        if self.collaboration.copy_busy()
+            || self.collaboration.isolated()
+                && !path.canonicalize().is_ok_and(|p| {
+                    self.project
+                        .project_root
+                        .as_ref()
+                        .and_then(|root| root.canonicalize().ok())
+                        .is_some_and(|root| p.starts_with(root))
+                })
+        {
+            return;
+        }
         let mut cache = match runner::Cache::new(path.clone(), mode) {
             Ok(cache) => cache,
             Err(error) => {
@@ -1247,6 +1351,38 @@ impl Texterm {
         true
     }
     fn action(&mut self, action: Action, ctx: &Context) {
+        if let Some(i) = self.diffs.active {
+            if action == Action::CloseBuffer {
+                self.close_diff(i);
+                return;
+            }
+            if action == Action::BackToTex {
+                self.diffs.active = None;
+                self.focus_editor = true;
+                return;
+            }
+            if action.formatting()
+                || matches!(
+                    action,
+                    Action::Save
+                        | Action::SaveAs
+                        | Action::Undo
+                        | Action::Redo
+                        | Action::PasteImage
+                        | Action::Comment
+                        | Action::MoveUp
+                        | Action::MoveDown
+                        | Action::Find
+                        | Action::ToggleFold
+                        | Action::FoldAll
+                        | Action::UnfoldAll
+                        | Action::InlineAccept
+                        | Action::InlineTrigger
+                )
+            {
+                return;
+            }
+        }
         if action == Action::ToggleTabs
             && !self.config.enable_editor_tabs
             && !self.config.enable_viewer_tabs
@@ -1268,7 +1404,7 @@ impl Texterm {
         }
         let disabled = match action {
             Action::Ai => !self.loaded.ai,
-            Action::Git => !self.loaded.git,
+            Action::Git => !self.loaded.git || !self.config.modules().git,
             Action::TogglePdf => !self.loaded.pdf,
             Action::TogglePreview | Action::ToggleRender => !self.loaded.fast,
             _ => false,
@@ -1355,7 +1491,7 @@ impl Texterm {
             Action::Git => {
                 self.info = Some(Action::Git);
                 if let Some(git) = &mut self.git {
-                    git.refresh = true;
+                    git.open(false);
                 }
                 self.completion = None;
                 ctx.request_repaint();
@@ -1550,7 +1686,8 @@ impl Texterm {
     }
 
     fn inline_ready(&self, ctx: &Context) -> bool {
-        self.loaded.ai
+        self.diffs.active.is_none()
+            && self.loaded.ai
             && self.config.ai_enabled
             && self.config.ghost_text_enabled
             && self.active().kind == BufferKind::Tex
@@ -1610,6 +1747,13 @@ impl Texterm {
         for action in hits {
             match action {
                 Action::Git if self.info == Some(Action::Git) => {
+                    if self.git.as_ref().is_some_and(|git| git.writing) {
+                        continue;
+                    }
+                    if let Some(git) = &mut self.git {
+                        git.close_panel();
+                    }
+                    self.cancel_sync_switch();
                     self.info = None;
                     self.focus_editor = true;
                     closed = true;
@@ -1632,10 +1776,15 @@ impl Texterm {
     }
 
     fn handle_input(&mut self, ctx: &Context) {
-        if self.version_label.is_some() || self.versions.is_some() {
+        if self.diffs.discard.is_some() {
             return;
         }
-        self.buffers[self.active].configure_folds(&self.config);
+        if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
+            return;
+        }
+        if self.diffs.active.is_none() {
+            self.buffers[self.active].configure_folds(&self.config);
+        }
         if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
             return;
         }
@@ -1680,6 +1829,28 @@ impl Texterm {
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()
         {
+            return;
+        }
+        if self.diffs.active.is_some() || self.collaboration.merging() {
+            if ctx.current_pass_index() == 0
+                && let Some(action) = ctx.input(|input| {
+                    input
+                        .events
+                        .iter()
+                        .filter_map(|e| self.bindings.shortcut(e, false))
+                        .find(|a| {
+                            matches!(
+                                a,
+                                Action::CloseBuffer
+                                    | Action::BackToTex
+                                    | Action::VersionHistory
+                                    | Action::Quit
+                            )
+                        })
+                })
+            {
+                self.action(action, ctx);
+            }
             return;
         }
         let id = self.editor_id();
@@ -2098,12 +2269,23 @@ impl Texterm {
         }
         self.action(action, ctx);
     }
+    fn git_access(&self) -> crate::integrations::git::Access {
+        crate::integrations::git::Access {
+            guest: self.collaboration.guest(),
+            hosting: self.collaboration.running() || self.collaboration.copy_busy(),
+            dirty: self.buffers.iter().any(|b| b.dirty) || !self.saving.is_empty(),
+            main: self.build_path(),
+        }
+    }
     fn menu(&mut self, ui: &mut Ui) {
+        let access = self.git_access();
         let (open, chosen, session) = ui::menu_bar::show(
             ui,
             &self.strings,
             &self.config,
             &self.bindings,
+            self.loaded,
+            self.git.as_ref().and_then(|git| git.sync_reason(&access)),
             self.build.is_some(),
             self.show_pdf,
             (
@@ -2119,14 +2301,34 @@ impl Texterm {
             ),
             &self.collaboration,
         );
-        use ui::menu_bar::SessionAction;
+        use ui::menu_bar::ToolAction;
         match session {
-            Some(SessionAction::Open(dialog)) => {
+            Some(ToolAction::Open(dialog)) => {
                 self.collaboration.dialog = Some(dialog);
                 self.collaboration.error = None;
             }
-            Some(SessionAction::Stop) => self.collaboration.stop(),
-            Some(SessionAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
+            Some(ToolAction::Sync) => {
+                self.action(Action::Git, ui.ctx());
+                if let Some(git) = &mut self.git {
+                    git.open(true);
+                }
+            }
+            Some(ToolAction::CopyInvite) => {
+                if let Some(link) = self.collaboration.invite() {
+                    ui.ctx().copy_text(link.to_owned());
+                }
+            }
+            Some(tool @ (ToolAction::Completion | ToolAction::Context)) => {
+                let mut config = self.config.clone();
+                if matches!(tool, ToolAction::Completion) {
+                    config.ghost_text_enabled = !config.ghost_text_enabled;
+                } else {
+                    config.ai_include_active_context = !config.ai_include_active_context;
+                }
+                self.persist(config, ui.ctx());
+            }
+            Some(ToolAction::Stop) => self.collaboration.request_end(),
+            Some(ToolAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
             None => {}
         }
         self.menu_open = open;
@@ -2212,7 +2414,346 @@ impl Texterm {
             self.open_folder(root, false);
         }
     }
+    fn session_git_root(&self) -> Option<PathBuf> {
+        if !self.config.git_sync_on_session_end
+            || self.config.git_mode() == config::GitMode::Disabled
+            || self.git.is_none()
+        {
+            return None;
+        }
+        let root = self.collaboration.host_root()?;
+        crate::integrations::git::is_worktree(root, &self.strings).then(|| root.to_owned())
+    }
+
+    fn review_session_sync(&mut self, root: &Path, ctx: &Context) {
+        if self.project.project_root.as_deref() != Some(root)
+            || self.collaboration.running()
+            || self.collaboration.copy_busy()
+        {
+            self.cancel_sync_switch();
+            self.notices = Some("Git Sync skipped. Reopen the original project first.".into());
+            return;
+        }
+        if let Some(git) = &mut self.git {
+            git.open_session_sync(root);
+            self.deferred_saves = self
+                .buffers
+                .iter()
+                .filter(|b| b.dirty)
+                .map(|b| b.rope().clone())
+                .collect();
+            self.saving.retain(|job| {
+                !self
+                    .deferred_saves
+                    .iter()
+                    .any(|rope| rope.is_instance(&job.rope))
+            });
+            self.collaboration.dialog = None;
+            ctx.request_repaint();
+        }
+    }
+
+    fn session_files(&self) -> Vec<String> {
+        let root = self
+            .git
+            .as_ref()
+            .and_then(|g| g.repo.as_ref())
+            .and_then(|r| r.root.canonicalize().ok());
+        self.buffers
+            .iter()
+            .filter(|b| b.dirty)
+            .map(|b| {
+                let Some(path) = &b.path else {
+                    return self.strings.untitled.clone();
+                };
+                let path = path.canonicalize().unwrap_or_else(|_| path.clone());
+                root.as_ref()
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect()
+    }
+
+    fn poll_session_sync(&mut self) {
+        if !self.git.as_ref().is_some_and(|g| g.session_ready()) {
+            return;
+        }
+        let files = self.session_files();
+        if self.git.as_mut().unwrap().show_session_review(files) {
+            self.info = Some(Action::Git);
+        } else if self.buffers.iter().any(|b| b.dirty) {
+            self.cancel_sync_switch();
+        }
+    }
+
+    fn save_session_files(&mut self) -> io::Result<()> {
+        use crate::sync::paths::{confined_path, publish_checked, raw_hash};
+        let git = self.git.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let repo = git.repo.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        if !self.saving.is_empty() || self.session_files() != git.session_files {
+            return Err(io::Error::other(
+                "Edited tabs changed. Review the files again.",
+            ));
+        }
+        let root = self
+            .project
+            .project_root
+            .as_deref()
+            .ok_or(io::ErrorKind::NotFound)?;
+        let _lease = self.git_access().lease(root).map_err(io::Error::other)?;
+        let project = root.canonicalize()?;
+        let mut staged = Vec::new();
+        for ((i, b), name) in self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.dirty)
+            .zip(&git.session_files)
+        {
+            let path = confined_path(&repo.root, Path::new(name))?;
+            if b.kind != BufferKind::Tex
+                || b.review_snapshot
+                || !path.starts_with(&project)
+                || b.path
+                    .as_ref()
+                    .is_none_or(|p| p.canonicalize().ok().as_ref() != Some(&path))
+                || b.saved_text() != fs::read_to_string(&path)?.as_str()
+            {
+                return Err(io::Error::other(format!(
+                    "Cannot safely save {name}. Review this tab before syncing."
+                )));
+            }
+            let temp = config::stage_file(&path, |f| {
+                f.set_permissions(path.metadata()?.permissions())?;
+                b.rope().write_to(f)
+            })?;
+            staged.push((
+                i,
+                path,
+                temp,
+                raw_hash(b.saved_text().to_string().as_bytes()),
+            ));
+        }
+        for (i, path, temp, expected) in staged {
+            publish_checked(&path, Some(temp), Some(&expected))?;
+            let original = self.buffers[i].path.clone().unwrap();
+            self.buffers[i].finish_save(original)?;
+        }
+        if let Some(recovery) = &mut self.recovery {
+            recovery.update(&self.buffers, true)?;
+        }
+        self.diffs.recheck();
+        Ok(())
+    }
+
+    fn cancel_sync_switch(&mut self) {
+        if let Some(action) = self.after_sync.take() {
+            if matches!(action, Pending::Join) {
+                self.collaboration.cancel_join();
+            }
+            self.switch_file = None;
+        }
+    }
+    fn end_host(&mut self, sync: bool, ctx: &Context) {
+        if self.collaboration.host_root().is_none() {
+            return;
+        }
+        let root = if sync { self.session_git_root() } else { None };
+        if self.collaboration.isolated() {
+            self.sync_after_copy = root;
+            self.collaboration.stop();
+            return;
+        }
+        self.collaboration
+            .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+        if !std::mem::take(&mut self.discard_on_stop) {
+            for i in 0..self.buffers.len() {
+                if self.buffers[i].shared_id().is_some() && !self.write_buffer(i, false) {
+                    self.cancel_sync_switch();
+                    self.after_merge = None;
+                    return;
+                }
+            }
+        }
+        if let Err(error) = self.collaboration.stop_host() {
+            self.cancel_sync_switch();
+            self.after_merge = None;
+            self.notices = Some(format!("Server shutdown failed. Git Sync skipped. {error}"));
+            return;
+        }
+        if let Some(root) = root {
+            self.review_session_sync(&root, ctx);
+        } else if let Some(action) = self.after_merge.take() {
+            self.finish(action, ctx);
+        } else {
+            self.cancel_sync_switch();
+        }
+    }
+
+    fn poll_session_copy(&mut self, ctx: &Context) {
+        if let Some(recovered) = self.collaboration.take_recovered() {
+            self.recovered(recovered, ctx);
+            return;
+        }
+        if let Some(original) = self.collaboration.take_reopen() {
+            // Only shared documents belong to the server flush. Carry other drafts
+            // across the copy-to-original project switch without writing them.
+            let mut drafts = Vec::new();
+            if self.sync_after_copy.is_some() {
+                for b in &mut self.buffers {
+                    if b.dirty {
+                        let mut draft =
+                            std::mem::replace(b, DocumentBuffer::new(None, BufferKind::Tex, ""));
+                        if let Some(root) = &self.project.project_root
+                            && let Some(relative) =
+                                draft.path.as_ref().and_then(|p| p.strip_prefix(root).ok())
+                        {
+                            draft.path = Some(original.join(relative));
+                        }
+                        drafts.push(draft);
+                    }
+                }
+            }
+            self.open_folder(original, false);
+            for draft in drafts {
+                if let Some(b) = self
+                    .buffers
+                    .iter_mut()
+                    .find(|b| b.path == draft.path && draft.path.is_some())
+                {
+                    *b = draft;
+                } else {
+                    self.buffers.push(draft);
+                }
+            }
+            if let Some(root) = self.sync_after_copy.take() {
+                if self.collaboration.clean_writeback() {
+                    self.review_session_sync(&root, ctx);
+                } else {
+                    self.cancel_sync_switch();
+                    self.build_status = Some(
+                        "Git Sync skipped due to write-back conflicts or incomplete recovery."
+                            .into(),
+                    );
+                }
+            }
+            if let Some(action) = self.after_merge.take() {
+                self.finish(action, ctx);
+            }
+            return;
+        }
+        let root = self.project.project_root.as_deref();
+        if self.collaboration.stop_requested {
+            if let Some(build) = &self.build {
+                build.control.cancel();
+                return;
+            }
+            let entered = root.is_some_and(|p| self.collaboration.is_copy(p));
+            if entered && !std::mem::take(&mut self.discard_on_stop) {
+                // Drain queued Yrs state first. Wait for a SAVE acknowledgement
+                // for each open replica before shutting down its transport.
+                self.collaboration
+                    .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+                for index in 0..self.buffers.len() {
+                    let b = &self.buffers[index];
+                    let shared = b.shared_id().is_some()
+                        && b.path
+                            .as_deref()
+                            .is_some_and(|p| self.collaboration.owns(p));
+                    if (shared || b.dirty && self.sync_after_copy.is_none())
+                        && !self.write_buffer(index, false)
+                    {
+                        self.collaboration.stop_requested = false;
+                        self.after_merge = None;
+                        self.sync_after_copy = None;
+                        self.cancel_sync_switch();
+                        return;
+                    }
+                }
+            }
+            self.queued_compile = None;
+            self.collaboration.finish_copy(entered);
+            if !entered {
+                self.sync_after_copy = None;
+                self.cancel_sync_switch();
+            }
+            if !entered && let Some(action) = self.after_merge.take() {
+                self.finish(action, ctx);
+            }
+        } else if let Some(copy) = self.collaboration.copy_to_open(root) {
+            if self
+                .buffers
+                .iter()
+                .any(|b| b.dirty || !b.session_created_images.is_empty())
+            {
+                self.collaboration.finish_copy(false);
+                self.notices = Some("Save edits before switching to the session copy.".into());
+            } else {
+                self.collaboration.git_available = self
+                    .collaboration
+                    .host_root()
+                    .is_some_and(|p| crate::integrations::git::is_worktree(p, &self.strings));
+                self.open_folder(copy, false);
+            }
+        }
+    }
+    fn open_recovered_sources(&mut self, recovered: crate::collab::isolation::Recovered) {
+        let Some(root) = self
+            .project
+            .project_root
+            .clone()
+            .filter(|p| crate::sync::paths::same_source(p, &recovered.root))
+        else {
+            return;
+        };
+        self.hints = false;
+        let count = recovered.written;
+        let plural = if count == 1 { "" } else { "s" };
+        self.build_status = Some(format!(
+            "Recovered {count} file{plural} from the isolated session"
+        ));
+        for relative in recovered.sources {
+            // Revalidate after any unsaved-buffer prompt. Never follow a replacement link.
+            if let Ok(path) = crate::sync::paths::confined_path(&root, &relative)
+                && path.is_file()
+                && self.tex_buffer_index(&path).is_none()
+            {
+                self.open_project_file(root.join(relative));
+                if !self.config.enable_editor_tabs {
+                    break;
+                }
+            }
+        }
+        if let Some(git) = &mut self.git {
+            git.refresh = true;
+        }
+    }
+    fn recovered(&mut self, recovered: crate::collab::isolation::Recovered, ctx: &Context) {
+        if let Some(current) = self.project.project_root.as_ref()
+            && crate::sync::paths::same_source(current, &recovered.root)
+        {
+            let paths = self
+                .buffers
+                .iter()
+                .filter_map(|b| b.path.clone())
+                .filter(|p| p.starts_with(current))
+                .collect();
+            self.reload_sources(&paths);
+            if let Err(e) = self.project.refresh() {
+                self.notices = Some(e.to_string());
+            }
+            self.resolve_document();
+            self.open_recovered_sources(recovered);
+        } else {
+            self.recovered_project = Some(recovered);
+            self.request(Pending::Recovered, ctx);
+        }
+        ctx.request_repaint();
+    }
     fn open_folder(&mut self, root: PathBuf, guest: bool) {
+        let isolated = self.collaboration.is_copy(&root);
         match Project::open(root) {
             Ok(project) => {
                 for i in 0..self.buffers.len() {
@@ -2220,8 +2761,10 @@ impl Texterm {
                         return;
                     }
                 }
-                if guest {
-                    self.collaboration.activate_guest();
+                if guest || isolated {
+                    if guest {
+                        self.collaboration.activate_guest();
+                    }
                     self.build_cache = None;
                     self.sync_index = None;
                     self.queued_compile = None;
@@ -2234,12 +2777,13 @@ impl Texterm {
                 self.viewer = Default::default();
                 self.project.global(&mut self.config);
                 self.project = project;
-                if guest {
+                if guest || isolated {
                     self.config.collab_enabled = true;
                 }
                 self.history.reset_project();
                 self.version_label = None;
                 self.versions = None;
+                self.diffs = Default::default();
                 if let Err(e) = self.project.restore(&mut self.config) {
                     self.notices = Some(message(
                         &self.strings.project_error,
@@ -2333,8 +2877,7 @@ impl Texterm {
         }
         match request {
             Request::Initialize => {
-                self.collaboration
-                    .start(self.project.project_root.as_deref(), &self.config);
+                self.collaboration.dialog = Some(crate::collab::gui::Dialog::Host);
             }
             Request::Main(path) => {
                 self.project.manual_main_tex = path;
@@ -2350,6 +2893,11 @@ impl Texterm {
             Request::Folder => {
                 if self.dirty_for(Pending::Folder).is_some() {
                     self.pending = Some(Pending::Folder);
+                } else if self.session_git_root().is_some() {
+                    self.switch_prompt = Some(Pending::Folder);
+                } else if self.collaboration.isolated() {
+                    self.after_merge = Some(Pending::Folder);
+                    self.collaboration.stop();
                 } else {
                     self.choose_folder();
                 }
@@ -2517,9 +3065,16 @@ impl Texterm {
         }
     }
     fn queue_autosave(&mut self) {
+        if self.collaboration.copy_busy() {
+            return;
+        }
         let b = &self.buffers[0];
         let Some(path) = b.path.clone() else { return };
         if self.collaboration.owns(&path)
+            || self
+                .deferred_saves
+                .iter()
+                .any(|rope| rope.is_instance(b.rope()))
             || !self.config.auto_save
             || self.figure.is_some()
             || !b.dirty
@@ -2600,6 +3155,14 @@ impl Texterm {
         }
     }
     fn autosave(&mut self, ctx: &Context) {
+        self.deferred_saves.retain(|rope| {
+            self.buffers
+                .iter()
+                .any(|b| b.dirty && rope.is_instance(b.rope()))
+        });
+        if self.collaboration.copy_busy() {
+            return;
+        }
         if self.figure.is_none() {
             self.collaboration
                 .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
@@ -2808,7 +3371,8 @@ impl Texterm {
             if buffer.kind == BufferKind::Tex {
                 style.status_divider(ui, palette);
             }
-            if let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
+            if self.config.git_mode() == config::GitMode::Advanced
+                && let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
                 && (!terminal
                     || ui.available_width()
                         >= reserve + ui::widgets::tool_width(ui, &self.config, &badge))
@@ -3007,7 +3571,8 @@ impl Texterm {
             palette,
         );
         let show_numbers = self.config.line_numbers;
-        let interactive = self.image_conflict.is_none()
+        let interactive = !self.collaboration.merging()
+            && self.image_conflict.is_none()
             && self.settings.is_none()
             && self.tree.query.is_none()
             && self.tree.edit.is_none()
@@ -3819,16 +4384,26 @@ impl Texterm {
             .map(|(index, b)| Tab {
                 index,
                 path: b.path.as_deref(),
+                caption: None,
                 dirty: b.dirty,
                 closable: true,
             })
             .collect();
         tabs.sort_by_key(|tab| tab.path);
+        let base = self.buffers.len();
+        tabs.extend(self.diffs.views.iter().enumerate().map(|(i, v)| Tab {
+            index: base + i,
+            path: Some(Path::new(&v.document.relative_path)),
+            caption: Some(v.caption()),
+            dirty: false,
+            closable: true,
+        }));
         let Some(action) = ui::tabs::strip(
             ui,
             "editor_tabs",
             &tabs,
-            self.active,
+            self.project.project_root.as_deref(),
+            self.diffs.active.map_or(self.active, |i| base + i),
             &self.config,
             &self.strings,
         ) else {
@@ -3838,6 +4413,16 @@ impl Texterm {
             Action::Select(i) => (i, false),
             Action::Close(i) => (i, true),
         };
+        if index >= base {
+            if close {
+                self.close_diff(index - base);
+            } else {
+                self.diffs.active = Some(index - base);
+            }
+            return;
+        }
+        self.diffs.active = None;
+        self.focus_editor = true;
         if index != self.active {
             self.cancel_figure();
             if self.buffers[index].kind == BufferKind::Tex {
@@ -3937,7 +4522,59 @@ impl Texterm {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        if self.diffs.discard.is_some() {
+            self.confirm_discard(ctx);
+            return;
+        }
         use crate::collab::gui::Dialog;
+        if let Some(action) = self.switch_prompt {
+            let modal = egui::Modal::new(Id::new("switch-host-project")).show(ctx, |ui| {
+                ui.heading("Stop hosting before switching projects?");
+                ui.label("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push.");
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Stop, Sync & Switch").clicked() {
+                        Some(0)
+                    } else if ui.button("Stop & Switch").clicked() {
+                        Some(1)
+                    } else if ui.button("Cancel").clicked() {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                })
+                .inner
+            });
+            if let Some(choice) = modal.inner.or_else(|| modal.should_close().then_some(2)) {
+                self.switch_prompt = None;
+                if choice == 2 {
+                    self.discard_on_stop = false;
+                    self.switch_file = None;
+                    if matches!(action, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
+                } else {
+                    if choice == 0 {
+                        if let Some(git) = &mut self.git {
+                            git.synced = false;
+                        }
+                        self.after_sync = Some(action);
+                    } else {
+                        self.after_merge = Some(action);
+                    }
+                    self.end_host(choice == 0, ctx);
+                }
+            }
+            return;
+        }
+        if self.pending.is_none() && self.collaboration.copy_dialog(ctx, &self.config) {
+            return;
+        }
+        let clean = self.build.is_none()
+            && self.saving.is_empty()
+            && self
+                .buffers
+                .iter()
+                .all(|b| !b.dirty && b.session_created_images.is_empty());
         const HOST_WARNING: &str =
             "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
         if self.collaboration.pending().is_some() {
@@ -3976,12 +4613,13 @@ impl Texterm {
                     }
                     match dialog{
                         Dialog::Host=>{
+                            c.copy_setup(ui,&mut self.config);
                             ui.label(HOST_WARNING);
                             if let Some(mut link)=c.invite(){
                                 ui.label("Editor invite · share privately");
                                 ui.add(egui::TextEdit::singleline(&mut link).desired_width(360.));
-                                if ui.button("Copy invite").clicked(){ctx.copy_text(link.to_owned())}
-                                if ui.button("Stop hosting").clicked(){c.stop();}
+                                if ui.button("Copy Invite Link").clicked(){ctx.copy_text(link.to_owned())}
+if ui.button("Stop Server").clicked(){c.request_end();}
                             }else if c.running(){
                                 ui.label(if c.guest(){"Already joined a project."}else{"Starting server…"});
                             }else if self.project.project_root.is_none(){ui.label("Open a project folder first.");}
@@ -3993,7 +4631,7 @@ impl Texterm {
                                 }
                                 if ui.button("Start hosting").clicked(){
                                     self.config.collab_enabled=true;
-                                    c.start(self.project.project_root.as_deref(),&self.config);
+                                    c.start(self.project.project_root.as_deref(),&self.config,clean);
                                 }
                             }
                         }
@@ -4088,9 +4726,13 @@ impl Texterm {
             }
             return;
         }
+        if !self.collaboration.isolated() {
+            self.collaboration.git_available = self.git.as_ref().is_some_and(|g| g.repo.is_some());
+        }
         if self.notices.is_none()
             && self.pending.is_none()
             && let Some(draft) = &mut self.settings
+            && self.info != Some(Action::Git)
         {
             use crate::ui::settings_modal::{self, SettingsAction};
             let previous = (draft.window_backdrop, draft.needs_alpha());
@@ -4119,8 +4761,14 @@ impl Texterm {
             if let Some(action) = action {
                 match action {
                     SettingsAction::StartServer => {
-                        self.collaboration
-                            .start(self.project.project_root.as_deref(), draft);
+                        self.collaboration.start(
+                            self.project.project_root.as_deref(),
+                            draft,
+                            clean,
+                        );
+                        if self.collaboration.running() {
+                            self.config.collab_enabled = true;
+                        }
                         ctx.request_repaint();
                         return;
                     }
@@ -4175,10 +4823,32 @@ impl Texterm {
             if tree_modal && self.tree.query.is_none() && self.tree.edit.is_none() {
                 self.focus_editor = true;
             }
-            if self.info == Some(Action::Git)
-                && let Some(git) = &mut self.git
-            {
-                let (close, restore) = ui::git_modal::show(ctx, git, &self.config, &self.strings);
+            if self.info == Some(Action::Git) {
+                let access = self.git_access();
+                let Some(git) = self.git.as_mut() else { return };
+                let (close, restore, confirmed) =
+                    ui::git_modal::show(ctx, git, &self.config, &self.strings, access, &self.diffs);
+                if let Some(job) = confirmed {
+                    let saved = self.save_session_files();
+                    let access = self.git_access();
+                    let git = self.git.as_mut().unwrap();
+                    git.session_files.clear();
+                    git.confirmation_after_session = false;
+                    match saved {
+                        Ok(()) => git.start(ctx, &self.strings, job, access),
+                        Err(e) => git.last = Some(Err(e.to_string())),
+                    }
+                }
+                let git = self.git.as_ref().unwrap();
+                if self.after_sync.is_some()
+                    && (close
+                        || (!git.sync_requested
+                            && git.confirmation.is_none()
+                            && !git.writing
+                            && !git.synced))
+                {
+                    self.cancel_sync_switch();
+                }
                 if let Some(text) = restore {
                     self.cancel_figure();
                     self.tabstops = None;
@@ -4263,6 +4933,7 @@ impl Texterm {
                                     &self.strings,
                                     &self.bindings,
                                     self.config.inline_preview,
+                                    self.loaded.git && self.config.modules().git,
                                 ),
                                 _ => ui::snippets_modal::show(ui, &self.strings, &self.snippets),
                             });
@@ -4318,6 +4989,7 @@ impl Texterm {
                     .enumerate()
                     .filter(|(i, _)| match pending {
                         Pending::Folder
+                        | Pending::Recovered
                         | Pending::Join
                         | Pending::ExitSession
                         | Pending::Quit
@@ -4369,6 +5041,7 @@ impl Texterm {
                         let should_save = self.buffers[index].dirty
                             && match pending {
                                 Pending::Folder
+                                | Pending::Recovered
                                 | Pending::Join
                                 | Pending::ExitSession
                                 | Pending::Quit
@@ -4382,7 +5055,11 @@ impl Texterm {
                     }
                     self.finish(pending, ctx);
                 }
-                Some(1) => self.finish(pending, ctx),
+                Some(1) => {
+                    self.discard_on_stop =
+                        self.collaboration.running() && !matches!(pending, Pending::CloseBuffer);
+                    self.finish(pending, ctx);
+                }
                 Some(2) => {
                     if matches!(pending, Pending::Join) {
                         self.collaboration.cancel_join();
@@ -4400,7 +5077,7 @@ impl Texterm {
                 _ => {}
             }
         } else if let Some(timeline) = &mut self.versions {
-            let result = timeline.show(ctx, &self.config, &mut self.buffers, self.loaded.pdf);
+            let result = timeline.show(ctx, &self.config, &mut self.buffers);
             if timeline.changed {
                 timeline.changed = false;
                 let _ = self.project.refresh();
@@ -4411,8 +5088,13 @@ impl Texterm {
             if let Some(outcome) = result {
                 self.versions = None;
                 self.focus_editor = true;
-                if let ui::history_modal::Outcome::OpenPdf(path) = outcome {
-                    self.project_request(Request::Open(path));
+                match outcome {
+                    ui::history_modal::Outcome::Compare(plan) => {
+                        let (doc, review) = *plan;
+                        self.diffs
+                            .open(doc, ui::diff_view::Source::History(Box::new(review)));
+                    }
+                    ui::history_modal::Outcome::Close => {}
                 }
             }
         } else if let Some(label) = &mut self.version_label {
@@ -4689,6 +5371,19 @@ impl eframe::App for Texterm {
             self.secondary_resize = None;
             self.suppress_pointer_release = false;
         }
+        if self.permit_close
+            && let Some(deadline) = self.quit_notice
+        {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            } else {
+                egui::Area::new(Id::new("session-sync-notice")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_TOP,vec2(0.,12.)).show(&ctx,|ui|{
+egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pending. Reopen the project to review changes."));
+});
+                ctx.request_repaint_after(remaining);
+            }
+        }
         if let Some(command) = self.native_gesture.take() {
             if command == ViewportCommand::Close {
                 self.request(Pending::Quit, &ctx)
@@ -4698,7 +5393,9 @@ impl eframe::App for Texterm {
         }
         if ctx.input(|input| input.viewport().close_requested())
             && !self.permit_close
-            && (self.dirty_for(Pending::Quit).is_some()
+            && (self.collaboration.running()
+                || self.collaboration.copy_busy()
+                || self.dirty_for(Pending::Quit).is_some()
                 || self
                     .buffers
                     .iter()
@@ -4892,12 +5589,35 @@ impl eframe::App for Texterm {
         if let Err(err) = self.snippets.poll() {
             self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
         }
-        if let Some(git) = &mut self.git {
-            git.poll(&ctx, &self.strings, self.project.project_root.as_deref());
+        let main = self.build_path();
+        if let Some(git) = &mut self.git
+            && self.config.modules().git
+        {
+            git.poll(
+                &ctx,
+                &self.strings,
+                self.project.project_root.as_deref(),
+                main.as_deref(),
+                self.collaboration.running() || self.collaboration.copy_busy(),
+            );
+            if std::mem::take(&mut git.reload) {
+                let paths = self.buffers.iter().filter_map(|b| b.path.clone()).collect();
+                self.reload_sources(&paths);
+                self.resolve_document();
+            }
+        }
+        self.poll_session_sync();
+        if self.sync_after_copy.is_none()
+            && self.git.as_ref().is_some_and(|git| git.synced)
+            && let Some(action) = self.after_sync.take()
+        {
+            self.info = None;
+            self.finish(action, &ctx);
         }
         if let Some(chat) = &mut self.chat {
             chat.poll(&self.strings);
         }
+        self.poll_diffs(&ctx);
         self.handle_input(&ctx);
         self.track_edits(&ctx);
         if !self.inline_ready(&ctx) {
@@ -5163,7 +5883,8 @@ impl eframe::App for Texterm {
                         panes.push(inset(pdf_rect, status));
                     }
                 }
-                let topbar = self.config.enable_editor_tabs
+                let topbar = !self.diffs.views.is_empty()
+                    || self.config.enable_editor_tabs
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut editor_pane = Rect::NOTHING;
                 if topbar {
@@ -5188,6 +5909,7 @@ impl eframe::App for Texterm {
                         });
                 }
                 if self.config.live_preview_strip
+                    && self.diffs.active.is_none()
                     && !dropup_open
                     && self.buffers[self.active].kind == BufferKind::Tex
                 {
@@ -5283,7 +6005,14 @@ impl eframe::App for Texterm {
                                 },
                             }),
                     )
-                    .show(ui, |ui| self.editor(ui));
+                    .show(ui, |ui| {
+                        if self.diffs.active.is_some() {
+                            self.diff_pane(ui);
+                        } else {
+                            self.conflict_banner(ui);
+                            self.editor(ui);
+                        }
+                    });
                 if pane.is_some() {
                     let r = central.response.rect;
                     let top = if topbar { 0. } else { hf };
@@ -5515,9 +6244,13 @@ impl eframe::App for Texterm {
         if !self.config.collab_enabled {
             self.collaboration.stop();
         }
+        if std::mem::take(&mut self.collaboration.end_requested) {
+            self.end_host(true, &ctx);
+        }
         let previous_error = self.collaboration.error;
         self.collaboration
             .poll(&ctx, self.project.project_root.as_deref());
+        self.poll_session_copy(&ctx);
         if let Some(error) = self.collaboration.error
             && previous_error != Some(error)
         {
@@ -5549,6 +6282,9 @@ impl eframe::App for Texterm {
             self.resolve_document();
         }
         if let Some(main) = self.collaboration.take_pdf() {
+            if let Some(warning) = self.collaboration.sync_warning.take() {
+                self.notices = Some(warning);
+            }
             self.project.main_tex = Some(main.clone());
             self.build_cache = runner::Cache::new(main, runner::BuildMode::Full).ok();
             self.sync_index = None;
@@ -7918,6 +8654,549 @@ Second page.
         app.project_request(Request::Folder);
         assert!(matches!(app.pending, Some(Pending::Folder)));
         assert_eq!(app.buffers[0].rope().to_string(), "unsaved");
+    }
+    fn init_session_git(root: &Path) {
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "-b", "main"])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    #[test]
+    fn session_sync_requires_host_and_released_writer() -> io::Result<()> {
+        use crate::collab::{gui::Collaboration, writer::ProjectWriter};
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                collab_enabled: true,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let file = root.join("main.tex");
+        fs::write(
+            &file,
+            "ç ã é 😀
+",
+        )?;
+        app.open_folder(root.clone(), false);
+        app.collaboration = Collaboration::test_host(&root)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !app.collaboration.tree_online() {
+            app.collaboration.poll(&ctx, Some(&root));
+            assert!(std::time::Instant::now() < deadline && app.collaboration.running());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(app.session_git_root().is_none());
+        init_session_git(&root);
+        app.config.git_sync_on_session_end = false;
+        assert!(app.session_git_root().is_none());
+        app.config.git_sync_on_session_end = true;
+        app.config.git_mode = config::GitMode::Disabled;
+        assert!(app.session_git_root().is_none());
+        app.config.git_mode = config::GitMode::Simple;
+        assert_eq!(app.session_git_root(), Some(root.clone()));
+        app.collaboration.rotate();
+        assert!(!app.collaboration.end_requested);
+        assert!(!app.git.as_ref().unwrap().sync_requested);
+        assert!(ProjectWriter::local(&file).is_err());
+        app.finish(Pending::Folder, &ctx);
+        assert!(matches!(app.switch_prompt.take(), Some(Pending::Folder)));
+        let extra = root.join("ç ã é 🦀.bib");
+        fs::write(&extra, "before\r\n")?;
+        let mut draft = DocumentBuffer::open(extra.clone(), BufferKind::Tex)?;
+        draft.edit(0..0, "draft\n");
+        app.buffers.push(draft);
+        app.end_host(true, &ctx);
+        assert!(!app.collaboration.running(), "{:?}", app.notices);
+        drop(ProjectWriter::local(&file)?);
+        assert!(app.info != Some(Action::Git));
+        let git = app.git.as_mut().unwrap();
+        assert!(git.sync_requested);
+        git.refresh = false;
+        git.repo = Some(crate::integrations::git::Repository {
+            root: root.clone(),
+            count: 1,
+            ..Default::default()
+        });
+        app.poll_session_sync();
+        assert!(app.info == Some(Action::Git));
+        let access = app.git_access();
+        assert!(access.dirty);
+        let git = app.git.as_mut().unwrap();
+        assert_eq!(git.session_files, ["ç ã é 🦀.bib"]);
+        assert!(git.request_sync(&access).is_none() && git.confirmation.is_some());
+        assert!(git.confirmation_after_session);
+        let mut listed = false;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                    ..Default::default()
+                },
+                |_| {
+                    let access = crate::integrations::git::Access {
+                        dirty: true,
+                        ..Default::default()
+                    };
+                    ui::git_modal::show(&ctx, git, &app.config, &app.strings, access, &app.diffs);
+                },
+            );
+            output.textures_delta.clear();
+            listed |= output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Will save before committing: ç ã é 🦀.bib")));
+        }
+        assert!(listed);
+        assert!(git.confirm_sync(&access, false).is_none());
+        assert!(app.buffers.last().unwrap().dirty);
+        assert_eq!(fs::read_to_string(&extra)?, "before\r\n");
+        assert!(!app.collaboration.running());
+        git.repo.as_mut().unwrap().preflight = Some("Missing upstream".into());
+        assert!(
+            git.request_sync(&access).is_none()
+                && matches!(git.last, Some(Ok("Sync cancelled (changes not committed)")))
+        );
+        assert!(!app.collaboration.running());
+        app.info = None;
+        app.review_session_sync(&root, &ctx);
+        let git = app.git.as_mut().unwrap();
+        git.refresh = false;
+        git.repo = Some(crate::integrations::git::Repository {
+            root: root.clone(),
+            ..Default::default()
+        });
+        app.poll_session_sync();
+        assert!(app.info.is_none());
+        assert!(matches!(
+            app.git.as_ref().unwrap().last,
+            Some(Ok("Up to date"))
+        ));
+        assert!(app.buffers.last().unwrap().dirty);
+        app.review_session_sync(&root, &ctx);
+        let git = app.git.as_mut().unwrap();
+        git.refresh = false;
+        git.repo.as_mut().unwrap().ahead = 1;
+        app.poll_session_sync();
+        let git = app.git.as_mut().unwrap();
+        assert!(git.request_sync(&access).is_none());
+        assert!(git.confirm_sync(&access, true).is_some());
+        fs::write(&extra, "external\r\n")?;
+        assert!(app.save_session_files().is_err());
+        assert_eq!(fs::read_to_string(&extra)?, "external\r\n");
+        fs::write(&extra, "before\r\n")?;
+        app.save_session_files()?;
+        assert_eq!(fs::read_to_string(&extra)?, "draft\r\nbefore\r\n");
+        assert!(!app.buffers.last().unwrap().dirty);
+        Ok(())
+    }
+
+    #[test]
+    fn git_diff_steps_preserve_drafts_and_apply_advances_to_last_conflict() -> io::Result<()> {
+        use crate::diff::Resolution;
+        use crate::integrations::git::{Comparison, Job, Visit};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        init_session_git(&root);
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.autocrlf=false",
+                ])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let paths = ["a.tex", "ç ã é 🦀.tex"];
+        let commit = |text: &str| -> io::Result<()> {
+            for name in paths {
+                fs::write(root.join(name), text)?;
+            }
+            assert!(run(&["add", "."]) && run(&["commit", "-m", "file"]));
+            Ok(())
+        };
+        commit("ancestor\n")?;
+        assert!(run(&["checkout", "-b", "incoming"]));
+        commit("remote\n")?;
+        assert!(run(&["checkout", "main"]));
+        commit("local\n")?;
+        assert!(!run(&[
+            "-c",
+            "merge.conflictStyle=diff3",
+            "merge",
+            "incoming"
+        ]));
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        app.open_folder(root.clone(), false);
+        let wait = |app: &mut Texterm| {
+            let start = std::time::Instant::now();
+            loop {
+                app.git
+                    .as_mut()
+                    .unwrap()
+                    .poll(&ctx, &app.strings, Some(&root), None, false);
+                app.poll_diffs(&ctx);
+                let git = app.git.as_ref().unwrap();
+                if !git.busy() && app.diffs.queued.is_none() {
+                    assert!(
+                        git.error.is_none() && !matches!(git.last, Some(Err(_))),
+                        "{:?} {:?}",
+                        git.error,
+                        git.last
+                    );
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 30);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait(&mut app);
+        app.git.as_mut().unwrap().start(
+            &ctx,
+            &app.strings,
+            Job::Compare(paths[0].into(), Visit::Focus),
+            Default::default(),
+        );
+        wait(&mut app);
+        let file = root.join(paths[0]);
+        let external = fs::read_to_string(&file)?.replace("ancestor\n", "changed base\n");
+        fs::write(&file, &external)?;
+        app.git.as_mut().unwrap().refresh = true;
+        wait(&mut app);
+        assert!(app.diffs.views[0].stale);
+        app.diffs.queued = Some((paths[0].into(), Visit::Reload));
+        wait(&mut app);
+        assert!(!app.diffs.views[0].stale);
+        assert_eq!(
+            app.diffs.views[0].document.hunks[0].base.as_deref(),
+            Some("changed base\n")
+        );
+        app.diffs.views[0]
+            .document
+            .select_all(Resolution::KeepLocal);
+        app.step_diff(0, true);
+        wait(&mut app);
+        assert_eq!(app.diffs.active, Some(1));
+        app.diffs.views[1]
+            .document
+            .select_all(Resolution::Custom("ç ã é 🦀\n".into()));
+        app.step_diff(1, false);
+        assert_eq!(app.diffs.active, Some(0));
+        for (name, expected) in paths.into_iter().zip(["local\n", "ç ã é 🦀\n"]) {
+            let view = &app.diffs.views[app.diffs.active.unwrap()];
+            assert_eq!(view.document.relative_path, name);
+            assert_eq!(view.document.resolve().unwrap(), expected);
+            let ui::diff_view::Source::Git(rev) = &view.source else {
+                panic!()
+            };
+            let job = Job::Resolve(Box::new(Comparison {
+                document: view.document.clone(),
+                revision: *rev.clone(),
+            }));
+            app.git
+                .as_mut()
+                .unwrap()
+                .start(&ctx, &app.strings, job, Default::default());
+            wait(&mut app);
+            assert_eq!(fs::read_to_string(root.join(name))?, expected);
+        }
+        assert!(app.diffs.views.is_empty() && app.diffs.active.is_none());
+        assert!(matches!(
+            app.git.as_ref().unwrap().last,
+            Some(Ok("All conflicts resolved"))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn isolated_main_conflict_preserves_both_revisions() -> io::Result<()> {
+        use std::time::{Duration, Instant};
+        for (save, large, transition) in [
+            (true, true, true),
+            (true, false, false),
+            (false, false, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().canonicalize()?;
+            let main = root.join("main.tex");
+            let seed = format!(
+                "\\documentclass{{article}}\n\\input{{sec_crlf}}\n{}\\end{{document}}\n",
+                if large {
+                    "% long line\n".repeat(1500)
+                } else {
+                    String::new()
+                }
+            );
+            fs::write(&main, &seed)?;
+            fs::write(root.join("sec_crlf.tex"), "section\r\n")?;
+            let ctx = Context::default();
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(
+                &creation,
+                Config {
+                    collab_enabled: true,
+                    ui_style: if save { "tui" } else { "modern_gui" }.into(),
+                    enable_editor_tabs: true,
+                    show_hints_on_startup: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            let clean = large && transition;
+            if !transition || clean {
+                init_session_git(&root);
+            }
+            app.open_folder(root.clone(), false);
+            app.collaboration = crate::collab::gui::Collaboration::test_host_mode(&root, true)?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while app.buffers.len() != 2 || app.buffers.iter().any(|b| b.shared_id().is_none()) {
+                app.collaboration
+                    .poll(&ctx, app.project.project_root.as_deref());
+                app.collaboration.confirm_test_copy();
+                app.poll_session_copy(&ctx);
+                if app.collaboration.tree_online() && app.buffers.len() == 1 {
+                    let copy = app.project.project_root.clone().unwrap();
+                    assert!(app.open_project_file(copy.join("sec_crlf.tex")));
+                    assert!(app.open_project_file(copy.join("main.tex")));
+                }
+                app.collaboration
+                    .sync_buffers(&mut app.buffers, 0, &mut app.tabstops);
+                assert!(
+                    Instant::now() < deadline && app.collaboration.running(),
+                    "{:?}",
+                    app.collaboration.error
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            app.buffers[1].edit(0..0, "secondary edit\n");
+            assert!(app.save(1));
+            let end = app.buffers[0].len();
+            app.buffers[0].edit(end..end, "SESSION ç ã é 😀\n");
+            if save {
+                assert!(app.save(0));
+            }
+            if !clean {
+                fs::write(&main, format!("EXTERNAL ç ã é 😀\n{seed}"))?;
+            }
+            if transition && !clean {
+                app.finish(Pending::Folder, &ctx);
+            } else {
+                app.end_host(true, &ctx);
+            }
+            app.poll_session_copy(&ctx);
+            assert!(!app.git.as_ref().unwrap().sync_requested);
+            if clean {
+                let until = Instant::now() + Duration::from_secs(15);
+                while app.collaboration.copy_busy() {
+                    ctx.run_ui(Default::default(), |_| {
+                        app.collaboration.copy_dialog(&ctx, &app.config);
+                    })
+                    .textures_delta
+                    .clear();
+                    app.poll_session_copy(&ctx);
+                    assert!(Instant::now() < until);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(app.git.as_ref().unwrap().sync_requested);
+                assert_eq!(app.project.project_root.as_ref(), Some(&root));
+                assert_eq!(
+                    fs::read_to_string(&main)?,
+                    format!("{seed}SESSION ç ã é 😀\n")
+                );
+                drop(crate::collab::writer::ProjectWriter::local(&main)?);
+                continue;
+            }
+            let (session, external) = app.collaboration.test_view()?;
+            assert_eq!(session, format!("{seed}SESSION ç ã é 😀\n"));
+            assert_eq!(external, format!("EXTERNAL ç ã é 😀\n{seed}"));
+            assert_eq!(fs::read_to_string(&main)?, external);
+            assert_eq!(
+                fs::read_to_string(root.join("sec_crlf.tex"))?,
+                "secondary edit\r\nsection\r\n"
+            );
+            app.poll_diffs(&ctx);
+            assert!(app.diffs.active.is_some());
+            // Exercise the actual editor pane at the minimum window size.
+            let mut render = |events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800., 600.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui::widgets::sync_style(ui.ctx(), &app.config);
+                        app.diff_pane(ui);
+                    },
+                );
+                output.textures_delta.clear();
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|item| match &item.shape {
+                        egui::Shape::Text(t)
+                            if item.clip_rect.contains(t.pos + egui::vec2(4., 4.)) =>
+                        {
+                            Some((t.galley.text().to_owned(), t.pos + egui::vec2(4., 4.)))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let click = |pos| {
+                let button = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+            };
+            let visible = render(vec![]);
+            for expected in [
+                "Session Conflict",
+                "Original",
+                "Session",
+                "EXTERNAL ç ã é 😀",
+            ] {
+                assert!(
+                    visible.iter().any(|(text, _)| text.contains(expected)),
+                    "{expected} missing from {visible:?}"
+                );
+            }
+            let remote = visible
+                .iter()
+                .find(|(text, _)| text.contains("Accept All Remote"))
+                .unwrap()
+                .1;
+            render(click(remote));
+            let ready = render(vec![]);
+            let finalize = ready
+                .iter()
+                .find(|(text, _)| text.contains("Apply & Mark Resolved"))
+                .unwrap()
+                .1;
+            assert_eq!(fs::read_to_string(&main)?, external);
+            render(click(finalize));
+            assert!(!app.collaboration.merging());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.collaboration.copy_busy() {
+                ctx.run_ui(Default::default(), |_| {
+                    app.collaboration.copy_dialog(&ctx, &app.config);
+                })
+                .textures_delta
+                .clear();
+                if !transition {
+                    app.poll_session_copy(&ctx);
+                } else {
+                    app.collaboration.take_reopen();
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!app.git.as_ref().unwrap().sync_requested);
+            assert_eq!(
+                fs::read_to_string(&main)?,
+                format!("{external}SESSION ç ã é 😀\n")
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn recovered_session_opens_refreshes_and_guards_unsaved_tabs() -> io::Result<()> {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let main = root.join("main.tex");
+        fs::write(&main, "original")?;
+        use crate::collab::isolation::Recovered;
+        app.config.enable_editor_tabs = true;
+        fs::create_dir(root.join(".git"))?;
+        let section = root.join("ç ã é 😀.tex");
+        fs::write(&section, "recovered\r\n")?;
+        app.recovered(
+            Recovered {
+                root: root.clone(),
+                written: 1,
+                sources: vec!["ç ã é 😀.tex".into()],
+            },
+            &ctx,
+        );
+        assert!(app.project.entries.contains(&main));
+        assert_eq!(app.buffers[0].path.as_ref(), Some(&section));
+        assert_eq!(app.buffers[0].rope().to_string(), "recovered\r\n");
+        app.open_project_file(main.clone());
+        assert_eq!(app.project.project_root.as_ref(), Some(&root));
+        assert!(
+            app.build_status
+                .as_deref()
+                .unwrap()
+                .starts_with("Recovered 1 file ")
+        );
+        fs::write(&main, "ç ã é 😀\r\n")?;
+        app.recovered(
+            Recovered {
+                root,
+                written: 2,
+                ..Default::default()
+            },
+            &ctx,
+        );
+        assert_eq!(app.buffers[0].rope().to_string(), "ç ã é 😀\r\n");
+        app.buffers[0].edit(0..0, "unsaved");
+        let another = tempfile::tempdir()?;
+        app.recovered(
+            Recovered {
+                root: another.path().to_owned(),
+                written: 1,
+                ..Default::default()
+            },
+            &ctx,
+        );
+        assert!(matches!(app.pending, Some(Pending::Recovered)));
+        assert!(app.buffers[0].rope().to_string().starts_with("unsaved"));
+        Ok(())
     }
     #[test]
     fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {

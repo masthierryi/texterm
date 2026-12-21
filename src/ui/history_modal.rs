@@ -7,8 +7,6 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
-    sync::mpsc,
 };
 
 fn badge(version: &Snapshot) -> &'static str {
@@ -37,187 +35,154 @@ pub(crate) fn calendar_date(days: u64) -> String {
     format!("{year:04}-{month:02}-{date:02}")
 }
 
-fn changed_files(version: &Snapshot, prev: Option<&Snapshot>) -> usize {
-    let Some(prev) = prev else {
-        return version.files.len();
-    };
-    version
-        .files
-        .iter()
-        .filter(|(k, v)| prev.files.get(*k) != Some(*v))
-        .count()
-        + prev
-            .files
-            .keys()
-            .filter(|k| !version.files.contains_key(*k))
-            .count()
-}
-
-fn unified(name: &str, old: &str, new: &str) -> Vec<String> {
-    if old == new {
-        return vec!["No changes".into()];
+fn line_stats(old: &[u8], current: &[u8]) -> Option<String> {
+    if old == current {
+        return None;
     }
-    let a: Vec<_> = old.split_inclusive('\n').collect();
-    let b: Vec<_> = new.split_inclusive('\n').collect();
-    let first = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let tail = a[first..]
-        .iter()
-        .rev()
-        .zip(b[first..].iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    let from = first.saturating_sub(3);
-    let skip = tail.saturating_sub(3);
-    let a = &a[from..a.len() - skip];
-    let b = &b[from..b.len() - skip];
-    let start = |len| from + usize::from(len != 0);
-    let mut lines = vec![
-        format!("--- snapshot/{name}"),
-        format!("+++ working/{name}"),
-        format!(
-            "@@ -{},{} +{},{} @@",
-            start(a.len()),
-            a.len(),
-            start(b.len()),
-            b.len()
-        ),
-    ];
-    // Cap the alignment matrix for widely separated edits in large documents.
-    let w = b.len() + 1;
-    let size = (a.len() + 1).saturating_mul(w);
-    let mut lcs = Vec::<u32>::new();
-    if size <= 4_000_000 {
-        lcs.resize(size, 0);
-        for i in (0..a.len()).rev() {
-            for j in (0..b.len()).rev() {
-                let k = i * w + j;
-                lcs[k] = if a[i] == b[j] {
-                    1 + lcs[k + w + 1]
-                } else {
-                    lcs[k + w].max(lcs[k + 1])
-                };
-            }
+    if !crate::diff::textual(old) || !crate::diff::textual(current) {
+        return Some("binary".into());
+    }
+    let lines =
+        |b: &[u8]| crate::sync::contract::fragment_lf(std::str::from_utf8(b).unwrap()).into_owned();
+    let (a, b) = (lines(old), lines(current));
+    if a == b {
+        return None;
+    }
+    let a: Vec<_> = a.split_inclusive('\n').collect();
+    let b: Vec<_> = b.split_inclusive('\n').collect();
+    let (mut added, mut removed) = (0, 0);
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, &a, &b) {
+        if op.tag() != similar::DiffTag::Equal {
+            added += op.new_range().len();
+            removed += op.old_range().len();
         }
     }
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() || j < b.len() {
-        let (sign, line) = if i < a.len() && j < b.len() && a[i] == b[j] {
-            i += 1;
-            j += 1;
-            (' ', a[i - 1])
-        } else if j == b.len()
-            || i < a.len() && (lcs.is_empty() || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1])
-        {
-            i += 1;
-            ('-', a[i - 1])
-        } else {
-            j += 1;
-            ('+', b[j - 1])
-        };
-        lines.push(format!("{sign}{}", line.trim_end_matches('\n')));
-        if !line.ends_with('\n') {
-            lines.push("\\ No newline at end of file".into())
-        }
-    }
-    lines
-}
-
-fn executable(name: &str) -> Option<PathBuf> {
-    #[cfg(windows)]
-    let suffixes = [".exe", ".cmd", ".bat"];
-    #[cfg(not(windows))]
-    let suffixes = [""];
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|p| p.is_absolute())
-        .flat_map(|p| {
-            suffixes
-                .into_iter()
-                .map(move |suffix| p.join(format!("{name}{suffix}")))
-        })
-        .find(|p| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            }
-            #[cfg(not(unix))]
-            {
-                p.is_file()
-            }
-        })
-}
-
-fn compare(program: PathBuf, old: String, current: String) -> io::Result<PathBuf> {
-    let engine = ["pdflatex", "lualatex", "xelatex", "tectonic"]
-        .into_iter()
-        .find_map(executable)
-        .ok_or_else(|| io::Error::other("No PDF LaTeX engine found in PATH"))?;
-    compare_with_engine(program, engine, old, current)
-}
-fn compare_with_engine(
-    program: PathBuf,
-    engine: PathBuf,
-    old: String,
-    current: String,
-) -> io::Result<PathBuf> {
-    let cache = crate::config::cache_dir().join("build");
-    fs::create_dir_all(&cache)?;
-    let work = tempfile::Builder::new()
-        .prefix("texterm-diff-")
-        .tempdir_in(&cache)?;
-    let dir = work.path();
-    fs::write(dir.join("snapshot.tex"), old)?;
-    fs::write(dir.join("working.tex"), current)?;
-    let output = Command::new(program)
-        .current_dir(dir)
-        .args(["snapshot.tex", "working.tex"])
-        .output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "latexdiff failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-                .chars()
-                .take(350)
-                .collect::<String>()
-        )));
-    }
-    fs::write(dir.join("comparison.tex"), output.stdout)?;
-    let mut compiler = Command::new(&engine);
-    if engine.file_stem().is_some_and(|s| s == "tectonic") {
-        compiler.arg("--only-cached");
-    } else {
-        compiler.args([
-            "-no-shell-escape",
-            "-interaction=nonstopmode",
-            "-halt-on-error",
-        ]);
-    }
-    let result = compiler.current_dir(dir).arg("comparison.tex").output()?;
-    let pdf = dir.join("comparison.pdf");
-    if !result.status.success() || !pdf.is_file() {
-        let log = String::from_utf8_lossy(&result.stdout);
-        return Err(io::Error::other(format!(
-            "Comparison failed. Select a standalone TeX document. {}",
-            log.lines().find(|l| l.starts_with('!')).unwrap_or_default()
-        )));
-    }
-    let output = cache.join(format!(
-        "{}.pdf",
-        dir.file_name().unwrap().to_string_lossy()
-    ));
-    fs::rename(pdf, &output)?;
-    Ok(output)
+    Some(format!("+{added} / -{removed}"))
 }
 
 struct Preview {
-    old: String,
-    current: String,
-    lines: Vec<String>,
+    old: Vec<u8>,
+    current: Vec<u8>,
+    disk: Option<Vec<u8>>,
+}
+
+pub struct Review {
+    pub root: PathBuf,
+    pub version: Snapshot,
+    current: Vec<u8>,
+    disk: Option<Vec<u8>>,
+}
+
+fn disk(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+impl Review {
+    pub(crate) fn disk_revision(&self) -> crate::sync::paths::DiskRevision {
+        crate::sync::paths::DiskRevision::new(&self.root, self.disk.as_deref())
+    }
+
+    pub(crate) fn reload(
+        &mut self,
+        name: &str,
+        buffers: &[DocumentBuffer],
+    ) -> io::Result<crate::diff::DiffDocument> {
+        let mut timeline = Timeline::open(&self.root)?;
+        timeline.selected = timeline
+            .versions
+            .iter()
+            .position(|v| v == &self.version)
+            .ok_or_else(|| io::Error::other("Snapshot no longer available."))?;
+        let preview = timeline.read_preview(name, buffers)?;
+        self.disk = preview.disk;
+        self.current = preview.current;
+        Ok(self.document(name, &preview.old))
+    }
+
+    fn document(&self, name: &str, old: &[u8]) -> crate::diff::DiffDocument {
+        let mut doc = crate::diff::DiffDocument::history(
+            name,
+            format!("history:{}:{}", self.root.display(), self.version.id),
+            old,
+            &self.current,
+        );
+        doc.present = [
+            self.version.files.contains_key(name),
+            self.disk.is_some() || !self.current.is_empty(),
+        ];
+        if !doc.present[0] {
+            doc.notice = Some("New working file. No snapshot version to restore.");
+        }
+        if let Some(eol) = self
+            .disk
+            .as_deref()
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .and_then(crate::sync::contract::LineEnding::detect)
+        {
+            doc.line_ending = eol;
+        }
+        doc
+    }
+
+    pub fn restore(
+        &self,
+        doc: &crate::diff::DiffDocument,
+        hunk: Option<usize>,
+        buffers: &mut [DocumentBuffer],
+    ) -> io::Result<()> {
+        let history = History::new(&self.root)?;
+        let name = &doc.relative_path;
+        let path = history.path(name)?;
+        let index = buffers.iter().position(|b| {
+            !b.review_snapshot
+                && b.path.as_ref().is_some_and(|p| {
+                    p == &path
+                        || p == &self.root.join(name)
+                        || p.canonicalize().is_ok_and(|v| v == path)
+                })
+        });
+        let live = index.map(|i| buffers[i].rope().to_string().into_bytes());
+        if disk(&path)? != self.disk
+            || live
+                .as_ref()
+                .or(self.disk.as_ref())
+                .map_or(&[][..], Vec::as_slice)
+                != self.current
+        {
+            return Err(io::Error::other(
+                "File changed. Reopen this comparison before restoring.",
+            ));
+        }
+        let mut edits = BTreeMap::new();
+        if let Some(i) = index
+            && buffers[i].dirty
+        {
+            edits.insert(name.clone(), buffers[i].rope().to_string());
+        }
+        let replacement = hunk
+            .map(|i| doc.restore_hunk(i).map_err(io::Error::other))
+            .transpose()?;
+        history.restore_with(
+            &self.version,
+            Some(name),
+            &edits,
+            replacement,
+            Some(&self.disk_revision()),
+            |_, text| {
+                if let Some(i) = index {
+                    buffers[i].restore_history(text);
+                }
+            },
+        )
+    }
 }
 pub enum Outcome {
     Close,
-    OpenPdf(PathBuf),
+    Compare(Box<(crate::diff::DiffDocument, Review)>),
 }
 
 pub struct Timeline {
@@ -227,9 +192,10 @@ pub struct Timeline {
     selected: usize,
     file: String,
     preview: Option<Preview>,
+    rows: Option<Vec<(String, String)>>,
+    focused: bool,
+    compare: bool,
     error: Option<String>,
-    latexdiff: Option<PathBuf>,
-    pending: Option<mpsc::Receiver<io::Result<PathBuf>>>,
     pub changed: bool,
 }
 
@@ -245,9 +211,10 @@ impl Timeline {
             selected,
             file: String::new(),
             preview: None,
+            rows: None,
+            focused: false,
+            compare: false,
             error: None,
-            latexdiff: executable("latexdiff"),
-            pending: None,
             changed: false,
         })
     }
@@ -266,23 +233,45 @@ impl Timeline {
     }
 
     fn preview(&self, buffers: &[DocumentBuffer]) -> io::Result<Preview> {
-        let old = self
-            .history
-            .contents(&self.versions[self.selected], &self.file)?;
-        let current = if let Some(index) = self.buffer(&self.file, buffers)? {
-            buffers[index].rope().to_string()
+        self.read_preview(&self.file, buffers)
+    }
+
+    fn read_preview(&self, name: &str, buffers: &[DocumentBuffer]) -> io::Result<Preview> {
+        let version = &self.versions[self.selected];
+        let old = if version.files.contains_key(name) {
+            self.history.bytes(version, name)?
         } else {
-            match fs::read_to_string(self.history.path(&self.file)?) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-                result => result?,
-            }
+            Vec::new()
         };
-        let lines = unified(&self.file, &old, &current);
-        Ok(Preview {
-            old,
-            current,
-            lines,
-        })
+        let disk = disk(&self.history.path(name)?)?;
+        let current = if let Some(index) = self.buffer(name, buffers)?.filter(|&i| buffers[i].dirty)
+        {
+            buffers[index].rope().to_string().into_bytes()
+        } else {
+            disk.clone().unwrap_or_default()
+        };
+        Ok(Preview { old, current, disk })
+    }
+
+    fn differences(&self, buffers: &[DocumentBuffer]) -> io::Result<Vec<(String, String)>> {
+        let version = &self.versions[self.selected];
+        let mut files = self.history.working_files()?;
+        files.extend(version.files.keys().cloned());
+        let mut rows = Vec::new();
+        for name in files {
+            let p = self.read_preview(&name, buffers)?;
+            let stats = if !version.files.contains_key(&name) {
+                Some("new".into())
+            } else if p.disk.is_none() && p.current.is_empty() {
+                Some("deleted".into())
+            } else {
+                line_stats(&p.old, &p.current)
+            };
+            if let Some(stats) = stats {
+                rows.push((name, stats));
+            }
+        }
+        Ok(rows)
     }
 
     fn restore(&mut self, full: bool, buffers: &mut [DocumentBuffer]) -> io::Result<()> {
@@ -313,7 +302,7 @@ impl Timeline {
         )
     }
 
-    fn timeline_rows(&mut self, ui: &mut egui::Ui) {
+    fn timeline_rows(&mut self, ui: &mut egui::Ui, config: &Config) {
         let mut last = None;
         for (i, v) in self.versions.iter().enumerate().rev() {
             let seconds = v.timestamp / 1000;
@@ -322,120 +311,97 @@ impl Timeline {
                 ui.strong(day(date));
                 last = Some(date);
             }
-            let count = changed_files(v, i.checked_sub(1).map(|j| &self.versions[j]));
             let pin = if v.pinned { " · Pinned" } else { "" };
-            let title = format!(
-                "{:02}:{:02} [{}{}]",
+            let time = format!(
+                "{:02}:{:02} · {}{pin}",
                 seconds / 3600 % 24,
                 seconds / 60 % 60,
-                badge(v),
-                pin
+                badge(v)
             );
-            let mut clicked = ui.selectable_label(i == self.selected, title).clicked();
-            if let Some(label) = &v.label {
-                clicked |= ui
-                    .add(
-                        egui::Label::new(label)
+            let label = v
+                .label
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| badge(v));
+            let mut clicked = false;
+            let p = crate::theme::palette(config);
+            let modern = config.ui_style == super::styles::MODERN;
+            egui::Frame::new()
+                .fill(if modern { p.surface } else { p.bg })
+                .corner_radius(if modern { 8 } else { 0 })
+                .stroke((
+                    1.,
+                    if i == self.selected {
+                        p.accent
+                    } else {
+                        p.border
+                    },
+                ))
+                .inner_margin(8.)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    clicked = ui
+                        .add(
+                            egui::Button::selectable(
+                                i == self.selected,
+                                egui::RichText::new(label).strong(),
+                            )
                             .truncate()
-                            .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text(label)
-                    .clicked();
-            }
-            ui.small(format!(
-                "{count} changed file{}",
-                if count == 1 { "" } else { "s" }
-            ));
-            if clicked {
+                            .min_size(egui::vec2(ui.available_width(), 0.)),
+                        )
+                        .on_hover_text(label)
+                        .clicked();
+                    clicked |= ui
+                        .add(
+                            egui::Label::new(egui::RichText::new(&time).small())
+                                .truncate()
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text(&time)
+                        .clicked();
+                });
+            if clicked && i != self.selected {
                 self.selected = i;
+                self.rows = None;
                 self.preview = None;
                 self.error = None;
             }
         }
     }
-    fn details(&mut self, ui: &mut egui::Ui, buffers: &[DocumentBuffer]) {
-        let version = &self.versions[self.selected];
-        if version.files.is_empty() {
-            ui.label("No files in this version.");
-            return;
-        }
-        if !version.files.contains_key(&self.file) {
-            self.file = version.files.keys().next().unwrap().clone();
-            self.preview = None;
-        }
-        egui::ComboBox::from_id_salt("history_file")
-            .width(ui.available_width())
-            .truncate()
-            .selected_text(&self.file)
-            .show_ui(ui, |ui| {
-                for name in version.files.keys() {
-                    if ui
-                        .add(egui::Button::selectable(self.file == *name, name).truncate())
-                        .on_hover_text(name)
-                        .clicked()
-                    {
-                        self.file = name.clone();
-                        self.preview = None;
-                        self.error = None;
-                    }
+
+    fn details(&mut self, ui: &mut egui::Ui, config: &Config, buffers: &[DocumentBuffer]) {
+        if self.rows.is_none() && self.error.is_none() {
+            match self.differences(buffers) {
+                Ok(rows) => {
+                    self.file = rows
+                        .first()
+                        .map(|r| r.0.clone())
+                        .or_else(|| self.versions[self.selected].files.keys().next().cloned())
+                        .unwrap_or_default();
+                    self.rows = Some(rows);
                 }
-            })
-            .response
-            .on_hover_text(&self.file);
-        if self.preview.is_none() && self.error.is_none() {
-            match self.preview(buffers) {
-                Ok(p) => self.preview = Some(p),
                 Err(e) => self.error = Some(e.to_string()),
             }
         }
-        if let Some(preview) = &self.preview {
-            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
-            egui::ScrollArea::both()
-                .id_salt((version.id, &self.file))
-                .min_scrolled_height(0.)
-                .min_scrolled_width(0.)
-                .max_width(ui.available_width())
-                .max_height(ui.available_height())
-                .auto_shrink([false, false])
-                .show_rows(ui, row_height, preview.lines.len(), |ui, range| {
-                    for line in &preview.lines[range] {
-                        let mut text = egui::RichText::new(line).monospace();
-                        if line.starts_with('+') {
-                            text = text.color(ui.visuals().hyperlink_color);
-                        }
-                        if line.starts_with('-') {
-                            text = text.color(ui.visuals().error_fg_color);
-                        }
-                        ui.add(egui::Label::new(text).extend());
-                    }
-                });
+        let Some(rows) = &self.rows else { return };
+        if rows.is_empty() {
+            ui.weak("Matches current files");
+            return;
         }
-    }
-    fn compare_button(&mut self, ui: &mut egui::Ui, config: &Config, viewer: bool) {
-        let ctx = ui.ctx().clone();
-        if self.pending.is_some() {
-            ui.spinner();
-        } else if let (Some(program), Some(preview)) = (&self.latexdiff, &self.preview)
-            && self.file.to_ascii_lowercase().ends_with(".tex")
-            && super::widgets::tool_text(ui, config, "Compare PDF (latexdiff)").clicked()
-        {
-            if !viewer {
-                self.error = Some("Enable the PDF viewer first.".into());
-                return;
+        ui.strong("Changes since snapshot");
+        for (name, stats) in rows {
+            if super::widgets::file_row(ui, config, name, stats, "Check diff") {
+                self.file = name.clone();
+                match self.preview(buffers) {
+                    Ok(p) => {
+                        self.preview = Some(p);
+                        self.compare = true;
+                    }
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+                break;
             }
-            let (tx, rx) = mpsc::channel();
-            self.pending = Some(rx);
-            self.error = None;
-            let (program, old, current, ctx) = (
-                program.clone(),
-                preview.old.clone(),
-                preview.current.clone(),
-                ctx.clone(),
-            );
-            std::thread::spawn(move || {
-                let _ = tx.send(compare(program, old, current));
-                ctx.request_repaint();
-            });
         }
     }
 
@@ -444,7 +410,6 @@ impl Timeline {
         ui: &mut egui::Ui,
         config: &Config,
         buffers: &[DocumentBuffer],
-        viewer: bool,
         close: &mut bool,
         restore: &mut Option<bool>,
     ) {
@@ -453,8 +418,13 @@ impl Timeline {
             if super::widgets::tool_text(ui, config, "Refresh").clicked() {
                 match self.history.snapshots() {
                     Ok(versions) => {
+                        let id = self.versions.get(self.selected).map(|v| v.id);
+                        self.selected = versions
+                            .iter()
+                            .position(|v| Some(v.id) == id)
+                            .unwrap_or_else(|| versions.len().saturating_sub(1));
                         self.versions = versions;
-                        self.selected = self.versions.len().saturating_sub(1);
+                        self.rows = None;
                         self.preview = None;
                         self.error = None;
                     }
@@ -476,7 +446,7 @@ impl Timeline {
         let height = (ui.available_height() - footer).max(0.);
         let (_, body) = ui.allocate_space(egui::vec2(width, height));
         let (mut left, mut right) = (body, body);
-        if width < 740. {
+        if width < 600. {
             left.max.y = left.top() + height * 0.36;
             right.min.y = left.bottom() + gap.y;
         } else {
@@ -491,9 +461,13 @@ impl Timeline {
                     .min_scrolled_height(0.)
                     .max_height(rect.height())
                     .auto_shrink([false, false])
-                    .show(&mut pane, |ui| self.timeline_rows(ui));
+                    .show(&mut pane, |ui| self.timeline_rows(ui, config));
             } else {
-                self.details(&mut pane, buffers);
+                egui::ScrollArea::vertical()
+                    .min_scrolled_height(0.)
+                    .max_height(rect.height())
+                    .auto_shrink([false, false])
+                    .show(&mut pane, |ui| self.details(ui, config, buffers));
             }
         }
         let message = self
@@ -508,15 +482,11 @@ impl Timeline {
             .on_hover_text(message);
         let actions = ui
             .horizontal_wrapped(|ui| {
-                if self.preview.is_some() {
-                    if super::widgets::tool_text(ui, config, "Restore File").clicked() {
-                        *restore = Some(false);
-                    }
-                    if super::widgets::tool_text(ui, config, "Restore Full Snapshot").clicked() {
-                        *restore = Some(true);
-                    }
+                if !self.versions[self.selected].files.is_empty()
+                    && super::widgets::tool_text(ui, config, "Restore Full Snapshot").clicked()
+                {
+                    *restore = Some(true);
                 }
-                self.compare_button(ui, config, viewer);
                 *close = super::widgets::tool_text(ui, config, "Close").clicked();
             })
             .response;
@@ -529,28 +499,19 @@ impl Timeline {
         ctx: &egui::Context,
         config: &Config,
         buffers: &mut [DocumentBuffer],
-        viewer: bool,
     ) -> Option<Outcome> {
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(Ok(path)) => return Some(Outcome::OpenPdf(path)),
-                Ok(Err(e)) => {
-                    self.error = Some(e.to_string());
-                    self.pending = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.error = Some("Comparison stopped".into());
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.focused {
+            self.rows = None;
+            self.error = None;
         }
+        self.focused = focused;
         let mut close = false;
         let mut restore = None;
         let frame = super::styles::active(config)
             .modal_frame(&ctx.global_style(), crate::theme::palette(config));
         let viewport = ctx.content_rect().size();
-        let outer = egui::vec2((viewport.x * 0.9).min(1100.), viewport.y * 0.85)
+        let outer = egui::vec2((viewport.x * 0.9).min(860.), (viewport.y * 0.85).min(610.))
             .min(viewport - egui::Vec2::splat(32.));
         let size = (outer - frame.total_margin().sum()).max(egui::Vec2::ZERO);
         let modal = egui::Modal::new("version_history".into())
@@ -558,8 +519,23 @@ impl Timeline {
             .show(ctx, |ui| {
                 ui.set_max_size(size);
                 ui.set_min_size(size);
-                self.contents(ui, config, buffers, viewer, &mut close, &mut restore);
+                self.contents(ui, config, buffers, &mut close, &mut restore);
             });
+        if std::mem::take(&mut self.compare)
+            && let Some(p) = self.preview.take()
+        {
+            let version = self.versions[self.selected].clone();
+            let review = Review {
+                root: self.root.clone(),
+                version,
+                current: p.current,
+                disk: p.disk,
+            };
+            return Some(Outcome::Compare(Box::new((
+                review.document(&self.file, &p.old),
+                review,
+            ))));
+        }
         if let Some(full) = restore {
             match self.restore(full, buffers) {
                 Ok(()) => close = true,
@@ -577,33 +553,31 @@ impl Timeline {
 mod tests {
     use super::*;
     #[test]
-    fn timeline_counts_additions_edits_and_removals_once() {
-        let previous = Snapshot {
-            id: 1,
-            timestamp: 0,
-            trigger: Trigger::Session,
-            label: None,
-            pinned: false,
-            files: BTreeMap::from([
-                ("same.tex".into(), "a".into()),
-                ("ç ã é 🦀.tex".into(), "b".into()),
-                ("removed.tex".into(), "c".into()),
-            ]),
-        };
-        let mut next = previous.clone();
-        next.files.remove("removed.tex");
-        next.files.insert("added.tex".into(), "c".into());
-        next.files.insert("ç ã é 🦀.tex".into(), "d".into());
-        assert_eq!(changed_files(&previous, None), 3);
-        assert_eq!(changed_files(&previous, Some(&previous)), 0);
-        assert_eq!(changed_files(&next, Some(&previous)), 3);
+    fn selected_snapshot_vs_working_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("ç ã é 😀.tex");
+        let h = History::new(root.path()).unwrap();
+        fs::write(&file, "previous").unwrap();
+        h.snapshot(Trigger::Checkpoint, None, false).unwrap();
+        fs::write(&file, "one\r\ntwo\r\n").unwrap();
+        h.snapshot(Trigger::Checkpoint, None, false).unwrap();
+        let timeline = Timeline::open(root.path()).unwrap();
+        assert!(timeline.differences(&[]).unwrap().is_empty());
+        fs::write(&file, "one\nthree\nfour\n").unwrap();
+        fs::write(root.path().join("added.tex"), "new").unwrap();
+        assert_eq!(
+            timeline.differences(&[]).unwrap(),
+            vec![
+                ("added.tex".into(), "new".into()),
+                ("ç ã é 😀.tex".into(), "+2 / -1".into())
+            ]
+        );
     }
 
     #[test]
     fn long_history_fits_viewport() {
         let root = tempfile::tempdir().unwrap();
         let mut t = Timeline::open(root.path()).unwrap();
-        t.latexdiff = Some("latexdiff".into());
         t.file = format!("{}main.tex", "directory/".repeat(30));
         t.versions = vec![
             Snapshot {
@@ -616,10 +590,12 @@ mod tests {
             };
             30
         ];
+        t.rows = Some(vec![(t.file.clone(), "+123 / -456".into())]);
+        t.focused = true;
         t.preview = Some(Preview {
-            old: String::new(),
-            current: String::new(),
-            lines: unified(&t.file, "old", &"x".repeat(250)),
+            old: vec![],
+            current: vec![],
+            disk: None,
         });
         for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
             let config = Config {
@@ -636,7 +612,7 @@ mod tests {
                             ..Default::default()
                         },
                         |_| {
-                            t.show(&ctx, &config, &mut [], true);
+                            t.show(&ctx, &config, &mut []);
                         },
                     )
                     .textures_delta
@@ -657,36 +633,9 @@ mod tests {
         }
     }
     #[test]
-    fn unicode_diff_preserves_lines_and_final_newline() {
-        let lines = unified("ç.tex", "same\nã é 🦀\n", "same\nç 🦀");
-        assert_eq!(
-            &lines[2..],
-            [
-                "@@ -1,2 +1,2 @@",
-                " same",
-                "-ã é 🦀",
-                "+ç 🦀",
-                "\\ No newline at end of file"
-            ]
-        );
+    fn calendar_dates() {
         assert_eq!(day(0), "1970-01-01 UTC");
         assert_eq!(day(11016), "2000-02-29 UTC");
-    }
-    #[test]
-    #[cfg(windows)]
-    fn isolated_comparison_pipeline() {
-        let dir = tempfile::tempdir().unwrap();
-        let diff = dir.path().join("diff.cmd");
-        let engine = dir.path().join("engine.cmd");
-        fs::write(&diff, "@echo off\r\ntype snapshot.tex working.tex\r\n").unwrap();
-        fs::write(
-            &engine,
-            "@echo off\r\ncopy /b comparison.tex comparison.pdf > nul\r\n",
-        )
-        .unwrap();
-        let pdf = compare_with_engine(diff, engine, "old".into(), "new".into()).unwrap();
-        assert!(pdf.starts_with(crate::config::cache_dir().join("build")));
-        assert_eq!(fs::read_to_string(pdf).unwrap(), "oldnew");
     }
     #[test]
     fn working_buffer_is_compared_saved_and_reloaded() {
@@ -711,14 +660,17 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                timeline.show(ui.ctx(), &Config::default(), &mut [], true);
+                timeline.show(ui.ctx(), &Config::default(), &mut []);
             });
             output.textures_delta.clear();
             assert_eq!(timeline.file, "main.tex");
         }
         let mut buffers = [DocumentBuffer::new(Some(file), BufferKind::Tex, "ç ã é 🦀")];
         buffers[0].dirty = true;
-        assert_eq!(timeline.preview(&buffers).unwrap().current, "ç ã é 🦀");
+        assert_eq!(
+            timeline.preview(&buffers).unwrap().current,
+            "ç ã é 🦀".as_bytes()
+        );
         let changes = buffers[0].trace_mutations();
         timeline.restore(false, &mut buffers).unwrap();
         let (origin, revision, range, text) = changes.try_recv().unwrap();

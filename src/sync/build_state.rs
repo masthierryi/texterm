@@ -557,12 +557,12 @@ impl Publication {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
 
-    fn pair(output: &Path, name: &str) -> io::Result<()> {
+    pub(crate) fn pair(output: &Path, name: &str) -> io::Result<()> {
         let mut pdf = format!("%PDF-1.4\n%{name}\n");
         let mut offsets = Vec::new();
         for object in [

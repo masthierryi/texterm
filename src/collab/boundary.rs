@@ -136,6 +136,10 @@ pub(super) struct Boundary {
 
 impl Boundary {
     pub fn new(root: PathBuf, data: &Path, rc: bool) -> Self {
+        Self::with_workspace(root, data, rc, false)
+    }
+
+    pub(super) fn with_workspace(root: PathBuf, data: &Path, rc: bool, isolated: bool) -> Self {
         let mut excluded = Vec::new();
         if data != root && data.starts_with(&root) {
             excluded.push(data.to_owned());
@@ -148,7 +152,9 @@ impl Boundary {
         .into_iter()
         .flatten()
         {
-            if let Ok(path) = paths::canonical_source(&dir, Path::new(".")) {
+            if let Ok(path) = paths::canonical_source(&dir, Path::new("."))
+                && !(isolated && root.starts_with(&path))
+            {
                 excluded.push(path);
             }
         }
@@ -211,6 +217,15 @@ impl Boundary {
     }
 
     pub fn scan(&self) -> io::Result<Vec<PathBuf>> {
+        self.scan_with_exclusions(|_, _| {})
+    }
+
+    /// Report skipped regular files without traversing excluded directories,
+    /// links, metadata or app data. The same scan decides what can be shared.
+    pub fn scan_with_exclusions(
+        &self,
+        mut skipped: impl FnMut(&Path, u64),
+    ) -> io::Result<Vec<PathBuf>> {
         let mut dirs = vec![PathBuf::new()];
         let mut files = Vec::new();
         let mut names = std::collections::HashSet::new();
@@ -228,10 +243,18 @@ impl Boundary {
                         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
                         Err(e) => return Err(e),
                     }
-                } else if ty.is_file() && allowed(&portable(&path)?, self.rc) {
+                } else if ty.is_file() {
                     match self.file(&path) {
                         Ok(_) => files.push(path.clone()),
-                        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
+                        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                            if let Ok(meta) = entry.metadata()
+                                && meta.len() >= 1024 * 1024
+                                && self.resolve(&path).is_ok()
+                            {
+                                skipped(&path, meta.len());
+                            }
+                            continue;
+                        }
                         Err(e) => return Err(e),
                     }
                 } else {

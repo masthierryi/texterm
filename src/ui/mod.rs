@@ -1,4 +1,5 @@
 pub mod ai_panel;
+pub(crate) mod diff_view;
 pub mod file_icons;
 pub mod git_modal;
 pub mod help_modals;

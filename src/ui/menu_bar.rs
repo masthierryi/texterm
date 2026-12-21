@@ -8,21 +8,35 @@ use crate::{
 };
 use egui::Ui;
 #[derive(Clone, Copy)]
-pub(crate) enum SessionAction {
+pub(crate) enum ToolAction {
     Open(Dialog),
+    CopyInvite,
     Stop,
     Exit,
+    Sync,
+    Completion,
+    Context,
 }
 
-fn session_items(running: bool, guest: bool) -> &'static [(&'static str, SessionAction)] {
+fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAction)] {
     if guest {
-        &[("Exit Session", SessionAction::Exit)]
+        &[("Exit Session", ToolAction::Exit)]
     } else if running {
-        &[("Stop Server", SessionAction::Stop)]
+        &[
+            (
+                "Host / Collaboration Settings",
+                ToolAction::Open(Dialog::Host),
+            ),
+            ("Copy Invite Link", ToolAction::CopyInvite),
+            ("Stop Server", ToolAction::Stop),
+        ]
     } else {
         &[
-            ("Host Local Session...", SessionAction::Open(Dialog::Host)),
-            ("Join Hosted Project...", SessionAction::Open(Dialog::Join)),
+            (
+                "Host / Collaboration Settings",
+                ToolAction::Open(Dialog::Host),
+            ),
+            ("Join Hosted Project...", ToolAction::Open(Dialog::Join)),
         ]
     }
 }
@@ -33,12 +47,13 @@ pub(crate) fn show(
     s: &Strings,
     c: &Config,
     keys: &Bindings,
+    loaded: crate::config::Modules,
+    sync_block: Option<&str>,
     running: bool,
     pdf: bool,
     main: (bool, bool),
     collab: &crate::collab::gui::Collaboration,
-) -> (bool, Option<Action>, Option<SessionAction>) {
-    let items = session_items(collab.running(), collab.guest());
+) -> (bool, Option<Action>, Option<ToolAction>) {
     let mut session = None;
     let mut chosen = None;
     let mut open = false;
@@ -70,7 +85,6 @@ pub(crate) fn show(
                 &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
                 &[TogglePdf, Tree, Problems, LiveStrip],
-                &[Ai, Git],
             ],
         ),
         (
@@ -83,7 +97,7 @@ pub(crate) fn show(
                 &[SetMain, ClearMain],
             ],
         ),
-        ("Collab", &[]),
+        ("Tools", &[]),
         (
             &s.help_menu,
             &[
@@ -126,19 +140,86 @@ pub(crate) fn show(
                             }
                         }
                         if sections.is_empty() {
-                            for &(label, _) in items {
-                                width = width.max(row_width(ui, label, ""));
-                            }
-                        }
-                        ui.set_width(width);
-                        if sections.is_empty() {
-                            for &(label, action) in items {
-                                if row(ui, label, "", None).clicked() {
-                                    session = Some(action);
-                                    ui.close();
+                            let modules = c.modules();
+                            let git = loaded.git && modules.git;
+                            let ai = loaded.ai && modules.ai;
+                            let collaboration = loaded.collab && modules.collab;
+                            let panel = keys.active_chord(Git, c.inline_preview);
+                            let assistant = keys.active_chord(Ai, c.inline_preview);
+                            let items = session_items(collab.running(), collab.guest());
+                            let width = row_width(ui, "Host / Collaboration Settings", "")
+                                .max(row_width(ui, "AI Assistant", &assistant))
+                                .max(row_width(ui, "Git Panel", &panel));
+                            ui.set_width(width);
+                            if git {
+                                ui.strong("Git");
+                                if row(ui, "Git Panel", &panel, None).clicked() {
+                                    chosen = Some(Git);
+                                }
+                                if ui
+                                    .add_enabled_ui(sync_block.is_none(), |ui| {
+                                        row(ui, "Git Sync", "", None)
+                                    })
+                                    .inner
+                                    .on_disabled_hover_text(sync_block.unwrap_or_default())
+                                    .clicked()
+                                {
+                                    session = Some(ToolAction::Sync);
                                 }
                             }
+                            if collaboration || collab.running() {
+                                if git {
+                                    ui.separator();
+                                }
+                                ui.strong("Collaboration");
+                                for &(label, action) in items {
+                                    if matches!(action, ToolAction::Open(_)) && !collaboration {
+                                        continue;
+                                    }
+                                    if matches!(action, ToolAction::CopyInvite)
+                                        && collab.invite().is_none()
+                                    {
+                                        continue;
+                                    }
+                                    if row(ui, label, "", None).clicked() {
+                                        session = Some(action);
+                                    }
+                                }
+                            }
+                            if ai {
+                                if git || collaboration || collab.running() {
+                                    ui.separator();
+                                }
+                                ui.strong("AI");
+                                if row(ui, "AI Assistant", &assistant, None).clicked() {
+                                    chosen = Some(Ai);
+                                }
+                                for (label, enabled, action) in [
+                                    (
+                                        "AI completion",
+                                        c.ghost_text_enabled,
+                                        ToolAction::Completion,
+                                    ),
+                                    (
+                                        "Include active context",
+                                        c.ai_include_active_context,
+                                        ToolAction::Context,
+                                    ),
+                                ] {
+                                    if row(ui, label, "", Some(Some(enabled))).clicked() {
+                                        session = Some(action);
+                                    }
+                                }
+                            }
+                            if !git && !ai && !collaboration && !collab.running() {
+                                ui.weak("Enable tools in Settings → General → Components.");
+                            }
+                            if chosen.is_some() || session.is_some() {
+                                ui.close();
+                            }
+                            return;
                         }
+                        ui.set_width(width);
                         for (i, section) in sections.iter().enumerate() {
                             if section.contains(&SetMain) && !main.0 && !main.1 {
                                 continue;
@@ -257,9 +338,16 @@ fn collab_menu_order_and_session_items() {
     };
     assert_eq!(
         labels(false, false),
-        ["Host Local Session...", "Join Hosted Project..."]
+        ["Host / Collaboration Settings", "Join Hosted Project..."]
     );
-    assert_eq!(labels(true, false), ["Stop Server"]);
+    assert_eq!(
+        labels(true, false),
+        [
+            "Host / Collaboration Settings",
+            "Copy Invite Link",
+            "Stop Server"
+        ]
+    );
     assert_eq!(labels(true, true), ["Exit Session"]);
     for style in ["tui", "modern_gui"] {
         let ctx = egui::Context::default();
@@ -284,6 +372,8 @@ fn collab_menu_order_and_session_items() {
                     &s,
                     &c,
                     &keys,
+                    c.modules(),
+                    None,
                     false,
                     false,
                     (false, false),
@@ -310,7 +400,7 @@ fn collab_menu_order_and_session_items() {
                 &s.edit_menu,
                 &s.view_menu,
                 &s.latex_menu,
-                "Collab",
+                "Tools",
                 &s.help_menu
             ]
         );
@@ -337,6 +427,8 @@ fn view_stays_open_across_mode_changes() {
                     &s,
                     c,
                     &keys,
+                    c.modules(),
+                    None,
                     false,
                     false,
                     (false, false),

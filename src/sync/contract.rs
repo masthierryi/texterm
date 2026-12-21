@@ -61,6 +61,33 @@ pub struct OffsetMap {
     boundaries: Vec<(usize, usize)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+impl LineEnding {
+    pub(crate) fn detect(text: &str) -> Option<Self> {
+        text.split_once('\n').map(|(first, _)| {
+            if first.ends_with('\r') {
+                Self::Crlf
+            } else {
+                Self::Lf
+            }
+        })
+    }
+
+    pub(crate) fn render(self, text: &str) -> std::borrow::Cow<'_, str> {
+        let lf = fragment_lf(text);
+        if self == Self::Crlf && lf.contains('\n') {
+            lf.replace('\n', "\r\n").into()
+        } else {
+            lf
+        }
+    }
+}
+
 /// Convert a fragment without treating an embedded U+FEFF as a file signature.
 pub(crate) fn fragment_lf(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\r') {

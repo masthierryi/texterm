@@ -14,8 +14,11 @@ collab_enabled = false
 collab_bind_mode = "Localhost"
 collab_port = 8420
 collab_host_compile = false
+collab_isolated_copy = false
 allow_latexmkrc = false
 git_enabled = true
+git_mode = "advanced"
+git_sync_on_session_end = true
 pdf_viewer_enabled = true
 fast_mode_enabled = true
 
@@ -449,6 +452,15 @@ pub enum F4Action {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum GitMode {
+    Simple,
+    #[default]
+    Advanced,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PinIndicator {
     #[default]
     #[serde(alias = "Glow")]
@@ -488,9 +500,12 @@ pub struct Config {
     pub collab_bind_mode: CollabBindMode,
     pub collab_port: u16,
     pub collab_host_compile: bool,
+    pub collab_isolated_copy: bool,
     pub allow_latexmkrc: bool,
     pub collab_data_dir: Option<PathBuf>,
     pub git_enabled: bool,
+    pub git_mode: GitMode,
+    pub git_sync_on_session_end: bool,
     pub pdf_viewer_enabled: bool,
     pub fast_mode_enabled: bool,
     pub tex_distribution: String,
@@ -648,9 +663,12 @@ impl Default for Config {
             collab_bind_mode: CollabBindMode::Localhost,
             collab_port: 8420,
             collab_host_compile: false,
+            collab_isolated_copy: false,
             allow_latexmkrc: false,
             collab_data_dir: None,
             git_enabled: true,
+            git_mode: GitMode::default(),
+            git_sync_on_session_end: true,
             pdf_viewer_enabled: true,
             fast_mode_enabled: true,
             tex_distribution: "Auto".into(),
@@ -832,6 +850,21 @@ pub fn local_dir() -> PathBuf {
         .join("texterm")
 }
 
+/// A missing profile must never turn a persistent session into temporary data.
+pub(crate) fn collaboration_dir() -> io::Result<PathBuf> {
+    #[cfg(test)]
+    {
+        Ok(std::env::var_os("TEXTERM_TEST_COLLAB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(local_dir))
+    }
+    #[cfg(not(test))]
+    dirs::data_local_dir()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("texterm"))
+        .ok_or_else(|| io::Error::other("Local application data directory unavailable"))
+}
+
 pub(crate) fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(source) {
         Ok(meta) => meta,
@@ -956,11 +989,18 @@ impl Config {
             self.fast_blocks_opacity
         }
     }
+    pub fn git_mode(&self) -> GitMode {
+        if self.git_enabled {
+            self.git_mode
+        } else {
+            GitMode::Disabled
+        }
+    }
     pub fn modules(&self) -> Modules {
         Modules {
             collab: self.collab_enabled,
             ai: self.ai_enabled,
-            git: self.git_enabled,
+            git: self.git_mode() != GitMode::Disabled,
             pdf: self.pdf_viewer_enabled,
             fast: self.fast_mode_enabled,
         }
@@ -1414,10 +1454,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn git_modes_keep_old_module_preferences() {
+        assert_eq!(Config::parse("").unwrap().git_mode(), GitMode::Advanced);
+        let mut c = Config::parse("git_enabled=false").unwrap();
+        assert!(c.git_sync_on_session_end);
+        c.git_sync_on_session_end = false;
+        assert!(!c.modules().git);
+        c.git_enabled = true;
+        for mode in [GitMode::Simple, GitMode::Advanced, GitMode::Disabled] {
+            c.git_mode = mode;
+            let saved = Config::parse(&c.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
+            assert!(!saved.git_sync_on_session_end);
+            assert_eq!(saved.git_mode(), mode);
+            assert_eq!(saved.modules().git, mode != GitMode::Disabled);
+        }
+    }
+
+    #[test]
     fn collaboration_settings_exclude_credentials() {
         for source in ["", DEFAULT_CONFIG] {
             let c = Config::parse(source).unwrap();
             assert!(!c.modules().collab && !c.collab_host_compile && !c.allow_latexmkrc);
+            assert!(!c.collab_isolated_copy);
             assert_eq!(c.collab_bind_mode, CollabBindMode::Localhost);
             assert_eq!(c.collab_port, 8420);
             assert_eq!(c.collab_data_dir, None);
@@ -1430,12 +1488,14 @@ mod tests {
         c.collab_bind_mode = CollabBindMode::Tailscale;
         c.collab_port = 9001;
         c.collab_host_compile = true;
+        c.collab_isolated_copy = true;
         c.allow_latexmkrc = true;
         c.collab_data_dir = Some("ç ã é 😀".into());
         let saved = toml::to_string(&c).unwrap();
         assert!(!saved.contains("secret-test") && !saved.contains("texterm://"));
         let loaded = Config::parse(&saved).unwrap();
         assert!(loaded.modules().collab && loaded.collab_host_compile && loaded.allow_latexmkrc);
+        assert!(loaded.collab_isolated_copy);
         assert_eq!(loaded.collab_bind_mode, c.collab_bind_mode);
         assert_eq!(loaded.collab_port, 9001);
         assert_eq!(loaded.collab_data_dir, c.collab_data_dir);

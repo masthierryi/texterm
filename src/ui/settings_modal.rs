@@ -1,6 +1,6 @@
 use crate::{
     collab::gui::Collaboration,
-    config::{Config, F4Action, PaneSide, PinIndicator, WindowBackdrop},
+    config::{Config, F4Action, GitMode, PaneSide, PinIndicator, WindowBackdrop},
     i18n::Strings,
     theme,
 };
@@ -540,15 +540,34 @@ fn collaboration(
 ) {
     use crate::{collab::tailscale::Status, config::CollabBindMode};
     let p = c.clone();
-    card(ui, &p, "Collaboration", |ui| {
+    card(ui, &p, "Online session · host & security", |ui| {
         if !loaded || !c.collab_enabled {
             if visible(ui, "Enable Collaboration") {
                 ui.label("Enable Collaboration in General → Components, save and restart.");
             }
             if state.running() && !state.guest() && buttons(ui, c, &["Stop Server"]).is_some() {
-                state.stop();
+                state.request_end();
             }
             return;
+        }
+        let reason = if c.git_mode() == GitMode::Disabled {
+            Some("Git is disabled.")
+        } else if !state.git_available {
+            Some("Open a Git repository to enable sync.")
+        } else {
+            None
+        };
+        ui.add_enabled_ui(reason.is_none(), |ui| {
+            toggle(
+                ui,
+                "Git Sync on session end",
+                &mut c.git_sync_on_session_end,
+            )
+        });
+        if let Some(reason) = reason
+            && visible(ui, "Git Sync on session end")
+        {
+            ui.weak(reason);
         }
         ui.add_enabled_ui(!state.running(), |ui| {
             pick(
@@ -575,7 +594,7 @@ fn collaboration(
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut data)
-                            .hint_text(".texterm/collab")
+                            .hint_text("Local app data · collab/<project_hash>")
                             .desired_width(f32::INFINITY),
                     )
                     .changed()
@@ -586,6 +605,66 @@ fn collaboration(
             toggle(ui, "Host compile", &mut c.collab_host_compile);
             toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
         });
+        if visible(ui, "Start Server invite security and host compile") {
+            ui.label("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed.");
+        }
+        if let Some(error) = state.error
+            && query(ui).is_empty()
+        {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        if state.guest() {
+            if query(ui).is_empty() {
+                ui.label("Joined as guest. Use Tools → Exit Session to leave.");
+            }
+        } else if state.running() {
+            if let Some(invite) = state.invite() {
+                if query(ui).is_empty() {
+                    ui.label("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
+                }
+                match buttons(ui, c, &["Copy Invite Link", "Stop Server", "Rotate Token"]) {
+                    Some(0) => ui.ctx().copy_text(invite.to_owned()),
+                    Some(1) => state.request_end(),
+                    Some(2) => state.rotate(),
+                    _ => {}
+                }
+            } else {
+                if query(ui).is_empty() {
+                    ui.label("Connecting as Host…");
+                }
+                if buttons(ui, c, &["Stop Server"]).is_some() {
+                    state.request_end();
+                }
+            }
+            if let Some(id) = state.pending() {
+                ui.label(format!("Compile request {id}"));
+                if let Some(choice) = buttons(ui, c, &["Allow compile", "Deny compile"]) {
+                    state.confirm(choice == 0);
+                }
+            }
+        } else if buttons(ui, c, &["Start Server"]).is_some() {
+            *result = Some(SettingsAction::StartServer);
+        }
+    });
+    card(ui, &p, "Cloud & folder safety", |ui| {
+        if visible(
+            ui,
+            "Use isolated copy cloud folder safety OneDrive Dropbox Google Drive iCloud target",
+        ) {
+            hover_row(ui, |ui| state.copy_setup(ui, c));
+        }
+    });
+    if !loaded || !c.collab_enabled {
+        return;
+    }
+    card(ui, &p, "Tailscale setup", |ui| {
+        if c.collab_bind_mode == CollabBindMode::Localhost && query(ui).is_empty() {
+            ui.weak("Optional. Choose Tailscale as the bind mode to set up remote sharing.");
+            return;
+        }
+        if visible(ui, "Tailscale sharing") {
+            ui.label("Install Tailscale and join the same tailnet as your invitees.");
+        }
         if visible(ui, "Tailscale status refresh show IP hide IP") {
             let id = Id::new(IP_VISIBLE);
             let mut reveal = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_else(|| {
@@ -612,53 +691,7 @@ fn collaboration(
             });
             ui.data_mut(|d| d.insert_temp(id, reveal && !toggle.is_empty()));
         }
-        if visible(ui, "Start Server invite security and host compile") {
-            if !state.running() {
-                ui.label("Start Server shares all eligible files in the open project folder.");
-            }
-            ui.label("Invitees need Tailscale installed and logged in on the same tailnet for Tailscale sharing. Localhost works only on this computer.");
-            ui.label("Outside loopback or verified Tailscale, ws:// sends the token and text in clear text.");
-            ui.label("Use --host-compile only with trusted collaborators. A project .latexmkrc can execute code.");
-        }
-        if let Some(error) = state.error
-            && query(ui).is_empty()
-        {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        if state.guest() {
-            if query(ui).is_empty() {
-                ui.label("Joined as guest. Use Collab → Exit Session to leave.");
-            }
-        } else if state.running() {
-            if let Some(invite) = state.invite() {
-                if query(ui).is_empty() {
-                    ui.label("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
-                }
-                match buttons(ui, c, &["Copy Invite", "Rotate Token"]) {
-                    Some(0) => ui.ctx().copy_text(invite.to_owned()),
-                    Some(1) => state.rotate(),
-                    _ => {}
-                }
-            } else if query(ui).is_empty() {
-                ui.label("Connecting as Host…");
-            }
-            if let Some(id) = state.pending() {
-                ui.label(format!("Compile request {id}"));
-                if let Some(choice) = buttons(ui, c, &["Allow compile", "Deny compile"]) {
-                    state.confirm(choice == 0);
-                }
-            }
-            if buttons(ui, c, &["Stop Server"]).is_some() {
-                state.stop();
-            }
-        } else if buttons(ui, c, &["Start Server"]).is_some() {
-            *result = Some(SettingsAction::StartServer);
-        }
-    });
-    if !loaded || !c.collab_enabled {
-        return;
-    }
-    card(ui, &p, "Setup commands", |ui| {
+
         const COMMANDS: &str = "tailscale login\ntailscale status\ntailscale ip -4";
         if visible(ui, "Tailscale terminal commands") {
             ui.label("After installation, run these in your terminal.");
@@ -714,7 +747,21 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             ui.small("In-app SyncTeX jumps require the built-in PDF viewer.");
         }
         toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-        toggle(ui, "Git source control", &mut c.git_enabled);
+        let mut mode = c.git_mode();
+        pick(
+            ui,
+            "Git source control",
+            &mut mode,
+            &[
+                (GitMode::Simple, "Simple"),
+                (GitMode::Advanced, "Advanced"),
+                (GitMode::Disabled, "Disabled"),
+            ],
+        );
+        if mode != c.git_mode() {
+            c.git_enabled = mode != GitMode::Disabled;
+            c.git_mode = mode;
+        }
         toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
@@ -1104,20 +1151,18 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
         if !c.enable_editor_tabs && !c.enable_viewer_tabs {
-            pick(
-                ui,
-                &s.f4_action,
-                &mut c.f4_action,
-                &[
-                    (F4Action::Default, &s.f4_toggle_tabs),
-                    (F4Action::None, &s.f4_nothing),
-                    (F4Action::ToggleProblems, &s.problems),
-                    (F4Action::ToggleProjectTree, &s.tree),
-                    (F4Action::CompileDraft, &s.draft_run),
-                    (F4Action::OpenGit, &s.git_title),
-                    (F4Action::OpenAi, &s.ai_assistant),
-                ],
-            );
+            let mut actions: Vec<(F4Action, &str)> = vec![
+                (F4Action::Default, &s.f4_toggle_tabs),
+                (F4Action::None, &s.f4_nothing),
+                (F4Action::ToggleProblems, &s.problems),
+                (F4Action::ToggleProjectTree, &s.tree),
+                (F4Action::CompileDraft, &s.draft_run),
+                (F4Action::OpenAi, &s.ai_assistant),
+            ];
+            if c.modules().git {
+                actions.push((F4Action::OpenGit, &s.git_title));
+            }
+            pick(ui, &s.f4_action, &mut c.f4_action, &actions);
         }
     });
     card(ui, &p, &s.typography, |ui| {
@@ -1710,6 +1755,11 @@ fn collaboration_shares_settings_edges() {
             let mut config = Config {
                 ui_style: style.into(),
                 collab_enabled: true,
+                collab_bind_mode: if w > 800. {
+                    crate::config::CollabBindMode::Tailscale
+                } else {
+                    crate::config::CollabBindMode::Localhost
+                },
                 collab_data_dir: Some("ç ã é 😀".repeat(100).into()),
                 ..Default::default()
             };

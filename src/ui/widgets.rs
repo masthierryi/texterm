@@ -302,6 +302,47 @@ pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &st
     expanded
 }
 
+pub fn file_row(
+    ui: &mut Ui,
+    c: &crate::config::Config,
+    path: &str,
+    metadata: &str,
+    action: &str,
+) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.;
+        let button = tool_width(ui, c, action);
+        let remaining = (ui.available_width() - button - 12.).max(0.);
+        let meta = ui
+            .painter()
+            .layout_no_wrap(
+                metadata.into(),
+                egui::TextStyle::Small.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x
+            .ceil()
+            .min(remaining * 0.62);
+        let height = row_height(ui);
+        ui.add_sized(
+            [remaining - meta, height],
+            egui::Label::new(path.replace(['\r', '\n'], " "))
+                .halign(egui::Align::Min)
+                .truncate(),
+        )
+        .on_hover_text(path);
+        ui.add_sized(
+            [meta, height],
+            egui::Label::new(egui::RichText::new(metadata).small().weak()).truncate(),
+        )
+        .on_hover_text(metadata);
+        clicked = tool_text(ui, c, action).clicked();
+    });
+    clicked
+}
+
 pub fn tool_width(ui: &Ui, c: &crate::config::Config, label: &str) -> f32 {
     let text = super::styles::active(c).button_label(label);
     label_width(ui, [text.as_str()].into_iter(), 14.)
@@ -312,7 +353,7 @@ pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Respons
 
 /// The main action of a dialog (`Save`, `Send`, `Confirm`).
 pub fn primary(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
-    text_button(ui, c, label, ButtonKind::Primary, false)
+    text_button(ui, c, label, ButtonKind::Primary, false, None)
 }
 
 pub fn choice_button(
@@ -321,7 +362,17 @@ pub fn choice_button(
     label: &str,
     selected: bool,
 ) -> Response {
-    text_button(ui, c, label, ButtonKind::Secondary, selected)
+    tinted_choice_button(ui, c, label, selected, None)
+}
+
+pub fn tinted_choice_button(
+    ui: &mut Ui,
+    c: &crate::config::Config,
+    label: &str,
+    selected: bool,
+    tint: Option<egui::Color32>,
+) -> Response {
+    text_button(ui, c, label, ButtonKind::Secondary, selected, tint)
 }
 
 fn text_button(
@@ -330,6 +381,7 @@ fn text_button(
     label: &str,
     kind: ButtonKind,
     selected: bool,
+    tint: Option<egui::Color32>,
 ) -> Response {
     let style = super::styles::active(c);
     let color = style.button_text(crate::theme::palette(c), kind);
@@ -339,6 +391,10 @@ fn text_button(
         color,
     );
     let (rect, response) = button_shape(ui, c, text.size().x + 14., kind, selected);
+    if let Some(color) = tint {
+        ui.painter()
+            .rect_filled(rect.shrink(2.), 2., color.gamma_multiply(0.16));
+    }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });

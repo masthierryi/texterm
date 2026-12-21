@@ -24,7 +24,7 @@ pub(super) struct Installed {
     pub main: PathBuf,
     pub revision: GuestRevision,
     pub sources: Sources,
-    pub missing: bool,
+    pub missing: Vec<String>,
 }
 
 struct Download {
@@ -99,7 +99,7 @@ impl Download {
     }
 }
 
-fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
+pub(super) fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
     if !boundary::allowed(name, true) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -121,7 +121,7 @@ fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
     paths::confined_path(root, relative)
 }
 
-fn binary(name: &str) -> bool {
+pub(super) fn binary(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(
             ext.to_ascii_lowercase().as_str(),
@@ -285,7 +285,8 @@ fn rebase(
     main: &Path,
     prefix: &str,
     map: &[u8],
-    missing: &mut bool,
+    manifest: &Manifest,
+    missing: &mut Vec<String>,
 ) -> io::Result<Vec<u8>> {
     let mut raw = Vec::new();
     GzDecoder::new(map)
@@ -311,7 +312,20 @@ fn rebase(
                         .trim_start_matches(r"\\?\")
                         .replace('\\', "/")
                 )?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => *missing = true,
+                // SyncTeX also lists the compiler's aux files, TeX Live
+                // packages and generated inputs. Only warn about sources
+                // used in this build and shared in its project manifest.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && missing.len() < 3 => {
+                    let relative = paths::guest_relative(root, main, prefix, name)?;
+                    let name = boundary::portable(&relative)?;
+                    if crate::project::tex(&relative)
+                        && boundary::allowed(&name, false)
+                        && manifest.sources.contains_key(&name)
+                        && !missing.contains(&name)
+                    {
+                        missing.push(name);
+                    }
+                }
                 Err(_) => {}
             }
         } else {
@@ -344,8 +358,17 @@ pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Res
     let map = d
         .get("GET_PDF", &ready.synctex_hash, boundary::SNAPSHOT_LIMIT)
         .await?;
-    let mut missing = false;
-    let map = rebase(root, &main, &ready.root_prefix, &map, &mut missing)?;
+    let mut missing = vec![];
+    // checked() returned a physical path, including the Windows verbatim
+    // prefix. Relative SyncTeX inputs need the same spelling for the root.
+    let map = rebase(
+        &root.canonicalize()?,
+        &main,
+        &ready.root_prefix,
+        &map,
+        &manifest,
+        &mut missing,
+    )?;
     d.remaining = boundary::SNAPSHOT_LIMIT;
     let mut sources = Sources::default();
     for (name, digest) in manifest.sources {
@@ -355,7 +378,6 @@ pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Res
             .ok()
             .filter(|p| boundary::allowed(&name, false) && crate::project::tex(p) && p.is_file())
         else {
-            missing = true;
             continue;
         };
         let bytes = match boundary::read(&path, 0) {
@@ -379,9 +401,68 @@ pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Res
     })
 }
 
+#[test]
+fn missing_only_lists_used_project_sources() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let main = root.join("main.tex");
+    fs::write(&main, "ok")?;
+    let mut raw = GzEncoder::new(Vec::new(), Compression::fast());
+    let manifest = Manifest {
+        main: "main.tex".into(),
+        sources: [
+            "main.tex",
+            "renamed.tex",
+            "b.tex",
+            "c.tex",
+            "d.tex",
+            "unused.tex",
+        ]
+        .into_iter()
+        .map(|s| (s.into(), String::new()))
+        .collect(),
+    };
+    for (tag, name) in [
+        "./main.tex",
+        "c:/texlive/2026/texmf-dist/tex/latex/base/article.cls",
+        "texterm-out/main.aux",
+        "texterm-out/main.aux",
+        "missing.sty",
+        "../outside.tex",
+        "generated.tex",
+        "renamed.tex",
+        "renamed.tex",
+        "b.tex",
+        "c.tex",
+        "d.tex",
+    ]
+    .iter()
+    .enumerate()
+    {
+        writeln!(raw, "Input:{tag}:{name}")?;
+    }
+    let mut missing = vec![];
+    rebase(
+        &root,
+        &main,
+        "C:/session/.texterm/.tmp",
+        &raw.finish()?,
+        &manifest,
+        &mut missing,
+    )?;
+    assert_eq!(missing, ["renamed.tex", "b.tex", "c.tex"]);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires latexmk"]
 async fn engine_matrix_host_publish_guest_sync_and_remap() -> io::Result<()> {
+    host_publish_guest_sync_and_remap(false).await?;
+    host_publish_guest_sync_and_remap(true).await
+}
+
+#[cfg(test)]
+async fn host_publish_guest_sync_and_remap(isolated: bool) -> io::Result<()> {
     use super::{Policy, Project, Server, auth::Role, bundle::Notice, session};
     use std::sync::Arc;
     use tokio::net::TcpListener;
@@ -395,9 +476,23 @@ async fn engine_matrix_host_publish_guest_sync_and_remap() -> io::Result<()> {
     fs::write(host.join("chapter/test.tex"), "Hello")?;
     fs::write(host.join("aaa.tex"), "Secondary")?;
     fs::write(host.join("photo.png"), [77u8; 320000])?;
-    let data = host.join(".texterm");
+    let original = host.canonicalize()?;
+    let data = super::storage::data_dir(&original, None)?;
+    let copy = if isolated {
+        fs::write(host.join("maain.pdf"), b"original")?;
+        super::isolation::prepare(&original, &data, false, |_| Ok(true))?
+    } else {
+        None
+    };
+    let project = Project::open_at(
+        &original,
+        copy.as_deref().unwrap_or(host),
+        &data,
+        false,
+        true,
+    )?;
     let server = Arc::new(Server::new(
-        Project::open(host, &data, false, true)?,
+        project,
         Policy {
             host_compile: true,
             ..Default::default()
@@ -446,8 +541,19 @@ async fn engine_matrix_host_publish_guest_sync_and_remap() -> io::Result<()> {
             .is_file()
     );
     let sub = root.join("chapter").join("test.tex");
+    if let Some(copy) = copy {
+        let scratch = copy.canonicalize()?.to_string_lossy().replace('\\', "/");
+        assert!(ready.root_prefix.starts_with(&scratch));
+        let local = install(&link, &copy, ready.clone()).await?;
+        assert!(local.missing.is_empty(), "{:?}", local.missing);
+        assert_eq!(local.main, copy.canonicalize()?.join("maain.tex"));
+        assert!(fs::read(copy.join("maain.pdf"))?.starts_with(b"%PDF"));
+        assert_eq!(fs::read(host.join("maain.pdf"))?, b"original");
+        super::isolation::discard(&copy)?;
+    }
     fs::write(&sub, "ç ã é 🙂\nHello")?;
     let installed = install(&link, &root, ready).await?;
+    assert!(installed.missing.is_empty(), "{:?}", installed.missing);
     assert_eq!(installed.main, root.join("maain.tex"));
     let cache = crate::compiler::runner::Cache::new(
         installed.main.clone(),
