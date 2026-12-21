@@ -2,6 +2,20 @@ use super::{DocumentBuffer, FileDoc, Positions, Tabstops};
 use std::ops::Range;
 use yrs::{Assoc, IndexedSequence, StickyIndex, Transact};
 
+impl FileDoc {
+    pub(crate) fn cursor_anchor(&self, scalar: usize) -> Option<StickyIndex> {
+        let byte = self.lf.try_char_to_byte(scalar).ok()?;
+        self.text
+            .sticky_index(&self.doc.transact(), byte.try_into().ok()?, Assoc::After)
+    }
+
+    pub(crate) fn cursor_scalar(&self, anchor: &StickyIndex) -> Option<usize> {
+        let byte = anchor.get_offset(&self.doc.transact())?.index as usize;
+        let i = self.lf.try_byte_to_char(byte).ok()?;
+        (self.lf.char_to_byte(i) == byte).then_some(i)
+    }
+}
+
 // A deleted relative item may still resolve to its old gap. Remember the
 // pre-edit extent as well, so we can distinguish that gap from a live field.
 struct Field {

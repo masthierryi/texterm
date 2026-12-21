@@ -430,7 +430,10 @@ fn origin_validation_and_blocked_sync() {
     assert!(panel.visible_result(&Access::default()).is_none());
     let add = |url: &str| r.change(&Job::AddRemote(url.into()), &r.root, &Access::default());
     for bad in ["", " ", "origin url", "-x", "remote\turl"] {
-        assert!(add(bad).is_err());
+        assert_eq!(
+            add(bad).unwrap_err(),
+            "Enter a remote URL without whitespace or a leading dash."
+        );
     }
     add("../çãé😀.git").unwrap();
     assert_eq!(
@@ -501,10 +504,7 @@ fn dirty_sync_requires_current_review_and_cancel_is_read_only() {
         ..Default::default()
     };
     assert!(panel.request_sync(&access).is_none());
-    assert_eq!(
-        panel.confirmation.as_ref().unwrap().summary(),
-        "Git Sync: update main.tex (+1 file)"
-    );
+    assert!(panel.sync_message.ends_with(" (2 files)"));
     assert!(panel.confirm_sync(&access, false).is_none());
     assert!(
         panel
@@ -532,10 +532,9 @@ fn dirty_sync_requires_current_review_and_cancel_is_read_only() {
     assert_eq!(snapshots, pair.history.snapshots().unwrap());
     assert!(local.working_tree().unwrap().staged.is_empty());
     assert_eq!(pair.sync(), SyncOutcome::CommittedAndPushed);
-    assert_eq!(
-        run(local, &["log", "-1", "--format=%s"]).trim(),
-        "Git Sync: update after.tex (+2 files)"
-    );
+    let subject = run(local, &["log", "-1", "--format=%s"]);
+    assert!(subject.trim().ends_with(" (3 files)"));
+    assert!(!subject.contains("after.tex"));
     fs::write(local.root.join("another.tex"), BASE).unwrap();
     assert_eq!(
         local

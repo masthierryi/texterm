@@ -63,12 +63,34 @@ pub fn click_ready(ctx: &Context, index: usize) -> bool {
         .is_some_and(|ready| ready.get(index).copied().unwrap_or(false))
 }
 
-pub fn show(ctx: &Context, c: &Config, s: &Strings) {
+pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
+    let ctx = ui.ctx();
     let rect = ctx.viewport_rect();
     let area = zone(rect);
     let active = ctx
         .input(|i| i.pointer.hover_pos())
         .and_then(|pos| hit(rect, pos));
+    let maximize = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        "Restore"
+    } else {
+        "Maximize"
+    };
+    for (i, name) in ["Always on Top", "Minimize", maximize, "Close"]
+        .into_iter()
+        .enumerate()
+    {
+        let slot = Rect::from_center_size(
+            pos2(slot_x(area, i), area.center().y),
+            vec2(23., area.height()),
+        );
+        let response = ui.interact(
+            slot,
+            ui.id().with(("window_control", i)),
+            egui::Sense::hover(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+        response.on_hover_text(name);
+    }
     let ui_style = super::styles::active(c);
     let pinned = ui_style.pinned_window_controls(c);
     let reveal_t =
@@ -213,7 +235,7 @@ mod tests {
                     events: vec![egui::Event::PointerMoved(pointer)],
                     ..Default::default()
                 },
-                |_| show(&ctx, &c, &Strings::default()),
+                |ui| show(ui, &c, &Strings::default()),
             )
             .textures_delta
             .clear();
@@ -241,7 +263,7 @@ mod tests {
                         ))],
                         ..Default::default()
                     },
-                    |_| show(&fresh, &c, &Strings::default()),
+                    |ui| show(ui, &c, &Strings::default()),
                 )
                 .textures_delta
                 .clear();
@@ -267,7 +289,7 @@ mod tests {
                 events,
                 ..Default::default()
             },
-            |_| show(ctx, c, &s),
+            |ui| show(ui, c, &s),
         );
         out.textures_delta.clear();
         out.shapes.into_iter().map(|s| s.shape).collect()

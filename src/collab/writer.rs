@@ -21,7 +21,17 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
     }
 }
 
-fn lock(path: &Path, exclusive: bool) -> io::Result<File> {
+struct Lease(File);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // A concurrent fork can retain the open file description until exec.
+        // Release the lock at the end of the operation, even in that window.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(path: &Path, exclusive: bool) -> io::Result<Lease> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -41,7 +51,7 @@ fn lock(path: &Path, exclusive: bool) -> io::Result<File> {
         ),
         TryLockError::Error(e) => e,
     })?;
-    Ok(file)
+    Ok(Lease(file))
 }
 
 pub fn canonical_project(root: &Path) -> io::Result<PathBuf> {
@@ -54,7 +64,7 @@ pub fn canonical_project(root: &Path) -> io::Result<PathBuf> {
 
 #[must_use = "hold the guard until the write completes"]
 pub struct ProjectWriter {
-    _locks: Vec<File>,
+    _locks: Vec<Lease>,
 }
 
 impl ProjectWriter {
@@ -85,7 +95,7 @@ impl ProjectWriter {
                 Err(e) => return Err(e),
             };
             match file.try_lock_shared() {
-                Ok(()) => (),
+                Ok(()) => drop(Lease(file)),
                 Err(TryLockError::WouldBlock) => return Ok(true),
                 Err(TryLockError::Error(e)) => return Err(e),
             }
