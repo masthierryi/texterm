@@ -517,6 +517,9 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
             None,
             false,
         );
+        // A config save in another test must not replace the tab and focus
+        // settings between the initial frame and the review click.
+        app.watch = None;
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
         app.project.project_root = Some(root.to_owned());
@@ -554,7 +557,7 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
         };
         app.follow_hit(main.clone(), hit, "eco", &ctx);
         let check = |app: &Texterm, offset| {
-            assert_eq!(app.buffers.len(), 2);
+            assert_eq!(app.buffers.len(), 2, "{style} {mode} {:?}", app.notices);
             assert!(paths::same_source(
                 app.active().path.as_deref().unwrap(),
                 &child

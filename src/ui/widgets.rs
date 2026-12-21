@@ -314,6 +314,44 @@ pub fn file_row(
     clicked
 }
 
+fn visibility_label(visible: bool) -> &'static str {
+    if visible { "Hide" } else { "Show" }
+}
+
+pub fn visibility_width(ui: &Ui, c: &crate::config::Config, visible: bool) -> f32 {
+    let style = super::styles::active(c);
+    if style.terminal_labels() {
+        tool_width(ui, c, visibility_label(visible))
+    } else {
+        25. + style.icon_padding()
+    }
+}
+
+pub fn visibility_button(ui: &mut Ui, c: &crate::config::Config, visible: bool) -> Response {
+    let label = visibility_label(visible);
+    if super::styles::active(c).terminal_labels() {
+        return tool_text(ui, c, label);
+    }
+    let (rect, button) = tool(ui, c, 25.);
+    let stroke = (1., crate::theme::palette(c).accent);
+    let center = rect.center();
+    ui.painter().add(egui::epaint::EllipseShape::stroke(
+        center,
+        egui::vec2(7., 4.),
+        stroke,
+    ));
+    ui.painter().circle_filled(center, 2., stroke.1);
+    if visible {
+        let delta = egui::vec2(7., -6.);
+        ui.painter()
+            .line_segment([center - delta, center + delta], stroke);
+    }
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    button
+}
+
 pub fn tool_width(ui: &Ui, c: &crate::config::Config, label: &str) -> f32 {
     let text = super::styles::active(c).button_label(label);
     label_width(ui, [text.as_str()].into_iter(), 14.)
@@ -1107,7 +1145,7 @@ pub fn divider(ui: &mut Ui) {
 }
 pub fn description(ui: &mut Ui, text: String) {
     divider(ui);
-    ui.add(egui::Label::new(text).wrap());
+    ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
 }
 
 #[test]

@@ -96,7 +96,61 @@ fn words(glyphs: &[Glyph]) -> impl Iterator<Item = (Rect, String, usize)> + '_ {
         }
     })
 }
+fn copy_requested(
+    events: &[egui::Event],
+    focused: bool,
+    selection: Option<(TextPoint, TextPoint)>,
+    editing: bool,
+) -> bool {
+    focused
+        && selection.is_some()
+        && !editing
+        && events.iter().any(|event| match event {
+            egui::Event::Copy => true,
+            egui::Event::Key {
+                key: egui::Key::C,
+                pressed: true,
+                modifiers,
+                ..
+            } => (modifiers.command || modifiers.ctrl) && !modifiers.alt && !modifiers.shift,
+            _ => false,
+        })
+}
+
+#[test]
+fn pdf_copy_requires_focus_selection_and_no_text_edit() {
+    let selection = Some(((0, 1), (0, 1)));
+    let key = |modifiers| egui::Event::Key {
+        key: egui::Key::C,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    for event in [
+        egui::Event::Copy,
+        key(egui::Modifiers::COMMAND),
+        key(egui::Modifiers::CTRL),
+    ] {
+        let events = &[event];
+        assert!(copy_requested(events, true, selection, false));
+        assert!(!copy_requested(events, false, selection, false));
+        assert!(!copy_requested(events, true, None, false));
+        assert!(!copy_requested(events, true, selection, true));
+    }
+    assert!(!copy_requested(
+        &[key(egui::Modifiers::NONE)],
+        true,
+        selection,
+        false
+    ));
+}
+
 impl PdfView {
+    fn copy_selection(&self, ctx: &egui::Context, a: TextPoint, b: TextPoint) {
+        ctx.copy_text(self.selected_text(a.min(b), a.max(b)));
+    }
+
     fn text_point(&self, pos: Pos2) -> Option<TextPoint> {
         let (rect, _, page) = self.displayed.iter().min_by(|a, b| {
             a.0.distance_sq_to_pos(pos)
@@ -265,7 +319,7 @@ impl PdfView {
                 if let Some((a, b)) = self.selection
                     && row(ui, &s.pdf_copy, "", None).clicked()
                 {
-                    ui.ctx().copy_text(self.selected_text(a.min(b), a.max(b)));
+                    self.copy_selection(ui.ctx(), a, b);
                     ui.close();
                 }
                 if let Some((target, _, click)) = self.clicked_word(pos)
@@ -333,13 +387,10 @@ impl PdfView {
                 );
             }
         }
-        if response.has_focus()
-            && ui.input(|i| {
-                i.events.contains(&egui::Event::Copy)
-                    || i.modifiers.ctrl && i.key_pressed(egui::Key::C)
-            })
-        {
-            ui.ctx().copy_text(self.selected_text(start, end));
+        let focused = response.has_focus();
+        let editing = ui.ctx().text_edit_focused();
+        if ui.input(|i| copy_requested(&i.events, focused, self.selection, editing)) {
+            self.copy_selection(ui.ctx(), start, end);
         }
     }
 

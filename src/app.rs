@@ -61,6 +61,7 @@ struct Build {
 }
 
 pub struct Texterm {
+    invite_visible: bool,
     config: Config,
     loaded: config::Modules,
     pub recovery: Option<crate::recovery::Recovery>,
@@ -156,6 +157,7 @@ pub struct Texterm {
     last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
     reveal_cursor: bool,
+    scroll_rows: i32,
     native_gesture: Option<ViewportCommand>,
     suppress_pointer_release: bool,
     cheatsheet: Action,
@@ -320,6 +322,7 @@ impl Texterm {
             next_fonts: None,
             settings: None,
             settings_models: Default::default(),
+            invite_visible: false,
             collaboration: crate::collab::gui::Collaboration::startup(),
             settings_tab: 0,
             recipe_watch: recipe_watch.ok(),
@@ -342,6 +345,7 @@ impl Texterm {
             last_field: None,
             selection_drag: None,
             reveal_cursor: false,
+            scroll_rows: 0,
             native_gesture: None,
             suppress_pointer_release: false,
             cheatsheet: Action::KeyRef,
@@ -2002,16 +2006,12 @@ impl Texterm {
                         ..
                     }
                 ) {
-                    -1.
+                    -1
                 } else {
-                    1.
+                    1
                 };
-                self.layout_cache.scroll = scroll_editor_viewport(
-                    self.layout_cache.scroll,
-                    direction * self.layout_cache.base_height(),
-                    self.layout_cache.height(),
-                    self.editor_rect.height(),
-                );
+                self.reveal_cursor = false;
+                self.scroll_rows += direction;
                 consumed[index] = true;
                 ctx.request_repaint();
                 continue;
@@ -2420,6 +2420,7 @@ impl Texterm {
                 self.collaboration
                     .name
                     .clone_from(&self.config.display_name);
+                self.invite_visible = false;
                 self.collaboration.dialog = Some(dialog);
                 self.collaboration.error = None;
             }
@@ -3695,6 +3696,17 @@ impl Texterm {
             && self.notices.is_none()
             && !self.hints;
         let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
+        // ScrollArea owns the offset. Apply key repeats once, after prepare has
+        // restored the HeightMap anchor and before selecting the visible rows.
+        let rows = std::mem::take(&mut self.scroll_rows);
+        if rows != 0 && !reveal_cursor {
+            offset = Some(scroll_editor_viewport(
+                offset.unwrap_or(cache.scroll),
+                rows as f32 * cache.base_height(),
+                cache.height(),
+                content.height(),
+            ));
+        }
         let now = ui.input(|i| i.time);
         if reveal_cursor {
             self.caret_steady_until = now + 0.55;
@@ -4202,7 +4214,7 @@ impl Texterm {
                             ..view.visible(anchor.max(peer.cursor));
                         paint_editor_span(&painter, &output, range, 1, color.gamma_multiply(0.24));
                     }
-                    if view.hidden(peer.cursor) {
+                    if !view.contains(peer.cursor) || view.hidden(peer.cursor) {
                         continue;
                     }
                     let caret = output
@@ -4759,12 +4771,11 @@ impl Texterm {
                             ui.label("Paste a private texterm:// invite. Use a trusted network.");
                             ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
                         });
-                        ui.add(
-                            egui::TextEdit::singleline(&mut c.invite_input)
-                                .id_salt("join_invite")
-                                .password(true)
-                                .char_limit(512)
-                                .desired_width(f32::INFINITY),
+                        ui::dialogs::invite_field(
+                            ui,
+                            &self.config,
+                            &mut c.invite_input,
+                            &mut self.invite_visible,
                         );
                     }
                     let choice = Footer {
@@ -5325,7 +5336,7 @@ impl Texterm {
     fn chrome(&self, ui: &Ui) {
         let ctx = ui.ctx();
         let rect = ctx.viewport_rect();
-        ui::window_controls::show(ctx, &self.config, &self.strings);
+        ui::window_controls::show(ui, &self.config, &self.strings);
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
@@ -5608,6 +5619,8 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                 )
             });
             if down {
+                // Replay the press frame while dragging. Only the guide moves;
+                // the editor, PDF and other panes lay out again on release.
                 self.resize_cache.paint(ui, ui.max_rect());
                 if let Some(pos) = pointer {
                     drag.preview(ui, pos, crate::theme::palette(&self.config));
@@ -6635,7 +6648,9 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             IsZoomed, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
         };
         match event {
-            WM_NCACTIVATE => return 1,
+            // winit needs activation AND keyboard focus to emit Focused.
+            // -1 suppresses native frame painting without swallowing activation.
+            WM_NCACTIVATE => return unsafe { DefSubclassProc(window, event, wparam, -1) },
             WM_NCPAINT => return 0,
             windows_sys::Win32::UI::WindowsAndMessaging::WM_GETMINMAXINFO if lparam != 0 => {
                 use windows_sys::Win32::{
@@ -6820,6 +6835,184 @@ mod tests {
     use super::*;
     use eframe::App;
     use egui::Modifiers;
+
+    fn pressed(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn ctrl_arrows_scroll_real_viewport_until_cursor_moves() {
+        for fast in [false, true] {
+            let ctx = Context::default();
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Config {
+                    show_hints_on_startup: false,
+                    inline_preview: fast,
+                    fast_render_enabled: true,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.buffers[0] =
+                DocumentBuffer::new(None, BufferKind::Tex, &"ç ã é 🙂\r\n".repeat(200));
+            app.buffers[0].move_to(1, false);
+            app.buffers[0].move_to(4, true);
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut run = |app: &mut Texterm, events| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.ui(ui, &mut frame),
+                )
+                .textures_delta
+                .clear();
+                app.layout_cache.scroll
+            };
+            run(&mut app, vec![]);
+            run(&mut app, vec![]);
+            let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+            let down = run(&mut app, vec![pressed(Key::ArrowDown, ctrl); 40]);
+            assert!(down > app.editor_rect.height());
+            assert_eq!(run(&mut app, vec![]), down);
+            let up = run(&mut app, vec![pressed(Key::ArrowUp, ctrl)]);
+            assert!(up > 0. && up < down);
+            assert_eq!(run(&mut app, vec![]), up);
+            assert_eq!((app.active().cursor, app.active().selection), (4, Some(1)));
+            run(&mut app, vec![pressed(Key::ArrowLeft, Modifiers::NONE)]);
+            assert_eq!(run(&mut app, vec![]), 0.);
+        }
+    }
+
+    #[test]
+    fn settings_search_paints_caret_and_owns_editing_in_vim() {
+        for style in ["tui", "modern_gui"] {
+            let ctx = Context::default();
+            let mut app = Texterm::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Config {
+                    ui_style: style.into(),
+                    editor_mode: "vim".into(),
+                    show_hints_on_startup: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.action(Action::Settings, &ctx);
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut run = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.ui(ui, &mut frame),
+                );
+                out.textures_delta.clear();
+                out
+            };
+            run(vec![]);
+            run(vec![]);
+            let modal = ctx.memory(|m| m.area_rect("settings")).unwrap();
+            let pos = modal.center_top() + vec2(0., 21.);
+            let click = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            run(vec![Event::PointerMoved(pos), click(true)]);
+            run(vec![click(false)]);
+            let id = ctx.memory(|m| m.focused()).unwrap();
+            let text = "ç ã é 🙂";
+            let out = run(vec![Event::Paste(text.into())]);
+            let v = &ctx.global_style().visuals;
+            let stroke = v.text_cursor.stroke;
+            assert!(stroke.width >= 1. && stroke.color.a() == 255);
+            let light = |c: egui::Color32| {
+                let rgb = egui::Rgba::from(c.to_opaque());
+                0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b() + 0.05
+            };
+            let (a, b) = (light(stroke.color), light(v.extreme_bg_color));
+            assert!(a.max(b) / a.min(b) >= 3.);
+            let field = ctx.read_response(id).unwrap().rect;
+            assert!(out.shapes.iter().any(|s| {
+                let egui::Shape::LineSegment {
+                    points,
+                    stroke: line,
+                } = &s.shape
+                else {
+                    return false;
+                };
+                let visible = field
+                    .intersect(s.clip_rect)
+                    .intersect(Rect::from_two_pos(points[0], points[1]).expand(1.));
+                *line == stroke
+                    && points[0].x == points[1].x
+                    && visible.width() >= 1.
+                    && visible.height() >= field.height() * 0.5
+            }));
+            let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+            let range = || {
+                assert_eq!(ctx.memory(|m| m.focused()), Some(id));
+                egui::TextEdit::load_state(&ctx, id)
+                    .unwrap()
+                    .cursor
+                    .char_range()
+                    .unwrap()
+            };
+            let value = || {
+                ctx.data(|d| d.get_temp::<String>(Id::new("settings_search_text")))
+                    .unwrap()
+            };
+            assert_eq!(value(), text);
+            for (key, index) in [
+                (Key::Home, 0),
+                (Key::ArrowRight, 1),
+                (Key::End, 7),
+                (Key::ArrowLeft, 6),
+            ] {
+                run(vec![pressed(key, Modifiers::NONE)]);
+                assert_eq!(usize::from(range().primary.index), index);
+            }
+            run(vec![pressed(Key::ArrowLeft, ctrl)]);
+            let left = usize::from(range().primary.index);
+            assert!(left < 6);
+            run(vec![pressed(Key::ArrowRight, ctrl)]);
+            assert!(usize::from(range().primary.index) > left);
+            run(vec![pressed(Key::A, ctrl)]);
+            let selected = range().as_sorted_char_range();
+            assert_eq!(usize::from(selected.start)..usize::from(selected.end), 0..7);
+            let copy = run(vec![Event::Copy]);
+            assert!(
+                copy.platform_output
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == text))
+            );
+            run(vec![Event::Cut]);
+            assert_eq!(value(), "");
+            run(vec![Event::Paste(text.into())]);
+            assert_eq!(value(), text);
+            assert_eq!(usize::from(range().primary.index), 7);
+        }
+    }
 
     #[test]
     fn status_toggle_restores_only_previously_open_problems() {
@@ -8057,7 +8250,22 @@ tr\^es"
                     |ui| app.ui(ui, &mut frame),
                 );
                 out.textures_delta.clear();
-                out.platform_output.cursor_icon
+                let guide = app.split_drag.map(|_| {
+                    let accent = crate::theme::palette(&app.config).accent;
+                    out.shapes
+                        .iter()
+                        .rev()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::LineSegment { points, stroke }
+                                if stroke.color == accent =>
+                            {
+                                Some(Rect::from_two_pos(points[0], points[1]).center())
+                            }
+                            _ => None,
+                        })
+                        .expect("drag guide")
+                });
+                (out.platform_output.cursor_icon, guide)
             };
             let button = |pos, pressed| Event::PointerButton {
                 pos,
@@ -8086,7 +8294,7 @@ tr\^es"
                 let start = grip.center();
                 let end = start + delta;
                 let before = app.project.splits;
-                let cursor = run(&mut app, vec![Event::PointerMoved(start)]);
+                let cursor = run(&mut app, vec![Event::PointerMoved(start)]).0;
                 assert_eq!(
                     cursor,
                     if vertical {
@@ -8097,9 +8305,22 @@ tr\^es"
                 );
                 run(&mut app, vec![button(start, true)]);
                 assert_eq!(app.split_drag.unwrap().initial.pane, pane);
-                run(&mut app, vec![Event::PointerMoved(end)]);
+                let layout = (app.editor_rect, app.pdf_bounds);
+                let mut guide = |pos| {
+                    let line = run(&mut app, vec![Event::PointerMoved(pos)]).1.unwrap();
+                    assert_eq!((app.editor_rect, app.pdf_bounds), layout);
+                    assert_eq!(app.project.splits, before);
+                    line
+                };
+                let moved = guide(end);
+                assert!((moved - start).dot(delta) > 0., "{style} {pane:?}");
+                assert_eq!(guide(start), start);
+                assert_eq!(guide(end), moved);
                 assert_eq!(config::SplitSizes::load(root.path()).unwrap(), before);
                 run(&mut app, vec![button(end, false)]);
+                run(&mut app, vec![]);
+                let committed = ctx.read_response(Id::new(("divider", pane))).unwrap().rect;
+                assert!((committed.center() - moved).length() < 1.);
                 assert_ne!(app.project.splits, before, "{style} {pane:?}");
                 assert_eq!(
                     config::SplitSizes::load(root.path()).unwrap(),
@@ -9595,8 +9816,12 @@ Second page.
     }
     #[test]
     fn text_fields_own_navigation_clipboard_and_submit_even_with_vim() {
-        for multiline in [false, true] {
+        use egui::os::OperatingSystem;
+        for (multiline, os) in [false, true].into_iter().flat_map(|multi| {
+            [OperatingSystem::Mac, OperatingSystem::Windows].map(|os| (multi, os))
+        }) {
             let ctx = Context::default();
+            ctx.set_os(os);
             let creation = eframe::CreationContext::_new_kittest(ctx.clone());
             let mut app = Texterm::new(
                 &creation,
@@ -9655,7 +9880,13 @@ Second page.
                 repeat: false,
                 modifiers,
             };
-            let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+            // On macOS Ctrl is reserved for Emacs-style cursor movement.
+            let command = Modifiers {
+                command: true,
+                mac_cmd: os == OperatingSystem::Mac,
+                ctrl: os != OperatingSystem::Mac,
+                ..Modifiers::NONE
+            };
             frame(&mut app, true, vec![]);
             app.focus_editor = true;
             let (text, _) = frame(
@@ -9663,8 +9894,8 @@ Second page.
                 false,
                 vec![
                     key(Key::Home, Modifiers::NONE),
-                    key(Key::ArrowRight, ctrl),
-                    key(Key::End, ctrl),
+                    key(Key::ArrowRight, command),
+                    key(Key::End, command),
                     key(Key::ArrowLeft, Modifiers::SHIFT),
                     Event::Copy,
                     Event::Cut,
@@ -9676,8 +9907,8 @@ Second page.
                 &mut app,
                 false,
                 vec![
-                    key(Key::Home, ctrl),
-                    key(Key::A, ctrl),
+                    key(Key::Home, command),
+                    key(Key::A, command),
                     Event::Text("iç ã é 🙂".into()),
                 ],
             );

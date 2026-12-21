@@ -83,6 +83,22 @@ fn builtin(index: usize) -> Palette {
         warning: orange,
     }
 }
+fn field_caret(cursor: C, fill: C) -> C {
+    let luminance = |color: C| {
+        let rgb = egui::Rgba::from(color.to_opaque());
+        0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
+    };
+    let bg = luminance(fill) + 0.05;
+    let fg = luminance(cursor) + 0.05;
+    if fg.max(bg) >= 3. * fg.min(bg) {
+        cursor.to_opaque()
+    } else if bg * bg > 0.05 * 1.05 {
+        C::BLACK
+    } else {
+        C::WHITE
+    }
+}
+
 pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     let p = palette(c);
     let ui_style = crate::ui::styles::active(c);
@@ -98,7 +114,6 @@ pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         v.faint_bg_color = p.line;
         v.selection.bg_fill = p.selection;
         v.selection.stroke.color = p.accent;
-        v.text_cursor.stroke.color = p.cursor;
         v.window_stroke = egui::Stroke::new(c.border_width, p.border);
         v.error_fg_color = p.error;
         v.warn_fg_color = p.warning;
@@ -135,6 +150,9 @@ pub fn style(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         }
         // Radii, shadows and outlines belong to the interface style.
         ui_style.visuals(style, p, c);
+        let v = &mut style.visuals;
+        v.text_cursor.stroke = egui::Stroke::new(2., field_caret(p.cursor, v.extreme_bg_color));
+        v.text_cursor.blink = false;
     });
 }
 

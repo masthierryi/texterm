@@ -5,6 +5,76 @@ use egui::{Context, Id, Ui};
 pub const HOST_WARNING: &str =
     "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
 
+pub fn invite_field(
+    ui: &mut Ui,
+    c: &Config,
+    text: &mut String,
+    visible: &mut bool,
+) -> egui::Response {
+    ui.horizontal_top(|ui| {
+        let width = ui.available_width()
+            - widgets::visibility_width(ui, c, *visible)
+            - ui.spacing().item_spacing.x;
+        let input = if *visible {
+            egui::TextEdit::multiline(text).desired_rows(2)
+        } else {
+            egui::TextEdit::singleline(text).password(true)
+        };
+        let field = ui.add(
+            input
+                .id_salt("join_invite")
+                .hint_text("Paste texterm:// invite...")
+                .char_limit(512)
+                .desired_width(width.max(1.)),
+        );
+        let button = widgets::visibility_button(ui, c, *visible).on_hover_text(if *visible {
+            "Hide invite"
+        } else {
+            "Show invite"
+        });
+        if button.clicked() {
+            *visible = !*visible;
+            field.request_focus();
+        }
+        button
+    })
+    .inner
+}
+
+#[test]
+fn invite_visibility_keeps_unicode_text() {
+    for style in ["tui", "modern_gui"] {
+        let c = Config {
+            ui_style: style.into(),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let original = format!("texterm://ç ã é 😀{}", "x".repeat(300));
+        let mut text = original.clone();
+        let mut visible = false;
+        let mut pos = egui::Pos2::ZERO;
+        for step in 0..6 {
+            let mut input = egui::RawInput::default();
+            if step % 3 != 0 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: step % 3 == 1,
+                    modifiers: Default::default(),
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_width(440.);
+                pos = invite_field(ui, &c, &mut text, &mut visible).rect.center();
+            });
+            output.textures_delta.clear();
+            assert_eq!(visible, (2..5).contains(&step), "{style} step {step}");
+            assert_eq!(text, original);
+        }
+    }
+}
+
 pub fn modal_shell<R>(
     ctx: &Context,
     c: &Config,

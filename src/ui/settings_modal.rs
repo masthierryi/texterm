@@ -528,6 +528,49 @@ fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
     }
 }
 
+fn git_settings(ui: &mut Ui, c: &mut Config, collab_loaded: bool, state: &Collaboration) {
+    card(ui, &c.clone(), "Git", |ui| {
+        let enabled = c.git_mode() != GitMode::Disabled;
+        ui.add_enabled_ui(enabled, |ui| {
+            let mut mode = if enabled {
+                c.git_mode
+            } else {
+                GitMode::default()
+            };
+            pick(
+                ui,
+                "Git mode",
+                &mut mode,
+                &[(GitMode::Simple, "Simple"), (GitMode::Advanced, "Advanced")],
+            );
+            if enabled {
+                c.git_mode = mode;
+            }
+        });
+        let reason = if c.git_mode() == GitMode::Disabled {
+            Some("Git is disabled.")
+        } else if !collab_loaded || !c.collab_enabled {
+            Some("Enable Collaboration and restart to use session sync.")
+        } else if !state.git_available {
+            Some("Open a Git repository to enable sync.")
+        } else {
+            None
+        };
+        ui.add_enabled_ui(reason.is_none(), |ui| {
+            toggle(
+                ui,
+                "Git Sync on session end",
+                &mut c.git_sync_on_session_end,
+            )
+        });
+        if let Some(reason) = reason
+            && visible(ui, "Git Sync on session end")
+        {
+            ui.weak(reason);
+        }
+    });
+}
+
 fn integrations(
     ui: &mut Ui,
     c: &mut Config,
@@ -641,26 +684,12 @@ fn integrations(
                         .password(!visible)
                         .desired_width(
                             (ui.available_width()
-                                - 25.
-                                - super::styles::active(&p).icon_padding()
+                                - widgets::visibility_width(ui, &p, visible)
                                 - ui.spacing().item_spacing.x)
                                 .max(0.),
                         ),
                 );
-                let (rect, button) = widgets::tool(ui, c, 25.);
-                let stroke = (1., theme::palette(c).accent);
-                let center = rect.center();
-                ui.painter().add(egui::epaint::EllipseShape::stroke(
-                    center,
-                    egui::vec2(7., 4.),
-                    stroke,
-                ));
-                ui.painter().circle_filled(center, 2., stroke.1);
-                if visible {
-                    let delta = egui::vec2(7., -6.);
-                    ui.painter()
-                        .line_segment([center - delta, center + delta], stroke);
-                }
+                let button = widgets::visibility_button(ui, c, visible);
                 if button
                     .on_hover_text(if visible { &s.ai_mask } else { &s.ai_reveal })
                     .clicked()
@@ -685,6 +714,34 @@ fn connected_label(ip: std::net::IpAddr, reveal: bool) -> (String, &'static str)
     }
 }
 
+const PORT_INPUT: &str = "settings_port_input";
+const PORT_ERROR: &str = "Enter a port from 1 to 65535.";
+
+fn parse_port(text: &str) -> Option<u16> {
+    text.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| text.parse::<u16>().ok())
+        .flatten()
+        .filter(|port| *port != 0)
+}
+
+fn valid_port(ctx: &Context, c: &Config) -> bool {
+    !c.collab_enabled
+        || ctx
+            .data(|d| d.get_temp::<String>(Id::new(PORT_INPUT)))
+            .map_or(c.collab_port != 0, |text| parse_port(&text).is_some())
+}
+
+#[test]
+fn port_accepts_only_nonzero_decimal_u16() {
+    for port in [1, 8420, 65535] {
+        assert_eq!(parse_port(&port.to_string()), Some(port));
+    }
+    for input in ["", "0", "65536", "-1", "+1", "12x", "ç ã é 😀"] {
+        assert_eq!(parse_port(input), None);
+    }
+}
+
 fn collaboration(
     ui: &mut Ui,
     c: &mut Config,
@@ -705,31 +762,12 @@ fn collaboration(
         });
         if !loaded || !c.collab_enabled {
             if visible(ui, "Enable Collaboration") {
-                ui.label("Enable Collaboration in General → Components, save and restart.");
+                ui.weak("Enable Collaboration in General → Components, save and restart.");
             }
             if state.running() && !state.guest() && buttons(ui, c, &["Stop Server"]).is_some() {
                 state.request_end();
             }
             return;
-        }
-        let reason = if c.git_mode() == GitMode::Disabled {
-            Some("Git is disabled.")
-        } else if !state.git_available {
-            Some("Open a Git repository to enable sync.")
-        } else {
-            None
-        };
-        ui.add_enabled_ui(reason.is_none(), |ui| {
-            toggle(
-                ui,
-                "Git Sync on session end",
-                &mut c.git_sync_on_session_end,
-            )
-        });
-        if let Some(reason) = reason
-            && visible(ui, "Git Sync on session end")
-        {
-            ui.weak(reason);
         }
         ui.add_enabled_ui(!state.running(), |ui| {
             pick(
@@ -742,17 +780,24 @@ fn collaboration(
                 ],
             );
             row(ui, "Port", |ui| {
-                ui.add_sized(
-                    [ui.available_width(), ui.spacing().interact_size.y],
-                    egui::DragValue::new(&mut c.collab_port).range(1..=65535),
-                );
+                let id = Id::new(PORT_INPUT);
+                let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.collab_port.to_string());
+                if ui.add(egui::TextEdit::singleline(&mut text).id_salt("collab_port").desired_width(f32::INFINITY)).changed() {
+                    if let Some(port) = parse_port(&text) {
+                        c.collab_port = port;
+                    }
+                    ui.data_mut(|d| d.insert_temp(id, text));
+                }
             });
+            if !valid_port(ui.ctx(), c) && visible(ui, "Port") {
+                ui.colored_label(ui.visuals().error_fg_color, PORT_ERROR);
+            }
             toggle(ui, "Host compile", &mut c.collab_host_compile);
             ui.horizontal(|ui| {
                 super::widgets::toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
             let help = "Disabled by default: project latexmkrc files can execute arbitrary Perl code. Each project requires explicit local approval before its latexmkrc is used.";
             if super::widgets::info_badge(ui, c, "?", help) {
-                ui.add(egui::Label::new(help).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(help).weak()).wrap());
             }
             });
         });
@@ -772,12 +817,12 @@ fn collaboration(
         }
         if state.guest() {
             if query(ui).is_empty() {
-                ui.label("Joined as guest. Use Tools → Exit Session to leave.");
+                ui.weak("Joined as guest. Use Tools → Exit Session to leave.");
             }
         } else if state.running() {
             if let Some(invite) = state.invite() {
                 if query(ui).is_empty() {
-                    ui.label("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
+                    ui.weak("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
                 }
                 match buttons(ui, c, &["Copy Invite Link", "Stop Server", "Rotate Token"]) {
                     Some(0) => ui.ctx().copy_text(invite.to_owned()),
@@ -799,7 +844,13 @@ fn collaboration(
                     state.confirm(choice == 0);
                 }
             }
-        } else if buttons(ui, c, &["Start Server"]).is_some() {
+        } else if ui
+            .add_enabled_ui(valid_port(ui.ctx(), c), |ui| {
+                buttons(ui, c, &["Start Server"])
+            })
+            .inner
+            .is_some()
+        {
             *result = Some(SettingsAction::StartServer);
         }
     });
@@ -820,7 +871,7 @@ fn collaboration(
             return;
         }
         if visible(ui, "Tailscale sharing") {
-            ui.label("Install Tailscale and join the same tailnet as your invitees.");
+            ui.weak("Install Tailscale and join the same tailnet as your invitees.");
         }
         if visible(ui, "Tailscale status refresh show IP hide IP") {
             let id = Id::new(IP_VISIBLE);
@@ -851,7 +902,7 @@ fn collaboration(
 
         const COMMANDS: &str = "tailscale login\ntailscale status\ntailscale ip -4";
         if visible(ui, "Tailscale terminal commands") {
-            ui.label("After installation, run these in your terminal.");
+            ui.weak("After installation, run these in your terminal.");
             ui.monospace(COMMANDS);
         }
         match buttons(
@@ -901,10 +952,21 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
         toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
         toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
         if !c.pdf_viewer_enabled && query(ui).is_empty() {
-            ui.small("In-app SyncTeX jumps require the built-in PDF viewer.");
+            ui.label(
+                egui::RichText::new("In-app SyncTeX jumps require the built-in PDF viewer.")
+                    .small()
+                    .weak(),
+            );
         }
         toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-        git_picker(ui, c);
+        let mut enabled = c.git_mode() != GitMode::Disabled;
+        toggle(ui, "Git source control", &mut enabled);
+        if enabled != (c.git_mode() != GitMode::Disabled) {
+            c.git_enabled = enabled;
+            if enabled && c.git_mode == GitMode::Disabled {
+                c.git_mode = GitMode::default();
+            }
+        }
         toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
@@ -1538,7 +1600,7 @@ fn latex(
                     ctx.data_mut(|data| data.insert_temp(id, label.clone()));
                     label
                 };
-                ui.label(label);
+                ui.weak(label);
             });
         }
         toggles(
@@ -1750,6 +1812,7 @@ pub fn show(
             let width =
                 (available_rect.width() - 32. - frame.total_margin().sum().x).clamp(0., 760.);
             ui.set_width(width);
+            ui.visuals_mut().weak_text_color = Some(p.muted);
             if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
                 // Search box, text inputs, number fields and dropdowns.
                 let w = &mut ui.visuals_mut().widgets;
@@ -1779,8 +1842,8 @@ pub fn show(
                     .inner_margin(5.)
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(&s.restart_required);
-                            ui.add_enabled_ui(c.valid_width(), |ui| {
+                            ui.weak(&s.restart_required);
+                            ui.add_enabled_ui(c.valid_width() && valid_port(ctx, c), |ui| {
                                 if super::widgets::tool_text(ui, c, &s.restart_now).clicked() {
                                     result = Some(SettingsAction::Restart);
                                 }
@@ -1862,7 +1925,10 @@ pub fn show(
                                     2 => appearance(ui, c, s, &mut result),
                                     3 => latex(ui, ctx, c, s, &mut result),
                                     4 => pdf(ui, c, s),
-                                    5 => integrations(ui, c, s, models, loaded.ai),
+                                    5 => {
+                                        git_settings(ui, c, loaded.collab, collab);
+                                        integrations(ui, c, s, models, loaded.ai);
+                                    }
                                     _ => collaboration(ui, c, loaded.collab, collab, &mut result),
                                 }
                             }
@@ -1871,16 +1937,18 @@ pub fn show(
                 });
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !c.valid_width() {
+                if !valid_port(ctx, c) {
+                    ui.colored_label(ui.visuals().error_fg_color, "Check Collaboration port");
+                } else if !c.valid_width() {
                     ui.label(&s.width_error);
                 }
                 if ui
-                    .add_enabled_ui(c.valid_width(), |ui| {
+                    .add_enabled_ui(c.valid_width() && valid_port(ctx, c), |ui| {
                         super::widgets::primary(ui, c, &s.save)
                     })
                     .inner
                     .clicked()
-                    || (shortcut && c.valid_width())
+                    || (shortcut && c.valid_width() && valid_port(ctx, c))
                 {
                     result = Some(SettingsAction::Save)
                 }
@@ -1896,6 +1964,7 @@ pub fn show(
         Some(SettingsAction::Save | SettingsAction::Restart | SettingsAction::Cancel)
     ) {
         ctx.data_mut(|d| {
+            d.remove_temp::<String>(Id::new(PORT_INPUT));
             d.remove_temp::<String>(Id::new("settings_search_text"));
             d.remove_temp::<Option<String>>(Id::new("new_style_name"));
             d.remove::<bool>(Id::new(IP_VISIBLE));

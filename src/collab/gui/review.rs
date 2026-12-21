@@ -35,7 +35,6 @@ pub(super) fn review_input(ui: &mut Ui, draft: &mut String, focus: &mut bool, hi
         .max_height(ui.text_style_height(&egui::TextStyle::Body) * 5.)
         .min_scrolled_height(0.)
         .show(ui, |ui| {
-            ui.visuals_mut().text_cursor.stroke.width = 2.;
             ui.add(
                 egui::TextEdit::multiline(draft)
                     .id(id)

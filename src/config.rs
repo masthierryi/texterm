@@ -124,7 +124,7 @@ project_tree_side = "left"
 pdf_viewer_side = "right"
 pdf_opacity = 1.0
 pdf_match_interface_opacity = false
-pdf_canvas_match_theme = false
+pdf_canvas_match_theme = true
 pdf_fg_match_theme = false
 pdf_bg_match_theme = false
 pdf_status_mode = "theme"
@@ -769,7 +769,7 @@ impl Default for Config {
             recipes: recipe_presets(),
             pdf_opacity: 1.0,
             pdf_match_interface_opacity: false,
-            pdf_canvas_match_theme: false,
+            pdf_canvas_match_theme: true,
             pdf_fg_match_theme: false,
             pdf_bg_match_theme: false,
             pdf_status_mode: "theme".into(),

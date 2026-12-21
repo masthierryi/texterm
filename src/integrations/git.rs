@@ -93,17 +93,67 @@ pub struct Review {
     pub warnings: Vec<String>,
 }
 
+#[cfg(windows)]
+fn local_minute() -> String {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut SYSTEMTIME);
+    }
+    let mut time = SYSTEMTIME::default();
+    // SAFETY: GetLocalTime fills one writable SYSTEMTIME synchronously.
+    unsafe { GetLocalTime(&mut time) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute
+    )
+}
+
+#[cfg(not(windows))]
+fn local_minute() -> String {
+    std::process::Command::new("date")
+        .arg("+%Y-%m-%d %H:%M")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+fn sync_summary(minute: &str, count: usize) -> String {
+    let unit = if count == 1 { "file" } else { "files" };
+    format!("Git Sync: {minute} ({count} {unit})")
+}
+
+#[test]
+fn sync_summary_has_only_local_minute_and_total() {
+    let time = "2026-12-21 13:05";
+    assert_eq!(sync_summary(time, 1), "Git Sync: 2026-12-21 13:05 (1 file)");
+    assert_eq!(
+        sync_summary(time, 3),
+        "Git Sync: 2026-12-21 13:05 (3 files)"
+    );
+    let review = Review {
+        paths: vec!["ç ã é 😀.tex".into()],
+        ..Default::default()
+    };
+    assert!(
+        regex::Regex::new(r"^Git Sync: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(1 file\)$")
+            .unwrap()
+            .is_match(&review.summary())
+    );
+}
+
 impl Review {
     pub fn summary(&self) -> String {
         let Some(first) = self.paths.first() else {
             return String::new();
         };
+        if !self.commit_only {
+            return sync_summary(&local_minute(), self.paths.len());
+        }
         let name = first.replace(['\r', '\n'], " ");
-        let mut msg = if self.commit_only {
-            format!("Update {name}")
-        } else {
-            format!("Git Sync: update {name}")
-        };
+        let mut msg = format!("Update {name}");
         match self.paths.len() - 1 {
             0 => (),
             1 => msg.push_str(" (+1 file)"),

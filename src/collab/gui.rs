@@ -338,20 +338,10 @@ impl Server {
                 .path
                 .as_ref()
                 .and_then(|p| self.files.get(p))
+                .filter(|f| f.ready() && b.shared_id().is_some())
                 .map(|f| f.key().to_owned());
-            let (cursor, selection) = if file_id.is_some() {
-                b.local_offsets()
-            } else {
-                (0, None)
-            };
-            let cursor = super::awareness::Cursor {
-                display_name: self.profile.0.clone(),
-                accent: self.profile.1,
-                file_id,
-                cursor,
-                selection,
-            };
-            if let Some(frame) = self.presence.update(Instant::now(), cursor) {
+            let cursor = super::awareness::Cursor::local(&self.profile, file_id, b);
+            if let Some(frame) = self.presence.update(Instant::now(), cursor, b) {
                 let _ = link.send(Outgoing::Send(frame, None));
             }
         }

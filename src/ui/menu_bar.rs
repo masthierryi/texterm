@@ -331,6 +331,14 @@ pub(crate) fn show(
                     })
                     .is_some();
             }
+            let mut empty = ui.available_rect_before_wrap();
+            empty.max.x = empty.right().min(ui.ctx().viewport_rect().right() - 92.);
+            if empty.is_positive() && !open {
+                let drag = ui.interact(empty, ui.id().with("menu_drag"), egui::Sense::drag());
+                if drag.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            }
         });
     (open, chosen, session)
 }
