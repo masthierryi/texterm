@@ -5,7 +5,8 @@
 <h1 align="center">texterm</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a> or <a href="LICENSE-APACHE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
+  <img alt="Pure Rust" src="https://img.shields.io/badge/pure-Rust-f2a516?style=flat-square&logo=rust&logoColor=white">
+  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-8a5800?style=flat-square">
   <a href="https://github.com/masthierryi/texterm/actions"><img src="https://img.shields.io/badge/CI_status-see_runs-lightgrey.svg" alt="CI status"></a>
   <a href="#platform-status"><img src="https://img.shields.io/badge/Windows-tested-blue.svg" alt="Windows tested"></a>
   <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
@@ -106,7 +107,7 @@ PDFium-based viewer with theme-synced duotone recoloring and transparency. Doubl
 <tr>
 <td valign="top" width="30%">
 
-### Local version history (and Git — to be tested)
+### Local version history
 
 Local snapshot-based history: **`File -> Save Version...`** (`Ctrl+Alt+S`) saves a version, and **`File -> Version History...`** browses and restores. Git source control is also available via `F10` as a module.
 
@@ -204,7 +205,7 @@ texterm has **zero telemetry** and makes no built-in HTTP requests at startup or
 </td>
 <td valign="top" width="50%">
 
-### Self-hosted collaboration (in development)
+### Self-hosted collaboration
 
 `texterm serve` is a single-binary self-hosted collaboration server built on `yrs` CRDT over WebSocket, designed to stay private and local-first: loopback by default, optional `--tailscale` verified IP, optional `--host-compile` PDF streaming so guests need no local TeX. Margin comments use `yrs::StickyIndex`, stored out-of-band.
 
@@ -223,8 +224,8 @@ No web client, no third-party relay, no telemetry. Windows-first; Linux/macOS pe
 
 Short-term milestones (details in [ROADMAP.md](ROADMAP.md)):
 
-1. **`0.3.0`** — self-hosted collaboration (`texterm serve`, SyncTeX on guests, margin comments).
-2. **Next** — Zotero integration, literature/BibTeX tools, WYSIWYG matrices and tables, offline spellcheck.
+1. **`0.4.0`** — assincronous (Git or synced folder) collab support + improved UI.
+2. **Next** — Ubuntu testing; incremental compilation; FAST mode; page preview; TeX Helper Tools.
 3. **Later** — Typst and Markdown support, signed Windows installer/MSIX, code signing.
 
 
