@@ -64,6 +64,7 @@ impl Metadata {
 /// All mutable project state lives behind the same lock as command sequencing.
 pub(super) struct Project {
     pub id: String,
+    pub isolated: bool,
     pub boundary: Boundary,
     pub store: Storage,
     pub meta: Metadata,
@@ -74,19 +75,31 @@ pub(super) struct Project {
 
 impl Project {
     pub fn open(root: &Path, data: &Path, rc: bool, initialize: bool) -> io::Result<Self> {
+        Self::open_at(root, root, data, rc, initialize)
+    }
+
+    pub fn open_at(
+        original: &Path,
+        root: &Path,
+        data: &Path,
+        rc: bool,
+        initialize: bool,
+    ) -> io::Result<Self> {
+        let original = super::writer::canonical_project(original)?;
         let root = super::writer::canonical_project(root)?;
+        let isolated = original != root;
+        if isolated && root != super::isolation::workspace(&original)?.canonicalize()? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let (store, mut meta) = Storage::open(data)?;
-        let id = format!(
-            "{:x}",
-            Sha256::digest(crate::sync::paths::lookup_key(&root)?)
-        );
+        let id = project_id(&original)?;
         if meta.project_id.as_ref().is_some_and(|old| old != &id) {
             return Err(super::invalid(
                 "collaboration data belongs to another project",
             ));
         }
         meta.project_id = Some(id.clone());
-        let boundary = Boundary::new(root, &store.0, rc);
+        let boundary = Boundary::with_workspace(root, &store.0, rc, isolated);
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
@@ -169,6 +182,7 @@ impl Project {
         store.save(&meta)?;
         Ok(Self {
             id,
+            isolated,
             boundary,
             store,
             meta,
@@ -207,6 +221,72 @@ impl Project {
         boundary::check_size(bytes.len() as u64, self.other_bytes(Some(key)))?;
         Ok(bytes)
     }
+}
+
+fn project_id(root: &Path) -> io::Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(crate::sync::paths::lookup_key(root)?)
+    ))
+}
+
+/// Called only while holding the original project's exclusive lease. Reviews
+/// live in Metadata. Bundles are the only separate objects in this format.
+pub(super) fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
+    use crate::sync::paths::confined_path;
+    if let Some(dir) = explicit {
+        return Ok(dir);
+    }
+    let base = crate::config::collaboration_dir()?.join("collab");
+    let key = crate::compiler::runner::project_hash(original)?;
+    fs::create_dir_all(&base)?;
+    let destination = confined_path(&base, Path::new(&key))?;
+    if destination.try_exists()? {
+        return Ok(destination);
+    }
+    let legacy = match confined_path(original, Path::new(".texterm/collab/collab_meta.json")) {
+        Ok(file) if file.try_exists()? => file,
+        Ok(_) => return Ok(destination),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(destination),
+        Err(e) => return Err(e),
+    };
+    let meta: Metadata = serde_json::from_reader(fs::File::open(&legacy)?)?;
+    meta.validate()?;
+    let id = project_id(original)?;
+    if meta.project_id.as_ref().is_some_and(|old| old != &id) {
+        return Err(super::invalid(
+            "legacy collaboration data belongs to another project",
+        ));
+    }
+    let stage = tempfile::tempdir_in(&base)?;
+    let store = Storage(stage.path().to_owned());
+    store.save(&meta)?;
+    if fs::read(stage.path().join("collab_meta.json"))? != serde_json::to_vec(&meta)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let parent = legacy.parent().unwrap();
+    for entry in fs::read_dir(parent)? {
+        let name = entry?.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((hash, "pdf" | "synctex.gz")) = name.split_once('.') else {
+            continue;
+        };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let from = confined_path(parent, Path::new(name))?;
+        let to = stage.path().join(name);
+        let mut file = fs::File::create_new(&to)?;
+        io::copy(&mut fs::File::open(&from)?, &mut file)?;
+        file.sync_all()?;
+        let mut verify = Sha256::new();
+        io::copy(&mut fs::File::open(&to)?, &mut verify)?;
+        if format!("{:x}", verify.finalize()) != hash {
+            return Err(super::invalid("damaged legacy collaboration bundle"));
+        }
+    }
+    fs::rename(stage.path(), &destination)?;
+    Ok(destination)
 }
 
 pub enum BundleKind {
@@ -267,6 +347,54 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_override_and_verified_once_only_migration() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let _writer = crate::collab::writer::ProjectWriter::acquire(&root)?;
+        assert!(!root.join(".texterm").exists());
+        let expected = crate::config::local_dir().join("collab").join(
+            crate::compiler::runner::build_directory(&root)?
+                .file_name()
+                .unwrap(),
+        );
+        assert_eq!(
+            data_dir(&root, None)?,
+            expected
+                .parent()
+                .unwrap()
+                .canonicalize()?
+                .join(expected.file_name().unwrap())
+        );
+        assert!(!expected.starts_with(&root));
+        let legacy = root.join(".texterm/collab");
+        let (old, mut meta) = Storage::open(&legacy)?;
+        meta.files.insert("main".into(), "ç ã é 😀.tex".into());
+        meta.reviews.insert("main".into(), vec![1, 2, 3]);
+        old.save(&meta)?;
+        fs::write(legacy.join("invite.txt"), "texterm://test#secret")?;
+        let pdf = old.put_bundle(BundleKind::Pdf, b"good")?;
+        let map = old.put_bundle(BundleKind::SyncTex, b"map")?;
+        let custom = root.join("private");
+        assert_eq!(data_dir(&root, Some(custom.clone()))?, custom);
+        assert!(!expected.exists());
+        fs::write(&pdf, b"damaged")?;
+        assert!(data_dir(&root, None).is_err());
+        assert!(!expected.exists());
+        fs::write(&pdf, b"good")?;
+        let to = data_dir(&root, None)?;
+        assert_eq!(to, expected.canonicalize()?);
+        assert_eq!(fs::read_dir(&to)?.count(), 3);
+        assert_eq!(fs::read(to.join(map.file_name().unwrap()))?, b"map");
+        assert_eq!(fs::read(to.join(pdf.file_name().unwrap()))?, b"good");
+        assert!(pdf.exists() && map.exists() && legacy.join("invite.txt").exists());
+        assert!(!fs::read_to_string(to.join("collab_meta.json"))?.contains("secret"));
+        old.save(&Metadata::default())?;
+        let migrated = Storage::open(&data_dir(&root, None)?)?.1;
+        assert_eq!(migrated.reviews["main"], vec![1, 2, 3]);
+        Ok(())
+    }
 
     #[test]
     fn metadata_and_content_addressed_bundles() -> io::Result<()> {

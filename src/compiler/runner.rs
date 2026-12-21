@@ -50,10 +50,26 @@ pub struct Cache {
     mode: BuildMode,
 }
 
+pub(crate) fn project_hash(source: &Path) -> io::Result<String> {
+    let path = match source.canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            crate::project::normalize(&std::path::absolute(source)?)
+        }
+        Err(e) => return Err(e),
+    };
+    canonical_project_hash(&path)
+}
+
+/// Ancestors of a physical directory are already canonical. Opening them
+/// again may require permissions that a user of the project doesn't have.
+pub(crate) fn canonical_project_hash(path: &Path) -> io::Result<String> {
+    let hash = digest(crate::sync::paths::lookup_key(path)?.as_bytes());
+    Ok(hash.chars().take(24).collect())
+}
+
 pub(crate) fn build_directory(source: &Path) -> io::Result<PathBuf> {
-    let path = crate::project::normalize(&std::path::absolute(source)?);
-    let hash = digest(path.as_os_str().as_encoded_bytes());
-    Ok(build_root().join(&hash[..24]))
+    Ok(build_root().join(project_hash(source)?))
 }
 
 fn build_root() -> PathBuf {

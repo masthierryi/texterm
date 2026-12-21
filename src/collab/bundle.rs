@@ -69,6 +69,7 @@ pub(super) struct Published {
 }
 
 struct Job {
+    workspace: Option<std::path::PathBuf>,
     main: String,
     files: BTreeMap<String, Arc<Vec<u8>>>,
     store: Storage,
@@ -128,6 +129,7 @@ impl Job {
             .ok_or(io::ErrorKind::InvalidInput)?;
         rc.sort();
         Ok(Self {
+            workspace: p.isolated.then(|| p.boundary.root.clone()),
             main,
             files,
             seq,
@@ -137,12 +139,28 @@ impl Job {
     }
 
     fn run(self, version: u64, policy: super::Policy) -> io::Result<Published> {
-        let dir = tempfile::tempdir()?;
+        // Preserve the allowlisted, immutable compile snapshot. An isolated
+        // host keeps even this scratch work on the session volume.
+        let dir = if let Some(workspace) = self.workspace {
+            let scratch =
+                crate::sync::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
+            fs::create_dir_all(&scratch)?;
+            tempfile::tempdir_in(scratch)?
+        } else {
+            tempfile::tempdir()?
+        };
         let root = dir.path();
+        let local = |name: &str| {
+            root.join(
+                std::path::Path::new(name)
+                    .components()
+                    .collect::<std::path::PathBuf>(),
+            )
+        };
         let mut sources = BTreeMap::new();
         let mut objects = BTreeMap::new();
         for (name, bytes) in self.files {
-            let path = root.join(&name);
+            let path = local(&name);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(&path, &*bytes)?;
             if crate::project::tex(&path) {
@@ -151,7 +169,7 @@ impl Job {
                 sources.insert(name, key);
             }
         }
-        let main = crate::sync::paths::resolve_root(root, &root.join(&self.main))?;
+        let main = crate::sync::paths::resolve_root(root, &local(&self.main))?;
         let relative = boundary::portable(
             main.strip_prefix(root.canonicalize()?)
                 .map_err(io::Error::other)?,
@@ -159,7 +177,7 @@ impl Job {
         if !sources.contains_key(&relative) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let main = root.join(&relative);
+        let main = local(&relative);
         let (pdf, map) = crate::compiler::runner::host_compile(
             &main,
             policy.allow_latexmkrc,

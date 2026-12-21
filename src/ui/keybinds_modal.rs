@@ -1,7 +1,7 @@
 use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{editor::keymap::Action::*, i18n::Strings, keybinds::Bindings};
 use egui::Ui;
-pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
+pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool, git_enabled: bool) {
     let groups: [(&str, &[_]); 4] = [
         (
             &s.edit_group,
@@ -61,6 +61,9 @@ pub fn show(ui: &mut Ui, s: &Strings, keys: &Bindings, fast: bool) {
                     entry(ui, s, &s.fold_keys, &s.fold_label);
                 }
                 for &a in *actions {
+                    if a == Git && !git_enabled {
+                        continue;
+                    }
                     let chord = keys.active_chord(a, fast);
                     entry(ui, s, &chord, a.label(s));
                 }

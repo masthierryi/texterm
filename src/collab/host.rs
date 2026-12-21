@@ -6,6 +6,7 @@ mod boundary;
 mod bundle;
 mod guest;
 pub mod gui;
+pub(crate) mod isolation;
 pub mod storage;
 pub mod sync;
 pub mod tailscale;
@@ -37,7 +38,8 @@ const HELP: &str = "Usage: texterm serve [OPTIONS]
   --project <dir>    Project root (default .)
   --bind <ip>        Local address (default 127.0.0.1)
   --port <port>      TCP port (default 8420)
-  --data <dir>       Metadata and bundles (default <project>/.texterm/collab)
+  --data <dir>       Metadata and bundles (default local app data/texterm/collab/<project_hash>)
+  --isolated-session-copy  Confirm a persistent local working copy before hosting
   --initialize       Share current eligible project files and reconcile on restart
   --tailscale        Bind to this device's active Tailscale IPv4
   --host-compile     Enable host compilation requests (off by default)
@@ -68,6 +70,7 @@ struct Options {
     port: u16,
     tailscale: bool,
     initialize: bool,
+    isolated: bool,
     policy: Policy,
 }
 
@@ -90,6 +93,7 @@ impl Options {
             port: 8420,
             tailscale: false,
             initialize: false,
+            isolated: false,
             policy: Policy::default(),
         };
         while let Some(arg) = args.next() {
@@ -115,6 +119,7 @@ impl Options {
                         .map_err(|_| invalid("expected a TCP port for --port"))?
                 }
                 Some("--initialize") => opts.initialize = true,
+                Some("--isolated-session-copy") => opts.isolated = true,
                 Some("--tailscale") => opts.tailscale = true,
                 Some("--compile-timeout") => {
                     opts.policy.timeout_secs = Some(
@@ -192,18 +197,116 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             opts.project.display()
         ))
     })?;
-    let _writer = writer::ProjectWriter::acquire(&project)?;
-    let root = project;
-    let data = match opts.data {
-        Some(path) => path,
-        None => crate::sync::paths::confined_path(&root, std::path::Path::new(".texterm/collab"))?,
+    let sessions = crate::config::collaboration_dir()?.join("sessions");
+    if sessions
+        .canonicalize()
+        .is_ok_and(|s| project.starts_with(s))
+    {
+        return Err(invalid(
+            "Host the original project and select Isolated session copy",
+        ));
+    }
+    let writer = writer::ProjectWriter::acquire(&project)?;
+    let copy = isolation::workspace(&project)?;
+    if copy.try_exists()? {
+        drop(writer);
+        if opts.policy.stdio {
+            reply("RECOVERY")?;
+            return Err(invalid(
+                "Unmerged session. Recover or discard it before hosting.",
+            ));
+        }
+        return resolve_console(&copy, true);
+    }
+    let data = storage::data_dir(&project, opts.data)?;
+    let rc = opts.policy.allow_latexmkrc;
+    let mut copy_writer = None;
+    let (host, root) = if opts.isolated {
+        let activity = isolation::activity(&copy)?;
+        std::fs::create_dir_all(&data)?;
+        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, rc, |report| {
+            if opts.policy.stdio {
+                reply(&format!("PREFLIGHT {}", serde_json::to_string(report)?))?;
+            } else if report.blocked {
+                return Err(invalid(&report.summary()));
+            } else {
+                eprintln!(
+                    "{} Type COPY to continue or press Enter to cancel.",
+                    report.summary()
+                );
+            }
+            Ok(console_line()? == "COPY")
+        })?
+        else {
+            return Ok(());
+        };
+        copy_writer = Some((writer::ProjectWriter::acquire(&root)?, activity));
+        (Project::open_at(&project, &root, &data, rc, true)?, root)
+    } else {
+        (
+            Project::open(&project, &data, rc, opts.initialize)?,
+            opts.project,
+        )
     };
-    let project = Project::open(&root, &data, opts.policy.allow_latexmkrc, opts.initialize)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(address, opts.policy, project, opts.project))
+        .block_on(serve(address, opts.policy, host, root))?;
+    drop(copy_writer);
+    drop(writer);
+    // The owning GUI handles comparison and resolution after child exit.
+    if opts.isolated && !opts.policy.stdio {
+        resolve_console(&copy, false)?;
+    }
+    Ok(())
+}
+
+fn console_line() -> io::Result<String> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+fn resolve_console(copy: &std::path::Path, recovery: bool) -> io::Result<()> {
+    if recovery {
+        eprintln!(
+            "Unmerged session at {}. Type RECOVER or DISCARD, or press Enter to cancel.",
+            copy.display()
+        );
+        match console_line()?.as_str() {
+            "RECOVER" => (),
+            "DISCARD" => return isolation::discard(copy),
+            _ => return Err(invalid("Unmerged session retained")),
+        }
+    }
+    let mut choices = vec![];
+    loop {
+        let pending = isolation::merge(copy, &choices)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        for item in pending {
+            loop {
+                eprintln!(
+                    "{} · {}. Keep session version (SESSION), Keep original (ORIGINAL), Open comparison (COMPARE), or Enter to defer.",
+                    item.name, item.reason
+                );
+                match console_line()?.as_str() {
+                    "SESSION" => {
+                        choices.push((item, isolation::Resolution::Session));
+                        break;
+                    }
+                    "ORIGINAL" => {
+                        choices.push((item, isolation::Resolution::Original));
+                        break;
+                    }
+                    "COMPARE" => eprintln!("{}", item.comparison()),
+                    _ => return Err(invalid("Unmerged session retained")),
+                }
+            }
+        }
+    }
 }
 
 fn reply(line: &str) -> io::Result<()> {
@@ -668,6 +771,7 @@ mod tests {
         let opts = Options::parse(std::iter::empty())?.unwrap();
         assert_eq!(opts.address()?, "127.0.0.1:8420".parse().unwrap());
         assert_eq!(opts.project, PathBuf::from("."));
+        assert!(!opts.isolated);
         assert!(
             opts.data.is_none()
                 && !opts.policy.host_compile
@@ -683,6 +787,7 @@ mod tests {
                 "--port",
                 "0",
                 "--host-compile",
+                "--isolated-session-copy",
                 "--allow-latexmkrc",
                 "--stdio-control",
             ]
@@ -692,6 +797,8 @@ mod tests {
         .unwrap();
         assert_eq!(opts.project, PathBuf::from("ç ã é 😀"));
         assert!(opts.policy.host_compile && opts.policy.allow_latexmkrc && opts.policy.stdio);
+        assert!(opts.isolated);
+        assert_eq!(opts.data, Some("other".into()));
         assert!(Options::parse(["--bind", "bad"].into_iter().map(Into::into)).is_err());
         Ok(())
     }

@@ -1,8 +1,8 @@
 //! Shared GUI leases exclude the server, including during the first-ever
 //! server startup. Keep lock files in place: unlinking a locked file would
 //! allow a second writer to acquire a different inode.
+use crate::compiler::runner::canonical_project_hash;
 use crate::sync::paths;
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
@@ -60,12 +60,7 @@ pub struct ProjectWriter {
 impl ProjectWriter {
     pub fn acquire(project: &Path) -> io::Result<Self> {
         let root = canonical_project(project)?;
-        let mut guard = Self::leases(&root, true)?;
-        // Also exclude servers under other user accounts or on shared storage.
-        let dir = paths::confined_path(&root, Path::new(".texterm"))?;
-        fs::create_dir_all(&dir).map_err(at(&dir))?;
-        guard._locks.push(lock(&dir.join("writer.lock"), true)?);
-        Ok(guard)
+        Self::leases(&root, true)
     }
 
     /// A save can target a nested file or a new path, even with no GUI
@@ -79,27 +74,34 @@ impl ProjectWriter {
         Self::leases(&dir.canonicalize()?, false)
     }
 
+    /// Read-only UI hint. Mutations must still acquire the actual writer lease.
+    pub(crate) fn server_active(project: &Path) -> io::Result<bool> {
+        let base = crate::config::collaboration_dir()?.join("collab");
+        for dir in canonical_project(project)?.ancestors() {
+            let key = canonical_project_hash(dir)?;
+            let file = match File::open(base.join(format!("{key}.lock"))) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            match file.try_lock_shared() {
+                Ok(()) => (),
+                Err(TryLockError::WouldBlock) => return Ok(true),
+                Err(TryLockError::Error(e)) => return Err(e),
+            }
+        }
+        Ok(false)
+    }
+
     fn leases(dir: &Path, server: bool) -> io::Result<Self> {
-        // These are transient coordination handles, not app configuration.
-        // A headless process may have no write access to the GUI profile.
-        #[cfg(windows)]
-        let base = std::env::temp_dir().join("texterm-writer-locks");
-        #[cfg(not(windows))]
-        let base = dirs::runtime_dir()
-            .unwrap_or_else(crate::config::local_dir)
-            .join("texterm-writer-locks");
+        // A sibling lock doesn't create a metadata directory before migration.
+        let base = crate::config::collaboration_dir()?.join("collab");
         fs::create_dir_all(&base).map_err(at(&base))?;
         let mut locks = Vec::new();
         for ancestor in dir.ancestors() {
             let exclusive = server && ancestor == dir;
-            let key = Sha256::digest(paths::lookup_key(ancestor)?.as_bytes());
-            locks.push(lock(&base.join(format!("{key:x}.lock")), exclusive)?);
-            if !exclusive {
-                let marker = ancestor.join(".texterm").join("writer.lock");
-                if marker.try_exists().map_err(at(&marker))? {
-                    locks.push(lock(&marker, false)?);
-                }
-            }
+            let key = canonical_project_hash(ancestor)?;
+            locks.push(lock(&base.join(format!("{key}.lock")), exclusive)?);
         }
         Ok(Self { _locks: locks })
     }
@@ -116,6 +118,16 @@ mod tests {
         fs::create_dir(&nested)?;
         let path = nested.join("paper.tex");
         let _server = ProjectWriter::acquire(root.path())?;
+        #[cfg(windows)]
+        {
+            use crate::compiler::runner::project_hash;
+            let canonical = root.path().canonicalize()?;
+            let alias = PathBuf::from(root.path().to_string_lossy().to_uppercase());
+            assert_eq!(project_hash(&canonical)?, project_hash(&alias)?);
+            assert!(
+                matches!(ProjectWriter::acquire(&alias), Err(e) if e.kind()==io::ErrorKind::WouldBlock)
+            );
+        }
         assert!(
             matches!(ProjectWriter::acquire(&nested.join("..")), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
         );

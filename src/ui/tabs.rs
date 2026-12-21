@@ -11,6 +11,7 @@ pub struct Tab<'a> {
     pub path: Option<&'a Path>,
     pub dirty: bool,
     pub closable: bool,
+    pub caption: Option<String>,
 }
 
 pub enum Action {
@@ -18,10 +19,65 @@ pub enum Action {
     Close(usize),
 }
 
+fn display_path(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    if let Some(unc) = path.strip_prefix("//?/UNC/") {
+        return format!("//{unc}");
+    }
+    path.strip_prefix("//?/").unwrap_or(&path).to_owned()
+}
+
+fn tab_labels(tabs: &[Tab], root: Option<&Path>, untitled: &str) -> Vec<(String, String)> {
+    let root = root.map(display_path);
+    let paths: Vec<_> = tabs
+        .iter()
+        .map(|tab| {
+            let Some(path) = tab.path else {
+                return untitled.to_owned();
+            };
+            let full = display_path(path);
+            if let Some(root) = &root {
+                let mut segments = full.split('/');
+                let windows = cfg!(windows) || root.as_bytes().get(1) == Some(&b':');
+                if root.trim_end_matches('/').split('/').all(|part| {
+                    segments
+                        .next()
+                        .is_some_and(|s| s == part || windows && s.eq_ignore_ascii_case(part))
+                }) {
+                    return segments.collect::<Vec<_>>().join("/");
+                }
+            }
+            full
+        })
+        .collect();
+    let mut counts = std::collections::HashMap::new();
+    for path in &paths {
+        for suffix in std::iter::successors(Some(path.as_str()), |s| {
+            s.split_once('/').map(|(_, rest)| rest)
+        }) {
+            *counts.entry(suffix).or_insert(0usize) += 1;
+        }
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let mut label = path.as_str();
+            while let Some((_, shorter)) = label.split_once('/') {
+                if counts[shorter] > 1 {
+                    break;
+                }
+                label = shorter;
+            }
+            (label.to_owned(), path.clone())
+        })
+        .collect()
+}
+
 pub fn strip(
     ui: &mut Ui,
     id: &'static str,
     tabs: &[Tab],
+    root: Option<&Path>,
     active: usize,
     config: &Config,
     s: &Strings,
@@ -30,7 +86,7 @@ pub fn strip(
     let palette = crate::theme::palette(config);
     let selected_id = ui.id().with((id, "selected"));
     let selected = tabs.iter().find(|t| t.index == active).and_then(|t| t.path);
-    let current = egui::Id::new(selected);
+    let current = egui::Id::new((selected, active));
     let reveal = ui.data_mut(|data| {
         let changed = data.get_temp::<egui::Id>(selected_id) != Some(current);
         if changed {
@@ -51,11 +107,10 @@ pub fn strip(
             ui.spacing_mut().item_spacing.x = 3.;
             // The same row height as the rest of the interface.
             let height = widgets::row_height(ui);
-            for tab in tabs {
-                let mut name = tab
-                    .path
-                    .and_then(Path::file_name)
-                    .map_or_else(|| s.untitled.clone(), |n| n.to_string_lossy().into_owned());
+            for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
+                if let Some(caption) = &tab.caption {
+                    name = format!("{caption} · {name}");
+                }
                 if tab.dirty {
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
@@ -103,9 +158,7 @@ pub fn strip(
                     );
                     control.on_hover_text(&s.close).clicked()
                 };
-                if let Some(path) = tab.path {
-                    response.on_hover_text(path.display().to_string());
-                }
+                response.on_hover_text(tooltip);
                 if close || (tab.closable && middle) {
                     action = Some(Action::Close(tab.index));
                 }
@@ -128,6 +181,41 @@ pub fn strip(
     );
     ui.spacing_mut().scroll = previous_scroll;
     action
+}
+
+#[test]
+fn shortest_unique_suffixes_and_project_tooltips() {
+    let paths = [
+        r"C:\paper\intro\common\main.tex",
+        "C:/paper/appendix/common/main.tex",
+        "C:/paper/ç ã é 😀.tex",
+        "C:/paper/main.tex",
+        "C:/paper-other/sub/notes.tex",
+        "C:/paper/external/main.tex",
+    ];
+    let tabs = paths
+        .iter()
+        .enumerate()
+        .map(|(index, p)| Tab {
+            index,
+            path: Some(Path::new(p)),
+            dirty: false,
+            caption: None,
+            closable: true,
+        })
+        .collect::<Vec<_>>();
+    let root = Some(Path::new("c:/paper"));
+    let labels = tab_labels(&tabs, root, "untitled");
+    assert_eq!(labels[0].0, "intro/common/main.tex");
+    assert_eq!(labels[1].0, "appendix/common/main.tex");
+    assert_eq!(labels[2].0, "ç ã é 😀.tex");
+    assert_eq!(labels[3].0, "main.tex");
+    assert_eq!(labels[4].1, "C:/paper-other/sub/notes.tex");
+    assert_eq!(labels[5].0, "external/main.tex");
+    assert_eq!(
+        tab_labels(&tabs[..1], root, "untitled")[0],
+        ("main.tex".into(), "intro/common/main.tex".into())
+    );
 }
 
 #[test]
@@ -193,11 +281,20 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
             index,
             path: Some(Path::new("chapter.tex")),
             dirty: false,
+            caption: None,
             closable: index != 0,
         });
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            strip(ui, "viewer_tabs", &tabs, 0, &config, &Strings::default());
+            strip(
+                ui,
+                "viewer_tabs",
+                &tabs,
+                None,
+                0,
+                &config,
+                &Strings::default(),
+            );
         });
         output.textures_delta.clear();
         let rows: Vec<_> = output
@@ -268,6 +365,7 @@ fn embedded_close_button_closes_without_selecting() {
             index: 1,
             path: Some(Path::new("chapter.tex")),
             dirty: true,
+            caption: None,
             closable: true,
         }];
         let run = |events| {
@@ -278,7 +376,15 @@ fn embedded_close_button_closes_without_selecting() {
                     ..Default::default()
                 },
                 |ui| {
-                    action = strip(ui, "viewer_tabs", &tabs, 0, &config, &Strings::default());
+                    action = strip(
+                        ui,
+                        "viewer_tabs",
+                        &tabs,
+                        None,
+                        0,
+                        &config,
+                        &Strings::default(),
+                    );
                 },
             );
             let marker = output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -375,6 +481,7 @@ impl Viewer {
                 index: 0,
                 path: Some(path),
                 dirty: false,
+                caption: None,
                 closable: false,
             });
         }
@@ -387,11 +494,12 @@ impl Viewer {
                 index: index + 1,
                 path: Some(path),
                 dirty: false,
+                caption: None,
                 closable: true,
             });
         }
         if !tabs.is_empty() {
-            match strip(ui, "viewer_tabs", &tabs, active, config, s) {
+            match strip(ui, "viewer_tabs", &tabs, None, active, config, s) {
                 Some(Action::Select(0)) => self.selected = None,
                 Some(Action::Select(i)) => self.selected = Some(self.paths[i - 1].clone()),
                 Some(Action::Close(i)) => {

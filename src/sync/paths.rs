@@ -8,6 +8,110 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+pub(crate) fn raw_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn file_hash(path: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut digest = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Digest the exact bytes used to build a comparison. Absence is distinct from an empty file.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DiskRevision {
+    root: PathBuf,
+    hash: Option<String>,
+}
+
+impl DiskRevision {
+    pub fn new(root: &Path, bytes: Option<&[u8]>) -> Self {
+        Self {
+            root: root.into(),
+            hash: bytes.map(raw_hash),
+        }
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        match confined_path(&self.root, Path::new(name)).and_then(|path| file_hash(&path)) {
+            Ok(hash) => self.hash.as_ref() == Some(&hash),
+            Err(e) => e.kind() == io::ErrorKind::NotFound && self.hash.is_none(),
+        }
+    }
+}
+
+/// Verify the actual displaced file, including changes racing the last read.
+/// Never replace a second writer's new file, even during rollback.
+pub(crate) fn publish_checked(
+    path: &Path,
+    temp: Option<tempfile::NamedTempFile>,
+    expected: Option<&str>,
+) -> io::Result<()> {
+    publish_checked_by(path, temp, expected, file_hash)
+}
+
+pub(crate) fn publish_checked_by(
+    path: &Path,
+    temp: Option<tempfile::NamedTempFile>,
+    expected: Option<&str>,
+    hash: impl FnOnce(&Path) -> io::Result<String>,
+) -> io::Result<()> {
+    let previous = if expected.is_some() {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let parked = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+        fs::rename(path, &parked)?;
+        Some(parked)
+    } else {
+        None
+    };
+    let publish = || -> io::Result<()> {
+        if let Some(parked) = &previous
+            && Some(hash(parked)?.as_str()) != expected
+        {
+            return Err(io::Error::other("File changed on disk. Review again."));
+        }
+        if let Some(tmp) = temp {
+            tmp.persist_noclobber(path)?;
+        } else if path.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    };
+    if let Err(e) = publish() {
+        if let Some(previous) = previous
+            && let Err(err) = previous.persist_noclobber(path)
+        {
+            let mut parked = err.path;
+            parked.disable_cleanup(true);
+            return Err(io::Error::other(format!(
+                "Another file arrived during write-back. Previous version retained at {}",
+                parked.display()
+            )));
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[test]
+fn checked_publication_restores_racing_edit_and_refuses_new_file() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ç ã é 🦀.tex");
+    fs::write(&path, "external")?;
+    for expected in [None, Some(raw_hash(b"old"))] {
+        let tmp = tempfile::NamedTempFile::new_in(dir.path())?;
+        assert!(publish_checked(&path, Some(tmp), expected.as_deref()).is_err());
+        assert_eq!(fs::read_to_string(&path)?, "external");
+    }
+    Ok(())
+}
+
 /// For comparisons only. Never reconstruct an OS filename from a lookup key.
 pub fn lookup_key(path: &Path) -> io::Result<String> {
     let name = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
@@ -98,6 +202,20 @@ pub(crate) fn guest_input(
     prefix: &str,
     input: &str,
 ) -> io::Result<PathBuf> {
+    let relative = guest_relative(root, main, prefix, input)?;
+    let path = confined_path(root, &relative)?;
+    if !path.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(path)
+}
+
+pub(crate) fn guest_relative(
+    root: &Path,
+    main: &Path,
+    prefix: &str,
+    input: &str,
+) -> io::Result<PathBuf> {
     let clean = |s: &str| s.replace('\\', "/").trim_start_matches("//?/").to_owned();
     let clean = |s: &str| {
         let mut path = clean(s);
@@ -137,11 +255,7 @@ pub(crate) fn guest_input(
             component => relative.push(component),
         }
     }
-    let path = confined_path(root, &relative)?;
-    if !path.is_file() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    Ok(path)
+    Ok(relative)
 }
 
 #[test]

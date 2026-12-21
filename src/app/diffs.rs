@@ -1,0 +1,380 @@
+use super::*;
+use crate::integrations::git::{Comparison, Job, Visit};
+use ui::diff_view::{Action as DiffAction, Source};
+
+impl Texterm {
+    pub(super) fn close_diff(&mut self, index: usize) {
+        if self.diffs.request_close(index) {
+            self.discard_diff(index);
+        }
+    }
+
+    pub(super) fn confirm_discard(&mut self, ctx: &Context) {
+        let Some(i) = self.diffs.discard else { return };
+        let modal = egui::Modal::new(Id::new("discard_diff")).show(ctx, |ui| {
+            ui.set_max_width((ctx.content_rect().width() - 60.).clamp(200., 420.));
+            ui.heading("Discard unapplied resolutions?");
+            ui.add(egui::Label::new(&self.diffs.views[i].document.relative_path).wrap());
+            ui.horizontal_wrapped(|ui| {
+                if ui::widgets::tool_text(ui, &self.config, "Keep editing").clicked() {
+                    Some(false)
+                } else if ui::widgets::tool_text(ui, &self.config, "Discard").clicked() {
+                    Some(true)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+        if let Some(discard) = modal
+            .inner
+            .or_else(|| modal.should_close().then_some(false))
+        {
+            self.diffs.discard = None;
+            if discard {
+                self.discard_diff(i);
+            }
+        }
+    }
+
+    fn discard_diff(&mut self, index: usize) {
+        let session = matches!(self.diffs.views[index].source, Source::Session);
+        self.diffs.close(index);
+        if session
+            && !self
+                .diffs
+                .views
+                .iter()
+                .any(|v| matches!(v.source, Source::Session))
+        {
+            self.collaboration.session_chooser();
+        }
+        self.focus_editor = self.diffs.active.is_none();
+    }
+
+    fn visit_git(&mut self, path: String, visit: Visit) {
+        if let Visit::Edge(forward) = visit
+            && let Some(i) = self.diffs.views.iter().position(|v| {
+                matches!(v.source, Source::Git(_)) && v.document.relative_path == path
+            })
+        {
+            self.diffs.active = Some(i);
+            self.diffs.views[i].edge(forward);
+            return;
+        }
+        self.diffs.queued = Some((path, visit));
+    }
+
+    pub(super) fn step_diff(&mut self, i: usize, forward: bool) {
+        let view = &mut self.diffs.views[i];
+        if view.step(forward) {
+            return;
+        }
+        let paths: Vec<_> = match view.source {
+            Source::History(_) => vec![],
+            Source::Git(_) => self
+                .git
+                .as_ref()
+                .and_then(|g| g.repo.as_ref())
+                .into_iter()
+                .flat_map(|repo| repo.conflicts().map(|f| f.path.clone()))
+                .collect(),
+            Source::Session => self.collaboration.session_conflicts(),
+        };
+        let Some(n) = paths
+            .iter()
+            .position(|p| p == &view.document.relative_path)
+            .filter(|_| paths.len() > 1)
+        else {
+            view.edge(forward);
+            return;
+        };
+        let next = if forward { n + 1 } else { n + paths.len() - 1 } % paths.len();
+        let path = paths[next].clone();
+        if matches!(view.source, Source::Git(_)) {
+            self.visit_git(path, Visit::Edge(forward));
+        } else {
+            self.collaboration.open_session_diff(path);
+            self.open_session_view(Some(forward));
+        }
+    }
+
+    fn open_session_view(&mut self, edge: Option<bool>) {
+        if let Some((doc, disk)) = self.collaboration.take_session_diff() {
+            self.diffs.open(doc, Source::Session);
+            let view = &mut self.diffs.views[self.diffs.active.unwrap()];
+            if view.disk.is_empty() {
+                view.disk = disk;
+            } else if view.disk != disk {
+                view.stale = true;
+            }
+            if let Some(forward) = edge {
+                view.edge(forward);
+            }
+        }
+    }
+
+    pub(super) fn poll_diffs(&mut self, ctx: &Context) {
+        let focused = ctx.input(|input| input.focused);
+        let mut recheck = focused && !self.diffs.focused;
+        self.diffs.focused = focused;
+        let mut advance = None;
+        if let Some(git) = &mut self.git {
+            recheck |= std::mem::take(&mut git.status_updated);
+            if let Some((mut plan, visit)) = git.comparison.take() {
+                if let Some(repo) = &git.repo
+                    && !repo.remote.is_empty()
+                {
+                    plan.document.right_label = format!("Remote ({})", repo.remote);
+                }
+                if visit == Visit::Reload {
+                    if let Some(view) = self.diffs.views.iter_mut().find(|v| {
+                        v.document.source_ref == plan.document.source_ref
+                            && v.document.relative_path == plan.document.relative_path
+                    }) {
+                        view.replace(plan.document, vec![plan.revision.disk()]);
+                        view.source = Source::Git(Box::new(plan.revision));
+                    }
+                } else {
+                    self.diffs
+                        .open(plan.document, Source::Git(Box::new(plan.revision)));
+                    if let Visit::Edge(forward) = visit {
+                        self.diffs.views[self.diffs.active.unwrap()].edge(forward);
+                    }
+                }
+                if self.info == Some(Action::Git) {
+                    self.info = None;
+                    git.close_panel();
+                }
+            }
+            if let Some(resolved) = git.resolved.take() {
+                self.diffs.remove(|view| {
+                    matches!(view.source, Source::Git(_))
+                        && resolved
+                            .as_ref()
+                            .is_none_or(|p| p == &view.document.relative_path)
+                });
+                if let Some(path) = resolved
+                    && let Some(repo) = &git.repo
+                {
+                    advance = repo
+                        .conflicts()
+                        .find(|f| f.path > path)
+                        .or_else(|| repo.conflicts().next())
+                        .map(|f| f.path.clone());
+                    if advance.is_none() {
+                        git.last = Some(Ok("All conflicts resolved"));
+                    }
+                }
+            }
+        }
+        if let Some(path) = advance {
+            self.visit_git(path, Visit::Edge(true));
+        }
+        if let Some(git) = self.git.as_mut().filter(|g| !g.busy())
+            && let Some((path, visit)) = self.diffs.queued.take()
+        {
+            git.start(
+                ctx,
+                &self.strings,
+                Job::Compare(path, visit),
+                Default::default(),
+            );
+        }
+        let applied = self.collaboration.take_applied();
+        if let Some((path, last)) = &applied {
+            self.diffs.remove(|v| {
+                matches!(v.source, Source::Session) && v.document.relative_path == *path
+            });
+            if *last && let Some(git) = &mut self.git {
+                git.last = Some(Ok("All conflicts resolved"));
+            }
+        }
+        self.open_session_view(applied.map(|_| true));
+        if !self.collaboration.copy_busy() {
+            self.diffs.remove(|v| matches!(v.source, Source::Session));
+        }
+        if recheck {
+            self.diffs.recheck();
+        }
+    }
+
+    pub(super) fn conflict_banner(&mut self, ui: &mut Ui) {
+        let Some(path) = self
+            .active()
+            .path
+            .as_deref()
+            .filter(|p| crate::project::tex(p))
+        else {
+            return;
+        };
+        let session = self.collaboration.session_conflict(path);
+        let git_path = self
+            .git
+            .as_ref()
+            .and_then(|g| g.repo.as_ref())
+            .and_then(|repo| {
+                let normalized = |p: &Path| {
+                    p.to_string_lossy()
+                        .replace('\\', "/")
+                        .trim_start_matches("//?/")
+                        .to_owned()
+                };
+                let active = normalized(path);
+                repo.conflicts()
+                    .find(|f| {
+                        let target = normalized(&repo.root.join(&f.path));
+                        active == target || cfg!(windows) && active.eq_ignore_ascii_case(&target)
+                    })
+                    .map(|f| f.path.clone())
+            });
+        if session.is_none() && git_path.is_none() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                crate::theme::palette(&self.config).warning,
+                "Unresolved conflict ·",
+            );
+            if ui
+                .add_enabled_ui(
+                    session.is_some() || self.git.as_ref().is_some_and(|g| !g.busy()),
+                    |ui| ui::widgets::tool_text(ui, &self.config, "Open Diff"),
+                )
+                .inner
+                .clicked()
+            {
+                if let Some(name) = session {
+                    self.collaboration.open_session_diff(name);
+                } else if let Some(path) = git_path {
+                    let access = self.git_access();
+                    if let Some(git) = &mut self.git {
+                        git.start(
+                            ui.ctx(),
+                            &self.strings,
+                            Job::Compare(path, Visit::Focus),
+                            access,
+                        );
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+
+    pub(super) fn diff_pane(&mut self, ui: &mut Ui) {
+        let Some(i) = self.diffs.active else {
+            return;
+        };
+        let access = self.git_access();
+        let view = &mut self.diffs.views[i];
+        let blocked = match &view.source {
+            Source::Git(_) => match &self.git {
+                Some(g) if self.config.modules().git => {
+                    if let Some(Err(error)) = &g.last {
+                        ui.colored_label(crate::theme::palette(&self.config).error, error);
+                    }
+                    g.blocked(&access).or_else(|| {
+                        if g.busy() {
+                            Some("Waiting for Git…")
+                        } else if access.dirty {
+                            Some("Save edited buffers before resolving.")
+                        } else if !g.repo.as_ref().is_some_and(|r| r.merging) {
+                            Some("There is no merge in progress.")
+                        } else {
+                            None
+                        }
+                    })
+                }
+                _ => Some("Enable Git before resolving."),
+            },
+            Source::History(r) => {
+                if self.project.project_root.as_ref() != Some(&r.root)
+                    || access.guest
+                    || access.hosting
+                    || !self.saving.is_empty()
+                {
+                    Some(
+                        "Restore requires this project to be open locally with no saves in progress.",
+                    )
+                } else {
+                    None
+                }
+            }
+            Source::Session => None,
+        };
+        let Some(action) = view.show(ui, &self.config, blocked) else {
+            return;
+        };
+        ui.ctx().request_repaint();
+        if let DiffAction::Step(forward) = action {
+            self.step_diff(i, forward);
+            return;
+        }
+        if matches!(action, DiffAction::Reload) {
+            let name = view.document.relative_path.clone();
+            match &mut view.source {
+                Source::Git(_) => self.visit_git(name, Visit::Reload),
+                Source::History(review) => match review.reload(&name, &self.buffers) {
+                    Ok(doc) => {
+                        let disk = review.disk_revision();
+                        view.replace(doc, vec![disk]);
+                    }
+                    Err(e) => self.notices = Some(e.to_string()),
+                },
+                Source::Session => match self.collaboration.reload_session_diff(&name) {
+                    Ok(()) => {
+                        if let Some((doc, disk)) = self.collaboration.take_session_diff() {
+                            view.replace(doc, disk);
+                        }
+                    }
+                    Err(e) => self.notices = Some(e.to_string()),
+                },
+            }
+            return;
+        }
+        view.recheck();
+        if view.stale {
+            return;
+        }
+        let doc = &view.document;
+        match (&view.source, action) {
+            (Source::Git(revision), action @ (DiffAction::Apply | DiffAction::Abort)) => {
+                let job = if matches!(action, DiffAction::Abort) {
+                    Job::Abort
+                } else {
+                    Job::Resolve(Box::new(Comparison {
+                        document: doc.clone(),
+                        revision: *revision.clone(),
+                    }))
+                };
+                if let Some(git) = &mut self.git {
+                    git.start(ui.ctx(), &self.strings, job, access);
+                }
+            }
+            (Source::History(review), DiffAction::Restore(hunk)) => {
+                match review.restore(doc, hunk, &mut self.buffers) {
+                    Ok(()) => {
+                        self.diffs.close(i);
+                        let _ = self.project.refresh();
+                        self.tabstops = None;
+                        self.completion = None;
+                        self.reveal_cursor = true;
+                        self.focus_editor = true;
+                        if let Some(g) = &mut self.git {
+                            g.refresh = true;
+                        }
+                    }
+                    Err(e) => self.notices = Some(e.to_string()),
+                }
+            }
+            (Source::Session, DiffAction::Apply) => {
+                match self.collaboration.apply_session_diff(doc) {
+                    Ok(()) => (),
+                    Err(e) => self.notices = Some(e),
+                }
+            }
+            _ => {}
+        }
+    }
+}

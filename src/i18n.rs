@@ -1013,7 +1013,7 @@ impl Default for Strings {
             ai_no_key: "Set an API key for this provider in Settings → Integrations.".into(),
             ai_trigger: "Request inline completion".into(),
             ai_accept: "Accept inline completion".into(),
-            git_title: "Git Source Control".into(),
+            git_title: "Git Panel".into(),
             ai_user: "> {prompt}".into(),
             ai_pill: "[@{file}]".into(),
             ai_new: "New chat".into(),

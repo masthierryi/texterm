@@ -33,8 +33,32 @@ pub struct Snapshot {
     pub files: BTreeMap<String, String>,
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+use crate::sync::paths::raw_hash as sha256;
+
+impl Snapshot {
+    // BTreeMap order, length-prefixed UTF-8 paths and fixed-width hashes of raw bytes.
+    // Deriving this from the manifest works for old snapshots without reading blobs.
+    fn aggregate(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        for (name, hash) in &self.files {
+            digest.update((name.len() as u64).to_be_bytes());
+            digest.update(name.as_bytes());
+            digest.update(hash.as_bytes());
+        }
+        digest.finalize().into()
+    }
+
+    fn append(&mut self, manifest: &mut Vec<Self>, automatic: bool) -> bool {
+        if automatic
+            && let Some(last) = manifest.last()
+            && last.aggregate() == self.aggregate()
+        {
+            return false;
+        }
+        self.id = manifest.last().map_or(1, |last| last.id + 1);
+        manifest.push(self.clone());
+        true
+    }
 }
 
 fn utf8(path: &Path) -> io::Result<&str> {
@@ -238,13 +262,70 @@ impl History {
         label: Option<String>,
         pinned: bool,
     ) -> io::Result<Snapshot> {
-        self.record(trigger, label, pinned, false, usize::MAX)
+        self.record(
+            trigger,
+            label,
+            pinned,
+            trigger != Trigger::Checkpoint,
+            usize::MAX,
+        )
+    }
+
+    pub(crate) fn before_git_sync(&self) -> io::Result<()> {
+        let saved = self.record(
+            Trigger::Checkpoint,
+            Some("Before Git Sync".into()),
+            true,
+            true,
+            usize::MAX,
+        )?;
+        // A previously stored blob may have been damaged since its first capture.
+        for name in saved.files.keys() {
+            self.contents(&saved, name)?;
+        }
+        Ok(())
+    }
+
+    /// Keep the ordinary timeline text-only. Preserve assets and sources
+    /// outside its size/type filters alongside the pre-merge snapshot.
+    pub(crate) fn before_session_merge(
+        &self,
+        originals: &BTreeMap<String, Vec<u8>>,
+    ) -> io::Result<()> {
+        let saved = self.snapshot(
+            Trigger::PreRestore,
+            Some("Before isolated session write-back".into()),
+            true,
+        )?;
+        let extra = self.dir.join("session-backups").join(saved.id.to_string());
+        for (name, bytes) in originals {
+            if saved.files.get(name) == Some(&sha256(bytes)) {
+                if self.contents(&saved, name)?.as_bytes() != bytes {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            } else {
+                self.path(name)?;
+                // A repeated text snapshot may still have different excluded assets.
+                let mut path = extra.join(name);
+                if path.try_exists()? && fs::read(&path)? != *bytes {
+                    path = extra.join(sha256(bytes)).join(name);
+                }
+                fs::create_dir_all(path.parent().unwrap())?;
+                if !path.try_exists()? {
+                    crate::config::stage_file(&path, |f| f.write_all(bytes))?
+                        .persist_noclobber(&path)?;
+                }
+                if fs::read(path)? != *bytes {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn capture(&self, request: Capture, limit: usize) -> io::Result<()> {
         let (trigger, label, changed_only) = match request {
-            Capture::Open => (Trigger::Session, None, true),
-            Capture::Exit => (Trigger::Session, None, false),
+            Capture::Open | Capture::Exit => (Trigger::Session, None, true),
             Capture::Timer => (Trigger::Auto20m, None, true),
             Capture::Checkpoint(label) => (Trigger::Checkpoint, label, false),
         };
@@ -289,7 +370,16 @@ impl History {
             pinned: pinned || trigger == Trigger::Checkpoint,
             files: BTreeMap::new(),
         };
-        collect(&self.root, "", &blobs, &mut snapshot.files)?;
+        visit_files(&self.root, "", &mut |relative, path| {
+            let mut bytes = Vec::new();
+            File::open(path)?
+                .take(MAX_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 <= MAX_BYTES {
+                snapshot.files.insert(relative, store_blob(&blobs, &bytes)?);
+            }
+            Ok(())
+        })?;
         Ok(snapshot)
     }
 
@@ -298,6 +388,15 @@ impl History {
         temp.write_all(&serde_json::to_vec(manifest)?)?;
         temp.persist(self.dir.join("manifest.json"))?;
         Ok(())
+    }
+
+    pub fn working_files(&self) -> io::Result<std::collections::BTreeSet<String>> {
+        let mut files = std::collections::BTreeSet::new();
+        visit_files(&self.root, "", &mut |name, _| {
+            files.insert(name);
+            Ok(())
+        })?;
+        Ok(files)
     }
 
     pub fn path(&self, name: &str) -> io::Result<PathBuf> {
@@ -319,6 +418,10 @@ impl History {
     }
 
     pub fn contents(&self, version: &Snapshot, name: &str) -> io::Result<String> {
+        String::from_utf8(self.bytes(version, name)?)
+            .map_err(|_| io::Error::other("Non-UTF-8 snapshot file"))
+    }
+    pub(crate) fn bytes(&self, version: &Snapshot, name: &str) -> io::Result<Vec<u8>> {
         let hash = version
             .files
             .get(name)
@@ -327,11 +430,11 @@ impl History {
             return Err(io::Error::other("Invalid snapshot hash"));
         }
         let file = File::open(self.dir.join("blobs").join(format!("{hash}.zlib")))?;
-        let mut text = String::new();
+        let mut text = Vec::new();
         flate2::read::ZlibDecoder::new(file)
             .take(MAX_BYTES + 1)
-            .read_to_string(&mut text)?;
-        if text.len() as u64 > MAX_BYTES || sha256(text.as_bytes()) != *hash {
+            .read_to_end(&mut text)?;
+        if text.len() as u64 > MAX_BYTES || sha256(&text) != *hash {
             return Err(io::Error::other("Damaged snapshot file"));
         }
         Ok(text)
@@ -342,6 +445,18 @@ impl History {
         version: &Snapshot,
         only: Option<&str>,
         edits: &BTreeMap<String, String>,
+        reload: impl FnMut(&str, &str),
+    ) -> io::Result<()> {
+        self.restore_with(version, only, edits, None, None, reload)
+    }
+
+    pub(crate) fn restore_with(
+        &self,
+        version: &Snapshot,
+        only: Option<&str>,
+        edits: &BTreeMap<String, String>,
+        replacement: Option<String>,
+        reviewed: Option<&crate::sync::paths::DiskRevision>,
         mut reload: impl FnMut(&str, &str),
     ) -> io::Result<()> {
         let _lock = self.writer_lock()?;
@@ -368,15 +483,21 @@ impl History {
         }
         let mut backup = self.snapshot_data(Trigger::PreRestore, None, false)?;
         for (name, path, _) in &planned {
+            if let Some(revision) = reviewed
+                && !revision.matches(name)
+            {
+                return Err(io::Error::other(
+                    "File changed on disk. Reload the comparison.",
+                ));
+            }
             if path.try_exists()? && !backup.files.contains_key(*name) {
                 return Err(io::Error::other(format!("Cannot back up {name}")));
             }
         }
         let mut manifest = self.snapshots()?;
-        backup.id = manifest.last().map_or(1, |last| last.id + 1);
-        manifest.push(backup.clone());
+        let mut changed = backup.append(&mut manifest, true);
+        let disk_index = manifest.len() - 1;
         if !edits.is_empty() {
-            backup.id += 1;
             backup.label = Some("Unsaved edits".into());
             for (name, text) in edits {
                 if text.len() as u64 > MAX_BYTES {
@@ -387,21 +508,25 @@ impl History {
                     store_blob(&self.dir.join("blobs"), text.as_bytes())?,
                 );
             }
-            manifest.push(backup);
+            changed |= backup.append(&mut manifest, true);
         }
         // An existing content-addressed blob can be corrupt even after a successful capture.
         for (name, _, _) in &planned {
-            for saved in manifest
-                .iter()
-                .rev()
-                .take(if edits.is_empty() { 1 } else { 2 })
-            {
+            for saved in &manifest[disk_index..] {
                 if saved.files.contains_key(*name) {
                     self.contents(saved, name)?;
                 }
             }
         }
-        self.publish(&manifest)?;
+        if let Some(text) = replacement {
+            if planned.len() != 1 || text.len() as u64 > MAX_BYTES {
+                return Err(io::Error::other("Invalid hunk restore"));
+            }
+            planned[0].2 = text;
+        }
+        if changed {
+            self.publish(&manifest)?;
+        }
         for (name, path, text) in planned {
             let parent = path.parent().unwrap();
             fs::create_dir_all(parent)?;
@@ -411,7 +536,11 @@ impl History {
                 tmp.as_file()
                     .set_permissions(path.metadata()?.permissions())?;
             }
-            tmp.persist(&path)?;
+            crate::sync::paths::publish_checked(
+                &path,
+                Some(tmp),
+                manifest[disk_index].files.get(name).map(String::as_str),
+            )?;
             reload(name, &text);
         }
         Ok(())
@@ -429,17 +558,10 @@ impl History {
         let blobs = self.dir.join("blobs");
         let mut manifest = self.snapshots()?;
         let mut snapshot = self.snapshot_data(trigger, label, pinned)?;
-        snapshot.id = manifest.last().map_or(1, |last| last.id + 1);
-        let unchanged = if changed_only
-            && let Some(last) = manifest.last()
-            && last.files == snapshot.files
-        {
-            snapshot = last.clone();
-            true
-        } else {
-            manifest.push(snapshot.clone());
-            false
-        };
+        let unchanged = !snapshot.append(&mut manifest, changed_only);
+        if unchanged {
+            snapshot.clone_from(manifest.last().unwrap());
+        }
         let mut excess = manifest
             .iter()
             .filter(|s| !s.pinned)
@@ -489,11 +611,10 @@ fn store_blob(blobs: &Path, bytes: &[u8]) -> io::Result<String> {
     Ok(hash)
 }
 
-fn collect(
+fn visit_files(
     dir: &Path,
     prefix: &str,
-    blobs: &Path,
-    files: &mut BTreeMap<String, String>,
+    visit: &mut impl FnMut(String, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -510,7 +631,7 @@ fn collect(
             {
                 continue;
             }
-            collect(&path, &format!("{prefix}{name}/"), blobs, files)?;
+            visit_files(&path, &format!("{prefix}{name}/"), visit)?;
         } else if kind.is_file()
             && path
                 .extension()
@@ -523,16 +644,9 @@ fn collect(
                 })
             && entry.metadata()?.len() <= MAX_BYTES
         {
-            let mut bytes = Vec::new();
-            File::open(&path)?
-                .take(MAX_BYTES + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > MAX_BYTES {
-                continue;
-            }
-            let hash = store_blob(blobs, &bytes)?;
             let name = entry.file_name();
-            files.insert(format!("{prefix}{}", utf8(Path::new(&name))?), hash);
+            let relative = format!("{prefix}{}", utf8(Path::new(&name))?);
+            visit(relative, &path)?;
         }
     }
     Ok(())
@@ -549,6 +663,29 @@ mod tests {
         fs::create_dir(&project).unwrap();
         let history = History::in_cache(&project, tmp.path()).unwrap();
         (tmp, history)
+    }
+
+    #[test]
+    fn canonical_projects_never_share_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["a", "b"] {
+            let root = tmp.path().join(name).join("ç ã é 😀");
+            fs::create_dir_all(root.join(".git")).unwrap();
+            fs::write(root.join("main.tex"), name).unwrap();
+            let history = History::in_cache(&root, tmp.path()).unwrap();
+            assert!(history.snapshots().unwrap().is_empty());
+            history
+                .snapshot(Trigger::Checkpoint, Some(name.into()), true)
+                .unwrap();
+        }
+        for name in ["a", "b"] {
+            let root = tmp.path().join(name).join("ç ã é 😀").join(".");
+            let history = History::in_cache(&root, tmp.path()).unwrap();
+            let versions = history.snapshots().unwrap();
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0].label.as_deref(), Some(name));
+            assert_eq!(history.contents(&versions[0], "main.tex").unwrap(), name);
+        }
     }
 
     #[test]
@@ -592,6 +729,44 @@ mod tests {
             History::new(&h.root).unwrap().dir.parent().unwrap(),
             crate::config::cache_dir().join("history")
         );
+    }
+
+    #[test]
+    fn restore_hunk_then_file_preserves_both_safety_snapshots() {
+        let (_tmp, h) = fixture();
+        let name = "main.tex";
+        let path = h.root.join(name);
+        let old = "ç ã é 🦀\nkeep\nold\n";
+        let current = "new\r\nkeep\r\nother\r\n";
+        fs::write(&path, old).unwrap();
+        let version = h.snapshot(Trigger::Checkpoint, None, true).unwrap();
+        fs::write(&path, current).unwrap();
+        let doc = crate::diff::DiffDocument::history(
+            name,
+            "snapshot".into(),
+            old.as_bytes(),
+            current.as_bytes(),
+        );
+        h.restore_with(
+            &version,
+            Some(name),
+            &BTreeMap::new(),
+            Some(doc.restore_hunk(0).unwrap()),
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        let partial = "ç ã é 🦀\r\nkeep\r\nother\r\n";
+        assert_eq!(fs::read_to_string(&path).unwrap(), partial);
+        h.restore(&version, Some(name), &BTreeMap::new(), |_, _| {})
+            .unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), old);
+        let saved = h.snapshots().unwrap();
+        for (snapshot, text) in saved[1..].iter().zip([current, partial]) {
+            assert_eq!(snapshot.trigger, Trigger::PreRestore);
+            assert_eq!(h.contents(snapshot, name).unwrap(), text);
+        }
+        assert_eq!(saved.len(), 3);
     }
 
     #[test]
@@ -694,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_timer_and_reopen_skip_but_exit_always_records() {
+    fn idle_timer_reopen_and_exit_skip_unchanged_files() {
         let (_tmp, history) = fixture();
         let path = history.root.join("main.tex");
         fs::write(&path, "one").unwrap();
@@ -711,14 +886,42 @@ mod tests {
         let versions = history.snapshots().unwrap();
         assert_eq!(
             versions.iter().map(|s| s.trigger).collect::<Vec<_>>(),
-            [
-                Trigger::Session,
-                Trigger::Auto20m,
-                Trigger::Auto20m,
-                Trigger::Session
-            ]
+            [Trigger::Session, Trigger::Auto20m, Trigger::Auto20m]
         );
         assert!(versions[2].files.is_empty());
+    }
+
+    #[test]
+    fn automatic_snapshots_compare_paths_and_raw_bytes_across_triggers() -> io::Result<()> {
+        let (_tmp, h) = fixture();
+        let path = h.root.join("ç ã é 🦀.tex");
+        fs::write(&path, "ç ã é 🦀\r\n")?;
+        let first = h.snapshot(Trigger::Session, None, false)?;
+        assert_eq!(h.snapshot(Trigger::PreRestore, None, false)?, first);
+        h.restore(&first, None, &BTreeMap::new(), |_, _| {})?;
+        h.before_git_sync()?;
+        let mut excluded = BTreeMap::from([("figure.png".into(), vec![0, 1])]);
+        h.before_session_merge(&excluded)?;
+        h.before_session_merge(&excluded)?;
+        excluded.insert("figure.png".into(), vec![0, 2]);
+        h.before_session_merge(&excluded)?;
+        assert_eq!(h.snapshots()?, [first]);
+        for _ in 0..2 {
+            h.capture(Capture::Checkpoint(Some("Before Git Sync".into())), 20)?;
+            h.before_git_sync()?;
+        }
+        assert_eq!(h.snapshots()?.len(), 3);
+        fs::write(&path, "ç ã é 🦀\n")?;
+        h.before_git_sync()?;
+        fs::write(&path, "other\n")?;
+        h.before_session_merge(&BTreeMap::new())?;
+        fs::rename(&path, h.root.join("main.tex"))?;
+        h.capture(Capture::Exit, 20)?;
+        let saved = h.snapshots()?;
+        assert_eq!(saved.len(), 6);
+        assert!(saved[1..5].iter().all(|s| s.pinned));
+        assert!(!saved[0].pinned && !saved[5].pinned);
+        Ok(())
     }
 
     #[test]
@@ -728,7 +931,9 @@ mod tests {
         history
             .capture(Capture::Checkpoint(label.clone()), 1)
             .unwrap();
+        fs::write(history.root.join("main.tex"), "one").unwrap();
         history.capture(Capture::Exit, 1).unwrap();
+        fs::write(history.root.join("main.tex"), "two").unwrap();
         history.capture(Capture::Exit, 1).unwrap();
         let versions = history.snapshots().unwrap();
         assert_eq!(versions.len(), 2);
@@ -782,7 +987,7 @@ mod tests {
             .unwrap();
         let next = history.snapshot(Trigger::Auto20m, None, false).unwrap();
         assert_eq!(first.files, next.files);
-        assert_ne!(first.id, next.id);
+        assert_eq!(first.id, next.id);
         assert_eq!(fs::read_dir(blobs).unwrap().count(), 1);
         assert_eq!(
             path.metadata().unwrap().modified().unwrap(),
@@ -801,6 +1006,7 @@ mod tests {
         let first = history
             .snapshot(Trigger::Checkpoint, Some("revisão".into()), true)
             .unwrap();
+        fs::write(history.root.join("main.tex"), "changed").unwrap();
         let next = history.snapshot(Trigger::PreRestore, None, false).unwrap();
         let reopened = History::in_cache(&history.root.join("."), tmp.path()).unwrap();
         assert_eq!(reopened.snapshots().unwrap(), [first, next]);

@@ -15,32 +15,7 @@ pub enum BufferKind {
     Recipes,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum LineEnding {
-    Lf,
-    Crlf,
-}
-
-impl LineEnding {
-    fn detect(text: &str) -> Option<Self> {
-        text.split_once('\n').map(|(first, _)| {
-            if first.ends_with('\r') {
-                Self::Crlf
-            } else {
-                Self::Lf
-            }
-        })
-    }
-
-    fn render(self, text: &str) -> std::borrow::Cow<'_, str> {
-        let lf = fragment_lf(text);
-        if self == Self::Crlf && lf.contains('\n') {
-            lf.replace('\n', "\r\n").into()
-        } else {
-            lf
-        }
-    }
-}
+pub use crate::sync::contract::LineEnding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MutationOrigin {
@@ -201,6 +176,9 @@ impl DocumentBuffer {
             false
         });
         error.map_or(Ok(()), Err)
+    }
+    pub(crate) fn saved_text(&self) -> &Rope {
+        &self.saved
     }
     pub fn save_to(&mut self, path: PathBuf) -> io::Result<()> {
         let _writer = crate::collab::writer::ProjectWriter::local(&path)?;
