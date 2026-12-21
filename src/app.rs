@@ -6896,10 +6896,25 @@ mod tests {
         }
     }
 
+    fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
+        // On macOS Ctrl is reserved for Emacs-style cursor movement.
+        let mac = os == egui::os::OperatingSystem::Mac;
+        Modifiers {
+            command: true,
+            mac_cmd: mac,
+            ctrl: !mac,
+            ..Modifiers::NONE
+        }
+    }
+
     #[test]
     fn settings_search_paints_caret_and_owns_editing_in_vim() {
-        for style in ["tui", "modern_gui"] {
+        use egui::os::OperatingSystem;
+        for (style, os) in ["tui", "modern_gui"].into_iter().flat_map(|style| {
+            [OperatingSystem::Mac, OperatingSystem::Windows].map(|os| (style, os))
+        }) {
             let ctx = Context::default();
+            ctx.set_os(os);
             let mut app = Texterm::new(
                 &eframe::CreationContext::_new_kittest(ctx.clone()),
                 Config {
@@ -6968,7 +6983,12 @@ mod tests {
                     && visible.width() >= 1.
                     && visible.height() >= field.height() * 0.5
             }));
-            let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+            let command = text_edit_command(os);
+            let word = if os == OperatingSystem::Mac {
+                Modifiers::ALT
+            } else {
+                command
+            };
             let range = || {
                 assert_eq!(ctx.memory(|m| m.focused()), Some(id));
                 egui::TextEdit::load_state(&ctx, id)
@@ -6991,12 +7011,12 @@ mod tests {
                 run(vec![pressed(key, Modifiers::NONE)]);
                 assert_eq!(usize::from(range().primary.index), index);
             }
-            run(vec![pressed(Key::ArrowLeft, ctrl)]);
+            run(vec![pressed(Key::ArrowLeft, word)]);
             let left = usize::from(range().primary.index);
             assert!(left < 6);
-            run(vec![pressed(Key::ArrowRight, ctrl)]);
+            run(vec![pressed(Key::ArrowRight, word)]);
             assert!(usize::from(range().primary.index) > left);
-            run(vec![pressed(Key::A, ctrl)]);
+            run(vec![pressed(Key::A, command)]);
             let selected = range().as_sorted_char_range();
             assert_eq!(usize::from(selected.start)..usize::from(selected.end), 0..7);
             let copy = run(vec![Event::Copy]);
@@ -9880,13 +9900,7 @@ Second page.
                 repeat: false,
                 modifiers,
             };
-            // On macOS Ctrl is reserved for Emacs-style cursor movement.
-            let command = Modifiers {
-                command: true,
-                mac_cmd: os == OperatingSystem::Mac,
-                ctrl: os != OperatingSystem::Mac,
-                ..Modifiers::NONE
-            };
+            let command = text_edit_command(os);
             frame(&mut app, true, vec![]);
             app.focus_editor = true;
             let (text, _) = frame(
