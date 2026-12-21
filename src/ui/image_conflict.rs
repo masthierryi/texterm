@@ -13,50 +13,54 @@ pub fn show(
     heading: &str,
     config: &crate::config::Config,
 ) -> Option<Decision> {
-    let frame = egui::Frame::new()
-        .fill(ctx.global_style().visuals.window_fill)
-        .inner_margin(14)
-        .corner_radius(6);
-    let modal = egui::Modal::new("image_conflict".into())
-        .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width((ctx.viewport_rect().width() - 50.).clamp(230., 405.));
-            ui.heading(heading);
+    use super::dialogs::*;
+    let modal = modal_shell(ctx, config, "image_conflict", heading, |ui| {
+        modal_callout(ui, config, true, |ui| {
+            ui.label("Existing item");
             ui.monospace(&c.relative);
-            ui.add_space(4.);
-            ui.label(&s.rename_image);
-            let enter = !c.focus && ui.input(|i| i.key_pressed(Key::Enter));
-            let mut field = egui::TextEdit::singleline(&mut c.filename)
-                .desired_width(ui.available_width())
-                .show(ui);
-            if std::mem::take(&mut c.focus) {
-                field.response.request_focus();
-                let end = std::path::Path::new(&c.filename)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .chars()
-                    .count();
-                field
-                    .state
-                    .cursor
-                    .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(end))));
-                field.state.store(ctx, field.response.id);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if super::widgets::tool_text(ui, config, &s.new_image_name).clicked() || enter {
-                    return Some(Decision::Rename(c.filename.clone()));
-                }
-                if super::widgets::tool_text(ui, config, &s.overwrite).clicked() {
-                    return Some(Decision::Overwrite);
-                }
-                if super::widgets::tool_text(ui, config, &s.cancel_image).clicked() {
-                    return Some(Decision::Cancel);
-                }
-                None
-            })
-            .inner
         });
+        ui.label(s.rename_image.trim_end_matches(" (Enter)"));
+        let mut field = egui::TextEdit::singleline(&mut c.filename)
+            .id_salt("conflict_filename")
+            .desired_width(ui.available_width())
+            .show(ui);
+        let enter =
+            !c.focus && field.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if std::mem::take(&mut c.focus) {
+            field.response.request_focus();
+            let end = std::path::Path::new(&c.filename)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .chars()
+                .count();
+            field
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(end))));
+            field.state.store(ctx, field.response.id);
+        }
+        let action = Footer {
+            danger: &s.overwrite,
+            cancel: &s.cancel_image,
+            primary: &s.new_image_name,
+            enter: true,
+            esc: true,
+            ..Default::default()
+        }
+        .modal_footer(ui, config);
+        if enter || action == Some(Choice::Primary) {
+            Some(Decision::Rename(c.filename.clone()))
+        } else {
+            action.map(|a| {
+                if a == Choice::Danger {
+                    Decision::Overwrite
+                } else {
+                    Decision::Cancel
+                }
+            })
+        }
+    });
     if modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
         Some(Decision::Cancel)
     } else {

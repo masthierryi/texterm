@@ -1,4 +1,5 @@
 pub mod ai_panel;
+pub mod dialogs;
 pub(crate) mod diff_view;
 pub mod file_icons;
 pub mod git_modal;
@@ -12,9 +13,11 @@ pub mod problems_panel;
 pub mod project_tree;
 pub mod settings_modal;
 pub mod snippets_modal;
+pub(crate) mod split;
 pub mod status_bar;
 pub mod styles;
 pub mod tabs;
+pub mod welcome;
 pub mod widgets;
 pub mod window_controls;
 use crate::i18n::Strings;
@@ -26,6 +29,13 @@ pub struct Find {
     focused: bool,
 }
 impl Find {
+    pub fn had_focus(ctx: &egui::Context) -> bool {
+        ctx.memory(|m| {
+            m.had_focus_last_frame(egui::Id::new("find_query"))
+                || m.had_focus_last_frame(egui::Id::new("find_replacement"))
+        })
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -38,6 +48,7 @@ impl Find {
         ui.horizontal_wrapped(|ui| {
             let query = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .id(egui::Id::new("find_query"))
                     .hint_text(&s.find)
                     .desired_width(125.),
             );
@@ -47,6 +58,7 @@ impl Find {
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.replacement)
+                    .id(egui::Id::new("find_replacement"))
                     .hint_text(&s.replace)
                     .desired_width(125.),
             );
@@ -81,7 +93,9 @@ impl Find {
                 } else {
                     b.selection = None;
                 }
-                query.request_focus();
+                if !query.has_focus() {
+                    query.request_focus();
+                }
             }
         });
         close

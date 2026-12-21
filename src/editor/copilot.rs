@@ -27,7 +27,9 @@ impl Target {
     }
     fn context(&self) -> String {
         let mut text = String::new();
-        let start = self.source.char_to_line(self.cursor).saturating_sub(40);
+        let start = self
+            .source
+            .char_to_line(ai::context_range(&self.source, self.cursor).start);
         for line in self.source.lines().take(start) {
             let line = line.to_string();
             let trimmed = line.trim_start();
@@ -39,7 +41,7 @@ impl Target {
                 text.push('\n');
             }
         }
-        text.push_str(&ai::window(&self.source, self.cursor, 40, 10));
+        text.push_str(&ai::window(&self.source, self.cursor));
         text
     }
 }
@@ -204,7 +206,7 @@ mod tests {
         cp.schedule(&b, false);
         let context = cp.target.as_ref().unwrap().context();
         assert!(context.starts_with("\\usepackage{x}\nl20\n"));
-        assert!(context.ends_with("l70\n"));
+        assert!(context.ends_with("l80\n"));
         assert!(context.contains("<CURSOR>l60"));
         cp.suggestion = continuation(" first\nsecond\nthird");
         assert_eq!(cp.suggestion.as_deref(), Some(" first\nsecond"));

@@ -136,35 +136,6 @@ pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Pal
         .line_segment(edge, Stroke::new(width, palette.border));
 }
 
-pub fn splitter(ui: &Ui, id: egui::Id, grip: egui::Rect, cursor: egui::CursorIcon) -> bool {
-    let response = ui.interact(grip, id, egui::Sense::drag());
-    if response.hovered() || response.is_pointer_button_down_on() || ui.rect_contains_pointer(grip)
-    {
-        ui.ctx().set_cursor_icon(cursor);
-    }
-    // A move may arrive in the same frame as the press, already outside the grip.
-    let press = ui.input(|i| {
-        i.events.iter().find_map(|event| match event {
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                ..
-            } => Some(*pos),
-            _ => None,
-        })
-    });
-    response.drag_started_by(egui::PointerButton::Primary)
-        || press.is_some_and(|pos| {
-            grip.contains(pos)
-                && ui.clip_rect().contains(pos)
-                && ui
-                    .ctx()
-                    .layer_id_at(pos)
-                    .is_none_or(|layer| layer == ui.layer_id())
-        })
-}
-
 /// A small on/off indicator inside a toolbar button whose left edge is
 /// near `center`; returns the x where the indicator ends.
 pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
@@ -297,7 +268,7 @@ pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &st
         ui.data_mut(|data| data.insert_temp(id, expanded));
     }
     if !expanded {
-        response.on_hover_text(help);
+        response.on_hover_text(egui::RichText::new(help).color(palette.muted));
     }
     expanded
 }
@@ -392,14 +363,21 @@ fn text_button(
     );
     let (rect, response) = button_shape(ui, c, text.size().x + 14., kind, selected);
     if let Some(color) = tint {
-        ui.painter()
-            .rect_filled(rect.shrink(2.), 2., color.gamma_multiply(0.16));
+        ui.painter().rect_stroke(
+            rect,
+            style.button_radius(c),
+            (1., color),
+            egui::StrokeKind::Inside,
+        );
     }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    ui.painter()
-        .galley(rect.center() - text.size() * 0.5, text, color);
+    ui.painter().galley(
+        rect.center() - text.size() * 0.5,
+        text,
+        tint.unwrap_or(color),
+    );
     response
 }
 
@@ -586,6 +564,16 @@ pub fn option_row(
     highlighted: Option<bool>,
     family: Option<egui::FontFamily>,
 ) -> Response {
+    described_row(ui, label, false, selected, highlighted, family)
+}
+pub fn described_row(
+    ui: &mut Ui,
+    label: &str,
+    default: bool,
+    selected: bool,
+    highlighted: Option<bool>,
+    family: Option<egui::FontFamily>,
+) -> Response {
     let (rect, r) = row_rect(ui);
     let highlighted = highlighted.unwrap_or_else(|| r.hovered());
     let (style, palette) = active_style(ui);
@@ -597,11 +585,27 @@ pub fn option_row(
         font.family = family.clone();
         text = text.family(family);
     }
-    paint_row_text(ui, rect, &look, text.into(), &font);
+    let mut text_rect = rect;
+    if default {
+        let tag = if style.terminal_labels() {
+            "[default]"
+        } else {
+            "default"
+        };
+        let tag_rect = ui.painter().text(
+            rect.right_center() - egui::vec2(ui.spacing().button_padding.x, 0.),
+            egui::Align2::RIGHT_CENTER,
+            tag,
+            egui::TextStyle::Small.resolve(ui.style()),
+            look.text,
+        );
+        text_rect.max.x = tag_rect.left() - ui.spacing().button_padding.x;
+    }
+    paint_row_text(ui, text_rect, &look, text.into(), &font);
     r.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
-    r
+    r.on_hover_text(label)
 }
 
 /// A dropdown list drawn by the active style for `button`, navigable with the
@@ -611,68 +615,87 @@ pub fn options_popup(
     labels: &[&str],
     selected: Option<usize>,
     width: f32,
+    default: Option<usize>,
+    describe: impl Fn(usize) -> String,
 ) -> Option<usize> {
     let ctx = button.ctx.clone();
-    let (style, palette) = active_style_in(&ctx);
+
     let cursor_id = button.id.with("options_cursor");
     let last = labels.len().saturating_sub(1);
     let mut chosen = None;
-    let popup = egui::Popup::menu(button)
-        .width(width)
-        .frame(style.popup_frame(&ctx.global_style(), palette))
-        .show(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.;
-            let width = width.max(rows_width(ui, labels.iter().copied()) + 12.);
-            let mut cursor = ui
-                .data(|d| d.get_temp::<usize>(cursor_id))
-                .unwrap_or(selected.unwrap_or(0))
-                .min(last);
-            let (up, down, enter) = ui.input_mut(|i| {
+    let popup = dropdown(button).width(width).show(|ui| {
+        dropdown_spacing(ui);
+        let default_width = default.and_then(|i| labels.get(i)).map_or(0., |label| {
+            rows_width(ui, [*label]) + label_width(ui, ["[default]"].into_iter(), 12.)
+        });
+        let width = width
+            .max(rows_width(ui, labels.iter().copied()).max(default_width) + 12.)
+            .min(ctx.content_rect().width() - ui.spacing().window_margin.sum().x);
+        let mut cursor = ui
+            .data(|d| d.get_temp::<usize>(cursor_id))
+            .unwrap_or(selected.unwrap_or(0))
+            .min(last);
+        let (up, down, enter) = if ctx.text_edit_focused() {
+            (false, false, false)
+        } else {
+            ui.input_mut(|i| {
                 (
                     i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
                     i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                     i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
                 )
-            });
-            if up {
-                cursor = cursor.saturating_sub(1);
-            }
-            if down {
-                cursor = (cursor + 1).min(last);
-            }
-            let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
-            let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
-            ui.set_width(inner);
-            egui::ScrollArea::vertical()
-                .max_height(240.)
-                .show(ui, |ui| {
-                    ui.set_width((inner - 12.).max(32.));
-                    for (index, label) in labels.iter().enumerate() {
-                        let row = option_row(
-                            ui,
-                            label,
-                            selected == Some(index),
-                            Some(index == cursor),
-                            None,
-                        );
-                        if row.hovered() && moved {
-                            cursor = index;
-                        }
-                        if (up || down) && index == cursor {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() || enter && index == cursor {
-                            chosen = Some(index);
-                            ui.close();
-                        }
+            })
+        };
+        if up {
+            cursor = cursor.saturating_sub(1);
+        }
+        if down {
+            cursor = (cursor + 1).min(last);
+        }
+        let moved =
+            ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.smooth_scroll_delta.y != 0.);
+        let keyboard =
+            up || down || (!moved && ui.data(|d| d.get_temp::<bool>(cursor_id)).unwrap_or(false));
+        ui.data_mut(|d| d.insert_temp(cursor_id, keyboard));
+        let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
+        ui.set_width(inner);
+        egui::ScrollArea::vertical()
+            .max_height(240.)
+            .show(ui, |ui| {
+                ui.set_width((inner - 12.).max(32.));
+                for (index, label) in labels.iter().enumerate() {
+                    let row = described_row(
+                        ui,
+                        label,
+                        default == Some(index),
+                        selected == Some(index),
+                        Some(index == cursor),
+                        None,
+                    );
+                    if row.hovered() && !keyboard {
+                        cursor = index;
                     }
-                });
-            ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
-        });
+                    if (up || down) && index == cursor {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() || enter && index == cursor {
+                        chosen = Some(index);
+                        ui.close();
+                    }
+                }
+            });
+        if !labels.is_empty() {
+            description(ui, describe(cursor));
+        }
+        ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
+    });
     match popup {
         // Keys belong to the list while it is open, not to the button.
         Some(_) => ctx.memory_mut(|m| m.surrender_focus(button.id)),
-        None => ctx.data_mut(|d| d.remove::<usize>(cursor_id)),
+        None => ctx.data_mut(|d| {
+            d.remove::<usize>(cursor_id);
+            d.remove::<bool>(cursor_id);
+        }),
     }
     chosen
 }
@@ -754,6 +777,14 @@ fn endpoint_label(url: &str) -> &'static str {
     }
 }
 
+pub fn chat_mode(c: &crate::config::Config) -> &'static str {
+    if endpoint_label(&c.ai_base_url) == "Remote API" {
+        "Remote API"
+    } else {
+        "Local"
+    }
+}
+
 pub fn endpoint_badge(ui: &mut Ui, c: &crate::config::Config) {
     ui.label(
         egui::RichText::new(endpoint_label(&c.ai_base_url))
@@ -806,6 +837,22 @@ impl Models {
         model: &mut String,
         width: f32,
     ) -> bool {
+        let width = width - tool_width(ui, c, &s.ai_refresh) - ui.spacing().item_spacing.x;
+        let changed = self.field(ui, c, s, model, width, true);
+        if tool_text(ui, c, &s.ai_refresh).clicked() {
+            self.refresh(ui.ctx(), c);
+        }
+        changed
+    }
+    pub fn field(
+        &mut self,
+        ui: &mut Ui,
+        c: &crate::config::Config,
+        s: &crate::i18n::Strings,
+        model: &mut String,
+        width: f32,
+        show_usage: bool,
+    ) -> bool {
         if self.source != c.ai_base_url {
             self.models.clear();
             self.pending = None;
@@ -817,8 +864,7 @@ impl Models {
             self.models = models.unwrap_or_default();
             self.pending = None;
         }
-        let refresh_width = tool_width(ui, c, &s.ai_refresh);
-        let width = (width - refresh_width - ui.spacing().item_spacing.x).max(24.);
+        let width = width.max(24.);
         let badge = |id: &str, free: Option<bool>| {
             let stats = crate::integrations::ai::usage(id);
             let n = stats.prompt_tokens + stats.completion_tokens;
@@ -847,21 +893,30 @@ impl Models {
             )
         };
         let label = badge(model, self.models.get(model).copied());
-        let button = dropdown_button(ui, &label, width).on_hover_text(&label);
+        let button = dropdown_button(ui, if show_usage { &label } else { model }, width)
+            .on_hover_text(&label);
         let mut changed = false;
-        egui::Popup::menu(&button)
+        dropdown(&button)
             .width(420_f32.min(ui.ctx().content_rect().width() - 24.))
             .show(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
+                dropdown_spacing(ui);
                 if self.pending.is_some() {
                     ui.weak(&s.ai_loading);
                 } else if self.models.is_empty() {
                     ui.weak(&s.ai_offline);
                 }
                 ui.label(&s.ai_custom);
-                changed |= ui
-                    .add(egui::TextEdit::singleline(model).desired_width(f32::INFINITY))
-                    .changed();
+                let custom = ui.add(
+                    egui::TextEdit::singleline(model)
+                        .id_salt("custom_model")
+                        .desired_width(f32::INFINITY),
+                );
+                changed |= custom.changed();
+                if custom.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    ui.close();
+                }
+                let mut preview = model.clone();
+                let default = crate::config::Config::default().ai_model;
                 egui::ScrollArea::vertical().max_height(220.).show_rows(
                     ui,
                     row_height(ui),
@@ -869,10 +924,12 @@ impl Models {
                     |ui, range| {
                         for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
                             let name = badge(id, Some(*free));
-                            if option_row(ui, &name, id == model, None, None)
-                                .on_hover_text(&name)
-                                .clicked()
-                            {
+                            let row =
+                                described_row(ui, &name, *id == default, id == model, None, None);
+                            if row.hovered() {
+                                preview.clone_from(id);
+                            }
+                            if row.clicked() {
                                 *model = id.clone();
                                 changed = true;
                                 ui.close();
@@ -880,10 +937,11 @@ impl Models {
                         }
                     },
                 );
+                description(
+                    ui,
+                    format!("Send AI requests to the configured provider using {preview}."),
+                );
             });
-        if tool_text(ui, c, &s.ai_refresh).clicked() {
-            self.refresh(ui.ctx(), c);
-        }
         changed
     }
 }
@@ -1019,4 +1077,104 @@ fn every_row_family_shares_the_style_row_height() {
         // The shortcut column adds room instead of overlapping the label.
         assert!(widths.0 > widths.1 + 24., "{widths:?}");
     }
+}
+
+pub fn dropdown(button: &Response) -> egui::Popup<'_> {
+    let (style, p) = active_style_in(&button.ctx);
+    egui::Popup::menu(button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(
+            style
+                .popup_frame(&button.ctx.global_style(), p)
+                .stroke((1., p.border)),
+        )
+}
+pub fn dropdown_spacing(ui: &mut Ui) {
+    let (style, _) = active_style(ui);
+    ui.spacing_mut().item_spacing.y = if style.terminal_labels() {
+        1.
+    } else {
+        row_height(ui) * 0.12
+    };
+}
+pub fn divider(ui: &mut Ui) {
+    let (_, p) = active_style(ui);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), row_height(ui) * 0.35),
+        egui::Sense::hover(),
+    );
+    pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+}
+pub fn description(ui: &mut Ui, text: String) {
+    divider(ui);
+    ui.add(egui::Label::new(text).wrap());
+}
+
+#[test]
+fn dropdown_hover_description_and_selection() {
+    use egui::{Event, PointerButton, Pos2};
+    let ctx = egui::Context::default();
+    let frame = |events| {
+        let mut chosen = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let button = dropdown_button(ui, "Select", 240.);
+                if let Some(i) = options_popup(
+                    &button,
+                    &["Alpha", "ç ã é 😀"],
+                    Some(0),
+                    240.,
+                    Some(0),
+                    |i| format!("Description {i}"),
+                ) {
+                    chosen = Some(i);
+                }
+            },
+        );
+        out.textures_delta.clear();
+        let labels = out
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    Some((t.galley.text().to_owned(), t.pos + egui::vec2(3., 4.)))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        (chosen, labels)
+    };
+    let click = |pos: Pos2| {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![Event::PointerMoved(pos), button(true), button(false)])
+    };
+    let locate = |label: &str| {
+        frame(vec![])
+            .1
+            .into_iter()
+            .find(|(s, _)| s == label)
+            .unwrap()
+            .1
+    };
+    frame(vec![]);
+    click(locate("Select"));
+    frame(vec![]);
+    let pos = locate("ç ã é 😀");
+    let (_, labels) = frame(vec![Event::PointerMoved(pos)]);
+    assert!(
+        labels.iter().any(|(s, _)| s == "Description 1"),
+        "{labels:?}"
+    );
+    assert_eq!(click(pos).0, Some(1));
+    assert!(!frame(vec![]).1.iter().any(|(s, _)| s == "Alpha"));
 }

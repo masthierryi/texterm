@@ -116,8 +116,8 @@ impl Review {
         false
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> bool {
-        ui.heading("Isolated session copy");
+    fn show(&mut self, ui: &mut egui::Ui, c: &Config) -> bool {
+        use crate::ui::dialogs::*;
         if let Some(path) = &self.original {
             ui.label(path.display().to_string());
         }
@@ -138,47 +138,61 @@ impl Review {
         if !self.conflicts.is_empty() {
             for item in &self.conflicts {
                 ui.label(format!("{} · {}", item.name, item.reason));
-                if ui.button("Open comparison").clicked() {
+                if crate::ui::widgets::tool_text(ui, c, "Open comparison").clicked() {
                     self.open = Some(item.name.clone());
                     self.chooser = false;
                 }
             }
-            return ui.button("Resolve later").clicked();
+            return Footer {
+                cancel: "Resolve later",
+                ..Default::default()
+            }
+            .modal_footer(ui, c)
+            .is_some();
         }
         if self.discard {
-            ui.label("Permanently discard all remaining session edits?");
-            ui.label(self.dir.display().to_string());
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Discard session copy").clicked() {
-                    self.discard = false;
-                    self.recovering = false;
-                    self.run(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    self.discard = false;
+            modal_callout(ui, c, true, |ui| {
+                ui.label("Permanently discard all remaining session edits?");
+                ui.label(self.dir.display().to_string());
+            });
+            let choice = Footer {
+                danger: "Discard session copy",
+                cancel: "Cancel",
+                ..Default::default()
+            }
+            .modal_footer(ui, c);
+            if choice == Some(Choice::Danger) {
+                self.discard = false;
+                self.recovering = false;
+                self.run(true);
+            }
+            if choice == Some(Choice::Cancel) {
+                self.discard = false;
+            }
+        } else {
+            modal_callout(ui, c, true, |ui| {
+                ui.label("Unmerged session found");
+                ui.label(self.dir.display().to_string());
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
             });
-        } else {
-            ui.label("Unmerged session found");
-            ui.label(self.dir.display().to_string());
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().warn_fg_color, error);
+            let choice = Footer {
+                danger: "Discard",
+                cancel: "Later",
+                primary: "Recover",
+                blocked: self.original.is_none(),
+                ..Default::default()
             }
-            return ui
-                .horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(self.original.is_some(), egui::Button::new("Recover"))
-                        .clicked()
-                    {
-                        self.recovering = true;
-                        self.run(false);
-                    }
-                    if ui.button("Discard").clicked() {
-                        self.discard = true;
-                    }
-                    ui.button("Later").clicked()
-                })
-                .inner;
+            .modal_footer(ui, c);
+            if choice == Some(Choice::Primary) {
+                self.recovering = true;
+                self.run(false);
+            }
+            if choice == Some(Choice::Danger) {
+                self.discard = true;
+            }
+            return choice == Some(Choice::Cancel);
         }
         false
     }
@@ -363,9 +377,31 @@ impl Collaboration {
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "local app data/texterm/sessions/<project_hash>".into());
-            let label = format!("Target: isolated copy ({path})");
-            ui.add(egui::Label::new(&label).truncate())
-                .on_hover_text(label);
+            ui.label("Target: isolated copy");
+            crate::ui::dialogs::modal_callout(ui, c, false, |ui| {
+                let response = ui
+                    .add(
+                        egui::Label::new(egui::RichText::new(&path).monospace())
+                            .wrap()
+                            .selectable(true)
+                            .sense(egui::Sense::click_and_drag()),
+                    )
+                    .on_hover_text(&path);
+                let now = ui.input(|i| i.time);
+                if response.clicked() {
+                    ui.ctx().copy_text(path);
+                    ui.data_mut(|d| d.insert_temp(response.id, now + 1.5));
+                }
+                if ui
+                    .data(|d| d.get_temp::<f64>(response.id))
+                    .is_some_and(|until| until > now)
+                {
+                    ui.small("Copied");
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                } else {
+                    ui.small("Click to copy · Drag to select");
+                }
+            });
         } else {
             ui.label("Target: original folder");
             if self
@@ -422,20 +458,38 @@ impl Collaboration {
     }
 
     pub(crate) fn copy_dialog(&mut self, ctx: &egui::Context, c: &Config) -> bool {
-        let frame =
-            crate::ui::styles::active(c).modal_frame(&ctx.global_style(), crate::theme::palette(c));
+        use crate::ui::dialogs::*;
         if let Some((report, _)) = &self.copies.preflight {
-            let modal=egui::Modal::new(egui::Id::new("confirm-session-copy")).frame(frame).show(ctx,|ui|{
-                ui.set_width(380.);
-                ui.heading("Isolated session copy");
-                if let Some(root)=&self.setup_root {ui.add(egui::Label::new(root.display().to_string()).wrap());}
-                egui::ScrollArea::vertical().max_height(225.).show(ui,|ui|{ui.add(egui::Label::new(report.summary()).wrap());});
-                if !report.blocked {ui.label("Copy to local app data? Stopping checks for conflicts before writing back.");}
-                ui.horizontal(|ui|{
-                    if ui.button("Cancel").clicked(){Some(false)}
-                    else if ui.add_enabled(!report.blocked,egui::Button::new("Copy and host")).clicked(){Some(true)}else{None}
-                }).inner
-            });
+            let modal = modal_shell(
+                ctx,
+                c,
+                "confirm-session-copy",
+                "Isolated session copy",
+                |ui| {
+                    modal_callout(ui, c, true, |ui| {
+                        if let Some(root) = &self.setup_root {
+                            ui.add(egui::Label::new(root.display().to_string()).wrap());
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(225.)
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(report.summary()).wrap());
+                            });
+                        if !report.blocked {
+                            ui.label("Copy to local app data? Stopping checks for conflicts before writing back.");
+                        }
+                    });
+                    Footer {
+                        cancel: "Cancel",
+                        esc: true,
+                        primary: "Copy and host",
+                        blocked: report.blocked,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, c)
+                    .map(|v| v == Choice::Primary)
+                },
+            );
             if let Some(allow) = modal
                 .inner
                 .or_else(|| modal.should_close().then_some(false))
@@ -449,14 +503,26 @@ impl Collaboration {
             return true;
         }
         if self.isolated() && self.invite().is_none() {
-            egui::Modal::new(egui::Id::new("session-copy-progress"))
-                .frame(frame)
-                .show(ctx, |ui| {
-                    ui.label("Preparing isolated session…");
-                    if ui.button("Cancel").clicked() {
+            modal_shell(
+                ctx,
+                c,
+                "session-copy-progress",
+                "Isolated session copy",
+                |ui| {
+                    modal_callout(ui, c, false, |ui| {
+                        ui.label("Preparing isolated session…");
+                    });
+                    if (Footer {
+                        cancel: "Cancel",
+                        ..Default::default()
+                    })
+                    .modal_footer(ui, c)
+                    .is_some()
+                    {
                         self.stop();
                     }
-                });
+                },
+            );
             return true;
         }
         if self.copies.review.is_none()
@@ -468,13 +534,9 @@ impl Collaboration {
             if !review.conflicts.is_empty() && !review.chooser {
                 return false;
             }
-            let modal = egui::Modal::new(egui::Id::new("recover-session"))
-                .frame(frame)
-                .show(ctx, |ui| {
-                    ui.set_width(430.);
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    review.show(ui)
-                });
+            let modal = modal_shell(ctx, c, "recover-session", "Isolated session copy", |ui| {
+                review.show(ui, c)
+            });
             if let Some(applied) = review.applied.take() {
                 self.copies.applied = Some(applied);
                 ctx.request_repaint();

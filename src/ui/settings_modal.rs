@@ -200,14 +200,92 @@ fn side_picker(
         });
     });
 }
-fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[(T, &str)]) {
+trait SettingOption: Clone + PartialEq + Default {
+    fn description(&self) -> &'static str;
+}
+impl SettingOption for GitMode {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Simple => "Use the simplified Git workflow.",
+            Self::Advanced => "Show advanced Git controls.",
+            Self::Disabled => "Disable Git integration.",
+        }
+    }
+}
+impl SettingOption for crate::config::CollabBindMode {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Localhost => "Listen only on this computer.",
+            Self::Tailscale => "Listen on the Tailscale network.",
+        }
+    }
+}
+impl SettingOption for crate::config::UndoGrouping {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Smart => "Undo related typing together.",
+            Self::Character => "Undo one character at a time.",
+        }
+    }
+}
+impl SettingOption for WindowBackdrop {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Solid => "Use an opaque window.",
+            Self::PlainAlpha => "Use window opacity without blur.",
+            Self::Mica => "Use the Windows Mica backdrop.",
+            Self::Acrylic => "Blur the background with Windows Acrylic.",
+        }
+    }
+}
+impl SettingOption for PinIndicator {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Glow => "Highlight the pinned window control with a glow.",
+            Self::Circle => "Draw a circle behind the pinned window control.",
+        }
+    }
+}
+impl SettingOption for F4Action {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Default => "Toggle tab visibility.",
+            Self::None => "Leave the key unassigned.",
+            Self::ToggleProblems => "Show or hide the Problems panel.",
+            Self::ToggleProjectTree => "Show or hide the project tree.",
+            Self::CompileDraft => "Run a draft compilation.",
+            Self::OpenAi => "Open the AI assistant.",
+            Self::OpenGit => "Open the Git panel.",
+        }
+    }
+}
+fn pick<T: SettingOption>(ui: &mut Ui, label: &str, value: &mut T, items: &[(T, &str)]) {
+    picker(
+        ui,
+        label,
+        value,
+        items,
+        items.iter().position(|(v, _)| v == &T::default()),
+        |i| items[i].0.description().into(),
+    );
+}
+fn picker<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    items: &[(T, &str)],
+    default: Option<usize>,
+    describe: impl Fn(usize) -> String,
+) {
     row(ui, label, |ui| {
         let selected = items.iter().position(|(id, _)| id == value);
         let text = selected.map_or("", |i| items[i].1);
         let width = ui.available_width();
         let button = super::widgets::dropdown_button(ui, text, width);
         let names: Vec<&str> = items.iter().map(|(_, name)| *name).collect();
-        if let Some(index) = super::widgets::options_popup(&button, &names, selected, width) {
+        if let Some(index) =
+            super::widgets::options_popup(&button, &names, selected, width, default, describe)
+        {
             *value = items[index].0.clone();
         }
     });
@@ -215,7 +293,48 @@ fn pick<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, items: &[
 
 fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
     let items: Vec<(String, &str)> = items.iter().map(|(id, n)| (id.to_string(), *n)).collect();
-    pick(ui, label, value, &items);
+    let default = match items.first().map(|x| x.0.as_str()) {
+        Some("standard") => "standard",
+        Some("auto") => "auto",
+        Some("match") => "match",
+        Some("Auto") => "Auto",
+        Some("htbp") => "htbp",
+        Some("left") => "center",
+        Some("single") => "single",
+        Some("theme") => "theme",
+        _ => "",
+    };
+    picker(
+        ui,
+        label,
+        value,
+        &items,
+        items.iter().position(|(v, _)| v == default),
+        |i| {
+            let (id, name) = &items[i];
+            match id.as_str() {
+                "standard" => "Use standard text editing shortcuts.".into(),
+                "vim" => "Use Vim Normal, Insert and Visual modes.".into(),
+                "auto" | "match" => "Follow the active interface style.".into(),
+                "dots" => "Draw compact colored window controls.".into(),
+                "mac" => "Use traffic-light window controls.".into(),
+                "symbols" => format!("Use symbols for {label}."),
+                "ascii" => "Use text characters for icons.".into(),
+                "vector" => "Draw scalable vector icons.".into(),
+                "Auto" => "Detect the TeX distribution from the compiler.".into(),
+                "Custom" => "Use the configured TeX binary directory.".into(),
+                "MiKTeX" | "TeX Live" => format!("Use {name} compiler conventions."),
+                "left" | "center" => format!("Align {label} to the {name}."),
+                "single" => "Display one PDF page at a time.".into(),
+                "continuous" => "Scroll through PDF pages continuously.".into(),
+                "theme" | "canvas" | "page" => format!("Match the PDF status strip to the {id}."),
+                "htbp" | "H" | "ht" | "hb" | "h!" | "tbp" | "p" => {
+                    format!("Insert [{id}] as the LaTeX figure placement specifier.")
+                }
+                _ => format!("Use {name} for {label}."),
+            }
+        },
+    );
 }
 
 /// A dropdown with a filter box. `list` runs once when the popup opens, so a
@@ -259,19 +378,21 @@ fn searchable_with_default(
                 d.insert_temp(filter_id, String::new());
             });
         }
-        egui::Popup::menu(&button)
+        let mut preview = caption_value.to_string();
+        super::widgets::dropdown(&button)
             .width(width.max(220.))
             .show(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
+                super::widgets::dropdown_spacing(ui);
                 let mut filter = ui
                     .data(|d| d.get_temp::<String>(filter_id))
                     .unwrap_or_default();
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut filter)
+                        .id(filter_id.with("edit"))
                         .hint_text(&s.settings_search)
                         .desired_width(f32::INFINITY),
                 );
-                if !edit.has_focus() && filter.is_empty() {
+                if button.clicked() {
                     edit.request_focus();
                 }
                 let items = ui
@@ -284,12 +405,22 @@ fn searchable_with_default(
                     .collect();
                 ui.add_space(4.);
                 let height = super::widgets::row_height(ui);
-                if let Some(caption) = default
-                    && super::widgets::option_row(ui, caption, value.is_empty(), None, None)
-                        .clicked()
-                {
-                    value.clear();
-                    ui.close();
+                if let Some(caption) = default {
+                    let response = super::widgets::described_row(
+                        ui,
+                        caption,
+                        true,
+                        value.is_empty(),
+                        None,
+                        None,
+                    );
+                    if response.hovered() {
+                        preview = caption.to_owned();
+                    }
+                    if response.clicked() {
+                        value.clear();
+                        ui.close();
+                    }
                 }
                 egui::ScrollArea::vertical().max_height(260.).show_rows(
                     ui,
@@ -301,13 +432,31 @@ fn searchable_with_default(
                                 .then(|| crate::fonts::preview(ui.ctx(), name))
                                 .flatten();
                             let selected = value.as_str() == name.as_str();
-                            if super::widgets::option_row(ui, name, selected, None, family)
-                                .clicked()
-                            {
+                            let response = super::widgets::described_row(
+                                ui,
+                                name,
+                                default.is_none()
+                                    && name.as_str() == if typefaces { "Iosevka" } else { "en" },
+                                selected,
+                                None,
+                                family,
+                            );
+                            if response.hovered() {
+                                preview = name.to_string();
+                            }
+                            if response.clicked() {
                                 *value = (*name).clone();
                                 ui.close();
                             }
                         }
+                    },
+                );
+                super::widgets::description(
+                    ui,
+                    if typefaces {
+                        format!("Use {preview} for {label}.")
+                    } else {
+                        format!("Display the interface in {preview}.")
                     },
                 );
                 ui.data_mut(|d| d.insert_temp(filter_id, filter));
@@ -425,13 +574,17 @@ fn integrations(
         }
         row(ui, &s.ai_url, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.ai_base_url).desired_width(ui.available_width()),
+                egui::TextEdit::singleline(&mut c.ai_base_url)
+                    .id_salt("settings_ai_base_url")
+                    .desired_width(ui.available_width()),
             );
         });
         row(ui, &s.ai_model, |ui| {
             if !loaded {
                 ui.add(
-                    egui::TextEdit::singleline(&mut c.ai_model).desired_width(ui.available_width()),
+                    egui::TextEdit::singleline(&mut c.ai_model)
+                        .id_salt("settings_ai_model")
+                        .desired_width(ui.available_width()),
                 );
             } else {
                 ui.horizontal_wrapped(|ui| {
@@ -484,6 +637,7 @@ fn integrations(
                 let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
                 ui.add(
                     egui::TextEdit::singleline(&mut c.ai_api_key)
+                        .id_salt("settings_ai_api_key")
                         .password(!visible)
                         .desired_width(
                             (ui.available_width()
@@ -541,6 +695,14 @@ fn collaboration(
     use crate::{collab::tailscale::Status, config::CollabBindMode};
     let p = c.clone();
     card(ui, &p, "Online session · host & security", |ui| {
+        row(ui, "Display name", |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut c.display_name)
+                    .id_salt("settings_display_name")
+                    .char_limit(24)
+                    .desired_width(f32::INFINITY),
+            );
+        });
         if !loaded || !c.collab_enabled {
             if visible(ui, "Enable Collaboration") {
                 ui.label("Enable Collaboration in General → Components, save and restart.");
@@ -585,28 +747,23 @@ fn collaboration(
                     egui::DragValue::new(&mut c.collab_port).range(1..=65535),
                 );
             });
-            row(ui, "Data directory", |ui| {
-                let mut data = c
-                    .collab_data_dir
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut data)
-                            .hint_text("Local app data · collab/<project_hash>")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    c.collab_data_dir = (!data.trim().is_empty()).then(|| data.into());
-                }
-            });
             toggle(ui, "Host compile", &mut c.collab_host_compile);
-            toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
+            ui.horizontal(|ui| {
+                super::widgets::toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
+            let help = "Disabled by default: project latexmkrc files can execute arbitrary Perl code. Each project requires explicit local approval before its latexmkrc is used.";
+            if super::widgets::info_badge(ui, c, "?", help) {
+                ui.add(egui::Label::new(help).wrap());
+            }
+            });
         });
         if visible(ui, "Start Server invite security and host compile") {
-            ui.label("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed.");
+            super::dialogs::modal_callout(ui, c, true, |ui| {
+                ui.label(super::dialogs::HOST_WARNING);
+                ui.label(
+                    "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
+                );
+                ui.label("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed.");
+            });
         }
         if let Some(error) = state.error
             && query(ui).is_empty()
@@ -747,21 +904,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             ui.small("In-app SyncTeX jumps require the built-in PDF viewer.");
         }
         toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-        let mut mode = c.git_mode();
-        pick(
-            ui,
-            "Git source control",
-            &mut mode,
-            &[
-                (GitMode::Simple, "Simple"),
-                (GitMode::Advanced, "Advanced"),
-                (GitMode::Disabled, "Disabled"),
-            ],
-        );
-        if mode != c.git_mode() {
-            c.git_enabled = mode != GitMode::Disabled;
-            c.git_mode = mode;
-        }
+        git_picker(ui, c);
         toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
@@ -956,7 +1099,18 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             .map(|id| (id.clone(), style_label(s, id)))
             .collect();
         let old = c.ui_style.clone();
-        pick(ui, &s.ui_style, &mut c.ui_style, &items);
+        picker(
+            ui,
+            &s.ui_style,
+            &mut c.ui_style,
+            &items,
+            items.iter().position(|(v, _)| v == "tui"),
+            |i| match items[i].0.as_str() {
+                "tui" => "Square borders and compact monospace controls.".into(),
+                "modern_gui" => "Rounded controls and spacious graphical panels.".into(),
+                _ => format!("Apply the {} interface style.", items[i].1),
+            },
+        );
         if c.ui_style != old {
             // Each style keeps its own options; show the new style's set.
             super::styles::switch(c, &old);
@@ -968,6 +1122,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 None => {
                     if super::widgets::tool_text(ui, &p, &s.save_style).clicked() {
                         name = Some(String::new());
+                        ui.memory_mut(|m| m.request_focus(id.with("edit")));
                     }
                     if super::widgets::tool_text(ui, &p, &s.export_style_spec).clicked() {
                         *result =
@@ -986,12 +1141,10 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 Some(text) => {
                     let edit = ui.add(
                         egui::TextEdit::singleline(text)
+                            .id(id.with("edit"))
                             .hint_text(&s.style_name)
                             .desired_width(160_f32.min(ui.available_width())),
                     );
-                    if text.is_empty() && !edit.has_focus() {
-                        edit.request_focus();
-                    }
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if super::widgets::tool_text(ui, &p, &s.save).clicked() || enter {
                         match super::styles::save_as(text, c) {
@@ -1017,16 +1170,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         }
     });
     card(ui, &p, &s.appearance, |ui| {
-        let names = theme::names();
-        choice(
-            ui,
-            &s.theme,
-            &mut c.theme,
-            &names
-                .iter()
-                .map(|v| (v.as_str(), v.as_str()))
-                .collect::<Vec<_>>(),
-        );
+        theme_picker(ui, c, s);
         let p = theme::palette(c);
         for (label, value, base) in [
             (&s.background, &mut c.bg_color, p.bg),
@@ -1064,13 +1208,19 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             c.window_backdrop = mode;
             if mode == WindowBackdrop::Solid {
                 c.window_opacity = 1.;
-            } else if mode == WindowBackdrop::PlainAlpha && c.window_opacity == 1. {
-                // Off resets opacity to 100%. Give Plain Alpha a visible initial effect.
+            } else if matches!(mode, WindowBackdrop::PlainAlpha | WindowBackdrop::Acrylic)
+                && c.window_opacity == 1.
+            {
+                // Off resets opacity to 100%. Keep the alpha fallback visible if native blur fails.
                 c.window_opacity = 0.85;
             }
         }
         row(ui, "Window Opacity", |ui| {
+            let was_opaque = !c.needs_alpha();
             slider(ui, &mut c.window_opacity, 0.0..=1.);
+            if was_opaque && c.needs_alpha() {
+                super::styles::backdrop::set_transparency(c, true);
+            }
         });
         row(ui, &s.backdrop_noise, |ui| {
             slider(ui, &mut c.backdrop_noise, 0.0..=1.);
@@ -1249,7 +1399,28 @@ fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
                     .iter()
                     .map(|o| ((*o).to_owned(), option_label(s, o)))
                     .collect();
-                pick(ui, label, &mut value, &items);
+                let defaults = style.defaults();
+                let default = defaults.get(spec.key).and_then(toml::Value::as_str);
+                picker(
+                    ui,
+                    label,
+                    &mut value,
+                    &items,
+                    options.iter().position(|v| Some(*v) == default),
+                    |i| {
+                        match options[i] {
+                            "ascii" => "Use text characters for toolbar actions.",
+                            "minimal" => "Use compact toolbar indicators.",
+                            "fit_text" => "Size each tab to its title.",
+                            "equal_width" => "Use the same configured width for all tabs.",
+                            "always" => "Keep scrollbars visible.",
+                            "hover" => "Reveal scrollbars on hover.",
+                            "hidden" => "Hide scrollbars while keeping scrolling enabled.",
+                            _ => items[i].1,
+                        }
+                        .into()
+                    },
+                );
                 if Some(value.as_str()) != current.as_str() {
                     write(c, spec.key, &toml::Value::String(value));
                 }
@@ -1294,12 +1465,32 @@ fn latex(
         );
         if c.tex_distribution == "Custom" {
             row(ui, &s.tex_bin, |ui| {
-                ui.text_edit_singleline(&mut c.tex_custom_bin_dir);
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.tex_custom_bin_dir)
+                        .id_salt("tex_custom_bin_dir"),
+                );
             });
         }
         let mut items = vec![("last_used", s.last_used.as_str())];
         items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
-        choice(ui, &s.default_recipe, &mut c.active_recipe, &items);
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|(id, label)| (id.to_owned(), label))
+            .collect();
+        picker(
+            ui,
+            &s.default_recipe,
+            &mut c.active_recipe,
+            &items,
+            items.iter().position(|(id, _)| id == Strings::LUA_RECIPE),
+            |i| {
+                if i == 0 {
+                    "Reuse the last compilation recipe.".into()
+                } else {
+                    format!("Compile with the {} recipe.", items[i].1)
+                }
+            },
+        );
         toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
     });
     card(ui, &p, &s.draft_options, |ui| {
@@ -1366,6 +1557,7 @@ fn latex(
         row(ui, &s.image_default_dir, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut c.image_default_dir)
+                    .id_salt("settings_image_default_dir")
                     .desired_width(ui.available_width()),
             );
         });
@@ -1378,6 +1570,7 @@ fn latex(
         row(ui, &s.image_default_width, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut c.image_default_width)
+                    .id_salt("settings_image_default_width")
                     .desired_width(ui.available_width()),
             );
         });
@@ -1434,12 +1627,22 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
     card(ui, &p, &s.pdf_colors, |ui| {
         if visible(ui, "SyncTeX engine Legacy V2") {
-            ui.horizontal_wrapped(|ui| {
-                use crate::sync::SyncEngineMode::*;
-                ui.label("SyncTeX engine");
-                ui.selectable_value(&mut c.sync_engine, Legacy, "Legacy");
-                ui.selectable_value(&mut c.sync_engine, V2, "V2");
-            });
+            use crate::sync::SyncEngineMode::*;
+            picker(
+                ui,
+                "SyncTeX engine",
+                &mut c.sync_engine,
+                &[(Legacy, "Legacy"), (V2, "V2")],
+                Some(1),
+                |i| {
+                    if i == 0 {
+                        "Use the original SyncTeX mapping engine."
+                    } else {
+                        "Use the updated SyncTeX mapping engine."
+                    }
+                    .into()
+                },
+            );
         }
         toggles(
             ui,
@@ -1558,6 +1761,7 @@ pub fn show(
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::singleline(&mut search)
+                    .id_salt("settings_search")
                     .hint_text(&s.settings_search)
                     .margin(egui::vec2(8., 5.))
                     .desired_width(f32::INFINITY),
@@ -1643,7 +1847,7 @@ pub fn show(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width().min(width));
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            if !searching && *tab != 6 {
+                            if !searching && *tab != COLLABORATION_TAB {
                                 ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
                             }
                             let pages: Vec<usize> = if searching {
@@ -2089,5 +2293,37 @@ fn settings_tabs_fit_short_windows() {
                 }
             }
         }
+    }
+}
+
+pub const COLLABORATION_TAB: usize = 6;
+pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let names = theme::names();
+    let default = Config::default().theme;
+    let items: Vec<_> = names.iter().map(|n| (n.clone(), n.as_str())).collect();
+    picker(
+        ui,
+        &s.theme,
+        &mut c.theme,
+        &items,
+        names.iter().position(|v| v == &default),
+        |i| format!("Apply the {} color palette.", names[i]),
+    );
+}
+pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
+    let mut mode = c.git_mode();
+    pick(
+        ui,
+        "Git source control",
+        &mut mode,
+        &[
+            (GitMode::Simple, "Simple"),
+            (GitMode::Advanced, "Advanced"),
+            (GitMode::Disabled, "Disabled"),
+        ],
+    );
+    if mode != c.git_mode() {
+        c.git_enabled = mode != GitMode::Disabled;
+        c.git_mode = mode;
     }
 }

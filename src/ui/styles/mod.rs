@@ -375,6 +375,13 @@ pub trait UiStyle: Send + Sync {
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
     /// Terminal vocabulary in labels: `NORMAL`, `[COMPILE]`, `12:4`.
     fn terminal_labels(&self) -> bool;
+    fn symbol(&self, gui: &'static str, terminal: &'static str) -> &'static str {
+        if self.terminal_labels() {
+            terminal
+        } else {
+            gui
+        }
+    }
     /// Fills the tab bar track behind the tabs (`behind`) and draws its
     /// edges; `active` is the rect of the open tab, if any is visible.
     fn paint_tab_track(

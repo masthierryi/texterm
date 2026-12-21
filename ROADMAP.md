@@ -1,5 +1,4 @@
-# Roadmap
-
+# ROADMAP 
 
 
 ## Core editor
@@ -55,38 +54,39 @@
 
 - [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
 - [x] Version History modal (`File -> Version History...`)
-- [ ] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore
 - [ ] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
 - [ ] Table generator (including merged cells)
 - [ ] Equation generator / visual equation builder
 - [ ] Offline spell and grammar check (lazy-loaded dictionaries, multi-language)
 - [ ] Symbol palette (view over the same symbol/snippet database as autocomplete)
-- [ ] Searchable CTAN / package docs inside the editor
 
 ## Modules
 
-- [ ] AI Assistant (`F9`) and inline completion: opt-in, off by default, local Ollama, zero telemetry
-- [ ] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
+- [x] AI Chat (`F9`): opt-in, off by default, local Ollama, zero telemetry
+- [ ] AI inline completion: using the same API from AI chat.
+- [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
+- [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
 - [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
 - [ ] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
 - [ ] At-mention in comments (collaborator notification)
 - [ ] SQLite persistence for collaboration sessions
-
-## Integrations
-
 - [ ] Zotero integration (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3 sync)
 - [ ] Literature / BibTeX tools (arXiv, Crossref, Semantic Scholar search; automated BibTeX formatting)
 - [ ] Templates gallery
+- [ ] Typst FAST mode and PDF compiler
+- [ ] Markdown FAST mode and PDF compiler (with simplified CSS formatting)
 
 ## Platform and distribution
 
 - [x] Windows x64 tested
 - [ ] Linux verified matrix
 - [ ] macOS verified matrix
-- [ ] Signed Windows installer / MSIX
 - [ ] Code signing (SmartScreen)
 
-## Typesetting
+## Bug hunting / Detailed testing
 
-- [ ] Typst support
-- [ ] Markdown support
+Waiting for the complex features to be implemented. I will probably ask AI to make like:
+
+- a 500 items list of things to test manually for workflow and daily things 
+- another big list of things to try to break and improve
+- an AI-driven bug-hunting 

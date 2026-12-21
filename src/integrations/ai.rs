@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::{Component, Path},
     sync::LazyLock,
     time::Duration,
@@ -39,6 +39,13 @@ pub struct Message {
     pub content: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub truncated: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    // Display-only history. payload() sends only role and content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<String>,
 }
 impl Message {
     pub fn new(role: &str, content: String) -> Self {
@@ -46,6 +53,9 @@ impl Message {
             role: role.into(),
             content,
             truncated: vec![],
+            files: vec![],
+            context: None,
+            metadata: None,
         }
     }
 }
@@ -196,13 +206,35 @@ impl Client {
         messages: &[Message],
         inline: bool,
     ) -> Result<String, String> {
+        self.request(s, messages, inline, None)
+    }
+
+    pub fn stream(
+        &self,
+        s: &Strings,
+        messages: &[Message],
+        mut emit: impl FnMut(&str) -> bool,
+    ) -> Result<String, String> {
+        self.request(s, messages, false, Some(&mut emit))
+    }
+
+    fn request(
+        &self,
+        s: &Strings,
+        messages: &[Message],
+        inline: bool,
+        emit: Option<&mut StreamHandler<'_>>,
+    ) -> Result<String, String> {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::AgentBuilder::new()
                 .redirects(0)
                 .timeout(Duration::from_secs(90))
                 .build()
         });
-        let payload = self.payload(messages, inline);
+        let mut payload = self.payload(messages, inline);
+        if emit.is_some() {
+            payload["stream"] = json!(true);
+        }
         let mut req = AGENT.post(&format!("{}/chat/completions", self.url));
         if !self.key.is_empty() {
             req = req.set("Authorization", &format!("Bearer {}", self.key));
@@ -217,7 +249,16 @@ impl Client {
         let header = |key| response.header(key).and_then(|v| v.parse::<u64>().ok());
         let remaining = header("x-ratelimit-remaining-requests");
         let limit = header("x-ratelimit-limit-requests");
-        let data: Value = response.into_json().unwrap_or_default();
+        // Some local OpenAI-compatible providers return one JSON object even
+        // when streaming is requested.
+        let data: Value = if status < 300
+            && response.content_type() == "text/event-stream"
+            && let Some(emit) = emit
+        {
+            read_stream(BufReader::new(response.into_reader()), s, emit)?
+        } else {
+            response.into_json().unwrap_or_default()
+        };
         let content = data["choices"][0]["message"]["content"]
             .as_str()
             .unwrap_or_default();
@@ -248,7 +289,11 @@ impl Client {
             ..Default::default()
         });
         if status >= 300 {
-            return Err(message(&s.ai_status_error, "status", &status.to_string()));
+            let mut error = message(&s.ai_status_error, "status", &status.to_string());
+            if status == 429 {
+                error.push_str(" Rate limit reached. Try again later.");
+            }
+            return Err(error);
         }
         data["choices"][0]["message"]["content"]
             .as_str()
@@ -299,20 +344,95 @@ impl Client {
     }
 }
 
+type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
+
+// Stop reading (and drop the HTTP body) as soon as the tab cancels.
+// EOF without a finish marker is a broken stream, never a completed turn.
+fn read_stream(
+    reader: impl BufRead,
+    s: &Strings,
+    emit: &mut dyn FnMut(&str) -> bool,
+) -> Result<Value, String> {
+    let mut content = String::new();
+    let mut usage = Value::Null;
+    let mut finished = false;
+    for line in reader.lines() {
+        let line = line.map_err(|_| s.ai_connection_error.clone())?;
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            if !emit("") {
+                return Err(s.ai_busy_error.clone());
+            }
+            continue;
+        };
+        if data == "[DONE]" {
+            finished = true;
+            break;
+        }
+        let value: Value = serde_json::from_str(data).map_err(|_| s.ai_response_error.clone())?;
+        if !value["error"].is_null() {
+            return Err(s.ai_response_error.clone());
+        }
+        let choice = &value["choices"][0];
+        let delta = choice["delta"]["content"].as_str().unwrap_or_default();
+        if !emit(delta) {
+            return Err(s.ai_busy_error.clone());
+        }
+        content.push_str(delta);
+        finished |= choice["finish_reason"].is_string();
+        if value["usage"].is_object() {
+            usage = value["usage"].clone();
+        }
+    }
+    if !finished {
+        return Err(s.ai_connection_error.clone());
+    }
+    Ok(json!({"choices":[{"message":{"content":content}}],"usage":usage}))
+}
+
+static FILE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r#"(?:^|\s)@(?:"([^"]+)"|([^\s,;"]+))"#).unwrap());
+fn mention_name<'a>(m: &'a regex::Captures<'_>) -> &'a str {
+    m.get(1).map_or_else(
+        || m[2].trim_end_matches(['.', ')', ']', '!', '?']),
+        |v| v.as_str(),
+    )
+}
+
 pub fn mentions(prompt: &str) -> Vec<String> {
-    static FILE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#"(?:^|\s)@(?:"([^"]+)"|([^\s,;"]+))"#).unwrap());
     let mut names = Vec::new();
     for m in FILE.captures_iter(prompt) {
-        let name = m.get(1).map_or_else(
-            || m[2].trim_end_matches(['.', ')', ']', '!', '?']),
-            |v| v.as_str(),
-        );
+        let name = mention_name(&m);
         if !name.is_empty() && !names.iter().any(|n| n == name) {
             names.push(name.to_owned());
         }
     }
     names
+}
+
+pub fn attachments(prompt: &str, picked: &[String]) -> Vec<String> {
+    let mut names = mentions(prompt);
+    for name in picked {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+pub fn detach(prompt: &mut String, name: &str) {
+    *prompt = FILE
+        .replace_all(prompt, |m: &regex::Captures<'_>| {
+            if mention_name(m) != name {
+                return m[0].to_owned();
+            }
+            let prefix = m[0].split_once('@').unwrap().0;
+            let suffix = m
+                .get(2)
+                .and_then(|v| v.as_str().strip_prefix(name))
+                .unwrap_or_default();
+            format!("{prefix}{suffix}")
+        })
+        .into_owned();
 }
 
 pub(crate) fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
@@ -350,7 +470,7 @@ pub(crate) fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
 }
 
 pub fn attach(root: Option<&Path>, prompt: &mut Message, s: &Strings) -> Result<(), String> {
-    for name in mentions(&prompt.content) {
+    for name in attachments(&prompt.content, &prompt.files) {
         let (body, truncated) = root
             .and_then(|p| attachment(p, &name))
             .ok_or_else(|| message(&s.ai_file_error, "file", &name))?;
@@ -362,10 +482,12 @@ pub fn attach(root: Option<&Path>, prompt: &mut Message, s: &Strings) -> Result<
     Ok(())
 }
 
-pub fn window(rope: &ropey::Rope, cursor: usize, before: usize, after: usize) -> String {
+pub fn context_range(rope: &ropey::Rope, cursor: usize) -> std::ops::Range<usize> {
     let line = rope.char_to_line(cursor);
-    let start = rope.line_to_char(line.saturating_sub(before));
-    let end = rope.line_to_char((line + after + 1).min(rope.len_lines()));
+    rope.line_to_char(line.saturating_sub(40))..rope.line_to_char((line + 21).min(rope.len_lines()))
+}
+pub fn window(rope: &ropey::Rope, cursor: usize) -> String {
+    let std::ops::Range { start, end } = context_range(rope, cursor);
     format!(
         "{}<CURSOR>{}",
         rope.slice(start..cursor),
@@ -376,6 +498,23 @@ pub fn window(rope: &ropey::Rope, cursor: usize, before: usize, after: usize) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn streaming_finishes_or_cancels_without_committing_a_broken_response() {
+        let s = Strings::default();
+        let first = "data: {\"choices\":[{\"delta\":{\"content\":\"ç ã é 🙂\"}}]}\r\n\r\n";
+        let body = format!("{first}data: [DONE]\n");
+        let mut text = String::new();
+        let value = read_stream(body.as_bytes(), &s, &mut |part| {
+            text.push_str(part);
+            true
+        })
+        .unwrap();
+        assert_eq!(text, "ç ã é 🙂");
+        assert_eq!(value["choices"][0]["message"]["content"], text);
+        assert!(read_stream(body.as_bytes(), &s, &mut |_| false).is_err());
+        assert!(read_stream(first.as_bytes(), &s, &mut |_| true).is_err());
+    }
+
     #[test]
     fn confined_unicode_attachments() {
         let dir = tempfile::tempdir().unwrap();

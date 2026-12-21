@@ -16,6 +16,7 @@ pub enum Request {
 }
 #[derive(Default)]
 pub struct Tree {
+    show_hidden: bool,
     hosting: bool,
     offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
@@ -25,6 +26,32 @@ pub struct Tree {
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub query: Option<String>,
     pub edit: Option<(Operation, PathBuf, String)>,
+}
+fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool) -> bool {
+    !(hide_build && !dir && crate::project::build_file(relative))
+        && relative.iter().all(|name| {
+            name != ".git" && (show_hidden || !name.as_encoded_bytes().starts_with(b"."))
+        })
+}
+
+// Project entries and cached deletions are both in component order. Missing
+// files are display-only, never targets for editor or filesystem actions.
+fn tree_rows<'a>(
+    entries: &'a [PathBuf],
+    deleted: &'a [PathBuf],
+) -> impl Iterator<Item = (&'a PathBuf, bool)> {
+    let mut live = entries.iter().peekable();
+    let mut gone = deleted.iter().peekable();
+    std::iter::from_fn(move || {
+        match (live.peek(), gone.peek()) {
+            (Some(a), Some(b)) if a == b => {
+                gone.next();
+            }
+            (a, Some(b)) if a.is_none_or(|a| a > b) => return gone.next().map(|p| (p, true)),
+            _ => {}
+        }
+        live.next().map(|p| (p, false))
+    })
 }
 impl Tree {
     pub fn collaboration(&mut self, hosting: bool, online: bool) {
@@ -211,43 +238,7 @@ impl Tree {
         self.edit = Some((op, path.into(), name));
         self.focus = true;
     }
-    fn input(&mut self, ui: &mut Ui, s: &Strings, path: &Path, req: &mut Option<Request>) {
-        let Some((op, base, name)) = &mut self.edit else {
-            return;
-        };
-        if base != path || *op == Operation::Delete {
-            return;
-        }
-        let (escape, enter) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Escape),
-                i.key_pressed(egui::Key::Enter),
-            )
-        });
-        let field = ui.add(
-            egui::TextEdit::singleline(name)
-                .hint_text(if *op == Operation::Folder {
-                    &s.new_folder
-                } else {
-                    &s.new_file
-                })
-                .desired_width(ui.available_width()),
-        );
-        if self.focus {
-            field.request_focus();
-            field.scroll_to_me(None);
-            self.focus = false;
-            return;
-        }
-        if (field.has_focus() || field.lost_focus()) && escape {
-            self.edit = None;
-        } else if (field.has_focus() || field.lost_focus()) && enter && !name.trim().is_empty() {
-            *req = Some(Request::Edit(*op, base.clone(), name.clone(), None));
-            self.edit = None;
-        } else if field.clicked_elsewhere() {
-            self.edit = None;
-        }
-    }
+
     fn drop_on(&mut self, r: &egui::Response, dir: &Path, req: &mut Option<Request>) {
         if !self.offline
             && let Some(src) = r.dnd_release_payload::<PathBuf>()
@@ -269,6 +260,7 @@ impl Tree {
         s: &Strings,
         p: &Project,
         c: &mut crate::config::Config,
+        repo: Option<&crate::integrations::git::Repository>,
     ) -> Option<Request> {
         let mut request = None;
         let Some(root) = &p.project_root else {
@@ -279,9 +271,12 @@ impl Tree {
         if self.edit.as_ref().is_some_and(|(_, path, _)| {
             path != root
                 && (!p.entries.contains(path)
-                    || c.hide_build_files
-                        && !p.dirs.contains(path)
-                        && crate::project::build_file(path))
+                    || !tree_visible(
+                        path.strip_prefix(root).unwrap_or(path),
+                        p.dirs.contains(path),
+                        self.show_hidden,
+                        c.hide_build_files,
+                    ))
         }) {
             self.edit = None;
         }
@@ -428,40 +423,27 @@ impl Tree {
                         ));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(10.);
-                        let label = ui.painter().layout_no_wrap(
-                            s.build_symbol.clone(),
-                            egui::FontId::monospace(c.ui_font_size),
-                            colors.accent,
-                        );
-                        let indicator = if super::styles::active(c).terminal_labels() {
-                            c.ui_font_size * 2.2
-                        } else {
-                            14.
-                        };
-                        let width = button_width.max(indicator + label.size().x + 16.);
-                        let (rect, r) = super::widgets::tool(ui, c, width);
-                        let end = super::widgets::paint(
-                            ui,
-                            rect.left_center() + egui::vec2(8., 0.),
-                            Some(c.hide_build_files),
-                        );
-                        ui.painter().galley(
-                            egui::pos2(end + 4., rect.center().y - label.size().y * 0.5),
-                            label,
-                            colors.accent,
-                        );
-                        if r.on_hover_text(&s.hide_build_files).clicked() {
-                            c.hide_build_files = !c.hide_build_files;
-                        }
+                        let button = super::widgets::tool_text(ui, c, "Filter")
+                            .on_hover_text("Project tree filters");
+                        super::widgets::dropdown(&button).show(|ui| {
+                            super::widgets::dropdown_spacing(ui);
+                            super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
+                            super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
+                        });
                     });
                 });
             });
         let icons = super::file_icons::resolve(c);
         egui::ScrollArea::both().show(ui, |ui| {
-            self.input(ui, s, root, &mut request);
             let mut hidden: Option<&Path> = None;
-            for path in &p.entries {
+            let deleted = repo.map_or(&[][..], |r| r.deleted.as_slice());
+            for (path, missing) in tree_rows(&p.entries, deleted) {
+                let Ok(relative) = path.strip_prefix(root) else {
+                    continue;
+                };
+                if relative.as_os_str().is_empty() {
+                    continue;
+                }
                 if hidden.is_some_and(|d| path.starts_with(d)) {
                     continue;
                 }
@@ -472,11 +454,10 @@ impl Tree {
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), row_height),
                 ));
-                let build =
-                    !dir && (visible || c.hide_build_files) && crate::project::build_file(path);
-                if build && c.hide_build_files {
+                if !tree_visible(relative, dir, self.show_hidden, c.hide_build_files) {
                     continue;
                 }
+                let build = !dir && visible && crate::project::build_file(path);
                 let expanded = self.expanded.contains(path);
                 if dir && !expanded {
                     hidden = Some(path);
@@ -485,8 +466,22 @@ impl Tree {
                     ui.allocate_space(egui::vec2(1., row_height));
                     continue;
                 }
-                let depth = path.strip_prefix(root).unwrap().components().count() - 1;
-                let name = path.file_name().unwrap().to_string_lossy();
+                let parent = if missing {
+                    path.ancestors()
+                        .skip(1)
+                        .find(|d| *d == root || p.dirs.contains(*d))
+                        .unwrap_or(root)
+                } else {
+                    path.parent().unwrap_or(root)
+                };
+                let depth = parent.strip_prefix(root).unwrap().components().count();
+                let name = path.strip_prefix(parent).unwrap().to_string_lossy();
+                let status = repo.and_then(|r| r.badges.get(path)).copied();
+                let extra = if status.is_some() {
+                    c.ui_font_size * 3.
+                } else {
+                    0.
+                };
                 let kind = super::file_icons::kind(path, dir, expanded, build);
                 let indent = depth as f32 * 13.;
                 let font = egui::TextStyle::Body.resolve(ui.style());
@@ -497,7 +492,7 @@ impl Tree {
                 let (rect, r) = ui.allocate_exact_size(
                     egui::vec2(
                         ui.available_width()
-                            .max(indent + 40. + icon_width + text.size().x),
+                            .max(indent + 40. + icon_width + text.size().x + extra),
                         row_height.max(text.size().y),
                     ),
                     egui::Sense::click_and_drag(),
@@ -530,11 +525,41 @@ impl Tree {
                         colors.warning,
                     );
                 }
+                if let Some(code) = status {
+                    let color = match code {
+                        'U' | 'D' => colors.error,
+                        'M' => colors.warning,
+                        'A' | '?' => colors.environment,
+                        _ => colors.accent,
+                    };
+                    let tag = if super::styles::active(c).terminal_labels() {
+                        if code == '•' {
+                            "[*]".into()
+                        } else {
+                            format!("[{code}]")
+                        }
+                    } else {
+                        code.to_string()
+                    };
+                    ui.painter().text(
+                        left + egui::vec2(
+                            icon_width + text.size().x + ui.spacing().item_spacing.x + 6.,
+                            0.,
+                        ),
+                        egui::Align2::LEFT_CENTER,
+                        tag,
+                        egui::FontId::monospace(c.ui_font_size),
+                        color,
+                    );
+                }
                 ui.painter().galley(
                     left + egui::vec2(icon_width + 6., -text.size().y / 2.),
                     text,
                     colors.fg,
                 );
+                if missing {
+                    continue;
+                }
                 if !(self.offline || self.hosting && dir) {
                     r.dnd_set_drag_payload(path.clone());
                 }
@@ -572,7 +597,6 @@ impl Tree {
                         &mut request,
                     )
                 });
-                self.input(ui, s, path, &mut request);
             }
         });
         request
@@ -596,10 +620,11 @@ impl Tree {
             };
         }
         if let Some(query) = &mut self.query {
-            let modal = egui::Modal::new("quick".into()).show(ctx, |ui| {
-                ui.heading(&s.quick);
-                let field = ui.text_edit_singleline(query);
-                field.request_focus();
+            use super::dialogs::*;
+            let modal = modal_shell(ctx, c, "quick", &s.quick, |ui| {
+                let field =
+                    ui.add(egui::TextEdit::singleline(query).id(egui::Id::new("quick_query")));
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if p.project_root.is_none() {
                     ui.label(&s.no_folder);
                     if super::widgets::tool_text(ui, c, &s.folder).clicked() {
@@ -615,26 +640,42 @@ impl Tree {
                                 .unwrap()
                                 .to_string_lossy();
                             if label.to_lowercase().contains(&query.to_lowercase())
-                                && (super::widgets::item(ui, &label).clicked()
-                                    || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                && (super::widgets::item(ui, &label).clicked() || enter)
                             {
                                 request = Some(Request::Open(path.clone()));
                                 break;
                             }
                         }
                     });
+                Footer {
+                    cancel: &s.cancel,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, c)
+                .is_some()
             });
-            if request.is_some() || modal.should_close() {
+            if request.is_some() || modal.inner || modal.should_close() {
                 self.query = None;
             }
         }
         if let Some((Operation::Delete, path, _)) = &self.edit {
-            let modal = egui::Modal::new("delete".into()).show(ctx, |ui| {
-                ui.label(
-                    s.delete_confirm
-                        .replace("{path}", &path.display().to_string()),
-                );
-                if super::widgets::tool_text(ui, c, &s.delete).clicked() {
+            use super::dialogs::*;
+            let modal = modal_shell(ctx, c, "delete", &s.delete, |ui| {
+                modal_callout(ui, c, true, |ui| {
+                    ui.label(
+                        s.delete_confirm
+                            .replace("{path}", &path.display().to_string()),
+                    );
+                });
+                let action = Footer {
+                    danger: &s.delete,
+                    cancel: &s.cancel,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, c);
+                if action == Some(Choice::Danger) {
                     request = Some(Request::Edit(
                         Operation::Delete,
                         path.clone(),
@@ -642,9 +683,52 @@ impl Tree {
                         None,
                     ));
                 }
-                super::widgets::tool_text(ui, c, &s.cancel).clicked()
+                action.is_some()
             });
             if modal.inner || modal.should_close() || request.is_some() {
+                self.edit = None;
+            }
+        } else if let Some((op, base, name)) = &mut self.edit {
+            use super::dialogs::*;
+            let title = match op {
+                Operation::Folder => &s.new_folder,
+                Operation::Rename => &s.rename,
+                _ => &s.new_file,
+            };
+            let modal = modal_shell(ctx, c, "tree-name", title, |ui| {
+                modal_callout(ui, c, false, |ui| {
+                    ui.monospace(base.display().to_string());
+                });
+                let field = ui.add(
+                    egui::TextEdit::singleline(name)
+                        .id_salt("tree_name")
+                        .desired_width(f32::INFINITY),
+                );
+                let enter = !self.focus
+                    && (field.has_focus() || field.lost_focus())
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if std::mem::take(&mut self.focus) {
+                    field.request_focus();
+                }
+                let action = Footer {
+                    primary: title,
+                    cancel: &s.cancel,
+                    enter: true,
+                    esc: true,
+                    blocked: name.trim().is_empty(),
+                    ..Default::default()
+                }
+                .modal_footer(ui, c);
+                if (enter || action == Some(Choice::Primary)) && !name.trim().is_empty() {
+                    request = Some(Request::Edit(*op, base.clone(), name.clone(), None));
+                }
+                action.is_some()
+            });
+            if modal.inner
+                || modal.should_close()
+                || request.is_some()
+                || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            {
                 self.edit = None;
             }
         }
@@ -652,6 +736,31 @@ impl Tree {
     }
 }
 
+#[test]
+fn independent_project_filters() {
+    for hidden in [false, true] {
+        for build in [false, true] {
+            let visible = |path: &str| tree_visible(Path::new(path), false, hidden, build);
+            assert_eq!(visible(".gitignore"), hidden);
+            assert_eq!(visible(".private/ç ã é 😀.tex"), hidden);
+            assert_eq!(visible("main.aux"), !build);
+            assert_eq!(visible(".private/main.aux"), hidden && !build);
+            assert!(!visible(".git/config"));
+            assert!(visible("main.tex"));
+        }
+    }
+    let live = ["b", "c"].map(PathBuf::from);
+    let gone = ["a", "b", "d"].map(PathBuf::from);
+    assert_eq!(
+        tree_rows(&live, &gone).collect::<Vec<_>>(),
+        [
+            (&gone[0], true),
+            (&live[0], false),
+            (&live[1], false),
+            (&gone[2], true)
+        ]
+    );
+}
 #[test]
 fn tree_clipboard_requires_focus() {
     use egui::{Event, Key, Modifiers};
@@ -699,7 +808,7 @@ fn tree_clipboard_requires_focus() {
 }
 
 #[test]
-fn inline_creation_and_rename_keyboard() {
+fn creation_and_rename_keyboard() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("old.tex");
     std::fs::write(&path, "").unwrap();
@@ -716,7 +825,9 @@ fn inline_creation_and_rename_keyboard() {
                 ..Default::default()
             },
             |ui| {
-                request = tree.show(ui, &strings, &p, &mut config);
+                request = tree
+                    .show(ui, &strings, &p, &mut config, None)
+                    .or_else(|| tree.modal(ui.ctx(), &strings, &p, &config));
             },
         )
         .textures_delta

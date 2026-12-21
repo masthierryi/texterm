@@ -28,6 +28,8 @@ use std::{
 };
 use tokio::sync::mpsc as channel;
 mod copies;
+mod review;
+use review::ReviewPanel;
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid collaboration invite")
@@ -744,7 +746,6 @@ fn download_worker(
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Dialog {
-    Host,
     Join,
 }
 
@@ -769,176 +770,7 @@ pub struct Collaboration {
     mirror: Option<tempfile::TempDir>,
 }
 
-struct ReviewPanel {
-    file: String,
-    row: usize,
-    position: egui::Pos2,
-    reply: Option<String>,
-    draft: String,
-    focus: bool,
-}
-
-fn review_input(ui: &mut egui::Ui, draft: &mut String, focus: &mut bool) {
-    let id = ui.make_persistent_id("review-draft");
-    if std::mem::take(focus) {
-        ui.memory_mut(|m| m.request_focus(id));
-    }
-    ui.scope(|ui| {
-        let color = ui.visuals().text_color().to_opaque();
-        ui.visuals_mut().text_cursor.stroke = egui::Stroke::NONE;
-        let out = egui::TextEdit::multiline(draft)
-            .id(id)
-            .desired_rows(2)
-            .char_limit(2048)
-            .show(ui);
-        if out.response.has_focus()
-            && let Some(range) = out.cursor_range
-        {
-            let caret = out
-                .galley
-                .pos_from_cursor(range.primary)
-                .translate(out.galley_pos.to_vec2());
-            let rect = egui::Rect::from_min_size(caret.min, egui::vec2(2., caret.height()));
-            ui.painter()
-                .with_clip_rect(out.response.rect)
-                .rect_filled(rect, 0., color);
-        }
-    });
-}
-
 impl Collaboration {
-    pub(crate) fn review_writable(&self, b: &DocumentBuffer) -> bool {
-        self.server
-            .as_ref()
-            .and_then(|s| s.files.get(b.path.as_ref()?))
-            .is_some_and(|f| f.ready() && !f.viewer)
-    }
-
-    pub(crate) fn open_review(&mut self, file: &str, row: usize, position: egui::Pos2) {
-        self.review = Some(ReviewPanel {
-            file: file.into(),
-            row,
-            position,
-            reply: None,
-            draft: String::new(),
-            focus: true,
-        });
-    }
-
-    pub(crate) fn review_overlay(
-        &mut self,
-        ctx: &egui::Context,
-        b: &mut DocumentBuffer,
-        display: impl Fn(usize) -> usize,
-    ) {
-        let writable = self.review_writable(b);
-        let name = self.server.as_ref().map_or("", |s| s.profile.0.as_str());
-        let Some(panel) = &mut self.review else {
-            return;
-        };
-        if b.shared_id() != Some(&panel.file) {
-            self.review = None;
-            return;
-        }
-        let threads = b.reviews();
-        let mut open = true;
-        egui::Window::new("Review")
-            .id(egui::Id::new("review-overlay"))
-            .fixed_pos(panel.position)
-            .resizable(false)
-            .collapsible(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_width(282.);
-                egui::ScrollArea::vertical()
-                    .max_height(230.)
-                    .show(ui, |ui| {
-                        for thread in &threads {
-                            let line = thread
-                                .span
-                                .as_ref()
-                                .map_or(0, |r| b.rope().char_to_line(r.start));
-                            if display(line) != display(panel.row) {
-                                continue;
-                            }
-                            ui.strong(if thread.span.is_none() {
-                                "Orphaned"
-                            } else if thread.resolved {
-                                "Resolved"
-                            } else {
-                                "Open"
-                            });
-                            for (author, body) in &thread.messages {
-                                ui.weak(author);
-                                ui.label(body);
-                            }
-                            if writable {
-                                ui.horizontal(|ui| {
-                                    if ui.small_button("Reply").clicked() {
-                                        panel.reply = Some(thread.id.clone());
-                                        panel.focus = true;
-                                    }
-                                    if ui
-                                        .small_button(if thread.resolved {
-                                            "Reopen"
-                                        } else {
-                                            "Resolve"
-                                        })
-                                        .clicked()
-                                    {
-                                        b.resolve_review(&thread.id, !thread.resolved);
-                                    }
-                                    if ui.small_button("Delete").clicked() {
-                                        b.delete_review(&thread.id);
-                                        if panel.reply.as_ref() == Some(&thread.id) {
-                                            panel.reply = None;
-                                        }
-                                    }
-                                });
-                            }
-                            ui.separator();
-                        }
-                    });
-                if writable {
-                    if panel.reply.is_some() && ui.small_button("Cancel reply").clicked() {
-                        panel.reply = None;
-                    }
-                    review_input(ui, &mut panel.draft, &mut panel.focus);
-                    let mut span = b.selected();
-                    if span.is_empty()
-                        || display(b.rope().char_to_line(span.start)) != display(panel.row)
-                    {
-                        let row = panel.row.min(b.rope().len_lines() - 1);
-                        span = b.rope().line_to_char(row)..b.line_end(row);
-                    }
-                    let enabled = !panel.draft.trim().is_empty()
-                        && (panel.reply.is_some() || !span.is_empty());
-                    if ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::new(if panel.reply.is_some() {
-                                "Send reply"
-                            } else {
-                                "Add comment"
-                            }),
-                        )
-                        .clicked()
-                    {
-                        let sent = match &panel.reply {
-                            Some(id) => b.reply_review(id, &panel.draft, name),
-                            None => b.create_review_as(span, &panel.draft, name).map(|_| ()),
-                        };
-                        if sent.is_some() {
-                            panel.draft.clear();
-                            panel.reply = None;
-                        }
-                    }
-                }
-            });
-        if !open {
-            self.review = None;
-        }
-    }
     /// Start the guest transport for an empty, caller-owned project mirror.
     /// The worker materializes project files before announcing the first listing.
     pub fn connect_guest(&mut self, root: &Path, link: &str) -> io::Result<()> {
@@ -1148,8 +980,8 @@ impl Collaboration {
         self.error = None;
         match Server::start(root, c) {
             Ok(mut server) => {
-                if !self.name.trim().is_empty() {
-                    server.profile.0 = super::awareness::sanitize(&self.name)
+                if !c.display_name.trim().is_empty() {
+                    server.profile.0 = super::awareness::sanitize(&c.display_name)
                 }
                 self.server = Some(server)
             }
@@ -1572,11 +1404,11 @@ mod tests {
             let mut draft = "ç ã é 😀".to_string();
             let mut focus = true;
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                review_input(ui, &mut draft, &mut focus);
+                review::review_input(ui, &mut draft, &mut focus, "Write a reply…");
                 assert!(ui.memory(|m| m.has_focus(ui.make_persistent_id("review-draft"))));
             });
             out.textures_delta.clear();
-            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.width() == 2. && r.rect.height()>5. && r.fill.a()>0)));
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment {points,stroke} if stroke.width == 2. && stroke.color.a()>0 && points[1].y - points[0].y > 5.)));
         }
     }
 

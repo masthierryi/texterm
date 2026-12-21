@@ -32,7 +32,11 @@ pub struct Repository {
     pub behind: usize,
     pub preflight: Option<String>,
     pub count: usize,
+    pub badges: std::collections::BTreeMap<PathBuf, char>,
+    pub deleted: Vec<PathBuf>,
     pub stats: std::collections::BTreeMap<String, String>,
+    pub staged_stats: Stats,
+    pub change_stats: Stats,
     pub staged: Vec<File>,
     pub changes: Vec<File>,
     pub history: Vec<Commit>,
@@ -48,6 +52,7 @@ pub struct Inspection {
     pub files: Vec<File>,
     pub path: String,
     pub diff: String,
+    pub staged: Option<bool>,
     pub snapshot: Option<String>,
     pub notice: Option<String>,
 }
@@ -82,6 +87,7 @@ impl SyncOutcome {
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Review {
+    pub commit_only: bool,
     pub paths: Vec<String>,
     pub message: String,
     pub warnings: Vec<String>,
@@ -93,7 +99,11 @@ impl Review {
             return String::new();
         };
         let name = first.replace(['\r', '\n'], " ");
-        let mut msg = format!("Git Sync: update {name}");
+        let mut msg = if self.commit_only {
+            format!("Update {name}")
+        } else {
+            format!("Git Sync: update {name}")
+        };
         match self.paths.len() - 1 {
             0 => (),
             1 => msg.push_str(" (+1 file)"),
@@ -122,11 +132,12 @@ pub enum Job {
     Finish,
     Stage(Option<File>),
     Unstage(Option<File>),
-    Commit(String),
+    Commit(Review),
     Push,
     Pull,
     WorkingDiff(File),
     Diff(File, bool),
+    CheckDiff(File, bool),
     History(String, Option<File>),
 }
 
@@ -207,7 +218,79 @@ fn check_workspace(project: &Path) -> Result<(), String> {
     Ok(())
 }
 
+type Stats = std::collections::BTreeMap<String, String>;
+fn numstat(raw: &str) -> Stats {
+    let mut rows = raw.split_terminator('\0');
+    let mut stats = Stats::new();
+    while let Some(row) = rows.next() {
+        let mut fields = row.splitn(3, '\t');
+        let (Some(a), Some(d), Some(mut path)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        // With -z, renames have an empty third field, then old and new names.
+        if path.is_empty() {
+            let (Some(_), Some(new)) = (rows.next(), rows.next()) else {
+                break;
+            };
+            path = new;
+        }
+        stats.insert(
+            path.into(),
+            if a == "-" || d == "-" {
+                "binary".into()
+            } else {
+                format!("+{a} / -{d}")
+            },
+        );
+    }
+    stats
+}
+fn file_stats(files: &[File], mut stats: Stats) -> Stats {
+    files
+        .iter()
+        .map(|file| {
+            let diff = stats.remove(&file.path);
+            let label = match file.code {
+                '?' => "untracked".into(),
+                'D' => "deleted".into(),
+                'A' if diff.as_deref() != Some("binary") => "new".into(),
+                'U' => "Conflict".into(),
+                _ => diff.unwrap_or_else(|| "+0 / -0".into()),
+            };
+            (file.path.clone(), label)
+        })
+        .collect()
+}
 impl Repository {
+    pub fn row_stats(&self, path: &str, staged: bool) -> &str {
+        let cache = if staged {
+            &self.staged_stats
+        } else {
+            &self.change_stats
+        };
+        cache
+            .get(path)
+            .or_else(|| self.stats.get(path))
+            .map_or("+0 / -0", String::as_str)
+    }
+
+    fn staged_review(&self) -> Review {
+        let paths: Vec<_> = self.staged.iter().map(|f| f.path.clone()).collect();
+        let warnings = self
+            .warnings
+            .iter()
+            .filter(|path| paths.contains(path))
+            .cloned()
+            .collect();
+        Review {
+            commit_only: true,
+            paths,
+            warnings,
+            ..Default::default()
+        }
+    }
+
     pub fn review(&self) -> Review {
         let mut paths: Vec<_> = self
             .staged
@@ -219,6 +302,7 @@ impl Repository {
         paths.sort();
         paths.dedup();
         Review {
+            commit_only: false,
             paths,
             message: String::new(),
             warnings: self.warnings.clone(),
@@ -230,7 +314,7 @@ impl Repository {
     }
 }
 
-fn status(text: &str, s: &Strings) -> Repository {
+fn status(text: &str, root: &Path, s: &Strings) -> Repository {
     let mut repo = Repository::default();
     let mut records = text.split('\0');
     while let Some(row) = records.next() {
@@ -272,6 +356,25 @@ fn status(text: &str, s: &Strings) -> Repository {
             None
         };
         let conflict = x == 'U' || y == 'U' || matches!((x, y), ('A', 'A') | ('D', 'D'));
+        let code = if conflict {
+            'U'
+        } else if y != ' ' {
+            y
+        } else {
+            x
+        };
+        let full = root.join(path);
+        for parent in full
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(root))
+        {
+            let marker = repo.badges.entry(parent.to_owned()).or_insert('•');
+            if conflict {
+                *marker = 'U';
+            }
+        }
+        repo.badges.insert(full, code);
         if x != ' ' && x != '?' && !conflict {
             repo.staged.push(File {
                 code: x,
@@ -287,6 +390,12 @@ fn status(text: &str, s: &Strings) -> Repository {
             });
         }
     }
+    repo.deleted = repo
+        .badges
+        .iter()
+        .filter(|(_, code)| **code == 'D')
+        .map(|(path, _)| path.clone())
+        .collect();
     repo
 }
 
@@ -401,6 +510,7 @@ impl Runner<'_> {
                 "--branch",
                 "--ahead-behind",
             ])?,
+            &self.root,
             self.s,
         );
         repo.root = self.root.clone();
@@ -435,30 +545,25 @@ impl Runner<'_> {
         }
         let head = self.run(&["rev-parse", "--verify", "HEAD"]).is_ok();
         if repo.count > 0 {
-            let raw = self.run(&[
-                "diff",
-                "--no-ext-diff",
-                "--no-renames",
-                "--numstat",
-                "-z",
-                if head { "HEAD" } else { "--cached" },
-                "--",
-            ])?;
-            for row in raw.split_terminator('\0') {
-                let mut fields = row.splitn(3, '\t');
-                if let (Some(a), Some(d), Some(path)) =
-                    (fields.next(), fields.next(), fields.next())
-                {
-                    repo.stats.insert(
-                        path.into(),
-                        if a == "-" {
-                            "binary".into()
-                        } else {
-                            format!("+{a} / -{d}")
-                        },
-                    );
-                }
+            let read = |base: Option<&str>| -> Result<Stats, String> {
+                let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z"];
+                args.extend(base);
+                args.push("--");
+                Ok(numstat(&self.run(&args)?))
+            };
+            if !repo.staged.is_empty() {
+                repo.staged_stats = file_stats(&repo.staged, read(Some("--cached"))?);
             }
+            if !repo.changes.is_empty() {
+                repo.change_stats = file_stats(&repo.changes, read(None)?);
+            }
+            repo.stats = if repo.changes.is_empty() || !head {
+                repo.staged_stats.clone()
+            } else if repo.staged.is_empty() {
+                repo.change_stats.clone()
+            } else {
+                read(Some("HEAD"))?
+            };
             let mut rows = std::collections::BTreeMap::new();
             for file in repo.staged.iter().chain(&repo.changes) {
                 let label = match file.code {
@@ -582,7 +687,18 @@ impl Runner<'_> {
                 vec!["reset", "-q", "HEAD", "--"]
             }
             Job::Unstage(_) => vec!["rm", "--cached", "-r", "--"],
-            Job::Commit(msg) => vec!["commit", "-m", msg],
+            Job::Commit(review) => {
+                let current = self.working_tree()?;
+                let staged = current.staged_review();
+                if current.merging
+                    || staged.paths.is_empty()
+                    || staged.paths != review.paths
+                    || staged.warnings != review.warnings
+                {
+                    return Err("Staged files changed. Review them again before committing.".into());
+                }
+                vec!["commit", "-m", &review.message]
+            }
             Job::Push => vec!["push"],
             Job::Pull => vec!["pull", "--no-rebase", "--no-autostash"],
             _ => return Ok(None),
@@ -924,6 +1040,44 @@ impl Runner<'_> {
         Ok(())
     }
 
+    fn check_diff(&self, file: &File, staged: bool) -> Result<Box<DiffDocument>, String> {
+        let path = &file.path;
+        let old = file.old.as_ref().unwrap_or(path);
+        let before = if matches!(file.code, '?' | 'A') {
+            Vec::new()
+        } else {
+            let spec = if staged {
+                format!("HEAD:{old}")
+            } else {
+                format!(":{old}")
+            };
+            self.bytes(&["cat-file", "blob", &spec])?
+        };
+        let after = if file.code == 'D' {
+            Vec::new()
+        } else if staged {
+            self.bytes(&["cat-file", "blob", &format!(":{path}")])?
+        } else {
+            let target = crate::sync::paths::confined_path(&self.root, Path::new(path))
+                .map_err(|e| e.to_string())?;
+            fs::read(target).map_err(|e| e.to_string())?
+        };
+        let mut doc = DiffDocument::history(
+            path,
+            format!("git-inspect:{staged}:{}", self.root.display()),
+            &before,
+            &after,
+        );
+        doc.left_label = if staged { "HEAD" } else { "Index" };
+        doc.right_label = if staged { "Index" } else { "Working tree" }.into();
+        doc.notice = match file.code {
+            '?' => Some("Untracked file"),
+            'D' => Some("Deleted file"),
+            'A' => Some("New file"),
+            _ => None,
+        };
+        Ok(Box::new(doc))
+    }
     fn diff(&self, file: &File, staged: bool) -> Result<Inspection, String> {
         let mut args = vec!["diff", "--no-ext-diff", "--no-color"];
         if staged {
@@ -941,6 +1095,7 @@ impl Runner<'_> {
         Ok(Inspection {
             path: file.path.clone(),
             diff: self.run(&args)?,
+            staged: Some(staged),
             ..Default::default()
         })
     }
@@ -1113,8 +1268,9 @@ enum Update {
         blocked: Option<String>,
         rules: Result<String, String>,
     },
-    Completed(Option<&'static str>, bool, bool),
+    Completed(Option<&'static str>, bool),
     Inspection(Inspection),
+    Checked(Box<DiffDocument>, bool),
     Comparison(Box<Comparison>, Visit),
     Resolved(Option<String>),
 }
@@ -1189,6 +1345,9 @@ fn execute(root: PathBuf, job: Job, s: Strings, access: Access) -> Result<Update
                 ..Default::default()
             }))
         }
+        Job::CheckDiff(file, staged) => runner
+            .check_diff(&file, staged)
+            .map(|doc| Update::Checked(doc, staged)),
         Job::Diff(file, staged) => runner.diff(&file, staged).map(Update::Inspection),
         Job::History(hash, file) => runner.history(&hash, file.as_ref()).map(Update::Inspection),
         _ => {
@@ -1201,6 +1360,7 @@ fn execute(root: PathBuf, job: Job, s: Strings, access: Access) -> Result<Update
                 _ => {}
             }
             let notice = match job {
+                Job::Commit(_) => Some("Committed staged changes locally."),
                 Job::AddRemote(_) => Some("Added origin."),
                 Job::Setup(_) => Some("LaTeX rules checked. Review the files before committing."),
                 Job::Init => Some("Initialized main."),
@@ -1216,11 +1376,7 @@ fn execute(root: PathBuf, job: Job, s: Strings, access: Access) -> Result<Update
                         | SyncOutcome::MergedAndPushed
                 )
             );
-            Ok(Update::Completed(
-                notice,
-                matches!(job, Job::Commit(_)),
-                synced,
-            ))
+            Ok(Update::Completed(notice, synced))
         }
     }
 }
@@ -1230,10 +1386,10 @@ pub struct Git {
     root: Option<PathBuf>,
     pub repo: Option<Repository>,
     pub view: Inspection,
+    pub checked: Option<(Box<DiffDocument>, bool)>,
     pub comparison: Option<(Box<Comparison>, Visit)>,
     pub resolved: Option<Option<String>>,
     pub snapshot: bool,
-    pub message: String,
     pub error: Option<String>,
     pub refresh: bool,
     pub last: Option<Result<&'static str, String>>,
@@ -1264,7 +1420,29 @@ impl Git {
     pub fn sync_reason(&self, access: &Access) -> Option<&str> {
         self.reason(access, false)
     }
+    pub fn commit_only(&self) -> bool {
+        self.confirmation.as_ref().is_some_and(|r| r.commit_only)
+    }
+    pub fn request_commit(&mut self, access: &Access) {
+        if self.busy() || self.refresh || self.blocked(access).is_some() {
+            return;
+        }
+        let Some(repo) = &self.repo else { return };
+        if repo.staged.is_empty() || repo.merging || repo.conflicts().next().is_some() {
+            return;
+        }
+        let review = repo.staged_review();
+        self.confirmation_after_session = false;
+        self.sync_message = review.summary();
+        self.confirmation = Some(review);
+        self.approved = false;
+    }
     pub fn review_reason(&self, access: &Access) -> Option<&str> {
+        if self.commit_only() {
+            return self
+                .blocked(access)
+                .or_else(|| (self.busy() || self.refresh).then_some("Wait for Git to finish."));
+        }
         self.reason(
             access,
             self.confirmation_after_session && !self.session_files.is_empty(),
@@ -1316,6 +1494,11 @@ impl Git {
     }
 
     fn review(&self) -> Option<Review> {
+        if self.commit_only() {
+            let repo = self.repo.as_ref()?;
+            return (!repo.merging && repo.conflicts().next().is_none())
+                .then(|| repo.staged_review());
+        }
         let mut review = self.repo.as_ref()?.review();
         if self.confirmation_after_session {
             review.paths.extend_from_slice(&self.session_files);
@@ -1355,7 +1538,11 @@ impl Git {
         self.confirmation_after_session = false;
         self.session_files.clear();
         if self.confirmation.is_some() || self.sync_requested {
-            self.last = Some(Ok("Sync cancelled (changes not committed)"));
+            self.last = Some(Ok(if self.commit_only() {
+                "Commit cancelled."
+            } else {
+                "Sync cancelled (changes not committed)"
+            }));
             self.confirmation = None;
             self.sync_requested = false;
             self.session_review = false;
@@ -1363,7 +1550,11 @@ impl Git {
     }
     pub fn confirm_sync(&mut self, access: &Access, accept: bool) -> Option<Job> {
         if !accept {
-            self.last = Some(Ok("Sync cancelled (changes not committed)"));
+            self.last = Some(Ok(if self.commit_only() {
+                "Commit cancelled."
+            } else {
+                "Sync cancelled (changes not committed)"
+            }));
             self.confirmation = None;
             self.confirmation_after_session = false;
             self.session_files.clear();
@@ -1382,7 +1573,11 @@ impl Git {
         } else {
             self.sync_message.trim().to_owned()
         };
-        Some(Job::Sync(review))
+        Some(if review.commit_only {
+            Job::Commit(review)
+        } else {
+            Job::Sync(review)
+        })
     }
     pub fn visible_result(&self, access: &Access) -> Option<&Result<&'static str, String>> {
         self.last.as_ref().filter(|result| {
@@ -1431,6 +1626,7 @@ impl Git {
             job,
             Job::Refresh
                 | Job::WorkingDiff(_)
+                | Job::CheckDiff(..)
                 | Job::Diff(..)
                 | Job::History(..)
                 | Job::Compare(..)
@@ -1488,15 +1684,16 @@ impl Git {
                     }
                     self.error = None;
                     if self.confirmation.is_some() && self.confirmation != self.review() {
+                        self.last = Some(Ok(if self.commit_only() {
+                            "Commit cancelled because staged files changed."
+                        } else {
+                            "Sync cancelled because the file list changed."
+                        }));
                         self.confirmation = None;
-                        self.last = Some(Ok("Sync cancelled because the file list changed."));
                     }
                 }
-                Ok(Update::Completed(notice, committed, synced)) => {
+                Ok(Update::Completed(notice, synced)) => {
                     self.synced = synced;
-                    if committed {
-                        self.message.clear();
-                    }
                     self.last = notice.map(Ok);
                 }
                 Ok(Update::Comparison(view, visit)) => self.comparison = Some((view, visit)),
@@ -1516,6 +1713,7 @@ impl Git {
                     }));
                     self.resolved = Some(path);
                 }
+                Ok(Update::Checked(doc, staged)) => self.checked = Some((doc, staged)),
                 Ok(Update::Inspection(view)) => {
                     self.snapshot = false;
                     self.view = view;
@@ -1524,7 +1722,11 @@ impl Git {
                     self.repo = None;
                     self.uninitialized = false;
                     if self.confirmation.is_some() {
-                        self.last = Some(Ok("Sync cancelled because refresh failed."));
+                        self.last = Some(Ok(if self.commit_only() {
+                            "Commit cancelled because refresh failed."
+                        } else {
+                            "Sync cancelled because refresh failed."
+                        }));
                     }
                     self.confirmation = None;
                     self.error = Some(error);
@@ -1553,6 +1755,7 @@ mod tests {
     fn porcelain_splits_index_and_worktree() {
         let repo = status(
             "## main...origin/main [ahead 3, behind 2]\0MM a b.tex\0?? c\0R  new\0old\0 D gone\0UU conflict\0",
+            Path::new("repo"),
             &Strings::default(),
         );
         assert_eq!(repo.ahead, 3);
@@ -1567,6 +1770,65 @@ mod tests {
             commit_files("R100\0old\0new\0M\0a b.tex\0")[1].path,
             "a b.tex"
         );
+    }
+    #[test]
+    fn tree_status_groups_unicode_paths_and_conflicts() {
+        let root = Path::new("repo");
+        let repo = status(
+            "## No commits yet on main\0 M a/b/ç ã é 😀.tex\0?? a/b/new file\0 D a/gone\0AA a/conflict\0A  added\0",
+            root,
+            &Strings::default(),
+        );
+        assert_eq!(repo.badges.len(), 8);
+        for (path, code) in [
+            ("a/b/ç ã é 😀.tex", 'M'),
+            ("a/b/new file", '?'),
+            ("a/gone", 'D'),
+            ("a/conflict", 'U'),
+            ("added", 'A'),
+            ("a/b", '•'),
+            ("a", 'U'),
+            ("", 'U'),
+        ] {
+            assert_eq!(repo.badges[&root.join(path)], code);
+        }
+        assert_eq!(repo.deleted, [root.join("a/gone")]);
+    }
+    #[test]
+    fn local_confirmation_commits_only_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Runner {
+            root: dir.path().into(),
+            s: &Strings::default(),
+        };
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "Tester"],
+            &["config", "user.email", "test@example.com"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            runner.run(args).unwrap();
+        }
+        fs::write(dir.path().join("main.tex"), "index").unwrap();
+        runner.run(&["add", "--", "main.tex"]).unwrap();
+        fs::write(dir.path().join("main.tex"), "unstaged").unwrap();
+        fs::write(dir.path().join("other.tex"), "untracked").unwrap();
+        let access = Access::default();
+        let mut git = Git {
+            repo: Some(runner.refresh().unwrap()),
+            ..Default::default()
+        };
+        git.request_commit(&access);
+        assert_eq!(git.sync_message, "Update main.tex");
+        git.sync_message = "  \t ".into();
+        let job = git.confirm_sync(&access, true).unwrap();
+        assert!(matches!(job, Job::Commit(_)));
+        runner.change(&job, dir.path(), &access).unwrap();
+        assert_eq!(runner.run(&["show", "HEAD:main.tex"]).unwrap(), "index");
+        let repo = runner.refresh().unwrap();
+        assert_eq!(repo.history[0].subject, "Update main.tex");
+        assert_eq!(repo.changes.len(), 2);
+        assert!(!dir.path().join(".git/FETCH_HEAD").exists());
     }
     #[test]
     fn repository_round_trip() {
@@ -1599,7 +1861,9 @@ mod tests {
         change(Job::Unstage(None));
         assert!(runner.refresh().unwrap().staged.is_empty());
         change(Job::Stage(None));
-        change(Job::Commit("First | test".into()));
+        let mut review = runner.refresh().unwrap().staged_review();
+        review.message = "First | test".into();
+        change(Job::Commit(review));
         let repo = runner.refresh().unwrap();
         assert_eq!(repo.history[0].subject, "First | test");
         let view = runner.history(&repo.history[0].hash, None).unwrap();

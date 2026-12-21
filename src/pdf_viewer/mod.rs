@@ -140,6 +140,7 @@ pub struct PdfView {
     colors: Colors,
     invert: bool,
     error: Option<String>,
+    pub(crate) host_status: Option<String>,
     motion: f32,
     raster_due: Option<std::time::Instant>,
     pub sequence: Option<f64>,
@@ -378,6 +379,33 @@ pub(crate) fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
 }
 
 const GAP: f32 = 12.;
+fn status_labels<'a>(
+    width: f32,
+    warning: Option<&'a str>,
+    host: Option<&'a str>,
+    zoom: &'a str,
+) -> Vec<&'a str> {
+    let mut labels = Vec::new();
+    for label in [warning, host, Some(zoom)].into_iter().flatten() {
+        let used: usize = labels.iter().map(|s: &&str| s.chars().count() + 3).sum();
+        if (used + label.chars().count()) as f32 * 8. <= width {
+            labels.push(label);
+        }
+    }
+    labels
+}
+
+#[test]
+fn narrow_status_keeps_warning_ahead_of_host() {
+    assert_eq!(
+        status_labels(80., Some("no match"), Some("host compiled"), "100%"),
+        vec!["no match"]
+    );
+    assert_eq!(
+        status_labels(50., Some("stale"), Some("host compiled"), "100%"),
+        vec!["stale"]
+    );
+}
 const ZOOM_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
 impl PdfView {
     pub fn id() -> Id {
@@ -1140,6 +1168,30 @@ impl PdfView {
                 font.clone(),
                 ink,
             );
+            let zoom = format!("{:.0}%", self.position.zoom.max(0.05) * 100.);
+            let warning = self
+                .review
+                .as_ref()
+                .filter(|(_, matches)| matches.is_empty())
+                .map(|_| "no match")
+                .or_else(|| self.error.as_ref().map(|_| "warning"))
+                .or_else(|| {
+                    self.host_status
+                        .as_deref()
+                        .filter(|status| status.contains("stale"))
+                        .map(|_| "stale")
+                });
+            let host = self.host_status.as_ref().map(|_| "host compiled");
+            let available = (counter.left() - strip.left() - 16.).max(0.);
+            let labels = status_labels(available, warning, host, &zoom);
+            let status = labels.join(" · ");
+            let status_rect = painter.text(
+                strip.left_center() + vec2(8., 0.),
+                egui::Align2::LEFT_CENTER,
+                status,
+                font.clone(),
+                ink,
+            );
             if let Some(path) = self
                 .source
                 .as_ref()
@@ -1157,6 +1209,7 @@ impl PdfView {
                     .unwrap_or(&path);
                 let mut clip = strip;
                 clip.max.x = counter.left() - 8.;
+                clip.min.x = status_rect.right() + 8.;
                 painter.with_clip_rect(clip).text(
                     strip.left_center() + vec2(8., 0.),
                     egui::Align2::LEFT_CENTER,

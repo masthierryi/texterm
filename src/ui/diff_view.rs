@@ -12,6 +12,7 @@ use egui::{Align, Align2, Color32, FontId, RichText, Ui, vec2};
 pub enum Source {
     History(Box<history_modal::Review>),
     Git(Box<git::Revision>),
+    GitSnapshot(bool),
     Session,
 }
 
@@ -85,31 +86,32 @@ pub struct Tabs {
 }
 impl Tabs {
     pub fn open(&mut self, document: DiffDocument, source: Source) {
-        let i = self
-            .views
-            .iter()
-            .position(|v| {
-                v.document.source_ref == document.source_ref
-                    && v.document.relative_path == document.relative_path
-            })
-            .unwrap_or_else(|| {
-                let disk = match &source {
-                    Source::Git(r) => vec![r.disk()],
-                    Source::History(r) => vec![r.disk_revision()],
-                    Source::Session => vec![],
-                };
-                self.views.push(DiffView {
-                    document,
-                    source,
-                    current: None,
-                    jump: false,
-                    previews: None,
-                    disk,
-                    stale: false,
-                });
-                self.views.len() - 1
-            });
-        self.active = Some(i);
+        let existing = self.views.iter().position(|v| {
+            v.document.source_ref == document.source_ref
+                && v.document.relative_path == document.relative_path
+        });
+        if let Some(i) = existing {
+            if matches!(source, Source::GitSnapshot(_)) {
+                self.views[i].replace(document, vec![]);
+            }
+            self.active = Some(i);
+            return;
+        }
+        let disk = match &source {
+            Source::Git(r) => vec![r.disk()],
+            Source::History(r) => vec![r.disk_revision()],
+            Source::GitSnapshot(_) | Source::Session => vec![],
+        };
+        self.views.push(DiffView {
+            document,
+            source,
+            current: None,
+            jump: false,
+            previews: None,
+            disk,
+            stale: false,
+        });
+        self.active = Some(self.views.len() - 1);
     }
 
     pub fn recheck(&mut self) {
@@ -199,6 +201,8 @@ impl DiffView {
         match &self.source {
             Source::History(r) => format!("Δ #{}", r.version.id),
             Source::Git(_) => "Δ Git".into(),
+            Source::GitSnapshot(true) => "Δ Staged".into(),
+            Source::GitSnapshot(false) => "Δ Changes".into(),
             Source::Session => "Δ Session".into(),
         }
     }
@@ -228,10 +232,13 @@ impl DiffView {
             .then_some("Reload the changed file first.")
             .or(blocked);
         let doc = &mut self.document;
-        let history = matches!(self.source, Source::History(_));
+        let snapshot = matches!(self.source, Source::GitSnapshot(_));
+        let history = matches!(self.source, Source::History(_)) || snapshot;
         let title = match self.source {
             Source::History(_) => "Version History",
             Source::Git(_) => "Git Conflict",
+            Source::GitSnapshot(true) => "Staged Changes",
+            Source::GitSnapshot(false) => "Changes",
             Source::Session => "Session Conflict",
         };
         let count = doc.hunks.len();
@@ -262,13 +269,16 @@ impl DiffView {
                 }
             }
             if history {
-                if ui
-                    .add_enabled(
-                        blocked.is_none() && doc.present[0] && !whole,
-                        |ui: &mut Ui| widgets::primary(ui, c, "Restore file"),
-                    )
-                    .on_disabled_hover_text(blocked.or(doc.non_textual_reason).unwrap_or_default())
-                    .clicked()
+                if !snapshot
+                    && ui
+                        .add_enabled(
+                            blocked.is_none() && doc.present[0] && !whole,
+                            |ui: &mut Ui| widgets::primary(ui, c, "Restore file"),
+                        )
+                        .on_disabled_hover_text(
+                            blocked.or(doc.non_textual_reason).unwrap_or_default(),
+                        )
+                        .clicked()
                 {
                     action = Some(Action::Restore(None));
                 }
@@ -345,7 +355,7 @@ impl DiffView {
                         });
                         ui.columns(2, |cols| {
                             let labels = if history {
-                                ["Snapshot", "Working tree"]
+                                [doc.left_label, doc.right_label.as_str()]
                             } else {
                                 ["Local", "Remote"]
                             };
@@ -398,7 +408,7 @@ impl DiffView {
                                             h.old.start + 1,
                                             h.new.start + 1
                                         ));
-                                        if history && !doc.present[0] {
+                                        if snapshot || history && !doc.present[0] {
                                             return;
                                         }
                                         if history {
@@ -429,13 +439,19 @@ impl DiffView {
                                         });
                                     }
                                     if let Resolution::Custom(text) = &mut h.resolution {
-                                        ui.add(
-                                            egui::TextEdit::multiline(text)
-                                                .font(egui::TextStyle::Monospace)
-                                                .desired_width(ui.available_width())
-                                                .desired_rows(2)
-                                                .id_salt("custom"),
-                                        );
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("custom_scroll")
+                                            .max_height(160.)
+                                            .min_scrolled_height(0.)
+                                            .show(ui, |ui| {
+                                                ui.add(
+                                                    egui::TextEdit::multiline(text)
+                                                        .font(egui::TextStyle::Monospace)
+                                                        .desired_width(ui.available_width())
+                                                        .desired_rows(2)
+                                                        .id_salt("custom"),
+                                                );
+                                            });
                                     }
                                 })
                         })
@@ -605,6 +621,24 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git_snapshots_deduplicate_each_side_and_refresh() {
+        let mut tabs = Tabs::default();
+        let path = "ç ã é 🙂.tex";
+        for (staged, after) in [(true, "first"), (false, "work"), (true, "latest")] {
+            let doc = DiffDocument::history(
+                path,
+                format!("git-inspect:{staged}:repo"),
+                b"base",
+                after.as_bytes(),
+            );
+            tabs.open(doc, Source::GitSnapshot(staged));
+        }
+        assert_eq!(tabs.views.len(), 2);
+        assert_eq!(tabs.active, Some(0));
+        assert_eq!(tabs.views[0].document.hunks[0].right, "latest");
+        assert!(tabs.request_close(0));
+    }
     #[test]
     fn dedup_preserves_drafts_and_close_only_discards_memory() {
         let dir = tempfile::tempdir().unwrap();

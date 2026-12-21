@@ -423,6 +423,7 @@ pub fn supported(path: &Path) -> bool {
 pub struct Viewer {
     paths: Vec<PathBuf>,
     pub selected: Option<PathBuf>,
+    compiled_closed: bool,
 }
 
 impl Viewer {
@@ -431,6 +432,7 @@ impl Viewer {
             self.paths.clear();
         }
         if compiled == Some(&path) {
+            self.compiled_closed = false;
             self.selected = None;
             return;
         }
@@ -476,13 +478,13 @@ impl Viewer {
             self.paths.push(path.clone());
         }
         let mut tabs = Vec::new();
-        if let Some(path) = compiled {
+        if let Some(path) = compiled.filter(|_| !self.compiled_closed) {
             tabs.push(Tab {
                 index: 0,
                 path: Some(path),
                 dirty: false,
                 caption: None,
-                closable: false,
+                closable: true,
             });
         }
         let mut active = 0;
@@ -503,6 +505,11 @@ impl Viewer {
                 Some(Action::Select(0)) => self.selected = None,
                 Some(Action::Select(i)) => self.selected = Some(self.paths[i - 1].clone()),
                 Some(Action::Close(i)) => {
+                    if i == 0 {
+                        self.compiled_closed = true;
+                        self.selected = self.paths.last().cloned();
+                        return self.selected.is_some();
+                    }
                     self.paths.remove(i - 1);
                     if i == active {
                         self.selected = self.paths.last().cloned();
