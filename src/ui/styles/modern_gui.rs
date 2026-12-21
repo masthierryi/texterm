@@ -36,11 +36,7 @@ fn dark(p: Palette) -> bool {
 
 /// Settings card surface, raised over the modal backdrop.
 fn card_fill(p: Palette) -> Color32 {
-    if dark(p) {
-        p.bg.lerp_to_gamma(p.fg, 0.07)
-    } else {
-        p.bg
-    }
+    modal_fill(p).lerp_to_gamma(p.fg, 0.035)
 }
 
 /// Modal backdrop behind the cards.
@@ -249,7 +245,6 @@ impl UiStyle for Modern {
         egui::Frame::new()
             .fill(card_fill(p).to_opaque())
             .corner_radius(8)
-            .shadow(shadow(8, 40))
             .inner_margin(egui::Margin::symmetric(18, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -257,7 +252,7 @@ impl UiStyle for Modern {
                 ui.label(
                     egui::RichText::new(title)
                         .strong()
-                        .size(c.ui_font_size * 1.1)
+                        .size(c.ui_font_size * 1.2)
                         .color(p.fg),
                 );
                 ui.add_space(4.);

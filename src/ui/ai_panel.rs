@@ -1,4 +1,7 @@
-use super::widgets;
+use super::{dialogs, styles, widgets};
+mod request;
+#[cfg(test)]
+mod tests;
 use crate::{
     config::{Config, write_file},
     editor::buffer::{BufferKind, DocumentBuffer},
@@ -11,6 +14,7 @@ use crate::{
     theme,
 };
 use egui::{RichText, ScrollArea, TextEdit, Ui};
+use request::{Pending, context_span};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,8 +29,6 @@ struct History {
     messages: Vec<Message>,
 }
 
-type Answer = Result<(Vec<String>, String), String>;
-
 #[derive(Default)]
 struct AttachmentEstimate {
     names: Vec<String>,
@@ -36,8 +38,7 @@ struct AttachmentEstimate {
     pending: Option<Receiver<(usize, Vec<String>)>>,
 }
 impl AttachmentEstimate {
-    fn update(&mut self, ctx: &egui::Context, root: Option<&Path>, prompt: &str) {
-        let names = ai::mentions(prompt);
+    fn update(&mut self, ctx: &egui::Context, root: Option<&Path>, names: Vec<String>) {
         if self.names != names {
             *self = Self {
                 names,
@@ -89,7 +90,55 @@ struct Candidates {
     loading: Option<Receiver<Vec<String>>>,
 }
 
+const ATTACH: &str = "@ Attach file";
 impl Candidates {
+    fn attach(
+        &mut self,
+        ui: &mut Ui,
+        c: &Config,
+        p: &Project,
+        draft: &mut Draft,
+        focus: &mut bool,
+    ) {
+        let button = ui
+            .add_enabled_ui(p.project_root.is_some(), |ui| {
+                widgets::tool_text(ui, c, ATTACH)
+            })
+            .inner;
+        if let Some(root) = &p.project_root {
+            widgets::dropdown(&button)
+                .align(egui::RectAlign::TOP_START)
+                .width(
+                    widgets::rows_width(
+                        ui,
+                        self.files(ui.ctx(), p, root).iter().map(String::as_str),
+                    )
+                    .max(120.)
+                    .min(ui.ctx().content_rect().width() - 24.),
+                )
+                .show(|ui| {
+                    widgets::dropdown_spacing(ui);
+                    ScrollArea::vertical()
+                        .max_height(ui.ctx().content_rect().height() * 0.35)
+                        .show(ui, |ui| {
+                            let files = self.files(ui.ctx(), p, root);
+                            if files.is_empty() {
+                                ui.weak("No project files");
+                            }
+                            for name in files {
+                                if widgets::item(ui, name).clicked() {
+                                    if !draft.files.contains(name) {
+                                        draft.files.push(name.clone());
+                                    }
+                                    *focus = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+        }
+    }
+
     fn files(&mut self, ctx: &egui::Context, p: &Project, root: &Path) -> &[String] {
         if self.revision != Some(p.revision) {
             self.revision = Some(p.revision);
@@ -109,6 +158,11 @@ impl Candidates {
                     .into_iter()
                     .filter_map(|path| {
                         let relative = path.strip_prefix(&root).ok()?;
+                        if relative.components().any(|part| {
+                            part.as_os_str() == ".git" || part.as_os_str() == ".texterm"
+                        }) {
+                            return None;
+                        }
                         let target = path.canonicalize().ok()?;
                         if !target.starts_with(&canonical) || !target.is_file() {
                             return None;
@@ -131,9 +185,12 @@ impl Candidates {
 #[derive(Default)]
 struct Draft {
     prompt: String,
+    files: Vec<String>,
     error: Option<String>,
     estimate: AttachmentEstimate,
-    pending: Option<Receiver<Answer>>,
+    pending: Option<Pending>,
+    include_context: Option<bool>,
+    confirm_clear: bool,
 }
 struct Tab {
     id: u64,
@@ -155,46 +212,15 @@ impl Tab {
             self.draft.error = Some(s.ai_storage_error.clone());
         }
     }
-    fn send(
-        &mut self,
-        ctx: &egui::Context,
-        c: &Config,
-        s: &Strings,
-        b: &DocumentBuffer,
-        root: Option<PathBuf>,
-    ) {
-        let prompt = std::mem::take(&mut self.draft.prompt);
-        let history = &mut self.history.messages;
-        history.push(Message::new("user", prompt));
-        let mut messages = history[history.len().saturating_sub(ai::MAX_HISTORY_TURNS)..].to_vec();
-        let client = ai::Client::new(c, &self.history.model);
-        let context = (c.ai_include_active_context && b.kind == BufferKind::Tex && b.len() > 0)
-            .then(|| (b.rope().clone(), b.cursor));
-        let strings = s.clone();
-        self.draft.error = None;
-        self.draft.pending = Some(background(ctx, move || {
-            let last = messages.last_mut().unwrap();
-            ai::attach(root.as_deref(), last, &strings)?;
-            if let Some((rope, cursor)) = context {
-                last.content.push_str("\n\nActive LaTeX file:\n");
-                last.content.push_str(&ai::window(&rope, cursor, 60, 60));
-            }
-            let truncated = std::mem::take(&mut last.truncated);
-            client
-                .complete(&strings, &messages, false)
-                .map(|text| (truncated, text))
-        }));
-    }
 }
 
 pub struct Panel {
-    pub changed_model: Option<String>,
+    changed_model: Option<String>,
+    toggle_inline: bool,
     pub models: widgets::Models,
     pub open: bool,
-    pub width: f32,
-    pub dragging: bool,
-    pub bounds: egui::Rect,
     pub focus: bool,
+    prompt_id: Option<egui::Id>,
     root: Option<PathBuf>,
     dir: Option<PathBuf>,
     candidates: Candidates,
@@ -206,12 +232,11 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             changed_model: None,
+            toggle_inline: false,
             models: Default::default(),
             open: false,
-            width: 340.,
-            dragging: false,
-            bounds: egui::Rect::NOTHING,
             focus: false,
+            prompt_id: None,
             root: None,
             dir: None,
             candidates: Default::default(),
@@ -229,6 +254,9 @@ pub enum Edit {
 
 impl Edit {
     pub fn apply(self, buffer: &mut DocumentBuffer) {
+        if buffer.kind != BufferKind::Tex {
+            return;
+        }
         match self {
             Self::Insert(text) => buffer.replace(buffer.cursor..buffer.cursor, &text),
             Self::Replace(text) => buffer.replace(buffer.selected(), &text),
@@ -241,11 +269,19 @@ impl Panel {
     pub fn draft(&self) -> &str {
         &self.tabs[self.active].draft.prompt
     }
-    pub fn limit(&self, width: f32, pdf: bool) -> f32 {
-        let space = self.bounds.width();
-        let reserve = if pdf { 480. } else { 300. };
-        let max = (space - reserve).max(space * 0.25).max(0.);
-        width.clamp(230_f32.min(max), max)
+    pub fn confirming_clear(&self) -> bool {
+        self.open
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.draft.confirm_clear)
+    }
+
+    pub fn prompt_focused(&self, ctx: &egui::Context) -> bool {
+        self.open
+            && self
+                .prompt_id
+                .is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
     }
 
     fn new_tab(&mut self, c: &Config, s: &Strings) {
@@ -334,32 +370,22 @@ impl Panel {
 
     pub fn poll(&mut self, s: &Strings) {
         for tab in &mut self.tabs {
-            let Some(rx) = &tab.draft.pending else {
-                continue;
-            };
-            let result = match rx.try_recv() {
-                Ok(result) => result,
-                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
-                Err(_) => Err(s.ai_busy_error.clone()),
-            };
-            tab.draft.pending = None;
-            let messages = &mut tab.history.messages;
-            match result {
-                Ok((truncated, text)) => {
-                    if let Some(last) = messages.last_mut() {
-                        last.truncated = truncated;
-                    }
-                    messages.push(Message::new("assistant", text));
-                }
-                Err(error) => {
-                    tab.draft.error = Some(error);
-                    if let Some(last) = messages.pop() {
-                        tab.draft.prompt = last.content;
-                    }
-                }
-            }
-            tab.save(self.dir.as_deref(), s);
+            tab.poll(self.dir.as_deref(), s);
         }
+    }
+
+    pub fn config_change(&mut self, c: &Config) -> Option<Config> {
+        if !self.toggle_inline && self.changed_model.is_none() {
+            return None;
+        }
+        let mut config = c.clone();
+        if std::mem::take(&mut self.toggle_inline) {
+            config.ghost_text_enabled = !config.ghost_text_enabled;
+        }
+        if let Some(model) = self.changed_model.take() {
+            config.ai_model = model;
+        }
+        Some(config)
     }
 
     pub fn show(
@@ -376,34 +402,41 @@ impl Panel {
         let palette = theme::palette(c);
         let mut close = None;
         let mut create = false;
-        ui.spacing_mut().item_spacing.x = 4.;
+        let style = styles::active(c);
+        ui.spacing_mut().item_spacing.x = style.status_gap();
         ui.horizontal(|ui| {
-            create = widgets::tool_text(ui, c, &s.key_plus)
-                .on_hover_text(&s.ai_new)
-                .clicked();
-            ScrollArea::horizontal()
-                .id_salt("chat_tabs")
-                .show(ui, |ui| {
-                    widgets::tab_bar(ui, palette, |ui| {
-                        for (i, tab) in self.tabs.iter().enumerate() {
-                            let title = message(&s.ai_chat, "id", &tab.id.to_string());
-                            let response = widgets::tab(ui, palette, &title, i == self.active);
-                            if response.clicked() {
-                                self.active = i;
-                                self.focus = true;
-                            }
-                            if i == self.active && self.focus {
-                                response.scroll_to_me(None);
-                            }
-                            let (_, button) =
-                                ui.allocate_exact_size(egui::vec2(15., 21.), egui::Sense::click());
-                            widgets::marker(ui.painter(), &button, c, widgets::Marker::Close);
-                            if button.on_hover_text(&s.close).clicked() {
-                                close = Some(i);
-                            }
-                        }
-                    });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                create = widgets::tool_text(ui, c, &s.key_plus)
+                    .on_hover_text(&s.ai_new)
+                    .clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ScrollArea::horizontal()
+                        .id_salt("chat_tabs")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            widgets::tab_bar(ui, palette, |ui| {
+                                for (i, tab) in self.tabs.iter().enumerate() {
+                                    let title = message(&s.ai_chat, "id", &tab.id.to_string());
+                                    let response =
+                                        widgets::tab(ui, palette, &title, i == self.active);
+                                    if response.clicked() {
+                                        self.active = i;
+                                        self.focus = true;
+                                    }
+                                    if i == self.active && self.focus {
+                                        response.scroll_to_me(None);
+                                    }
+                                    if widgets::tool_text(ui, c, style.symbol("×", "x"))
+                                        .on_hover_text(&s.close)
+                                        .clicked()
+                                    {
+                                        close = Some(i);
+                                    }
+                                }
+                            });
+                        });
                 });
+            })
         });
         if let Some(i) = close {
             let tab = self.tabs.remove(i);
@@ -433,124 +466,270 @@ impl Panel {
         let tab = &mut self.tabs[self.active];
         let dir = self.dir.as_deref();
         let mut edit = None;
-        widgets::endpoint_badge(ui, c);
-        ui.push_id((&self.root, tab.id), |ui| {
-            let rule = |ui: &mut Ui| {
-                let (r, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.),
-                    egui::Sense::hover(),
-                );
-                widgets::pane_separator(ui, [r.left_center(), r.right_center()], palette, 1.);
+        let chat_id = (&self.root, tab.id);
+        let render = |ui: &mut Ui| {
+            let mode = widgets::chat_mode(c);
+            let refresh = style.symbol("↻", "R");
+            let clear = style.symbol("⌫", "del");
+            let gap = ui.spacing().item_spacing.x;
+            let reserve =
+                widgets::tool_width(ui, c, refresh) + widgets::tool_width(ui, c, clear) + gap * 2.;
+            let stacked = ui.available_width()
+                < reserve + widgets::tool_width(ui, c, mode) + style.row_height(c) * 4.;
+            let badge = |ui: &mut Ui| {
+                let tint = if mode == "Local" {
+                    palette.environment
+                } else {
+                    palette.warning
+                };
+                dialogs::tag(ui, c, mode, tint, false).on_hover_text(&c.ai_base_url);
             };
-            rule(ui);
+            if stacked {
+                badge(ui);
+            }
             ui.horizontal(|ui| {
-                let reserve = widgets::tool_width(ui, c, &s.ai_clear) + ui.spacing().item_spacing.x;
-                if self.models.selector(
+                if !stacked {
+                    badge(ui);
+                }
+                if self.models.field(
                     ui,
                     c,
                     s,
                     &mut tab.history.model,
                     ui.available_width() - reserve,
+                    false,
                 ) {
                     self.changed_model = Some(tab.history.model.clone());
                     tab.save(dir, s);
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::tool_text(ui, c, &s.ai_clear).clicked() {
-                        tab.history.messages.clear();
-                        tab.draft = Draft::default();
-                        tab.save(dir, s);
-                    }
-                });
+                if widgets::tool_text(ui, c, refresh)
+                    .on_hover_text(&s.ai_refresh)
+                    .clicked()
+                {
+                    self.models.refresh(ui.ctx(), c);
+                }
+                if widgets::tool_text(ui, c, clear)
+                    .on_hover_text(&s.ai_clear)
+                    .clicked()
+                {
+                    tab.draft.confirm_clear = true;
+                }
             });
-            rule(ui);
-            let bounds = ui.available_rect_before_wrap();
-            let gap = ui.spacing().item_spacing.y;
-            let actions =
-                widgets::row_height(ui).max(ui.text_style_height(&egui::TextStyle::Body)) + 2.;
-            let prompt_height = (ui.text_style_height(&egui::TextStyle::Body) * 5. + 12.)
-                .min((bounds.height() - actions - 2. * gap).max(0.));
-            let footer = bounds.bottom() - actions;
-            let top = footer - gap - prompt_height;
-            let region = |ui: &mut Ui, y: f32, bottom: f32, body: &mut dyn FnMut(&mut Ui)| {
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(bounds.left(), y),
-                    egui::pos2(bounds.right(), bottom.max(y)),
+            let (inline, tint) = if c.ghost_text_enabled {
+                ("Inline completion: On", palette.accent)
+            } else {
+                ("Inline completion: Off", palette.comment)
+            };
+            if dialogs::tag(ui, c, inline, tint, true)
+                .on_hover_text(&s.ai_inline)
+                .clicked()
+            {
+                self.toggle_inline = true;
+            }
+            widgets::divider(ui);
+            let busy = tab.draft.pending.is_some();
+            let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+            if enabled {
+                tab.draft.estimate.update(
+                    ui.ctx(),
+                    self.root.as_deref(),
+                    ai::attachments(&tab.draft.prompt, &tab.draft.files),
                 );
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
+            }
+            let mut composer = Composer {
+                candidates: &mut self.candidates,
+                focus: &mut self.focus,
+                prompt_id: &mut self.prompt_id,
+            };
+            let mut retry = None;
+            let (send, stop) = ui
+                .with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    let action = composer.show(ui, c, s, p, b, tab);
+                    widgets::divider(ui);
+                    ui.vertical(|ui| {
+                        (edit, retry) = conversation(ui, c, s, tab, b, dir);
+                    });
+                    action
+                })
+                .inner;
+            if stop {
+                tab.stop();
+                self.focus = true;
+            } else if enabled && (send || retry.is_some()) {
+                tab.send(ui.ctx(), c, s, b, self.root.clone(), retry);
+            }
+            if tab.draft.confirm_clear
+                && let Some(clear) = dialogs::confirm_discard(
+                    ui.ctx(),
+                    c,
+                    "clear-ai-history",
+                    &s.ai_clear,
+                    "Remove this tab’s messages and stop any active response?",
+                    &s.ai_clear,
+                    &s.cancel,
+                )
+            {
+                tab.draft.confirm_clear = false;
+                if clear {
+                    tab.stop();
+                    tab.history.messages.clear();
+                    tab.draft.error = None;
+                    tab.save(dir, s);
+                }
+                self.focus = true;
+            }
+        };
+        ui.push_id(chat_id, render);
+        edit
+    }
+}
+
+struct Composer<'a> {
+    candidates: &'a mut Candidates,
+    focus: &'a mut bool,
+    prompt_id: &'a mut Option<egui::Id>,
+}
+impl Composer<'_> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        c: &Config,
+        s: &Strings,
+        p: &Project,
+        b: &DocumentBuffer,
+        tab: &mut Tab,
+    ) -> (bool, bool) {
+        let candidates = &mut *self.candidates;
+        let focus = &mut *self.focus;
+        let prompt_id = &mut *self.prompt_id;
+        let style = styles::active(c);
+        let palette = theme::palette(c);
+        let busy = tab.draft.pending.is_some();
+        let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+        let mut send = false;
+        let mut stop = false;
+        let gap = ui.spacing().item_spacing.x;
+        ui.add(
+            egui::Label::new(
+                RichText::new(style.symbol(
+                    "Enter send · Shift+Enter newline",
+                    "[Enter] send · [Shift+Enter] newline",
+                ))
+                .size(ui.text_style_height(&egui::TextStyle::Small) * 0.85)
+                .weak(),
+            )
+            .wrap(),
+        );
+        dialogs::card(ui, c)
+            .fill(ui.visuals().extreme_bg_color)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let span = context_span(b, tab.include_context(c));
+                let context = "context";
+                let label = if busy { "Stop" } else { &s.ai_send };
+                let tokens = message(&s.ai_tokens, "n", &estimate(tab, c, b).to_string());
+                let can_send = enabled && !tab.draft.prompt.trim().is_empty();
+                let mut actions = |ui: &mut Ui| {
+                    ui.add_enabled_ui(enabled, |ui| {
+                        candidates.attach(ui, c, p, &mut tab.draft, focus);
+                        if ui
+                            .add_enabled_ui(b.kind == BufferKind::Tex && b.len() > 0, |ui| {
+                                widgets::choice_button(ui, c, context, span.is_some())
+                            })
+                            .inner
+                            .on_hover_text("Include selection or nearby LaTeX lines")
+                            .clicked()
+                        {
+                            tab.draft.include_context = Some(span.is_none());
+                        }
+                    });
+                };
+                let full = [ATTACH, context, label, &tokens]
+                    .iter()
+                    .map(|v| widgets::tool_width(ui, c, v) + gap)
+                    .sum::<f32>()
+                    <= ui.available_width();
+                ui.horizontal(|ui| {
+                    if full {
+                        actions(ui);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if busy {
+                            stop = widgets::tinted_choice_button(
+                                ui,
+                                c,
+                                label,
+                                false,
+                                Some(palette.error),
+                            )
+                            .clicked();
+                        } else {
+                            send = ui
+                                .add_enabled_ui(can_send, |ui| widgets::primary(ui, c, label))
+                                .inner
+                                .clicked();
+                        }
+                        ui.add(egui::Label::new(RichText::new(tokens).small().weak()).truncate());
+                    });
+                });
+                if !full {
+                    // Preserve both controls at the minimum dock width, even
+                    // with bracketed terminal captions or large UI fonts.
+                    if widgets::tool_width(ui, c, ATTACH)
+                        + widgets::tool_width(ui, c, context)
+                        + gap
+                        > ui.available_width()
+                    {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 0.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            actions,
+                        );
+                    } else {
+                        ui.horizontal(actions);
+                    }
+                }
+                let height = (ui.text_style_height(&egui::TextStyle::Body) * 3.5)
+                    .min(ui.available_height() * 0.5);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), height),
+                    egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(rect));
-                        body(ui);
+                        ui.add_enabled_ui(enabled, |ui| {
+                            *prompt_id = Some(ui.make_persistent_id("prompt"));
+                            send |= prompt(
+                                ui,
+                                &mut tab.draft.prompt,
+                                candidates,
+                                s,
+                                p,
+                                std::mem::take(focus),
+                            );
+                        });
                     },
                 );
-            };
-            let enabled = c.ai_enabled && tab.draft.pending.is_none();
-            if enabled {
-                tab.draft
-                    .estimate
-                    .update(ui.ctx(), self.root.as_deref(), &tab.draft.prompt);
+            });
+        if !busy {
+            let context =
+                context_span(b, tab.include_context(c)).map(|r| request::context_label(b, &r));
+            if let Some(remove) = chips(
+                ui,
+                c,
+                ai::attachments(&tab.draft.prompt, &tab.draft.files),
+                context.as_deref(),
+                true,
+            ) {
+                match remove {
+                    Chip::File(name) => {
+                        tab.draft.files.retain(|f| f != &name);
+                        ai::detach(&mut tab.draft.prompt, &name);
+                    }
+                    Chip::Context => tab.draft.include_context = Some(false),
+                }
             }
-            region(ui, bounds.top(), top - gap, &mut |ui| {
-                ScrollArea::vertical()
-                    .id_salt("transcript")
-                    .min_scrolled_height(0.)
-                    .stick_to_bottom(true)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        edit =
-                            transcript(ui, c, s, &tab.history.messages, !b.selected().is_empty());
-                        for name in &tab.draft.estimate.truncated {
-                            ui.colored_label(
-                                palette.warning,
-                                message(&s.ai_truncated, "file", name),
-                            );
-                        }
-                        if !c.ai_enabled {
-                            ui.weak(&s.ai_disabled);
-                        }
-                        if tab.draft.pending.is_some() {
-                            ui.weak(&s.ai_pending);
-                        }
-                        if let Some(err) = &tab.draft.error {
-                            ui.colored_label(palette.error, err);
-                        }
-                    });
-            });
-            let mut send = false;
-            region(ui, top, footer - gap, &mut |ui| {
-                ui.add_enabled_ui(enabled, |ui| {
-                    send = prompt(
-                        ui,
-                        &mut tab.draft.prompt,
-                        &mut self.candidates,
-                        s,
-                        p,
-                        std::mem::take(&mut self.focus),
-                    );
-                });
-            });
-            region(ui, footer, bounds.bottom(), &mut |ui| {
-                ui.horizontal(|ui| {
-                    ui.weak(message(&s.ai_tokens, "n", &estimate(tab, c, b).to_string()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        send |= ui
-                            .add_enabled_ui(enabled && !tab.draft.prompt.trim().is_empty(), |ui| {
-                                widgets::primary(ui, c, &s.ai_send).clicked()
-                            })
-                            .inner;
-                    });
-                });
-            });
-            if enabled && send && !tab.draft.prompt.trim().is_empty() {
-                tab.send(ui.ctx(), c, s, b, self.root.clone());
-                tab.save(dir, s);
-                ui.ctx().request_repaint();
-            }
-        });
-        edit
+        }
+
+        (send, stop)
     }
 }
 
@@ -559,7 +738,7 @@ impl Panel {
 #[derive(Debug, PartialEq)]
 enum Markdown<'a> {
     Line(&'a str),
-    Code(&'a str),
+    Code(&'a str, &'a str),
 }
 
 fn markdown(mut rest: &str) -> impl Iterator<Item = Markdown<'_>> {
@@ -573,16 +752,21 @@ fn markdown(mut rest: &str) -> impl Iterator<Item = Markdown<'_>> {
             _ => return Some(Markdown::Line(line)),
         };
         let width = trimmed.chars().take_while(|&v| v == marker).count();
+        let lang = trimmed
+            .trim_start_matches(marker)
+            .split_whitespace()
+            .next()
+            .unwrap_or("code");
         let body = rest;
         for next in body.split_inclusive('\n') {
             let remaining = rest;
             rest = rest.strip_prefix(next)?;
             let close = next.trim();
             if close.len() >= width && close.chars().all(|c| c == marker) {
-                return Some(Markdown::Code(body.strip_suffix(remaining)?));
+                return Some(Markdown::Code(lang, body.strip_suffix(remaining)?));
             }
         }
-        Some(Markdown::Code(body))
+        Some(Markdown::Code(lang, body))
     })
 }
 
@@ -638,83 +822,252 @@ fn markdown_headings_lists_and_code() {
             .any(|s| s.format.background == p.surface)
     );
 }
+enum Chip {
+    File(String),
+    Context,
+}
+
+fn chips(
+    ui: &mut Ui,
+    c: &Config,
+    names: Vec<String>,
+    context: Option<&str>,
+    scroll: bool,
+) -> Option<Chip> {
+    if names.is_empty() && context.is_none() {
+        return None;
+    }
+    let p = theme::palette(c);
+    let close = styles::active(c).symbol("×", "x");
+    let mut remove = None;
+    let row = |ui: &mut Ui| {
+        for name in names {
+            if dialogs::tag(ui, c, &format!("@{name} {close}"), p.accent, true)
+                .on_hover_text(&name)
+                .clicked()
+            {
+                remove = Some(Chip::File(name));
+            }
+        }
+        if let Some(label) = context
+            && dialogs::tag(ui, c, &format!("{label} {close}"), p.fg, true).clicked()
+        {
+            remove = Some(Chip::Context);
+        }
+    };
+    if scroll {
+        ui.horizontal(|ui| ScrollArea::horizontal().id_salt("draft-tags").show(ui, row));
+    } else {
+        ui.horizontal_wrapped(row);
+    }
+    remove
+}
+
+fn user_card(ui: &mut Ui, c: &Config, s: &Strings, m: &Message) -> Option<Chip> {
+    let palette = theme::palette(c);
+    let mut remove = None;
+    ui.horizontal_top(|ui| {
+        ui.add_space(ui.available_width() * 0.1);
+        dialogs::card(ui, c).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical(|ui| {
+                remove = chips(
+                    ui,
+                    c,
+                    ai::attachments(&m.content, &m.files),
+                    m.context.as_deref(),
+                    false,
+                );
+                ui.add(egui::Label::new(&m.content).wrap());
+                for name in &m.truncated {
+                    ui.colored_label(palette.warning, message(&s.ai_truncated, "file", name));
+                }
+            });
+        });
+    });
+    remove
+}
+
+fn answer_body(
+    ui: &mut Ui,
+    c: &Config,
+    s: &Strings,
+    b: &DocumentBuffer,
+    text: &str,
+) -> Option<Edit> {
+    let palette = theme::palette(c);
+    let mut edit = None;
+    for part in markdown(text) {
+        match part {
+            Markdown::Line("") => ui.add_space(ui.spacing().item_spacing.y),
+            Markdown::Line(line) => {
+                let mut job = markdown_line(line, c.ui_font_size, palette);
+                if styles::active(c).terminal_labels() {
+                    for section in &mut job.sections {
+                        section.format.font_id.family = egui::FontFamily::Monospace;
+                    }
+                }
+                ui.add(egui::Label::new(job).wrap());
+            }
+            Markdown::Code(lang, code) => {
+                dialogs::card(ui, c).fill(palette.bg).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak(lang);
+                        if ui
+                            .add_enabled_ui(b.kind == BufferKind::Tex && !code.is_empty(), |ui| {
+                                widgets::tinted_choice_button(
+                                    ui,
+                                    c,
+                                    &s.ai_insert,
+                                    false,
+                                    Some(palette.accent),
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            edit = Some(Edit::Insert(code.into()));
+                        }
+                        if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
+                            ui.ctx().copy_text(code.into());
+                        }
+                        if b.kind == BufferKind::Tex
+                            && !b.selected().is_empty()
+                            && widgets::tool_text(ui, c, &s.replace).clicked()
+                        {
+                            edit = Some(Edit::Replace(code.into()));
+                        }
+                    });
+                    widgets::divider(ui);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(code.trim_end_matches(['\r', '\n']))
+                                .monospace()
+                                .color(palette.fg),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+        }
+    }
+    edit
+}
+
+fn conversation(
+    ui: &mut Ui,
+    c: &Config,
+    s: &Strings,
+    tab: &mut Tab,
+    b: &DocumentBuffer,
+    dir: Option<&Path>,
+) -> (Option<Edit>, Option<usize>) {
+    let empty =
+        tab.history.messages.is_empty() && tab.draft.pending.is_none() && tab.draft.error.is_none();
+    if empty && c.ai_enabled {
+        let height = styles::active(c).row_height(c);
+        ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
+        ui.vertical_centered(|ui| {
+            ui.strong("Ask about your LaTeX project");
+            ui.weak("Chat runs against your configured server. Attach files with @ or reference a selection.");
+        });
+        return (None, None);
+    }
+    ScrollArea::vertical()
+        .id_salt("transcript")
+        .min_scrolled_height(0.)
+        .stick_to_bottom(true)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let action = transcript(ui, c, s, tab, b, dir);
+            if !c.ai_enabled {
+                ui.weak(&s.ai_disabled);
+            }
+            if let Some(err) = &tab.draft.error {
+                dialogs::modal_callout(ui, c, true, |ui| {
+                    ui.colored_label(theme::palette(c).error, err);
+                });
+            }
+            action
+        })
+        .inner
+}
+
 fn transcript(
     ui: &mut Ui,
     c: &Config,
     s: &Strings,
-    messages: &[Message],
-    selection: bool,
-) -> Option<Edit> {
-    let palette = theme::palette(c);
+    tab: &mut Tab,
+    b: &DocumentBuffer,
+    dir: Option<&Path>,
+) -> (Option<Edit>, Option<usize>) {
     let mut edit = None;
-    for m in messages {
+    let mut retry = None;
+    let mut detach = None;
+    let busy = tab.draft.pending.is_some();
+    for (i, m) in tab.history.messages.iter().enumerate() {
         if m.role == "user" {
-            ui.label(
-                RichText::new(message(&s.ai_user, "prompt", &m.content))
-                    .monospace()
-                    .color(palette.accent),
-            );
-            let names = ai::mentions(&m.content);
-            if !names.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    for name in names {
-                        let title = message(&s.ai_pill, "file", &name);
-                        egui::Frame::new()
-                            .stroke((1., palette.border))
-                            .inner_margin(2)
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(title).monospace().color(palette.accent));
-                            });
-                    }
-                });
-            }
-            for name in &m.truncated {
-                ui.colored_label(palette.warning, message(&s.ai_truncated, "file", name));
+            if let Some(chip) = ui.add_enabled_ui(!busy, |ui| user_card(ui, c, s, m)).inner {
+                detach = Some((i, chip));
             }
         } else {
-            for part in markdown(&m.content) {
-                let code = match part {
-                    Markdown::Line(line) => {
-                        if line.is_empty() {
-                            ui.add_space(5.);
-                        } else {
-                            ui.add(
-                                egui::Label::new(markdown_line(line, c.ui_font_size, palette))
-                                    .wrap(),
-                            );
-                        }
-                        continue;
-                    }
-                    Markdown::Code(code) => code,
-                };
-                egui::Frame::new()
-                    .stroke((1., palette.border))
-                    .inner_margin(6)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
-                                ui.ctx().copy_text(code.into());
-                            }
-                            if widgets::tool_text(ui, c, &s.ai_insert).clicked() {
-                                edit = Some(Edit::Insert(code.into()));
-                            }
-                            if ui
-                                .add_enabled_ui(selection, |ui| {
-                                    widgets::tool_text(ui, c, &s.replace).clicked()
-                                })
-                                .inner
-                            {
-                                edit = Some(Edit::Replace(code.into()));
-                            }
-                        });
-                        ui.label(RichText::new(code).monospace().color(palette.fg));
-                    });
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(m.metadata.as_deref().unwrap_or(&tab.history.model))
+                            .monospace()
+                            .small()
+                            .weak(),
+                    )
+                    .wrap(),
+                );
+                if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
+                    ui.ctx().copy_text(m.content.clone());
+                }
+                if ui
+                    .add_enabled_ui(!busy && c.ai_enabled && i > 0, |ui| {
+                        widgets::tool_text(ui, c, styles::active(c).symbol("↻", "R"))
+                    })
+                    .inner
+                    .on_hover_text("Regenerate with current files and editor context")
+                    .clicked()
+                {
+                    retry = Some(i);
+                }
+            });
+            edit = answer_body(ui, c, s, b, &m.content).or(edit);
         }
-        ui.add_space(6.);
+        ui.add_space(ui.spacing().item_spacing.y);
     }
-    edit
+    if let Some((i, chip)) = detach {
+        let m = &mut tab.history.messages[i];
+        match chip {
+            Chip::File(name) => {
+                ai::detach(&mut m.content, &name);
+                m.files.retain(|v| v != &name);
+                m.truncated.retain(|v| v != &name);
+            }
+            Chip::Context => m.context = None,
+        }
+        tab.save(dir, s);
+    }
+    if let Some(pending) = &tab.draft.pending {
+        ui.add_enabled_ui(false, |ui| user_card(ui, c, s, &pending.user));
+        ui.weak(pending.metadata());
+        if pending.partial.is_empty() {
+            ui.weak(&s.ai_pending);
+        } else {
+            edit = answer_body(ui, c, s, b, &pending.partial).or(edit);
+        }
+    }
+    for name in &tab.draft.estimate.truncated {
+        ui.colored_label(
+            theme::palette(c).warning,
+            message(&s.ai_truncated, "file", name),
+        );
+    }
+    (edit, retry)
 }
 
 #[test]
@@ -758,13 +1111,13 @@ fn fences_preserve_unicode_crlf_and_unclosed_bodies() {
         markdown(input).collect::<Vec<_>>(),
         [
             Line("Ação ``` inline"),
-            Code("ç ã é 🙂\r\n```\r\n"),
+            Code("tex", "ç ã é 🙂\r\n```\r\n"),
             Line("fim"),
-            Code("sem fim🙂")
+            Code("code", "sem fim🙂")
         ]
     );
-    assert_eq!(markdown("```tex\nç 🙂").next(), Some(Code("ç 🙂")));
-    assert_eq!(markdown("```tex").next(), Some(Code("")));
+    assert_eq!(markdown("```tex\nç 🙂").next(), Some(Code("tex", "ç 🙂")));
+    assert_eq!(markdown("```tex").next(), Some(Code("tex", "")));
 }
 
 #[test]
@@ -785,7 +1138,13 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
                     ..Default::default()
                 },
                 |ui| {
-                    edit = transcript(ui, &c, &s, &messages, true);
+                    edit = answer_body(
+                        ui,
+                        &c,
+                        &s,
+                        &DocumentBuffer::new(None, BufferKind::Tex, ""),
+                        &messages[0].content,
+                    );
                 },
             );
             out.textures_delta.clear();
@@ -877,13 +1236,7 @@ fn multiline_prompt_sends_only_on_plain_enter() {
 }
 
 fn estimate(tab: &Tab, c: &Config, b: &DocumentBuffer) -> usize {
-    let context = if c.ai_include_active_context && b.kind == BufferKind::Tex {
-        b.rope()
-            .line_to_char((b.line() + 61).min(b.rope().len_lines()))
-            - b.rope().line_to_char(b.line().saturating_sub(60))
-    } else {
-        0
-    };
+    let context = context_span(b, tab.include_context(c)).map_or(0, |r| r.len());
     let prior: usize = tab
         .history
         .messages
@@ -904,18 +1257,7 @@ fn prompt(
     focus: bool,
 ) -> bool {
     let id = ui.make_persistent_id("prompt");
-    let send = ui.is_enabled()
-        && ui.memory(|m| m.has_focus(id))
-        && ui.input_mut(|input| {
-            let before = input.events.len();
-            input.events.retain(|event| {
-                !matches!(
-                    event, egui::Event::Key { key:egui::Key::Enter,pressed:true,modifiers,.. }
-                    if modifiers.is_none()
-                )
-            });
-            input.events.len() != before
-        });
+    let send = dialogs::submit_enter(ui, id);
     let mut output = ScrollArea::vertical()
         .id_salt("prompt_scroll")
         .min_scrolled_height(0.)
@@ -925,7 +1267,7 @@ fn prompt(
             TextEdit::multiline(text)
                 .id(id)
                 .hint_text(&s.ai_prompt)
-                .desired_rows(5)
+                .desired_rows(3)
                 .desired_width(f32::INFINITY)
                 .show(ui)
         })
@@ -937,18 +1279,17 @@ fn prompt(
         && let Some(root) = &p.project_root
         && let Some(cursor) = output.cursor_range
     {
-        let end = text
-            .char_indices()
-            .nth(cursor.primary.index.into())
-            .map_or(text.len(), |(i, _)| i);
-        let prefix = &text[..end];
-        if let Some(start) = prefix.rfind('@')
-            && (start == 0 || prefix[..start].ends_with(char::is_whitespace))
-            && !prefix[start..].contains(char::is_whitespace)
+        use egui::TextBuffer;
+        let end = cursor.primary.index;
+        let prefix = text.char_range(egui::text::CharIndex(0)..end);
+        if let Some((before, query)) = prefix.rsplit_once('@')
+            && (before.is_empty() || before.ends_with(char::is_whitespace))
+            && !query.contains(char::is_whitespace)
             && (output.response.has_focus()
                 || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()))
         {
-            let query = prefix[start + 1..].to_lowercase();
+            let start = before.chars().count();
+            let query = query.to_lowercase();
             egui::Popup::from_response(&output.response)
                 .open(true)
                 .align(egui::RectAlign::TOP_START)
@@ -968,8 +1309,9 @@ fn prompt(
                                 } else {
                                     format!("@{name} ")
                                 };
-                                let pos = text[..start].chars().count() + insert.chars().count();
-                                text.replace_range(start..end, &insert);
+                                text.delete_char_range(egui::text::CharIndex(start)..end);
+                                let pos =
+                                    start + text.insert_text(&insert, egui::text::CharIndex(start));
                                 output.state.cursor.set_char_range(Some(
                                     egui::text::CCursorRange::one(egui::text::CCursor::new(pos)),
                                 ));

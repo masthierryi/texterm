@@ -226,7 +226,17 @@ pub fn actions(
     } else {
         for action in [Compile, DraftRun, TogglePdf] {
             let (rect, response) = if action == Compile && running {
-                outline(ui, size * 3.4)
+                // Match the combined run and recipe controls, including their gap.
+                let width = if modern {
+                    size * 1.65 * 2. - 4.
+                        + super::styles::active(c).icon_padding()
+                        + ui.spacing().item_spacing.x
+                } else {
+                    size * 3.4 - 4.
+                        + super::styles::active(c).icon_padding()
+                        + ui.spacing().item_spacing.x
+                };
+                super::widgets::tool(ui, c, width)
             } else if action == Compile {
                 let spacing = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = 0.;

@@ -1,4 +1,7 @@
-use super::{help_modals, widgets};
+use super::{
+    dialogs::{badge, modal_callout},
+    help_modals, widgets,
+};
 use crate::{
     config::{Config, GitMode},
     i18n::{Strings, message},
@@ -22,71 +25,88 @@ fn link(ui: &mut Ui, text: &str) -> bool {
     .clicked()
 }
 
-fn changes(ui: &mut Ui, git: &mut Git, c: &Config, s: &Strings, job: &mut Option<Job>) {
+fn changes(
+    ui: &mut Ui,
+    git: &mut Git,
+    c: &Config,
+    s: &Strings,
+    access: &Access,
+    job: &mut Option<Job>,
+) {
     let Some(repo) = &git.repo else { return };
     let p = theme::palette(c);
     for (staged, title, files, all) in [
         (true, &s.git_staged, &repo.staged, &s.git_unstage),
         (false, &s.git_changes, &repo.changes, &s.git_stage),
     ] {
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(p.accent, RichText::new(title).strong());
-            if ui
-                .add_enabled_ui(!files.is_empty(), |ui| {
-                    widgets::tool_text(ui, c, all).clicked()
-                })
-                .inner
-            {
-                *job = Some(if staged {
-                    Job::Unstage(None)
-                } else {
-                    Job::Stage(None)
+        modal_callout(ui, c, false, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(p.accent, RichText::new(title).strong());
+                badge(ui, c, &files.len().to_string());
+                if ui
+                    .add_enabled_ui(!files.is_empty(), |ui| {
+                        widgets::tool_text(ui, c, all).clicked()
+                    })
+                    .inner
+                {
+                    *job = Some(if staged {
+                        Job::Unstage(None)
+                    } else {
+                        Job::Stage(None)
+                    });
+                }
+            });
+            if files.is_empty() {
+                ui.weak(&s.git_clean);
+            }
+            for file in files {
+                ui.horizontal(|ui| {
+                    let button =
+                        widgets::tool_text(ui, c, if staged { &s.git_minus } else { &s.key_plus });
+                    if button
+                        .on_hover_text(if staged {
+                            &s.git_unstage_file
+                        } else {
+                            &s.git_stage_file
+                        })
+                        .clicked()
+                    {
+                        *job = Some(if staged {
+                            Job::Unstage(Some(file.clone()))
+                        } else {
+                            Job::Stage(Some(file.clone()))
+                        });
+                    }
+                    if super::dialogs::tag(ui, c, &file.code.to_string(), p.accent, true)
+                        .on_hover_text("Preview diff below")
+                        .clicked()
+                    {
+                        *job = Some(Job::Diff(file.clone(), staged));
+                    }
+                    if widgets::file_row(
+                        ui,
+                        c,
+                        &file.path,
+                        repo.row_stats(&file.path, staged),
+                        "Check diff",
+                    ) {
+                        *job = Some(Job::CheckDiff(file.clone(), staged));
+                    }
                 });
             }
         });
-        if files.is_empty() {
-            ui.weak(&s.git_clean);
-        }
-        for file in files {
-            ui.horizontal(|ui| {
-                let button =
-                    widgets::tool_text(ui, c, if staged { &s.git_minus } else { &s.key_plus });
-                if button
-                    .on_hover_text(if staged {
-                        &s.git_unstage_file
-                    } else {
-                        &s.git_stage_file
-                    })
-                    .clicked()
-                {
-                    *job = Some(if staged {
-                        Job::Unstage(Some(file.clone()))
-                    } else {
-                        Job::Stage(Some(file.clone()))
-                    });
-                }
-                if link(ui, &file_label(s, file)) {
-                    *job = Some(Job::Diff(file.clone(), staged));
-                }
-            });
-        }
     }
-    ui.separator();
-    ui.add(
-        egui::TextEdit::singleline(&mut git.message)
-            .hint_text(&s.git_message)
-            .desired_width(f32::INFINITY),
-    );
+    let mut commit_clicked = false;
     ui.horizontal_wrapped(|ui| {
         let commit = message(&s.git_commit, "n", &repo.staged.len().to_string());
         if ui
             .add_enabled_ui(
-                !repo.staged.is_empty() && !git.message.trim().is_empty(),
+                !repo.staged.is_empty() && git.blocked(access).is_none(),
                 |ui| widgets::tool_text(ui, c, &commit).clicked(),
             )
             .inner
         {
-            *job = Some(Job::Commit(git.message.trim().into()));
+            commit_clicked = true;
         }
         if widgets::tool_text(ui, c, &message(&s.git_push, "n", &repo.ahead.to_string())).clicked()
         {
@@ -96,17 +116,79 @@ fn changes(ui: &mut Ui, git: &mut Git, c: &Config, s: &Strings, job: &mut Option
             *job = Some(Job::Pull);
         }
     });
-    ui.separator();
-    ui.colored_label(p.accent, RichText::new(&s.git_history).strong());
-    if repo.history.is_empty() {
-        ui.weak(&s.git_no_history);
+    if commit_clicked {
+        git.request_commit(access);
     }
-    for commit in &repo.history {
-        let label = format!("{}  {}  {}", commit.hash, commit.age, commit.subject);
-        if link(ui, &label) {
-            *job = Some(Job::History(commit.hash.clone(), None));
+}
+
+fn ref_badge(ui: &mut Ui, c: &Config, text: &str) {
+    let limit = (ui.max_rect().width() / c.ui_font_size).clamp(12., 36.) as usize;
+    if text.chars().count() > limit {
+        let short: String = text.chars().take(limit - 1).collect();
+        ui.scope(|ui| badge(ui, c, &format!("{short}…")))
+            .response
+            .on_hover_text(text);
+    } else {
+        badge(ui, c, text);
+    }
+}
+
+fn history(ui: &mut Ui, git: &Git, c: &Config, s: &Strings, job: &mut Option<Job>) {
+    let Some(repo) = &git.repo else { return };
+    let style = super::styles::active(c);
+    let p = theme::palette(c);
+    modal_callout(ui, c, false, |ui| {
+        ui.horizontal(|ui| {
+            ui.colored_label(p.accent, RichText::new("Commit History").strong());
+            badge(ui, c, &repo.history.len().to_string());
+        });
+        if repo.history.is_empty() {
+            ui.weak(&s.git_no_history);
         }
-    }
+        let mut previous = None;
+        for (i, commit) in repo.history.iter().enumerate() {
+            ui.horizontal_top(|ui| {
+                let size = ui.text_style_height(&egui::TextStyle::Body);
+                if style.terminal_labels() {
+                    ui.monospace(if i == 0 {
+                        "o─\n│"
+                    } else if i + 1 == repo.history.len() {
+                        "└─"
+                    } else {
+                        "├─\n│"
+                    });
+                } else {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+                    let center = rect.center();
+                    if let Some(start) = previous {
+                        ui.painter().line_segment([start, center], (1., p.border));
+                    }
+                    ui.painter().circle(
+                        center,
+                        size * 0.22,
+                        if i == 0 { p.accent } else { p.bg },
+                        (1., p.accent),
+                    );
+                    previous = Some(center + egui::vec2(0., size * 0.22));
+                }
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if link(ui, &commit.hash) {
+                            *job = Some(Job::History(commit.hash.clone(), None));
+                        }
+                        if i == 0 && repo.branch != s.git_detached {
+                            ref_badge(ui, c, &format!("HEAD -> {}", repo.branch));
+                        }
+                        ui.weak(&commit.age);
+                    });
+                    if link(ui, &commit.subject) {
+                        *job = Some(Job::History(commit.hash.clone(), None));
+                    }
+                });
+            });
+        }
+    });
 }
 
 fn inspector(
@@ -129,10 +211,21 @@ fn inspector(
         ui.separator();
     }
     if view.path.is_empty() {
-        ui.weak(&s.git_select);
+        ui.weak("Select a status badge to preview its diff here.");
         return;
     }
-    ui.add(Label::new(RichText::new(&view.path).strong()).truncate());
+    ui.horizontal_wrapped(|ui| {
+        ui.add(Label::new(RichText::new(&view.path).strong()).truncate());
+        if view.hash.is_none()
+            && let Some(stats) = git.repo.as_ref().and_then(|r| match view.staged {
+                Some(staged) => Some(r.row_stats(&view.path, staged)),
+                None => r.stats.get(&view.path).map(String::as_str),
+            })
+        {
+            badge(ui, c, stats);
+        }
+    });
+    widgets::divider(ui);
     if let Some(text) = &view.snapshot {
         widgets::tab_bar(ui, p, |ui| {
             if widgets::tab(ui, p, &s.git_diff, !git.snapshot).clicked() {
@@ -168,11 +261,11 @@ fn inspector(
         } else {
             p.fg
         };
-        ui.add(
-            Label::new(RichText::new(line).monospace().color(color))
-                .wrap()
-                .selectable(true),
-        );
+        let mut rich = RichText::new(line).monospace().color(color);
+        if color != p.fg {
+            rich = rich.background_color(p.bg.lerp_to_gamma(color, 0.12));
+        }
+        ui.add(Label::new(rich).wrap().selectable(true));
     }
 }
 
@@ -229,24 +322,36 @@ fn conflicts(
 
 fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Job> {
     let review = git.confirmation.as_ref()?;
-    if git.confirmation_after_session {
-        ui.label("Collaboration session ended — sync changes with Git?");
-    }
+    use super::dialogs::*;
     let clean = review.paths.is_empty();
     let mut enter = false;
-    if clean {
-        ui.label(format!(
-            "Sync with upstream and push outgoing commits ({} ahead)?",
-            git.repo.as_ref().map_or(0, |repo| repo.ahead)
-        ));
-    } else {
-        ui.label(format!(
-            "Commit {} paths, then sync with the upstream branch?",
-            review.paths.len()
-        ));
+    modal_callout(ui, c, !review.warnings.is_empty(), |ui| {
+        if git.confirmation_after_session {
+            ui.label("Collaboration session ended — sync changes with Git?");
+        }
+
+        if review.commit_only {
+            ui.label(format!(
+                "Commit {} staged files locally?",
+                review.paths.len()
+            ));
+        } else if clean {
+            ui.label(format!(
+                "Sync with upstream and push outgoing commits ({} ahead)?",
+                git.repo.as_ref().map_or(0, |repo| repo.ahead)
+            ));
+        } else {
+            ui.label(format!(
+                "Commit {} paths, then sync with the upstream branch?",
+                review.paths.len()
+            ));
+        }
+    });
+    if !clean {
         ui.label("Commit message");
         let edit = ui.add(
             egui::TextEdit::singleline(&mut git.sync_message)
+                .id_salt("sync_message")
                 .desired_width(ui.available_width())
                 .hint_text(review.summary()),
         );
@@ -276,19 +381,16 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
         ui.weak(reason);
     }
     let enabled = reason.is_none() && (review.warnings.is_empty() || git.approved);
-    let mut decision = (enabled && enter).then_some(true);
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled_ui(enabled, |ui| widgets::primary(ui, c, "Sync"))
-            .inner
-            .clicked()
-        {
-            decision = Some(true);
-        }
-        if widgets::tool_text(ui, c, "Cancel").clicked() {
-            decision = Some(false);
-        }
-    });
+    let decision = Footer {
+        cancel: "Cancel",
+        primary: if review.commit_only { "Commit" } else { "Sync" },
+        blocked: !enabled,
+        enter: !clean,
+        ..Default::default()
+    }
+    .modal_footer(ui, c)
+    .map(|a| a == Choice::Primary)
+    .or((enabled && enter).then_some(true));
     git.confirm_sync(access, decision?)
 }
 
@@ -335,34 +437,38 @@ fn controls(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access, job: &mut O
         }
         setup_rules(ui, git, c, access, job);
     });
-    ui.weak("Sync checkpoints the project, commits reviewed files, fetches upstream changes and pushes outgoing commits.");
+    if c.git_mode() == GitMode::Simple {
+        ui.weak("Sync checkpoints the project, commits reviewed files, fetches upstream changes and pushes outgoing commits.");
+    }
+}
+
+fn changed_files(ui: &mut Ui, git: &Git, c: &Config, job: &mut Option<Job>) {
     let Some(repo) = &git.repo else { return };
     if !repo.stats.is_empty() {
         egui::CollapsingHeader::new(format!("Changed files ({})", repo.stats.len()))
             .default_open(true)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 3.;
-                for (path, stats) in &repo.stats {
-                    if widgets::file_row(ui, c, path, stats, "Check diff")
-                        && let Some(file) = repo
+                modal_callout(ui, c, false, |ui| {
+                    for (path, stats) in &repo.stats {
+                        if widgets::file_row(
+                            ui,
+                            c,
+                            path,
+                            &stats.replace(" / -", " -"),
+                            "Check diff",
+                        ) && let Some(file) = repo
                             .staged
                             .iter()
                             .chain(&repo.changes)
                             .find(|f| &f.path == path)
-                    {
-                        *job = Some(Job::WorkingDiff(file.clone()));
+                        {
+                            *job = Some(Job::WorkingDiff(file.clone()));
+                        }
+                        if git.view.hash.is_none() && git.view.path == *path {
+                            ui.add(Label::new(RichText::new(&git.view.diff).monospace()).wrap());
+                        }
                     }
-                    if git.view.hash.is_none() && git.view.path == *path {
-                        egui::ScrollArea::vertical()
-                            .id_salt(path)
-                            .max_height(180.)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    Label::new(RichText::new(&git.view.diff).monospace()).wrap(),
-                                );
-                            });
-                    }
-                }
+                });
             });
     }
 }
@@ -388,9 +494,9 @@ pub fn show(
         .frame(super::styles::active(c).modal_frame(&ctx.global_style(), p))
         .show(ctx, |ui| {
             let width = if c.git_mode() == GitMode::Simple {
-                580.
+                680.
             } else {
-                780.
+                1080.
             };
             ui.set_width((ctx.content_rect().width() - 70.).clamp(270., width));
             let mut close = false;
@@ -399,10 +505,29 @@ pub fn show(
             ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
             ui.horizontal(|ui| {
                 ui.heading("Git Panel");
+                if ui.max_rect().width() > 350. {
+                    badge(
+                        ui,
+                        c,
+                        if c.git_mode() == GitMode::Simple {
+                            "Simple"
+                        } else {
+                            "Advanced"
+                        },
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = widgets::tool_text(ui, c, &s.git_close)
-                        .on_hover_text(&s.close)
-                        .clicked();
+                    close = widgets::tool_text(
+                        ui,
+                        c,
+                        if style.terminal_labels() {
+                            "x"
+                        } else {
+                            &s.git_close
+                        },
+                    )
+                    .on_hover_text(&s.close)
+                    .clicked();
                     if ui
                         .add_enabled_ui(!busy, |ui| widgets::tool_text(ui, c, "Refresh"))
                         .inner
@@ -434,35 +559,60 @@ pub fn show(
                         ui.weak(&s.git_busy);
                     }
                     if git.confirmation.is_some() {
-                        style.section(ui, c, "Confirm Git Sync", &mut |ui| {
-                            job = ui
-                                .add_enabled_ui(!busy, |ui| confirm(ui, git, c, &access))
-                                .inner;
-                        });
+                        style.section(
+                            ui,
+                            c,
+                            if git.commit_only() {
+                                "Confirm commit"
+                            } else {
+                                "Confirm Git Sync"
+                            },
+                            &mut |ui| {
+                                job = ui
+                                    .add_enabled_ui(!busy, |ui| confirm(ui, git, c, &access))
+                                    .inner;
+                            },
+                        );
                         return;
                     }
-                    style.section(ui, c, "Current state", &mut |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.;
+                    let simple = c.git_mode() == GitMode::Simple;
+                    let merging = git
+                        .repo
+                        .as_ref()
+                        .is_some_and(|r| r.merging || r.conflicts().next().is_some());
+                    if simple && git.repo.is_some() && !merging {
+                        style.section(ui, c, "SYNCHRONIZATION", &mut |ui| {
+                            ui.add_enabled_ui(!busy, |ui| controls(ui, git, c, &access, &mut job));
+                        });
+                    }
+                    style.section(ui, c, "CURRENT STATE", &mut |ui| {
                         if let Some(repo) = &git.repo {
                             let upstream = if repo.remote.is_empty() {
                                 "none"
                             } else {
                                 &repo.remote
                             };
-                            let refs =
-                                format!("Branch  {}   ·   Upstream  {upstream}", repo.branch);
-                            ui.add(Label::new(RichText::new(&refs).monospace()).truncate())
-                                .on_hover_text(refs);
-                            ui.label(format!(
-                                "{} pending files   ·   {} ahead   ·   {} behind",
-                                repo.count, repo.ahead, repo.behind
-                            ));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.weak("Branch");
+                                ref_badge(ui, c, &repo.branch);
+                                ui.weak("Upstream");
+                                ref_badge(ui, c, upstream);
+                                super::dialogs::colored_badge(
+                                    ui,
+                                    c,
+                                    &format!("{} pending files", repo.count),
+                                    if repo.count > 0 { p.warning } else { p.accent },
+                                );
+                                badge(ui, c, &format!("{} ahead", repo.ahead));
+                                badge(ui, c, &format!("{} behind", repo.behind));
+                            });
                             if repo.no_remote {
                                 let enabled = !busy && git.blocked(&access).is_none();
                                 ui.add_enabled_ui(enabled, |ui| {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(&mut git.remote_url)
+                                                .id_salt("remote_url")
                                                 .desired_width(245.)
                                                 .hint_text("Add remote URL (origin)"),
                                         );
@@ -471,6 +621,9 @@ pub fn show(
                                         }
                                     });
                                 });
+                            }
+                            if simple && !merging {
+                                ui.add_enabled_ui(!busy, |ui| changed_files(ui, git, c, &mut job));
                             }
                             if let Some(error) = &repo.preflight {
                                 ui.colored_label(p.error, error);
@@ -512,8 +665,7 @@ pub fn show(
                             });
                         });
                     }
-                    if let Some(repo) = &git.repo {
-                        let merging = repo.merging || repo.conflicts().next().is_some();
+                    if git.repo.is_some() {
                         ui.add_enabled_ui(!busy && !git.refresh, |ui| {
                             if merging {
                                 let dirty = access.dirty || git.blocked(&access).is_some();
@@ -522,34 +674,24 @@ pub fn show(
                                 });
                                 return;
                             }
-                            match c.git_mode() {
-                                GitMode::Simple => {
-                                    style.section(ui, c, "Synchronization", &mut |ui| {
-                                        controls(ui, git, c, &access, &mut job)
-                                    })
-                                }
-                                GitMode::Advanced => {
-                                    setup_rules(ui, git, c, &access, &mut job);
-                                    ui.separator();
-                                    if ui.available_width() < 600. {
-                                        changes(ui, git, c, s, &mut job);
-                                        ui.separator();
-                                        inspector(ui, git, c, s, &mut job, &mut restore);
-                                    } else {
-                                        ui.columns(2, |cols| {
-                                            changes(&mut cols[0], git, c, s, &mut job);
-                                            inspector(
-                                                &mut cols[1],
-                                                git,
-                                                c,
-                                                s,
-                                                &mut job,
-                                                &mut restore,
-                                            );
+                            if c.git_mode() == GitMode::Advanced {
+                                controls(ui, git, c, &access, &mut job);
+                                let mut worktree =
+                                    |ui: &mut Ui, git: &mut Git, job: &mut Option<Job>| {
+                                        changes(ui, git, c, s, &access, job);
+                                        modal_callout(ui, c, false, |ui| {
+                                            inspector(ui, git, c, s, job, &mut restore)
                                         });
-                                    }
+                                    };
+                                if ctx.content_rect().width() < 900. {
+                                    worktree(ui, git, &mut job);
+                                    history(ui, git, c, s, &mut job);
+                                } else {
+                                    ui.columns(2, |cols| {
+                                        history(&mut cols[0], git, c, s, &mut job);
+                                        worktree(&mut cols[1], git, &mut job);
+                                    });
                                 }
-                                GitMode::Disabled => {}
                             }
                         });
                     }
@@ -621,10 +763,11 @@ fn git_modes_fit_minimum_window() {
                             output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text().trim()==label))
                         };
                         assert_eq!(
-                            has("Synchronization"),
+                            has("SYNCHRONIZATION"),
                             mode == GitMode::Simple,
                             "{style} {mode:?}"
                         );
+                        assert!(has("Git Sync") || has("[Git Sync]"), "{style} {mode:?}");
                         assert_eq!(
                             has(&s.git_staged),
                             mode == GitMode::Advanced,

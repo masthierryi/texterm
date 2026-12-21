@@ -1,4 +1,4 @@
-use crate::config::{Config, config_dir, write_data_file};
+use crate::config::{Config, SplitSizes, config_dir, write_data_file};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::{
@@ -85,6 +85,7 @@ fn states(path: &Path) -> io::Result<States> {
 }
 #[derive(Default)]
 pub struct Project {
+    pub(crate) splits: SplitSizes,
     pub project_root: Option<PathBuf>,
     pub main_tex: Option<PathBuf>,
     pub manual_main_tex: Option<PathBuf>,
@@ -287,6 +288,11 @@ impl Project {
         Ok(project)
     }
     pub fn restore(&mut self, c: &mut Config) -> io::Result<()> {
+        if c.remember_project_state
+            && let Some(root) = &self.project_root
+        {
+            self.splits = SplitSizes::load(root)?;
+        }
         self.restore_from(c, &config_dir().join("projects_state.toml"))
     }
     fn restore_from(&mut self, c: &mut Config, path: &Path) -> io::Result<()> {
@@ -324,6 +330,8 @@ impl Project {
         }
     }
     pub fn clear_states(&mut self, all: bool, c: &Config) -> io::Result<()> {
+        SplitSizes::clear(self.project_root.as_deref(), all)?;
+        self.splits = SplitSizes::default();
         self.clear_from(all, c, &config_dir().join("projects_state.toml"))
     }
     fn clear_from(&mut self, all: bool, c: &Config, path: &Path) -> io::Result<()> {

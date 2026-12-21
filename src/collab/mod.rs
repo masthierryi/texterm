@@ -18,6 +18,7 @@ use yrs::{
 
 mod anchors;
 mod reviews;
+pub(crate) use reviews::Thread;
 #[cfg(test)]
 mod tests;
 

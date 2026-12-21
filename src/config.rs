@@ -496,6 +496,8 @@ pub enum CollabBindMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default)]
+    pub display_name: String,
     pub collab_enabled: bool,
     pub collab_bind_mode: CollabBindMode,
     pub collab_port: u16,
@@ -659,6 +661,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            display_name: String::new(),
             collab_enabled: false,
             collab_bind_mode: CollabBindMode::Localhost,
             collab_port: 8420,
@@ -848,6 +851,132 @@ pub fn local_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("texterm")
+}
+
+/// Only explicit divider changes override the configured workspace defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SplitSizes {
+    pub tree_width: Option<f32>,
+    pub problems_height: Option<f32>,
+    pub chat_width: f32,
+    pub editor_ratio: f32,
+}
+
+impl Default for SplitSizes {
+    fn default() -> Self {
+        Self {
+            tree_width: None,
+            problems_height: None,
+            chat_width: 340.,
+            editor_ratio: 0.5,
+        }
+    }
+}
+
+impl SplitSizes {
+    fn path(root: &std::path::Path) -> io::Result<PathBuf> {
+        let key = crate::compiler::runner::project_hash(root)?;
+        Ok(local_dir().join("splits").join(format!("{key}.toml")))
+    }
+
+    pub fn load(root: &std::path::Path) -> io::Result<Self> {
+        let text = match fs::read_to_string(Self::path(root)?) {
+            Ok(text) => text,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(toml::from_str::<Self>(&text)
+            .ok()
+            .filter(|sizes| {
+                sizes
+                    .tree_width
+                    .is_none_or(|w| (160.0..=560.0).contains(&w))
+                    && sizes
+                        .problems_height
+                        .is_none_or(|h| (90.0..=450.0).contains(&h))
+                    && sizes.chat_width.is_finite()
+                    && sizes.chat_width > 0.
+                    && (0.2..=0.8).contains(&sizes.editor_ratio)
+            })
+            .unwrap_or_default())
+    }
+
+    pub fn save(&self, root: &std::path::Path) -> io::Result<()> {
+        let text = toml::to_string(self).map_err(io::Error::other)?;
+        write_data_file(&Self::path(root)?, |f| {
+            io::Write::write_all(f, text.as_bytes())
+        })
+    }
+
+    pub fn clear(root: Option<&std::path::Path>, all: bool) -> io::Result<()> {
+        let remove = |path| match fs::remove_file(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+        if all {
+            let files = match fs::read_dir(local_dir().join("splits")) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                files => files?,
+            };
+            for file in files {
+                let path = file?.path();
+                if path.extension().is_some_and(|ext| ext == "toml")
+                    && path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    remove(path)?;
+                }
+            }
+        } else if let Some(root) = root {
+            remove(Self::path(root)?)?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let a = tmp.path().join("ç ã é 🙂");
+    let b = tmp.path().join("second");
+    fs::create_dir(&a)?;
+    fs::create_dir(&b)?;
+    assert_ne!(SplitSizes::path(&a)?, SplitSizes::path(&b)?);
+    assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
+    let first = SplitSizes {
+        tree_width: Some(490.),
+        problems_height: Some(360.),
+        chat_width: 480.,
+        editor_ratio: 0.62,
+    };
+    let second = SplitSizes {
+        editor_ratio: 0.31,
+        ..Default::default()
+    };
+    first.save(&a)?;
+    second.save(&b)?;
+    assert_eq!(SplitSizes::load(&a.join("."))?, first);
+    assert_eq!(SplitSizes::load(&b)?, second);
+    assert_eq!(fs::read_dir(&a)?.count(), 0);
+    for broken in ["bad [", "editor_ratio = nan", "chat_width = -1"] {
+        fs::write(SplitSizes::path(&a)?, broken)?;
+        assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
+    }
+    first.save(&a)?;
+    SplitSizes::clear(Some(&a), false)?;
+    assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
+    assert_eq!(SplitSizes::load(&b)?, second);
+    Ok(())
 }
 
 /// A missing profile must never turn a persistent session into temporary data.
@@ -1944,4 +2073,13 @@ fn sync_engine_is_manual_and_defaults_to_legacy() {
     assert_eq!(old.sync_engine, SyncEngineMode::Legacy);
     let changed: Config = toml::from_str("sync_engine = 'V2'").unwrap();
     assert_eq!(changed.sync_engine, SyncEngineMode::V2);
+}
+
+#[test]
+fn display_name_round_trip() {
+    let mut c = Config::parse("collab_enabled = true").unwrap();
+    assert!(c.display_name.is_empty());
+    c.display_name = "ç ã é 🚀".into();
+    let text = c.update_document(DEFAULT_CONFIG).unwrap();
+    assert_eq!(Config::parse(&text).unwrap().display_name, c.display_name);
 }

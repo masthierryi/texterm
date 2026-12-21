@@ -8,6 +8,7 @@ use crate::{
     ui::{
         self,
         project_tree::{Request, Tree},
+        split::{Divider, Drag, Pane},
     },
 };
 use crate::{keybinds::PdfAction, pdf_viewer::PdfView};
@@ -95,16 +96,13 @@ pub struct Texterm {
     git: Option<crate::integrations::git::Git>,
     copilot: Option<crate::editor::copilot::Copilot>,
     chat: Option<ui::ai_panel::Panel>,
-    split_drag: Option<bool>,
-    pdf_split_ratio: f32,
-    pdf_drag: bool,
+    split_drag: Option<Drag>,
     pdf_bounds: Rect,
     resize_cache: ui::problems_panel::PaneCache,
     resize_until: Option<std::time::Instant>,
     last_viewport: egui::Vec2,
     live_strip: crate::preview::strip::Strip,
     fast_preview: Option<crate::preview::renderer::Preview>,
-    split_bounds: Rect,
     layout_cache: highlight::Viewport,
     caret_steady_until: f64,
     last_backdrop: Option<config::WindowBackdrop>,
@@ -155,6 +153,7 @@ pub struct Texterm {
     discard_on_stop: bool,
     recovered_project: Option<crate::collab::isolation::Recovered>,
     focus_editor: bool,
+    last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
     reveal_cursor: bool,
     native_gesture: Option<ViewportCommand>,
@@ -233,6 +232,9 @@ impl Texterm {
         let (font, ui_font) = crate::fonts::load(ctx, &config);
         config.inline_preview &= config.fast_mode_enabled;
         let hints = config.show_hints_on_startup;
+        if hints && !first_launch {
+            ui::welcome::set_compact(ctx, true);
+        }
         let snippets = if cfg!(test) {
             Ok(Snippets::parse(crate::snippets::store::DEFAULT))
         } else {
@@ -282,15 +284,12 @@ impl Texterm {
             help_banner_expanded: false,
             bindings,
             split_drag: None,
-            pdf_split_ratio: 0.5,
-            pdf_drag: false,
             pdf_bounds: Rect::NOTHING,
             resize_cache: Default::default(),
             resize_until: None,
             last_viewport: egui::Vec2::ZERO,
             live_strip: Default::default(),
             fast_preview: Default::default(),
-            split_bounds: Rect::NOTHING,
             layout_cache: Default::default(),
             caret_steady_until: 0.,
             last_backdrop: None,
@@ -340,6 +339,7 @@ impl Texterm {
             discard_on_stop: false,
             recovered_project: None,
             focus_editor: !hints,
+            last_field: None,
             selection_drag: None,
             reveal_cursor: false,
             native_gesture: None,
@@ -380,6 +380,12 @@ impl Texterm {
 
     fn active(&self) -> &DocumentBuffer {
         &self.buffers[self.active]
+    }
+
+    // The document is itself a TextEdit with a custom keymap. All other
+    // TextEdits own their input, including fields created by egui controls.
+    fn field_focused(&self, ctx: &Context) -> bool {
+        !ctx.memory(|m| m.has_focus(self.editor_id())) && ctx.text_edit_focused()
     }
 
     fn editor_id(&self) -> Id {
@@ -1462,6 +1468,7 @@ impl Texterm {
                         Some("Open a project folder and enable local history first.".into());
                 } else if action == Action::SaveVersion {
                     self.version_label = Some(String::new());
+                    ctx.memory_mut(|m| m.request_focus(Id::new("version_label")));
                 } else if let Some(root) = self.project.project_root.as_deref() {
                     match ui::history_modal::Timeline::open(root) {
                         Ok(timeline) => self.versions = Some(timeline),
@@ -1498,6 +1505,9 @@ impl Texterm {
             }
             Action::Ai => {
                 let Some(chat) = &mut self.chat else { return };
+                if chat.prompt_focused(ctx) {
+                    ctx.memory_mut(|m| m.stop_text_input());
+                }
                 chat.open = !chat.open;
                 chat.models = Default::default();
                 chat.focus = chat.open;
@@ -1572,6 +1582,7 @@ impl Texterm {
             }
             Action::Quick => {
                 self.tree.query = Some(String::new());
+                ctx.memory_mut(|m| m.request_focus(Id::new("quick_query")));
             }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
             Action::CompileOnSave => config.compile_on_save = !config.compile_on_save,
@@ -1675,6 +1686,7 @@ impl Texterm {
                 config.editor_mode = if enabled { "vim" } else { "standard" }.into()
             }
             Action::GettingStarted => {
+                ui::welcome::set_compact(ctx, false);
                 self.hints = true;
                 ctx.request_repaint();
             }
@@ -1714,10 +1726,12 @@ impl Texterm {
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// F4, F9, F10 and F11 (and their chords) run before any modal, panel or text
-    /// field sees the key, so a second press always closes what the first opened.
-    /// Returns true when it closed a modal.
-    fn global_toggles(&mut self, ctx: &Context) -> bool {
+    /// Focused fields only allow the explicit close shortcut of their own panel.
+    fn global_toggles(&mut self, ctx: &Context, field: bool) -> bool {
+        let prompt = self
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.prompt_focused(ctx));
         let settings = self.settings.is_some();
         // A newly opened modal makes egui rerun the pass with the same input;
         // acting again there would close what the first pass opened.
@@ -1725,7 +1739,24 @@ impl Texterm {
         let mut hits = Vec::new();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
-                match self.bindings.shortcut(event, false) {
+                let action = self.bindings.shortcut(event, false);
+                if field {
+                    let Event::Key { key, modifiers, .. } = event else {
+                        return true;
+                    };
+                    let chord = modifiers.ctrl && modifiers.shift;
+                    let close = match action {
+                        Some(Action::Ai) if prompt => *key == Key::F9 || chord && *key == Key::A,
+                        Some(Action::Git) if self.info == Some(Action::Git) => {
+                            *key == Key::F10 || chord && *key == Key::G
+                        }
+                        _ => false,
+                    };
+                    if !close {
+                        return true;
+                    }
+                }
+                match action {
                     // Settings edits a draft of the config, so F4 waits until it closes.
                     Some(Action::ToggleTabs) if settings => true,
                     Some(
@@ -1776,7 +1807,46 @@ impl Texterm {
     }
 
     fn handle_input(&mut self, ctx: &Context) {
-        if self.diffs.discard.is_some() {
+        if self.collaboration.confirming_review()
+            || self.chat.as_ref().is_some_and(|p| p.confirming_clear())
+        {
+            return;
+        }
+        // Escape can surrender focus in egui's begin_pass, before dispatch.
+        if ctx.input(|i| i.key_pressed(Key::Escape))
+            && self.last_field.is_some_and(|id| {
+                ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(id))
+            })
+        {
+            if self.find.is_some() && ui::Find::had_focus(ctx) {
+                self.find = None;
+                self.focus_editor = true;
+            }
+            return;
+        }
+        if self.field_focused(ctx) {
+            // egui installs the arrow lock one pass after focus is acquired.
+            // Cancel spatial focus movement on that first keystroke as well.
+            if ctx.input(|i| {
+                [
+                    Key::ArrowLeft,
+                    Key::ArrowRight,
+                    Key::ArrowUp,
+                    Key::ArrowDown,
+                ]
+                .iter()
+                .any(|&k| i.key_pressed(k))
+            }) {
+                ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            }
+            self.focus_editor = false;
+            self.restore_pdf_focus = false;
+            if self.pending.is_none() {
+                self.global_toggles(ctx, true);
+            }
+            return;
+        }
+        if self.diffs.discard.is_some() || self.collaboration.dialog.is_some() {
             return;
         }
         if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
@@ -1792,7 +1862,7 @@ impl Texterm {
             ctx.memory_mut(|m| m.request_focus(PdfView::id()));
             self.focus_editor = false;
         }
-        if self.pending.is_none() && self.global_toggles(ctx) {
+        if self.pending.is_none() && self.global_toggles(ctx, false) {
             // A closed modal hands focus back on the next frame.
             return;
         }
@@ -1903,7 +1973,49 @@ impl Texterm {
             (self.editor_rect.height() / self.layout_cache.base_height().max(1.)) as usize;
         let pdf_focused = self.show_pdf && PdfView::focused(ctx);
         let mut consumed = vec![false; events.len()];
+        let wrap_key = focused
+            && events.iter().any(|event| {
+                self.bindings
+                    .mode_shortcut(event, false, self.config.inline_preview)
+                    == Some(Action::Wrap)
+            });
         for (index, event) in events.iter().enumerate() {
+            if wrap_key && matches!(event, Event::Text(text) if text.eq_ignore_ascii_case("z")) {
+                consumed[index] = true;
+                continue;
+            }
+            if focused
+                && let Event::Key {
+                    key: Key::ArrowUp | Key::ArrowDown,
+                    modifiers,
+                    pressed: true,
+                    ..
+                } = event
+                && modifiers.ctrl
+                && !modifiers.alt
+                && !modifiers.shift
+            {
+                let direction = if matches!(
+                    event,
+                    Event::Key {
+                        key: Key::ArrowUp,
+                        ..
+                    }
+                ) {
+                    -1.
+                } else {
+                    1.
+                };
+                self.layout_cache.scroll = scroll_editor_viewport(
+                    self.layout_cache.scroll,
+                    direction * self.layout_cache.base_height(),
+                    self.layout_cache.height(),
+                    self.editor_rect.height(),
+                );
+                consumed[index] = true;
+                ctx.request_repaint();
+                continue;
+            }
             let vim = self.config.editor_mode == "vim";
             let shortcut = self
                 .bindings
@@ -2303,7 +2415,11 @@ impl Texterm {
         );
         use ui::menu_bar::ToolAction;
         match session {
+            Some(ToolAction::CollaborationSettings) => self.collaboration_settings(),
             Some(ToolAction::Open(dialog)) => {
+                self.collaboration
+                    .name
+                    .clone_from(&self.config.display_name);
                 self.collaboration.dialog = Some(dialog);
                 self.collaboration.error = None;
             }
@@ -2877,7 +2993,7 @@ impl Texterm {
         }
         match request {
             Request::Initialize => {
-                self.collaboration.dialog = Some(crate::collab::gui::Dialog::Host);
+                self.collaboration_settings();
             }
             Request::Main(path) => {
                 self.project.manual_main_tex = path;
@@ -3462,23 +3578,19 @@ impl Texterm {
             self.focus_editor = true;
         }
         if kind != BufferKind::Tex {
-            if ui::widgets::tool_text(ui, &self.config, &self.strings.help_button).clicked() {
-                self.help_banner_expanded = !self.help_banner_expanded;
-                self.focus_editor = true;
-            }
+            let help = if kind == BufferKind::Recipes {
+                &self.strings.recipes_help
+            } else if kind == BufferKind::Themes {
+                &self.strings.themes_help
+            } else if kind == BufferKind::Keybinds {
+                &self.strings.keys_help
+            } else {
+                &self.strings.snippets_help
+            };
+            self.help_banner_expanded =
+                ui::widgets::info_badge(ui, &self.config, &self.strings.help_button, help);
             if self.help_banner_expanded {
-                ui.label(
-                    RichText::new(if kind == BufferKind::Recipes {
-                        &self.strings.recipes_help
-                    } else if kind == BufferKind::Themes {
-                        &self.strings.themes_help
-                    } else if kind == BufferKind::Keybinds {
-                        &self.strings.keys_help
-                    } else {
-                        &self.strings.snippets_help
-                    })
-                    .small(),
-                );
+                ui.label(RichText::new(help).small());
             }
         }
         self.editor_rect = ui.available_rect_before_wrap();
@@ -3573,6 +3685,7 @@ impl Texterm {
         let show_numbers = self.config.line_numbers;
         let interactive = !self.collaboration.merging()
             && self.image_conflict.is_none()
+            && self.collaboration.dialog.is_none()
             && self.settings.is_none()
             && self.tree.query.is_none()
             && self.tree.edit.is_none()
@@ -4183,8 +4296,8 @@ impl Texterm {
                         );
                     }
                 }
-                self.collaboration
-                    .review_overlay(ui.ctx(), buffer, |line| view.display_line(line));
+                let mut preview_review = None;
+                let review_style = ui::styles::active(&self.config);
                 for displayed in range.clone() {
                     let index = view.source_line(displayed);
                     let y = canvas_top + cache.top(displayed);
@@ -4219,13 +4332,12 @@ impl Texterm {
                             pos2(left + number_width + 13., y),
                             vec2(review_width, cache.base_height()),
                         );
-                        let response = ui
-                            .interact(hit, id.with(("review", index)), egui::Sense::click())
-                            .on_hover_text("Review selection or line");
+                        let response =
+                            ui.interact(hit, id.with(("review", index)), egui::Sense::click());
                         let glyph = match marks.get(&displayed) {
                             Some(3) => "!",
-                            Some(2) => "●",
-                            Some(1) => "○",
+                            Some(2) => review_style.symbol("●", "*"),
+                            Some(1) => review_style.symbol("○", "o"),
                             _ if response.hovered() || index == cursor_line => "+",
                             _ => "",
                         };
@@ -4238,6 +4350,10 @@ impl Texterm {
                         );
                         if response.clicked() {
                             self.collaboration.open_review(file, index, hit.right_top());
+                        } else if response.hovered() && marks.contains_key(&displayed) {
+                            preview_review = Some((index, hit.right_top()));
+                        } else if !marks.contains_key(&displayed) {
+                            response.on_hover_text("Review selection or line");
                         }
                     }
                     if let Some(end) = view.folds.get(&index) {
@@ -4305,6 +4421,13 @@ impl Texterm {
                         }
                     }
                 }
+                self.collaboration.review_overlay(
+                    ui.ctx(),
+                    &self.config,
+                    buffer,
+                    preview_review,
+                    |line| view.display_line(line),
+                );
                 // A right-aligned fold label and diagnostic overlays can cover
                 // the insertion point. Keep it last on the editor layer.
                 if let Some((rect, color, redraw_glyph)) = caret_paint {
@@ -4460,9 +4583,7 @@ impl Texterm {
             .map(|p| p.with_extension("pdf"))
     }
     fn pdf_pane(&mut self, ui: &mut Ui, status_height: f32) -> Rect {
-        let resizing = self.chat.as_ref().is_some_and(|chat| chat.dragging)
-            || self.pdf_drag
-            || self.split_drag.is_some()
+        let resizing = self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some();
         if self.config.enable_viewer_tabs
@@ -4484,6 +4605,11 @@ impl Texterm {
             .or_else(|| source.as_deref().map(|source| source.with_extension("pdf")));
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
+        };
+        pdf.host_status = if self.viewer.selected.is_none() {
+            self.collaboration.overlay(&self.buffers).map(str::to_owned)
+        } else {
+            None
         };
         let (canvas, toggle) = pdf.show(
             ui,
@@ -4526,24 +4652,32 @@ impl Texterm {
             self.confirm_discard(ctx);
             return;
         }
-        use crate::collab::gui::Dialog;
+        use ui::dialogs::*;
         if let Some(action) = self.switch_prompt {
-            let modal = egui::Modal::new(Id::new("switch-host-project")).show(ctx, |ui| {
-                ui.heading("Stop hosting before switching projects?");
-                ui.label("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push.");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Stop, Sync & Switch").clicked() {
-                        Some(0)
-                    } else if ui.button("Stop & Switch").clicked() {
-                        Some(1)
-                    } else if ui.button("Cancel").clicked() {
-                        Some(2)
-                    } else {
-                        None
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "switch-host-project",
+                "Stop hosting before switching projects?",
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push.");
+                    });
+                    Footer {
+                        danger: "Stop & Switch",
+                        cancel: "Cancel",
+                        primary: "Stop, Sync & Switch",
+                        esc: true,
+                        ..Default::default()
                     }
-                })
-                .inner
-            });
+                    .modal_footer(ui, &self.config)
+                    .map(|v| match v {
+                        Choice::Danger => 1,
+                        Choice::Primary => 0,
+                        Choice::Cancel => 2,
+                    })
+                },
+            );
             if let Some(choice) = modal.inner.or_else(|| modal.should_close().then_some(2)) {
                 self.switch_prompt = None;
                 if choice == 2 {
@@ -4575,20 +4709,30 @@ impl Texterm {
                 .buffers
                 .iter()
                 .all(|b| !b.dirty && b.session_created_images.is_empty());
-        const HOST_WARNING: &str =
-            "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
+
         if self.collaboration.pending().is_some() {
-            let modal=egui::Modal::new(Id::new("approve-compile")).show(ctx,|ui|{
-                ui.heading("Host compile approval");
-                ui.label(HOST_WARNING);
-                if self.collaboration.approving_rc(){
-                    ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
-                }
-                ui.horizontal(|ui|{
-                    if ui.button("Deny").clicked(){Some(false)}
-                    else if ui.button("Allow").clicked(){Some(true)}else{None}
-                }).inner
-            });
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "approve-compile",
+                "Host compile approval",
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label(HOST_WARNING);
+                        if self.collaboration.approving_rc() {
+                            ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
+                        }
+                    });
+                    Footer {
+                        cancel: "Deny",
+                        primary: "Allow",
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| v == Choice::Primary)
+                },
+            );
             if let Some(allow) = modal.inner {
                 self.collaboration.confirm(allow)
             } else if modal.should_close() {
@@ -4596,57 +4740,50 @@ impl Texterm {
             }
             return;
         }
-        if let Some(dialog) = self.collaboration.dialog
-            && self.pending.is_none()
-            && self.notices.is_none()
-        {
+        if self.collaboration.dialog.is_some() && self.pending.is_none() && self.notices.is_none() {
             let c = &mut self.collaboration;
-            let modal=egui::Modal::new(Id::new("session-dialog"))
-                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(),crate::theme::palette(&self.config)))
-                .show(ctx,|ui|{
-                    ui.set_width(380.);
-                    ui.heading(if dialog==Dialog::Host{"Host Local Session"}else{"Join Hosted Project"});
-                    if let Some(error)=c.error{ui.colored_label(ui.visuals().warn_fg_color,error);}
-                    if (!c.running()||dialog==Dialog::Join) && !c.joining(){
-                        ui.label("Display name");
-                        ui.add(egui::TextEdit::singleline(&mut c.name).char_limit(24));
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "session-dialog",
+                "Join Hosted Project",
+                |ui| {
+                    if let Some(error) = c.error {
+                        ui.colored_label(ui.visuals().warn_fg_color, error);
                     }
-                    match dialog{
-                        Dialog::Host=>{
-                            c.copy_setup(ui,&mut self.config);
-                            ui.label(HOST_WARNING);
-                            if let Some(mut link)=c.invite(){
-                                ui.label("Editor invite · share privately");
-                                ui.add(egui::TextEdit::singleline(&mut link).desired_width(360.));
-                                if ui.button("Copy Invite Link").clicked(){ctx.copy_text(link.to_owned())}
-if ui.button("Stop Server").clicked(){c.request_end();}
-                            }else if c.running(){
-                                ui.label(if c.guest(){"Already joined a project."}else{"Starting server…"});
-                            }else if self.project.project_root.is_none(){ui.label("Open a project folder first.");}
-                            else{
-                                ui.label("Shares eligible files in the open project. WebSocket traffic is unencrypted.");
-                                ui.checkbox(&mut self.config.collab_host_compile,"Compile on this host");
-                                if self.config.collab_host_compile{
-                                    ui.checkbox(&mut self.config.allow_latexmkrc,"Allow project latexmkrc with local approval (Perl)");
-                                }
-                                if ui.button("Start hosting").clicked(){
-                                    self.config.collab_enabled=true;
-                                    c.start(self.project.project_root.as_deref(),&self.config,clean);
-                                }
-                            }
-                        }
-                        Dialog::Join=>{
-                            if c.joining(){ui.label("Connecting and downloading project…");}
-                            else{
-                                ui.label("Paste a private texterm:// invite. Use a trusted network.");
-                                ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
-                                ui.add(egui::TextEdit::singleline(&mut c.invite_input).password(true).char_limit(512).desired_width(360.));
-                                if ui.button("Join in temporary folder").clicked() && c.begin_join().is_err(){c.error=Some("Invalid collaboration invite.");}
-                            }
-                        }
+                    if c.joining() {
+                        ui.label("Connecting and downloading project…");
+                    } else {
+                        ui.label(format!("Display name · {}", c.name));
+                        modal_callout(ui, &self.config, true, |ui| {
+                            ui.label("Paste a private texterm:// invite. Use a trusted network.");
+                            ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
+                        });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut c.invite_input)
+                                .id_salt("join_invite")
+                                .password(true)
+                                .char_limit(512)
+                                .desired_width(f32::INFINITY),
+                        );
                     }
-                    ui.button("Close").clicked()
-                });
+                    let choice = Footer {
+                        cancel: "Close",
+                        esc: true,
+                        primary: if c.joining() {
+                            ""
+                        } else {
+                            "Join in temporary folder"
+                        },
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config);
+                    if choice == Some(Choice::Primary) && c.begin_join().is_err() {
+                        c.error = Some("Invalid collaboration invite.");
+                    }
+                    choice == Some(Choice::Cancel)
+                },
+            );
             if modal.inner || modal.should_close() {
                 c.dialog = None;
                 c.cancel_join();
@@ -4658,31 +4795,22 @@ if ui.button("Stop Server").clicked(){c.request_end();}
             && let Some(recovery) = &mut self.recovery
             && recovery.pending()
         {
-            let p = crate::theme::palette(&self.config);
-            let decision = egui::Modal::new(Id::new("recovery"))
-                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(), p))
-                .show(ctx, |ui| {
-                    ui.label(&self.strings.recovery_title);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui::widgets::tool_text(ui, &self.config, &self.strings.restore_unsaved)
-                            .clicked()
-                        {
-                            Some(true)
-                        } else if ui::widgets::tool_text(
-                            ui,
-                            &self.config,
-                            &self.strings.discard_recovery,
-                        )
-                        .clicked()
-                        {
-                            Some(false)
-                        } else {
-                            None
-                        }
-                    })
-                    .inner
-                })
-                .inner;
+            let decision = modal_shell(
+                ctx,
+                &self.config,
+                "recovery",
+                &self.strings.recovery_title,
+                |ui| {
+                    Footer {
+                        danger: &self.strings.discard_recovery,
+                        primary: &self.strings.restore_unsaved,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| v == Choice::Primary)
+                },
+            )
+            .inner;
             if let Some(restore) = decision {
                 // Resolve into a staging copy so even a partially decoded
                 // recovery cannot replace the current editor on failure.
@@ -4761,11 +4889,21 @@ if ui.button("Stop Server").clicked(){c.request_end();}
             if let Some(action) = action {
                 match action {
                     SettingsAction::StartServer => {
+                        let draft = draft.clone();
+                        if draft.display_name != self.config.display_name {
+                            let mut config = self.config.clone();
+                            config.display_name.clone_from(&draft.display_name);
+                            self.persist(config, ctx);
+                            if self.notices.is_some() {
+                                return;
+                            }
+                        }
                         self.collaboration.start(
                             self.project.project_root.as_deref(),
-                            draft,
+                            &draft,
                             clean,
                         );
+
                         if self.collaboration.running() {
                             self.config.collab_enabled = true;
                         }
@@ -4864,12 +5002,44 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                 return;
             }
             if let Some(action) = self.info {
-                let sheet = matches!(action, Action::SnippetRef | Action::KeyRef | Action::PdfRef);
-                let id = if sheet {
-                    Id::new("cheatsheets")
-                } else {
-                    Id::new(("help", action.label(&self.strings)))
-                };
+                if matches!(action, Action::About | Action::Guide) {
+                    let modal = modal_shell(
+                        ctx,
+                        &self.config,
+                        "help-guide",
+                        action.label(&self.strings),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height((ctx.content_rect().height() - 150.).max(100.))
+                                .show(ui, |ui| {
+                                    if action == Action::About {
+                                        ui::help_modals::about(
+                                            ui,
+                                            &self.strings,
+                                            &self.about_logo,
+                                            &self.config,
+                                        );
+                                    } else {
+                                        ui::help_modals::guide(ui, &self.strings);
+                                    }
+                                });
+                            Footer {
+                                cancel: &self.strings.close,
+                                esc: true,
+                                ..Default::default()
+                            }
+                            .modal_footer(ui, &self.config)
+                            .is_some()
+                        },
+                    );
+                    if modal.inner || modal.should_close() {
+                        self.info = None;
+                        self.focus_editor = !self.restore_pdf_focus;
+                        ctx.request_repaint();
+                    }
+                    return;
+                }
+                let id = Id::new("cheatsheets");
                 let mut switch = None;
                 let mut dismiss = false;
                 let modal = ui::help_modals::modal(id)
@@ -4878,11 +5048,8 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                             .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
                     )
                     .show(ctx, |ui| {
-                        ui.set_width(
-                            (ctx.viewport_rect().width() - 70.)
-                                .clamp(230., if action == Action::About { 390. } else { 760. }),
-                        );
-                        if sheet {
+                        ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
+                        {
                             let palette = crate::theme::palette(&self.config);
                             ui.horizontal(|ui| {
                                 ui.heading(&self.strings.cheatsheets);
@@ -4911,17 +5078,10 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                                 }
                             });
                             ui.add_space(4.);
-                        } else if action != Action::About {
-                            ui.heading(action.label(&self.strings));
-                            ui.separator();
                         }
                         egui::ScrollArea::vertical()
                             .max_height((ctx.viewport_rect().height() - 150.).max(100.))
                             .show(ui, |ui| match action {
-                                Action::Guide => ui::help_modals::guide(ui, &self.strings),
-                                Action::About => {
-                                    ui::help_modals::about(ui, &self.strings, &self.about_logo)
-                                }
                                 Action::PdfRef => ui::pdf_cheatsheet_modal::show(
                                     ui,
                                     &self.strings,
@@ -4937,21 +5097,11 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                                 ),
                                 _ => ui::snippets_modal::show(ui, &self.strings, &self.snippets),
                             });
-                        if matches!(action, Action::Guide | Action::About) {
-                            ui.separator();
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui::widgets::tool_text(ui, &self.config, &self.strings.close)
-                                    .clicked()
-                            })
-                            .inner
-                        } else {
-                            false
-                        }
                     });
                 if let Some(tab) = switch {
                     self.info = Some(tab);
                     self.cheatsheet = tab;
-                } else if modal.inner || dismiss || modal.should_close() {
+                } else if dismiss || modal.should_close() {
                     self.info = None;
                     self.focus_editor = !self.restore_pdf_focus;
                     ctx.request_repaint();
@@ -4959,82 +5109,96 @@ if ui.button("Stop Server").clicked(){c.request_end();}
             }
         }
         if let Some(notice) = &self.notices {
-            let modal = egui::Modal::new(Id::new("notice")).show(ctx, |ui| {
-                ui.heading(&self.strings.error_title);
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        ui.label(notice);
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "notice",
+                &self.strings.error_title,
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                ui.label(notice);
+                            });
                     });
-                ui::widgets::tool_text(ui, &self.config, &self.strings.close).clicked()
-            });
+                    Footer {
+                        cancel: &self.strings.close,
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .is_some()
+                },
+            );
             if modal.inner || modal.should_close() {
                 self.notices = None;
                 self.focus_editor = true;
             }
         } else if let Some(pending) = self.pending {
-            let modal = egui::Modal::new(Id::new("unsaved")).show(ctx, |ui| {
-                ui.set_width(365.);
-                ui.add_space(6.);
-                ui.heading(
-                    egui::RichText::new(&self.strings.unsaved_title)
-                        .color(ui.visuals().warn_fg_color),
-                );
-                ui.label(&self.strings.unsaved_body);
-                ui.separator();
-                let mut images = 0;
-                for (_, b) in self
-                    .buffers
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| match pending {
-                        Pending::Folder
-                        | Pending::Recovered
-                        | Pending::Join
-                        | Pending::ExitSession
-                        | Pending::Quit
-                        | Pending::Restart => true,
-                        Pending::Open => *i == 0,
-                        Pending::CloseBuffer => *i == self.active,
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "unsaved",
+                &self.strings.unsaved_title,
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label(&self.strings.unsaved_body);
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(ctx.content_rect().height() * 0.4)
+                        .show(ui, |ui| {
+                            let mut images = 0;
+                            for (_, b) in
+                                self.buffers
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(i, _)| match pending {
+                                        Pending::Folder
+                                        | Pending::Recovered
+                                        | Pending::Join
+                                        | Pending::ExitSession
+                                        | Pending::Quit
+                                        | Pending::Restart => true,
+                                        Pending::Open => *i == 0,
+                                        Pending::CloseBuffer => *i == self.active,
+                                    })
+                            {
+                                images += b.session_created_images.len();
+                                if b.dirty {
+                                    ui.monospace(
+                                        b.path
+                                            .as_ref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or(&self.strings.untitled),
+                                    );
+                                }
+                            }
+                            if images > 0 {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    self.strings
+                                        .delete_images
+                                        .replace("{count}", &images.to_string()),
+                                );
+                            }
+                        });
+                    Footer {
+                        danger: &self.strings.discard,
+                        cancel: &self.strings.cancel,
+                        primary: &self.strings.save,
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| match v {
+                        Choice::Danger => 1,
+                        Choice::Primary => 0,
+                        Choice::Cancel => 2,
                     })
-                {
-                    images += b.session_created_images.len();
-                    if b.dirty {
-                        ui.monospace(
-                            b.path
-                                .as_ref()
-                                .and_then(|p| p.file_name())
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(&self.strings.untitled),
-                        );
-                    }
-                }
-                if images > 0 {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        self.strings
-                            .delete_images
-                            .replace("{count}", &images.to_string()),
-                    );
-                }
-                ui.add_space(10.);
-                ui.horizontal(|ui| {
-                    if ui::widgets::primary(ui, &self.config, &self.strings.save).clicked() {
-                        Some(0)
-                    } else if ui::widgets::tool_text(ui, &self.config, &self.strings.discard)
-                        .clicked()
-                    {
-                        Some(1)
-                    } else if ui::widgets::tool_text(ui, &self.config, &self.strings.cancel)
-                        .clicked()
-                    {
-                        Some(2)
-                    } else {
-                        None
-                    }
-                })
-                .inner
-            });
+                },
+            );
             match modal.inner {
                 Some(0) => {
                     for index in 0..self.buffers.len() {
@@ -5098,35 +5262,27 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                 }
             }
         } else if let Some(label) = &mut self.version_label {
-            let modal = egui::Modal::new(Id::new("save_version"))
-                .frame(
-                    ui::styles::active(&self.config)
-                        .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
-                )
-                .show(ctx, |ui| {
-                    ui.heading("Save Version");
+            let modal = modal_shell(ctx, &self.config, "save_version", "Save Version", |ui| {
+                modal_callout(ui, &self.config, false, |ui| {
                     ui.label("Pin a checkpoint of the project files saved on disk.");
-                    let input =
-                        ui.add(egui::TextEdit::singleline(label).hint_text("Optional label"));
-                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    if !enter {
-                        input.request_focus();
-                    }
-                    ui.horizontal(|ui| {
-                        if ui::widgets::primary(ui, &self.config, &self.strings.save).clicked()
-                            || enter
-                        {
-                            Some(true)
-                        } else if ui::widgets::tool_text(ui, &self.config, &self.strings.cancel)
-                            .clicked()
-                        {
-                            Some(false)
-                        } else {
-                            None
-                        }
-                    })
-                    .inner
                 });
+                let input = ui.add(
+                    egui::TextEdit::singleline(label)
+                        .id(Id::new("version_label"))
+                        .hint_text("Optional label"),
+                );
+                let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                Footer {
+                    cancel: &self.strings.cancel,
+                    primary: &self.strings.save,
+                    enter: true,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, &self.config)
+                .map(|v| v == Choice::Primary)
+                .or(enter.then_some(true))
+            });
             if modal.inner.is_some() || modal.should_close() {
                 if let Some(label) = self.version_label.take()
                     && modal.inner == Some(true)
@@ -5137,40 +5293,22 @@ if ui.button("Stop Server").clicked(){c.request_end();}
                 self.focus_editor = true;
             }
         } else if self.hints {
-            let p = crate::theme::palette(&self.config);
-            let modal = ui::help_modals::modal(Id::new("hints"))
-                .frame(ui::styles::active(&self.config).modal_frame(&ctx.global_style(), p))
-                .show(ctx, |ui| {
-                    ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
-                    ui.heading(&self.strings.hints_title);
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height((ctx.viewport_rect().height() - 150.).max(100.))
-                        .show(ui, |ui| {
-                            ui::pdf_cheatsheet_modal::show(ui, &self.strings, &self.bindings, true);
-                        });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = ui::widgets::tool_text(ui, &self.config, &self.strings.got_it)
-                            .clicked();
-                        let disable = self.config.show_hints_on_startup
-                            && ui::widgets::tool_text(
-                                ui,
-                                &self.config,
-                                &self.strings.dont_show_again,
-                            )
-                            .clicked();
-                        (close, disable)
-                    })
-                    .inner
-                });
-            let (close, disable) = modal.inner;
-            if close || disable || modal.should_close() {
+            let mut next = self.config.clone();
+            let (close, settings) = ui::welcome::show(
+                ctx,
+                &mut next,
+                &self.strings,
+                &self.bindings,
+                &self.about_logo,
+            );
+            if next != self.config {
+                self.persist(next, ctx);
+            }
+            if close || settings {
                 self.hints = false;
-                self.focus_editor = true;
-                if disable {
-                    let mut config = self.config.clone();
-                    config.show_hints_on_startup = false;
-                    self.persist(config, ctx);
+                self.focus_editor = !settings;
+                if settings {
+                    self.action(Action::Settings, ctx);
                 }
                 if std::mem::take(&mut self.first_launch) {
                     self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
@@ -5180,6 +5318,10 @@ if ui.button("Stop Server").clicked(){c.request_end();}
         }
     }
 
+    fn collaboration_settings(&mut self) {
+        self.settings_tab = ui::settings_modal::COLLABORATION_TAB;
+        self.settings = Some(self.config.clone());
+    }
     fn chrome(&self, ui: &Ui) {
         let ctx = ui.ctx();
         let rect = ctx.viewport_rect();
@@ -5364,10 +5506,6 @@ impl eframe::App for Texterm {
         let ctx = ui.ctx().clone();
         if ctx.input(|input| !input.focused) {
             self.split_drag = None;
-            if let Some(chat) = &mut self.chat {
-                chat.dragging = false;
-            }
-            self.pdf_drag = false;
             self.secondary_resize = None;
             self.suppress_pointer_release = false;
         }
@@ -5436,13 +5574,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
             self.resize_commit = None;
         }
         let cached_resize = self.resize_until.is_some();
-        if changing
-            && !committing
-            && self.secondary_resize.is_none()
-            && !self.pdf_drag
-            && !self.chat.as_ref().is_some_and(|chat| chat.dragging)
-            && self.split_drag.is_none()
-        {
+        if changing && !committing && self.secondary_resize.is_none() && self.split_drag.is_none() {
             self.resize_until = Some(now + std::time::Duration::from_millis(90));
         }
         if let Some(wait) = self
@@ -5467,91 +5599,52 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         } else {
             self.resize_until = None;
         }
-        if self.chat.as_ref().is_some_and(|chat| chat.dragging)
-            || self.pdf_drag
-            || self.split_drag.is_some()
-        {
-            let bounds = if let Some(chat) = &self.chat
-                && chat.dragging
-            {
-                chat.bounds
-            } else if self.pdf_drag {
-                self.pdf_bounds
-            } else {
-                self.split_bounds
-            };
-            let vertical = self.split_drag.unwrap_or(true);
-            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
-                let edge = if let Some(chat) = &mut self.chat
-                    && chat.dragging
-                {
-                    chat.width = chat.limit(bounds.right() - pos.x, self.show_pdf);
-                    let x = bounds.right() - chat.width;
-                    [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
-                } else if self.pdf_drag {
-                    let width = bounds.width().max(1.);
-                    let minimum =
-                        editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
-                    let x = match self.config.pdf_viewer_side {
-                        config::PaneSide::Right => {
-                            self.pdf_split_ratio =
-                                ((pos.x - bounds.left()) / width).clamp(minimum, 0.8);
-                            bounds.left() + bounds.width() * self.pdf_split_ratio
-                        }
-                        config::PaneSide::Left => {
-                            self.pdf_split_ratio =
-                                ((bounds.right() - pos.x) / width).clamp(minimum, 0.8);
-                            bounds.right() - bounds.width() * self.pdf_split_ratio
-                        }
-                    };
-                    [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
-                } else if vertical {
-                    let limit = tree_width_limit(bounds.width(), self.show_pdf);
-                    let (width, x) = match self.config.project_tree_side {
-                        config::PaneSide::Left => {
-                            let width = (pos.x - bounds.left()).clamp(160., limit);
-                            (width, bounds.left() + width)
-                        }
-                        config::PaneSide::Right => {
-                            let width = (bounds.right() - pos.x).clamp(160., limit);
-                            (width, bounds.right() - width)
-                        }
-                    };
-                    if !ctx.input(|i| i.pointer.primary_down()) {
-                        self.config.project_tree_width = width;
-                    }
-                    [pos2(x, bounds.top()), pos2(x, bounds.bottom())]
-                } else {
-                    let limit = (bounds.height() - 40.).clamp(90., 450.);
-                    let height = (bounds.bottom() - pos.y).clamp(90., limit);
-                    let y = bounds.bottom() - height;
-                    if !ctx.input(|i| i.pointer.primary_down()) {
-                        self.config.problems_panel_height = height;
-                    }
-                    [pos2(bounds.left(), y), pos2(bounds.right(), y)]
-                };
-                if ctx.input(|i| i.pointer.primary_down()) {
-                    self.resize_cache.paint(ui, ui.max_rect());
-                    ui.painter().line_segment(
-                        edge,
-                        egui::Stroke::new(2., crate::theme::palette(&self.config).accent),
-                    );
-                    ctx.set_cursor_icon(if vertical {
-                        CursorIcon::ResizeHorizontal
-                    } else {
-                        CursorIcon::ResizeVertical
-                    });
-                    return;
+        if let Some(drag) = self.split_drag {
+            let (pointer, down, released) = ctx.input(|i| {
+                (
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_down(),
+                    i.pointer.primary_released(),
+                )
+            });
+            if down {
+                self.resize_cache.paint(ui, ui.max_rect());
+                if let Some(pos) = pointer {
+                    drag.preview(ui, pos, crate::theme::palette(&self.config));
                 }
+                return;
             }
-            self.pdf_drag = false;
-            if let Some(chat) = &mut self.chat {
-                chat.dragging = false;
-            }
-            if self.split_drag.take().is_some() {
-                self.focus_editor = true;
-                if !self.config.remember_project_state || self.project.project_root.is_none() {
-                    self.persist(self.config.clone(), &ctx);
+            self.split_drag = None;
+            if released
+                && let Some(pos) = pointer
+                && drag.finish(pos, &mut self.project.splits)
+            {
+                if let Some(root) = &self.project.project_root {
+                    if self.config.remember_project_state
+                        && let Err(e) = self.project.splits.save(root)
+                    {
+                        self.notices = Some(message(
+                            &self.strings.project_error,
+                            "error",
+                            &e.to_string(),
+                        ));
+                    }
+                } else {
+                    // Preserve the defaults for standalone documents.
+                    let mut c = self.config.clone();
+                    match drag.initial.pane {
+                        Pane::Tree => {
+                            c.project_tree_width = self.project.splits.tree_width.take().unwrap()
+                        }
+                        Pane::Problems => {
+                            c.problems_panel_height =
+                                self.project.splits.problems_height.take().unwrap()
+                        }
+                        _ => {}
+                    }
+                    if c != self.config {
+                        self.persist(c, &ctx);
+                    }
                 }
             }
             ctx.request_repaint();
@@ -5618,6 +5711,15 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
             chat.poll(&self.strings);
         }
         self.poll_diffs(&ctx);
+        if let Some(file) = self.collaboration.review_guard(&ctx, &self.config)
+            && let Some(index) = self
+                .buffers
+                .iter()
+                .position(|b| b.shared_id() == Some(&file))
+            && index != self.active
+        {
+            self.switch(index);
+        }
         self.handle_input(&ctx);
         self.track_edits(&ctx);
         if !self.inline_ready(&ctx) {
@@ -5683,8 +5785,8 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         let grain = ui.painter().add(egui::Shape::Noop);
         let mut raised_rects = Vec::new();
         let mut canvas = Rect::NOTHING;
-        let mut problems_grip = None;
-        let mut chat_edge = None;
+        let sizes = self.project.splits;
+        let mut dividers = Vec::with_capacity(4);
         // Modern GUI frames each pane; `h` is half the gap between panes.
         let pane = style.pane_frame(
             &self.config,
@@ -5705,7 +5807,6 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         };
         let row = style.row_height(&self.config);
         let mut panes = Vec::new();
-        let mut pdf_rect = Rect::NOTHING;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -5718,48 +5819,31 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                 if self.config.show_project_tree {
                     let old = self.config.hide_build_files;
                     let area = ui.available_rect_before_wrap();
-                    let mut tree = area;
-                    let tree_width = self
-                        .config
-                        .project_tree_width
-                        .min(tree_width_limit(area.width(), self.show_pdf));
-                    let grip_center = match self.config.project_tree_side {
-                        config::PaneSide::Left => {
-                            tree.max.x = tree.min.x + tree_width;
-                            tree.right_center()
-                        }
-                        config::PaneSide::Right => {
-                            tree.min.x = tree.max.x - tree_width;
-                            tree.left_center()
-                        }
-                    };
-                    let grip = Rect::from_center_size(grip_center, vec2(8., tree.height()));
-                    if !self.menu_open
-                        && self.settings.is_none()
-                        && self.info.is_none()
-                        && ui::widgets::splitter(
-                            ui,
-                            Id::new("tree_splitter"),
-                            grip,
-                            CursorIcon::ResizeHorizontal,
-                        )
-                    {
-                        self.split_drag = Some(true);
-                    }
-                    if self.split_drag == Some(true) {
-                        self.split_bounds = area;
-                    }
+                    let split = Divider::tree(
+                        area,
+                        &self.config,
+                        sizes,
+                        self.show_pdf,
+                        self.chat.as_ref().is_some_and(|chat| chat.open),
+                    );
+                    dividers.push(split);
                     let panel = match self.config.project_tree_side {
                         config::PaneSide::Left => egui::Panel::left("tree"),
                         config::PaneSide::Right => egui::Panel::right("tree"),
                     };
                     let tree_panel = panel
                         .resizable(false)
-                        .exact_size(tree_width)
+                        .show_separator_line(false)
+                        .exact_size(split.size)
                         .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| {
-                            self.tree
-                                .show(ui, &self.strings, &self.project, &mut self.config)
+                            self.tree.show(
+                                ui,
+                                &self.strings,
+                                &self.project,
+                                &mut self.config,
+                                self.git.as_ref().and_then(|g| g.repo.as_ref()),
+                            )
                         });
                     if pane.is_some() {
                         // The tree toolbar stays outside, level with the status bar.
@@ -5803,11 +5887,11 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                     && chat.open
                 {
                     let bounds = ui.available_rect_before_wrap();
-                    chat.bounds = bounds;
-                    let width = chat.limit(chat.width, self.show_pdf);
+                    let split = Divider::chat(bounds, sizes, self.show_pdf);
+                    dividers.push(split);
                     let panel = egui::Panel::right("ai_dock")
                         .resizable(false)
-                        .exact_size(width)
+                        .exact_size(split.size)
                         .show_separator_line(false)
                         .frame(
                             UiFrame::new()
@@ -5839,13 +5923,9 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                         };
                         panes.push(inset(panel.response.rect, status));
                     }
-                    if let Some(model) = chat.changed_model.take() {
-                        let mut config = self.config.clone();
-                        config.ai_model = model;
+                    if let Some(config) = chat.config_change(&self.config) {
                         self.persist(config, &ctx);
                     }
-                    let x = panel.response.rect.left();
-                    chat_edge = Some([pos2(x, bounds.top()), pos2(x, bounds.bottom())]);
                     if let Some(edit) = panel.inner {
                         self.cancel_figure();
                         self.completion = None;
@@ -5857,22 +5937,20 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                 }
                 if self.show_pdf {
                     self.pdf_bounds = ui.available_rect_before_wrap();
-                    let width = self.pdf_bounds.width().max(1.);
-                    let minimum =
-                        editor_min_ratio(width, self.chat.as_ref().is_some_and(|chat| chat.open));
-                    let ratio = self.pdf_split_ratio.max(minimum);
+                    let split = Divider::pdf(self.pdf_bounds, &self.config, sizes);
+                    dividers.push(split);
                     let panel = match self.config.pdf_viewer_side {
                         config::PaneSide::Right => egui::Panel::right("pdf_dock"),
                         config::PaneSide::Left => egui::Panel::left("pdf_dock"),
                     };
                     let panel = panel
                         .resizable(false)
-                        .exact_size(width * (1. - ratio))
+                        .exact_size(split.size)
                         .show_separator_line(false)
                         .frame(UiFrame::new().outer_margin(around))
                         .show(ui, |ui| self.pdf_pane(ui, status_height));
                     canvas = panel.inner;
-                    pdf_rect = panel.response.rect;
+                    let pdf_rect = panel.response.rect;
                     if pane.is_some() {
                         // The viewer's own bottom row lines up with the status bar.
                         let status = if self.config.show_status_bar {
@@ -5932,15 +6010,13 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                             }
                         }
                     }
-                    let height = self
-                        .config
-                        .problems_panel_height
-                        .min((bounds.height() - 40.).max(0.));
+                    let split = Divider::problems(bounds, &self.config, sizes);
+                    dividers.push(split);
                     let main = self.build_path();
                     let panel = egui::Panel::bottom("problems")
                         .resizable(false)
                         .show_separator_line(false)
-                        .exact_size(height)
+                        .exact_size(split.size)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin {
@@ -5964,7 +6040,6 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                     if pane.is_some() {
                         panes.push(inset(panel.response.rect, 0.));
                     }
-                    problems_grip = Some((bounds, panel.response.rect.top()));
                     let (close, jump) = panel.inner;
                     if close {
                         self.action(Action::Problems, &ctx)
@@ -6097,93 +6172,13 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                     .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
             }
         }
-        let framed = pane.is_some();
-        let mut dragging_edge = None;
-        if let Some(edge) = chat_edge
-            && let Some(chat) = &mut self.chat
-        {
-            let grip = pdf_grip_rect(chat.bounds, edge[0].x);
-            let pressed = ui::widgets::splitter(
-                ui,
-                Id::new("ai_splitter"),
-                grip,
-                CursorIcon::ResizeHorizontal,
-            );
-            if !self.menu_open
-                && !self.pdf_drag
-                && self.split_drag.is_none()
-                && self.settings.is_none()
-                && self.info.is_none()
-                && pressed
-            {
-                chat.dragging = true;
-                dragging_edge = Some(edge);
-            } else if !framed {
-                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
-            }
-        }
-        if self.show_pdf && self.pdf_bounds.is_positive() {
-            // Framed panes put the splitter in the middle of the gap.
-            let x = match self.config.pdf_viewer_side {
-                config::PaneSide::Right => {
-                    if framed {
-                        pdf_rect.left()
-                    } else {
-                        canvas.left()
-                    }
-                }
-                config::PaneSide::Left => {
-                    if framed {
-                        pdf_rect.right()
-                    } else {
-                        canvas.right()
-                    }
-                }
-            };
-            let edge = [
-                pos2(x, self.pdf_bounds.top()),
-                pos2(x, self.pdf_bounds.bottom()),
-            ];
-            if !self.menu_open
-                && self.split_drag.is_none()
-                && self.settings.is_none()
-                && self.info.is_none()
-                && !self.chat.as_ref().is_some_and(|chat| chat.dragging)
-                && ui::widgets::splitter(
-                    ui,
-                    Id::new("pdf_splitter"),
-                    pdf_grip_rect(self.pdf_bounds, x),
-                    CursorIcon::ResizeHorizontal,
-                )
-            {
-                self.pdf_drag = true;
-            }
-            if self.pdf_drag {
-                dragging_edge = Some(edge);
-            } else if !framed {
-                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
-            }
-        }
-        if let Some((bounds, top)) = problems_grip {
-            let edge = [pos2(bounds.left(), top), pos2(bounds.right(), top)];
-            if !self.menu_open && !self.pdf_drag && self.settings.is_none() && self.info.is_none() {
-                let grip =
-                    Rect::from_center_size(pos2(bounds.center().x, top), vec2(bounds.width(), 8.));
-                let pressed = ui::widgets::splitter(
-                    ui,
-                    Id::new("problems_splitter"),
-                    grip,
-                    CursorIcon::ResizeVertical,
-                );
-                if self.split_drag.is_none() && pressed {
-                    self.split_bounds = bounds;
-                    self.split_drag = Some(false);
-                }
-            }
-            if self.split_drag == Some(false) {
-                dragging_edge = Some(edge);
-            } else if !framed {
-                ui::widgets::pane_separator(ui, edge, palette, self.config.border_width);
+        let enabled = !self.menu_open
+            && self.settings.is_none()
+            && self.info.is_none()
+            && !ctx.memory(|m| m.top_modal_layer().is_some());
+        for divider in dividers {
+            if let Some(drag) = divider.show(ui, palette, enabled && self.split_drag.is_none()) {
+                self.split_drag = Some(drag);
             }
         }
         if !ctx.input(|i| i.pointer.any_down())
@@ -6221,17 +6216,16 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
             }
         }
         self.chrome(ui);
-        if self.chat.as_ref().is_some_and(|chat| chat.dragging)
-            || self.pdf_drag
-            || self.split_drag.is_some()
+        if self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some()
         {
             self.resize_cache.capture(ui);
             // Keep the moving line out of the cached pane contents.
-            if let Some(edge) = dragging_edge {
-                ui.painter()
-                    .line_segment(edge, egui::Stroke::new(2., palette.accent));
+            if let Some(drag) = self.split_drag
+                && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+            {
+                drag.preview(ui, pos, palette);
             }
             if let Some(drag) = &mut self.secondary_resize {
                 drag.captured = true;
@@ -6303,6 +6297,9 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
             self.request(Pending::Join, &ctx);
         }
         self.dialogs(&ctx);
+        self.last_field = ctx
+            .memory(|m| m.focused())
+            .filter(|_| self.field_focused(&ctx));
         ctx.global_style_mut(|style| style.animation_time = animation_time);
         self.poll_saves(&ctx);
         self.autosave(&ctx);
@@ -6409,22 +6406,17 @@ fn open_external_pdf(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn tree_width_limit(width: f32, pdf: bool) -> f32 {
-    // Reserve a column each for the editor and any docked preview.
-    (width - if pdf { 320. } else { 160. }).clamp(160., 560.)
+fn scroll_editor_viewport(scroll: f32, delta: f32, height: f32, viewport: f32) -> f32 {
+    (scroll + delta).clamp(0., (height - viewport).max(0.))
 }
 
-fn editor_min_ratio(width: f32, chat_open: bool) -> f32 {
-    if chat_open {
-        (300. / width).clamp(0.2, 0.65)
-    } else {
-        0.2
-    }
+#[test]
+fn editor_scroll_clamps_without_cursor_input() {
+    assert_eq!(scroll_editor_viewport(0., -20., 200., 100.), 0.);
+    assert_eq!(scroll_editor_viewport(0., 20., 200., 100.), 20.);
+    assert_eq!(scroll_editor_viewport(100., 20., 200., 100.), 100.);
 }
 
-fn pdf_grip_rect(bounds: Rect, x: f32) -> Rect {
-    Rect::from_center_size(pos2(x, bounds.center().y), vec2(8., bounds.height()))
-}
 fn set_status_visibility(
     config: &mut Config,
     saved_problems: &mut Option<bool>,
@@ -8029,6 +8021,104 @@ tr\^es"
         assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
     }
     #[test]
+    fn all_dividers_commit_on_release_at_800x600() {
+        for style in ["tui", "modern_gui"] {
+            let root = tempfile::tempdir().unwrap();
+            let ctx = Context::default();
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(
+                &creation,
+                Config {
+                    ui_style: style.into(),
+                    show_hints_on_startup: false,
+                    show_project_tree: true,
+                    show_problems_panel: true,
+                    ai_enabled: true,
+                    ai_include_active_context: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.project = Project::open(root.path().to_owned()).unwrap();
+            app.project.restore(&mut app.config).unwrap();
+            app.show_pdf = true;
+            app.chat.as_mut().unwrap().open = true;
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut run = |app: &mut Texterm, events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.ui(ui, &mut frame),
+                );
+                out.textures_delta.clear();
+                out.platform_output.cursor_icon
+            };
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            run(&mut app, vec![]);
+            run(&mut app, vec![]);
+            for (pane, delta) in [
+                (Pane::Tree, vec2(-100., 0.)),
+                (Pane::Chat, vec2(100., 0.)),
+                (Pane::Pdf, vec2(60., 0.)),
+                (Pane::Problems, vec2(0., -400.)),
+            ] {
+                let grip = ctx.read_response(Id::new(("divider", pane))).unwrap().rect;
+                let vertical = pane == Pane::Problems;
+                assert_eq!(
+                    if vertical {
+                        grip.height()
+                    } else {
+                        grip.width()
+                    },
+                    8.
+                );
+                let start = grip.center();
+                let end = start + delta;
+                let before = app.project.splits;
+                let cursor = run(&mut app, vec![Event::PointerMoved(start)]);
+                assert_eq!(
+                    cursor,
+                    if vertical {
+                        CursorIcon::ResizeVertical
+                    } else {
+                        CursorIcon::ResizeHorizontal
+                    }
+                );
+                run(&mut app, vec![button(start, true)]);
+                assert_eq!(app.split_drag.unwrap().initial.pane, pane);
+                run(&mut app, vec![Event::PointerMoved(end)]);
+                assert_eq!(config::SplitSizes::load(root.path()).unwrap(), before);
+                run(&mut app, vec![button(end, false)]);
+                assert_ne!(app.project.splits, before, "{style} {pane:?}");
+                assert_eq!(
+                    config::SplitSizes::load(root.path()).unwrap(),
+                    app.project.splits
+                );
+                assert!(
+                    app.editor_rect.width() >= 150. && app.editor_rect.height() >= 130.,
+                    "{style} {pane:?} {:?}",
+                    app.editor_rect
+                );
+                assert!(ctx.read_response(PdfView::id()).unwrap().rect.width() > 100.);
+            }
+            let mut reopened = Project::open(root.path().to_owned()).unwrap();
+            reopened.restore(&mut Config::default()).unwrap();
+            assert_eq!(reopened.splits, app.project.splits);
+        }
+    }
+
+    #[test]
     fn problems_splitter_stays_inside_the_editor_column() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -8059,11 +8149,16 @@ tr\^es"
                 |ui| app.ui(ui, &mut frame),
             );
             let palette = crate::theme::palette(&app.config);
-            let border = if app.split_drag == Some(false) {
-                egui::Stroke::new(2., palette.accent)
-            } else {
-                egui::Stroke::new(1., palette.border)
-            };
+            let highlighted = app.split_drag.is_some()
+                || output.platform_output.cursor_icon == CursorIcon::ResizeVertical;
+            let border = egui::Stroke::new(
+                1.,
+                if highlighted {
+                    palette.accent
+                } else {
+                    palette.border
+                },
+            );
             let separators = output.shapes.iter().filter(|item| {
                 matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
                     if *stroke == border && points[0].y == points[1].y
@@ -8099,8 +8194,9 @@ tr\^es"
                 modifiers: Modifiers::NONE,
             }],
         );
-        assert_eq!(app.split_drag, Some(false));
-        assert!(app.split_bounds.right() <= pdf.left());
+        let divider = app.split_drag.unwrap().initial;
+        assert_eq!(divider.pane, Pane::Problems);
+        assert!(divider.bounds.right() <= pdf.left());
         assert_eq!(
             run(&mut app, vec![Event::PointerMoved(outside)]),
             CursorIcon::ResizeVertical
@@ -8179,13 +8275,14 @@ tr\^es"
                 Event::PointerMoved(start + vec2(16., 0.)),
             ],
         );
-        assert!(app.pdf_drag);
+        assert_eq!(app.split_drag.unwrap().initial.pane, Pane::Pdf);
         let original_editor = app.editor_rect;
         run(&mut app, vec![Event::PointerMoved(end)]);
         assert_eq!(app.editor_rect, original_editor);
-        assert!((app.pdf_split_ratio - 0.7).abs() < 0.001);
+        assert_eq!(app.project.splits.editor_ratio, 0.5);
         run(&mut app, vec![button(end, false)]);
-        assert!(!app.pdf_drag);
+        assert!((app.project.splits.editor_ratio - 0.7).abs() < 0.001);
+        assert!(app.split_drag.is_none());
         assert!((ctx.read_response(PdfView::id()).unwrap().rect.left() - end.x).abs() < 2.);
         let mut input = egui::RawInput {
             screen_rect: Some(rect),
@@ -8506,6 +8603,46 @@ Second page.
         c.inline_preview = true;
         app.set_config(c, &ctx);
         assert!(!app.show_pdf);
+    }
+
+    #[test]
+    fn alt_z_consumes_matching_text_without_inserting() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                show_hints_on_startup: false,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂");
+        let before = app.active().rope().to_string();
+        let key = Event::Key {
+            key: Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::ALT,
+        };
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![Event::Text("z".into()), key],
+                ..Default::default()
+            },
+            |ui| {
+                ui.memory_mut(|m| m.request_focus(app.editor_id()));
+                app.handle_input(ui.ctx());
+            },
+        )
+        .textures_delta
+        .clear();
+        assert!(app.config.word_wrap);
+        assert_eq!(app.active().rope().to_string(), before);
     }
 
     #[test]
@@ -9457,6 +9594,157 @@ Second page.
         }
     }
     #[test]
+    fn text_fields_own_navigation_clipboard_and_submit_even_with_vim() {
+        for multiline in [false, true] {
+            let ctx = Context::default();
+            let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Texterm::new(
+                &creation,
+                Config {
+                    editor_mode: "vim".into(),
+                    show_hints_on_startup: false,
+                    ..Default::default()
+                },
+                Strings::default(),
+                None,
+                false,
+            );
+            app.notices = None;
+            app.bindings = Bindings::parse(
+                &keybinds::TEMPLATE
+                    .replace("toggle_tabs = \"F4\"", "toggle_tabs = \"Left\"")
+                    .replace("toggle_pdf = \"F8\"", "toggle_pdf = \"Home\""),
+            )
+            .unwrap();
+            let tabs = app.config.enable_editor_tabs;
+            let pdf = app.show_pdf;
+            let id = Id::new("test_field");
+            let mut value = "ç ã é 🙂".to_owned();
+            let mut frame = |app: &mut Texterm, focus, events| {
+                let mut submitted = false;
+                ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if focus {
+                            ui.memory_mut(|m| m.request_focus(id));
+                        } else {
+                            assert!(app.field_focused(&ctx));
+                            app.handle_input(&ctx);
+                        }
+                        let edit = if multiline {
+                            egui::TextEdit::multiline(&mut value)
+                        } else {
+                            egui::TextEdit::singleline(&mut value)
+                        };
+                        let response = ui.add(edit.id(id));
+                        submitted =
+                            response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    },
+                )
+                .textures_delta
+                .clear();
+                (value.clone(), submitted)
+            };
+            let key = |key, modifiers| Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+            frame(&mut app, true, vec![]);
+            app.focus_editor = true;
+            let (text, _) = frame(
+                &mut app,
+                false,
+                vec![
+                    key(Key::Home, Modifiers::NONE),
+                    key(Key::ArrowRight, ctrl),
+                    key(Key::End, ctrl),
+                    key(Key::ArrowLeft, Modifiers::SHIFT),
+                    Event::Copy,
+                    Event::Cut,
+                    Event::Paste("🌍".into()),
+                ],
+            );
+            assert_eq!(text, "ç ã é 🌍");
+            let (text, _) = frame(
+                &mut app,
+                false,
+                vec![
+                    key(Key::Home, ctrl),
+                    key(Key::A, ctrl),
+                    Event::Text("iç ã é 🙂".into()),
+                ],
+            );
+            assert_eq!(text, "iç ã é 🙂");
+            let (text, submit) = frame(&mut app, false, vec![key(Key::Enter, Modifiers::NONE)]);
+            assert_eq!(submit, !multiline);
+            assert_eq!(text.ends_with('\n'), multiline);
+            assert_eq!(app.config.enable_editor_tabs, tabs);
+            assert_eq!(app.show_pdf, pdf);
+            assert_eq!(app.active().len(), 0);
+            assert_eq!(app.vim.mode, VimMode::Normal);
+        }
+    }
+
+    #[test]
+    fn find_escape_closes_only_the_field_then_global_keys_resume() {
+        let ctx = Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(
+            &creation,
+            Config {
+                show_hints_on_startup: false,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut Texterm, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            )
+            .textures_delta
+            .clear();
+        };
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run(&mut app, vec![]);
+        app.action(Action::Find, &ctx);
+        run(&mut app, vec![]);
+        assert!(app.field_focused(&ctx));
+        let pdf = app.show_pdf;
+        run(&mut app, vec![key(Key::F8), Event::Text("ç ã é 🙂".into())]);
+        assert_eq!(app.show_pdf, pdf);
+        run(&mut app, vec![key(Key::Escape)]);
+        assert!(app.find.is_none());
+        let mut release = key(Key::F8);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        run(&mut app, vec![release, key(Key::F8)]);
+        assert_ne!(app.show_pdf, pdf);
+    }
+
+    #[test]
     fn chat_dock_focus_and_git_modal_lifecycle() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -9514,7 +9802,7 @@ Second page.
         assert!(app.chat.as_ref().unwrap().open);
         assert_eq!(app.chat.as_ref().unwrap().draft(), "draft\ntwo");
         assert_eq!(app.active().len(), 0);
-        assert!(app.pdf_bounds.right() <= app.chat.as_ref().unwrap().bounds.right() - 300.);
+        assert!(app.pdf_bounds.right() <= 1360. - 300.);
         assert!(app.editor_rect.width() > 260.);
         render(
             &mut app,
@@ -10157,10 +10445,11 @@ Second page.
             &mut app,
             vec![Event::PointerMoved(start), button(start, true)],
         );
-        assert!(app.pdf_drag);
+        assert_eq!(app.split_drag.unwrap().initial.pane, Pane::Pdf);
         run(&mut app, vec![Event::PointerMoved(end)]);
-        assert!((app.pdf_split_ratio - 0.7).abs() < 0.01);
+        assert_eq!(app.project.splits.editor_ratio, 0.5);
         run(&mut app, vec![button(end, false)]);
-        assert!(!app.pdf_drag);
+        assert!((app.project.splits.editor_ratio - 0.7).abs() < 0.01);
+        assert!(app.split_drag.is_none());
     }
 }

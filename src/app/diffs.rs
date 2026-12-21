@@ -11,21 +11,26 @@ impl Texterm {
 
     pub(super) fn confirm_discard(&mut self, ctx: &Context) {
         let Some(i) = self.diffs.discard else { return };
-        let modal = egui::Modal::new(Id::new("discard_diff")).show(ctx, |ui| {
-            ui.set_max_width((ctx.content_rect().width() - 60.).clamp(200., 420.));
-            ui.heading("Discard unapplied resolutions?");
-            ui.add(egui::Label::new(&self.diffs.views[i].document.relative_path).wrap());
-            ui.horizontal_wrapped(|ui| {
-                if ui::widgets::tool_text(ui, &self.config, "Keep editing").clicked() {
-                    Some(false)
-                } else if ui::widgets::tool_text(ui, &self.config, "Discard").clicked() {
-                    Some(true)
-                } else {
-                    None
+        use crate::ui::dialogs::*;
+        let modal = modal_shell(
+            ctx,
+            &self.config,
+            "discard_diff",
+            "Discard unapplied resolutions?",
+            |ui| {
+                modal_callout(ui, &self.config, true, |ui| {
+                    ui.add(egui::Label::new(&self.diffs.views[i].document.relative_path).wrap());
+                });
+                Footer {
+                    danger: "Discard",
+                    cancel: "Keep editing",
+                    esc: true,
+                    ..Default::default()
                 }
-            })
-            .inner
-        });
+                .modal_footer(ui, &self.config)
+                .map(|a| a == Choice::Danger)
+            },
+        );
         if let Some(discard) = modal
             .inner
             .or_else(|| modal.should_close().then_some(false))
@@ -71,7 +76,7 @@ impl Texterm {
             return;
         }
         let paths: Vec<_> = match view.source {
-            Source::History(_) => vec![],
+            Source::GitSnapshot(_) | Source::History(_) => vec![],
             Source::Git(_) => self
                 .git
                 .as_ref()
@@ -121,6 +126,13 @@ impl Texterm {
         let mut advance = None;
         if let Some(git) = &mut self.git {
             recheck |= std::mem::take(&mut git.status_updated);
+            if let Some((doc, staged)) = git.checked.take() {
+                self.diffs.open(*doc, Source::GitSnapshot(staged));
+                if self.info == Some(Action::Git) {
+                    self.info = None;
+                    git.close_panel();
+                }
+            }
             if let Some((mut plan, visit)) = git.comparison.take() {
                 if let Some(repo) = &git.repo
                     && !repo.remote.is_empty()
@@ -301,7 +313,7 @@ impl Texterm {
                     None
                 }
             }
-            Source::Session => None,
+            Source::GitSnapshot(_) | Source::Session => None,
         };
         let Some(action) = view.show(ui, &self.config, blocked) else {
             return;
@@ -314,6 +326,7 @@ impl Texterm {
         if matches!(action, DiffAction::Reload) {
             let name = view.document.relative_path.clone();
             match &mut view.source {
+                Source::GitSnapshot(_) => {}
                 Source::Git(_) => self.visit_git(name, Visit::Reload),
                 Source::History(review) => match review.reload(&name, &self.buffers) {
                     Ok(doc) => {

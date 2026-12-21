@@ -293,7 +293,7 @@ fn collaboration_and_pending_saves_block_mutations() {
             Job::Setup(String::new()),
             Job::Stage(None),
             Job::Unstage(None),
-            Job::Commit("test".into()),
+            Job::Commit(Review::default()),
             Job::Pull,
             Job::Push,
             Job::Abort,
@@ -797,6 +797,24 @@ fn cached_working_stats() {
     let repo = r.refresh().unwrap();
     assert_eq!(repo.stats[MAIN], "+2 / -1");
     assert_eq!(repo.stats["pic.png"], "binary");
+    assert_eq!(repo.row_stats("pic.png", false), "binary");
+    run(&r, &["add", MAIN]);
+    fs::write(r.root.join(MAIN), "ç ã é 😀\r\nnew\r\nmore\r\nextra\r\n").unwrap();
+    fs::write(r.root.join("é.tex"), "new").unwrap();
+    let repo = r.refresh().unwrap();
+    assert_eq!(repo.row_stats(MAIN, true), "+2 / -1");
+    assert_eq!(repo.row_stats(MAIN, false), "+1 / -0");
+    assert_eq!(repo.row_stats("é.tex", false), "untracked");
+    let staged = r.check_diff(&repo.staged[0], true).unwrap();
+    let work = r
+        .check_diff(repo.changes.iter().find(|f| f.path == MAIN).unwrap(), false)
+        .unwrap();
+    assert_ne!(staged.source_ref, work.source_ref);
+    assert!(!staged.hunks.is_empty() && !work.hunks.is_empty());
+    fs::remove_file(r.root.join(MAIN)).unwrap();
+    assert_eq!(r.refresh().unwrap().row_stats(MAIN, false), "deleted");
+    run(&r, &["add", "-u"]);
+    assert_eq!(r.refresh().unwrap().row_stats(MAIN, true), "deleted");
 }
 
 #[test]
@@ -836,7 +854,6 @@ fn sync_button_gates_preserve_last_action() {
         last: Some(Ok("Already up to date.")),
         ..Default::default()
     };
-    let config = crate::config::Config::default();
     ctx.run_ui(Default::default(), |ui| {
         for case in ["host", "guest", "session", "preflight", "ready"] {
             let access = Access {
@@ -847,8 +864,17 @@ fn sync_button_gates_preserve_last_action() {
             git.blocked = (case == "session").then(|| "Recover the isolated session.".into());
             git.repo.as_mut().unwrap().preflight =
                 (case == "preflight").then(|| "Missing upstream.".into());
-            let button = crate::ui::git_modal::sync_button(ui, &config, &git, &access);
-            assert_eq!(button.enabled(), case == "ready", "{case}");
+            for git_mode in [
+                crate::config::GitMode::Simple,
+                crate::config::GitMode::Advanced,
+            ] {
+                let config = crate::config::Config {
+                    git_mode,
+                    ..Default::default()
+                };
+                let button = crate::ui::git_modal::sync_button(ui, &config, &git, &access);
+                assert_eq!(button.enabled(), case == "ready", "{case} {git_mode:?}");
+            }
             if case != "ready" {
                 assert!(git.request_sync(&access).is_none());
                 assert_eq!(

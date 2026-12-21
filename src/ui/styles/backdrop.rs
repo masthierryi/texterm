@@ -1,6 +1,5 @@
 //! Window backdrop: Windows DWM glass (Acrylic / Mica) and a procedural grain overlay.
 use crate::config::Config;
-#[cfg(any(windows, test))]
 use crate::config::WindowBackdrop;
 
 const GRAIN: usize = 128;
@@ -111,6 +110,37 @@ fn grain_ready_before_first_frame() {
     let first = texture();
     preload(&ctx);
     assert_eq!(first, texture());
+}
+fn transparency_backend(acrylic_available: bool) -> WindowBackdrop {
+    if acrylic_available {
+        WindowBackdrop::Acrylic
+    } else {
+        WindowBackdrop::PlainAlpha
+    }
+}
+pub fn set_transparency(c: &mut Config, enabled: bool) {
+    if enabled {
+        c.window_backdrop = transparency_backend(cfg!(windows));
+        if c.window_opacity >= 0.999 {
+            c.window_opacity = 0.85;
+        }
+    } else {
+        c.window_backdrop = WindowBackdrop::Solid;
+        c.window_opacity = 1.;
+    }
+}
+
+#[test]
+fn opted_in_acrylic_has_alpha_fallback() {
+    let mut c = Config::default();
+    assert!(!c.needs_alpha());
+    assert_eq!(transparency_backend(true), WindowBackdrop::Acrylic);
+    assert_eq!(transparency_backend(false), WindowBackdrop::PlainAlpha);
+    set_transparency(&mut c, true);
+    assert_eq!(c.window_backdrop, transparency_backend(cfg!(windows)));
+    assert!(c.needs_alpha() && c.window_opacity < 1.);
+    set_transparency(&mut c, false);
+    assert!(!c.needs_alpha());
 }
 pub fn supports_mica() -> bool {
     #[cfg(windows)]
@@ -344,6 +374,7 @@ pub fn apply(c: &Config) {
     }
 
     let (extend, transparent) = client_composition(c, win11);
+    let mut acrylic_ok = true;
     if !transparent {
         transparent_client(hwnd, false);
     }
@@ -361,13 +392,14 @@ pub fn apply(c: &Config) {
         };
         // SAFETY: hwnd is live and Win11 >= 22621 supports DWMWA_SYSTEMBACKDROP_TYPE.
         unsafe {
-            DwmExtendFrameIntoClientArea(hwnd, &margins);
-            DwmSetWindowAttribute(
+            let extended = DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0;
+            let applied = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE as u32,
                 (&kind as *const i32).cast(),
                 4,
-            );
+            ) >= 0;
+            acrylic_ok = extended && applied;
         }
     } else if matches!(
         c.window_backdrop,
@@ -389,9 +421,14 @@ pub fn apply(c: &Config) {
         let [r, g, b, _] = palette.bg.to_array();
         let alpha: u32 = 0x18;
         let tint = (alpha << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
-        accent_policy(hwnd, 4, tint);
+        acrylic_ok = accent_policy(hwnd, 4, tint);
     }
-    if transparent {
+    if c.window_backdrop == WindowBackdrop::Acrylic && !acrylic_ok {
+        // Retry once without native glass, clearing any partially applied frame.
+        let mut fallback = c.clone();
+        fallback.window_backdrop = transparency_backend(false);
+        apply(&fallback);
+    } else if transparent {
         transparent_client(hwnd, true);
     }
 }
@@ -400,7 +437,7 @@ pub fn apply(c: &Config) {
 pub fn apply(_: &Config) {}
 
 #[cfg(windows)]
-fn accent_policy(hwnd: windows_sys::Win32::Foundation::HWND, state: u32, tint: u32) {
+fn accent_policy(hwnd: windows_sys::Win32::Foundation::HWND, state: u32, tint: u32) -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     #[repr(C)]
     struct Accent {
@@ -422,11 +459,11 @@ fn accent_policy(hwnd: windows_sys::Win32::Foundation::HWND, state: u32, tint: u
     unsafe {
         let user32 = GetModuleHandleW(module.as_ptr());
         if user32.is_null() {
-            return;
+            return false;
         }
         let Some(proc) = GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast())
         else {
-            return;
+            return false;
         };
         let set: SetWca = std::mem::transmute(proc);
         let mut accent = Accent {
@@ -440,7 +477,7 @@ fn accent_policy(hwnd: windows_sys::Win32::Foundation::HWND, state: u32, tint: u
             data: (&mut accent as *mut Accent).cast(),
             size: std::mem::size_of::<Accent>(),
         };
-        set(hwnd, &mut data);
+        set(hwnd, &mut data) != 0
     }
 }
 

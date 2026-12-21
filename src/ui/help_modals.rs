@@ -33,7 +33,7 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect(
         rect,
-        4.,
+        ui.visuals().widgets.inactive.corner_radius,
         ui.visuals().window_fill,
         (1., ui.visuals().window_stroke.color),
         egui::StrokeKind::Inside,
@@ -60,24 +60,28 @@ pub fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
-        for (i, chord) in keys
-            .split('|')
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .enumerate()
-        {
-            if i > 0 {
-                ui.weak(&s.key_alternative);
-            }
-            for (j, key) in chord.split('+').enumerate() {
-                if j > 0 {
-                    ui.weak(&s.key_plus);
-                }
-                render_key_pill(ui, key.trim());
-            }
-        }
+        key_chips(ui, s, keys);
         ui.label(label);
     });
+}
+
+pub fn key_chips(ui: &mut Ui, s: &Strings, keys: &str) {
+    for (i, chord) in keys
+        .split('|')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .enumerate()
+    {
+        if i > 0 {
+            ui.weak(&s.key_alternative);
+        }
+        for (j, key) in chord.split('+').enumerate() {
+            if j > 0 {
+                ui.weak(&s.key_plus);
+            }
+            render_key_pill(ui, key.trim());
+        }
+    }
 }
 
 pub fn columns(ui: &mut Ui, body: impl FnOnce(&mut [Ui])) {
@@ -115,12 +119,12 @@ pub fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
     )
 }
 
-pub fn about(ui: &mut Ui, s: &Strings, logo: &egui::TextureHandle) {
+pub fn about(ui: &mut Ui, s: &Strings, logo: &egui::TextureHandle, c: &crate::config::Config) {
     ui.vertical_centered(|ui| {
         ui.add(
             egui::Image::new(logo)
                 .max_size(egui::vec2(128., 128.))
-                .corner_radius(8),
+                .corner_radius(super::styles::active(c).button_radius(c)),
         );
         ui.heading(format!("{} {}", s.app_title, env!("CARGO_PKG_VERSION")));
         ui.add_space(8.);

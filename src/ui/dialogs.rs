@@ -1,0 +1,243 @@
+use super::{styles, widgets};
+use crate::{config::Config, theme};
+use egui::{Context, Id, Ui};
+
+pub const HOST_WARNING: &str =
+    "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
+
+pub fn modal_shell<R>(
+    ctx: &Context,
+    c: &Config,
+    id: &str,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> egui::ModalResponse<R> {
+    let p = theme::palette(c);
+    let style = styles::active(c);
+    super::help_modals::modal(Id::new(id))
+        .frame(
+            style
+                .modal_frame(&ctx.global_style(), p)
+                .stroke((1., p.border)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(
+                (ctx.content_rect().width() - 4. * style.row_height(c))
+                    .clamp(230., (c.ui_font_size * 36.).clamp(440., 620.)),
+            );
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.spacing_mut().item_spacing.y =
+                style.row_height(c) * if style.terminal_labels() { 0.2 } else { 0.4 };
+            ui.heading(title);
+            widgets::divider(ui);
+            body(ui)
+        })
+}
+pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&mut Ui)) {
+    let p = theme::palette(c);
+    let tint = if warning { p.warning } else { p.accent };
+    let style = styles::active(c);
+    egui::Frame::new()
+        .fill(p.bg.lerp_to_gamma(tint, 0.08))
+        .stroke((1., tint))
+        .corner_radius(style.button_radius(c))
+        .inner_margin(ui.spacing().button_padding)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.visuals_mut().override_text_color = Some(tint);
+            body(ui);
+        });
+}
+pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
+    let style = styles::active(c);
+    let p = theme::palette(c);
+    egui::Frame::new()
+        .fill(p.surface)
+        .stroke((1., p.border))
+        .inner_margin(ui.spacing().button_padding.x + style.geometry().card_gap * 0.5)
+        .corner_radius(style.button_radius(c))
+}
+
+/// A compact status or removable context tag. Keep its text on one row.
+pub fn tag(
+    ui: &mut Ui,
+    c: &Config,
+    text: &str,
+    color: egui::Color32,
+    interactive: bool,
+) -> egui::Response {
+    let style = styles::active(c);
+    let p = theme::palette(c);
+    let terminal = style.terminal_labels();
+    let label = if terminal {
+        style.button_label(text)
+    } else {
+        text.to_owned()
+    };
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).small().monospace().color(color))
+            .truncate()
+            .fill(p.bg.lerp_to_gamma(color, 0.1))
+            .stroke((1., p.border.lerp_to_gamma(color, 0.45)))
+            .corner_radius(if terminal {
+                0
+            } else {
+                style.row_height(c) as u8
+            })
+            .sense(if interactive {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            }),
+    )
+}
+
+/// Consume plain Enter before TextEdit sees it. Shift+Enter stays with the editor.
+pub fn submit_enter(ui: &Ui, id: Id) -> bool {
+    ui.is_enabled()
+        && ui.memory(|m| m.has_focus(id))
+        && ui.input_mut(|input| {
+            let before = input.events.len();
+            input.events.retain(|event| {
+                !matches!(event, egui::Event::Key {
+            key: egui::Key::Enter, pressed: true, modifiers, ..
+        } if modifiers.is_none())
+            });
+            input.events.len() != before
+        })
+}
+
+pub fn confirm_discard(
+    ctx: &Context,
+    c: &Config,
+    id: &str,
+    title: &str,
+    detail: &str,
+    danger: &str,
+    cancel: &str,
+) -> Option<bool> {
+    let modal = modal_shell(ctx, c, id, title, |ui| {
+        modal_callout(ui, c, true, |ui| {
+            ui.label(detail);
+        });
+        Footer {
+            danger,
+            cancel,
+            esc: true,
+            ..Default::default()
+        }
+        .modal_footer(ui, c)
+    });
+    match modal.inner {
+        Some(Choice::Danger) => Some(true),
+        Some(_) => Some(false),
+        None => modal.should_close().then_some(false),
+    }
+}
+
+pub fn badge(ui: &mut Ui, c: &Config, text: &str) {
+    colored_badge(ui, c, text, theme::palette(c).accent);
+}
+pub fn colored_badge(ui: &mut Ui, c: &Config, text: &str, color: egui::Color32) {
+    let style = styles::active(c);
+    let p = theme::palette(c);
+    if style.terminal_labels() {
+        ui.label(
+            egui::RichText::new(format!("[{text}]"))
+                .monospace()
+                .color(color),
+        );
+    } else {
+        // Reserve the whole pill before painting so wrapped rows break between tags.
+        let font = egui::FontId::monospace(ui.text_style_height(&egui::TextStyle::Small));
+        let label = ui.painter().layout_no_wrap(text.into(), font, color);
+        let (rect, _) = ui.allocate_exact_size(
+            label.size() + 2. * ui.spacing().button_padding,
+            egui::Sense::hover(),
+        );
+        ui.painter().rect(
+            rect,
+            style.button_radius(c),
+            p.bg.lerp_to_gamma(p.fg, 0.08),
+            (1., p.border),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(rect.center() - label.size() * 0.5, label, color);
+    }
+}
+#[derive(Default)]
+pub struct Footer<'a> {
+    pub danger: &'a str,
+    pub cancel: &'a str,
+    pub primary: &'a str,
+    #[allow(dead_code)]
+    pub enter: bool,
+    #[allow(dead_code)]
+    pub esc: bool,
+    pub blocked: bool,
+}
+#[derive(PartialEq, Clone, Copy)]
+pub enum Choice {
+    Primary,
+    Danger,
+    Cancel,
+}
+impl Footer<'_> {
+    pub fn modal_footer(self, ui: &mut Ui, c: &Config) -> Option<Choice> {
+        widgets::divider(ui);
+        let mut result = None;
+        let danger = |ui: &mut Ui| {
+            if !self.danger.is_empty()
+                && widgets::tinted_choice_button(
+                    ui,
+                    c,
+                    self.danger,
+                    false,
+                    Some(theme::palette(c).error),
+                )
+                .clicked()
+            {
+                Some(Choice::Danger)
+            } else {
+                None
+            }
+        };
+        let width = [self.danger, self.cancel, self.primary]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .map(|v| widgets::tool_width(ui, c, v) + ui.spacing().item_spacing.x)
+            .sum::<f32>();
+        let stacked = width > ui.available_width();
+        if stacked {
+            result = danger(ui);
+        }
+        ui.horizontal(|ui| {
+            if !stacked {
+                result = danger(ui);
+            }
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    if !self.primary.is_empty()
+                        && ui
+                            .add_enabled_ui(!self.blocked, |ui| {
+                                widgets::primary(ui, c, self.primary)
+                            })
+                            .inner
+                            .clicked()
+                    {
+                        result = Some(Choice::Primary);
+                    }
+                    if !self.cancel.is_empty()
+                        && widgets::tool_text(ui, c, self.cancel.trim_end_matches(" (Esc)"))
+                            .clicked()
+                    {
+                        result = Some(Choice::Cancel);
+                    }
+                },
+            );
+        });
+        result
+    }
+}

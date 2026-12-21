@@ -10,6 +10,7 @@ use egui::Ui;
 #[derive(Clone, Copy)]
 pub(crate) enum ToolAction {
     Open(Dialog),
+    CollaborationSettings,
     CopyInvite,
     Stop,
     Exit,
@@ -25,7 +26,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
         &[
             (
                 "Host / Collaboration Settings",
-                ToolAction::Open(Dialog::Host),
+                ToolAction::CollaborationSettings,
             ),
             ("Copy Invite Link", ToolAction::CopyInvite),
             ("Stop Server", ToolAction::Stop),
@@ -34,7 +35,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
         &[
             (
                 "Host / Collaboration Settings",
-                ToolAction::Open(Dialog::Host),
+                ToolAction::CollaborationSettings,
             ),
             ("Join Hosted Project...", ToolAction::Open(Dialog::Join)),
         ]
@@ -115,13 +116,36 @@ pub(crate) fn show(
         .ui(ui, |ui| {
             // Use natural label widths so the extra menu fits narrow windows.
             ui.spacing_mut().item_spacing.x = 4.;
-            for (title, sections) in groups {
-                let button = egui::Button::new(title);
-                open |= egui::containers::menu::MenuButton::from_button(button)
-                    .ui(ui, |ui| {
-                        // Rows are contiguous grid lines; the popup is as wide as
-                        // its widest label plus shortcut, so they never collide.
-                        ui.spacing_mut().item_spacing.y = 0.;
+
+            let ids = groups.map(|(title, _)| ui.make_persistent_id(("top_menu", title)));
+            let current = ids
+                .iter()
+                .position(|id| egui::Popup::is_id_open(ui.ctx(), *id));
+            let buttons: Vec<_> = groups
+                .iter()
+                .enumerate()
+                .map(|(i, (title, _))| {
+                    let mut button = egui::Button::new(*title);
+                    if current == Some(i) {
+                        button = button.fill(ui.visuals().widgets.hovered.weak_bg_fill);
+                    }
+                    ui.add(button)
+                })
+                .collect();
+            let hovered = buttons.iter().position(|r| r.hovered());
+            if let Some(next) = hover_switch(current, hovered)
+                && !buttons[next].clicked()
+            {
+                egui::Popup::open_id(ui.ctx(), ids[next]);
+            }
+            for ((_, sections), (id, button)) in
+                groups.into_iter().zip(ids.into_iter().zip(&buttons))
+            {
+                open |= super::widgets::dropdown(button)
+                    .id(id)
+                    .show(|ui| {
+                        super::widgets::dropdown_spacing(ui);
+
                         let mut width = 0f32;
                         for &action in sections.iter().flat_map(|group| group.iter()) {
                             let chord = keys.active_chord(action, c.inline_preview);
@@ -169,11 +193,15 @@ pub(crate) fn show(
                             }
                             if collaboration || collab.running() {
                                 if git {
-                                    ui.separator();
+                                    super::widgets::divider(ui);
                                 }
                                 ui.strong("Collaboration");
                                 for &(label, action) in items {
-                                    if matches!(action, ToolAction::Open(_)) && !collaboration {
+                                    if matches!(
+                                        action,
+                                        ToolAction::Open(_) | ToolAction::CollaborationSettings
+                                    ) && !collaboration
+                                    {
                                         continue;
                                     }
                                     if matches!(action, ToolAction::CopyInvite)
@@ -188,7 +216,7 @@ pub(crate) fn show(
                             }
                             if ai {
                                 if git || collaboration || collab.running() {
-                                    ui.separator();
+                                    super::widgets::divider(ui);
                                 }
                                 ui.strong("AI");
                                 if row(ui, "AI Assistant", &assistant, None).clicked() {
@@ -214,7 +242,7 @@ pub(crate) fn show(
                             if !git && !ai && !collaboration && !collab.running() {
                                 ui.weak("Enable tools in Settings → General → Components.");
                             }
-                            if chosen.is_some() || session.is_some() {
+                            if chosen.is_some() || session.is_some_and(tool_closes) {
                                 ui.close();
                             }
                             return;
@@ -225,7 +253,7 @@ pub(crate) fn show(
                                 continue;
                             }
                             if i > 0 {
-                                ui.separator();
+                                super::widgets::divider(ui);
                             }
                             for &a in *section {
                                 if running && a == DraftRun {
@@ -294,34 +322,13 @@ pub(crate) fn show(
                                 }
                                 if item.clicked() && (a != TogglePreview || !c.inline_preview) {
                                     chosen = Some(a);
-                                    if matches!(
-                                        a,
-                                        Ai | Git
-                                            | Open
-                                            | Folder
-                                            | SaveAs
-                                            | SaveVersion
-                                            | VersionHistory
-                                            | Settings
-                                            | Snippets
-                                            | Keybinds
-                                            | Themes
-                                            | Recipes
-                                            | PdfRef
-                                            | KeyRef
-                                            | SnippetRef
-                                            | GettingStarted
-                                            | Guide
-                                            | About
-                                            | Quit
-                                    ) {
+                                    if closes(a) {
                                         ui.close();
                                     }
                                 }
                             }
                         }
                     })
-                    .1
                     .is_some();
             }
         });
@@ -525,8 +532,10 @@ fn view_stays_open_across_mode_changes() {
         |shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==s.toggle_preview)
     ));
     let latex = locate(&out, &s.latex_menu);
-    egui::Popup::close_all(&ctx);
-    frame(vec![], &c);
+    assert!(frame(vec![Event::PointerMoved(latex)], &c).0.0);
+    locate(&frame(vec![], &c).1, &s.draft_run);
+    click(egui::pos2(700., 500.), &c);
+    assert!(!frame(vec![], &c).0.0);
     click(latex, &c);
     frame(vec![], &c);
     for (label, action) in [
@@ -541,6 +550,11 @@ fn view_stays_open_across_mode_changes() {
         assert_eq!(click(locate(&out, label), &c).1, Some(action));
         if action == TogglePreview {
             c.inline_preview = !c.inline_preview;
+            assert!(frame(vec![], &c).0.0);
+        } else {
+            assert!(!frame(vec![], &c).0.0);
+            click(latex, &c);
+            frame(vec![], &c);
         }
     }
 }
@@ -566,4 +580,99 @@ pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str, config: &Config) -> b
                 .inner
         })
         .inner
+}
+
+fn hover_switch(current: Option<usize>, hovered: Option<usize>) -> Option<usize> {
+    hovered.filter(|i| current.is_some_and(|old| old != *i))
+}
+fn tool_closes(action: ToolAction) -> bool {
+    !matches!(action, ToolAction::Completion | ToolAction::Context)
+}
+fn closes(a: Action) -> bool {
+    !matches!(
+        a,
+        AutoSave
+            | EnableSnippets
+            | SetVim(_)
+            | ToggleMenu
+            | MenuMode(_)
+            | AlwaysOnTop
+            | Status(_)
+            | LineNumbers
+            | ToggleRelative
+            | Wrap
+            | TogglePdf
+            | Tree
+            | Problems
+            | LiveStrip
+            | TogglePreview
+            | CompileOnSave
+    )
+}
+#[test]
+fn dropdown_transitions() {
+    assert_eq!(hover_switch(None, Some(1)), None);
+    assert_eq!(hover_switch(Some(1), None), None);
+    assert_eq!(hover_switch(Some(1), Some(1)), None);
+    assert_eq!(hover_switch(Some(1), Some(0)), Some(0));
+    for a in [
+        Save,
+        Open,
+        Folder,
+        SaveAs,
+        SaveVersion,
+        VersionHistory,
+        Settings,
+        Quit,
+        Undo,
+        Redo,
+        PasteImage,
+        SmartIndent,
+        Bold,
+        Italic,
+        TextColor,
+        Compile,
+        DraftRun,
+        CleanAuxRebuild,
+        CleanBuild,
+        SetMain,
+        ClearMain,
+        Git,
+        Ai,
+        GettingStarted,
+        SnippetRef,
+        KeyRef,
+        PdfRef,
+        Guide,
+        About,
+        Snippets,
+        Keybinds,
+        Themes,
+        Recipes,
+    ] {
+        assert!(closes(a));
+    }
+    for a in [
+        AutoSave,
+        EnableSnippets,
+        SetVim(true),
+        SetVim(false),
+        ToggleMenu,
+        MenuMode("hover"),
+        AlwaysOnTop,
+        Status(None),
+        LineNumbers,
+        ToggleRelative,
+        Wrap,
+        TogglePdf,
+        Tree,
+        Problems,
+        LiveStrip,
+        TogglePreview,
+        CompileOnSave,
+    ] {
+        assert!(!closes(a));
+    }
+    assert!(!tool_closes(ToolAction::Completion) && !tool_closes(ToolAction::Context));
+    assert!(tool_closes(ToolAction::Sync) && tool_closes(ToolAction::CollaborationSettings));
 }
