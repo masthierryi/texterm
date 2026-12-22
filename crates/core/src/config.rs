@@ -868,6 +868,8 @@ impl Default for Config {
 pub struct SplitSizes {
     pub tree_width: Option<f32>,
     pub problems_height: Option<f32>,
+    /// Without it, the live preview strip is as high as what it shows.
+    pub strip_height: Option<f32>,
     pub chat_width: f32,
     pub editor_ratio: f32,
 }
@@ -877,6 +879,7 @@ impl Default for SplitSizes {
         Self {
             tree_width: None,
             problems_height: None,
+            strip_height: None,
             chat_width: 340.,
             editor_ratio: 0.5,
         }
@@ -911,6 +914,9 @@ impl SplitSizes {
                     && sizes
                         .problems_height
                         .is_none_or(|h| (90.0..=450.0).contains(&h))
+                    && sizes
+                        .strip_height
+                        .is_none_or(|h| (10.0..=450.0).contains(&h))
                     && sizes.chat_width.is_finite()
                     && sizes.chat_width > 0.
                     && (0.2..=0.8).contains(&sizes.editor_ratio)
@@ -965,6 +971,7 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     let first = SplitSizes {
         tree_width: Some(490.),
         problems_height: Some(360.),
+        strip_height: Some(180.),
         chat_width: 480.,
         editor_ratio: 0.62,
     };

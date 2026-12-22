@@ -13,6 +13,15 @@ pub enum Pane {
     Chat,
     Pdf,
     Problems,
+    /// The live preview strip.
+    Strip,
+}
+
+impl Pane {
+    /// Below the text, and not beside it.
+    fn is_row(self) -> bool {
+        matches!(self, Self::Problems | Self::Strip)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -37,7 +46,7 @@ impl Divider {
         reserve: f32,
         left: bool,
     ) -> Self {
-        let space = if pane == Pane::Problems {
+        let space = if pane.is_row() {
             bounds.height()
         } else {
             bounds.width()
@@ -105,9 +114,14 @@ impl Divider {
         )
     }
 
+    pub fn strip(bounds: Rect, height: f32) -> Self {
+        let reserve = EDITOR_HEIGHT;
+        Self::new(Pane::Strip, bounds, height, 26., 450., reserve, false)
+    }
+
     fn edge(self) -> [Pos2; 2] {
         let r = self.bounds;
-        if self.pane == Pane::Problems {
+        if self.pane.is_row() {
             let y = r.bottom() - self.size;
             [pos2(r.left(), y), pos2(r.right(), y)]
         } else {
@@ -121,7 +135,7 @@ impl Divider {
     }
 
     fn cursor(self) -> CursorIcon {
-        if self.pane == Pane::Problems {
+        if self.pane.is_row() {
             CursorIcon::ResizeVertical
         } else {
             CursorIcon::ResizeHorizontal
@@ -188,7 +202,7 @@ impl Drag {
     fn at(self, pos: Pos2) -> Divider {
         let mut d = self.initial;
         let delta = pos - self.press;
-        let change = if d.pane == Pane::Problems {
+        let change = if d.pane.is_row() {
             -delta.y
         } else if d.left {
             delta.x
@@ -217,6 +231,7 @@ impl Drag {
             Pane::Chat => sizes.chat_width = d.size,
             Pane::Pdf => sizes.editor_ratio = (1. - d.size / d.bounds.width()).clamp(0.2, 0.8),
             Pane::Problems => sizes.problems_height = Some(d.size),
+            Pane::Strip => sizes.strip_height = Some(d.size),
         }
         true
     }
@@ -232,6 +247,7 @@ fn all_docks_reserve_the_editor_and_keep_unclamped_preferences() {
                 chat_width: size,
                 editor_ratio: ratio,
                 problems_height: Some(size),
+                strip_height: Some(size),
             };
             let original = sizes;
             // Allow for outer padding, menu, tabs, status and preview at 800x600.
