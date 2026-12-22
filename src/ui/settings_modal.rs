@@ -510,9 +510,9 @@ fn languages() -> Vec<String> {
     if let Ok(entries) = std::fs::read_dir(crate::config::config_dir().join("locales")) {
         names.extend(entries.flatten().filter_map(|e| {
             let path = e.path();
-            (path.extension()? == "toml")
-                .then(|| path.file_stem()?.to_str().map(str::to_owned))
-                .flatten()
+            let name = path.file_stem()?.to_str()?;
+            (path.extension()? == "toml" && name != crate::i18n::TEMPLATE_NAME)
+                .then(|| name.to_owned())
         }));
     }
     names.sort();
@@ -1538,7 +1538,9 @@ fn latex(
             &s.default_recipe,
             &mut c.active_recipe,
             &items,
-            items.iter().position(|(id, _)| id == Strings::LUA_RECIPE),
+            items
+                .iter()
+                .position(|(id, _)| id == crate::config::LUA_RECIPE),
             |i| {
                 if i == 0 {
                     "Reuse the last compilation recipe.".into()

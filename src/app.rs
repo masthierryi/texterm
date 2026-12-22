@@ -643,7 +643,6 @@ impl Texterm {
             self.switch(index);
             return;
         }
-        let english = Strings::default();
         let themes;
         let recipes;
         let (path, template) = if kind == BufferKind::Recipes {
@@ -657,7 +656,7 @@ impl Texterm {
         } else {
             (
                 crate::snippets::store::path(),
-                english.snippet_template.as_str(),
+                crate::snippets::store::DEFAULT,
             )
         };
         let result = ensure_file(&path, template).and_then(|()| DocumentBuffer::open(path, kind));
