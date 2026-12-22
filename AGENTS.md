@@ -2,11 +2,13 @@
 
 ## Token Budget
 - Never read `HANDOFF.md`, `docs/`, `CHANGELOG.md`, `Cargo.lock`, or `target/` unless explicitly requested.
-- Find code with `rg -n` first; read only matched line ranges (`src/app.rs` is ~6,350 lines).
+- Find code with `rg -n` first; read only matched line ranges.
 - Batch all edits, then verify once at the end.
+- New features get their own module. Never grow `src/app.rs`.
 
-## Definition of Done (Every Prompt)
-- `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
+## Definition of Done
+- Every prompt: `cargo fmt --check` and `cargo check` pass.
+- End of a stage, before pushing: `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
 - No new dependency unless the prompt names it. List every added crate and why.
 - Never index or slice strings by byte offset from UI/char positions; use char-safe helpers and test with `ç ã é` and an emoji.
 - Never claim a feature in `README.md` or docs that is not implemented and tested.
