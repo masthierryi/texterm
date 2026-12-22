@@ -13,6 +13,10 @@
 - [x] Graphical style with main toolbar, tool window bars and rounded panes
 - [x] Windows 10/11 Acrylic/Mica backdrops
 - [x] TUI-style and Modern GUI rendered through egui
+- [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
+- [ ] Color emoji in the editor (egui draws them in one color)
+- [ ] Interface sounds, as an optional module
+- [ ] Several cursors
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -24,6 +28,8 @@
 - [x] `HeightMap` line geometry without overlap
 - [x] Subfigures, `booktabs` tables, theorem callouts
 - [x] Bibliography rendering
+- [x] Several pictures in one figure, all citation commands, declared theorems, contents of multi-file projects
+- [x] Resizable live preview strip
 - [x] Equation numbering from `\label`
 - [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
 - [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
@@ -37,6 +43,7 @@
 - [x] Conditional `biber`/rerun pass skipping
 - [x] Precompiled `.fmt` preamble
 - [x] TikZ externalization
+- [x] Automatic engine and bibliography program, chosen by reading the document (no Perl)
 - [x] Granular Draft Run (`F6`): exclude images, tables, listings, references
 - [x] TeX Live 2026 local matrix: 16/16 integration tests (Windows)
 - [x] "Incremental" continuous LaTeX compilation (Compile on save + auto-save; debounced)
@@ -51,6 +58,8 @@
 - [x] Background page prefetching
 - [x] PDF viewer in a separate window (multi-monitor)
 - [x] One word-alignment engine for both SyncTeX directions, measured against real TeX
+- [x] Beamer slides, measured with real TeX
+- [x] Scroll bar, page number field, jump color
 - [x] Clickable `hyperref` links (`Alt+Left` goes back)
 
 ## Project tools
@@ -58,7 +67,7 @@
 - [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
 - [x] Version History modal (`File -> Version History...`)
 - [x] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
-- [x] Table generator (including merged cells; reads an existing table and spreadsheet rows)
+- [x] Table generator like a spreadsheet (merged cells; reads an existing table and spreadsheet rows), with a tab for matrices
 - [x] Equation generator / visual equation builder
 - [x] Offline spell check (lazy-loaded dictionaries, multi-language)
 - [ ] Offline grammar check
@@ -67,7 +76,7 @@
 ## Modules
 
 - [x] AI Chat (`F9`): opt-in, off by default, local Ollama, zero telemetry
-- [ ] AI inline completion: the same API as the chat is in place; needs testing with real models
+- [ ] AI inline completion: several lines, Tab, word by word. Tested against a mock server; needs testing with real models
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
 - [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
@@ -78,7 +87,7 @@
 - [ ] Zotero library sync
 - [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
 - [ ] Semantic Scholar search
-- [x] Templates gallery (11 templates; a file or folder in `templates` adds one)
+- [x] Templates gallery with covers (11 templates; a file or folder in `templates` adds one)
 - [x] Typst PDF compiler (external `typst`), with word jumps
 - [ ] Typst FAST mode
 - [x] Markdown PDF compiler (external `pandoc`), with word jumps

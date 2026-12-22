@@ -23,8 +23,27 @@
 - **Go to anything (`Ctrl+P`).** One search for files, commands, sections and labels of the whole project, with or without accents. `>` keeps commands, `#` sections, `@` labels.
 - Vim: `x X s S A I D C r J ~ n N ^ % { } .` and counts before `G`.
 - The PDF viewer reloads a PDF rebuilt by another program.
+- **Automatic recipe,** the default for new installations: texterm reads the document and chooses pdfLaTeX, XeLaTeX or LuaLaTeX, and Biber, BibTeX and MakeIndex when they are needed. It needs neither Perl nor `latexmk`. Any recipe skips, or swaps, a bibliography program that the document does not use.
+- **When another program changes an open file,** a window explains the choices: compare the two texts, keep yours or use the file on the disk.
+- **Table window like a spreadsheet:** type over cells, arrows, Tab and Enter, headers that select rows and columns, copy and paste with Excel, undo, bold and italic, a right-click menu, tooltips and the LaTeX code. A tab builds matrices with a live preview.
+- **Template gallery** with covers, and a button that opens the folder of your own.
+- **Fast Mode** draws several pictures in one figure (`\subfloat`, `\subcaptionbox` too), all citation commands with their pages, theorems by the name the document gives them, repeated and merged table columns, more text commands, `verbatim`, `minted`, Beamer blocks and ABNT environments. The table of contents is numbered and follows `\input`, `\include`, `\subfile` and `\import`. Commands that are not drawn keep their syntax colors, and spacing commands look like comments.
+- **AI suggestions** of several lines. Tab takes them, `Ctrl+Right` takes a word, typing the same letters goes on with them and Esc closes them. When none comes, the status bar says why.
+- Project tree: several files at once with Ctrl and Shift, a menu on the empty area, the Delete key, and hidden folders, deleted files included, which can be put back.
+- Editor: selection by words and lines with double and triple click, line numbers that select lines, `Ctrl+G`, `Ctrl+Shift+K`, `Shift+Alt+Down`, copy and cut of the whole line, PageUp and PageDown, and a find bar with a counter that marks every match.
+- PDF: a scroll bar, a field for the page number, a visible button for its own window and pages in the middle of the pane.
+- The live preview strip can be resized, and its text grows with it.
+- Search in every cheatsheet. The log can hide the name of the user.
 
 ### Changed
+
+- Jumps between text and PDF are marked in a color of their own, strong pink by default. A double click in the PDF moves the keyboard to the text; the other way it stays in the text unless Settings says otherwise.
+- Run saves every edited file first. While it runs, Stop is where Run was and Draft Run stays in place, disabled.
+- The recipe chosen in the menu is the one that Run uses next.
+- "Show advanced settings" is only in General and works for all tabs. The theme gallery is folded, with light, dark and system separated.
+- The session chat was redrawn: bubbles, several lines, `@` for people and files, and Esc closes it.
+- Snippets no longer start inside a `\command`; autocomplete does.
+- `?` no longer opens the PDF shortcuts.
 
 - Settings list the common options first. **Show advanced settings** lists all of them, and the search always finds them. Only two options left: `git_enabled`, which repeated `git_mode`, and `pdf_last_clean_on_error`, which nothing read.
 - TikZ externalization, which enables shell escape, never turns on by itself: recipes marked `optimized` used to do it.
@@ -33,6 +52,12 @@
 
 ### Fixed
 
+- **Jumps in Beamer slides.** In three presentations, exact jumps from the PDF went from 40.6 % to 100 % of 456 words. Beamer was missing from the earlier measurements.
+- The PDF no longer swings up and down after a jump to a page shorter than the pane.
+- A file that cannot be saved shows its message once, suggests "Save as" and no longer blocks the program from closing.
+- Ending or changing a session took seconds in large folders: 3,000 files went from 12.3 s to 0.75 s in a debug build. The isolated copy includes the PDFs that are figures of the document.
+- Dragging from below the last line selects text, and a right click keeps the selection.
+- Text selected in the log can be copied with `Ctrl+C`.
 - Text in a language whose dictionary is not installed is no longer underlined whole. Logs and data files are not spell checked.
 - Translucent panes let the same light through in the editor, the PDF and its status row.
 - Precompiled preambles work when the user folder has a space (`C:\Users\John Doe`), and with memoir and abntex2 under LuaLaTeX.
