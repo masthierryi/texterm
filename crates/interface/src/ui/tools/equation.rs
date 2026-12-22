@@ -223,7 +223,10 @@ impl Panel for Equation {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
                 for piece in STRUCTURES {
-                    let shown = piece.replace(HOLE, r"\square ");
+                    // Letter styles are told apart by a letter.
+                    let is_style = piece.starts_with(r"\math") || piece.starts_with(r"\text");
+                    let sample = if is_style { "A" } else { r"\square " };
+                    let shown = piece.replace(HOLE, sample);
                     let button = formula_button(ui, desk.math, &shown, side).on_hover_text(*piece);
                     if button.clicked() {
                         goal = Some(insert(&mut self.latex, cursor.clone(), piece));
