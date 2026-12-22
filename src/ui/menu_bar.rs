@@ -371,7 +371,7 @@ fn collab_menu_order_and_session_items() {
             ..Default::default()
         };
         let s = Strings::default();
-        crate::theme::style(&ctx, &c, super::styles::active(&c).default_ui_font().1);
+        crate::ui::styles::apply(&ctx, &c, super::styles::active(&c).default_ui_font().1);
         let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
         let mut out = ctx.run_ui(
             egui::RawInput {

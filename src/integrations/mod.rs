@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod copilot;
 pub mod git;
 
 use std::sync::mpsc::{self, Receiver};

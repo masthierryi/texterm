@@ -6,9 +6,86 @@ use crate::{
 use regex::Regex;
 use std::{
     ops::Range,
+    path::{Path, PathBuf},
     sync::LazyLock,
     time::{Duration, Instant},
 };
+/// A problem found while typing or by the compiler.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagnostic {
+    pub path: Option<PathBuf>,
+    pub line: usize,
+    pub column: usize,
+    pub warning: bool,
+    pub message: String,
+    pub compiler: bool,
+    pub length: usize,
+}
+
+impl Diagnostic {
+    pub fn target(&self, main: Option<&Path>) -> Option<PathBuf> {
+        let path = self.path.as_ref()?;
+        if path.is_absolute() {
+            return Some(path.clone());
+        }
+        let nested = main.and_then(Path::parent).map(|dir| dir.join(path));
+        nested
+            .map(|p| {
+                if !p.is_file() && p.extension().is_none() && p.with_extension("tex").is_file() {
+                    p.with_extension("tex")
+                } else {
+                    p
+                }
+            })
+            .filter(|p| p.is_file() || !path.is_file())
+            .or_else(|| Some(path.clone()))
+    }
+    pub fn position(&self, b: &DocumentBuffer) -> usize {
+        let line = self.line.saturating_sub(1).min(b.rope().len_lines() - 1);
+        b.line_range(line)
+            .start
+            .saturating_add(self.column.saturating_sub(1))
+            .min(b.line_end(line))
+    }
+    pub fn source<'a>(&self, s: &'a Strings) -> &'a str {
+        if self.compiler {
+            &s.compiler_source
+        } else {
+            &s.lint
+        }
+    }
+    pub fn severity<'a>(&self, s: &'a Strings) -> &'a str {
+        if self.warning { &s.warning } else { &s.error }
+    }
+
+    pub fn location(&self, base: Option<&Path>) -> String {
+        let file = self
+            .path
+            .as_deref()
+            .map(|p| {
+                base.and_then(|root| p.strip_prefix(root).ok())
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .unwrap_or_default();
+        if self.compiler && self.column == 1 {
+            format!("{file}:{}", self.line)
+        } else {
+            format!("{file}:{}:{}", self.line, self.column)
+        }
+    }
+
+    pub fn formatted(&self, s: &Strings, base: Option<&Path>) -> String {
+        format!(
+            "[{}] {}: {}",
+            self.severity(s),
+            self.location(base),
+            self.message.trim()
+        )
+    }
+}
+
 type Span = Range<usize>;
 #[derive(Default)]
 pub struct Analyzer {
@@ -163,12 +240,12 @@ impl Analyzer {
         }
         self.issues.sort_by_key(|issue| issue.0.start);
     }
-    pub fn diagnostics(&self, b: &DocumentBuffer) -> Vec<crate::compiler::runner::Diagnostic> {
+    pub fn diagnostics(&self, b: &DocumentBuffer) -> Vec<Diagnostic> {
         self.issues
             .iter()
             .map(|(span, warning, message)| {
                 let line = b.rope().char_to_line(span.start);
-                crate::compiler::runner::Diagnostic {
+                Diagnostic {
                     path: b.path.clone(),
                     line: line + 1,
                     column: span.start - b.line_range(line).start + 1,

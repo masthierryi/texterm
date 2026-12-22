@@ -74,7 +74,7 @@ fn inline_pill_changes_real_setting_in_both_styles() {
             ghost_text_enabled: false,
             ..Default::default()
         };
-        theme::style(&ctx, &c, egui::FontFamily::Monospace);
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
         let mut panel = Panel::default();
         for label in [
             "@ Attach file",

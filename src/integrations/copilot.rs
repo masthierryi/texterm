@@ -1,13 +1,8 @@
-use super::buffer::DocumentBuffer;
-use crate::{
-    config::Config,
-    i18n::Strings,
-    integrations::{
-        ai::{self, Client, Message},
-        background,
-    },
-    theme::Palette,
+use super::{
+    ai::{self, Client, Message},
+    background,
 };
+use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings, theme::Palette};
 use ropey::Rope;
 use std::{
     sync::mpsc::{Receiver, TryRecvError},

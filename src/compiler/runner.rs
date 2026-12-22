@@ -1,8 +1,8 @@
+use super::build_state::{self, Publication, Sidecar};
 use super::diagnostics;
-pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config, RecipeOption};
+use crate::editor::linter::Diagnostic;
 use crate::files::{folders::project_hash, sha256_hex};
-use crate::sync::build_state::{self, Publication, Sidecar};
 mod bibliography;
 mod distribution;
 use distribution::{Packages, Tools};

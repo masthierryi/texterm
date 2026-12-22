@@ -603,7 +603,7 @@ fn continuous_menu_value_has_a_separate_column() {
             pdf_view_mode: "continuous".into(),
             ..Default::default()
         };
-        crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
         let strings = Strings::default();
         let mut view = PdfView::default();
         let mut draw = || {

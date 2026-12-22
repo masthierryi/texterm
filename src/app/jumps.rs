@@ -1,7 +1,7 @@
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::files::paths;
-use crate::sync::{SourceHit, find_in_pdf, find_source};
+use crate::pdf_sync::{SourceHit, find_in_pdf, find_source};
 use crate::tex_paths::input_path;
 use std::ops::Range;
 

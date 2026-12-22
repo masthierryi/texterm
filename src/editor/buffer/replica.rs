@@ -1,8 +1,8 @@
 //! One live text replica per connected buffer. The buffer owns the replica,
 //! so changing its path cannot change identity, undo history or anchors.
 use super::{DocumentBuffer, LineEnding, MutationOrigin, Replacement};
+use crate::editor::heights::HeightMap;
 use crate::line_endings::{OffsetMap, normalize_source_lf};
-use crate::preview::renderer::HeightMap;
 use crate::snippets::engine::Tabstops;
 use ropey::Rope;
 use std::collections::HashSet;

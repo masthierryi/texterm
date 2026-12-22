@@ -752,6 +752,80 @@ pub fn active(c: &Config) -> Arc<dyn UiStyle> {
         })
 }
 
+fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
+    let luminance = |color: Color32| {
+        let rgb = egui::Rgba::from(color.to_opaque());
+        0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
+    };
+    let bg = luminance(fill) + 0.05;
+    let fg = luminance(cursor) + 0.05;
+    if fg.max(bg) >= 3. * fg.min(bg) {
+        cursor.to_opaque()
+    } else if bg * bg > 0.05 * 1.05 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Applies the theme colors, the font and the interface style to egui.
+pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
+    let p = crate::theme::palette(c);
+    let ui_style = active(c);
+    ctx.all_styles_mut(|style| {
+        let v = &mut style.visuals;
+        v.dark_mode = p.bg.r() < 128;
+        v.override_text_color = Some(p.fg);
+        v.window_corner_radius = c.corner_radius.into();
+        v.menu_corner_radius = c.corner_radius.into();
+        v.window_fill = p.surface;
+        v.panel_fill = p.bg;
+        v.extreme_bg_color = p.bg;
+        v.faint_bg_color = p.line;
+        v.selection.bg_fill = p.selection;
+        v.selection.stroke.color = p.accent;
+        v.window_stroke = egui::Stroke::new(c.border_width, p.border);
+        v.error_fg_color = p.error;
+        v.warn_fg_color = p.warning;
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.corner_radius = c.corner_radius.into();
+            w.bg_fill = p.surface;
+            w.weak_bg_fill = p.surface;
+            w.fg_stroke.color = p.fg;
+            w.bg_stroke = v.window_stroke;
+        }
+        v.hyperlink_color = p.accent;
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+        ] {
+            w.bg_fill = p.border.to_opaque();
+            w.bg_stroke = egui::Stroke::new(c.border_width.max(1.), p.muted.to_opaque());
+        }
+        v.widgets.hovered.bg_fill = p.selection.to_opaque();
+        v.widgets.active.bg_fill = p.selection.to_opaque();
+        v.widgets.open.weak_bg_fill = p.selection;
+        v.widgets.hovered.weak_bg_fill = p.selection;
+        v.widgets.active.weak_bg_fill = p.selection;
+        style.spacing.window_margin = egui::Margin::same(c.padding as i8);
+        for f in style.text_styles.values_mut() {
+            *f = egui::FontId::new(c.ui_font_size, font.clone())
+        }
+        // Radii, shadows and outlines belong to the interface style.
+        ui_style.visuals(style, p, c);
+        let v = &mut style.visuals;
+        v.text_cursor.stroke = egui::Stroke::new(2., field_caret(p.cursor, v.extreme_bg_color));
+        v.text_cursor.blink = false;
+    });
+}
+
 /// The schema values of the active style, as `styles/<id>.toml` stores them.
 pub fn params(c: &Config) -> toml::Table {
     active(c)

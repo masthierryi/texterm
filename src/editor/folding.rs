@@ -154,7 +154,7 @@ impl DocumentBuffer {
                     preamble = Some(line);
                 }
                 let base = name.trim_end_matches('*');
-                if (options.math && crate::snippets::context::display_math(name)
+                if (options.math && crate::latex::display_math(name)
                     || options.figures
                         && matches!(
                             base,

@@ -263,7 +263,7 @@ fn environment_candidates_are_visible_in_local_and_shared_buffers() {
                 ui_style: style.into(),
                 ..Default::default()
             };
-            crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+            crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
             let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 😀\r\n\\begin{doc}");
             if shared {
                 b.seed_shared_text("secondary").unwrap();
