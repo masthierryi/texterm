@@ -9,12 +9,17 @@ use std::{
 
 #[derive(Clone, Default)]
 pub(super) struct Tools {
+    pub(super) hosted: bool,
     bin: Option<PathBuf>,
     miktex: HashSet<String>,
 }
 
 impl Tools {
-    pub fn resolve(config: &Config, steps: &[CompileStep]) -> io::Result<Self> {
+    pub fn resolve(
+        config: &Config,
+        steps: &[CompileStep],
+        control: &super::Control,
+    ) -> io::Result<Self> {
         let mut tools = Self::default();
         if config.tex_distribution == "Custom" {
             let path = Path::new(config.tex_custom_bin_dir.trim());
@@ -36,17 +41,15 @@ impl Tools {
             let miktex = match config.tex_distribution.as_str() {
                 "MiKTeX" => true,
                 "TeX Live" => false,
-                _ => tools
-                    .command(&step.program)
-                    .arg("--version")
-                    .output()
-                    .is_ok_and(|output| {
-                        [output.stdout, output.stderr].iter().any(|bytes| {
-                            String::from_utf8_lossy(bytes)
-                                .to_ascii_lowercase()
-                                .contains("miktex")
-                        })
-                    }),
+                _ => {
+                    let mut cmd = tools.command(&step.program);
+                    cmd.arg("--version");
+                    let probe = super::execute(cmd, control, &|_| {});
+                    if control.cancelled() {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    probe.is_ok_and(|(_, version)| version.to_ascii_lowercase().contains("miktex"))
+                }
             };
             if miktex {
                 tools.miktex.insert(step.program.clone());
@@ -132,7 +135,7 @@ fn installer_is_limited_to_miktex_tools() {
         ..Default::default()
     };
     let steps = &c.recipes[1].steps;
-    let tools = Tools::resolve(&c, steps).unwrap();
+    let tools = Tools::resolve(&c, steps, &super::Control::default()).unwrap();
     assert!(
         tools
             .command("lualatex")
@@ -141,12 +144,16 @@ fn installer_is_limited_to_miktex_tools() {
     );
     assert!(!tools.installer("biber"));
     c.tex_distribution = "TeX Live".into();
-    assert!(!Tools::resolve(&c, steps).unwrap().installer("lualatex"));
+    assert!(
+        !Tools::resolve(&c, steps, &super::Control::default())
+            .unwrap()
+            .installer("lualatex")
+    );
     let dir = tempfile::tempdir().unwrap();
     c.tex_distribution = "Custom".into();
     c.tex_custom_bin_dir = dir.path().display().to_string();
     assert_eq!(
-        Tools::resolve(&c, &[])
+        Tools::resolve(&c, &[], &super::Control::default())
             .unwrap()
             .command("xelatex")
             .get_program(),

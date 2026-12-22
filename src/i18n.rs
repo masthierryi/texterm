@@ -1302,7 +1302,7 @@ impl Default for Strings {
             copy_all: "Copy All".into(),
             copy_log: "Copy Log".into(),
             format_fallback: "[texterm] {reason} Using normal compilation.".into(),
-            compile_on_save:"Compile on Save".into(),auto_save: "Auto-Save".into(),
+            compile_on_save:"Auto-compile (on save)".into(),auto_save: "Auto-Save".into(),
             save_as: "Save As...".into(),
             folder: "Open Folder (Project)".into(),
             clean: "No problems found.".into(),

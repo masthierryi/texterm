@@ -283,7 +283,7 @@ pub(crate) fn show(
                                 let state = match a {
                                     AlwaysOnTop => Some(c.always_on_top),
                                     AutoSave => Some(c.auto_save),
-                                    CompileOnSave => Some(c.compile_on_save),
+                                    CompileOnSave => Some(c.auto_compile_on_save),
                                     Status(_) => Some(c.show_status_bar),
                                     LineNumbers => Some(c.line_numbers),
                                     ToggleRelative => Some(c.relative_line_numbers),

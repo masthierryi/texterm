@@ -234,17 +234,18 @@ impl Aligner {
     }
 
     pub fn load(main: &Path, buffers: &[DocumentBuffer]) -> io::Result<Self> {
-        fallback::load(main, buffers, None, None)
+        fallback::load(main, buffers, None, None, None)
     }
 
     /// Interactive inverse search needs only the clicked page, even for a thesis.
-    pub(crate) fn load_page(
+    pub(crate) fn load_viewed(
         main: &Path,
         buffers: &[DocumentBuffer],
-        page: usize,
+        page: Option<usize>,
         project_root: Option<&Path>,
+        revision: Option<&build_state::Revision>,
     ) -> io::Result<Self> {
-        fallback::load(main, buffers, Some(page), project_root)
+        fallback::load(main, buffers, page, project_root, revision)
     }
 }
 

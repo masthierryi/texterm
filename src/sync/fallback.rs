@@ -34,20 +34,29 @@ pub(super) fn load(
     buffers: &[DocumentBuffer],
     only_page: Option<usize>,
     project_root: Option<&Path>,
+    revision: Option<&build_state::Revision>,
 ) -> io::Result<Aligner> {
     let base = main.parent().unwrap_or(Path::new("."));
     let root = project_root.unwrap_or(base);
     let mut pdf = main.with_extension("pdf");
-    let cache = build_state::viewer(main);
-    let pinned = cache
-        .as_deref()
-        .and_then(Path::parent)
-        .and_then(build_state::committed);
+    let pinned = if let Some(revision) = revision {
+        Some((revision.dir.clone(), revision.sources()?, false))
+    } else {
+        build_state::viewer(main)
+            .as_deref()
+            .and_then(Path::parent)
+            .and_then(build_state::committed)
+    };
     let mut stamp = None;
     let (index, captured) = if let Some((dir, sources, errors)) = pinned {
         pdf = dir.join("document.pdf");
         let mut index = Index::read(&dir.join("synctex.gz"))?;
-        let body = cache.unwrap().with_file_name("texterm-body.tex");
+        let body = dir
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("texterm-body.tex");
         for path in index.inputs.values_mut() {
             if *path == body {
                 *path = main.to_owned();

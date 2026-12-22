@@ -14,6 +14,9 @@ use std::{
     time::Duration,
 };
 
+// Virtual prefix keeps host paths out of the SyncTeX bundle.
+pub(super) const SAVED_ROOT: &str = "/texterm-saved";
+
 pub(super) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -138,6 +141,83 @@ impl Job {
         })
     }
 
+    fn saved(
+        self,
+        root: &std::path::Path,
+        main: String,
+        revision: &crate::sync::build_state::Revision,
+        cap: u64,
+    ) -> io::Result<Published> {
+        use std::io::{BufRead, Write};
+        let snapshots = revision.sources()?;
+        let mut objects = BTreeMap::new();
+        let mut sources = BTreeMap::new();
+        for name in self.files.keys() {
+            let path = root.join(name);
+            if crate::project::tex(&path)
+                && let Some(source) = snapshots.get(&path)
+            {
+                let key = hash(source.text.as_bytes());
+                objects.insert(key.clone(), Arc::new(source.text.as_bytes().to_vec()));
+                sources.insert(name.clone(), key);
+            }
+        }
+        if !sources.contains_key(&main) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let (pdf, map) = crate::sync::build_state::checked_pair(
+            revision.pdf(),
+            revision.dir.join("synctex.gz"),
+            cap,
+        )?;
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let stream = io::BufReader::new(flate2::read::GzDecoder::new(map.as_slice()));
+        for line in stream.split(b'\n') {
+            let line = line?;
+            if let Some(input) = line.strip_prefix(b"Input:") {
+                let Some((tag, path)) = std::str::from_utf8(input)
+                    .ok()
+                    .and_then(|s| s.trim_end().split_once(':'))
+                else {
+                    continue;
+                };
+                let Ok(relative) = crate::sync::paths::guest_relative(
+                    root,
+                    &revision.main,
+                    &root.to_string_lossy(),
+                    path,
+                ) else {
+                    continue;
+                };
+                if let Ok(name) = boundary::portable(&relative)
+                    && sources.contains_key(&name)
+                {
+                    writeln!(out, "Input:{tag}:{SAVED_ROOT}/{name}")?;
+                }
+            } else {
+                out.write_all(&line)?;
+                out.write_all(b"\n")?;
+            }
+        }
+        let map = out.finish()?;
+        self.store.put_bundle(BundleKind::Pdf, &pdf)?;
+        self.store.put_bundle(BundleKind::SyncTex, &map)?;
+        let ready = PdfReady {
+            pdf_hash: hash(&pdf),
+            synctex_hash: hash(&map),
+            build_version: 0,
+            source_snapshot_seq: self.seq,
+            root_prefix: SAVED_ROOT.into(),
+        };
+        objects.insert(ready.pdf_hash.clone(), Arc::new(pdf));
+        objects.insert(ready.synctex_hash.clone(), Arc::new(map));
+        Ok(Published {
+            ready,
+            objects,
+            manifest: Arc::new(serde_json::to_vec(&Manifest { main, sources })?),
+        })
+    }
+
     fn run(self, version: u64, policy: super::Policy) -> io::Result<Published> {
         // Preserve the allowlisted, immutable compile snapshot. An isolated
         // host keeps even this scratch work on the session volume.
@@ -250,6 +330,50 @@ impl Server {
 
     // Each session can have just one request queued. The permit survives the
     // connection and stays with the worker until the process tree has exited.
+    // Only the GUI parent's private pipe can announce a local generation.
+    // Never take a cache path, command or source payload from the network.
+    pub(super) async fn publish_saved(
+        self: Arc<Self>,
+        main: std::path::PathBuf,
+        id: String,
+    ) -> io::Result<()> {
+        if !self.policy.host_compile || !self.policy.stdio {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let permit = self.flight.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let (root, job) = {
+                let project = self.project.lock().unwrap();
+                (
+                    project.boundary.root.canonicalize()?,
+                    Job::capture(&project, self.sequence.load(Ordering::SeqCst))?,
+                )
+            };
+            let main = main.canonicalize()?;
+            let name = boundary::portable(main.strip_prefix(&root).map_err(io::Error::other)?)?;
+            if !job.files.contains_key(&name) || !crate::project::tex(&main) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let revision = crate::sync::build_state::Revision::open(&main)
+                .filter(|rev| rev.dir.ends_with(&id) && id.starts_with("pair-"))
+                .ok_or(io::ErrorKind::NotFound)?;
+            let published = job.saved(&root, name, &revision, self.policy.cap())?;
+            self.broadcast_build(published);
+            Ok(())
+        })
+        .await?
+    }
+
+    fn broadcast_build(&self, mut published: Published) {
+        let mut state = self.compiles.lock().unwrap();
+        state.version += 1;
+        published.ready.build_version = state.version;
+        let frame = Notice::PdfReady(published.ready.clone()).frame();
+        state.latest = Some(published);
+        let _ = self.events.send((0, Arc::new(frame)));
+    }
+
     pub(super) async fn compile(
         self: Arc<Self>,
         replies: tokio::sync::mpsc::Sender<&'static str>,
@@ -275,22 +399,19 @@ impl Server {
             let _ = replies.send("COMPILE_DENIED").await;
             return Ok(());
         }
-        let version = {
-            let mut state = self.compiles.lock().unwrap();
-            state.approved = Some(job.rc.clone());
-            state.version += 1;
-            state.version
-        };
+        self.compiles.lock().unwrap().approved = Some(job.rc.clone());
+        let main = self.project.lock().unwrap().boundary.root.join(&job.main);
         if replies.send("COMPILE_ALLOWED").await.is_err() {
             return Ok(());
         }
         let policy = self.policy;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let published = job.run(version, policy)?;
-            let frame = Notice::PdfReady(published.ready.clone()).frame();
-            self.compiles.lock().unwrap().latest = Some(published);
-            let _ = self.events.send((0, Arc::new(frame)));
+            let _lock = crate::compiler::runner::build_lock(
+                &crate::compiler::runner::build_directory(&main)?,
+            )?;
+            let published = job.run(0, policy)?;
+            self.broadcast_build(published);
             Ok::<_, io::Error>(())
         })
         .await?
@@ -343,6 +464,69 @@ impl Transfers {
             transfer_id: Some(id),
         }
     }
+}
+
+#[tokio::test]
+async fn saved_host_pair_is_shared_only_through_the_local_pipe() -> io::Result<()> {
+    use crate::{
+        compiler::runner,
+        sync::build_state::{self, Publication, Revision, Sources},
+    };
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let main = root.join("main.tex");
+    let text = "ç ã é 🙂";
+    fs::write(&main, text)?;
+    let cache = runner::build_directory(&main)?;
+    fs::create_dir_all(&cache)?;
+    let output = cache.join("main.tex");
+    build_state::tests::pair(&output, "saved")?;
+    let mut sources = Sources::default();
+    sources.capture(&main, text);
+    Publication::prepare(&output, &main, &sources, false, false)?
+        .unwrap()
+        .commit()?;
+    let revision = Revision::open(&main).unwrap();
+    let id = revision
+        .dir
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    for stdio in [false, true] {
+        let project = Project::open(&root, &root.join(".texterm"), false, true)?;
+        let host = Arc::new(Server::new(
+            project,
+            super::Policy {
+                host_compile: true,
+                stdio,
+                ..Default::default()
+            },
+        )?);
+        let result = host.clone().publish_saved(main.clone(), id.clone()).await;
+        if !stdio {
+            assert!(result.is_err());
+            continue;
+        }
+        result?;
+        let state = host.compiles.lock().unwrap();
+        let bundle = state.latest.as_ref().unwrap();
+        assert_eq!(bundle.ready.root_prefix, SAVED_ROOT);
+        assert_eq!(
+            *bundle.objects[&bundle.ready.pdf_hash],
+            fs::read(revision.pdf())?
+        );
+        let mut map = String::new();
+        std::io::Read::read_to_string(
+            &mut flate2::read::GzDecoder::new(
+                bundle.objects[&bundle.ready.synctex_hash].as_slice(),
+            ),
+            &mut map,
+        )?;
+        assert!(map.contains("Input:1:/texterm-saved/main.tex"));
+    }
+    drop(revision);
+    runner::clean_build(&main, None)
 }
 
 #[tokio::test]

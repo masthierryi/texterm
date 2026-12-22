@@ -89,22 +89,6 @@ struct Position {
 }
 
 use crate::compiler::synctex::Destination;
-fn overlay_bounds(canvas: Rect, choices: usize) -> Rect {
-    Rect::from_min_size(canvas.min, vec2(196. + choices.min(2) as f32 * 30., 36.)).intersect(canvas)
-}
-
-#[test]
-fn sync_overlay_stays_inside_canvas_above_status_strip() {
-    for width in [80., 540.] {
-        let canvas = Rect::from_min_size(pos2(32., 12.), vec2(width, 92.));
-        let overlay = overlay_bounds(canvas, 2);
-        assert_eq!(overlay.height(), overlay_bounds(canvas, 0).height());
-        assert!(overlay.height() <= 36.);
-        assert!(canvas.contains_rect(overlay));
-        assert!(overlay.bottom() <= canvas.bottom());
-    }
-}
-
 pub enum ViewerEvent {
     Action(PdfAction),
     Reload,
@@ -379,32 +363,47 @@ pub(crate) fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
 }
 
 const GAP: f32 = 12.;
-fn status_labels<'a>(
-    width: f32,
-    warning: Option<&'a str>,
+fn status_notice<'a>(
+    review: Option<&'a str>,
+    error: bool,
     host: Option<&'a str>,
-    zoom: &'a str,
-) -> Vec<&'a str> {
-    let mut labels = Vec::new();
-    for label in [warning, host, Some(zoom)].into_iter().flatten() {
-        let used: usize = labels.iter().map(|s: &&str| s.chars().count() + 3).sum();
-        if (used + label.chars().count()) as f32 * 8. <= width {
-            labels.push(label);
-        }
+) -> Option<&'a str> {
+    if let Some(message) = review {
+        Some(if message.contains("match") && message.starts_with("No ") {
+            "no match"
+        } else if message.contains("stale") {
+            "stale"
+        } else {
+            message
+        })
+    } else if error {
+        Some("warning")
+    } else {
+        host.map(|text| {
+            if text.contains("stale") {
+                "stale"
+            } else if text.contains("Host-compiled") {
+                "host compiled"
+            } else {
+                text
+            }
+        })
     }
-    labels
 }
 
 #[test]
 fn narrow_status_keeps_warning_ahead_of_host() {
+    let host = Some("PDF: Host-compiled");
     assert_eq!(
-        status_labels(80., Some("no match"), Some("host compiled"), "100%"),
-        vec!["no match"]
+        status_notice(Some("No source match"), false, host),
+        Some("no match")
     );
+    assert_eq!(status_notice(None, true, host), Some("warning"));
     assert_eq!(
-        status_labels(50., Some("stale"), Some("host compiled"), "100%"),
-        vec!["stale"]
+        status_notice(None, false, Some("Host-compiled · stale PDF")),
+        Some("stale")
     );
+    assert_eq!(status_notice(None, false, host), Some("host compiled"));
 }
 const ZOOM_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
 impl PdfView {
@@ -413,28 +412,6 @@ impl PdfView {
     }
     pub fn focused(ctx: &Context) -> bool {
         ctx.memory(|m| m.has_focus(Self::id()))
-    }
-    // Position is relative to the source page, independent of the build output path.
-    pub(crate) fn host_overlay(ui: &egui::Ui, canvas: Rect, text: &str) {
-        if canvas.width() < 24. || canvas.height() < 24. {
-            return;
-        }
-        let p = ui
-            .painter()
-            .with_clip_rect(canvas.intersect(ui.clip_rect()));
-        let galley = p.layout(
-            text.to_owned(),
-            egui::FontId::proportional(12.),
-            ui.visuals().text_color(),
-            (canvas.width() - 28.).max(1.),
-        );
-        let origin = canvas.left_top() + vec2(14., 10.);
-        p.rect_filled(
-            Rect::from_min_size(origin, galley.size()).expand2(vec2(6., 3.)),
-            4.,
-            ui.visuals().panel_fill,
-        );
-        p.galley(origin, galley, ui.visuals().text_color());
     }
     pub fn reload(&mut self) {
         self.motion = 0.;
@@ -718,7 +695,7 @@ impl PdfView {
         ui: &mut Ui,
         source: Option<PathBuf>,
         path: Option<&Path>,
-        project_root: Option<&Path>,
+        _project_root: Option<&Path>,
         status_height: f32,
         c: &Config,
         s: &Strings,
@@ -1134,6 +1111,7 @@ impl PdfView {
             "pages",
             &count.to_string(),
         );
+        let mut choice = None;
         if c.show_status_bar {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
@@ -1169,52 +1147,56 @@ impl PdfView {
                 ink,
             );
             let zoom = format!("{:.0}%", self.position.zoom.max(0.05) * 100.);
-            let warning = self
-                .review
-                .as_ref()
-                .filter(|(_, matches)| matches.is_empty())
-                .map(|_| "no match")
-                .or_else(|| self.error.as_ref().map(|_| "warning"))
-                .or_else(|| {
-                    self.host_status
-                        .as_deref()
-                        .filter(|status| status.contains("stale"))
-                        .map(|_| "stale")
-                });
-            let host = self.host_status.as_ref().map(|_| "host compiled");
-            let available = (counter.left() - strip.left() - 16.).max(0.);
-            let labels = status_labels(available, warning, host, &zoom);
-            let status = labels.join(" · ");
-            let status_rect = painter.text(
-                strip.left_center() + vec2(8., 0.),
-                egui::Align2::LEFT_CENTER,
-                status,
+            let zoom_rect = painter.text(
+                counter.left_center() - vec2(10., 0.),
+                egui::Align2::RIGHT_CENTER,
+                zoom,
                 font.clone(),
                 ink,
             );
-            if let Some(path) = self
-                .source
-                .as_ref()
-                .map(|p| {
-                    if crate::project::tex(p) {
-                        p.with_extension("pdf")
-                    } else {
-                        p.clone()
+            let mut left = strip.shrink2(vec2(8., 0.));
+            left.max.x = zoom_rect.left() - 8.;
+            if let Some((_, choices)) = &self.review {
+                for (i, candidate) in choices.iter().enumerate() {
+                    if left.width() < 100. {
+                        break;
                     }
-                })
-                .or_else(|| path.map(Path::to_owned))
+                    let rect = Rect::from_center_size(
+                        left.right_center() - vec2(10., 0.),
+                        vec2(20., strip.height()),
+                    );
+                    if !resizing
+                        && ui
+                            .interact(rect, Self::id().with(("match", i)), Sense::click())
+                            .clicked()
+                    {
+                        choice = Some(candidate.clone());
+                    }
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        (i + 2).to_string(),
+                        font.clone(),
+                        theme.accent,
+                    );
+                    left.max.x -= 22.;
+                }
+            }
+            if left.is_positive()
+                && let Some(message) = status_notice(
+                    self.review.as_ref().map(|r| r.0.as_str()),
+                    self.error.is_some(),
+                    self.host_status.as_deref(),
+                )
             {
-                let relative = project_root
-                    .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or(&path);
-                let mut clip = strip;
-                clip.max.x = counter.left() - 8.;
-                clip.min.x = status_rect.right() + 8.;
-                painter.with_clip_rect(clip).text(
-                    strip.left_center() + vec2(8., 0.),
-                    egui::Align2::LEFT_CENTER,
-                    relative.display().to_string(),
-                    font,
+                let mut job =
+                    egui::text::LayoutJob::simple_singleline(message.to_owned(), font, ink);
+                job.wrap.max_width = left.width();
+                job.wrap.max_rows = 1;
+                let text = painter.layout_job(job);
+                painter.with_clip_rect(left).galley(
+                    left.left_center() - vec2(0., text.size().y / 2.),
+                    text,
                     ink,
                 );
             }
@@ -1226,42 +1208,9 @@ impl PdfView {
         } else {
             self.popup(&response, s, c)
         };
-        if !resizing && let Some((message, choices)) = &self.review {
-            let rect = overlay_bounds(area, choices.len());
-            let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-            overlay.set_clip_rect(rect.intersect(ui.clip_rect()));
-            let mut close = false;
-            egui::Frame::popup(ui.style()).show(&mut overlay, |ui| {
-                ui.horizontal(|ui| {
-                    close = ui.small_button("×").clicked();
-                    for (n, candidate) in choices.iter().enumerate() {
-                        let name = candidate
-                            .file
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy();
-                        let hint = format!(
-                            "{} · line {} · char {}",
-                            name,
-                            candidate.line + 1,
-                            candidate.char_start + 1
-                        );
-                        if ui
-                            .small_button((n + 2).to_string())
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            event = Some(ViewerEvent::Choose(candidate.clone()));
-                            close = true;
-                        }
-                    }
-                    ui.add(egui::Label::new(egui::RichText::new(message).small()).truncate())
-                        .on_hover_text(message);
-                });
-            });
-            if close {
-                self.review = None;
-            }
+        if let Some(candidate) = choice {
+            self.review = None;
+            event = Some(ViewerEvent::Choose(candidate));
         }
         // The strip paints its own background too. Exclude both from the window fill.
         (bounds, event)

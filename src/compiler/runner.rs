@@ -227,6 +227,10 @@ pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
 }
 
 impl Cache {
+    pub fn restrict_host(&mut self) {
+        self.tools.hosted = true;
+    }
+
     pub fn synctex(&self, source: &Path) -> Option<PathBuf> {
         (self.source == source).then(|| self.output().with_extension("viewer.synctex.gz"))
     }
@@ -336,9 +340,10 @@ pub(crate) fn host_compile(
     fs::create_dir(&dir)?;
     let output = dir.join(source.file_name().unwrap());
     let started = std::time::Instant::now();
+    #[cfg(unix)]
     let mut child = command.spawn()?;
     #[cfg(windows)]
-    let job = process_tree::attach(&child);
+    let (mut child, job) = process_tree::spawn(&mut command)?;
     let result = loop {
         let error = match child.try_wait() {
             Ok(Some(status)) if status.success() => break Ok(()),
@@ -369,9 +374,10 @@ pub(crate) fn host_compile(
             }
         };
         #[cfg(windows)]
-        if let Some(job) = &job {
-            process_tree::terminate(job);
+        if !process_tree::terminate(&job) {
+            kill_process_tree(&mut child);
         }
+        #[cfg(unix)]
         kill_process_tree(&mut child);
         let _ = child.wait();
         break Err(error);
@@ -536,6 +542,11 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     cmd.current_dir(parent);
+    if cache.tools.hosted {
+        cmd.env("openin_any", "p")
+            .env("openout_any", "p")
+            .env("shell_escape", "f");
+    }
     for key in ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS"] {
         let mut paths = std::ffi::OsString::new();
         let wrapper = (tikz && key == "TEXINPUTS").then(|| cache.directory.join("tikz-input"));
@@ -556,6 +567,9 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
 
 fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> Command {
     let mut cmd = command(cache, &step.program, false);
+    if cache.tools.hosted {
+        cmd.arg("-no-shell-escape");
+    }
     cmd.args(["-ini", "-interaction=nonstopmode"])
         .arg(format!("-output-directory={}", tex_path(&cache.directory)))
         .arg(format!("-jobname={job}"))
@@ -569,92 +583,68 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
 pub struct Control(std::sync::Arc<std::sync::Mutex<Process>>);
 
 #[cfg(windows)]
-pub(crate) mod process_tree {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateJobObjectW(attributes: *const std::ffi::c_void, name: *const u16) -> RawHandle;
-        fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
-        fn TerminateJobObject(job: RawHandle, code: u32) -> i32;
-    }
-
-    pub fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
-        // A private unnamed job with a non-inheritable handle. Descendants join
-        // the job automatically, even if their parent exits before Stop.
-        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if raw.is_null() {
-            return None;
-        }
-        // SAFETY: CreateJobObjectW returned a fresh owned handle. Both handles
-        // remain live for the call, including on hosts rejecting nested jobs.
-        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        let assigned =
-            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
-        (assigned != 0).then_some(job)
-    }
-
-    pub fn terminate(job: &OwnedHandle) -> bool {
-        // SAFETY: the worker owns the job until the child has been reaped.
-        unsafe { TerminateJobObject(job.as_raw_handle(), 1) != 0 }
-    }
-}
+#[path = "process_tree.rs"]
+pub(crate) mod process_tree;
 
 #[derive(Default)]
 struct Process {
-    #[cfg(windows)]
-    job: Option<std::os::windows::io::OwnedHandle>,
-    cancelled: bool,
+    dirty_after_cancel: bool,
     finished: bool,
-    published: bool,
-    child: Option<std::process::Child>,
 }
+
 impl Control {
-    pub fn published(&self) -> bool {
-        self.0.lock().unwrap().published
-    }
     pub fn cancelled(&self) -> bool {
-        self.0.lock().unwrap().cancelled
+        self.0.lock().unwrap().dirty_after_cancel
     }
     pub fn cancel(&self) -> bool {
         let mut state = self.0.lock().unwrap();
-        if state.finished || state.cancelled {
+        if state.finished || state.dirty_after_cancel {
             return false;
         }
-        state.cancelled = true;
-        #[cfg(windows)]
-        if state.job.as_ref().is_some_and(process_tree::terminate) {
-            return true;
-        }
-        if state.child.is_none() {
-            return true;
-        }
-        drop(state);
-        let control = self.clone();
-        std::thread::spawn(move || {
-            let mut state = control.0.lock().unwrap();
-            let Some(child) = state.child.as_mut() else {
-                return;
-            };
-            kill_process_tree(child);
-        });
+        state.dirty_after_cancel = true;
         true
     }
 }
+
+#[cfg(unix)]
+fn signal_group(pid: u32, signal: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let sig = match signal {
+            "-TERM" => libc::SIGTERM,
+            "-KILL" => libc::SIGKILL,
+            _ => 0,
+        };
+        // SAFETY: the child leads its private group and has not been reaped.
+        unsafe { libc::killpg(pid as libc::pid_t, sig) == 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Command::new("kill")
+            .args([signal, "--", &format!("-{pid}")])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
 pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         let _ = Command::new("taskkill.exe")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .creation_flags(0x08000000)
             .output();
     }
     #[cfg(unix)]
     {
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{}", child.id())])
-            .status();
+        let pid = child.id();
+        signal_group(pid, "-TERM");
+        std::thread::sleep(Duration::from_millis(150));
+        if signal_group(pid, "-0") {
+            signal_group(pid, "-KILL");
+        }
     }
     let _ = child.kill();
 }
@@ -663,34 +653,28 @@ fn execute(
     control: &Control,
     emit: &(impl Fn(Progress) + Sync),
 ) -> io::Result<(bool, String)> {
-    let mut state = control.0.lock().unwrap();
-    if state.cancelled {
+    if control.cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
-    {
+    let spawned = {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            io::Error::new(
-                err.kind(),
-                format!("Cannot run {}. {err}", cmd.get_program().to_string_lossy()),
-            )
-        })?;
+        cmd.process_group(0).spawn().map(|child| (child, ()))
+    };
     #[cfg(windows)]
-    {
-        state.job = process_tree::attach(&child);
-    }
+    let spawned = process_tree::spawn(&mut cmd);
+    let (mut child, _job) = spawned.map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("Cannot run {}. {err}", cmd.get_program().to_string_lossy()),
+        )
+    })?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    state.child = Some(child);
-    drop(state);
-    let text = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
+        let mut stdout = stdout;
+        let mut stderr = stderr;
         let read = |input: &mut dyn io::Read| {
             let mut text = String::new();
             for bytes in BufReader::new(input).split(b'\n').map_while(Result::ok) {
@@ -702,28 +686,33 @@ fn execute(
             }
             text
         };
-        let output = scope.spawn(move || read(&mut { stdout }));
-        let errors = read(&mut { stderr });
-        output.join().unwrap() + &errors
-    });
-    let mut state = control.0.lock().unwrap();
-    let status = loop {
-        if let Some(status) = state.child.as_mut().unwrap().try_wait()? {
-            break status;
+        let output = scope.spawn(move || read(&mut stdout));
+        let errors = scope.spawn(move || read(&mut stderr));
+        // A wrapper may exit before a child closes inherited pipes. Keep
+        // ownership of the PID and the entire tree until both drains finish.
+        loop {
+            if control.cancelled() {
+                #[cfg(windows)]
+                if !process_tree::terminate(&_job) {
+                    kill_process_tree(&mut child);
+                }
+                #[cfg(unix)]
+                kill_process_tree(&mut child);
+                child.wait()?;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if output.is_finished()
+                && errors.is_finished()
+                && let Some(status) = child.try_wait()?
+            {
+                return Ok((
+                    status.success(),
+                    output.join().unwrap() + &errors.join().unwrap(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        drop(state);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        state = control.0.lock().unwrap();
-    };
-    state.child = None;
-    #[cfg(windows)]
-    {
-        state.job = None;
-    }
-    if state.cancelled {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
-    Ok((status.success(), text))
+    })
 }
 
 fn arguments(
@@ -760,6 +749,12 @@ fn arguments(
         return cmd;
     }
     if tex || tool == "latexmk" {
+        if cache.tools.hosted {
+            if tool == "latexmk" {
+                cmd.arg("-norc");
+            }
+            cmd.arg("-no-shell-escape");
+        }
         if tool == "latexmk"
             && !step.args.iter().any(|arg| {
                 matches!(
@@ -997,32 +992,37 @@ fn publish(
     cache: &Cache,
     control: &Control,
     sources: &build_state::Sources,
-    errors: bool,
-    config: &Config,
+    emit: &(impl Fn(Progress) + Sync),
 ) -> io::Result<()> {
-    let pending = Publication::prepare(
-        &cache.output(),
-        &cache.source,
-        sources,
-        errors,
-        config.pdf_last_clean_on_error,
-    )?;
-    // Only the final renames serialize with Stop. The child has been reaped.
+    let pending = Publication::prepare(&cache.output(), &cache.source, sources, false, false)?;
+    // Stop and commit are mutually exclusive. No process is alive here.
     let mut state = control.0.lock().unwrap();
-    if state.cancelled {
+    if state.dirty_after_cancel {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    if let Some(publication) = pending {
-        publication.commit()?;
-        state.published = true;
-    } else if !errors {
-        return Err(io::Error::new(
+    let publication = pending.ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             "Incomplete PDF or SyncTeX output",
-        ));
+        )
+    })?;
+    if let Some(warning) = publication.commit()? {
+        emit(Progress::Line(warning));
     }
     state.finished = true;
     Ok(())
+}
+
+pub(crate) fn build_lock(directory: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(directory)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join("build.lock"))?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other(crate::i18n::Strings::default().cache_busy))?;
+    Ok(lock)
 }
 
 fn build(
@@ -1040,23 +1040,75 @@ fn build(
         job.mode = BuildMode::Full;
     }
     let options = &config.selected_recipe().options;
-    let optimized = options.contains(&RecipeOption::Optimized);
     if options.contains(&RecipeOption::Draft) {
         job.mode = BuildMode::Draft;
     }
     let steps = build_steps(&job, config, strings)?;
-    job.tools = Tools::resolve(config, steps)?;
+    if cache.tools.hosted {
+        // Never load project-side TeX policy overrides or arbitrary helper
+        // commands on behalf of a collaborator.
+        if cache
+            .source
+            .parent()
+            .is_some_and(|dir| dir.join("texmf.cnf").exists())
+            || cache
+                .root
+                .as_ref()
+                .is_some_and(|dir| dir.join("texmf.cnf").exists())
+            || steps.iter().any(|step| {
+                !(engine(step)
+                    || matches!(
+                        program(step).as_str(),
+                        "latexmk" | "biber" | "bibtex" | "tectonic"
+                    ))
+                    || step.args.iter().any(|arg| {
+                        let key = arg.trim_start_matches('-').split('=').next().unwrap();
+                        matches!(
+                            key,
+                            "shell-escape" | "enable-write18" | "r" | "e" | "untrusted-" | "Z"
+                        )
+                    })
+            })
+        {
+            return Err(io::Error::other("Unsafe host build settings"));
+        }
+    }
+    job.tools = Tools::resolve(config, steps, control)?;
+    job.tools.hosted = cache.tools.hosted;
     let cache = &job;
-    fs::create_dir_all(&cache.directory)?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(cache.directory.join("build.lock"))?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other(strings.cache_busy.clone()))?;
-    // Drop restores on Stop or an aborted pipeline, still inside build.lock.
+    let _lock = build_lock(&cache.directory)?;
     let mut sidecar = Sidecar::begin(&cache.directory, clean)?;
+    let result = run_steps(cache, config, steps, emit, strings, packages, control);
+    // No new flight until the worker has reaped the tree and cleaned up
+    // inside build.lock. Ordinary failures retain the previous rollback.
+    control.0.lock().unwrap().finished = true;
+    if control.cancelled() {
+        if let Err(error) = sidecar.cancel() {
+            emit(Progress::Line(format!(
+                "Warning: cancelled build cleanup: {error}"
+            )));
+        }
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if matches!(result, Ok(true)) {
+        sidecar.commit();
+    }
+    result
+}
+
+fn run_steps(
+    cache: &Cache,
+    config: &Config,
+    steps: &[CompileStep],
+    emit: &(impl Fn(Progress) + Sync),
+    strings: &crate::i18n::Strings,
+    packages: &mut Packages,
+    control: &Control,
+) -> io::Result<bool> {
+    let optimized = config
+        .selected_recipe()
+        .options
+        .contains(&RecipeOption::Optimized);
     let mut format_used = None;
     let mut rejected_format = None;
     let full = cache.mode == BuildMode::Full;
@@ -1077,7 +1129,7 @@ fn build(
     } else {
         preamble::Inputs::default()
     };
-    let tikz = inputs.tikz && steps.iter().any(engine);
+    let tikz = !cache.tools.hosted && inputs.tikz && steps.iter().any(engine);
     let mut tikz_announced = false;
     for (i, step) in steps.iter().enumerate() {
         let tex = engine(step);
@@ -1146,6 +1198,7 @@ fn build(
             fs::remove_file(&log)?;
         }
         let format = if full
+            && !cache.tools.hosted
             && (optimized || config.precompile_preamble)
             && tex
             && rejected_format.is_none()
@@ -1226,9 +1279,6 @@ fn build(
             issues.iter().chain(&tool_issues).cloned().collect(),
         ));
         if !success {
-            if !first {
-                publish(cache, control, &inputs.sources, true, config)?;
-            }
             return Ok(false);
         }
         if biber
@@ -1243,17 +1293,16 @@ fn build(
             return Err(io::Error::other(strings.missing_pdf.clone()));
         }
         let errors = issues.iter().chain(&tool_issues).any(|d| !d.warning);
-        publish(cache, control, &inputs.sources, errors, config)?;
         if errors {
             return Ok(false);
         }
+        publish(cache, control, &inputs.sources, emit)?;
         if let Some(path) = rejected_format {
             preamble::reject(path);
         } else if let Some(job) = format_used {
             let _ = preamble::remove_superseded(&cache.directory, &job);
         }
     }
-    sidecar.commit();
     Ok(true)
 }
 
@@ -1265,7 +1314,7 @@ mod preamble;
 
 #[cfg(test)]
 pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progress> {
-    start(ctx, config, cache, Control::default())
+    start(ctx, config, cache, Control::default(), false)
 }
 static ACTIVE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 struct Lease(std::path::PathBuf);
@@ -1312,34 +1361,54 @@ fn cancelled_cycle_preserves_published_pair_and_formats() {
     for file in &pair {
         fs::write(file, "good").unwrap();
     }
+    build_state::tests::pair(&cache.output(), "prior").unwrap();
+    Publication::prepare(
+        &cache.output(),
+        &cache.source,
+        &build_state::Sources::default(),
+        false,
+        false,
+    )
+    .unwrap()
+    .unwrap()
+    .commit()
+    .unwrap();
+    let prior = fs::read(cache.directory.join(".sync/pointers.json")).unwrap();
+    let bytes = pair.each_ref().map(|path| fs::read(path).unwrap());
     let control = Control::default();
-    let sidecar = Sidecar::begin(&cache.directory, false).unwrap();
+    let mut sidecar = Sidecar::begin(&cache.directory, false).unwrap();
+    fs::write(cache.directory.join("keep.tex"), "ç ã é 🙂").unwrap();
+    for ext in ["bbl", "bcf"] {
+        fs::write(cache.output().with_extension(ext), "broken").unwrap();
+    }
     fs::write(&aux, "broken").unwrap();
     for ext in ["pdf", "synctex.gz"] {
         fs::write(cache.output().with_extension(ext), "bad").unwrap();
     }
     assert!(control.cancel());
     assert_eq!(
-        publish(
-            &cache,
-            &control,
-            &build_state::Sources::default(),
-            false,
-            &Config::default()
-        )
-        .unwrap_err()
-        .kind(),
+        publish(&cache, &control, &build_state::Sources::default(), &|_| {})
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::Interrupted
     );
+    sidecar.cancel().unwrap();
     drop(sidecar);
-    assert_eq!(fs::read_to_string(aux).unwrap(), "ç ã é 🙂\n");
+    assert!(!aux.exists());
+    for ext in ["bbl", "bcf"] {
+        assert!(!cache.output().with_extension(ext).exists());
+    }
+    assert!(!cache.directory.join("main.fdb_latexmk").exists());
+    assert!(!cache.directory.join("main.fls").exists());
+    assert_eq!(
+        fs::read_to_string(cache.directory.join("keep.tex")).unwrap(),
+        "ç ã é 🙂"
+    );
     for file in [
         "main.fmt",
         "other.xml",
         "main.log",
         "main.run.xml",
-        "main.fdb_latexmk",
-        "main.fls",
         "photo.png",
     ] {
         assert_eq!(
@@ -1347,9 +1416,13 @@ fn cancelled_cycle_preserves_published_pair_and_formats() {
             "keep"
         );
     }
-    for file in pair {
-        assert_eq!(fs::read_to_string(file).unwrap(), "good");
+    for (file, saved) in pair.into_iter().zip(bytes) {
+        assert_eq!(fs::read(file).unwrap(), saved);
     }
+    assert_eq!(
+        fs::read(cache.directory.join(".sync/pointers.json")).unwrap(),
+        prior
+    );
 }
 
 #[cfg(windows)]
@@ -1406,6 +1479,7 @@ pub fn start(
     config: &Config,
     cache: Cache,
     control: Control,
+    automatic: bool,
 ) -> Receiver<Progress> {
     let config = config.clone();
     let (send, result) = mpsc::channel();
@@ -1415,12 +1489,29 @@ pub fn start(
             let _ = send.send(event);
             ctx.request_repaint();
         };
+        let started = std::time::Instant::now();
         let outcome =
             if let Some(_lease) = Lease::acquire(cache.root.as_deref().unwrap_or(&cache.source)) {
                 controlled(&control, &cache, &config, &emit)
             } else {
                 Err(io::Error::other("Compilation already running"))
             };
+        control.0.lock().unwrap().finished = true;
+        let trigger = if automatic { "auto" } else { "manual" };
+        let status = if control.cancelled() {
+            "cancelled"
+        } else if matches!(outcome, Ok(true)) {
+            "ok"
+        } else {
+            "failed"
+        };
+        let line = format!(
+            "recipe={} trigger={trigger} outcome={status} elapsed={:.3}s",
+            config.selected_recipe().name,
+            started.elapsed().as_secs_f64()
+        );
+        eprintln!("{line}");
+        emit(Progress::Line(line));
         emit(Progress::Done(outcome));
     });
     result

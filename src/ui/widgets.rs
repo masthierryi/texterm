@@ -176,6 +176,17 @@ pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
         *value = !*value;
     }
 }
+pub fn auto_compile(ui: &mut Ui, s: &crate::i18n::Strings, armed: &mut bool, auto_save: bool) {
+    toggle(ui, &s.compile_on_save, armed);
+    if *armed && !auto_save {
+        ui.label(
+            egui::RichText::new("Auto-Save is off — runs on manual save (Ctrl+S).")
+                .small()
+                .weak(),
+        );
+    }
+}
+
 pub fn tool(
     ui: &mut egui::Ui,
     c: &crate::config::Config,
