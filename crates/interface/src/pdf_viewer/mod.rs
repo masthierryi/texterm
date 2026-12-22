@@ -79,7 +79,7 @@ enum Fit {
     Manual,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Position {
     page: usize,
     ratio: f32,
@@ -132,6 +132,11 @@ pub struct PdfView {
     /// Words of the pages read so far, kept for jumps until the next build.
     printed: HashMap<usize, Arc<[PrintedWord]>>,
     awaited: std::collections::HashSet<usize>,
+    links: HashMap<usize, Vec<selection::Link>>,
+    /// The clicked link and when to follow it.
+    pressed_link: Option<(selection::LinkTarget, f64)>,
+    /// Where internal links were followed from.
+    left: Vec<Position>,
     selection: Option<(TextPoint, TextPoint)>,
     colors: Colors,
     invert: bool,
@@ -165,7 +170,7 @@ enum Request {
 }
 struct RasterWorker {
     send: std::sync::mpsc::Sender<Request>,
-    text: std::sync::mpsc::Receiver<(usize, Vec<Glyph>)>,
+    text: std::sync::mpsc::Receiver<(usize, selection::PageText)>,
     receive: std::sync::mpsc::Receiver<(RasterRequest, Result<egui::ColorImage, String>)>,
     busy: bool,
     failed: HashMap<RasterRequest, String>,
@@ -177,9 +182,9 @@ impl RasterWorker {
         let (results, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let send_text = |index| {
-                let glyphs = selection::extract(&doc, index).unwrap_or_default();
+                let text = selection::extract(&doc, index).unwrap_or_default();
                 ctx.request_repaint();
-                extracted.send((index, glyphs)).is_ok()
+                extracted.send((index, text)).is_ok()
             };
             while let Ok(request) = requests.recv() {
                 let (request, need_text) = match request {
@@ -469,6 +474,8 @@ impl PdfView {
         self.missing = false;
         self.text.clear();
         self.printed.clear();
+        self.links.clear();
+        self.pressed_link = None;
         self.awaited.clear();
         self.press = None;
         self.menu = None;
@@ -868,6 +875,7 @@ impl PdfView {
         } else {
             self.gesture(ui, &response)
         };
+        self.links(ui, &response);
         if !resizing
             && (self.document.is_some() || self.image.is_some())
             && !self.sizes.is_empty()
@@ -963,7 +971,8 @@ impl PdfView {
                                 .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
                     });
                 }
-                for (index, glyphs) in worker.text.try_iter() {
+                for (index, (glyphs, links)) in worker.text.try_iter() {
+                    self.links.insert(index, links);
                     if self.awaited.remove(&index)
                         && let Some(size) = self.sizes.get(index)
                     {

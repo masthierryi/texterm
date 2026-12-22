@@ -8,7 +8,57 @@ pub(super) struct Glyph {
     bounds: Rect,
 }
 
-pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<Vec<Glyph>, PdfiumError> {
+/// A `hyperref` link: `\\ref`, `\\cite`, `\\url` or a line of the contents.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Link {
+    pub bounds: Rect,
+    pub target: LinkTarget,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum LinkTarget {
+    Web(String),
+    Page(Destination),
+}
+impl LinkTarget {
+    fn read(doc: &PdfDocument<'_>, link: &PdfLink<'_>) -> Option<Self> {
+        let action = link.action();
+        if let Some(uri) = action.as_ref().and_then(|a| a.as_uri_action()) {
+            return uri.uri().ok().map(Self::Web);
+        }
+        let read = |destination: &PdfDestination<'_>| {
+            use PdfDestinationViewSettings as View;
+            let page = destination.page_index().ok()?;
+            let height = doc.pages().get(page).ok()?.height().value;
+            let (x, y) = match destination.view_settings().ok()? {
+                View::SpecificCoordinatesAndZoom(x, y, _) => (x, y),
+                View::FitPageHorizontallyToWindow(y) => (None, y),
+                _ => (None, None),
+            };
+            let point = pos2(
+                x.map_or(0., |x| x.value),
+                y.map_or(0., |y| height - y.value),
+            );
+            Some(Self::Page(Destination {
+                page: page as usize,
+                point,
+                bounds: None,
+            }))
+        };
+        let local = action
+            .as_ref()
+            .and_then(|a| a.as_local_destination_action());
+        match local.and_then(|a| a.destination().ok()) {
+            Some(destination) => read(&destination),
+            None => read(&link.destination()?),
+        }
+    }
+}
+/// Time left for the second click of a double click, which asks for the source.
+const LINK_DELAY: f64 = 0.3;
+
+pub(super) type PageText = (Vec<Glyph>, Vec<Link>);
+
+pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, PdfiumError> {
     let page = doc.pages().get(index as PdfPageIndex)?;
     let text = page.text()?;
     // Sample the PDF-to-device transform once, including crop and rotation.
@@ -28,7 +78,20 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<Vec<Glyph>,
     );
     let normalized =
         |x: PdfPoints, y: PdfPoints| ((origin + dx * x.value + dy * y.value) / size).to_pos2();
-    Ok(text
+    let links = page.links();
+    let links = links
+        .iter()
+        .filter_map(|link| {
+            let r = link.rect().ok()?;
+            let bounds = Rect::from_two_pos(
+                normalized(r.left(), r.bottom()),
+                normalized(r.right(), r.top()),
+            );
+            let target = LinkTarget::read(doc, &link)?;
+            Some(Link { bounds, target })
+        })
+        .collect();
+    let glyphs = text
         .chars()
         .iter()
         .filter_map(|c| {
@@ -44,7 +107,17 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<Vec<Glyph>,
                     });
             Some(Glyph { ch, bounds })
         })
-        .collect())
+        .collect();
+    Ok((glyphs, links))
+}
+
+/// A PDF may come from anyone: `file:` and custom schemes stay closed.
+fn is_safe_address(address: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|scheme| {
+        address
+            .get(..scheme.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+    })
 }
 
 pub(super) struct Press {
@@ -231,6 +304,56 @@ fn pdf_copy_requires_focus_selection_and_no_text_edit() {
 }
 
 impl PdfView {
+    fn link_at(&self, pos: Pos2) -> Option<&Link> {
+        let (rect, _, page) = self.displayed.iter().find(|(r, _, _)| r.contains(pos))?;
+        let relative = ((pos - rect.min) / rect.size()).to_pos2();
+        self.links
+            .get(page)?
+            .iter()
+            .find(|link| link.bounds.contains(relative))
+    }
+
+    /// Shows where the link under the pointer leads and follows a clicked one.
+    /// Alt+Left returns to the page the reader came from.
+    pub(super) fn links(&mut self, ui: &Ui, r: &Response) {
+        if let Some(pos) = r.hover_pos()
+            && self.press.is_none()
+            && let Some(link) = self.link_at(pos)
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if let LinkTarget::Web(address) = &link.target {
+                r.clone().on_hover_text_at_pointer(address);
+            }
+        }
+        let now = ui.input(|i| i.time);
+        if let Some((_, due)) = &self.pressed_link
+            && *due > now
+        {
+            let wait = std::time::Duration::from_secs_f64(due - now);
+            ui.ctx().request_repaint_after(wait);
+        } else {
+            match self.pressed_link.take() {
+                Some((LinkTarget::Page(target), _)) => {
+                    self.left.push(self.position);
+                    self.jump = Some(target);
+                }
+                Some((LinkTarget::Web(address), _)) if is_safe_address(&address) => {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(address));
+                }
+                _ => {}
+            }
+        }
+        let back = egui::KeyboardShortcut::new(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        if r.has_focus()
+            && ui.input_mut(|i| i.consume_shortcut(&back))
+            && let Some(position) = self.left.pop()
+        {
+            self.jump = None;
+            self.position = position;
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn copy_selection(&self, ctx: &egui::Context, a: TextPoint, b: TextPoint) {
         ctx.copy_text(self.selected_text(a.min(b), a.max(b)));
     }
@@ -314,9 +437,13 @@ impl PdfView {
                         self.menu = Some(pos);
                     } else {
                         self.selection = None;
+                        self.pressed_link = self
+                            .link_at(pos)
+                            .map(|link| (link.target.clone(), input.time + LINK_DELAY));
                         if input.pointer.button_double_clicked(PointerButton::Primary)
                             && let Some((target, word)) = self.clicked_word(pos)
                         {
+                            self.pressed_link = None;
                             self.selection = word.map(|(start, length)| {
                                 ((target.page, start), (target.page, start + length - 1))
                             });
@@ -842,5 +969,65 @@ fn copy_spans_pages_and_keeps_unicode() {
 pub fn read_words(doc: &PdfDocument<'_>, page: usize) -> Arc<[PrintedWord]> {
     let size = doc.pages().get(page as PdfPageIndex).unwrap().page_size();
     let size = vec2(size.width().value, size.height().value);
-    printed_words(&extract(doc, page).unwrap(), size).into()
+    printed_words(&extract(doc, page).unwrap().0, size).into()
+}
+
+#[test]
+fn a_link_waits_for_the_double_click_and_can_be_left() {
+    let ctx = Context::default();
+    let texture = ctx.load_texture(
+        "page",
+        egui::ColorImage::filled([2, 2], Color32::WHITE),
+        Default::default(),
+    );
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(100., 100.));
+    let mut view = PdfView {
+        displayed: vec![(area, texture, 0)],
+        sizes: vec![vec2(100., 100.); 3],
+        ..Default::default()
+    };
+    let target = Destination {
+        page: 2,
+        point: pos2(0., 50.),
+        bounds: None,
+    };
+    let link = |target| Link {
+        bounds: Rect::from_min_max(pos2(0.1, 0.1), pos2(0.3, 0.2)),
+        target,
+    };
+    view.links
+        .insert(0, vec![link(LinkTarget::Page(target.clone()))]);
+    assert!(view.link_at(pos2(50., 50.)).is_none());
+    let clicked = view.link_at(pos2(20., 15.)).unwrap().target.clone();
+    view.pressed_link = Some((clicked, 0.3));
+    let run = |view: &mut PdfView, time, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(area),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let response = ui.interact(area, PdfView::id(), Sense::click_and_drag());
+            response.request_focus();
+            view.links(ui, &response);
+        })
+        .textures_delta
+        .clear();
+    };
+    run(&mut view, 0.1, vec![]);
+    assert!(view.jump.is_none());
+    run(&mut view, 0.5, vec![]);
+    assert_eq!(view.jump, Some(target));
+    view.position.page = 2;
+    let back = egui::Event::Key {
+        key: egui::Key::ArrowLeft,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::ALT,
+    };
+    run(&mut view, 0.6, vec![back]);
+    assert_eq!((view.position.page, view.jump.is_none()), (0, true));
+    assert!(is_safe_address("HTTPS://example.org") && !is_safe_address("file:///etc/passwd"));
 }
