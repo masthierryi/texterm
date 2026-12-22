@@ -117,13 +117,16 @@ impl Texterm {
         // ScrollArea owns the offset. Apply key repeats once, after prepare has
         // restored the HeightMap anchor and before selecting the visible rows.
         let rows = std::mem::take(&mut self.scroll_rows);
-        if rows != 0 && !reveal_cursor {
-            offset = Some(scroll_editor_viewport(
+        if rows != 0 {
+            let scrolled = scroll_editor_viewport(
                 offset.unwrap_or(cache.scroll),
                 rows as f32 * cache.base_height(),
                 cache.height(),
                 content.height(),
-            ));
+            );
+            offset = Some(scrolled);
+            // A page down moves the text and the cursor by the same amount.
+            cache.scroll = scrolled;
         }
         let now = ui.input(|i| i.time);
         if reveal_cursor {
@@ -279,6 +282,23 @@ impl Texterm {
                 });
                 if pressed || !interactive || !(down || released) {
                     self.selection_drag = None;
+                    self.drag_unit = None;
+                }
+                let index_at = |pos: Pos2, buffer: &DocumentBuffer| {
+                    let cursor = output.galley.cursor_from_pos(pos - output.galley_pos);
+                    view.source(usize::from(cursor.index)).min(buffer.len())
+                };
+                let unit_at = |buffer: &DocumentBuffer, at: usize, is_line: bool| {
+                    if is_line {
+                        buffer.line_range(buffer.rope().char_to_line(at))
+                    } else {
+                        keymap::word_around(buffer, at)
+                    }
+                };
+                if pressed && let Some(pos) = pointer {
+                    let (time, place, count) = self.clicks;
+                    let is_again = now - time < 0.4 && place.distance(pos) < 6.;
+                    self.clicks = (now, pos, if is_again { count % 3 + 1 } else { 1 });
                 }
                 let canvas_top = output.galley_pos.y - cache.top(range.start);
                 let card_at = |point: Pos2| {
@@ -306,7 +326,19 @@ impl Texterm {
                     let position = card_at(point)
                         .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
                         .unwrap_or_else(|| view.source(usize::from(cursor.index)));
-                    buffer.drag_to(anchor, position);
+                    if let Some((unit, is_line)) = &self.drag_unit {
+                        // After a double or triple click, by whole words or lines.
+                        let other = unit_at(buffer, position, *is_line);
+                        if position < unit.start {
+                            buffer.move_to(unit.end, false);
+                            buffer.move_to(other.start, true);
+                        } else {
+                            buffer.move_to(unit.start, false);
+                            buffer.move_to(other.end.max(unit.end), true);
+                        }
+                    } else {
+                        buffer.drag_to(anchor, position);
+                    }
                     if speed != 0. && down {
                         ui.scroll_with_delta_animation(
                             vec2(
@@ -321,10 +353,14 @@ impl Texterm {
                     && end == buffer.rope().len_lines()
                     && blank.is_positive()
                     && ui
-                        .interact(blank, id.with("after_text"), egui::Sense::click())
-                        .clicked()
+                        .interact(blank, id.with("after_text"), egui::Sense::click_and_drag())
+                        .is_pointer_button_down_on()
+                    && pressed
                 {
-                    buffer.move_to(buffer.line_end(end - 1), false);
+                    // Below the text is as good as its end, also to select from.
+                    buffer.move_to(buffer.len(), ui.input(|i| i.modifiers.shift));
+                    let anchor = buffer.selection.unwrap_or(buffer.cursor);
+                    self.selection_drag = Some((id, anchor, false));
                     output.response.request_focus();
                     self.reveal_cursor = true;
                     ui.ctx().request_repaint();
@@ -332,6 +368,8 @@ impl Texterm {
                     || output.response.is_pointer_button_down_on()
                     || (output.response.clicked()
                         && (!view.preview || ui.input(|i| i.pointer.primary_pressed()))))
+                    && (down || released)
+                    && self.drag_unit.is_none()
                     && let Some(range) = output.state.cursor.char_range()
                 {
                     buffer.cursor = view
@@ -352,6 +390,50 @@ impl Texterm {
                     self.selection_drag =
                         Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
                     output.response.request_focus();
+                    if self.clicks.2 > 1
+                        && let Some(pos) = pointer.filter(|pos| card_at(*pos).is_none())
+                    {
+                        let is_line = self.clicks.2 == 3;
+                        let unit = unit_at(buffer, index_at(pos, buffer), is_line);
+                        buffer.move_to(unit.start, false);
+                        buffer.move_to(unit.end, true);
+                        self.drag_unit = Some((unit, is_line));
+                    }
+                }
+                if interactive
+                    && ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary))
+                    && let Some(pos) = pointer
+                    && output.response.contains_pointer()
+                {
+                    // The menu is about the selection when opened on it.
+                    let at = index_at(pos, buffer);
+                    let chosen = buffer.selected();
+                    if chosen.is_empty() || !(chosen.start..=chosen.end).contains(&at) {
+                        buffer.move_to(at, false);
+                    }
+                    output.response.request_focus();
+                }
+                if show_numbers && interactive {
+                    // A line number takes its line, and dragging takes more.
+                    let edge = pos2(left + number_width, clip.bottom());
+                    let strip = Rect::from_min_max(pos2(left, clip.top()), edge);
+                    let numbers =
+                        ui.interact(strip, id.with("numbers"), egui::Sense::click_and_drag());
+                    if pressed
+                        && numbers.is_pointer_button_down_on()
+                        && let Some(pos) = pointer
+                    {
+                        let at = index_at(pos2(output.galley_pos.x, pos.y), buffer);
+                        let line = unit_at(buffer, at, true);
+                        if !ui.input(|i| i.modifiers.shift) {
+                            buffer.move_to(line.start, false);
+                        }
+                        buffer.move_to(line.end, true);
+                        let anchor = buffer.selection.unwrap_or(line.start);
+                        self.selection_drag = Some((id, anchor, false));
+                        self.drag_unit = Some((line, true));
+                        output.response.request_focus();
+                    }
                 }
                 if released {
                     self.selection_drag = None;
@@ -466,6 +548,7 @@ impl Texterm {
                                 .is_some_and(|p| clip.contains(p) && p.x >= output.galley_pos.x)
                     }) && ui.rect_contains_pointer(clip);
                     if dragging || click {
+                        let dragging = dragging || self.drag_unit.is_some();
                         self.vim.pointer_selection(buffer, dragging);
                         self.tabstops = None;
                     }
@@ -612,6 +695,20 @@ impl Texterm {
                         1,
                         palette.accent.gamma_multiply(0.35),
                     );
+                }
+                if let Some(find) = &self.find {
+                    let window = view.source_line(range.start)..end;
+                    let window = buffer.rope().line_to_char(window.start)
+                        ..buffer
+                            .rope()
+                            .line_to_char(window.end.min(buffer.rope().len_lines()));
+                    for place in find.matches_in(window) {
+                        if !view.hidden(place.start) && *place != buffer.selected() {
+                            let shown = view.visible(place.start)..view.visible(place.end);
+                            let fill = palette.warning.gamma_multiply(0.28);
+                            paint_editor_span(ui.painter(), &output, shown, 1, fill);
+                        }
+                    }
                 }
                 let painter = ui.painter().with_clip_rect(clip);
                 for peer in self.collaboration.cursors(buffer) {

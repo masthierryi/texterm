@@ -73,6 +73,9 @@ pub enum Action {
     Find,
     MoveUp,
     MoveDown,
+    DuplicateLine,
+    DeleteLine,
+    GoToLine,
     ToggleRelative,
     MenuMode(&'static str),
     SmartIndent,
@@ -113,6 +116,9 @@ pub const COMMANDS: &[Action] = &[
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
     Action::Find,
+    Action::GoToLine,
+    Action::DuplicateLine,
+    Action::DeleteLine,
     Action::Undo,
     Action::Redo,
     Action::Comment,
@@ -217,6 +223,9 @@ impl Action {
             Self::Find => &strings.find,
             Self::MoveUp => &strings.move_up,
             Self::MoveDown => &strings.move_down,
+            Self::DuplicateLine => "Duplicate line",
+            Self::DeleteLine => "Delete line",
+            Self::GoToLine => "Go to line...",
             Self::ToggleRelative => &strings.relative,
             Self::MenuMode(_) => &strings.menu_mode,
             Self::SmartIndent => &strings.smart_indent,
@@ -340,14 +349,30 @@ pub(super) fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
     buffer.replace(cursor..end, text);
 }
 
+thread_local! {
+    /// The last line copied without a selection.
+    static COPIED_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
 pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
     match event {
         Event::Text(text) => buffer.type_text(text, config),
+        Event::Paste(text) if COPIED_LINE.with_borrow(|line| line == text) => {
+            // A line copied whole goes above this one, not into its middle.
+            let (cursor, line) = (buffer.cursor, buffer.line());
+            let start = buffer.rope().line_to_char(line);
+            buffer.replace(start..start, text);
+            buffer.move_to(cursor + text.chars().count(), false);
+        }
         Event::Paste(text) | Event::Ime(ImeEvent::Commit(text)) => {
             buffer.insert(text, config.indent_width);
         }
         Event::Copy | Event::Cut => {
-            let range = buffer.selected();
+            let mut range = buffer.selected();
+            let is_line = range.is_empty();
+            if is_line {
+                range = buffer.line_range(buffer.line());
+            }
             if range.is_empty() {
                 return Outcome::Handled;
             }
@@ -355,6 +380,12 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
             if matches!(event, Event::Cut) {
                 buffer.replace(range, "");
             }
+            let line = if is_line && copied.ends_with('\n') {
+                copied.clone()
+            } else {
+                String::new()
+            };
+            COPIED_LINE.set(line);
             return Outcome::Copy(copied);
         }
         Event::Key {
@@ -396,6 +427,15 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
                 ),
                 Key::ArrowUp => buffer.vertical(-1, extend),
                 Key::ArrowDown => buffer.vertical(1, extend),
+                Key::Home if !control => {
+                    // First to the text of the line, then to its margin.
+                    let line = buffer.line_range(buffer.line());
+                    let indent = buffer.rope().slice(line.clone()).chars();
+                    let indent = indent.take_while(|c| matches!(c, ' ' | '\t')).count();
+                    let text = line.start + indent;
+                    let to = if cursor == text { line.start } else { text };
+                    buffer.move_to(to, extend);
+                }
                 Key::Home | Key::End => move_boundary(buffer, *key, control, extend),
                 Key::Backspace if buffer.empty_pair() => buffer.replace(cursor - 1..cursor + 1, ""),
                 Key::Backspace => buffer.replace(
@@ -474,6 +514,28 @@ pub(super) fn word_class(character: char) -> u8 {
     } else {
         2
     }
+}
+
+/// The word a double click is on. Between a word and a space, the word.
+pub fn word_around(buffer: &DocumentBuffer, position: usize) -> Range<usize> {
+    let class = |i: usize| buffer.rope().get_char(i).map_or(0, word_class);
+    let mut start = position.min(buffer.len());
+    if class(start) != 1 && start > 0 && class(start - 1) > class(start) % 2 {
+        start -= 1;
+    }
+    let is_break = |i: usize| matches!(buffer.rope().get_char(i), None | Some('\n' | '\r'));
+    if is_break(start) {
+        return start..start;
+    }
+    let kind = class(start);
+    let mut end = start + 1;
+    while start > 0 && class(start - 1) == kind && !is_break(start - 1) {
+        start -= 1;
+    }
+    while class(end) == kind && !is_break(end) {
+        end += 1;
+    }
+    start..end
 }
 
 pub(super) fn word_forward(buffer: &DocumentBuffer, mut index: usize) -> usize {
@@ -731,6 +793,62 @@ fn escaped(text: &str, byte: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_takes_the_whole_word() {
+        let b = DocumentBuffer::new(None, BufferKind::Tex, "da ação, \\textbf{🙂x}\n");
+        let word = |at| b.rope().slice(word_around(&b, at)).to_string();
+        for (at, expected) in [
+            (0, "da"),
+            (2, "da"),
+            (3, "ação"),
+            (7, "ação"),
+            (8, ","),
+            (9, "\\textbf"),
+            (16, "\\textbf"),
+            (18, "x"),
+        ] {
+            assert_eq!(word(at), expected, "{at}");
+        }
+        assert_eq!(word(b.len()), "");
+    }
+
+    #[test]
+    fn home_and_lines_without_a_selection() {
+        let config = Config::default();
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut handler = StandardKeyHandler::default();
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "um\n  dois ç\ntrês 🙂");
+        b.move_to(8, false);
+        let home = key(Key::Home);
+        handler.handle(&home, &mut b, &config);
+        assert_eq!(b.cursor, 5);
+        handler.handle(&home, &mut b, &config);
+        assert_eq!(b.cursor, 3);
+        let Outcome::Copy(line) = handler.handle(&Event::Copy, &mut b, &config) else {
+            panic!("the line is copied");
+        };
+        assert_eq!(line, "  dois ç\n");
+        b.move_to(1, false);
+        handler.handle(&Event::Paste(line), &mut b, &config);
+        assert_eq!(b.rope().to_string(), "  dois ç\num\n  dois ç\ntrês 🙂");
+        assert_eq!(b.cursor, 10);
+        b.duplicate_lines();
+        assert_eq!(b.rope().to_string(), "  dois ç\num\num\n  dois ç\ntrês 🙂");
+        assert_eq!(b.line(), 2);
+        b.delete_lines();
+        b.move_to(b.len(), false);
+        b.delete_lines();
+        assert_eq!(b.rope().to_string(), "  dois ç\num\n  dois ç");
+        b.undo();
+        assert!(b.rope().to_string().ends_with("três 🙂"));
+    }
 
     #[test]
     fn vim_mutations_and_non_editing_commands() {

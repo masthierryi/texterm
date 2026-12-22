@@ -61,6 +61,9 @@ undo = "Ctrl+Z"
 redo = "Ctrl+Y"
 move_up = "Alt+Up"
 move_down = "Alt+Down"
+duplicate_line = "Shift+Alt+Down"
+delete_line = "Ctrl+Shift+K"
+go_to_line = "Ctrl+G"
 
 [pdf_viewer]
 previous_page = "Left | PageUp"
@@ -190,6 +193,9 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("editor", "redo", Action::Redo),
     ("editor", "move_up", Action::MoveUp),
     ("editor", "move_down", Action::MoveDown),
+    ("editor", "duplicate_line", Action::DuplicateLine),
+    ("editor", "delete_line", Action::DeleteLine),
+    ("editor", "go_to_line", Action::GoToLine),
 ];
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("keybinds.toml")

@@ -136,6 +136,8 @@ impl Texterm {
                         | Action::Comment
                         | Action::MoveUp
                         | Action::MoveDown
+                        | Action::DuplicateLine
+                        | Action::DeleteLine
                         | Action::Find
                         | Action::ToggleFold
                         | Action::FoldAll
@@ -193,6 +195,8 @@ impl Texterm {
                 | Action::Comment
                 | Action::MoveUp
                 | Action::MoveDown
+                | Action::DuplicateLine
+                | Action::DeleteLine
                 | Action::ForceQuit
                 | Action::Quit
         ) || action.formatting()
@@ -338,15 +342,19 @@ impl Texterm {
                 self.request(Pending::Folder, ctx);
                 return;
             }
-            Action::Quick => {
-                self.finder = Some(ui::finder::Finder::open(
+            Action::Quick | Action::GoToLine => {
+                let mut finder = ui::finder::Finder::open(
                     ctx,
                     &self.strings,
                     &self.bindings,
                     &self.project,
                     &self.buffers,
                     self.active,
-                ));
+                );
+                if action == Action::GoToLine {
+                    finder.ask_line();
+                }
+                self.finder = Some(finder);
             }
             Action::Tool(tool) => {
                 self.open_tool(tool, ctx);
@@ -387,8 +395,10 @@ impl Texterm {
             Action::MoveUp | Action::MoveDown => {
                 self.buffers[self.active].move_lines(action == Action::MoveDown)
             }
+            Action::DuplicateLine => self.buffers[self.active].duplicate_lines(),
+            Action::DeleteLine => self.buffers[self.active].delete_lines(),
             Action::Find => {
-                self.find = Some(Default::default());
+                self.find = Some(ui::Find::open(&self.buffers[self.active]));
                 self.completion = None;
             }
             Action::ToggleFold => self.buffers[self.active].toggle_fold(),
@@ -919,6 +929,8 @@ impl Texterm {
                         | Action::Comment
                         | Action::MoveUp
                         | Action::MoveDown
+                        | Action::DuplicateLine
+                        | Action::DeleteLine
                         | Action::PasteImage
                 ))
         {

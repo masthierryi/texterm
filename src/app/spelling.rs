@@ -150,6 +150,7 @@ pub(super) enum EditorMenu {
     ShowInPdf(usize),
     Cut,
     Paste,
+    All,
 }
 
 /// The menu of the right button. Returns what was chosen.
@@ -161,7 +162,7 @@ pub(super) fn editor_menu(
     has_pdf: bool,
     position: impl Fn(Pos2) -> usize,
 ) -> Option<EditorMenu> {
-    use ui::widgets::{divider, item, popup_width};
+    use ui::widgets::{divider, item, popup_width, row, row_width};
     if response.secondary_clicked()
         && let Some(pointer) = response.interact_pointer_pos()
     {
@@ -181,6 +182,8 @@ pub(super) fn editor_menu(
             .iter()
             .flat_map(|(_, _, words)| words.iter().map(String::as_str));
         popup_width(ui, &words.chain(fixed).collect::<Vec<_>>());
+        let keys = row_width(ui, tr("Select all"), "Ctrl+A");
+        ui.set_min_width(keys.max(ui.min_size().x));
         if let Some((range, word, suggestions)) = &spelling.clicked {
             for suggestion in suggestions {
                 if item(ui, suggestion).clicked() {
@@ -197,17 +200,20 @@ pub(super) fn editor_menu(
         }
         let selected = buffer.selected();
         if !selected.is_empty() {
-            if item(ui, "Cut").clicked() {
+            if row(ui, "Cut", "Ctrl+X", None).clicked() {
                 chosen = Some(EditorMenu::Cut);
             }
-            if item(ui, &strings.tree_copy).clicked() {
+            if row(ui, &strings.tree_copy, "Ctrl+C", None).clicked() {
                 ui.ctx()
                     .copy_text(buffer.rope().slice(selected).to_string());
                 ui.close();
             }
         }
-        if item(ui, &strings.tree_paste).clicked() {
+        if row(ui, &strings.tree_paste, "Ctrl+V", None).clicked() {
             chosen = Some(EditorMenu::Paste);
+        }
+        if row(ui, "Select all", "Ctrl+A", None).clicked() {
+            chosen = Some(EditorMenu::All);
         }
         if has_pdf && item(ui, "Show in the PDF").clicked() {
             chosen = Some(EditorMenu::ShowInPdf(buffer.cursor));
@@ -271,6 +277,11 @@ impl Texterm {
                 let range = buffer.selected();
                 ctx.copy_text(buffer.rope().slice(range.clone()).to_string());
                 buffer.replace(range, "");
+            }
+            EditorMenu::All => {
+                let buffer = &mut self.buffers[self.active];
+                buffer.move_to(0, false);
+                buffer.move_to(buffer.len(), true);
             }
             EditorMenu::Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
             EditorMenu::ShowInPdf(position) => {

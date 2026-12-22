@@ -21,10 +21,17 @@ fn code_for(path: &str, c: &Config, s: &Strings) -> String {
     if !has_extension(file, PICTURES) {
         return path.to_owned();
     }
+    let picture = format!(
+        "\\includegraphics[width={}\\linewidth]{{{path}}}",
+        c.image_default_width
+    );
+    if !c.image_drop_figure {
+        return picture;
+    }
     let indent = " ".repeat(c.indent_width);
     let mut code = format!(
-        "\\begin{{figure}}[{}]\n{indent}\\centering\n{indent}\\includegraphics[width={}\\linewidth]{{{path}}}",
-        c.image_placement, c.image_default_width
+        "\\begin{{figure}}[{}]\n{indent}\\centering\n{indent}{picture}",
+        c.image_placement
     );
     if c.image_include_caption {
         code += &format!("\n{indent}\\caption{{{}}}", s.figure_caption);
@@ -130,6 +137,18 @@ fn copy_picture(path: &Path, folder: &Path) -> io::Result<PathBuf> {
         }
         number += 1;
     }
+}
+
+#[test]
+fn a_dropped_picture_can_come_alone() {
+    let mut c = Config::default();
+    let code = |c: &Config| code_for("images/ação 🙂.png", c, &Strings::default());
+    assert!(code(&c).contains("\\begin{figure}"));
+    c.image_drop_figure = false;
+    assert_eq!(
+        code(&c),
+        "\\includegraphics[width=0.5\\linewidth]{images/ação 🙂.png}"
+    );
 }
 
 #[test]

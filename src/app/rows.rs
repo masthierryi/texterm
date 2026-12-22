@@ -67,6 +67,16 @@ impl Texterm {
         else {
             return false;
         };
+        if matches!(key, Key::PageUp | Key::PageDown) && !modifiers.command && !modifiers.alt {
+            // Two lines stay on screen, to keep the place.
+            let shown = self.editor_rect.height() / self.layout_cache.base_height().max(1.);
+            let lines = (shown as isize - 2).max(1);
+            let offset = if *key == Key::PageUp { -lines } else { lines };
+            self.buffers[self.active].vertical(offset, modifiers.shift);
+            self.scroll_rows += offset as i32;
+            self.reveal_cursor = true;
+            return true;
+        }
         if !matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End) {
             self.row_goal = None;
             return false;

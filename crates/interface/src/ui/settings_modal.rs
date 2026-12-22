@@ -1722,6 +1722,10 @@ fn latex(
         toggles(
             ui,
             vec![
+                (
+                    "Put a dropped image inside a figure",
+                    &mut c.image_drop_figure,
+                ),
                 (&s.image_include_caption, &mut c.image_include_caption),
                 (&s.image_include_label, &mut c.image_include_label),
             ],

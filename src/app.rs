@@ -206,6 +206,10 @@ pub struct Texterm {
     focus_editor: bool,
     last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
+    /// The word or line a double or triple click began on; `true` for a line.
+    drag_unit: Option<(std::ops::Range<usize>, bool)>,
+    /// When and where the last click was, and how many in a row.
+    clicks: (f64, Pos2, u8),
     reveal_cursor: bool,
     scroll_rows: i32,
     native_gesture: Option<ViewportCommand>,
@@ -409,6 +413,8 @@ impl Texterm {
             focus_editor: !hints,
             last_field: None,
             selection_drag: None,
+            drag_unit: None,
+            clicks: (f64::NEG_INFINITY, Pos2::ZERO, 0),
             reveal_cursor: false,
             scroll_rows: 0,
             native_gesture: None,

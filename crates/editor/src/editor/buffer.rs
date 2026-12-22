@@ -848,6 +848,27 @@ impl DocumentBuffer {
         self.cursor = cursor.saturating_add_signed(shift).min(self.len());
         self.selection = anchor.map(|p| p.saturating_add_signed(shift).min(self.len()));
     }
+    /// Copies the lines of the selection below themselves and goes there.
+    pub fn duplicate_lines(&mut self) {
+        let (a, b) = self.selected_lines();
+        let end = self.line_end(b);
+        let text = self.rope.slice(self.line_range(a).start..end).to_string();
+        let copy = format!("{}{text}", self.newline());
+        let (cursor, anchor) = (self.cursor, self.selection);
+        let shift = copy.chars().count();
+        self.replace(end..end, &copy);
+        self.cursor = (cursor + shift).min(self.len());
+        self.selection = anchor.map(|at| (at + shift).min(self.len()));
+    }
+    pub fn delete_lines(&mut self) {
+        let (a, b) = self.selected_lines();
+        let mut range = self.line_range(a).start..self.line_range(b).end;
+        if b + 1 == self.rope.len_lines() && a > 0 {
+            // The last line takes the break before it.
+            range.start = self.line_end(a - 1);
+        }
+        self.replace(range, "");
+    }
     pub fn empty_pair(&self) -> bool {
         self.kind == BufferKind::Tex
             && self.selected().is_empty()
