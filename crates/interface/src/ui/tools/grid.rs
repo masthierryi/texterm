@@ -578,7 +578,7 @@ impl Table {
                 if rows.contains(&r) && columns.contains(&c) && !is_first {
                     cells.rect_filled(rect, 0., p.accent.gamma_multiply(0.16));
                 }
-                self.paint_text(ui, &cells, rect, (r, c), is_header, p, font, math);
+                self.paint_text(ui, &cells, rect, (r, c), (p.fg, font), math);
             }
         }
         if is_table {
@@ -684,16 +684,13 @@ impl Table {
         outline
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_text(
         &self,
         ui: &Ui,
         cells: &egui::Painter,
         rect: Rect,
         (r, c): (usize, usize),
-        is_header: bool,
-        p: Palette,
-        font: &FontId,
+        (color, font): (egui::Color32, &FontId),
         math: &mut MathCache,
     ) {
         let cell = &self.cells[r][c];
@@ -717,6 +714,7 @@ impl Table {
             }
         }
         let mut text = text;
+        let is_header = self.mode == Mode::Table && self.has_header && r == 0;
         let (mut is_bold, mut is_italic) = (is_header, false);
         loop {
             if let Some(inner) = wrapped(text, "\\textbf") {
@@ -729,7 +727,7 @@ impl Table {
         }
         let format = egui::TextFormat {
             font_id: font.clone(),
-            color: p.fg,
+            color,
             italics: is_italic,
             ..Default::default()
         };
@@ -749,9 +747,9 @@ impl Table {
         let y = (area.height() - galley.size().y) * 0.5;
         let pixel = 1. / ui.ctx().pixels_per_point();
         let place = ((area.min + vec2(x, y)) / pixel).round() * pixel;
-        cells.galley(place, galley.clone(), p.fg);
+        cells.galley(place, galley.clone(), color);
         if is_bold {
-            cells.galley(place + vec2(pixel, 0.), galley, p.fg);
+            cells.galley(place + vec2(pixel, 0.), galley, color);
         }
     }
 

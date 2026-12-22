@@ -455,13 +455,14 @@ impl Texterm {
                     }
                 }
                 if let Some((span, time)) = &self.sync_highlight {
-                    let glow = ui::widgets::jump_glow(now - *time);
-                    if glow.is_none() || span.end > buffer.len() {
-                        self.sync_highlight = None;
-                    } else if view.contains(span.start) {
+                    let glow =
+                        ui::widgets::jump_glow(now - *time).filter(|_| span.end <= buffer.len());
+                    if let Some(glow) = glow
+                        && view.contains(span.start)
+                    {
                         let [r, g, b, a] = self.config.synctex_color;
-                        let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-                            .gamma_multiply(glow.unwrap());
+                        let fill =
+                            egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(glow);
                         let start = view.visible(span.start);
                         if span.is_empty() {
                             let caret = output.galley.pos_from_cursor(CCursor::new(start));
@@ -480,6 +481,9 @@ impl Texterm {
                             );
                         }
                         ui.ctx().request_repaint();
+                    }
+                    if glow.is_none() {
+                        self.sync_highlight = None;
                     }
                 }
                 for card in &visible_cards {

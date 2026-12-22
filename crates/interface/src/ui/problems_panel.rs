@@ -47,8 +47,8 @@ pub fn panel(
     items: &[Diagnostic],
     s: &Strings,
     config: &crate::config::Config,
-    compiler: &mut bool,
-    hide_user: &mut bool,
+    // The compiler's tab is open; its log hides the name of the user.
+    (compiler, hide_user): (&mut bool, &mut bool),
     output: (&str, &str),
     base: Option<&std::path::Path>,
 ) -> (bool, Option<Diagnostic>) {
@@ -296,8 +296,7 @@ fn diagnostic_click_nested_unicode() {
                     std::slice::from_ref(&d),
                     &Strings::default(),
                     &Default::default(),
-                    &mut false,
-                    &mut false,
+                    (&mut false, &mut false),
                     ("", ""),
                     None,
                 )
