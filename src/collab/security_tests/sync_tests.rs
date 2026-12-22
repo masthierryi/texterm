@@ -41,7 +41,7 @@ async fn transmit(ws: &mut Client, frame: Frame) {
         .await
         .unwrap();
 }
-pub(super) async fn closed(ws: &mut Client, expected: u16) {
+pub async fn closed(ws: &mut Client, expected: u16) {
     let msg = timeout(Duration::from_secs(3), ws.next())
         .await
         .unwrap()

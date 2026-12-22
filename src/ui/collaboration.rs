@@ -1,12 +1,13 @@
 //! The GUI owns the process. Only its worker owns the Host credential and socket.
-use super::{
-    Frame, FrameKind,
-    bundle::{Notice, PdfReady},
-    guest,
+use crate::collab::{
+    awareness,
+    bundle::{self, Notice, PdfReady},
+    guest::{self, invalid, parse_invite},
+    isolation, redact,
     sync::{ClientFile, Packet, Reconnect},
     tailscale::{self, Status},
-    transport::Transport,
-    tree,
+    transport::{Frame, FrameKind, Transport},
+    tree::{self, list_tree},
 };
 use crate::{
     compiler::runner,
@@ -19,7 +20,6 @@ use crate::{
 use std::{
     collections::{HashMap, HashSet},
     io::{self, BufRead, Write},
-    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -31,29 +31,7 @@ mod copies;
 mod review;
 use review::ReviewPanel;
 
-fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "Invalid collaboration invite")
-}
-
-pub(super) fn parse_invite(link: &str) -> io::Result<(SocketAddr, &str, &str)> {
-    let (endpoint, token) = link
-        .trim()
-        .strip_prefix("texterm://")
-        .and_then(|s| s.split_once('#'))
-        .ok_or_else(invalid)?;
-    let (addr, project) = endpoint.split_once('/').ok_or_else(invalid)?;
-    let address: SocketAddr = addr.parse().map_err(|_| invalid())?;
-    if address.port() == 0
-        || [project, token]
-            .iter()
-            .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
-        return Err(invalid());
-    }
-    Ok((address, project, token))
-}
-
-pub(crate) struct TreeChange {
+pub struct TreeChange {
     pub old: PathBuf,
     pub new: Option<PathBuf>,
 }
@@ -71,10 +49,7 @@ enum Request {
 }
 
 enum Event {
-    Preflight(
-        super::isolation::Preflight,
-        tokio::sync::oneshot::Sender<bool>,
-    ),
+    Preflight(isolation::Preflight, tokio::sync::oneshot::Sender<bool>),
     Recovery,
     Presence(Frame),
     Connected(String, channel::UnboundedSender<Outgoing>, tree::Listing),
@@ -109,7 +84,7 @@ struct Server {
     original: Option<PathBuf>,
     child: Option<Child>,
     guest: bool,
-    presence: super::awareness::Presence,
+    presence: awareness::Presence,
     profile: (String, [u8; 3]),
     compile: bool,
     revision: u64,
@@ -341,7 +316,7 @@ impl Server {
                 .and_then(|p| self.files.get(p))
                 .filter(|f| f.ready() && b.shared_id().is_some())
                 .map(|f| f.key().to_owned());
-            let cursor = super::awareness::Cursor::local(&self.profile, file_id, b);
+            let cursor = awareness::Cursor::local(&self.profile, file_id, b);
             if let Some(frame) = self.presence.update(Instant::now(), cursor, b) {
                 let _ = link.send(Outgoing::Send(frame, None));
             }
@@ -352,7 +327,7 @@ impl Server {
     fn start(root: &Path, c: &Config) -> io::Result<Self> {
         let cmd = command(std::env::current_exe()?, root, c);
         let mut server = if c.collab_isolated_copy {
-            let mut server = Self::spawn(&super::isolation::workspace(root)?, cmd)?;
+            let mut server = Self::spawn(&isolation::workspace(root)?, cmd)?;
             server.original = Some(root.to_owned());
             server
         } else {
@@ -503,49 +478,6 @@ async fn connect(
 
 // Establish the authoritative baseline before enabling any edits. Earlier
 // broadcasts on this socket are already reflected in that baseline.
-pub(super) async fn list_tree(socket: &mut impl Transport) -> io::Result<tree::Listing> {
-    let transfer_id = Some(1);
-    socket
-        .send(Frame {
-            kind: FrameKind::Control,
-            transfer_id,
-            payload: b"LIST_TREE".to_vec(),
-        })
-        .await?;
-    let mut data = Vec::new();
-    let mut length = None;
-    loop {
-        let frame = socket
-            .receive()
-            .await?
-            .ok_or(io::ErrorKind::UnexpectedEof)?;
-        if frame.transfer_id != transfer_id {
-            continue;
-        }
-        match frame.kind {
-            FrameKind::Control => return Ok(serde_json::from_slice(&frame.payload)?),
-            FrameKind::BundleMeta => {
-                let size = u64::from_be_bytes(frame.payload.try_into().map_err(|_| invalid())?);
-                if size > super::boundary::SNAPSHOT_LIMIT {
-                    return Err(io::ErrorKind::FileTooLarge.into());
-                }
-                length = Some(size);
-            }
-            FrameKind::BundleChunk => {
-                let size = length.ok_or_else(invalid)?;
-                data.extend_from_slice(&frame.payload);
-                if data.len() as u64 > size {
-                    return Err(invalid());
-                }
-                if data.len() as u64 == size {
-                    return Ok(serde_json::from_slice(&data)?);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 async fn session(
     input: &mut impl Write,
     lines: &mut Lines,
@@ -616,7 +548,7 @@ async fn session(
                                     Notice::PdfReady(ready) if ready.build_version>latest=>{
                                         latest=ready.build_version;
                                         // The host already holds this exact local generation.
-                                        if guest_link.is_some() || ready.root_prefix != super::bundle::SAVED_ROOT {
+                                        if guest_link.is_some() || ready.root_prefix != bundle::SAVED_ROOT {
                                             let _=downloads.send(Download::Build(ready));
                                         }
                                     }
@@ -740,27 +672,27 @@ fn download_worker(
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Dialog {
+pub enum Dialog {
     Join,
 }
 
 #[derive(Default)]
 pub struct Collaboration {
     copies: copies::Copies,
-    pub(crate) stop_requested: bool,
-    pub(crate) end_requested: bool,
-    pub(crate) git_available: bool,
-    pub(crate) setup_root: Option<PathBuf>,
+    pub stop_requested: bool,
+    pub end_requested: bool,
+    pub git_available: bool,
+    pub setup_root: Option<PathBuf>,
     review: Option<ReviewPanel>,
     server: Option<Server>,
     probe: Option<mpsc::Receiver<Status>>,
     pub status: Option<Status>,
     pub error: Option<&'static str>,
     pub asset_reload: bool,
-    pub(crate) sync_warning: Option<String>,
-    pub(crate) dialog: Option<Dialog>,
-    pub(crate) name: String,
-    pub(crate) invite_input: String,
+    pub sync_warning: Option<String>,
+    pub dialog: Option<Dialog>,
+    pub name: String,
+    pub invite_input: String,
     candidate: Option<Box<Collaboration>>,
     mirror: Option<tempfile::TempDir>,
 }
@@ -783,7 +715,7 @@ impl Collaboration {
         let mut color = [0; 3];
         let _ = getrandom::fill(&mut color);
         server.profile = (
-            super::awareness::sanitize(&self.name),
+            crate::editor::buffer::replica::author_name(&self.name),
             color.map(|v| 80 + v % 160),
         );
         server.compile = true;
@@ -804,7 +736,7 @@ impl Collaboration {
         self.server = Some(server);
         Ok(())
     }
-    pub(crate) fn begin_join(&mut self) -> io::Result<()> {
+    pub fn begin_join(&mut self) -> io::Result<()> {
         let link = std::mem::take(&mut self.invite_input);
         parse_invite(link.trim())?;
         let dir = tempfile::tempdir()?;
@@ -818,14 +750,14 @@ impl Collaboration {
         self.error = None;
         Ok(())
     }
-    pub(crate) fn joining(&self) -> bool {
+    pub fn joining(&self) -> bool {
         self.candidate.is_some()
     }
-    pub(crate) fn cancel_join(&mut self) {
+    pub fn cancel_join(&mut self) {
         self.candidate = None;
         self.invite_input.clear();
     }
-    pub(crate) fn join_ready(&mut self, ctx: &egui::Context) -> bool {
+    pub fn join_ready(&mut self, ctx: &egui::Context) -> bool {
         if self.dialog != Some(Dialog::Join) {
             return false;
         }
@@ -844,21 +776,21 @@ impl Collaboration {
         }
         false
     }
-    pub(crate) fn prepared_root(&self) -> Option<PathBuf> {
+    pub fn prepared_root(&self) -> Option<PathBuf> {
         Some(self.candidate.as_ref()?.server.as_ref()?.root.clone())
     }
-    pub(crate) fn activate_guest(&mut self) {
+    pub fn activate_guest(&mut self) {
         if let Some(candidate) = self.candidate.take() {
             *self = *candidate;
         }
     }
-    pub(crate) fn count(&self) -> Option<usize> {
+    pub fn count(&self) -> Option<usize> {
         self.server
             .as_ref()
             .filter(|_| self.tree_online())
             .map(|s| s.presence.count())
     }
-    pub(crate) fn cursors(&self, b: &DocumentBuffer) -> Vec<super::awareness::Cursor> {
+    pub fn cursors(&self, b: &DocumentBuffer) -> Vec<awareness::Cursor> {
         let Some(s) = &self.server else {
             return Vec::new();
         };
@@ -868,7 +800,7 @@ impl Collaboration {
         s.presence.visible(file.key(), b)
     }
     #[cfg(test)]
-    pub(crate) fn test_guest(&mut self, root: &Path) {
+    pub fn test_guest(&mut self, root: &Path) {
         let mut server = Server::new(
             root,
             tokio::sync::oneshot::channel().0,
@@ -880,13 +812,13 @@ impl Collaboration {
         self.server = Some(server);
     }
 
-    pub(crate) fn guest(&self) -> bool {
+    pub fn guest(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.guest)
     }
-    pub(crate) fn uses_host_compile(&self) -> bool {
+    pub fn uses_host_compile(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.compile)
     }
-    pub(crate) fn publish_saved(&mut self, revision: &crate::compiler::build_state::Revision) {
+    pub fn publish_saved(&mut self, revision: &crate::compiler::build_state::Revision) {
         if let Some(server) = self.server.as_mut().filter(|s| s.compile && !s.guest)
             && let Some(id) = revision.dir.file_name().and_then(|s| s.to_str())
         {
@@ -898,7 +830,7 @@ impl Collaboration {
         }
     }
 
-    pub(crate) fn request_compile(&mut self) -> bool {
+    pub fn request_compile(&mut self) -> bool {
         let Some(s) = self.server.as_mut().filter(|s| s.compile) else {
             return false;
         };
@@ -912,14 +844,14 @@ impl Collaboration {
             .then_some("Host compile unavailable");
         true
     }
-    pub(crate) fn take_pdf(&mut self) -> Option<PathBuf> {
+    pub fn take_pdf(&mut self) -> Option<PathBuf> {
         let s = self.server.as_mut()?;
         if !std::mem::take(&mut s.reload) {
             return None;
         }
         Some(s.installed.as_ref()?.main.clone())
     }
-    pub(crate) fn overlay(&mut self, buffers: &[DocumentBuffer]) -> Option<&'static str> {
+    pub fn overlay(&mut self, buffers: &[DocumentBuffer]) -> Option<&'static str> {
         let s = self.server.as_mut()?;
         if let Some(reason) = s.compile_error {
             return Some(reason);
@@ -955,7 +887,7 @@ impl Collaboration {
             "PDF: Host-compiled"
         })
     }
-    pub(crate) fn request_asset(&self, path: &Path) {
+    pub fn request_asset(&self, path: &Path) {
         if let Some(s) = self.server.as_ref().filter(|s| s.guest)
             && path.metadata().is_ok_and(|m| m.len() == 0)
             && let Ok(name) = tree::local_name(&s.root, path)
@@ -965,7 +897,7 @@ impl Collaboration {
             let _ = s.requests.send(Request::Asset(name, digest.clone()));
         }
     }
-    pub(crate) fn approving_rc(&self) -> bool {
+    pub fn approving_rc(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.rc)
     }
     pub fn detect(&mut self) {
@@ -1001,7 +933,7 @@ impl Collaboration {
         match Server::start(root, c) {
             Ok(mut server) => {
                 if !c.display_name.trim().is_empty() {
-                    server.profile.0 = super::awareness::sanitize(&c.display_name)
+                    server.profile.0 = crate::editor::buffer::replica::author_name(&c.display_name)
                 }
                 self.server = Some(server)
             }
@@ -1134,7 +1066,7 @@ impl Collaboration {
         }
     }
 
-    pub(crate) fn sync_buffers(
+    pub fn sync_buffers(
         &mut self,
         buffers: &mut [DocumentBuffer],
         active: usize,
@@ -1157,18 +1089,18 @@ impl Collaboration {
         }
     }
 
-    pub(crate) fn tree_online(&self) -> bool {
+    pub fn tree_online(&self) -> bool {
         self.server
             .as_ref()
             .is_some_and(|s| s.link.as_ref().is_some_and(|link| !link.is_closed()))
     }
 
-    pub(crate) fn take_changes(&mut self) -> Option<Vec<TreeChange>> {
+    pub fn take_changes(&mut self) -> Option<Vec<TreeChange>> {
         let server = self.server.as_mut()?;
         std::mem::take(&mut server.refresh).then(|| std::mem::take(&mut server.changes))
     }
 
-    pub(crate) fn edit_tree(
+    pub fn edit_tree(
         &self,
         op: crate::project::Operation,
         source: &Path,
@@ -1237,19 +1169,19 @@ impl Collaboration {
             .map_err(|_| io::ErrorKind::NotConnected.into())
     }
 
-    pub(crate) fn exit_guest(&mut self) {
+    pub fn exit_guest(&mut self) {
         self.stop();
         self.mirror = None;
     }
 
-    pub(crate) fn request_end(&mut self) {
+    pub fn request_end(&mut self) {
         self.end_requested = self.running() && !self.guest();
     }
-    pub(crate) fn host_root(&self) -> Option<&Path> {
+    pub fn host_root(&self) -> Option<&Path> {
         let server = self.server.as_ref().filter(|s| !s.guest)?;
         Some(server.original.as_deref().unwrap_or(&server.root))
     }
-    pub(crate) fn stop_host(&mut self) -> io::Result<()> {
+    pub fn stop_host(&mut self) -> io::Result<()> {
         let Some(mut server) = self.server.take() else {
             return Err(io::Error::other("Host already stopped"));
         };
@@ -1300,7 +1232,7 @@ impl Collaboration {
             .as_ref()
             .is_some_and(|s| path.starts_with(&s.root))
     }
-    pub(crate) fn save_buffer(&mut self, path: &Path, b: &DocumentBuffer) -> io::Result<()> {
+    pub fn save_buffer(&mut self, path: &Path, b: &DocumentBuffer) -> io::Result<()> {
         if self.guest() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -1344,53 +1276,21 @@ impl Collaboration {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn large_listing_reassembles_before_tree_is_enabled() -> io::Result<()> {
-    use std::collections::VecDeque;
-    struct Loopback(VecDeque<Frame>);
-    impl Transport for Loopback {
-        async fn send(&mut self, frame: Frame) -> io::Result<()> {
-            if frame.kind != FrameKind::Control {
-                self.0.push_back(frame);
-            }
-            Ok(())
-        }
-        async fn receive(&mut self) -> io::Result<Option<Frame>> {
-            Ok(self.0.pop_front())
-        }
-    }
-    let mut socket = Loopback(VecDeque::new());
-    let listing = tree::Listing {
-        seq: 42,
-        assets: Default::default(),
-        files: (0..5000)
-            .map(|i| (format!("file-{i}"), format!("ç ã é 😀 {i}.tex")))
-            .collect(),
-    };
-    super::send_bytes(&mut socket, 1, &serde_json::to_vec(&listing)?).await?;
-    assert!(socket.0.len() > 2);
-    let got = list_tree(&mut socket).await?;
-    assert_eq!(got.seq, 42);
-    assert_eq!(got.files, listing.files);
-    Ok(())
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
     const CHILD: &str = "TEXTERM_TEST_COLLAB_CHILD";
 
     impl Collaboration {
-        pub(crate) fn test_host(root: &Path) -> io::Result<Self> {
+        pub fn test_host(root: &Path) -> io::Result<Self> {
             Self::test_host_mode(root, false)
         }
-        pub(crate) fn test_host_mode(root: &Path, isolated: bool) -> io::Result<Self> {
+        pub fn test_host_mode(root: &Path, isolated: bool) -> io::Result<Self> {
             let mut child = Command::new(std::env::current_exe()?);
             child
                 .args([
                     "--exact",
-                    "collab::gui::tests::host_lifecycle",
+                    "ui::collaboration::tests::host_lifecycle",
                     "--nocapture",
                     "--quiet",
                 ])
@@ -1792,25 +1692,6 @@ mod tests {
         assert!(!root.join("offline.tex").exists());
         state.stop();
         let _lease = ProjectWriter::local(&file)?;
-        Ok(())
-    }
-
-    #[test]
-    fn private_save_confined_to_project() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path().join("project");
-        std::fs::create_dir(&root)?;
-        let root = root.canonicalize()?;
-        let text = "ç ã é 😀\nSHUTDOWN";
-        let project = super::super::Project::open(&root, &root.join(".texterm"), false, false)?;
-        let server = super::super::Server::new(project, Default::default())?;
-        let save = |path: &Path| {
-            server.save_project_file(&root, &serde_json::to_string(&(path, text)).unwrap())
-        };
-        let file = root.join("ç ã é 😀.tex");
-        save(&file)?;
-        assert_eq!(std::fs::read_to_string(file)?, text);
-        assert!(save(&root.join("../outside.tex")).is_err());
         Ok(())
     }
 }

@@ -3,7 +3,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 /// Environments whose body is text, not LaTeX.
-pub(crate) const LITERAL_ENVIRONMENTS: [&str; 7] = [
+pub const LITERAL_ENVIRONMENTS: [&str; 7] = [
     "lstlisting",
     "lstlisting*",
     "verbatim",
@@ -18,7 +18,7 @@ const URL_COMMANDS: [&str; 4] = ["url", "href", "path", "nolinkurl"];
 
 /// Given text that starts at a backslash, the length of `\url{...}` and
 /// friends up to the brace that closes the address.
-pub(crate) fn url_length(text: &str) -> Option<usize> {
+pub fn url_length(text: &str) -> Option<usize> {
     let name = text.strip_prefix('\\')?;
     let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic())?];
     if !URL_COMMANDS.contains(&name) {
@@ -45,7 +45,7 @@ pub(crate) fn url_length(text: &str) -> Option<usize> {
 }
 
 /// Keeps the line count, so line numbers still match the source.
-pub(crate) fn strip_comments(text: &str) -> String {
+pub fn strip_comments(text: &str) -> String {
     let mut code = String::new();
     for line in text.lines() {
         let mut escaped = false;
@@ -62,7 +62,7 @@ pub(crate) fn strip_comments(text: &str) -> String {
 }
 
 /// A complete document, rather than a file meant to be included.
-pub(crate) fn standalone(text: &str) -> bool {
+pub fn standalone(text: &str) -> bool {
     static CLASS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap());
     CLASS
@@ -71,7 +71,7 @@ pub(crate) fn standalone(text: &str) -> bool {
 }
 
 /// File names given to `\input` and `\include`, in order. Expects code without comments.
-pub(crate) fn included_files(code: &str) -> impl Iterator<Item = &str> {
+pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:input|include)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap()
     });
@@ -82,7 +82,7 @@ pub(crate) fn included_files(code: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Main file named by a `% !TeX root = main.tex` or `%%% TeX-master: "main"` comment.
-pub(crate) fn root_directive(text: &str) -> Option<&str> {
+pub fn root_directive(text: &str) -> Option<&str> {
     static ROOT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)^[ \t]*%+[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(.+?)[ \t]*\r?$").unwrap()
     });
@@ -116,7 +116,7 @@ pub fn display_math(name: &str) -> bool {
 }
 
 /// Decodes one TeX accent, retaining the number of source characters it occupied.
-pub(crate) fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
+pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     if chars.next()? != '\\' {
         return None;
     }

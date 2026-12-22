@@ -115,7 +115,7 @@ impl Worker {
 }
 
 #[derive(Default)]
-pub(crate) struct Sessions {
+pub struct Sessions {
     worker: Option<Worker>,
     active: Option<(PathBuf, Instant)>,
 }
@@ -198,7 +198,7 @@ impl History {
     }
 
     // Legacy and current histories may both contain snapshots of the same project.
-    pub(crate) fn migrate_from(source: &Path, destination: &Path) -> io::Result<()> {
+    pub fn migrate_from(source: &Path, destination: &Path) -> io::Result<()> {
         if !source.try_exists()? {
             return Ok(());
         }
@@ -271,7 +271,7 @@ impl History {
         )
     }
 
-    pub(crate) fn before_git_sync(&self) -> io::Result<()> {
+    pub fn before_git_sync(&self) -> io::Result<()> {
         let saved = self.record(
             Trigger::Checkpoint,
             Some("Before Git Sync".into()),
@@ -288,10 +288,7 @@ impl History {
 
     /// Keep the ordinary timeline text-only. Preserve assets and sources
     /// outside its size/type filters alongside the pre-merge snapshot.
-    pub(crate) fn before_session_merge(
-        &self,
-        originals: &BTreeMap<String, Vec<u8>>,
-    ) -> io::Result<()> {
+    pub fn before_session_merge(&self, originals: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
         let saved = self.snapshot(
             Trigger::PreRestore,
             Some("Before isolated session write-back".into()),
@@ -421,7 +418,7 @@ impl History {
         String::from_utf8(self.bytes(version, name)?)
             .map_err(|_| io::Error::other("Non-UTF-8 snapshot file"))
     }
-    pub(crate) fn bytes(&self, version: &Snapshot, name: &str) -> io::Result<Vec<u8>> {
+    pub fn bytes(&self, version: &Snapshot, name: &str) -> io::Result<Vec<u8>> {
         let hash = version
             .files
             .get(name)
@@ -450,7 +447,7 @@ impl History {
         self.restore_with(version, only, edits, None, None, reload)
     }
 
-    pub(crate) fn restore_with(
+    pub fn restore_with(
         &self,
         version: &Snapshot,
         only: Option<&str>,

@@ -1,5 +1,13 @@
 //! Height of every line, so tall previews and wrapped lines scroll smoothly.
 
+/// Source lines hidden behind a preview drawn in their place.
+pub struct CoveredLines {
+    pub start: usize,
+    pub end: usize,
+    pub width: f32,
+    pub height: f32,
+}
+
 // Offsets include a sentinel for the bottom edge of the last projected line.
 // Batch measurements before updating the affected suffix, once per window.
 #[derive(Default)]
@@ -33,7 +41,7 @@ impl HeightMap {
             self.dirty = self.dirty.min(line);
         }
     }
-    pub(crate) fn replace_rows(&mut self, at: usize, removed: usize, inserted: usize) {
+    pub fn replace_rows(&mut self, at: usize, removed: usize, inserted: usize) {
         self.line_heights
             .splice(at..at + removed, std::iter::repeat_n(self.base, inserted));
         self.y_offsets.resize(self.line_heights.len() + 1, 0.);
@@ -41,7 +49,7 @@ impl HeightMap {
         self.commit();
     }
     /// Structural edits can also change the projection of later rows.
-    pub(crate) fn invalidate_from(&mut self, first: usize, lines: usize) {
+    pub fn invalidate_from(&mut self, first: usize, lines: usize) {
         let at = first.min(self.line_heights.len()).min(lines);
         self.replace_rows(at, self.line_heights.len() - at, lines - at);
     }

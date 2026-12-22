@@ -1,17 +1,15 @@
 //! Headless collaboration host. The editor's FileDoc lives under buffer::replica.
-mod auth;
-mod awareness;
-pub(crate) use awareness::sanitize as sanitize_display_name;
-mod boundary;
-mod bundle;
-mod guest;
-pub mod gui;
-pub(crate) mod isolation;
+pub mod auth;
+pub mod awareness;
+pub mod boundary;
+pub mod bundle;
+pub mod guest;
+pub mod isolation;
 pub mod storage;
 pub mod sync;
 pub mod tailscale;
 pub mod transport;
-mod tree;
+pub mod tree;
 
 use crate::files::writer_lock;
 use auth::{Access, Grant, Role};
@@ -74,7 +72,7 @@ struct Options {
     policy: Policy,
 }
 
-fn redact(message: &str) -> String {
+pub fn redact(message: &str) -> String {
     static SECRET: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)authorization[^\r\n]*|#[^\s]*").unwrap());
     SECRET.replace_all(message, "[REDACTED]").into_owned()

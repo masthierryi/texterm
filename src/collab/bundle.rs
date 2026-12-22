@@ -15,10 +15,10 @@ use std::{
 };
 
 // Virtual prefix keeps host paths out of the SyncTeX bundle.
-pub(super) const SAVED_ROOT: &str = "/texterm-saved";
+pub const SAVED_ROOT: &str = "/texterm-saved";
 
 #[derive(Clone)]
-pub(super) struct Blob {
+pub struct Blob {
     pub hash: String,
     pub data: Arc<Vec<u8>>,
 }
@@ -32,7 +32,7 @@ impl Blob {
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
-pub(super) struct PdfReady {
+pub struct PdfReady {
     pub pdf_hash: String,
     pub synctex_hash: String,
     pub build_version: u64,
@@ -41,13 +41,13 @@ pub(super) struct PdfReady {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Manifest {
+pub struct Manifest {
     pub main: String,
     pub sources: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) enum Notice {
+pub enum Notice {
     PdfReady(PdfReady),
     SourceChanged(u64),
 }
@@ -61,10 +61,10 @@ impl Notice {
     }
 }
 
-pub(super) struct Published {
+pub struct Published {
     pub ready: PdfReady,
-    pub(super) manifest: Arc<Vec<u8>>,
-    pub(super) objects: BTreeMap<String, Arc<Vec<u8>>>,
+    pub manifest: Arc<Vec<u8>>,
+    pub objects: BTreeMap<String, Arc<Vec<u8>>>,
 }
 
 struct Job {
@@ -284,14 +284,14 @@ impl Job {
 }
 
 impl Server {
-    pub(super) fn source_changed(&self) {
+    pub fn source_changed(&self) {
         let seq = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self
             .events
             .send((0, Arc::new(Notice::SourceChanged(seq).frame())));
     }
 
-    pub(super) fn fetch_blob(&self, cmd: &str, key: &str) -> io::Result<Arc<Vec<u8>>> {
+    pub fn fetch_blob(&self, cmd: &str, key: &str) -> io::Result<Arc<Vec<u8>>> {
         match cmd {
             "GET_TEXT" => self.project.lock().unwrap().fetch(key).map(Arc::new),
             "GET_ASSET" => {
@@ -328,7 +328,7 @@ impl Server {
     // connection and stays with the worker until the process tree has exited.
     // Only the GUI parent's private pipe can announce a local generation.
     // Never take a cache path, command or source payload from the network.
-    pub(super) async fn publish_saved(
+    pub async fn publish_saved(
         self: Arc<Self>,
         main: std::path::PathBuf,
         id: String,
@@ -370,7 +370,7 @@ impl Server {
         let _ = self.events.send((0, Arc::new(frame)));
     }
 
-    pub(super) async fn compile(
+    pub async fn compile(
         self: Arc<Self>,
         replies: tokio::sync::mpsc::Sender<&'static str>,
     ) -> io::Result<()> {
@@ -426,7 +426,7 @@ impl super::Policy {
 // One frame per select turn. Round-robin between outstanding transfer IDs.
 // No bundle chunks ever occupy the CRDT broadcast queue.
 #[derive(Default)]
-pub(super) struct Transfers(VecDeque<(u64, Arc<Vec<u8>>, Option<usize>)>);
+pub struct Transfers(VecDeque<(u64, Arc<Vec<u8>>, Option<usize>)>);
 impl Transfers {
     pub fn pending(&self) -> bool {
         !self.0.is_empty()

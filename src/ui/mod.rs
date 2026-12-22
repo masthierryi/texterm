@@ -1,6 +1,7 @@
 pub mod ai_panel;
+pub mod collaboration;
 pub mod dialogs;
-pub(crate) mod diff_view;
+pub mod diff_view;
 pub mod file_icons;
 pub mod fonts;
 pub mod git_modal;
@@ -14,7 +15,7 @@ pub mod problems_panel;
 pub mod project_tree;
 pub mod settings_modal;
 pub mod snippets_modal;
-pub(crate) mod split;
+pub mod split;
 pub mod status_bar;
 pub mod styles;
 pub mod tabs;

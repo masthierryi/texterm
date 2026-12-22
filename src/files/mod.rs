@@ -103,7 +103,7 @@ fn stage(
     Ok(temporary)
 }
 
-pub(crate) fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
+pub fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(source) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -124,7 +124,7 @@ pub(crate) fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -141,7 +141,7 @@ fn file_hash(path: &Path) -> io::Result<String> {
 
 /// Digest the exact bytes used to build a comparison. Absence is distinct from an empty file.
 #[derive(Clone, PartialEq)]
-pub(crate) struct DiskRevision {
+pub struct DiskRevision {
     root: PathBuf,
     hash: Option<String>,
 }
@@ -164,7 +164,7 @@ impl DiskRevision {
 
 /// Verify the actual displaced file, including changes racing the last read.
 /// Never replace a second writer's new file, even during rollback.
-pub(crate) fn publish_checked(
+pub fn publish_checked(
     path: &Path,
     temp: Option<tempfile::NamedTempFile>,
     expected: Option<&str>,
@@ -172,7 +172,7 @@ pub(crate) fn publish_checked(
     publish_checked_by(path, temp, expected, file_hash)
 }
 
-pub(crate) fn publish_checked_by(
+pub fn publish_checked_by(
     path: &Path,
     temp: Option<tempfile::NamedTempFile>,
     expected: Option<&str>,

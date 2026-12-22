@@ -94,7 +94,7 @@ pub struct Tabstops {
     frames: Vec<Frame>,
 }
 impl Tabstops {
-    pub(crate) fn mirrors_active(&self, range: Range<usize>) -> bool {
+    pub fn mirrors_active(&self, range: Range<usize>) -> bool {
         let frame = self.frames.last().unwrap();
         let index = frame.order[frame.current];
         *frame.active() == range
@@ -105,7 +105,7 @@ impl Tabstops {
                 .any(|(n, _)| *n == frame.fields[index].0)
     }
 
-    pub(crate) fn ranges(&self) -> impl Iterator<Item = &Range<usize>> {
+    pub fn ranges(&self) -> impl Iterator<Item = &Range<usize>> {
         self.frames
             .iter()
             .flat_map(|frame| frame.fields.iter().map(|(_, range)| range))
@@ -113,7 +113,7 @@ impl Tabstops {
 
     /// Resolve every occurrence in the same order as ranges(), including
     /// mirrors and parent frames. Never promote a mirror to a deleted primary.
-    pub(crate) fn rebase(
+    pub fn rebase(
         &mut self,
         length: usize,
         mut resolve: impl FnMut() -> Option<Range<usize>>,

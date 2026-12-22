@@ -48,7 +48,7 @@ pub struct Cache {
     mode: BuildMode,
 }
 
-pub(crate) fn build_directory(source: &Path) -> io::Result<PathBuf> {
+pub fn build_directory(source: &Path) -> io::Result<PathBuf> {
     Ok(build_root().join(project_hash(source)?))
 }
 
@@ -279,7 +279,7 @@ fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
 }
 
 // Keep compiler output private. Only a fixed diagnostic crosses the host boundary.
-pub(crate) fn host_missing_input(error: &io::Error) -> bool {
+pub fn host_missing_input(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
         && error.get_ref().is_some_and(|e| e.is::<MissingInput>())
 }
@@ -309,7 +309,7 @@ fn host_recipe_error(output: &Path) -> io::Error {
     io::Error::other("host recipe failed")
 }
 
-pub(crate) fn host_compile(
+pub fn host_compile(
     source: &Path,
     allow_rc: bool,
     timeout: std::time::Duration,
@@ -560,7 +560,7 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
 pub struct Control(std::sync::Arc<std::sync::Mutex<Process>>);
 
 #[cfg(windows)]
-pub(crate) mod process_tree;
+pub mod process_tree;
 
 #[derive(Default)]
 struct Process {
@@ -604,7 +604,7 @@ fn signal_group(pid: u32, signal: &str) -> bool {
     }
 }
 
-pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+pub fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -989,7 +989,7 @@ fn publish(
     Ok(())
 }
 
-pub(crate) fn build_lock(directory: &Path) -> io::Result<fs::File> {
+pub fn build_lock(directory: &Path) -> io::Result<fs::File> {
     fs::create_dir_all(directory)?;
     let lock = fs::OpenOptions::new()
         .create(true)

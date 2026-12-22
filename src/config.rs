@@ -817,7 +817,7 @@ impl Default for Config {
 /// Only explicit divider changes override the configured workspace defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct SplitSizes {
+pub struct SplitSizes {
     pub tree_width: Option<f32>,
     pub problems_height: Option<f32>,
     pub chat_width: f32,

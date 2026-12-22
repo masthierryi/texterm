@@ -14,19 +14,19 @@ use tokio::sync::watch;
 type Hash = [u8; 32];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Role {
+pub enum Role {
     Viewer,
     Editor,
     Host,
 }
 
-pub(super) struct Bucket {
+pub struct Bucket {
     credits: f64,
     last: Instant,
 }
 
 impl Bucket {
-    pub(super) fn full(capacity: u32) -> Self {
+    pub fn full(capacity: u32) -> Self {
         Self {
             credits: capacity.into(),
             last: Instant::now(),
@@ -40,7 +40,7 @@ impl Bucket {
         self.credits
     }
 
-    pub(super) fn take(&mut self, now: Instant, capacity: u32, per_second: f64) -> bool {
+    pub fn take(&mut self, now: Instant, capacity: u32, per_second: f64) -> bool {
         if self.refill(now, capacity, per_second) < 1.0 {
             return false;
         }
@@ -49,7 +49,7 @@ impl Bucket {
     }
 }
 
-pub(super) const BURST: u32 = 6;
+pub const BURST: u32 = 6;
 const REFILL: f64 = 0.1;
 const MAX_KEYS: usize = 4096;
 
@@ -110,7 +110,7 @@ struct Credential {
     cursors: Arc<Mutex<Bucket>>,
 }
 
-pub(super) struct Grant {
+pub struct Grant {
     pub role: Role,
     pub revoked: watch::Receiver<()>,
     cursors: Arc<Mutex<Bucket>>,
@@ -129,10 +129,10 @@ struct Store {
 }
 
 #[derive(Clone)]
-pub(super) struct Access(Arc<Mutex<Store>>);
+pub struct Access(Arc<Mutex<Store>>);
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Denied {
+pub enum Denied {
     Invalid,
     Limited,
 }

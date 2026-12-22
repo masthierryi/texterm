@@ -146,7 +146,7 @@ pub struct Texterm {
     next_fonts: Option<(FontFamily, FontFamily)>,
     settings: Option<Config>,
     settings_models: ui::widgets::Models,
-    collaboration: crate::collab::gui::Collaboration,
+    collaboration: crate::ui::collaboration::Collaboration,
     settings_tab: usize,
     recipe_watch: Option<FileWatch>,
     secondary_resize: Option<ResizeDrag>,
@@ -340,7 +340,7 @@ impl Texterm {
             settings: None,
             settings_models: Default::default(),
             invite_visible: false,
-            collaboration: crate::collab::gui::Collaboration::startup(),
+            collaboration: crate::ui::collaboration::Collaboration::startup(),
             settings_tab: 0,
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
@@ -3901,7 +3901,11 @@ impl Texterm {
             }
             let anchor = cache.at(viewport.top());
             let anchor_top = cache.top(anchor);
-            let galley = cache.layout(ui, buffer, &view, range.clone(), &font, &visible_cards);
+            let covered: Vec<_> = visible_cards
+                .iter()
+                .map(crate::preview::renderer::Card::covered_lines)
+                .collect();
+            let galley = cache.layout(ui, buffer, &view, range.clone(), &font, &covered);
             // Correct newly measured rows above the viewport without moving the visible anchor.
             let correction = cache.top(anchor) - anchor_top;
             if correction.abs() > 0.01 {
@@ -7523,7 +7527,7 @@ mod tests {
 
     #[test]
     fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
-        use crate::collab::gui::Collaboration;
+        use crate::ui::collaboration::Collaboration;
         use std::time::{Duration, Instant};
         let ctx = Context::default();
         let root = tempfile::tempdir()?;
@@ -9421,7 +9425,7 @@ Second page.
     }
     #[test]
     fn session_sync_requires_host_and_released_writer() -> io::Result<()> {
-        use crate::{collab::gui::Collaboration, files::writer_lock::ProjectWriter};
+        use crate::{files::writer_lock::ProjectWriter, ui::collaboration::Collaboration};
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = Texterm::new(
@@ -9730,7 +9734,8 @@ Second page.
                 init_session_git(&root);
             }
             app.open_folder(root.clone(), false);
-            app.collaboration = crate::collab::gui::Collaboration::test_host_mode(&root, true)?;
+            app.collaboration =
+                crate::ui::collaboration::Collaboration::test_host_mode(&root, true)?;
             let deadline = Instant::now() + Duration::from_secs(15);
             while app.buffers.len() != 2 || app.buffers.iter().any(|b| b.shared_id().is_none()) {
                 app.collaboration
@@ -9985,7 +9990,7 @@ Second page.
                 output.shapes
             };
             if shared {
-                app.collaboration = crate::collab::gui::Collaboration::test_host(&root)?;
+                app.collaboration = crate::ui::collaboration::Collaboration::test_host(&root)?;
                 let deadline = Instant::now() + Duration::from_secs(10);
                 while app.active().shared_id().is_none() {
                     run(&mut app, vec![]);

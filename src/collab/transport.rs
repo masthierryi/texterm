@@ -218,7 +218,7 @@ fn websocket_error(_: tokio_tungstenite::tungstenite::Error) -> io::Error {
 }
 
 impl WebSocketTransport {
-    pub(super) async fn reject<T>(&mut self, code: u16) -> io::Result<T> {
+    pub async fn reject<T>(&mut self, code: u16) -> io::Result<T> {
         let close = CloseFrame {
             code: code.into(),
             reason: "".into(),
@@ -279,7 +279,7 @@ impl WebSocketTransport {
         Err(io::ErrorKind::PermissionDenied.into())
     }
 
-    pub(super) async fn accept(
+    pub async fn accept(
         stream: TcpStream,
         access: &Access,
         project: &str,

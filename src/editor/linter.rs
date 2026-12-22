@@ -136,7 +136,7 @@ impl Analyzer {
             self.scan(b, s);
         }
     }
-    pub(crate) fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
+    pub fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
         self.revision += 1;
         self.pairs.clear();
         self.issues.clear();

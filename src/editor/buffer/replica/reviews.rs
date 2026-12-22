@@ -37,7 +37,7 @@ struct Event {
     change: Change,
 }
 
-pub(crate) struct Thread {
+pub struct Thread {
     pub id: String,
     pub span: Option<Range<usize>>,
     pub messages: Vec<(String, String)>,
@@ -94,16 +94,16 @@ impl Event {
 }
 
 impl DocumentBuffer {
-    pub(crate) fn review_revision(&self) -> u64 {
+    pub fn review_revision(&self) -> u64 {
         self.file_doc().map_or(0, |f| f.review_revision)
     }
 
-    pub(crate) fn has_reviews(&self) -> bool {
+    pub fn has_reviews(&self) -> bool {
         self.file_doc()
             .is_some_and(|f| f.comments.len(&f.doc.transact()) != 0)
     }
 
-    pub(crate) fn import_orphaned(&self, old: &Self) {
+    pub fn import_orphaned(&self, old: &Self) {
         let file = self.file_doc().unwrap();
         for mut event in old.file_doc().unwrap().events() {
             if let Change::Create { anchor, .. } = &mut event.change {
@@ -113,7 +113,7 @@ impl DocumentBuffer {
         }
     }
 
-    pub(crate) fn reviews(&self) -> Vec<Thread> {
+    pub fn reviews(&self) -> Vec<Thread> {
         let Some(file) = self.file_doc() else {
             return vec![];
         };
@@ -123,7 +123,7 @@ impl DocumentBuffer {
             let author = if event.display_name.trim().is_empty() {
                 format!("Peer {:06x}", event.stamp.1 & 0xffffff)
             } else {
-                crate::collab::sanitize_display_name(&event.display_name)
+                super::author_name(&event.display_name)
             };
             match event.change {
                 Change::Create { anchor, body } => {
@@ -167,7 +167,7 @@ impl DocumentBuffer {
             display_name: if name.trim().is_empty() {
                 String::new()
             } else {
-                crate::collab::sanitize_display_name(name)
+                super::author_name(name)
             },
             thread: thread.into(),
             change,
@@ -177,11 +177,11 @@ impl DocumentBuffer {
     }
 
     #[cfg(test)]
-    pub(crate) fn create_review(&mut self, span: Range<usize>, body: &str) -> Option<String> {
+    pub fn create_review(&mut self, span: Range<usize>, body: &str) -> Option<String> {
         self.create_review_as(span, body, "")
     }
 
-    pub(crate) fn create_review_as(
+    pub fn create_review_as(
         &mut self,
         span: Range<usize>,
         body: &str,
@@ -219,18 +219,18 @@ impl DocumentBuffer {
         Some(id)
     }
 
-    pub(crate) fn reply_review(&mut self, id: &str, body: &str, name: &str) -> Option<()> {
+    pub fn reply_review(&mut self, id: &str, body: &str, name: &str) -> Option<()> {
         if body.trim().is_empty() {
             return None;
         }
         self.review_event(id, name, Change::Reply(body.into()))
     }
 
-    pub(crate) fn delete_review(&mut self, id: &str) -> Option<()> {
+    pub fn delete_review(&mut self, id: &str) -> Option<()> {
         self.review_event(id, "", Change::Delete)
     }
 
-    pub(crate) fn resolve_review(&mut self, id: &str, resolved: bool) -> Option<()> {
+    pub fn resolve_review(&mut self, id: &str, resolved: bool) -> Option<()> {
         self.review_event(
             id,
             "",

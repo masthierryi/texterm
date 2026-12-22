@@ -119,7 +119,7 @@ pub fn row_height_in(ctx: &egui::Context) -> f32 {
         })
 }
 
-pub(crate) fn active_style(ui: &Ui) -> ActiveStyle {
+pub fn active_style(ui: &Ui) -> ActiveStyle {
     active_style_in(ui.ctx())
 }
 

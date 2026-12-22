@@ -43,7 +43,7 @@ pub(super) fn caption(
         numbered(name, n, s)
     }
 }
-pub(crate) fn reference(
+pub fn reference(
     cmd: &str,
     keys: &str,
     labels: &HashMap<String, LabelTarget>,

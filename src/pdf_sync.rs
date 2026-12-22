@@ -122,7 +122,7 @@ fn locate_word(
 }
 
 /// Source to PDF.
-pub(crate) fn find_in_pdf(
+pub fn find_in_pdf(
     index: &Index,
     buffer: &DocumentBuffer,
     (line, column, line_length, word): (usize, usize, usize, String),

@@ -6,7 +6,7 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 
 /// Drops `.` and resolves `..` without touching the disk.
-pub(crate) fn normalize(path: &Path) -> PathBuf {
+pub fn normalize(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {
@@ -50,7 +50,7 @@ pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
 
 /// Collaboration never follows links, including Windows junctions. The
 /// final component may be absent, but its physical parent must exist.
-pub(crate) fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+pub fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let mut path = root.to_owned();
     let mut parts = relative.components().peekable();
     while let Some(component) = parts.next() {
@@ -80,7 +80,7 @@ pub(crate) fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf>
     canonical_source(root, &path)
 }
 
-pub(crate) fn same_source(a: &Path, b: &Path) -> bool {
+pub fn same_source(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 

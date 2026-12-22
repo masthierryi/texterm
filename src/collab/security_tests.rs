@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
+use std::path::Path;
 use tokio_tungstenite::{
     WebSocketStream, client_async,
     tungstenite::{
@@ -319,3 +320,22 @@ async fn host_confirmation_and_rotation_disconnect_idle_and_waiting_sessions() -
 }
 
 mod tree_tests;
+
+#[test]
+fn private_save_confined_to_project() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root)?;
+    let root = root.canonicalize()?;
+    let text = "ç ã é 😀\nSHUTDOWN";
+    let project = Project::open(&root, &root.join(".texterm"), false, false)?;
+    let server = Server::new(project, Default::default())?;
+    let save = |path: &Path| {
+        server.save_project_file(&root, &serde_json::to_string(&(path, text)).unwrap())
+    };
+    let file = root.join("ç ã é 😀.tex");
+    save(&file)?;
+    assert_eq!(std::fs::read_to_string(file)?, text);
+    assert!(save(&root.join("../outside.tex")).is_err());
+    Ok(())
+}

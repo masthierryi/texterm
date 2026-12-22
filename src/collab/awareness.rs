@@ -1,7 +1,7 @@
 //! Session-only presence. Keep LF scalar offsets for older peers, but anchor
 //! live cursors to Yrs items so edits and awareness can arrive independently.
 use super::{Frame, FrameKind};
-use crate::editor::buffer::DocumentBuffer;
+use crate::editor::buffer::{DocumentBuffer, replica::author_name};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -12,21 +12,8 @@ use yrs::StickyIndex;
 const PERIOD: Duration = Duration::from_millis(67);
 const TTL: Duration = Duration::from_secs(8);
 
-pub(crate) fn sanitize(name: &str) -> String {
-    let text: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric() || " -_.".contains(*c))
-        .take(24)
-        .collect();
-    if text.trim().is_empty() {
-        "Guest".into()
-    } else {
-        text.trim().to_owned()
-    }
-}
-
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
-pub(crate) struct Cursor {
+pub struct Cursor {
     pub display_name: String,
     pub accent: [u8; 3],
     pub file_id: Option<String>,
@@ -85,9 +72,9 @@ impl Cursor {
     }
 }
 
-pub(super) fn relay(id: u64, mut frame: Frame) -> Option<Frame> {
+pub fn relay(id: u64, mut frame: Frame) -> Option<Frame> {
     let mut cursor: Cursor = serde_json::from_slice(&frame.payload).ok()?;
-    cursor.display_name = sanitize(&cursor.display_name);
+    cursor.display_name = author_name(&cursor.display_name);
     if cursor.file_id.as_ref().is_some_and(|k| k.len() > 128) {
         return None;
     }
@@ -95,7 +82,7 @@ pub(super) fn relay(id: u64, mut frame: Frame) -> Option<Frame> {
     frame.transfer_id = Some(id);
     Some(frame)
 }
-pub(super) fn departed(id: u64) -> Frame {
+pub fn departed(id: u64) -> Frame {
     Frame {
         kind: FrameKind::Awareness,
         transfer_id: Some(id),
@@ -104,7 +91,7 @@ pub(super) fn departed(id: u64) -> Frame {
 }
 
 #[derive(Default)]
-pub(super) struct Presence {
+pub struct Presence {
     last: Option<(Instant, Cursor)>,
     peers: HashMap<u64, (Instant, Cursor)>,
 }
@@ -137,7 +124,7 @@ impl Presence {
         if frame.payload.is_empty() {
             self.peers.remove(&id);
         } else if let Ok(mut c) = serde_json::from_slice::<Cursor>(&frame.payload) {
-            c.display_name = sanitize(&c.display_name);
+            c.display_name = author_name(&c.display_name);
             self.peers.insert(id, (now, c));
         }
     }
@@ -241,7 +228,7 @@ fn throttled_presence_clamps_out_of_order_offsets_and_expires() {
         (shown[0].cursor, shown[0].selection),
         (b.len(), Some(b.len()))
     );
-    assert_eq!(sanitize(&"é".repeat(90)).chars().count(), 24);
+    assert_eq!(author_name(&"é".repeat(90)).chars().count(), 24);
     p.expire(now + TTL);
     assert_eq!(p.count(), 1);
     p.receive(now, frame);

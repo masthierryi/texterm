@@ -137,7 +137,7 @@ struct LayoutKey {
     kind: BufferKind,
 }
 
-use crate::editor::heights::HeightMap;
+use super::heights::{CoveredLines, HeightMap};
 
 // Unmeasured lines occupy one row. Shape only the visible window and overscan.
 #[derive(Default)]
@@ -289,10 +289,10 @@ impl Viewport {
         view: &Projection,
         range: Range<usize>,
         font: &FontId,
-        cards: &[crate::preview::renderer::Card],
+        covered: &[CoveredLines],
     ) -> Arc<Galley> {
         let mut changed = false;
-        for card in cards {
+        for card in covered {
             let start = view.display_line(card.start);
             let end = view.display_line(card.end);
             let height = self.map.block_line(end, start, end, card.height);
@@ -316,7 +316,7 @@ impl Viewport {
                 changed = true;
             }
             self.map.set(end, height);
-            self.extent = self.extent.max(card.width());
+            self.extent = self.extent.max(card.width);
         }
         if let Some((old, galley)) = &self.window
             && old == &range
@@ -340,8 +340,8 @@ impl Viewport {
         merged.keep_trailing_whitespace = true;
         for line in range.clone() {
             let source = view.source_line(line);
-            let height = cards
-                .get(cards.partition_point(|c| c.end < source))
+            let height = covered
+                .get(covered.partition_point(|c| c.end < source))
                 .filter(|c| c.start <= source)
                 .map(|c| {
                     self.map.block_line(

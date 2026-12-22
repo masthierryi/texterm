@@ -39,7 +39,7 @@ pub struct Comment {
 }
 
 impl Metadata {
-    pub(super) fn validate(&self) -> io::Result<()> {
+    pub fn validate(&self) -> io::Result<()> {
         let mut paths = HashSet::new();
         for (id, path) in &self.files {
             if id.is_empty()
@@ -62,7 +62,7 @@ impl Metadata {
 }
 
 /// All mutable project state lives behind the same lock as command sequencing.
-pub(super) struct Project {
+pub struct Project {
     pub id: String,
     pub isolated: bool,
     pub boundary: Boundary,
@@ -232,7 +232,7 @@ fn project_id(root: &Path) -> io::Result<String> {
 
 /// Called only while holding the original project's exclusive lease. Reviews
 /// live in Metadata. Bundles are the only separate objects in this format.
-pub(super) fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
+pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     use crate::files::paths::confined_path;
     if let Some(dir) = explicit {
         return Ok(dir);

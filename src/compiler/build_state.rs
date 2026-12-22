@@ -49,7 +49,7 @@ fn visit(
     Ok(())
 }
 
-pub(crate) struct Sidecar {
+pub struct Sidecar {
     root: PathBuf,
     backup: Option<TempDir>,
     files: BTreeMap<PathBuf, u64>,
@@ -158,7 +158,7 @@ fn cleanup_truncated(path: &Path, prior: u64) {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-pub(crate) struct Sources(BTreeMap<String, Snapshot>);
+pub struct Sources(BTreeMap<String, Snapshot>);
 
 impl Sources {
     pub fn capture(&mut self, path: &Path, text: &str) {
@@ -204,7 +204,7 @@ impl Pointers {
     }
 }
 
-pub(crate) fn active(root: &Path) -> Option<(Sources, bool)> {
+pub fn active(root: &Path) -> Option<(Sources, bool)> {
     let state = root.join(STATE);
     let pointers = Pointers::read(&state)?;
     let build = pointers.active();
@@ -216,7 +216,7 @@ pub(crate) fn active(root: &Path) -> Option<(Sources, bool)> {
 // Defer retirement until the UI has released that pair, including its map.
 static VIEWED: Mutex<BTreeMap<PathBuf, (usize, bool)>> = Mutex::new(BTreeMap::new());
 
-pub(crate) struct Revision {
+pub struct Revision {
     pub main: PathBuf,
     pub dir: PathBuf,
 }
@@ -270,7 +270,7 @@ impl Drop for Revision {
     }
 }
 
-pub(crate) fn viewer(main: &Path) -> Option<PathBuf> {
+pub fn viewer(main: &Path) -> Option<PathBuf> {
     let root = crate::compiler::runner::build_directory(main).ok()?;
     let path = root
         .join(main.file_name()?)
@@ -297,7 +297,7 @@ fn stamp(path: &Path) -> io::Result<Stamp> {
     let meta = path.metadata()?;
     Ok((meta.modified()?, meta.len()))
 }
-pub(crate) fn clear_scratch(path: &Path) -> io::Result<()> {
+pub fn clear_scratch(path: &Path) -> io::Result<()> {
     let mut pending = SCRATCH.lock().unwrap();
     pending.remove(path);
     match fs::remove_file(path) {
@@ -318,7 +318,7 @@ fn unchanged_locked(path: &Path) -> bool {
         .is_some_and(|old| stamp(path).as_ref().ok() == Some(old))
 }
 
-pub(crate) fn shutdown() {
+pub fn shutdown() {
     retry_locked();
     for (path, old) in std::mem::take(&mut *SCRATCH.lock().unwrap()) {
         if stamp(&path).ok() == Some(old) {
@@ -333,7 +333,7 @@ fn retire(path: PathBuf, remove: impl FnOnce(&Path) -> io::Result<()>) {
         LOCKED.lock().unwrap().push(path);
     }
 }
-pub(crate) fn retry_locked() {
+pub fn retry_locked() {
     let pending = std::mem::take(&mut *LOCKED.lock().unwrap());
     for path in pending {
         retire(path.clone(), |p| fs::remove_file(p));
@@ -377,7 +377,7 @@ fn remove_pair(dir: &Path) {
 // Publication needs a complete gzip stream and trailer, not a full node
 // index. Input names can use the engine's native encoding on Windows.
 /// Read only a complete, bounded pair from the private host job directory.
-pub(crate) fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
+pub fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     checked_pair(
         output.with_extension("pdf"),
         output.with_extension("synctex.gz"),
@@ -385,7 +385,7 @@ pub(crate) fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>
     )
 }
 
-pub(crate) fn checked_pair(pdf: PathBuf, map: PathBuf, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
+pub fn checked_pair(pdf: PathBuf, map: PathBuf, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut remaining = cap;
     for path in [&pdf, &map] {
         let meta = path.symlink_metadata()?;
@@ -409,12 +409,7 @@ pub(crate) fn checked_pair(pdf: PathBuf, map: PathBuf, cap: u64) -> io::Result<(
     Ok((fs::read(pdf)?, fs::read(map)?))
 }
 
-pub(crate) fn install_guest(
-    main: &Path,
-    sources: &Sources,
-    pdf: &[u8],
-    map: &[u8],
-) -> io::Result<()> {
+pub fn install_guest(main: &Path, sources: &Sources, pdf: &[u8], map: &[u8]) -> io::Result<()> {
     let directory = crate::compiler::runner::build_directory(main)?;
     fs::create_dir_all(&directory)?;
     let output = directory.join(main.file_name().ok_or(io::ErrorKind::InvalidInput)?);
@@ -545,7 +540,7 @@ impl Replacement {
     }
 }
 
-pub(crate) struct Publication {
+pub struct Publication {
     generation: TempDir,
     aliases: Vec<Replacement>,
     project_pdf: PathBuf,
@@ -662,12 +657,12 @@ impl Publication {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
 
-    pub(crate) fn pair(output: &Path, name: &str) -> io::Result<()> {
+    pub fn pair(output: &Path, name: &str) -> io::Result<()> {
         let mut pdf = format!("%PDF-1.4\n%{name}\n");
         let mut offsets = Vec::new();
         for object in [

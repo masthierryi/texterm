@@ -28,8 +28,8 @@ struct Node {
 }
 #[derive(Default)]
 pub struct Index {
-    pub(crate) sources: build_state::Sources,
-    pub(crate) has_errors: bool,
+    pub sources: build_state::Sources,
+    pub has_errors: bool,
     map: PathBuf,
     modified: Option<std::time::SystemTime>,
     files: HashMap<usize, PathBuf>,
@@ -106,7 +106,7 @@ impl Index {
         modified(&self.map) != self.modified || modified(path) > self.modified
     }
 
-    pub(crate) fn load_revision(
+    pub fn load_revision(
         revision: &build_state::Revision,
         root: Option<&Path>,
     ) -> io::Result<Self> {
