@@ -90,6 +90,10 @@ ui_font_size = 14.0
 language = "auto"
 # List every option in Settings, not only the common ones
 advanced_settings = false
+
+# zotero.org library. Without a key, the Zotero on this computer is used
+zotero_user = ""
+zotero_key = ""
 editor_font_size = 14.0
 editor_font_family = "Iosevka" # monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -590,6 +594,8 @@ pub struct Config {
     pub ui_font_size: f32,
     pub language: String,
     pub advanced_settings: bool,
+    pub zotero_user: String,
+    pub zotero_key: String,
     #[serde(alias = "font_size")]
     pub editor_font_size: f32,
     #[serde(alias = "font_family")]
@@ -745,6 +751,8 @@ impl Default for Config {
             ui_font_size: 14.0,
             language: "auto".into(),
             advanced_settings: false,
+            zotero_user: String::new(),
+            zotero_key: String::new(),
             editor_font_size: 14.0,
             editor_font_family: "Iosevka".into(),
             bg_color: None,

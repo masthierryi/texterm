@@ -30,10 +30,12 @@ impl Texterm {
     }
 
     pub(super) fn choose_folder(&mut self) {
-        if let Some(root) = crate::desktop::file_dialog()
-            .set_title(&self.strings.folder)
-            .pick_folder()
-        {
+        let root = self.tools.new_project.take().or_else(|| {
+            crate::desktop::file_dialog()
+                .set_title(&self.strings.folder)
+                .pick_folder()
+        });
+        if let Some(root) = root {
             self.open_folder(root, false);
         }
     }

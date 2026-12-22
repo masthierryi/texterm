@@ -192,6 +192,65 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     Some((value, i + 1))
 }
 
+/// Whether the preamble loads a package, alone or in a list.
+pub fn has_package(text: &str, name: &str) -> bool {
+    static LOAD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}")
+            .unwrap()
+    });
+    let code = strip_comments(text);
+    LOAD.captures_iter(&code)
+        .any(|found| found[1].split(',').any(|package| package.trim() == name))
+}
+
+/// The byte where a new `\\usepackage` line goes: after the last one, or after
+/// the class. `None` when the text has no preamble.
+pub fn package_position(text: &str) -> Option<usize> {
+    let end = text.find("\\begin{document}").unwrap_or(text.len());
+    let preamble = &text[..end];
+    let after_line = |at: usize| text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+    let class = preamble.find("\\documentclass")?;
+    let last = preamble
+        .match_indices("\\usepackage")
+        .map(|(at, _)| at)
+        .filter(|at| {
+            let line = preamble[..*at].rfind('\n').map_or(0, |n| n + 1);
+            !preamble[line..*at].contains('%')
+        })
+        .last();
+    // Options may take several lines, up to the closing brace of the name.
+    let start = last.unwrap_or(class);
+    let close = text[start..].find('}').map_or(start, |n| start + n);
+    Some(after_line(close))
+}
+
+/// The bytes of the innermost of these environments around a position.
+pub fn enclosing(text: &str, at: usize, environments: &[&str]) -> Option<std::ops::Range<usize>> {
+    let ranges = environments.iter().filter_map(|name| {
+        let (open, close) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));
+        let start = text[..at]
+            .rfind(&open)
+            .or_else(|| text[at..].starts_with(&open).then_some(at))?;
+        let end = start + text[start..].find(&close)? + close.len();
+        (at <= end).then_some(start..end)
+    });
+    ranges.min_by_key(std::ops::Range::len)
+}
+
+#[test]
+fn packages_are_added_after_the_last_one() {
+    let text = "\\documentclass[a4paper]{article}\n\\usepackage[\n utf8]{inputenc}\n% \\usepackage{tikz}\n\\begin{document}ç\\end{document}";
+    assert!(has_package(text, "inputenc") && !has_package(text, "tikz"));
+    assert!(has_package("\\usepackage{a, booktabs}", "booktabs"));
+    let at = package_position(text).unwrap();
+    assert!(text[at..].starts_with("% \\usepackage{tikz}"));
+    assert_eq!(package_position("texto"), None);
+    let text = "é \\begin{table}\\begin{tabular}{l}a\\end{tabular}\\end{table} b";
+    let inner = enclosing(text, text.find("}a").unwrap(), &["table", "tabular"]).unwrap();
+    assert!(text[inner].starts_with("\\begin{tabular}"));
+    assert_eq!(enclosing(text, text.len(), &["table"]), None);
+}
+
 #[test]
 fn landmarks_skip_comments_and_keep_nested_braces() {
     let text = "% \\section{Não}\n\\section*[curto]{Introdução à \\emph{ação} 🙂}\\label{sec:ação}\nx \\subsection{B";

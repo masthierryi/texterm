@@ -3,7 +3,10 @@ use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
 use crate::{
     config::Config,
-    editor::keymap::Action::{self, *},
+    editor::keymap::{
+        Action::{self, *},
+        Tool,
+    },
     i18n::Strings,
     keybinds::Bindings,
 };
@@ -59,11 +62,11 @@ pub fn show(
     let mut session = None;
     let mut chosen = None;
     let mut open = false;
-    let groups: [(&str, &[&[Action]]); 6] = [
+    let groups: [(&str, &[&[Action]]); 7] = [
         (
             &s.file_menu,
             &[
-                &[Open, Folder],
+                &[Open, Folder, Action::Tool(Tool::Templates)],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
                 &[Snippets, Keybinds, Themes, Recipes],
@@ -75,10 +78,22 @@ pub fn show(
             &s.edit_menu,
             &[
                 &[Undo, Redo],
-                &[PasteImage, SmartIndent],
+                &[SmartIndent],
                 &[Bold, Italic, TextColor],
                 &[EnableSnippets],
                 &[SetVim(false), SetVim(true)],
+            ],
+        ),
+        (
+            tr("Insert"),
+            &[
+                &[
+                    Action::Tool(Tool::Symbols),
+                    Action::Tool(Tool::Equation),
+                    Action::Tool(Tool::Table),
+                ],
+                &[Action::Tool(Tool::References)],
+                &[PasteImage],
             ],
         ),
         (
@@ -99,7 +114,7 @@ pub fn show(
                 &[SetMain, ClearMain],
             ],
         ),
-        ("Tools", &[]),
+        (tr("Tools"), &[]),
         (
             &s.help_menu,
             &[
@@ -414,6 +429,7 @@ fn collab_menu_order_and_session_items() {
             [
                 &s.file_menu,
                 &s.edit_menu,
+                "Insert",
                 &s.view_menu,
                 &s.latex_menu,
                 "Tools",

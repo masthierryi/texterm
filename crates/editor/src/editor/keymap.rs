@@ -5,8 +5,19 @@ use super::buffer::{BufferKind, DocumentBuffer};
 pub use super::vim::{VimKeyHandler, VimMode};
 use crate::{config::Config, i18n::Strings};
 
+/// The windows of the Insert menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Symbols,
+    Equation,
+    Table,
+    References,
+    Templates,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Tool(Tool),
     Ai,
     Git,
     InlineTrigger,
@@ -93,6 +104,11 @@ pub const COMMANDS: &[Action] = &[
     Action::VersionHistory,
     Action::Open,
     Action::Folder,
+    Action::Tool(Tool::Templates),
+    Action::Tool(Tool::Symbols),
+    Action::Tool(Tool::Equation),
+    Action::Tool(Tool::Table),
+    Action::Tool(Tool::References),
     Action::Find,
     Action::Undo,
     Action::Redo,
@@ -135,6 +151,11 @@ pub const COMMANDS: &[Action] = &[
 impl Action {
     pub fn label(self, strings: &Strings) -> &str {
         match self {
+            Self::Tool(Tool::Symbols) => "Symbols...",
+            Self::Tool(Tool::Equation) => "Equation...",
+            Self::Tool(Tool::Table) => "Table...",
+            Self::Tool(Tool::References) => "Reference...",
+            Self::Tool(Tool::Templates) => "New from template...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
             Self::InlineTrigger => &strings.ai_trigger,
