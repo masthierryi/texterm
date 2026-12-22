@@ -91,6 +91,7 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
             Some(Link { bounds, target })
         })
         .collect();
+    let sheet = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
     let glyphs = text
         .chars()
         .iter()
@@ -105,7 +106,9 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
                             normalized(r.right(), r.top()),
                         )
                     });
-            Some(Glyph { ch, bounds })
+            // Slides hide what comes later by setting it outside the paper.
+            let is_hidden = bounds.is_positive() && !bounds.intersects(sheet);
+            (!is_hidden).then_some(Glyph { ch, bounds })
         })
         .collect();
     Ok((glyphs, links))
@@ -391,6 +394,7 @@ impl PdfView {
                         if pressed {
                             if self.press.is_none()
                                 && inside
+                                && !self.bar.is_some_and(|bar| bar.contains(pos))
                                 && r.rect.contains(pos)
                                 && (button == PointerButton::Primary || !modifiers.alt)
                             {
@@ -446,6 +450,13 @@ impl PdfView {
                             self.pressed_link = None;
                             self.selection = word.map(|(start, length)| {
                                 ((target.page, start), (target.page, start + length - 1))
+                            });
+                            // The same glow as in the text it leads to.
+                            self.pulse = word.and_then(|(start, length)| {
+                                let glyphs = self.text.get(&target.page)?;
+                                let word = glyphs[start..start + length].iter();
+                                let bounds = word.fold(Rect::NOTHING, |all, g| all.union(g.bounds));
+                                Some((target.page, bounds, input.time))
                             });
                             self.inverse = Some(target);
                         }
@@ -636,9 +647,9 @@ impl PdfView {
         self.menu = None;
         self.pulse = None;
         self.sync_message = None;
-        self.subtle = false;
         self.jump = Some(target);
     }
+    /// The step of this frame towards the place of a jump.
     pub(super) fn center_word(&mut self, ui: &Ui, area: Rect, continuous: bool) -> Vec2 {
         let Some(target) = &self.jump else {
             return Vec2::ZERO;
@@ -647,15 +658,6 @@ impl PdfView {
             self.jump = None;
             return Vec2::ZERO;
         };
-        let zoom = self.position.zoom.max(0.001);
-        if self.position.page != target.page
-            && (!continuous || self.position.page.abs_diff(target.page) > 1)
-        {
-            self.position.page = target.page;
-            self.position.ratio = ((target.point.y - area.height() * 0.5 / zoom) / size.y).max(0.);
-            ui.ctx().request_repaint();
-            return Vec2::ZERO;
-        }
         let bounds = match target.bounds {
             Some(r) => Rect::from_min_max(
                 (r.min.to_vec2() / size).to_pos2(),
@@ -665,63 +667,64 @@ impl PdfView {
                 Rect::from_center_size((target.point.to_vec2() / size).to_pos2(), vec2(0.01, 0.015))
             }
         };
-        let offset = |i: usize| {
-            if continuous {
-                self.offsets[i] * zoom + i as f32 * GAP
-            } else {
-                0.
-            }
-        };
+        ui.ctx().request_repaint();
+        let zoom = self.position.zoom;
+        if zoom <= 0. {
+            // Not laid out yet.
+            return Vec2::ZERO;
+        }
+        if !continuous && self.position.page != target.page {
+            self.position.page = target.page;
+            self.position.ratio = 0.;
+        }
         let page = self.position.page;
-        let max_pan = (((if continuous {
+        let width = if continuous {
             self.page_extent.x
         } else {
             size.x
-        }) * zoom
-            - area.width())
-            * 0.5)
-            .max(0.);
-        let last = if continuous {
-            self.sizes.len() - 1
-        } else {
-            page
         };
-        let max_y = offset(last) + (self.sizes[last].y * zoom - area.height()).max(0.);
+        let max_pan = ((width * zoom - area.width()) * 0.5).max(0.);
+        let height = area.height();
+        // The same limits as the layout: a place it never reaches would keep
+        // the page moving.
+        let (low, high) = self.scroll_range(page, zoom, height, continuous);
         let x = ((bounds.center().x - 0.5) * size.x * zoom).clamp(-max_pan, max_pan);
-        let y = (offset(target.page) + bounds.center().y * size.y * zoom - area.height() * 0.5)
-            .clamp(0., max_y);
-        let delta = vec2(
-            x - self.position.pan,
-            y - offset(page) - self.position.ratio * self.sizes[page].y * zoom,
-        );
-        ui.ctx().request_repaint();
+        let y = self.page_top(target.page, zoom, continuous) + bounds.center().y * size.y * zoom
+            - height * 0.5;
+        let now =
+            self.page_top(page, zoom, continuous) + self.position.ratio * self.sizes[page].y * zoom;
+        let delta = vec2(x - self.position.pan, y.clamp(low, high) - now);
         if delta.length() < 1. {
             self.pulse = Some((target.page, bounds, ui.input(|i| i.time)));
             self.jump = None;
-            delta
-        } else {
-            delta * (1. - (-19. * ui.input(|i| i.stable_dt)).exp())
+            return delta;
         }
+        let mut step = delta * (1. - (-19. * ui.input(|i| i.stable_dt)).exp());
+        if delta.y.abs() > height {
+            // A long way starts half a pane from its end.
+            step.y = delta.y - height * 0.5 * delta.y.signum();
+        }
+        step
     }
-    pub(super) fn paint_pulse(&mut self, ui: &Ui, painter: &egui::Painter) {
-        if let Some((page, bounds, time)) = self.pulse {
-            let remaining = (1. - (ui.input(|i| i.time) - time) / 1.4) as f32;
-            if remaining <= 0. {
-                self.pulse = None;
-                return;
-            }
-            if let Some((rect, _, _)) = self.displayed.iter().find(|(_, _, p)| *p == page) {
-                let screen =
-                    RectTransform::from_to(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), *rect);
-                let alpha = if self.subtle { 70. } else { 155. };
-                painter.rect_filled(
-                    screen.transform_rect(bounds),
-                    2.,
-                    Color32::from_rgba_unmultiplied(255, 187, 38, (alpha * remaining) as u8),
-                );
-            }
-            ui.ctx().request_repaint();
+    pub(super) fn paint_pulse(&mut self, ui: &Ui, painter: &egui::Painter, color: [u8; 4]) {
+        let Some((page, bounds, time)) = self.pulse else {
+            return;
+        };
+        let Some(glow) = crate::ui::widgets::jump_glow(ui.input(|i| i.time) - time) else {
+            self.pulse = None;
+            return;
+        };
+        if let Some((rect, _, _)) = self.displayed.iter().find(|(_, _, p)| *p == page) {
+            let screen =
+                RectTransform::from_to(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), *rect);
+            let [r, g, b, a] = color;
+            let color = Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(glow);
+            let word = screen.transform_rect(bounds).expand(2.);
+            painter.rect_filled(word, 3., color);
+            let edge = Color32::from_rgb(r, g, b).gamma_multiply(glow);
+            painter.rect_stroke(word, 3., (1.5, edge), egui::StrokeKind::Outside);
         }
+        ui.ctx().request_repaint();
     }
     fn selected_text(&self, start: TextPoint, end: TextPoint) -> String {
         let mut text = String::new();

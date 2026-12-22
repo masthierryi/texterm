@@ -107,6 +107,7 @@ impl Texterm {
                 ViewerEvent::Action(action) => self.pdf_action(action, ui.ctx()),
                 ViewerEvent::Reload => self.reset_viewer(),
                 ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
+                ViewerEvent::Window => self.action(Action::PdfWindow, ui.ctx()),
                 ViewerEvent::External => {
                     if let Some(path) = path.filter(|path| path.is_file()) {
                         let result = crate::desktop::open(&path);

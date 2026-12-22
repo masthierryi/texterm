@@ -103,8 +103,10 @@ impl Texterm {
         match found {
             Some((target, state)) => {
                 pdf.navigate(Some(jump.main), target);
-                pdf.subtle = true;
                 pdf.sync_message = state;
+                if self.config.synctex_focus_pdf {
+                    self.jumps.focus = Some(PdfView::id());
+                }
             }
             None => self.sync_warning("No PDF match"),
         }
@@ -198,6 +200,9 @@ impl Texterm {
         };
         ctx.memory_mut(|m| m.request_focus(target));
         self.jumps.focus = Some(target);
+        if self.config.pdf_window && self.config.synctex_focus_editor {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+        }
         self.reveal_cursor = true;
         ctx.request_repaint();
     }

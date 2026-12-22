@@ -67,8 +67,8 @@ previous_page = "Left | PageUp"
 scroll_up = "K"
 next_page = "Right | PageDown"
 scroll_down = "J"
-first_page = "gg"
-last_page = "Shift+G"
+first_page = "Home | gg"
+last_page = "End | Shift+G"
 zoom_in = "Plus | Equals"
 zoom_out = "Minus"
 fit_width = "F"
@@ -77,7 +77,7 @@ reset_zoom = "R"
 toggle_recolor = "Shift+I"
 invert_colors = "I | Ctrl+I"
 toggle_mode = "M"
-cheatsheet = "?"
+cheatsheet = ""
 zoom_wheel = "Ctrl+Wheel"
 "#;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,7 +448,16 @@ fn upgrade(existing: &str) -> io::Result<String> {
                 defaults["pdf_viewer"]["invert_colors"].clone(),
             );
         }
-        if remap && table.get("cheatsheet").and_then(|v| v.as_str()) == Some("F3 | ?") {
+        // F11 already opens the cheatsheets from anywhere.
+        // `gg` alone is how the first page was reached before this change.
+        let is_old = table.get("first_page").and_then(|v| v.as_str()) == Some("gg");
+        if is_old {
+            for key in ["first_page", "last_page"] {
+                table.insert(key, defaults["pdf_viewer"][key].clone());
+            }
+        }
+        let help = table.get("cheatsheet").and_then(|v| v.as_str());
+        if is_old && help == Some("?") || remap && help == Some("F3 | ?") {
             table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
         }
         for (page, scroll, key) in [
@@ -790,8 +799,17 @@ fn function_key_layout_migrates_untouched_defaults_only() {
     assert_eq!(keys.chord(Action::Cheatsheets), "F11");
     assert_eq!(keys.chord(Action::SnippetRef), "");
     assert_eq!(keys.chord(Action::KeyRef), "Alt+K");
-    assert_eq!(keys.pdf_chords(PdfAction::Help), "?");
+    assert_eq!(keys.pdf_chords(PdfAction::Help), "");
     assert_eq!(upgrade(&upgraded).unwrap(), upgraded);
+    // The key that opened the cheatsheets from the PDF is gone, unless asked for.
+    let old = "[global]\ntoggle_status_bar='F3'\n[pdf_viewer]\nfirst_page='gg'\nlast_page='Shift+G'\ncheatsheet='?'\n";
+    let upgraded = upgrade(old).unwrap();
+    let keys = Bindings::parse(&upgraded).unwrap();
+    assert_eq!(keys.pdf_chords(PdfAction::Help), "");
+    assert_eq!(keys.pdf_chords(PdfAction::Last), "End | Shift+G");
+    let chosen = upgraded.replace("cheatsheet = \"\"", "cheatsheet = \"?\"");
+    assert_ne!(chosen, upgraded);
+    assert_eq!(upgrade(&chosen).unwrap(), chosen);
 }
 
 #[test]

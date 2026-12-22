@@ -477,6 +477,9 @@ impl Index {
     /// Pages where a source line, or the closest one that printed, may be.
     pub fn pages_for(&self, path: &Path, line: usize) -> Vec<usize> {
         let tags = self.tags_of(path);
+        let line = self
+            .document(path)
+            .map_or(line, |document| document.boxes_at(line));
         let nodes = || self.nodes.iter().filter(|n| tags.contains(&n.tag));
         let Some(closest) = nodes().map(|n| n.line.abs_diff(line)).min() else {
             return Vec::new();
@@ -506,7 +509,8 @@ impl Index {
         let index = words
             .partition_point(|w| w.chars.end < position)
             .min(words.len().checked_sub(1)?);
-        let line = words[index].line;
+        let line = words[index].boxes_at;
+        let is_slide = line != words[index].line;
         let mut best: Option<((bool, usize, f32), Destination)> = None;
         for (page, printed) in pages {
             let paired = self.pair(*page, printed);
@@ -520,7 +524,8 @@ impl Index {
                     .nodes
                     .iter()
                     .filter(|n| n.page == *page && n.line == line);
-                let distance = if is_hit {
+                // On a slide shown in steps, the first one with the word.
+                let distance = if is_hit && !is_slide {
                     boxes
                         .map(|n| (n.point - word.bounds.left_bottom()).length())
                         .fold(f32::MAX, f32::min)
@@ -572,6 +577,13 @@ impl Document {
             snapshot,
             is_pinned,
         }
+    }
+
+    /// The line whose boxes hold what is written at `line`.
+    fn boxes_at(&self, line: usize) -> usize {
+        let word = self.words.partition_point(|w| w.line < line);
+        let word = self.words.get(word).filter(|w| w.boxes_at > w.line);
+        word.map_or(line, |w| w.boxes_at)
     }
 
     /// The first printed character of a line, or its start.

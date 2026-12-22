@@ -1007,6 +1007,13 @@ impl Models {
     }
 }
 
+/// How strong the mark of a jump is, some seconds after it: whole for a
+/// moment, so the eye finds it, then fading.
+pub fn jump_glow(seconds: f64) -> Option<f32> {
+    let glow = 1. - ((seconds - 0.7) / 1.5).max(0.) as f32;
+    (glow > 0.).then_some(glow)
+}
+
 pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.floating = true;

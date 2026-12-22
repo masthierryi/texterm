@@ -144,7 +144,10 @@ pdf_fg_match_theme = false
 pdf_bg_match_theme = false
 pdf_status_mode = "theme"
 pdf_view_mode = "single"
-synctex_focus_editor = true
+synctex_focus_editor = true # after a double click on the PDF
+synctex_focus_pdf = false # after a double click on the text
+synctex_color = [255, 32, 144, 120]
+pdf_scrollbar = "hover" # always, hover or hidden
 pdf_invert_colors = false
 pdf_recolor_enabled = false
 pdf_fg_color = [255, 255, 255, 255]
@@ -651,6 +654,10 @@ pub struct Config {
     pub pdf_view_mode: String,
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
+    pub synctex_focus_pdf: bool,
+    /// The mark of a jump, in the text and in the PDF.
+    pub synctex_color: [u8; 4],
+    pub pdf_scrollbar: String,
     pub pdf_invert_colors: bool,
     pub pdf_recolor_enabled: bool,
     pub pdf_fg_color: [u8; 4],
@@ -809,6 +816,9 @@ impl Default for Config {
             pdf_view_mode: "single".into(),
             live_preview_strip: true,
             synctex_focus_editor: true,
+            synctex_focus_pdf: false,
+            synctex_color: [255, 32, 144, 120],
+            pdf_scrollbar: "hover".into(),
             pdf_invert_colors: false,
             pdf_recolor_enabled: false,
             pdf_fg_color: [255, 255, 255, 255],
@@ -1182,6 +1192,7 @@ impl Config {
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
             (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
             (&mut config.pdf_view_mode, &["single", "continuous"]),
+            (&mut config.pdf_scrollbar, &["hover", "always", "hidden"]),
             (&mut config.equation_alignment, &["center", "left"]),
             (&mut config.title_alignment, &["center", "left"]),
             (&mut config.author_alignment, &["center", "left"]),
