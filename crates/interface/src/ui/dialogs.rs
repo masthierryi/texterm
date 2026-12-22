@@ -132,6 +132,18 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
+/// Names one below the other. A long list ends in how many are left.
+pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
+    const SHOWN: usize = 12;
+    let rest = names.len().saturating_sub(SHOWN);
+    for name in names.take(SHOWN) {
+        ui.add(egui::Label::new(format!("•  {name}")).truncate());
+    }
+    if rest > 0 {
+        ui.label(tr("and {} more").replace("{}", &rest.to_string()));
+    }
+}
+
 /// An answer that says what it does. For questions where a wrong click costs
 /// text, a short button is not enough.
 pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {

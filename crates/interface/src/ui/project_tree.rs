@@ -14,6 +14,8 @@ pub enum Request {
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
     Folder,
+    /// The same thing done to several files, in order.
+    Many(Vec<Request>),
 }
 #[derive(Default)]
 pub struct Tree {
@@ -21,12 +23,54 @@ pub struct Tree {
     hosting: bool,
     offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
+    /// The last file clicked, and every file picked with Ctrl or Shift.
     selected: Option<PathBuf>,
+    chosen: std::collections::BTreeSet<PathBuf>,
     focus: bool,
-    clipboard: Option<PathBuf>,
+    clipboard: Vec<PathBuf>,
+    tucked: Tucked,
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
+/// Git's folder and the trash: never part of the project, but shown with the
+/// hidden files. Only what is open is read, because Git keeps thousands.
+#[derive(Default)]
+struct Tucked {
+    entries: Vec<PathBuf>,
+    dirs: std::collections::HashSet<PathBuf>,
+    read: Option<(std::time::Instant, usize)>,
+}
+impl Tucked {
+    fn update(&mut self, root: &Path, expanded: &std::collections::HashSet<PathBuf>) {
+        let limit = std::time::Duration::from_secs(2);
+        let is_new = |(at, open): (std::time::Instant, usize)| {
+            at.elapsed() < limit && open == expanded.len()
+        };
+        if self.read.is_some_and(is_new) {
+            return;
+        }
+        *self = Self {
+            read: Some((std::time::Instant::now(), expanded.len())),
+            ..Default::default()
+        };
+        let folders = crate::project::IGNORED_FOLDERS.map(|name| root.join(name));
+        let mut waiting: Vec<PathBuf> = folders.into_iter().rev().filter(|p| p.is_dir()).collect();
+        while let Some(path) = waiting.pop() {
+            if path.is_dir() && !path.is_symlink() {
+                if expanded.contains(&path)
+                    && let Ok(inside) = std::fs::read_dir(&path)
+                {
+                    let mut inside: Vec<_> = inside.flatten().map(|file| file.path()).collect();
+                    inside.sort_unstable_by(|a, b| b.cmp(a));
+                    waiting.extend(inside);
+                }
+                self.dirs.insert(path.clone());
+            }
+            self.entries.push(path);
+        }
+    }
+}
+
 fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool) -> bool {
     !(hide_build && !dir && crate::project::build_file(relative))
         && relative.iter().all(|name| {
@@ -67,29 +111,67 @@ impl Tree {
         egui::Id::new("project_tree_focus")
     }
 
+    /// What an action on `path` applies to: every chosen file when it is one
+    /// of them. A folder already takes what is inside it.
+    pub fn picked(&self, path: &Path) -> Vec<PathBuf> {
+        if !self.chosen.contains(path) {
+            return vec![path.to_owned()];
+        }
+        let is_inside = |p: &Path| p.ancestors().skip(1).any(|dir| self.chosen.contains(dir));
+        let chosen = self.chosen.iter();
+        chosen.filter(|p| !is_inside(p)).cloned().collect()
+    }
+
+    /// Ctrl adds or removes one file, Shift takes all from the last click on.
+    /// `rows` are the files on screen, from top to bottom.
+    fn choose(&mut self, path: &Path, modifiers: egui::Modifiers, rows: &[&PathBuf]) {
+        if modifiers.shift
+            && let Some(from) = &self.selected
+            && let Some(a) = rows.iter().position(|row| *row == from)
+            && let Some(b) = rows.iter().position(|row| *row == path)
+        {
+            let range = &rows[a.min(b)..=a.max(b)];
+            self.chosen = range.iter().map(|row| (*row).clone()).collect();
+            return;
+        }
+        if !modifiers.command {
+            self.chosen.clear();
+        }
+        if !self.chosen.remove(path) {
+            self.chosen.insert(path.to_owned());
+        }
+        self.selected = Some(path.to_owned());
+    }
+
     fn transfer(&mut self, key: egui::Key, path: &Path, dir: bool, root: bool) -> Option<Request> {
         if self.hosting {
             return None;
         }
-        let (source, destination) = match key {
+        let copies: Vec<(PathBuf, PathBuf)> = match key {
             egui::Key::C if !root => {
-                self.clipboard = Some(path.to_owned());
+                self.clipboard = self.picked(path);
                 return None;
             }
-            egui::Key::D if !root => (path.to_owned(), path.parent()?),
+            egui::Key::D if !root => {
+                let beside = |p: PathBuf| Some((p.clone(), p.parent()?.to_owned()));
+                self.picked(path).into_iter().filter_map(beside).collect()
+            }
             egui::Key::V => {
-                let source = self.clipboard.clone()?;
-                let destination = if dir && source != path {
+                let is_source = self.clipboard.iter().any(|source| source == path);
+                let destination = if dir && !is_source {
                     path
                 } else {
                     path.parent()?
                 };
-                (source, destination)
+                let sources = self.clipboard.iter().cloned();
+                sources.map(|p| (p, destination.to_owned())).collect()
             }
             _ => return None,
         };
-        self.expanded.insert(destination.to_owned());
-        Some(Request::CopyInto(source, destination.to_owned()))
+        self.expanded
+            .extend(copies.iter().map(|(_, to)| to.clone()));
+        let copy = |(from, to)| Request::CopyInto(from, to);
+        together(copies.into_iter().map(copy).collect())
     }
 
     pub fn shortcut(&mut self, ctx: &egui::Context, project: &Project) -> Option<Request> {
@@ -104,6 +186,11 @@ impl Tree {
                 let key = match event {
                     Event::Copy => Key::C,
                     Event::Paste(_) => Key::V,
+                    Event::Key {
+                        key: Key::Delete,
+                        pressed: true,
+                        ..
+                    } => Key::Delete,
                     Event::Key {
                         key: key @ (Key::C | Key::V | Key::D),
                         pressed: true,
@@ -122,6 +209,12 @@ impl Tree {
                     .clone()
                     .filter(|p| project.entries.contains(p))
                     .unwrap_or_else(|| root.clone());
+                if key == Key::Delete {
+                    if &path != root {
+                        self.begin(Operation::Delete, &path, String::new());
+                    }
+                    return false;
+                }
                 request = self.transfer(
                     key,
                     &path,
@@ -163,6 +256,11 @@ impl Tree {
                 &s.clear_main,
             ],
         );
+        let is_group = !root && self.picked(path).len() > 1;
+        if is_group {
+            let count = self.picked(path).len().to_string();
+            ui.weak(tr("{} selected").replace("{}", &count));
+        }
         for (op, label) in [
             (Operation::File, &s.new_file),
             (Operation::Folder, &s.new_folder),
@@ -170,7 +268,7 @@ impl Tree {
             (Operation::Delete, &s.delete),
         ] {
             let create = matches!(op, Operation::File | Operation::Folder);
-            if !create && root {
+            if !create && root || is_group && op != Operation::Delete {
                 continue;
             }
             let enabled =
@@ -199,11 +297,11 @@ impl Tree {
             (egui::Key::V, &s.tree_paste),
             (egui::Key::D, &s.duplicate),
         ] {
-            if root && key != egui::Key::V {
+            if root && key != egui::Key::V || is_group && key == egui::Key::V {
                 continue;
             }
             ui.add_enabled_ui(
-                !self.hosting && (key != egui::Key::V || self.clipboard.is_some()),
+                !self.hosting && (key != egui::Key::V || !self.clipboard.is_empty()),
                 |ui| {
                     if super::widgets::item(ui, label).clicked() {
                         *request = self.transfer(key, path, dir, root);
@@ -213,7 +311,7 @@ impl Tree {
                 },
             );
         }
-        if !dir && crate::project::tex(path) {
+        if !is_group && !dir && crate::project::tex(path) {
             if super::widgets::item(ui, &s.set_main).clicked() {
                 *request = Some(Request::Main(Some(path.to_owned())));
                 ui.close();
@@ -241,25 +339,53 @@ impl Tree {
 
     fn drop_on(&mut self, r: &egui::Response, dir: &Path, req: &mut Option<Request>) {
         if !self.offline
-            && let Some(src) = r.dnd_release_payload::<PathBuf>()
-            && src.parent() != Some(dir)
-            && !dir.starts_with(src.as_path())
+            && let Some(dragged) = r.dnd_release_payload::<PathBuf>()
         {
-            self.expanded.insert(dir.into());
-            *req = Some(Request::Edit(
-                Operation::Rename,
-                (*src).clone(),
-                src.file_name().unwrap().to_string_lossy().into_owned(),
-                Some(dir.into()),
-            ));
+            let sources = self.picked(&dragged).into_iter();
+            let sources = sources.filter(|p| p.parent() != Some(dir) && !dir.starts_with(p));
+            let moves: Vec<_> = sources.map(|p| move_into(p, dir)).collect();
+            if !moves.is_empty() {
+                self.expanded.insert(dir.into());
+                *req = together(moves);
+            }
         }
     }
     fn filters(&mut self, button: &egui::Response, c: &mut crate::config::Config) {
         super::widgets::dropdown(button).show(|ui| {
             super::widgets::dropdown_spacing(ui);
-            super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
-            super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
+            self.filter_rows(ui, c);
         });
+    }
+
+    fn filter_rows(&mut self, ui: &mut Ui, c: &mut crate::config::Config) {
+        super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
+        super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
+    }
+
+    /// The menu of a file in Git's folder or in the trash.
+    fn tucked_actions(
+        &mut self,
+        ui: &mut Ui,
+        s: &Strings,
+        root: &Path,
+        path: &Path,
+        request: &mut Option<Request>,
+    ) {
+        super::widgets::popup_width(ui, &[tr("Put back in the project"), &s.reveal_file]);
+        // The trash holds one folder for each deletion.
+        let from = path.strip_prefix(root).unwrap_or(path).components();
+        let is_deleted = from.count() > 2 && !path.starts_with(root.join(".git"));
+        if is_deleted
+            && !self.hosting
+            && super::widgets::item(ui, tr("Put back in the project")).clicked()
+        {
+            *request = Some(move_into(path.to_owned(), root));
+            ui.close();
+        }
+        if super::widgets::item(ui, &s.reveal_file).clicked() {
+            *request = Some(Request::Reveal(path.to_owned()));
+            ui.close();
+        }
     }
 
     fn reveal_target(&self, p: &Project, root: &Path) -> PathBuf {
@@ -511,10 +637,22 @@ impl Tree {
             self.tool_row(ui, s, p, root, c, &mut request);
         }
         let icons = super::file_icons::resolve(c);
-        egui::ScrollArea::both().show(ui, |ui| {
+        let tucked = if self.show_hidden {
+            self.tucked.update(root, &self.expanded);
+            std::mem::take(&mut self.tucked)
+        } else {
+            Tucked::default()
+        };
+        // The bars stay at the edges of the panel, not under the last file.
+        let scroll = egui::ScrollArea::both().auto_shrink(false);
+        let view = ui.available_rect_before_wrap();
+        scroll.show(ui, |ui| {
             let mut hidden: Option<&Path> = None;
+            let mut rows: Vec<&PathBuf> = Vec::new();
+            let mut picked: Option<&Path> = None;
             let deleted = repo.map_or(&[][..], |r| r.deleted.as_slice());
-            for (path, missing) in tree_rows(&p.entries, deleted) {
+            let first = tucked.entries.iter().map(|path| (path, false));
+            for (path, missing) in first.chain(tree_rows(&p.entries, deleted)) {
                 let Ok(relative) = path.strip_prefix(root) else {
                     continue;
                 };
@@ -525,15 +663,20 @@ impl Tree {
                     continue;
                 }
                 hidden = None;
-                let dir = p.dirs.contains(path);
+                let is_tucked = crate::project::IGNORED_FOLDERS
+                    .iter()
+                    .any(|name| relative.starts_with(name));
+                let dir = p.dirs.contains(path) || tucked.dirs.contains(path);
                 let row_height = super::widgets::row_height(ui);
                 let visible = ui.is_rect_visible(egui::Rect::from_min_size(
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), row_height),
                 ));
-                if !tree_visible(relative, dir, self.show_hidden, c.hide_build_files) {
+                if !is_tucked && !tree_visible(relative, dir, self.show_hidden, c.hide_build_files)
+                {
                     continue;
                 }
+                rows.push(path);
                 let build = !dir && visible && crate::project::build_file(path);
                 let expanded = self.expanded.contains(path);
                 if dir && !expanded {
@@ -581,7 +724,7 @@ impl Tree {
                     colors,
                     depth,
                     dir.then_some(expanded),
-                    r.contains_pointer() || self.selected.as_ref() == Some(path),
+                    r.contains_pointer() || self.chosen.contains(path),
                 );
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
@@ -603,6 +746,11 @@ impl Tree {
                         colors.warning,
                     );
                 }
+                ui.painter().galley(
+                    left + egui::vec2(icon_width + 6., -text.size().y / 2.),
+                    text,
+                    if is_tucked { colors.soft } else { colors.fg },
+                );
                 if let Some(code) = status {
                     let color = match code {
                         'U' | 'D' => colors.error,
@@ -619,23 +767,31 @@ impl Tree {
                     } else {
                         code.to_string()
                     };
-                    ui.painter().text(
-                        left + egui::vec2(
-                            icon_width + text.size().x + ui.spacing().item_spacing.x + 6.,
-                            0.,
-                        ),
-                        egui::Align2::LEFT_CENTER,
-                        tag,
-                        egui::FontId::monospace(c.ui_font_size),
-                        color,
-                    );
+                    // At the right edge of the panel, over names that reach it.
+                    let font = egui::FontId::monospace(c.ui_font_size);
+                    let tag = ui.painter().layout_no_wrap(tag, font, color);
+                    let right = rect.right().min(view.right()) - 8.;
+                    let corner = egui::pos2(right - tag.size().x, pos.y - tag.size().y / 2.);
+                    let ground = if has_shell { colors.panel } else { colors.bg };
+                    let place =
+                        egui::Rect::from_min_size(corner, tag.size()).expand2([4., 0.].into());
+                    ui.painter().rect_filled(place, 2., ground);
+                    ui.painter().galley(corner, tag, color);
                 }
-                ui.painter().galley(
-                    left + egui::vec2(icon_width + 6., -text.size().y / 2.),
-                    text,
-                    colors.fg,
-                );
                 if missing {
+                    continue;
+                }
+                if is_tucked {
+                    if r.clicked() || r.secondary_clicked() {
+                        focus.request_focus();
+                        self.choose(path, Default::default(), &[]);
+                    }
+                    if r.clicked() && !dir {
+                        request = Some(Request::Open(path.clone()));
+                    } else if r.clicked() && !self.expanded.remove(path) {
+                        self.expanded.insert(path.clone());
+                    }
+                    r.context_menu(|ui| self.tucked_actions(ui, s, root, path, &mut request));
                     continue;
                 }
                 if !(self.offline || self.hosting && dir) {
@@ -653,9 +809,13 @@ impl Tree {
                         self.edit = None;
                     }
                     focus.request_focus();
-                    self.selected = Some(path.clone());
+                    // The menu of one of the chosen files is about all of them.
+                    if r.clicked() || !self.chosen.contains(path) {
+                        picked = Some(path);
+                    }
                 }
-                if r.clicked() {
+                let modifiers = ui.input(|i| i.modifiers);
+                if r.clicked() && !modifiers.shift && !modifiers.command {
                     if dir {
                         if !self.expanded.remove(path) {
                             self.expanded.insert(path.clone());
@@ -676,7 +836,34 @@ impl Tree {
                     )
                 });
             }
+            if let Some(path) = picked {
+                let is_menu = ui.input(|i| i.pointer.secondary_released());
+                let modifiers = if is_menu {
+                    Default::default()
+                } else {
+                    ui.input(|i| i.modifiers)
+                };
+                self.choose(path, modifiers, &rows);
+            }
+            // Below the last file: the project itself.
+            let rest = ui.available_rect_before_wrap();
+            if !rest.is_positive() {
+                return;
+            }
+            let rest = ui.interact(rest, ui.id().with("rest"), egui::Sense::click());
+            if rest.clicked() || rest.secondary_clicked() {
+                self.chosen.clear();
+                self.selected = Some(root.clone());
+                focus.request_focus();
+            }
+            self.drop_on(&rest, root, &mut request);
+            rest.context_menu(|ui| {
+                self.actions(ui, s, root, true, true, false, &mut request);
+                ui.separator();
+                self.filter_rows(ui, c);
+            });
         });
+        self.tucked = tucked;
         request
     }
     pub fn modal(
@@ -698,12 +885,22 @@ impl Tree {
         }
         if let Some((Operation::Delete, path, _)) = &self.edit {
             use super::dialogs::*;
+            let picked = self.picked(path);
             let modal = modal_shell(ctx, c, "delete", &s.delete, |ui| {
                 modal_callout(ui, c, true, |ui| {
-                    ui.label(
-                        s.delete_confirm
-                            .replace("{path}", &path.display().to_string()),
-                    );
+                    if picked.len() == 1 {
+                        let path = path.display().to_string();
+                        ui.label(s.delete_confirm.replace("{path}", &path));
+                    } else {
+                        let count = tr("{} items").replace("{}", &picked.len().to_string());
+                        ui.label(s.delete_confirm.replace("{path}", &count));
+                        dot_list(ui, picked.iter().map(|p| file_name(p)));
+                    }
+                    let is_locked =
+                        |p: &PathBuf| p.metadata().is_ok_and(|file| file.permissions().readonly());
+                    if picked.iter().any(is_locked) {
+                        ui.label(tr("Something here is marked read-only."));
+                    }
                 });
                 let action = Footer {
                     danger: &s.delete,
@@ -713,12 +910,10 @@ impl Tree {
                 }
                 .modal_footer(ui, c);
                 if action == Some(Choice::Danger) {
-                    request = Some(Request::Edit(
-                        Operation::Delete,
-                        path.clone(),
-                        String::new(),
-                        None,
-                    ));
+                    let delete = |p: &PathBuf| {
+                        Request::Edit(Operation::Delete, p.clone(), String::new(), None)
+                    };
+                    request = together(picked.iter().map(delete).collect());
                 }
                 action.is_some()
             });
@@ -771,6 +966,66 @@ impl Tree {
         }
         request
     }
+}
+
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+fn move_into(path: PathBuf, dir: &Path) -> Request {
+    let name = file_name(&path);
+    Request::Edit(Operation::Rename, path, name, Some(dir.to_owned()))
+}
+
+fn together(mut requests: Vec<Request>) -> Option<Request> {
+    match requests.len() {
+        0 | 1 => requests.pop(),
+        _ => Some(Request::Many(requests)),
+    }
+}
+
+#[test]
+fn several_files_are_chosen_and_changed_together() {
+    use egui::Modifiers;
+    let root = tempfile::tempdir().unwrap();
+    let paths = ["a", "a/ç ã é 🙂.tex", "b.tex", "c.tex", "d.tex"].map(|p| root.path().join(p));
+    let rows: Vec<&PathBuf> = paths.iter().collect();
+    let mut tree = Tree::default();
+    tree.choose(&paths[2], Modifiers::NONE, &rows);
+    tree.choose(&paths[4], Modifiers::COMMAND, &rows);
+    assert_eq!(tree.picked(&paths[2]), [paths[2].clone(), paths[4].clone()]);
+    // Outside the choice, only the file itself.
+    assert_eq!(tree.picked(&paths[3]), [paths[3].clone()]);
+    tree.choose(&paths[4], Modifiers::COMMAND, &rows);
+    assert_eq!(tree.picked(&paths[2]), [paths[2].clone()]);
+    tree.choose(&paths[2], Modifiers::NONE, &rows);
+    tree.choose(&paths[0], Modifiers::SHIFT, &rows);
+    // The folder takes its own file along.
+    assert_eq!(tree.picked(&paths[0]), [paths[0].clone(), paths[2].clone()]);
+    tree.transfer(egui::Key::C, &paths[0], true, false);
+    let Some(Request::Many(copies)) = tree.transfer(egui::Key::V, root.path(), true, true) else {
+        panic!("two copies");
+    };
+    assert_eq!(copies.len(), 2);
+}
+
+#[test]
+fn git_and_the_trash_are_read_only_when_open() {
+    let root = tempfile::tempdir().unwrap();
+    let trash = root.path().join(".texterm-trash");
+    let deleted = trash.join("deleted-1");
+    std::fs::create_dir_all(&deleted).unwrap();
+    std::fs::create_dir(root.path().join(".git")).unwrap();
+    std::fs::write(deleted.join("ç ã é 🙂.tex"), "x").unwrap();
+    let mut tucked = Tucked::default();
+    let mut expanded = std::collections::HashSet::new();
+    tucked.update(root.path(), &expanded);
+    assert_eq!(tucked.entries, [root.path().join(".git"), trash.clone()]);
+    expanded.extend([trash, deleted.clone()]);
+    tucked.update(root.path(), &expanded);
+    assert_eq!(tucked.entries.last(), Some(&deleted.join("ç ã é 🙂.tex")));
+    assert_eq!(tucked.dirs.len(), 3);
 }
 
 #[test]
