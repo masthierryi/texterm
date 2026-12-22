@@ -2,6 +2,7 @@ pub mod ai_panel;
 pub mod dialogs;
 pub(crate) mod diff_view;
 pub mod file_icons;
+pub mod fonts;
 pub mod git_modal;
 pub mod help_modals;
 pub mod history_modal;

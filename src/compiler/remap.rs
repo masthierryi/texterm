@@ -120,7 +120,6 @@ pub struct Remap {
 pub struct Mapped {
     pub line: usize,
     pub chars: Range<usize>,
-    pub is_stale: bool,
     pub confidence: f32,
 }
 
@@ -190,7 +189,6 @@ impl Remap {
         Mapped {
             line,
             chars: start..end,
-            is_stale: self.is_stale,
             confidence,
         }
     }
@@ -229,9 +227,8 @@ mod tests {
             let hit = diff.to_live(start..start + 12);
             assert_eq!(hit.line, 18 + insert - remove);
             assert_eq!(rope.slice(hit.chars.clone()), "convergencia");
-            assert!(hit.is_stale && hit.confidence < 1.);
+            assert!(diff.is_stale && hit.confidence < 1.);
             let back = diff.to_snapshot(hit.chars);
-            assert!(back.is_stale);
             assert_eq!(back.line, 18);
             assert_eq!(back.chars, start..start + 12);
         }

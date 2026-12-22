@@ -141,7 +141,7 @@ impl Job {
         self,
         root: &std::path::Path,
         main: String,
-        revision: &crate::sync::build_state::Revision,
+        revision: &crate::compiler::build_state::Revision,
         cap: u64,
     ) -> io::Result<Published> {
         use std::io::{BufRead, Write};
@@ -161,7 +161,7 @@ impl Job {
         if !sources.contains_key(&main) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let (pdf, map) = crate::sync::build_state::checked_pair(
+        let (pdf, map) = crate::compiler::build_state::checked_pair(
             revision.pdf(),
             revision.dir.join("synctex.gz"),
             cap,
@@ -351,7 +351,7 @@ impl Server {
             if !job.files.contains_key(&name) || !crate::project::tex(&main) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            let revision = crate::sync::build_state::Revision::open(&main)
+            let revision = crate::compiler::build_state::Revision::open(&main)
                 .filter(|rev| rev.dir.ends_with(&id) && id.starts_with("pair-"))
                 .ok_or(io::ErrorKind::NotFound)?;
             let published = job.saved(&root, name, &revision, self.policy.cap())?;
@@ -465,8 +465,8 @@ impl Transfers {
 #[tokio::test]
 async fn saved_host_pair_is_shared_only_through_the_local_pipe() -> io::Result<()> {
     use crate::{
+        compiler::build_state::{self, Publication, Revision, Sources},
         compiler::runner,
-        sync::build_state::{self, Publication, Revision, Sources},
     };
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;

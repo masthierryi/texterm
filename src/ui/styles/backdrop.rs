@@ -32,7 +32,7 @@ fn floating_fill_keeps_labels_opaque() {
             ..Default::default()
         };
         let ctx = egui::Context::default();
-        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Proportional);
         let style = ctx.global_style();
         assert_eq!(style.visuals.text_color().a(), 255);
         assert_eq!(egui::Frame::menu(&style).fill.a(), 255);

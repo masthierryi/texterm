@@ -1,7 +1,4 @@
 //! Double-click jumps between the source and the PDF, on top of SyncTeX.
-pub(crate) mod build_state;
-pub mod remap;
-
 use crate::{
     compiler::synctex::{self, Destination, Index},
     editor::buffer::{BufferKind, DocumentBuffer},

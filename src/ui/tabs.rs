@@ -226,7 +226,7 @@ fn hover_preserves_tab_rects() {
             ui_style: name.into(),
             ..Default::default()
         };
-        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Proportional);
         let draw = |events| {
             let mut rects = Vec::new();
             ctx.run_ui(

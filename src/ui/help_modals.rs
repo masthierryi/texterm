@@ -17,7 +17,7 @@ pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut U
 }
 
 pub fn key_font(size: f32) -> egui::FontId {
-    egui::FontId::new(size, crate::fonts::cheatsheet_family())
+    egui::FontId::new(size, crate::ui::fonts::cheatsheet_family())
 }
 
 pub fn render_key_pill(ui: &mut Ui, text: &str) {

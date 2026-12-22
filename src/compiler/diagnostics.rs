@@ -1,18 +1,9 @@
+use crate::editor::linter::Diagnostic;
 use regex::Regex;
 use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-#[derive(Clone, Debug, PartialEq)]
-pub struct Diagnostic {
-    pub path: Option<PathBuf>,
-    pub line: usize,
-    pub column: usize,
-    pub warning: bool,
-    pub message: String,
-    pub compiler: bool,
-    pub length: usize,
-}
 static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(error|warning):\s*)?(.+?\.(?:tex|sty|cls|bib)):(\d+):(?:(\d+):)?\s*(.*)")
         .unwrap()

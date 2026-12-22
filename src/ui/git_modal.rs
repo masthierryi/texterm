@@ -728,7 +728,7 @@ fn git_modes_fit_minimum_window() {
                 ..Default::default()
             };
             let s = Strings::default();
-            theme::style(&ctx, &c, super::styles::active(&c).default_ui_font().1);
+            crate::ui::styles::apply(&ctx, &c, super::styles::active(&c).default_ui_font().1);
             ctx.global_style_mut(|style| style.animation_time = 0.);
             let mut git = Git::default();
             git.repo = Some(crate::integrations::git::Repository {

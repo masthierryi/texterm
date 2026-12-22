@@ -429,7 +429,7 @@ fn searchable_with_default(
                     |ui, range| {
                         for name in &shown[range] {
                             let family = typefaces
-                                .then(|| crate::fonts::preview(ui.ctx(), name))
+                                .then(|| crate::ui::fonts::preview(ui.ctx(), name))
                                 .flatten();
                             let selected = value.as_str() == name.as_str();
                             let response = super::widgets::described_row(
@@ -1011,7 +1011,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     card(ui, &p, &s.settings_file, |ui| {
         match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
             Some(0) => {
-                if let Some(path) = crate::app::file_dialog()
+                if let Some(path) = crate::desktop::file_dialog()
                     .add_filter("TOML", &["toml"])
                     .set_file_name("texterm-settings.toml")
                     .save_file()
@@ -1029,7 +1029,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 }
             }
             Some(_) => {
-                if let Some(path) = crate::app::file_dialog()
+                if let Some(path) = crate::desktop::file_dialog()
                     .add_filter("TOML", &["toml"])
                     .pick_file()
                 {
@@ -1135,7 +1135,7 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &s.editor_font,
             &mut c.editor_font_family,
             true,
-            crate::fonts::families,
+            crate::ui::fonts::families,
         );
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.editor_font_size, 8.0..=36.0);
@@ -1381,7 +1381,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &mut c.interface_font,
             true,
             Some(&default),
-            crate::fonts::families,
+            crate::ui::fonts::families,
         );
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);

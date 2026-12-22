@@ -2,7 +2,8 @@ mod diffs;
 mod jumps;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
-    compiler::runner::{self, Diagnostic},
+    compiler::runner,
+    editor::linter::Diagnostic,
     keybinds::{self, Bindings},
     project::{Operation, Project},
     ui::{
@@ -91,7 +92,7 @@ pub struct Texterm {
     problems_before_status_hide: Option<bool>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
-    revision: Option<crate::sync::build_state::Revision>,
+    revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
@@ -102,7 +103,7 @@ pub struct Texterm {
     help_banner_expanded: bool,
     bindings: Bindings,
     git: Option<crate::integrations::git::Git>,
-    copilot: Option<crate::editor::copilot::Copilot>,
+    copilot: Option<crate::integrations::copilot::Copilot>,
     chat: Option<ui::ai_panel::Panel>,
     split_drag: Option<Drag>,
     pdf_bounds: Rect,
@@ -241,7 +242,7 @@ impl Texterm {
                 .map(|e| message(&strings.keys_error, "error", &e.to_string()))
         });
         let bindings = keys.unwrap_or_else(|_| Bindings::parse("").unwrap());
-        let (font, ui_font) = crate::fonts::load(ctx, &config);
+        let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
         config.inline_preview &= config.fast_mode_enabled;
         let hints = config.show_hints_on_startup;
         if hints && !first_launch {
@@ -436,7 +437,7 @@ impl Texterm {
             || config.interface_font != self.config.interface_font
             || config.ui_style != self.config.ui_style
         {
-            self.next_fonts = Some(crate::fonts::load(ctx, &config));
+            self.next_fonts = Some(crate::ui::fonts::load(ctx, &config));
         }
         if config.editor_mode != self.config.editor_mode {
             self.vim.reset();
@@ -743,7 +744,7 @@ impl Texterm {
         let buffer = &self.buffers[index];
         let old_path = buffer.path.clone();
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            file_dialog()
+            crate::desktop::file_dialog()
                 .set_title(if ask {
                     &self.strings.save_as
                 } else {
@@ -975,7 +976,7 @@ impl Texterm {
             }
             Pending::Open => {
                 if let Some(path) = self.switch_file.take().or_else(|| {
-                    file_dialog()
+                    crate::desktop::file_dialog()
                         .set_title(&self.strings.open)
                         .add_filter(&self.strings.tex_file_type, &["tex"])
                         .pick_file()
@@ -1304,7 +1305,7 @@ impl Texterm {
                                 pdf.reload();
                             }
                         }
-                        self.revision = crate::sync::build_state::Revision::open(&path);
+                        self.revision = crate::compiler::build_state::Revision::open(&path);
                         if finished.automatic
                             && let Some(rev) = &self.revision
                         {
@@ -2637,7 +2638,10 @@ impl Texterm {
         true
     }
     fn choose_folder(&mut self) {
-        if let Some(root) = file_dialog().set_title(&self.strings.folder).pick_folder() {
+        if let Some(root) = crate::desktop::file_dialog()
+            .set_title(&self.strings.folder)
+            .pick_folder()
+        {
             self.open_folder(root, false);
         }
     }
@@ -4589,7 +4593,7 @@ impl Texterm {
         }
     }
 
-    fn viewed_revision(&self, main: &Path) -> Option<&crate::sync::build_state::Revision> {
+    fn viewed_revision(&self, main: &Path) -> Option<&crate::compiler::build_state::Revision> {
         self.revision.as_ref().filter(|rev| rev.main == main)
     }
 
@@ -5549,7 +5553,7 @@ impl eframe::App for Texterm {
         }
         self.pdf = None;
         self.revision = None;
-        crate::sync::build_state::shutdown();
+        crate::compiler::build_state::shutdown();
         self.history.finish(self.config.history_max_unpinned);
         if let Some(recovery) = &self.recovery {
             recovery.clean_exit();
@@ -5869,7 +5873,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
             self.resolve_document();
         }
         self.check_build();
-        crate::theme::style(
+        crate::ui::styles::apply(
             &ctx,
             self.settings.as_ref().unwrap_or(&self.config),
             self.ui_font.clone(),
@@ -6482,7 +6486,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                 self.notices = Some(warning);
             }
             self.project.main_tex = Some(main.clone());
-            self.revision = crate::sync::build_state::Revision::open(&main);
+            self.revision = crate::compiler::build_state::Revision::open(&main);
             self.sync_index = None;
             self.viewer.selected = None;
             self.show_pdf = self.loaded.pdf;
@@ -6721,43 +6725,8 @@ fn resize_zone(rect: Rect, position: Pos2) -> Option<(ResizeDirection, CursorIco
     Some(zone)
 }
 
-pub(crate) fn file_dialog() -> rfd::FileDialog {
-    let dialog = rfd::FileDialog::new();
-    #[cfg(windows)]
-    if let Some(owner) = DIALOG_OWNER.get() {
-        return dialog.set_parent(&owner);
-    }
-    dialog
-}
-
-#[cfg(windows)]
-#[derive(Clone, Copy)]
-struct DialogOwner(raw_window_handle::Win32WindowHandle);
-#[cfg(windows)]
-impl raw_window_handle::HasDisplayHandle for DialogOwner {
-    fn display_handle(
-        &self,
-    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-        Ok(raw_window_handle::DisplayHandle::windows())
-    }
-}
-#[cfg(windows)]
-impl raw_window_handle::HasWindowHandle for DialogOwner {
-    fn window_handle(
-        &self,
-    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        // Only used on the window thread, between subclass installation and WM_NCDESTROY.
-        Ok(unsafe {
-            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
-                self.0,
-            ))
-        })
-    }
-}
-
 #[cfg(windows)]
 thread_local! {
-    static DIALOG_OWNER: std::cell::Cell<Option<DialogOwner>> = const { std::cell::Cell::new(None) };
     static WINDOW_SCALE:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
     static TREE_FOCUSED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static CLIPBOARD_KEYS:std::cell::RefCell<Vec<Event>>=const{std::cell::RefCell::new(Vec::new())};
@@ -6956,7 +6925,7 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         // Windows calls this on the window thread with the live window handle.
         unsafe {
             if event == WM_NCDESTROY {
-                DIALOG_OWNER.set(None);
+                crate::desktop::set_dialog_owner(None);
                 RemoveWindowSubclass(window, Some(window_proc), id);
             }
             DefSubclassProc(window, event, wparam, lparam)
@@ -6969,7 +6938,7 @@ fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         // eframe creates the HWND on this thread before constructing the app.
         unsafe {
             if SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0) != 0 {
-                DIALOG_OWNER.set(Some(DialogOwner(window)));
+                crate::desktop::set_dialog_owner(Some(window));
             }
         }
     }
@@ -7500,7 +7469,7 @@ mod tests {
             None,
             false,
         );
-        use crate::sync::build_state::{self, Publication, Revision, Sources};
+        use crate::compiler::build_state::{self, Publication, Revision, Sources};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("main.tex");
         fs::write(&path, "saved").unwrap();

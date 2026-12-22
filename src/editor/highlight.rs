@@ -137,7 +137,7 @@ struct LayoutKey {
     kind: BufferKind,
 }
 
-use crate::preview::renderer::HeightMap;
+use crate::editor::heights::HeightMap;
 
 // Unmeasured lines occupy one row. Shape only the visible window and overscan.
 #[derive(Default)]

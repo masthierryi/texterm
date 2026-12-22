@@ -1,6 +1,6 @@
 use super::*;
 use crate::collab::{Project, storage};
-use crate::sync::build_state;
+use crate::compiler::build_state;
 
 #[test]
 fn optional_cloud_hint_and_preflight() -> io::Result<()> {

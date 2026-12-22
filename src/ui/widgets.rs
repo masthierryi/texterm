@@ -1095,7 +1095,7 @@ fn every_row_family_shares_the_style_row_height() {
             ..Default::default()
         };
         let ctx = egui::Context::default();
-        crate::theme::style(&ctx, &c, egui::FontFamily::Proportional);
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Proportional);
         let expected = super::styles::active(&c).row_height(&c);
         let p = crate::theme::palette(&c);
         let mut heights = Vec::new();

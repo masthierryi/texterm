@@ -52,3 +52,48 @@ pub fn reveal(path: &Path) -> io::Result<()> {
         .spawn()?;
     Ok(())
 }
+
+/// System file picker, kept above the main window.
+pub(crate) fn file_dialog() -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new();
+    #[cfg(windows)]
+    if let Some(owner) = DIALOG_OWNER.get() {
+        return dialog.set_parent(&owner);
+    }
+    dialog
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct DialogOwner(raw_window_handle::Win32WindowHandle);
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for DialogOwner {
+    fn display_handle(
+        &self,
+    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for DialogOwner {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // Only used on the window thread, between subclass installation and WM_NCDESTROY.
+        Ok(unsafe {
+            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
+                self.0,
+            ))
+        })
+    }
+}
+
+#[cfg(windows)]
+thread_local! {
+    static DIALOG_OWNER: std::cell::Cell<Option<DialogOwner>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(windows)]
+pub(crate) fn set_dialog_owner(window: Option<raw_window_handle::Win32WindowHandle>) {
+    DIALOG_OWNER.set(window.map(DialogOwner));
+}

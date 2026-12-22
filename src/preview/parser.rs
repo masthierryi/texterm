@@ -1,4 +1,4 @@
-use crate::snippets::context::display_math;
+use crate::latex::display_math;
 use ropey::Rope;
 use std::path::{Path, PathBuf};
 use std::{collections::HashMap, sync::Arc};
@@ -275,7 +275,7 @@ pub(super) fn projected_chars(
     let mut index = 0;
     std::iter::from_fn(move || {
         let start = index;
-        let (glyph, count) = if let Some(accent) = crate::compiler::synctex::accent(chars.clone()) {
+        let (glyph, count) = if let Some(accent) = crate::latex::accent(chars.clone()) {
             chars.nth(accent.1 - 1);
             accent
         } else {
@@ -306,7 +306,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
             break;
         }
         if let Some(rest) = s.strip_prefix('\\') {
-            if let Some((glyph, count)) = crate::compiler::synctex::accent(s.chars()) {
+            if let Some((glyph, count)) = crate::latex::accent(s.chars()) {
                 let mut chars = s.chars();
                 chars.nth(count - 1);
                 s = chars.as_str();
@@ -2045,7 +2045,7 @@ A\columnbreak B\columnbreak C
             );
             if span.len() > 1 {
                 assert_eq!(
-                    crate::compiler::synctex::accent(source.chars()),
+                    crate::latex::accent(source.chars()),
                     Some((glyph, span.len()))
                 );
             }

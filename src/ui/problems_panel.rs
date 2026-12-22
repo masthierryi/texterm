@@ -1,76 +1,11 @@
 use super::widgets;
 use crate::{
-    compiler::runner::Diagnostic,
+    editor::linter::Diagnostic,
     editor::{buffer::DocumentBuffer, folding::Projection},
     i18n::Strings,
     theme::Palette,
 };
 use egui::{Ui, pos2};
-impl Diagnostic {
-    pub fn target(&self, main: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-        let path = self.path.as_ref()?;
-        if path.is_absolute() {
-            return Some(path.clone());
-        }
-        let nested = main
-            .and_then(std::path::Path::parent)
-            .map(|dir| dir.join(path));
-        nested
-            .map(|p| {
-                if !p.is_file() && p.extension().is_none() && p.with_extension("tex").is_file() {
-                    p.with_extension("tex")
-                } else {
-                    p
-                }
-            })
-            .filter(|p| p.is_file() || !path.is_file())
-            .or_else(|| Some(path.clone()))
-    }
-    pub fn position(&self, b: &DocumentBuffer) -> usize {
-        let line = self.line.saturating_sub(1).min(b.rope().len_lines() - 1);
-        b.line_range(line)
-            .start
-            .saturating_add(self.column.saturating_sub(1))
-            .min(b.line_end(line))
-    }
-    fn source<'a>(&self, s: &'a Strings) -> &'a str {
-        if self.compiler {
-            &s.compiler_source
-        } else {
-            &s.lint
-        }
-    }
-    fn severity<'a>(&self, s: &'a Strings) -> &'a str {
-        if self.warning { &s.warning } else { &s.error }
-    }
-
-    fn location(&self, base: Option<&std::path::Path>) -> String {
-        let file = self
-            .path
-            .as_deref()
-            .map(|p| {
-                base.and_then(|root| p.strip_prefix(root).ok())
-                    .unwrap_or(p)
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            })
-            .unwrap_or_default();
-        if self.compiler && self.column == 1 {
-            format!("{file}:{}", self.line)
-        } else {
-            format!("{file}:{}:{}", self.line, self.column)
-        }
-    }
-
-    fn formatted(&self, s: &Strings, base: Option<&std::path::Path>) -> String {
-        format!(
-            "[{}] {}: {}",
-            self.severity(s),
-            self.location(base),
-            self.message.trim()
-        )
-    }
-}
 
 pub fn panel(
     ui: &mut Ui,

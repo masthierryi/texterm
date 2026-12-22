@@ -414,7 +414,7 @@ fn welcome_fits_both_styles() {
             ui_style: id.into(),
             ..Default::default()
         };
-        theme::style(&ctx, &c, crate::fonts::load(&ctx, &c).1);
+        crate::ui::styles::apply(&ctx, &c, crate::ui::fonts::load(&ctx, &c).1);
         let logo = super::help_modals::load_logo(&ctx);
         let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
         for size in [egui::vec2(800., 600.), egui::vec2(1024., 768.)] {

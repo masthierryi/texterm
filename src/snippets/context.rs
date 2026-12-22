@@ -1,21 +1,4 @@
-pub fn display_math(name: &str) -> bool {
-    matches!(
-        name.strip_suffix('*').unwrap_or(name),
-        "equation"
-            | "align"
-            | "alignat"
-            | "flalign"
-            | "eqnarray"
-            | "gather"
-            | "multline"
-            | "displaymath"
-            | "subequations"
-            | "cases"
-            | "dcases"
-            | "rcases"
-    )
-}
-
+use crate::latex::display_math;
 use regex::Regex;
 use ropey::Rope;
 use std::sync::LazyLock;

@@ -886,7 +886,7 @@ impl Collaboration {
     pub(crate) fn uses_host_compile(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.compile)
     }
-    pub(crate) fn publish_saved(&mut self, revision: &crate::sync::build_state::Revision) {
+    pub(crate) fn publish_saved(&mut self, revision: &crate::compiler::build_state::Revision) {
         if let Some(server) = self.server.as_mut().filter(|s| s.compile && !s.guest)
             && let Some(id) = revision.dir.file_name().and_then(|s| s.to_str())
         {
@@ -1423,7 +1423,7 @@ mod tests {
                 ui_style: style.into(),
                 ..Default::default()
             };
-            crate::theme::style(&ctx, &c, egui::FontFamily::Monospace);
+            crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
             let mut draft = "ç ã é 😀".to_string();
             let mut focus = true;
             let mut out = ctx.run_ui(Default::default(), |ui| {

@@ -7,11 +7,11 @@ use super::{
     transport::{Transport, WebSocketTransport},
 };
 use crate::{
-    files::{paths, sha256_hex},
-    sync::{
+    compiler::{
         build_state::{self, Sources},
         remap::GuestRevision,
     },
+    files::{paths, sha256_hex},
     tex_paths,
 };
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};

@@ -1,5 +1,6 @@
+use crate::compiler::build_state;
 use crate::editor::buffer::DocumentBuffer;
-use crate::sync::build_state;
+use crate::latex::accent;
 use egui::Pos2;
 use flate2::read::GzDecoder;
 use std::{
@@ -411,46 +412,6 @@ fn focus_selects_unicode_word() {
     assert!(b.selected().is_empty());
     apply_jump(&mut b, span, true);
     assert_eq!(b.rope().slice(b.selected()).to_string(), "çãé");
-}
-// Decode one TeX accent, retaining the number of source characters it occupied.
-pub(crate) fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
-    if chars.next()? != '\\' {
-        return None;
-    }
-    let command = chars.next()?;
-    let (letters, accented) = match command {
-        '\'' => ("aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
-        '\x60' => ("aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
-        '^' => ("aeiouAEIOU", "âêîôûÂÊÎÔÛ"),
-        '~' => ("anoANO", "ãñõÃÑÕ"),
-        '"' => ("aeiouyAEIOUY", "äëïöüÿÄËÏÖÜŸ"),
-        'c' => ("csCS", "çşÇŞ"),
-        'r' => ("aA", "åÅ"),
-        'v' => ("cszCSZ", "čšžČŠŽ"),
-        _ => return None,
-    };
-    let mut i = 2;
-    let mut base = chars.next()?;
-    if command.is_ascii_alphabetic() && base.is_ascii_alphabetic() {
-        return None; // e.g. \chapter
-    }
-    while matches!(base, ' ' | '\t') {
-        i += 1;
-        base = chars.next()?;
-    }
-    if base == '{' {
-        base = chars.next()?;
-        if chars.next()? != '}' {
-            return None;
-        }
-        i += 2;
-    }
-    let value = letters
-        .chars()
-        .zip(accented.chars())
-        .find(|&(c, _)| c == base)?
-        .1;
-    Some((value, i + 1))
 }
 
 // Both sides use the same tokenizer. Ranges always refer to the original Rope.
