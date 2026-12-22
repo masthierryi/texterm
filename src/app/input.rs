@@ -1,5 +1,6 @@
 //! Keys, commands and what they do.
 use super::*;
+use std::ops::ControlFlow::{self, Break, Continue};
 
 impl Texterm {
     pub(super) fn cancel_figure(&mut self) {
@@ -555,11 +556,107 @@ impl Texterm {
         closed
     }
 
-    pub(super) fn handle_input(&mut self, ctx: &Context) {
+    /// Whether an action opened something that takes over the keyboard.
+    fn dialog_opened(&self) -> bool {
+        self.version_label.is_some()
+            || self.versions.is_some()
+            || self.settings.is_some()
+            || self.info.is_some()
+            || self.tree.query.is_some()
+            || self.pending.is_some()
+            || self.notices.is_some()
+    }
+
+    /// The command bound to a key. Undo and redo also answer while held down.
+    fn shortcut(&self, event: &Event) -> Option<Action> {
+        let vim = self.config.editor_mode == "vim";
+        self.bindings
+            .mode_shortcut(
+                event,
+                vim && !self.vim.allows_formatting(),
+                self.config.inline_preview,
+            )
+            .or_else(|| {
+                if let Event::Key {
+                    repeat: true,
+                    pressed: true,
+                    key: Key::Z | Key::Y,
+                    ..
+                } = event
+                {
+                    let mut initial = event.clone();
+                    if let Event::Key { repeat, .. } = &mut initial {
+                        *repeat = false;
+                    }
+                    self.bindings
+                        .mode_shortcut(
+                            &initial,
+                            vim && !self.vim.allows_formatting(),
+                            self.config.inline_preview,
+                        )
+                        .filter(|a| matches!(a, Action::Undo | Action::Redo))
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn cheatsheet_keys(&mut self, action: Action, ctx: &Context) {
+        let next = ctx.input(|i| {
+            i.events
+                .iter()
+                .find_map(|event| match self.bindings.shortcut(event, false) {
+                    Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
+                    // The unified cheatsheet key closes whichever tab is open.
+                    Some(Action::Cheatsheets) => Some(action),
+                    _ => (self.bindings.pdf_shortcut(
+                        event,
+                        true,
+                        &mut self.pdf.as_mut()?.sequence,
+                        i.time,
+                    ) == Some(PdfAction::Help))
+                    .then_some(Action::PdfRef),
+                })
+        });
+        if let Some(next) = next {
+            self.info = (next != action).then_some(next);
+            if next != action {
+                self.cheatsheet = next;
+            }
+            self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
+            ctx.request_repaint();
+        }
+    }
+
+    fn comparison_keys(&mut self, ctx: &Context) {
+        if ctx.current_pass_index() == 0
+            && let Some(action) = ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|e| self.bindings.shortcut(e, false))
+                    .find(|a| {
+                        matches!(
+                            a,
+                            Action::CloseBuffer
+                                | Action::BackToTex
+                                | Action::VersionHistory
+                                | Action::Quit
+                        )
+                    })
+            })
+        {
+            self.action(action, ctx);
+        }
+    }
+
+    /// Decides who owns the keyboard in this frame. Returns true when it is
+    /// neither the editor nor the PDF.
+    fn keyboard_is_taken(&mut self, ctx: &Context) -> bool {
         if self.collaboration.confirming_review()
             || self.chat.as_ref().is_some_and(|p| p.confirming_clear())
         {
-            return;
+            return true;
         }
         // Escape can surrender focus in egui's begin_pass, before dispatch.
         if ctx.input(|i| i.key_pressed(Key::Escape))
@@ -571,7 +668,7 @@ impl Texterm {
                 self.find = None;
                 self.focus_editor = true;
             }
-            return;
+            return true;
         }
         if self.field_focused(ctx) {
             // egui installs the arrow lock one pass after focus is acquired.
@@ -593,22 +690,22 @@ impl Texterm {
             if self.pending.is_none() {
                 self.global_toggles(ctx, true);
             }
-            return;
+            return true;
         }
         if self.diffs.discard.is_some()
             || self.disk_conflict.is_some()
             || self.collaboration.dialog.is_some()
         {
-            return;
+            return true;
         }
         if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
-            return;
+            return true;
         }
         if self.diffs.active.is_none() {
             self.buffers[self.active].configure_folds(&self.config);
         }
         if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
-            return;
+            return true;
         }
         if self.info.is_none() && std::mem::take(&mut self.restore_pdf_focus) && self.show_pdf {
             ctx.memory_mut(|m| m.request_focus(PdfView::id()));
@@ -616,34 +713,11 @@ impl Texterm {
         }
         if self.pending.is_none() && self.global_toggles(ctx, false) {
             // A closed modal hands focus back on the next frame.
-            return;
+            return true;
         }
         if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
-            let next = ctx.input(|i| {
-                i.events
-                    .iter()
-                    .find_map(|event| match self.bindings.shortcut(event, false) {
-                        Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
-                        // The unified cheatsheet key closes whichever tab is open.
-                        Some(Action::Cheatsheets) => Some(action),
-                        _ => (self.bindings.pdf_shortcut(
-                            event,
-                            true,
-                            &mut self.pdf.as_mut()?.sequence,
-                            i.time,
-                        ) == Some(PdfAction::Help))
-                        .then_some(Action::PdfRef),
-                    })
-            });
-            if let Some(next) = next {
-                self.info = (next != action).then_some(next);
-                if next != action {
-                    self.cheatsheet = next;
-                }
-                self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
-                ctx.request_repaint();
-            }
-            return;
+            self.cheatsheet_keys(action, ctx);
+            return true;
         }
         if self.settings.is_some()
             || self.info.is_some()
@@ -651,29 +725,11 @@ impl Texterm {
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()
         {
-            return;
+            return true;
         }
         if self.diffs.active.is_some() || self.collaboration.merging() {
-            if ctx.current_pass_index() == 0
-                && let Some(action) = ctx.input(|input| {
-                    input
-                        .events
-                        .iter()
-                        .filter_map(|e| self.bindings.shortcut(e, false))
-                        .find(|a| {
-                            matches!(
-                                a,
-                                Action::CloseBuffer
-                                    | Action::BackToTex
-                                    | Action::VersionHistory
-                                    | Action::Quit
-                            )
-                        })
-                })
-            {
-                self.action(action, ctx);
-            }
-            return;
+            self.comparison_keys(ctx);
+            return true;
         }
         let id = self.editor_id();
         if (self.focus_editor
@@ -686,11 +742,19 @@ impl Texterm {
             self.focus_editor = false;
         }
         if self.pending.is_some() || self.hints || self.notices.is_some() {
-            return;
+            return true;
         }
         if self.menu_open {
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn handle_input(&mut self, ctx: &Context) {
+        if self.keyboard_is_taken(ctx) {
             return;
         }
+        let id = self.editor_id();
         if self.config.show_project_tree
             && let Some(request) = self.tree.shortcut(ctx, &self.project)
         {
@@ -736,348 +800,11 @@ impl Texterm {
                 consumed[index] = true;
                 continue;
             }
-            if focused
-                && let Event::Key {
-                    key: Key::ArrowUp | Key::ArrowDown,
-                    modifiers,
-                    pressed: true,
-                    ..
-                } = event
-                && modifiers.ctrl
-                && !modifiers.alt
-                && !modifiers.shift
-            {
-                let direction = if matches!(
-                    event,
-                    Event::Key {
-                        key: Key::ArrowUp,
-                        ..
-                    }
-                ) {
-                    -1
-                } else {
-                    1
-                };
-                self.reveal_cursor = false;
-                self.scroll_rows += direction;
-                consumed[index] = true;
-                ctx.request_repaint();
-                continue;
-            }
-            let vim = self.config.editor_mode == "vim";
-            let shortcut = self
-                .bindings
-                .mode_shortcut(
-                    event,
-                    vim && !self.vim.allows_formatting(),
-                    self.config.inline_preview,
-                )
-                .or_else(|| {
-                    if let Event::Key {
-                        repeat: true,
-                        pressed: true,
-                        key: Key::Z | Key::Y,
-                        ..
-                    } = event
-                    {
-                        let mut initial = event.clone();
-                        if let Event::Key { repeat, .. } = &mut initial {
-                            *repeat = false;
-                        }
-                        self.bindings
-                            .mode_shortcut(
-                                &initial,
-                                vim && !self.vim.allows_formatting(),
-                                self.config.inline_preview,
-                            )
-                            .filter(|a| matches!(a, Action::Undo | Action::Redo))
-                    } else {
-                        None
-                    }
-                });
-            if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
-                if self.inline_ready(ctx)
-                    && let Some(copilot) = &mut self.copilot
-                {
-                    if shortcut == Some(Action::InlineTrigger) {
-                        copilot.schedule(&self.buffers[self.active], true);
-                    } else if copilot.accept(&mut self.buffers[self.active]) {
-                        self.reveal_cursor = true;
-                    }
-                }
-                consumed[index] = true;
-                continue;
-            }
-            if matches!(
-                event,
-                Event::Key { pressed: true, .. }
-                    | Event::Text(_)
-                    | Event::Ime(_)
-                    | Event::Paste(_)
-                    | Event::Cut
-                    | Event::PointerButton { pressed: true, .. }
-            ) && let Some(copilot) = &mut self.copilot
-            {
-                copilot.dismiss();
-            }
-            if let Some(action) = shortcut
-                && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
-                && (focused
-                    || !matches!(
-                        action,
-                        Action::InlineTrigger
-                            | Action::InlineAccept
-                            | Action::Undo
-                            | Action::Redo
-                            | Action::Comment
-                            | Action::MoveUp
-                            | Action::MoveDown
-                            | Action::PasteImage
-                    ))
-            {
-                consumed[index] = true;
-                self.action(action, ctx);
-                if self.version_label.is_some()
-                    || self.versions.is_some()
-                    || self.settings.is_some()
-                    || self.info.is_some()
-                    || self.tree.query.is_some()
-                    || self.pending.is_some()
-                    || self.notices.is_some()
-                {
-                    break;
-                }
-                continue;
-            }
-            if let Some(pdf) = &mut self.pdf
-                && let Some(pdf_action) = self.bindings.pdf_shortcut(
-                    event,
-                    pdf_focused,
-                    &mut pdf.sequence,
-                    ctx.input(|i| i.time),
-                )
-            {
-                consumed[index] = true;
-                if pdf_action == PdfAction::Help {
-                    self.action(Action::PdfRef, ctx);
-                    break;
-                }
-                ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                self.pdf_action(pdf_action, ctx);
-                continue;
-            }
-            if self.find.is_some()
-                && matches!(
-                    event,
-                    Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        ..
-                    }
-                )
-            {
-                self.find = None;
-                self.focus_editor = true;
-                consumed[index] = true;
-                continue;
-            }
-            if focused
-                && self.figure.is_some()
-                && matches!(
-                    event,
-                    Event::Key {
-                        key: Key::Escape | Key::Tab,
-                        pressed: true,
-                        ..
-                    }
-                )
-            {
-                consumed[index] = self.figure_event(event, ctx);
-                if self.image_conflict.is_some() {
-                    break;
-                }
-                continue;
-            }
-            if focused
-                && matches!(
-                    event,
-                    Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        ..
-                    }
-                )
-            {
-                self.tabstops = None;
-                self.completion = None;
-            }
-            if focused
-                && (self.tabstops.is_none() || !matches!(event, Event::Key { key: Key::Tab, .. }))
-                && let Some(menu) = &mut self.completion
-                && let Some(close) = menu.handle(
-                    event,
-                    &mut self.buffers[self.active],
-                    self.config.indent_width,
-                    &mut self.tabstops,
-                )
-            {
-                if close {
-                    self.completion = crate::editor::autocomplete::Completion::after_accept(
-                        &self.buffers[self.active],
-                        event,
-                    );
-                }
-                consumed[index] = true;
-                self.reveal_cursor = true;
-                continue;
-            }
-            if self.completion.is_some()
-                && let Event::PointerButton { pos, .. } = event
-                && ctx.layer_id_at(*pos) == Some(crate::editor::autocomplete::Completion::layer())
-            {
-                ctx.memory_mut(|m| m.request_focus(id));
-                continue;
-            }
-            if matches!(
-                event,
-                Event::Key { pressed: true, .. }
-                    | Event::PointerButton { pressed: true, .. }
-                    | Event::Paste(_)
-            ) {
-                self.completion = None;
-            }
-            if !focused {
-                continue;
-            }
-            if self.figure_event(event, ctx) {
-                consumed[index] = true;
-                continue;
-            }
-            if let Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = event
-            {
-                let buffer = &mut self.buffers[self.active];
-                if *key == Key::Tab
-                    && modifiers.shift
-                    && !modifiers.ctrl
-                    && (!vim || self.vim.mode == VimMode::Insert)
-                    && self
-                        .tabstops
-                        .as_mut()
-                        .is_some_and(|s| s.navigate(buffer, true))
-                {
-                    consumed[index] = true;
-                    continue;
-                }
-            }
-            let inserting = !vim || self.vim.mode == VimMode::Insert;
-            if inserting
-                && (self.config.snippets_enabled || self.tabstops.is_some())
-                && self.active().kind == BufferKind::Tex
-                && let Event::Key {
-                    key: Key::Tab,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = event
-                && modifiers.is_none()
-                && self.snippet_tab()
-            {
-                self.focus_editor = true;
-                if vim {
-                    self.vim.mode = VimMode::Insert;
-                }
-                consumed[index] = true;
-                self.reveal_cursor = true;
-                continue;
-            }
-            let handler: &mut dyn KeyHandler = if vim {
-                &mut self.vim
-            } else {
-                &mut self.standard
-            };
-            match crate::editor::snippets::handle(
-                handler,
-                event,
-                &mut self.buffers[self.active],
-                &self.config,
-                &self.snippets,
-                &mut self.tabstops,
-            ) {
-                Outcome::Ignored => {
-                    // Native text input is handled here so the widget only manages pointer selection.
-                    consumed[index] = matches!(
-                        event,
-                        Event::Key { .. }
-                            | Event::Text(_)
-                            | Event::Paste(_)
-                            | Event::Copy
-                            | Event::Cut
-                            | Event::Ime(_)
-                    );
-                }
-                outcome => {
-                    consumed[index] = true;
-                    self.reveal_cursor = true;
-                    if inserting
-                        && self.config.snippets_enabled
-                        && matches!(
-                            event,
-                            Event::Text(_)
-                                | Event::Paste(_)
-                                | Event::Ime(egui::ImeEvent::Commit(_))
-                                | Event::Key {
-                                    key: Key::Backspace,
-                                    ..
-                                }
-                        )
-                    {
-                        self.completion = crate::editor::autocomplete::Completion::detect(
-                            &self.buffers[self.active],
-                        );
-                    }
-                    if inserting
-                        && self.config.ai_include_active_context
-                        && matches!(
-                            event,
-                            Event::Text(_)
-                                | Event::Ime(egui::ImeEvent::Commit(_))
-                                | Event::Key {
-                                    pressed: true,
-                                    key: Key::Backspace | Key::Enter,
-                                    ..
-                                }
-                        )
-                        && self.inline_ready(ctx)
-                        && let Some(copilot) = &mut self.copilot
-                    {
-                        copilot.schedule(&self.buffers[self.active], false);
-                    }
-                    match outcome {
-                        Outcome::Action(action) => self.action(action, ctx),
-                        Outcome::Copy(text) => ctx.copy_text(text),
-                        Outcome::UnknownCommand(command) => {
-                            self.notices =
-                                Some(message(&self.strings.unknown_command, "command", &command))
-                        }
-                        Outcome::SearchMiss(query) => {
-                            self.notices = Some(message(&self.strings.search_miss, "query", &query))
-                        }
-                        _ => {}
-                    }
-                    if self.settings.is_some()
-                        || self.info.is_some()
-                        || self.tree.query.is_some()
-                        || self.pending.is_some()
-                        || self.notices.is_some()
-                    {
-                        break;
-                    }
-                }
+            let flow = self.handle_event(event, ctx, focused, pdf_focused);
+            let (Continue(used) | Break(used)) = flow;
+            consumed[index] = used;
+            if flow.is_break() {
+                break;
             }
         }
         ctx.input_mut(|input| {
@@ -1088,6 +815,316 @@ impl Texterm {
                 keep
             });
         });
+    }
+
+    /// Handles one event and tells whether it was used. `Break` leaves the
+    /// remaining events to the dialog that this one opened.
+    fn handle_event(
+        &mut self,
+        event: &Event,
+        ctx: &Context,
+        focused: bool,
+        pdf_focused: bool,
+    ) -> ControlFlow<bool, bool> {
+        let mut consumed = false;
+        if focused
+            && let Event::Key {
+                key: Key::ArrowUp | Key::ArrowDown,
+                modifiers,
+                pressed: true,
+                ..
+            } = event
+            && modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.shift
+        {
+            let direction = if matches!(
+                event,
+                Event::Key {
+                    key: Key::ArrowUp,
+                    ..
+                }
+            ) {
+                -1
+            } else {
+                1
+            };
+            self.reveal_cursor = false;
+            self.scroll_rows += direction;
+            consumed = true;
+            ctx.request_repaint();
+            return Continue(consumed);
+        }
+        let vim = self.config.editor_mode == "vim";
+        let shortcut = self.shortcut(event);
+        if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
+            if self.inline_ready(ctx)
+                && let Some(copilot) = &mut self.copilot
+            {
+                if shortcut == Some(Action::InlineTrigger) {
+                    copilot.schedule(&self.buffers[self.active], true);
+                } else if copilot.accept(&mut self.buffers[self.active]) {
+                    self.reveal_cursor = true;
+                }
+            }
+            return Continue(true);
+        }
+        if matches!(
+            event,
+            Event::Key { pressed: true, .. }
+                | Event::Text(_)
+                | Event::Ime(_)
+                | Event::Paste(_)
+                | Event::Cut
+                | Event::PointerButton { pressed: true, .. }
+        ) && let Some(copilot) = &mut self.copilot
+        {
+            copilot.dismiss();
+        }
+        if let Some(action) = shortcut
+            && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
+            && (focused
+                || !matches!(
+                    action,
+                    Action::InlineTrigger
+                        | Action::InlineAccept
+                        | Action::Undo
+                        | Action::Redo
+                        | Action::Comment
+                        | Action::MoveUp
+                        | Action::MoveDown
+                        | Action::PasteImage
+                ))
+        {
+            consumed = true;
+            self.action(action, ctx);
+            if self.dialog_opened() {
+                return Break(consumed);
+            }
+            return Continue(consumed);
+        }
+        if let Some(pdf) = &mut self.pdf
+            && let Some(pdf_action) = self.bindings.pdf_shortcut(
+                event,
+                pdf_focused,
+                &mut pdf.sequence,
+                ctx.input(|i| i.time),
+            )
+        {
+            consumed = true;
+            if pdf_action == PdfAction::Help {
+                self.action(Action::PdfRef, ctx);
+                return Break(consumed);
+            }
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            self.pdf_action(pdf_action, ctx);
+            return Continue(consumed);
+        }
+        if self.find.is_some()
+            && matches!(
+                event,
+                Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
+        {
+            self.find = None;
+            self.focus_editor = true;
+            return Continue(true);
+        }
+        if focused
+            && self.figure.is_some()
+            && matches!(
+                event,
+                Event::Key {
+                    key: Key::Escape | Key::Tab,
+                    pressed: true,
+                    ..
+                }
+            )
+        {
+            consumed = self.figure_event(event, ctx);
+            if self.image_conflict.is_some() {
+                return Break(consumed);
+            }
+            return Continue(consumed);
+        }
+        if focused
+            && matches!(
+                event,
+                Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
+        {
+            self.tabstops = None;
+            self.completion = None;
+        }
+        if focused
+            && (self.tabstops.is_none() || !matches!(event, Event::Key { key: Key::Tab, .. }))
+            && let Some(menu) = &mut self.completion
+            && let Some(close) = menu.handle(
+                event,
+                &mut self.buffers[self.active],
+                self.config.indent_width,
+                &mut self.tabstops,
+            )
+        {
+            if close {
+                self.completion = crate::editor::autocomplete::Completion::after_accept(
+                    &self.buffers[self.active],
+                    event,
+                );
+            }
+            consumed = true;
+            self.reveal_cursor = true;
+            return Continue(consumed);
+        }
+        if self.completion.is_some()
+            && let Event::PointerButton { pos, .. } = event
+            && ctx.layer_id_at(*pos) == Some(crate::editor::autocomplete::Completion::layer())
+        {
+            ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+            return Continue(consumed);
+        }
+        if matches!(
+            event,
+            Event::Key { pressed: true, .. }
+                | Event::PointerButton { pressed: true, .. }
+                | Event::Paste(_)
+        ) {
+            self.completion = None;
+        }
+        if !focused {
+            return Continue(consumed);
+        }
+        if self.figure_event(event, ctx) {
+            return Continue(true);
+        }
+        if let Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+        {
+            let buffer = &mut self.buffers[self.active];
+            if *key == Key::Tab
+                && modifiers.shift
+                && !modifiers.ctrl
+                && (!vim || self.vim.mode == VimMode::Insert)
+                && self
+                    .tabstops
+                    .as_mut()
+                    .is_some_and(|s| s.navigate(buffer, true))
+            {
+                return Continue(true);
+            }
+        }
+        let inserting = !vim || self.vim.mode == VimMode::Insert;
+        if inserting
+            && (self.config.snippets_enabled || self.tabstops.is_some())
+            && self.active().kind == BufferKind::Tex
+            && let Event::Key {
+                key: Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            && modifiers.is_none()
+            && self.snippet_tab()
+        {
+            self.focus_editor = true;
+            if vim {
+                self.vim.mode = VimMode::Insert;
+            }
+            consumed = true;
+            self.reveal_cursor = true;
+            return Continue(consumed);
+        }
+        let handler: &mut dyn KeyHandler = if vim {
+            &mut self.vim
+        } else {
+            &mut self.standard
+        };
+        match crate::editor::snippets::handle(
+            handler,
+            event,
+            &mut self.buffers[self.active],
+            &self.config,
+            &self.snippets,
+            &mut self.tabstops,
+        ) {
+            Outcome::Ignored => {
+                // Native text input is handled here so the widget only manages pointer selection.
+                consumed = matches!(
+                    event,
+                    Event::Key { .. }
+                        | Event::Text(_)
+                        | Event::Paste(_)
+                        | Event::Copy
+                        | Event::Cut
+                        | Event::Ime(_)
+                );
+            }
+            outcome => {
+                consumed = true;
+                self.reveal_cursor = true;
+                if inserting
+                    && self.config.snippets_enabled
+                    && matches!(
+                        event,
+                        Event::Text(_)
+                            | Event::Paste(_)
+                            | Event::Ime(egui::ImeEvent::Commit(_))
+                            | Event::Key {
+                                key: Key::Backspace,
+                                ..
+                            }
+                    )
+                {
+                    self.completion =
+                        crate::editor::autocomplete::Completion::detect(&self.buffers[self.active]);
+                }
+                if inserting
+                    && self.config.ai_include_active_context
+                    && matches!(
+                        event,
+                        Event::Text(_)
+                            | Event::Ime(egui::ImeEvent::Commit(_))
+                            | Event::Key {
+                                pressed: true,
+                                key: Key::Backspace | Key::Enter,
+                                ..
+                            }
+                    )
+                    && self.inline_ready(ctx)
+                    && let Some(copilot) = &mut self.copilot
+                {
+                    copilot.schedule(&self.buffers[self.active], false);
+                }
+                match outcome {
+                    Outcome::Action(action) => self.action(action, ctx),
+                    Outcome::Copy(text) => ctx.copy_text(text),
+                    Outcome::UnknownCommand(command) => {
+                        self.notices =
+                            Some(message(&self.strings.unknown_command, "command", &command))
+                    }
+                    Outcome::SearchMiss(query) => {
+                        self.notices = Some(message(&self.strings.search_miss, "query", &query))
+                    }
+                    _ => {}
+                }
+                if self.dialog_opened() {
+                    return Break(consumed);
+                }
+            }
+        }
+        Continue(consumed)
     }
 
     pub(super) fn snippet_tab(&mut self) -> bool {

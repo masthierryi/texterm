@@ -139,24 +139,6 @@ pub trait Transport: Send {
     fn receive(&mut self) -> impl Future<Output = io::Result<Option<Frame>>> + Send;
 }
 
-/// Poll the interactive queue again after every flushed chunk. Only one
-/// chunk can be in flight before a newly queued edit gets a turn.
-pub async fn send_bundle(
-    transport: &mut impl Transport,
-    id: u64,
-    data: &[u8],
-    interactive: &mut tokio::sync::mpsc::Receiver<Frame>,
-) -> io::Result<()> {
-    for chunk in chunks(id, data) {
-        while let Ok(edit) = interactive.try_recv() {
-            transport.send(edit).await?;
-        }
-        transport.send(chunk).await?;
-        tokio::task::yield_now().await;
-    }
-    Ok(())
-}
-
 pub struct WebSocketTransport(WebSocketStream<TcpStream>);
 
 const PROTOCOL: &str = "texterm.v1";
@@ -402,49 +384,5 @@ mod tests {
             assert!(Frame::decode(bad).is_err());
         }
         assert!(Frame::decode(&vec![0; MAX_MESSAGE + 1]).is_err());
-    }
-
-    #[tokio::test]
-    async fn interactive_frame_between_chunks() -> io::Result<()> {
-        struct Mock(Vec<Frame>, tokio::sync::mpsc::Sender<Frame>);
-        impl Transport for Mock {
-            async fn send(&mut self, frame: Frame) -> io::Result<()> {
-                self.0.push(Frame::decode(&frame.encode()?)?);
-                if self.0.len() == 1 {
-                    self.1
-                        .try_send(Frame {
-                            kind: FrameKind::SyncText,
-                            transfer_id: None,
-                            payload: "ç ã é 😀".as_bytes().to_vec(),
-                        })
-                        .unwrap();
-                }
-                Ok(())
-            }
-            async fn receive(&mut self) -> io::Result<Option<Frame>> {
-                Ok(None)
-            }
-        }
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let mut socket = Mock(vec![], tx);
-        let data: Vec<_> = (0..=255).cycle().take(2 * CHUNK_SIZE + 1).collect();
-        send_bundle(&mut socket, 42, &data, &mut rx).await?;
-        assert_eq!(socket.0.len(), 4);
-        assert_eq!(socket.0.remove(1).payload, "ç ã é 😀".as_bytes());
-        assert!(
-            socket
-                .0
-                .iter()
-                .all(|f| f.transfer_id == Some(42) && f.payload.len() <= CHUNK_SIZE)
-        );
-        assert_eq!(
-            socket
-                .0
-                .into_iter()
-                .flat_map(|f| f.payload)
-                .collect::<Vec<_>>(),
-            data
-        );
-        Ok(())
     }
 }

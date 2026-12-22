@@ -438,7 +438,7 @@ impl Transfers {
         self.0.push_back((id, bytes, None));
         Ok(())
     }
-    pub fn next(&mut self) -> Frame {
+    pub fn next_frame(&mut self) -> Frame {
         let (id, data, offset) = self.0.pop_front().unwrap();
         let (kind, payload, next) = match offset {
             None => (
