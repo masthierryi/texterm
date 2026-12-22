@@ -132,6 +132,35 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
+/// An answer that says what it does. For questions where a wrong click costs
+/// text, a short button is not enough.
+pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {
+    let p = theme::palette(c);
+    let style = styles::active(c);
+    let mut frame = card(ui, c).fill(p.bg).begin(ui);
+    {
+        let ui = &mut frame.content_ui;
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 3.;
+        ui.visuals_mut().override_text_color = Some(p.fg);
+        ui.add(egui::Label::new(egui::RichText::new(tr(title)).strong()).selectable(false));
+        let text = egui::RichText::new(tr(detail)).color(p.soft);
+        ui.add(egui::Label::new(text).wrap().selectable(false));
+    }
+    let rect = frame.allocate_space(ui).rect;
+    let response = ui
+        .interact(rect, ui.id().with(title), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() || response.has_focus() {
+        frame.frame.stroke = (1.5, p.accent).into();
+        frame.frame.fill = p.bg.lerp_to_gamma(p.accent, 0.08);
+        frame.frame.corner_radius = style.button_radius(c).into();
+    }
+    frame.paint(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(title)));
+    response.clicked()
+}
+
 pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
     let style = styles::active(c);
     let p = theme::palette(c);

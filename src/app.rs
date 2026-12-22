@@ -114,6 +114,8 @@ pub struct Texterm {
     snippets: Snippets,
     image_conflict: Option<crate::editor::clipboard_image::Conflict>,
     disk_conflict: Option<DiskConflict>,
+    /// The text that could not be saved by itself, not to insist on it.
+    unsaved: Option<(PathBuf, ropey::Rope)>,
     figure: Option<crate::snippets::engine::Figure>,
     tabstops: Option<Tabstops>,
     notices: Option<String>,
@@ -320,6 +322,7 @@ impl Texterm {
             snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
             image_conflict: None,
             disk_conflict: None,
+            unsaved: None,
             figure: None,
             tabstops: None,
             notices,

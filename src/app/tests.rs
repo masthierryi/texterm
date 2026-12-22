@@ -391,12 +391,20 @@ fn notify_reload_only_updates_clean_changed_sources() {
     assert_eq!(app.active().newline(), "\r\n");
     app.reload_sources(&paths);
     assert!(changes.try_recv().is_err());
+    // What was here a moment ago is one undo away.
+    app.buffers[0].undo();
+    assert_eq!(app.active().rope().to_string(), "original");
+    assert!(app.active().dirty);
+    app.buffers[0].redo();
+    assert!(!app.active().dirty);
     app.buffers[0].move_to(0, false);
     app.buffers[0].insert("🙂\n", 2);
     fs::write(&path, "external").unwrap();
     app.reload_sources(&paths);
     assert_eq!(app.active().rope().to_string(), "🙂\r\nç ã é 🙂\r\nfim");
     assert!(app.active().dirty);
+    // Unsaved text on one side, a new file on the other: it asks.
+    assert!(app.disk_conflict.take().is_some_and(|c| !c.overwrite));
     app.buffers[0].undo();
     assert!(!app.active().dirty);
 }
@@ -430,6 +438,74 @@ fn save_never_overwrites_an_external_change_silently() {
     });
     assert!(app.save(0));
     assert_eq!(fs::read_to_string(&path).unwrap(), "meu original");
+}
+
+#[test]
+fn comparing_with_the_disk_joins_both_sides_and_saves() {
+    let ctx = Context::default();
+    let mut app = Texterm::new(
+        &eframe::CreationContext::_new_kittest(ctx),
+        Config::default(),
+        Strings::default(),
+        None,
+        false,
+    );
+    app.notices = None;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ação.tex");
+    fs::write(&path, "um\ndois\ntrês\nquatro\n").unwrap();
+    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+    let end = app.active().len();
+    app.buffers[0].move_to(end, false);
+    app.buffers[0].insert("meu ç ã é 🙂\n", 11);
+    fs::write(&path, "UM 🎨\ndois\ntrês\nquatro\n").unwrap();
+    app.compare_with_disk(0);
+    let view = app.diffs.active.unwrap();
+    assert_eq!(app.diffs.views[view].document.pending(), 0);
+    app.join_with_disk(view);
+    let joined = "UM 🎨\ndois\ntrês\nquatro\nmeu ç ã é 🙂\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), joined);
+    assert_eq!(app.notices, None);
+    assert!(app.diffs.views.is_empty() && !app.active().dirty);
+    app.buffers[0].undo();
+    assert!(app.active().rope().to_string().starts_with("um\n"));
+}
+
+#[test]
+fn a_file_that_cannot_be_saved_does_not_ask_forever() {
+    let ctx = Context::default();
+    let mut app = Texterm::new(
+        &eframe::CreationContext::_new_kittest(ctx.clone()),
+        Config {
+            auto_save: true,
+            auto_save_delay_ms: 1,
+            ..Default::default()
+        },
+        Strings::default(),
+        None,
+        false,
+    );
+    app.notices = None;
+    let root = tempfile::tempdir().unwrap();
+    // The folder is gone, so every save fails, for any user.
+    let path = root.path().join("sumiu").join("ç ã é 🙂.tex");
+    app.buffers[0] = DocumentBuffer::new(Some(path), BufferKind::Tex, "");
+    app.buffers[0].insert("texto ç", 7);
+    let wait = |app: &mut Texterm| {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_saves(&ctx);
+            app.autosave(&ctx);
+        }
+    };
+    wait(&mut app);
+    assert!(app.notices.take().is_some() && app.saving.is_empty());
+    wait(&mut app);
+    assert_eq!(app.notices, None, "the same text was tried again");
+    app.buffers[0].insert("🙂", 1);
+    wait(&mut app);
+    assert!(app.notices.is_none() && app.build_status.is_some());
+    assert!(app.active().dirty);
 }
 
 #[test]
@@ -1681,6 +1757,8 @@ fn all_dividers_commit_on_release_at_800x600() {
             None,
             false,
         );
+        // Another test may save its own settings meanwhile.
+        app.watch = None;
         app.notices = None;
         app.project = Project::open(root.path().to_owned()).unwrap();
         app.project.restore(&mut app.config).unwrap();
