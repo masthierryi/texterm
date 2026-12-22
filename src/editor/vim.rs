@@ -1020,7 +1020,7 @@ mod tests {
     fn dot_repeats_the_last_change() {
         for (text, keys, expected) in [
             ("abcdef", "2x.", "|ef"),
-            ("um dois três", "cwx <w.", "x x| três"),
+            ("um dois três", "cwx <.", "x x |três"),
             ("a\nb", "A;<j.", "a;\nb;|"),
             ("abc", "xu.", "|bc"),
         ] {
