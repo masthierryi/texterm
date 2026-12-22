@@ -228,7 +228,9 @@ impl Client {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::AgentBuilder::new()
                 .redirects(0)
-                .timeout(Duration::from_secs(90))
+                // Limits silence, not length: a slow answer may stream for minutes.
+                .timeout_connect(Duration::from_secs(15))
+                .timeout_read(Duration::from_secs(90))
                 .build()
         });
         let mut payload = self.payload(messages, inline);

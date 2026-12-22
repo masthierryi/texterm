@@ -101,6 +101,10 @@ pub struct Project {
     changes: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     changed_sources: HashSet<PathBuf>,
 }
+const TRASH: &str = ".texterm-trash";
+/// Never shown or searched. The last one comes from releases named termtex.
+pub(crate) const IGNORED_FOLDERS: [&str; 3] = [".git", TRASH, ".termtex-trash"];
+
 pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
@@ -193,18 +197,15 @@ fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) 
     files.sort_by_cached_key(|f| f.file_name());
     for file in files {
         let ty = file.file_type()?;
-        if ty.is_symlink()
-            || file.file_name() == ".git"
-            || file.file_name() == ".texterm-trash"
-            || file.file_name() == ".texterm-trash"
-        {
+        if ty.is_symlink() || IGNORED_FOLDERS.iter().any(|name| file.file_name() == *name) {
             continue;
         }
         let path = file.path();
         entries.push(path.clone());
         if ty.is_dir() {
             dirs.insert(path.clone());
-            collect(&path, entries, dirs)?
+            // One unreadable folder must not hide the rest of the project.
+            let _ = collect(&path, entries, dirs);
         }
     }
     Ok(())
@@ -516,7 +517,7 @@ impl Project {
                         path.with_file_name(name)
                     }
                 } else {
-                    let trash = root.join(".texterm-trash");
+                    let trash = root.join(TRASH);
                     if trash.is_symlink() {
                         return Err(io::ErrorKind::PermissionDenied.into());
                     }

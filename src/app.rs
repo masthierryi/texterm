@@ -3033,6 +3033,18 @@ impl Texterm {
             .iter()
             .any(|b| b.dirty && b.path.as_ref().is_some_and(|p| p.starts_with(path)))
     }
+    /// Closes every buffer of a deleted file or folder. Slot 0 always holds a document.
+    fn close_buffers_under(&mut self, path: &Path) {
+        self.buffers
+            .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
+        match self.buffers.iter().position(|b| b.kind == BufferKind::Tex) {
+            Some(index) => self.buffers.swap(0, index),
+            None => self
+                .buffers
+                .insert(0, DocumentBuffer::new(None, BufferKind::Tex, "")),
+        }
+    }
+
     fn project_request(&mut self, request: Request) {
         if !matches!(
             request,
@@ -3148,14 +3160,7 @@ impl Texterm {
                     return;
                 }
                 self.viewer.change(&path, None);
-                self.buffers
-                    .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(&path)));
-                if let Some(i) = self.buffers.iter().position(|b| b.kind == BufferKind::Tex) {
-                    self.buffers.swap(0, i);
-                } else {
-                    self.buffers
-                        .insert(0, DocumentBuffer::new(None, BufferKind::Tex, ""));
-                }
+                self.close_buffers_under(&path);
                 self.switch(0);
                 if let Err(error) = self.project.refresh() {
                     self.report(&self.strings.project_error.clone(), &error.to_string());
@@ -3165,16 +3170,8 @@ impl Texterm {
                 }
             }
             Request::Reveal(path) => {
-                if let Err(e) = std::process::Command::new("explorer.exe")
-                    .arg("/select,")
-                    .arg(path)
-                    .spawn()
-                {
-                    self.notices = Some(message(
-                        &self.strings.project_error,
-                        "error",
-                        &e.to_string(),
-                    ));
+                if let Err(error) = crate::desktop::reveal(&path) {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
                 }
             }
             Request::Edit(op, path, name, dest) => {
@@ -3189,19 +3186,18 @@ impl Texterm {
                                 &path,
                                 (op == Operation::Rename).then_some(target.as_path()),
                             );
+                            if op == Operation::Delete {
+                                self.close_buffers_under(&path);
+                            }
                             for b in &mut self.buffers {
                                 if let Some(relative) =
                                     b.path.as_ref().and_then(|p| p.strip_prefix(&path).ok())
                                 {
-                                    if op == Operation::Delete {
-                                        *b = DocumentBuffer::new(None, BufferKind::Tex, "")
+                                    b.path = Some(if relative.as_os_str().is_empty() {
+                                        target.clone()
                                     } else {
-                                        b.path = Some(if relative.as_os_str().is_empty() {
-                                            target.clone()
-                                        } else {
-                                            target.join(relative)
-                                        });
-                                    }
+                                        target.join(relative)
+                                    });
                                 }
                             }
                             self.compiler_issues.clear();
@@ -4742,7 +4738,7 @@ impl Texterm {
                 ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
                 ViewerEvent::External => {
                     if let Some(path) = path.filter(|path| path.is_file()) {
-                        let result = open_external_pdf(&path);
+                        let result = crate::desktop::open(&path);
                         if let Err(error) = result {
                             self.report(&self.strings.pdf_error.clone(), &error.to_string());
                         }
@@ -6544,40 +6540,6 @@ fn ensure_file(path: &Path, text: &str) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
     }
-}
-
-fn open_external_pdf(path: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::{
-            UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        };
-        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // The filename buffer is null-terminated and lives through the shell call.
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                path.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if result as isize <= 32 {
-            return Err(io::Error::from_raw_os_error(result as i32));
-        }
-    }
-    #[cfg(not(windows))]
-    std::process::Command::new(if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    })
-    .arg(path)
-    .spawn()?;
-    Ok(())
 }
 
 fn scroll_editor_viewport(scroll: f32, delta: f32, height: f32, viewport: f32) -> f32 {

@@ -2,6 +2,48 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// Environments whose body is text, not LaTeX.
+pub(crate) const LITERAL_ENVIRONMENTS: [&str; 7] = [
+    "lstlisting",
+    "lstlisting*",
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "minted",
+    "comment",
+];
+
+/// Commands whose argument may hold `%` as an ordinary character.
+const URL_COMMANDS: [&str; 4] = ["url", "href", "path", "nolinkurl"];
+
+/// Given text that starts at a backslash, the length of `\url{...}` and
+/// friends up to the brace that closes the address.
+pub(crate) fn url_length(text: &str) -> Option<usize> {
+    let name = text.strip_prefix('\\')?;
+    let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic())?];
+    if !URL_COMMANDS.contains(&name) {
+        return None;
+    }
+    let mut open = text[1 + name.len()..].trim_start_matches([' ', '\t']);
+    if open.starts_with('[') {
+        open = open[open.find(']')? + 1..].trim_start_matches([' ', '\t']);
+    }
+    let start = text.len() - open.len();
+    let mut depth = 0;
+    for (offset, c) in open.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '\n' => return None,
+            _ => {}
+        }
+        if depth == 0 {
+            return (c == '}').then_some(start + offset + 1);
+        }
+    }
+    None
+}
+
 /// Keeps the line count, so line numbers still match the source.
 pub(crate) fn strip_comments(text: &str) -> String {
     let mut code = String::new();

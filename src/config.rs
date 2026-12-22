@@ -30,7 +30,6 @@ ai_enabled = false
 ghost_text_enabled = false
 ai_include_active_context = true
 ai_base_url = "http://localhost:11434/v1"
-ai_api_key = ""
 ai_model = "llama3.2"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
@@ -523,6 +522,8 @@ pub struct Config {
     pub ghost_text_enabled: bool,
     pub ai_include_active_context: bool,
     pub ai_base_url: String,
+    /// Stored apart from config.toml, which people publish with their dotfiles.
+    #[serde(skip_serializing)]
     pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
@@ -943,6 +944,10 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     Ok(())
 }
 
+fn api_key_path() -> PathBuf {
+    local_dir().join("ai_api_key")
+}
+
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
@@ -1309,10 +1314,34 @@ impl Config {
             Err(error) => return Err(error),
         };
         let config = Self::parse(&fs::read_to_string(config_path())?).map_err(io::Error::other)?;
-        Ok((config, created))
+        if !config.ai_api_key.is_empty() {
+            config.save()?;
+        }
+        Ok((config.with_api_key(), created))
+    }
+
+    fn with_api_key(mut self) -> Self {
+        if self.ai_api_key.is_empty() {
+            self.ai_api_key = fs::read_to_string(api_key_path()).unwrap_or_default();
+        }
+        self
+    }
+
+    fn save_api_key(&self) -> io::Result<()> {
+        let path = api_key_path();
+        if fs::read_to_string(&path).unwrap_or_default() == self.ai_api_key {
+            return Ok(());
+        }
+        if self.ai_api_key.is_empty() {
+            return fs::remove_file(path);
+        }
+        write_data_file(&path, |file| {
+            io::Write::write_all(file, self.ai_api_key.as_bytes())
+        })
     }
 
     pub fn save(&self) -> io::Result<()> {
+        self.save_api_key()?;
         let path = config_path();
         let existing = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -1335,6 +1364,7 @@ impl Config {
         for name in [
             "recipes",
             "sync_engine",
+            "ai_api_key",
             "compile_on_save",
             "ai_inline_copilot",
             "draft_skip_images",
@@ -1450,7 +1480,11 @@ impl ConfigWatch {
             return None;
         }
         self.last_read = Some(text.clone());
-        Some(Config::parse(&text).map_err(|error| error.to_string()))
+        Some(
+            Config::parse(&text)
+                .map(Config::with_api_key)
+                .map_err(|error| error.to_string()),
+        )
     }
 }
 
@@ -1888,4 +1922,13 @@ fn display_name_round_trip() {
     c.display_name = "ç ã é 🚀".into();
     let text = c.update_document(DEFAULT_CONFIG).unwrap();
     assert_eq!(Config::parse(&text).unwrap().display_name, c.display_name);
+}
+
+#[test]
+fn api_key_never_reaches_the_settings_file() {
+    let old = "ai_api_key = \"segredo\"\n";
+    let config = Config::parse(old).unwrap();
+    assert_eq!(config.ai_api_key, "segredo");
+    let saved = config.update_document(old).unwrap();
+    assert!(!saved.contains("segredo") && !saved.contains("ai_api_key"));
 }

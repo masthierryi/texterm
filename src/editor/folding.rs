@@ -130,8 +130,9 @@ impl DocumentBuffer {
             if !trimmed.starts_with('\\') {
                 continue;
             }
-            if let Some(env) = ["lstlisting", "tikzpicture", "comment"]
+            if let Some(env) = crate::latex::LITERAL_ENVIRONMENTS
                 .into_iter()
+                .chain(["tikzpicture"])
                 .find(|env| {
                     trimmed
                         .strip_prefix(r"\begin{")
