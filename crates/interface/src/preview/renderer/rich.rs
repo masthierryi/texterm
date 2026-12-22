@@ -1,8 +1,9 @@
 use super::*;
 use crate::preview::parser::{EquationRow, split_math};
 
-pub(super) fn theorem<'a>(kind: &str, s: &'a Strings) -> &'a str {
-    match kind.trim_end_matches('*').to_ascii_lowercase().as_str() {
+pub(super) fn theorem<'a>(kind: &'a str, s: &'a Strings) -> &'a str {
+    let kind = kind.trim_end_matches('*');
+    match kind.to_ascii_lowercase().as_str() {
         "abstract" => &s.block_abstract,
         "lemma" => &s.block_lemma,
         "definition" => &s.block_definition,
@@ -17,7 +18,9 @@ pub(super) fn theorem<'a>(kind: &str, s: &'a Strings) -> &'a str {
         "claim" => &s.block_claim,
         "problem" => &s.block_problem,
         "solution" => &s.block_solution,
-        _ => &s.block_theorem,
+        "theorem" => &s.block_theorem,
+        // A name that the document declared.
+        _ => kind,
     }
 }
 pub(super) fn numbered(name: &str, n: usize, s: &Strings) -> String {
@@ -49,7 +52,7 @@ pub fn reference(
     labels: &HashMap<String, LabelTarget>,
     s: &Strings,
 ) -> String {
-    if matches!(cmd, "cite" | "citep" | "citet") {
+    if cmd == "cite" {
         return s.citation_pill.replace("{key}", keys);
     }
     keys.split(',')
@@ -63,8 +66,11 @@ pub fn reference(
             let Some(target) = target else {
                 return key.into();
             };
-            if cmd == "ref" {
+            if matches!(cmd, "ref" | "vref" | "labelcref" | "subref") {
                 return num.into();
+            }
+            if matches!(cmd, "pageref" | "nameref") {
+                return key.into();
             }
             let upper = cmd != "cref";
             let prefix = match &target.kind {
@@ -259,7 +265,8 @@ impl Builder<'_> {
     fn divider(&self, label: &str, width: f32) -> Drawing {
         let p = self.style.palette;
         let mut d = Drawing::default();
-        let label = self.plain(label, p.comment, false);
+        let soft = p.comment.gamma_multiply(self.style.comment_opacity);
+        let label = self.plain(label, soft, false);
         let margin = ((width - label.size.x) * 0.5 - 6.).max(0.);
         let y = self.base * 0.5;
         let mut x = 0.;

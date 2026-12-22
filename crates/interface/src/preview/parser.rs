@@ -1,7 +1,10 @@
 use crate::latex::display_math;
 use ropey::Rope;
 use std::path::{Path, PathBuf};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelKind {
@@ -57,9 +60,17 @@ pub enum InlineSpan {
     Styled(String, Vec<InlineSpan>),
     Math(String),
     RawMath(String),
-    Pill { command: String, key: String },
+    Pill {
+        command: String,
+        key: String,
+    },
+    /// Commands that are not drawn, shown as in the normal editor.
+    Source(String),
     Link(String, String),
-    Note { footnote: bool, body: String },
+    Note {
+        footnote: bool,
+        body: String,
+    },
     Comment(String),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,10 +186,13 @@ pub struct Block {
 #[derive(Default)]
 pub struct Parser {
     document: Option<PathBuf>,
+    root: Option<PathBuf>,
     revision: u64,
     previous: Option<Rope>,
     blocks: Vec<Block>,
     cache: HashMap<String, Arc<Kind>>,
+    /// The theorems declared when `cache` was filled.
+    theorems: BTreeMap<String, String>,
     sources: SourceCache,
     pub labels: HashMap<String, LabelTarget>,
     pub label_revision: u64,
@@ -275,15 +289,142 @@ pub(super) fn projected_chars(
     let mut index = 0;
     std::iter::from_fn(move || {
         let start = index;
-        let (glyph, count) = if let Some(accent) = crate::latex::accent(chars.clone()) {
-            chars.nth(accent.1 - 1);
-            accent
+        let special = crate::latex::accent(chars.clone()).or_else(|| ligature(chars.as_str()));
+        let (glyph, count) = if let Some(special) = special {
+            chars.nth(special.1 - 1);
+            special
         } else {
             (chars.next()?, 1)
         };
         index += count;
         Some((glyph, start..index))
     })
+}
+/// What TeX prints for the first characters, and how many they are.
+fn ligature(s: &str) -> Option<(char, usize)> {
+    [
+        ("---", '—'),
+        ("--", '–'),
+        ("``", '“'),
+        ("''", '”'),
+        ("~", '\u{a0}'),
+    ]
+    .into_iter()
+    .find(|(typed, _)| s.starts_with(typed))
+    .map(|(typed, printed)| (printed, typed.len()))
+}
+fn prose(mut s: &str) -> String {
+    let mut text = String::with_capacity(s.len());
+    while let Some(c) = s.chars().next() {
+        let (glyph, count) = ligature(s).unwrap_or((if c == '\n' { ' ' } else { c }, 1));
+        text.push(glyph);
+        s = &s[if count == 1 { c.len_utf8() } else { count }..];
+    }
+    text
+}
+/// Space on the page and between pages.
+fn is_spacing(command: &str) -> bool {
+    matches!(
+        command,
+        "hspace"
+            | "vspace"
+            | "addvspace"
+            | "enlargethispage"
+            | "hfill"
+            | "vfill"
+            | "hrulefill"
+            | "dotfill"
+            | "quad"
+            | "qquad"
+            | "smallskip"
+            | "medskip"
+            | "bigskip"
+            | "par"
+            | "newline"
+            | "linebreak"
+            | "nolinebreak"
+            | "newpage"
+            | "clearpage"
+            | "pagebreak"
+            | "nopagebreak"
+            | "cleardoublepage"
+            | "columnbreak"
+            | "twocolumn"
+            | "onecolumn"
+            | "singlespacing"
+            | "onehalfspacing"
+            | "doublespacing"
+    )
+}
+/// Whole commands and characters that print something else.
+fn symbol(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "ldots" | "dots" | "textellipsis" => "…",
+        "TeX" => "TeX",
+        "LaTeX" => "LaTeX",
+        "LaTeXe" => "LaTeX2ε",
+        "BibTeX" => "BibTeX",
+        "XeLaTeX" => "XeLaTeX",
+        "LuaLaTeX" => "LuaLaTeX",
+        "textbackslash" => "\\",
+        "textasciitilde" => "~",
+        "textasciicircum" => "^",
+        "textbar" => "|",
+        "textless" => "<",
+        "textgreater" => ">",
+        "textendash" => "–",
+        "textemdash" => "—",
+        "textbullet" => "•",
+        "textdegree" => "°",
+        "textordfeminine" => "ª",
+        "textordmasculine" => "º",
+        "copyright" | "textcopyright" => "©",
+        "textregistered" => "®",
+        "texttrademark" => "™",
+        "euro" | "texteuro" => "€",
+        "pounds" => "£",
+        "S" => "§",
+        "P" => "¶",
+        _ => return None,
+    })
+}
+/// Families of commands with one drawing: `\textcite`, `\citeonline`...
+pub(super) fn is_citation(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    !command.starts_with("no")
+        && !command.ends_with("style")
+        && !command.ends_with("text")
+        && command.contains("cite")
+}
+/// `\command[options]{arguments}`: where it ends.
+fn command_end(s: &str) -> usize {
+    let name = s[1..].bytes().take_while(u8::is_ascii_alphabetic).count();
+    let mut rest = &s[1 + name.max(1).min(s.len() - 1)..];
+    rest = rest.strip_prefix('*').unwrap_or(rest);
+    while let Some((_, tail)) = group(rest, '[', ']').or_else(|| arg(rest))
+        && rest.starts_with(['[', '{'])
+    {
+        rest = tail;
+    }
+    s.len() - rest.len()
+}
+/// `{\bfseries text}`: the style of a group and what it holds.
+fn group_style(mut inside: &str) -> (Vec<&'static str>, &str) {
+    let mut styles = vec![];
+    while let Some(rest) = inside.trim_start().strip_prefix('\\') {
+        let n = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+        match &rest[..n] {
+            "bf" | "bfseries" => styles.push("textbf"),
+            "it" | "itshape" | "em" | "sl" | "slshape" => styles.push("textit"),
+            "tt" | "ttfamily" => styles.push("texttt"),
+            "tiny" | "scriptsize" | "footnotesize" | "small" | "normalsize" | "large" | "Large"
+            | "LARGE" | "huge" | "Huge" | "rm" | "rmfamily" | "sf" | "sffamily" | "sc"
+            | "scshape" | "normalfont" | "upshape" | "mdseries" | "selectfont" => {}
+            _ => break,
+        }
+        inside = rest[n..].trim_start();
+    }
+    (styles, inside)
 }
 fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     use InlineSpan::*;
@@ -310,8 +451,8 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                 let mut chars = s.chars();
                 chars.nth(count - 1);
                 s = chars.as_str();
-                let n = s.find(['$', '\\']).unwrap_or(s.len());
-                let suffix = s[..n].replace('\n', " ");
+                let n = s.find(['$', '\\', '{', '}']).unwrap_or(s.len());
+                let suffix = prose(&s[..n]);
                 s = &s[n..];
                 if let Some(Text(text)) = spans.last_mut() {
                     text.push(glyph);
@@ -329,25 +470,15 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                 s = tail;
                 continue;
             }
-            if matches!(
-                cmd,
-                "hspace"
-                    | "vspace"
-                    | "vfill"
-                    | "clearpage"
-                    | "newpage"
-                    | "smallskip"
-                    | "medskip"
-                    | "bigskip"
-            ) {
-                let next = if matches!(cmd, "hspace" | "vspace") {
-                    arg(tail.trim_start_matches('*').trim_start()).map_or(tail, |(_, next)| next)
-                } else {
-                    tail
-                };
-                let literal = s.strip_suffix(next).unwrap_or(s);
-                spans.push(Styled("spacing".into(), vec![Text(literal.into())]));
-                s = next;
+            if is_spacing(cmd) {
+                let end = command_end(s);
+                spans.push(Styled("spacing".into(), vec![Text(s[..end].into())]));
+                s = &s[end..];
+                continue;
+            }
+            if let Some(printed) = symbol(cmd) {
+                spans.push(Text(printed.into()));
+                s = tail.strip_prefix("{}").unwrap_or_else(|| tail.trim_start());
                 continue;
             }
             if matches!(cmd, "noindent" | "centering" | "raggedright") {
@@ -355,12 +486,43 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                 continue;
             }
             if n != 0
-                && let Some((value, next)) = arg(options(options(tail).1).1)
+                && let (first, rest) = options(tail.strip_prefix('*').unwrap_or(tail))
+                && let (second, rest) = options(rest)
+                && let Some((value, next)) = arg(rest)
             {
                 let mut end = next;
                 let span = match cmd {
-                    "fbox" | "textbf" | "textit" | "emph" | "texttt" | "underline" => {
+                    "fbox" | "textbf" | "textit" | "emph" | "textsl" | "texttt" | "underline"
+                    | "uline" | "sout" | "st" | "hl" | "textsuperscript" | "textsubscript"
+                    | "textsc" | "textsf" | "textrm" | "textup" | "textmd" | "textnormal"
+                    | "text" | "mbox" | "hbox" => {
                         Styled(cmd.into(), parse_inline(value, depth + 1))
+                    }
+                    "paragraph" | "subparagraph" => {
+                        Styled("textbf".into(), parse_inline(value, depth + 1))
+                    }
+                    "enquote" => {
+                        let mut inside = parse_inline(value, depth + 1);
+                        inside.insert(0, Text("“".into()));
+                        inside.push(Text("”".into()));
+                        Styled("text".into(), inside)
+                    }
+                    "foreignlanguage" | "colorbox" | "hyperref"
+                        if cmd == "hyperref" || arg(next).is_some() =>
+                    {
+                        let inside = if cmd == "hyperref" {
+                            value
+                        } else {
+                            let (inside, last) = arg(next).unwrap_or_default();
+                            end = last;
+                            inside
+                        };
+                        let style = match cmd {
+                            "foreignlanguage" => "text",
+                            "colorbox" => "hl",
+                            _ => "color:link",
+                        };
+                        Styled(style.into(), parse_inline(inside, depth + 1))
                     }
                     "textcolor" | "href" => {
                         if let Some((label, last)) = arg(next) {
@@ -385,17 +547,37 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                     }
                     "num" => Text(value.trim().into()),
                     "ang" => Text(format!("{}°", value.trim())),
-                    "cref" | "Cref" | "autoref" | "cite" | "citep" | "citet" | "ref" | "eqref" => {
+                    "cref" | "Cref" | "autoref" | "ref" | "eqref" | "pageref" | "nameref"
+                    | "vref" | "Vref" | "labelcref" | "subref" => Pill {
+                        command: cmd.into(),
+                        key: value.trim().into(),
+                    },
+                    _ if is_citation(cmd) => {
+                        // The last of the options is the page: `\cite[see][p. 3]{key}`.
+                        let note = if second.is_empty() { first } else { second };
+                        let mut key = value.trim().to_owned();
+                        if !note.trim().is_empty() {
+                            key.push_str(", ");
+                            key.push_str(&prose(note.trim()));
+                        }
                         Pill {
-                            command: cmd.into(),
-                            key: value.trim().into(),
+                            command: "cite".into(),
+                            key,
                         }
                     }
-                    "label" => {
+                    "gls" | "Gls" | "glspl" | "Glspl" | "ac" | "acp" | "acs" | "acl" | "acf"
+                    | "acrshort" | "acrlong" | "acrfull" => {
+                        Styled("color:link".into(), vec![Text(value.into())])
+                    }
+                    "label" | "index" => {
                         s = next;
                         continue;
                     }
-                    _ => Text(s[..s.len() - next.len()].into()),
+                    _ => {
+                        let last = command_end(s);
+                        end = &s[last..];
+                        Source(s[..last].replace('\n', " "))
+                    }
                 };
                 spans.push(span);
                 s = end;
@@ -407,50 +589,163 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
             {
                 spans.push(Text(if c == '\\' { " ".into() } else { c.to_string() }));
                 s = &tail[1..];
+                if c == '\\' && s.starts_with('[') {
+                    s = options(s).1;
+                }
                 continue;
             }
+            if n == 0
+                && let Some(c) = tail.chars().next()
+                && " ,;:!-/@".contains(c)
+            {
+                if " ,;:".contains(c) {
+                    spans.push(Text(" ".into()));
+                }
+                s = &tail[1..];
+                continue;
+            }
+            if n != 0 {
+                let end = command_end(s);
+                spans.push(Source(s[..end].replace('\n', " ")));
+                s = &s[end..];
+                continue;
+            }
+        }
+        if s.starts_with('{')
+            && let Some((inside, tail)) = arg(s)
+        {
+            let (styles, inside) = group_style(inside);
+            let inside = parse_inline(inside, depth + 1);
+            let inside = styles
+                .into_iter()
+                .fold(inside, |inside, style| vec![Styled(style.into(), inside)]);
+            for span in inside {
+                match (spans.last_mut(), span) {
+                    (Some(Text(before)), Text(text)) => before.push_str(&text),
+                    (_, span) => spans.push(span),
+                }
+            }
+            s = tail;
+            continue;
         }
         let n = s
             .char_indices()
             .skip(1)
-            .find(|(_, c)| matches!(c, '$' | '\\'))
+            .find(|(_, c)| matches!(c, '$' | '\\' | '{' | '}'))
             .map_or(s.len(), |(i, _)| i);
-        spans.push(Text(s[..n].replace('\n', " ")));
+        if s.starts_with(['{', '}', '\\']) {
+            spans.push(Source(s[..1].into()));
+            s = &s[1..];
+            continue;
+        }
+        let text = prose(&s[..n]);
+        if let Some(Text(before)) = spans.last_mut() {
+            before.push_str(&text);
+        } else {
+            spans.push(Text(text));
+        }
         s = &s[n..];
     }
     spans
 }
-fn table(s: &str) -> Option<Kind> {
-    let (cols, body) = arg(options(s).1)?;
-    let mut alignments = Vec::new();
-    let mut spec = cols;
+/// The columns of a table: `l|p{3cm}|*{2}{c}`.
+fn columns(mut spec: &str) -> Vec<ColAlign> {
+    let mut columns = vec![];
     while let Some(c) = spec.chars().next() {
         spec = &spec[c.len_utf8()..];
-        alignments.push(match c {
-            'l' | 'X' => ColAlign::Left,
-            'p' => {
-                spec = arg(spec)?.1;
-                ColAlign::Left
+        let skip = |spec: &mut &str| {
+            if let Some((_, rest)) = arg(spec) {
+                *spec = rest;
             }
-            'r' => ColAlign::Right,
-            'c' => ColAlign::Center,
-            _ => continue,
-        });
+        };
+        match c {
+            'l' | 'X' | 'L' | 'J' => columns.push(ColAlign::Left),
+            'r' | 'R' => columns.push(ColAlign::Right),
+            'c' | 'C' => columns.push(ColAlign::Center),
+            'p' | 'm' | 'b' => {
+                skip(&mut spec);
+                columns.push(ColAlign::Left);
+            }
+            'S' => {
+                spec = options(spec).1;
+                columns.push(ColAlign::Center);
+            }
+            '@' | '!' | '>' | '<' => skip(&mut spec),
+            '*' => {
+                let Some(((count, inside), rest)) = arg(spec).and_then(|(count, rest)| {
+                    let (inside, rest) = arg(rest)?;
+                    Some(((count, inside), rest))
+                }) else {
+                    break;
+                };
+                for _ in 0..count.trim().parse().unwrap_or(1).min(64) {
+                    columns.extend(self::columns(inside));
+                }
+                spec = rest;
+            }
+            _ => {}
+        }
     }
+    columns
+}
+/// A cell that takes several columns leaves the others empty.
+fn cells(source: &str) -> Vec<Vec<InlineSpan>> {
+    let mut source = source.trim();
+    while let Some(rest) = [
+        r"\rowcolor",
+        r"\cellcolor",
+        r"\centering",
+        r"\arraybackslash",
+    ]
+    .iter()
+    .find_map(|command| source.strip_prefix(command))
+    {
+        source = arg(options(rest).1)
+            .map_or(rest, |(_, rest)| rest)
+            .trim_start();
+    }
+    let three = |rest| {
+        let (first, rest) = arg(options(rest).1)?;
+        let (_, rest) = arg(options(rest).1)?;
+        Some((first, arg(options(rest).1)?.0))
+    };
+    if let Some((count, text)) = source.strip_prefix(r"\multicolumn").and_then(three) {
+        let count = count.trim().parse().unwrap_or(1usize).clamp(1, 64);
+        let mut wide = cells(text);
+        wide.resize(count, vec![]);
+        return wide;
+    }
+    if let Some((_, text)) = source.strip_prefix(r"\multirow").and_then(three) {
+        source = text.trim();
+    }
+    vec![inline(source)]
+}
+fn table(s: &str) -> Option<Kind> {
+    let (spec, body) = arg(options(s).1)?;
+    let alignments = columns(spec);
     let mut rows = Vec::new();
-    let mut cells = Vec::new();
+    let mut row = Vec::new();
     let mut cell = String::new();
     let mut rest = body;
     while !rest.is_empty() {
-        if let Some(rule) = [r"\toprule", r"\midrule", r"\bottomrule", r"\hline"]
+        if let Some(tail) = [r"\toprule", r"\midrule", r"\bottomrule", r"\hline"]
             .into_iter()
-            .find(|r| rest.starts_with(r))
+            .find_map(|rule| rest.strip_prefix(rule))
         {
             rows.push(TabularRow::Rule(None));
-            rest = &rest[rule.len()..];
+            rest = options(tail).1;
             continue;
         }
-        if let Some(tail) = rest.strip_prefix(r"\cline") {
+        if let Some(tail) = rest.strip_prefix(r"\addlinespace") {
+            rest = options(tail).1;
+            continue;
+        }
+        if let Some(tail) = [r"\cline", r"\cmidrule"]
+            .into_iter()
+            .find_map(|rule| rest.strip_prefix(rule))
+        {
+            let tail = options(tail).1;
+            let tail = group(tail, '(', ')').map_or(tail, |(_, tail)| tail);
             let (range, tail) = arg(tail)?;
             let (a, b) = range.split_once('-')?;
             rows.push(TabularRow::Rule(Some((
@@ -461,64 +756,98 @@ fn table(s: &str) -> Option<Kind> {
             continue;
         }
         if let Some(next) = rest.strip_prefix(r"\&") {
-            cell.push('&');
+            cell.push_str(r"\&");
             rest = next;
             continue;
         }
-        let row = rest.starts_with(r"\\");
-        if row || rest.starts_with('&') {
-            cells.push(inline(cell.trim()));
+        let is_end = rest.starts_with(r"\\") || rest.starts_with(r"\tabularnewline");
+        if is_end || rest.starts_with('&') {
+            row.extend(cells(&cell));
             cell.clear();
-            if row {
-                rows.push(TabularRow::Cells(std::mem::take(&mut cells)));
+            if is_end {
+                rows.push(TabularRow::Cells(std::mem::take(&mut row)));
+                rest = &rest[if rest.starts_with(r"\\") { 2 } else { 15 }..];
+                if rest.starts_with('[') {
+                    rest = options(rest).1;
+                }
+            } else {
+                rest = &rest[1..];
             }
-            rest = &rest[if row { 2 } else { 1 }..];
             continue;
         }
         let ch = rest.chars().next()?;
         cell.push(ch);
         rest = &rest[ch.len_utf8()..];
     }
-    if !cells.is_empty() || !cell.trim().is_empty() {
-        cells.push(inline(cell.trim()));
-        rows.push(TabularRow::Cells(cells));
+    if !row.is_empty() || !cell.trim().is_empty() {
+        row.extend(cells(&cell));
+        rows.push(TabularRow::Cells(row));
     }
     Some(Kind::TabularBlock { alignments, rows })
 }
+/// Every picture of a figure, alone or in the parts that packages offer.
 fn figure(mut s: &str) -> Kind {
+    const PARTS: [&str; 5] = [
+        r"\begin{subfigure}",
+        r"\subfloat",
+        r"\subcaptionbox",
+        r"\subfigure",
+        r"\includegraphics",
+    ];
+    let next = |s: &str| {
+        PARTS
+            .iter()
+            .filter_map(|part| Some((s.find(part)?, *part)))
+            .min_by_key(|(at, _)| *at)
+    };
     let mut images = vec![];
     let mut outer = String::new();
-    while let Some((before, after)) = s.split_once(r"\begin{subfigure}") {
-        outer.push_str(before);
-        let Some((body, next)) = after.split_once(r"\end{subfigure}") else {
+    while let Some((at, part)) = next(s) {
+        outer.push_str(&s[..at]);
+        let rest = &s[at + part.len()..];
+        let (body, caption, tail) = match part {
+            r"\includegraphics" => {
+                let (_, rest) = options(rest.trim_start_matches('*'));
+                let (path, tail) = arg(rest).unwrap_or(("?", rest));
+                images.push(Picture {
+                    path: path.trim().into(),
+                    caption: None,
+                    sub: false,
+                });
+                s = tail;
+                continue;
+            }
+            r"\begin{subfigure}" => {
+                let Some((body, tail)) = rest.split_once(r"\end{subfigure}") else {
+                    break;
+                };
+                (body, command(body, r"\caption"), tail)
+            }
+            r"\subcaptionbox" => {
+                let (caption, rest) = arg(rest).unwrap_or(("", rest));
+                let (body, tail) = arg(options(options(rest).1).1).unwrap_or(("", rest));
+                (body, Some(strip_labels(caption)), tail)
+            }
+            _ => {
+                let (caption, rest) = options(rest);
+                let (last, rest) = options(rest);
+                let caption = if last.is_empty() { caption } else { last };
+                let (body, tail) = arg(rest).unwrap_or(("", rest));
+                (body, Some(strip_labels(caption)), tail)
+            }
+        };
+        let Kind::FigureBlock { images: found, .. } = figure(body) else {
             break;
         };
-        if let Some(path) = command(body, r"\includegraphics") {
-            images.push(Picture {
-                path,
-                caption: command(body, r"\caption"),
-                sub: true,
-            });
-        }
-        s = next;
+        // One letter and one caption for each part, even with several pictures.
+        images.extend(found.into_iter().enumerate().map(|(i, image)| Picture {
+            sub: i == 0,
+            caption: if i == 0 { caption.clone() } else { None },
+            ..image
+        }));
+        s = tail;
     }
     outer.push_str(s);
-    if images.is_empty()
-        && let Some(path) = command(&outer, r"\includegraphics")
-    {
-        images.push(Picture {
-            path,
-            caption: None,
-            sub: false,
-        });
-    }
-    if images.is_empty() && outer.contains(r"\includegraphics") {
-        images.push(Picture {
-            path: "?".into(),
-            caption: None,
-            sub: false,
-        });
-    }
     Kind::FigureBlock {
         images,
         caption: command(&outer, r"\caption"),
@@ -711,30 +1040,37 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
                 caption: command(body, r"\caption"),
             }
         }
-        "figure" => figure(body),
-        "lstlisting" => Kind::ListingBlock {
+        "figure" | "wrapfigure" | "SCfigure" | "sidewaysfigure" | "marginfigure" => figure(body),
+        "lstlisting" | "verbatim" | "Verbatim" | "alltt" => Kind::ListingBlock {
             language: prop("language"),
             caption: prop("caption"),
             code: rest.trim_matches(['\n', '\r']).into(),
         },
+        "minted" => {
+            let (language, code) = arg(rest)?;
+            Kind::ListingBlock {
+                language: Some(language.into()),
+                caption: None,
+                code: code.trim_matches(['\n', '\r']).into(),
+            }
+        }
         "tikzpicture" => Kind::TikzPlaceholder {
             caption: command(body, r"\caption"),
         },
-        "table" => {
-            let (name, body_inner) =
-                ["tabularx", "tabular", "longtable"]
-                    .into_iter()
-                    .find_map(|name| {
-                        let (_, rest) = body.split_once(&format!(r"\begin{{{name}}}"))?;
-                        Some((name, rest.split_once(&format!(r"\end{{{name}}}"))?.0))
-                    })?;
+        "table" | "sidewaystable" | "wraptable" | "quadro" => {
+            let (name, body_inner) = ["tabularx", "tabulary", "tabular*", "tabular", "longtable"]
+                .into_iter()
+                .find_map(|name| {
+                    let (_, rest) = body.split_once(&format!(r"\begin{{{name}}}"))?;
+                    Some((name, rest.split_once(&format!(r"\end{{{name}}}"))?.0))
+                })?;
             Kind::TableBlock {
                 grid: Box::new(environment(name, body_inner)?),
                 caption: command(body, r"\caption"),
             }
         }
-        "tabular" => return table(body),
-        "tabularx" => return table(options(arg(body)?.1).1),
+        "tabular" if !name.ends_with('*') => return table(body),
+        "tabular" | "tabularx" | "tabulary" => return table(options(arg(body)?.1).1),
         "longtable" => {
             return table(
                 &[r"\endfirsthead", r"\endhead", r"\endfoot", r"\endlastfoot"]
@@ -747,9 +1083,22 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
             statements: algorithm(rest),
             wrapper: name == "algorithm",
         },
-        "quote" | "quotation" | "tcolorbox" | "framed" | "mdframed" => Kind::Boxed {
-            quote: matches!(name, "quote" | "quotation"),
+        "quote" | "quotation" | "citacao" | "tcolorbox" | "framed" | "mdframed" => Kind::Boxed {
+            quote: matches!(name, "quote" | "quotation" | "citacao"),
             title: prop("title"),
+            body: inline(rest.trim()),
+        },
+        "block" | "alertblock" | "exampleblock" => {
+            let (title, body) = arg(rest)?;
+            Kind::Boxed {
+                quote: false,
+                title: (!title.trim().is_empty()).then(|| title.trim().into()),
+                body: inline(body.trim()),
+            }
+        }
+        "resumo" => Kind::CalloutBlock {
+            kind: "abstract".into(),
+            title: None,
             body: inline(rest.trim()),
         },
         "multicols" => {
@@ -779,6 +1128,95 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
         },
         _ => return None,
     })
+}
+/// The environments that `environment` draws, besides equations.
+const BLOCKS: &[&str] = &[
+    "figure",
+    "wrapfigure",
+    "SCfigure",
+    "sidewaysfigure",
+    "marginfigure",
+    "tikzpicture",
+    "lstlisting",
+    "verbatim",
+    "Verbatim",
+    "alltt",
+    "minted",
+    "table",
+    "sidewaystable",
+    "wraptable",
+    "quadro",
+    "tabular",
+    "tabularx",
+    "tabulary",
+    "longtable",
+    "algorithm",
+    "algorithmic",
+    "algpseudocode",
+    "quote",
+    "quotation",
+    "citacao",
+    "framed",
+    "mdframed",
+    "tcolorbox",
+    "block",
+    "alertblock",
+    "exampleblock",
+    "minipage",
+    "multicols",
+    "abstract",
+    "resumo",
+    "theorem",
+    "lemma",
+    "definition",
+    "proposition",
+    "corollary",
+    "remark",
+    "proof",
+    "assumption",
+    "hypothesis",
+    "notation",
+    "example",
+    "claim",
+    "problem",
+    "solution",
+    "itemize",
+    "enumerate",
+    "description",
+];
+/// Their text is not LaTeX: a `%` in it is no comment.
+const CODE: [&str; 5] = ["lstlisting", "verbatim", "Verbatim", "alltt", "minted"];
+
+/// The name that a document gives to an environment: `\newtheorem{teo}{Teorema}`.
+fn theorem_names(lines: &[&str]) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for line in lines {
+        let line = line.trim_start();
+        if let Some(rest) = line.strip_prefix(r"\newtheorem") {
+            let unnumbered = rest.starts_with('*');
+            if let Some((environment, rest)) = arg(rest.trim_start_matches('*'))
+                && let Some((name, _)) = arg(options(rest).1)
+            {
+                let mark = if unnumbered { "*" } else { "" };
+                names.insert(environment.trim().into(), format!("{}{mark}", name.trim()));
+            }
+        } else if let Some(rest) = line.strip_prefix(r"\declaretheorem") {
+            let (settings, rest) = options(rest);
+            if let Some((environment, _)) = arg(rest)
+                && let Some(name) = settings.split(',').find_map(|setting| {
+                    setting
+                        .trim()
+                        .strip_prefix("name")?
+                        .trim()
+                        .strip_prefix('=')
+                })
+            {
+                let name = name.trim().trim_matches(['{', '}']);
+                names.insert(environment.trim().into(), name.into());
+            }
+        }
+    }
+    names
 }
 const HEADINGS: [&str; 5] = [
     r"\part",
@@ -870,11 +1308,8 @@ fn parse_kind(key: &str, count: usize) -> Option<Kind> {
     if s.starts_with(r"\includegraphics") {
         return Some(figure(s));
     }
-    if s == r"\tableofcontents" {
+    if s.trim_end_matches('*') == r"\tableofcontents" {
         return Some(Kind::Outline(vec![]));
-    }
-    if (spacing(s) && !s.contains(r"\hspace")) || matches!(s, r"\twocolumn" | r"\onecolumn") {
-        return Some(Kind::TextParagraph { spans: vec![] });
     }
     if matches!(s, r"\begin{document}" | r"\end{document}") {
         return Some(Kind::TextParagraph {
@@ -883,16 +1318,27 @@ fn parse_kind(key: &str, count: usize) -> Option<Kind> {
     }
     if matches!(
         s,
-        r"\begin{center}" | r"\end{center}" | r"\begin{flushleft}" | r"\end{flushleft}"
+        r"\begin{center}"
+            | r"\end{center}"
+            | r"\begin{flushleft}"
+            | r"\end{flushleft}"
+            | r"\begin{flushright}"
+            | r"\end{flushright}"
     ) {
         return Some(Kind::TextParagraph { spans: vec![] });
     }
     if let Some((level, tail)) = heading(s) {
-        let (title, _) = arg(options(tail).1)?;
+        let (title, rest) = arg(options(tail).1)?;
+        let mut title = inline(title);
+        let rest = inline(rest.trim());
+        if !rest.is_empty() {
+            title.push(InlineSpan::Text(" ".into()));
+            title.extend(rest);
+        }
         return Some(Kind::Section {
             level,
             numbered: !s.starts_with(&format!("{}*", HEADINGS[level as usize])),
-            title: inline(title),
+            title,
         });
     }
     if let Some((name, body)) = s.strip_prefix(r"\begin").and_then(arg) {
@@ -1301,7 +1747,9 @@ fn index_labels(
                 if !kind.ends_with('*') && !matches!(kind.as_str(), "proof" | "abstract") =>
             {
                 let mut display = kind.clone();
-                display[..1].make_ascii_uppercase();
+                if let Some(first) = display.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
                 Some((kind.as_str(), LabelKind::Theorem(display)))
             }
             Kind::TextParagraph { .. } => None,
@@ -1350,19 +1798,89 @@ impl SourceCache {
     }
 }
 
+/// The table of contents of the document and of the files that it includes.
 struct Outline<'a> {
     sources: &'a mut SourceCache,
+    /// Files outside this folder are not read.
+    root: &'a Path,
+    /// The folder of the main document: LaTeX searches files from it.
+    base: &'a Path,
     entries: Vec<(usize, u8, Vec<InlineSpan>)>,
     files: Vec<Option<PathBuf>>,
     visited: std::collections::HashSet<PathBuf>,
+    numbers: [usize; 5],
+    is_appendix: bool,
 }
 impl Outline<'_> {
-    fn collect(&mut self, root: &Path, path: &Path, source: &str, depth: usize) {
+    /// `2.1  `, as the document will have it.
+    fn number(&mut self, level: usize) -> String {
+        self.numbers[level] += 1;
+        self.numbers[level + 1..].fill(0);
+        let first = level.min(1);
+        let is_first = |i: usize| self.numbers[first..i].iter().all(|n| *n == 0);
+        let parts = (first..=level).filter(|&i| self.numbers[i] > 0).map(|i| {
+            let n = self.numbers[i];
+            if self.is_appendix && is_first(i) && n <= 26 {
+                char::from(b'A' + n as u8 - 1).to_string()
+            } else {
+                n.to_string()
+            }
+        });
+        parts.collect::<Vec<_>>().join(".") + "  "
+    }
+    fn add(&mut self, line: usize, level: u8, title: &str, is_numbered: bool, file: Option<&Path>) {
+        let mut title = inline(title);
+        if is_numbered {
+            title.insert(0, InlineSpan::Text(self.number(level.into())));
+        }
+        self.entries.push((line, level, title));
+        self.files.push(file.map(Path::to_owned));
+    }
+    /// The file of an `\input`, `\include`, `\subfile` or `\import`.
+    fn included(&self, command: &str, path: &Path) -> Option<PathBuf> {
+        let name = command.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (name, rest) = command.split_at(name);
+        let file = match name {
+            "input" | "include" | "subfile" | "subfileinclude" => match arg(rest) {
+                Some((file, _)) => file.to_owned(),
+                None if name == "input" => rest.split_whitespace().next()?.to_owned(),
+                None => return None,
+            },
+            "import" | "subimport" | "includefrom" | "subincludefrom" | "inputfrom" => {
+                let (folder, rest) = arg(rest.trim_start_matches('*'))?;
+                format!(
+                    "{}/{}",
+                    folder.trim().trim_end_matches('/'),
+                    arg(rest)?.0.trim()
+                )
+            }
+            _ => return None,
+        };
+        let file = file.trim().trim_matches('"');
+        // A document that was never saved has no folder.
+        let is_saved = !self.base.as_os_str().is_empty();
+        if !is_saved
+            || file.is_empty()
+            || file.contains([':', '\\', '#'])
+            || Path::new(file).is_absolute()
+        {
+            return None;
+        }
+        let folder = path.parent().unwrap_or(self.base);
+        // `chapter.1` is the file `chapter.1.tex`.
+        [format!("{file}.tex"), file.to_owned()]
+            .iter()
+            .flat_map(|name| [folder.join(name), self.base.join(name)])
+            .find_map(|file| file.canonicalize().ok().filter(|file| file.is_file()))
+            .filter(|file| file.starts_with(self.root))
+    }
+    fn collect(&mut self, path: &Path, source: &str, depth: usize) {
         if depth > 48 || !self.visited.insert(path.to_owned()) {
             return;
         }
         let mut literal: Option<String> = None;
-        for (line, raw) in source.lines().enumerate() {
+        let lines: Vec<&str> = source.lines().collect();
+        for (line, raw) in lines.iter().enumerate() {
             if let Some(close) = &literal {
                 if raw.contains(close) {
                     literal = None;
@@ -1379,48 +1897,48 @@ impl Outline<'_> {
                 }
                 continue;
             }
-            if let Some((level, tail)) = heading(text)
-                && let Some((title, _)) = arg(options(tail).1)
-            {
-                self.entries.push((line, level, inline(title)));
-                self.files.push((depth > 0).then(|| path.to_owned()));
-            }
+            let file = (depth > 0).then_some(path);
             for (offset, _) in text.match_indices('\\') {
                 if escaped(text, offset) {
                     continue;
                 }
                 let command = &text[offset..];
-                let Some((name, _)) = command
-                    .strip_prefix(r"\input")
-                    .or_else(|| command.strip_prefix(r"\include"))
-                    .and_then(arg)
-                else {
-                    continue;
-                };
-                let mut file = PathBuf::from(name.trim());
-                if file.is_absolute() || name.contains([':', '\\']) {
-                    continue;
-                }
-                if file.extension().is_none() {
-                    file.set_extension("tex");
-                }
-                if !file
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("tex"))
-                {
-                    continue;
-                }
-                for base in [path.parent().unwrap_or(root), root] {
-                    let Ok(child) = base.join(&file).canonicalize() else {
-                        continue;
+                if let Some((level, tail)) = heading(command) {
+                    // A long title goes on in the next lines.
+                    let long: String;
+                    let tail = if arg(options(tail).1).is_none() {
+                        let next = lines[line + 1..].iter().take(4).map(|l| clean(l).trim());
+                        long = std::iter::once(tail)
+                            .chain(next)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        &long
+                    } else {
+                        tail
                     };
-                    if !child.starts_with(root) || self.visited.contains(&child) {
-                        break;
+                    let (short, rest) = options(tail);
+                    let is_starred = command[HEADINGS[level as usize].len()..].starts_with('*');
+                    if let Some((title, _)) = arg(rest)
+                        && !is_starred
+                    {
+                        let title = if short.is_empty() { title } else { short };
+                        self.add(line, level, title, true, file);
                     }
-                    if let Some(contents) = self.sources.read(&child) {
-                        self.collect(root, &child, &contents, depth + 1);
-                    }
-                    break;
+                } else if let Some(rest) = command.strip_prefix(r"\addcontentsline")
+                    && let Some(("toc", rest)) = arg(rest)
+                    && let Some((name, rest)) = arg(rest)
+                    && let Some(level) = HEADINGS.iter().position(|h| h[1..] == *name)
+                    && let Some((title, _)) = arg(rest)
+                {
+                    self.add(line, level as u8, title, false, file);
+                } else if command.starts_with(r"\appendix") {
+                    self.is_appendix = true;
+                    self.numbers = [0; 5];
+                } else if let Some(child) = self.included(&command[1..], path)
+                    && !self.visited.contains(&child)
+                    && let Some(contents) = self.sources.read(&child)
+                {
+                    self.collect(&child, &contents, depth + 1);
                 }
             }
         }
@@ -1428,11 +1946,20 @@ impl Outline<'_> {
 }
 
 impl Parser {
-    pub(super) fn set_document(&mut self, path: Option<&Path>, revision: u64) -> bool {
-        if self.document.as_deref() == path && self.revision == revision {
+    pub(super) fn set_document(
+        &mut self,
+        path: Option<&Path>,
+        root: Option<&Path>,
+        revision: u64,
+    ) -> bool {
+        if self.document.as_deref() == path
+            && self.root.as_deref() == root
+            && self.revision == revision
+        {
             return false;
         }
         self.document = path.map(Path::to_owned);
+        self.root = root.map(Path::to_owned);
         self.revision = revision;
         self.previous = None;
         true
@@ -1488,6 +2015,12 @@ impl Parser {
                 }
             }
         }
+        let theorems = theorem_names(&cleaned);
+        if self.theorems != theorems {
+            self.theorems = theorems;
+            self.cache.clear();
+        }
+        let theorems = &self.theorems;
         let doc = std::cell::OnceCell::new();
         let mut missing_closers = std::collections::HashSet::new();
         let mut i = 0;
@@ -1541,51 +2074,15 @@ impl Parser {
                 })
             } else {
                 let env = s.strip_prefix(r"\begin").and_then(arg);
-                let raw = if matches!(env, Some(("lstlisting", _))) {
+                let raw = if env.is_some_and(|(name, _)| CODE.contains(&name)) {
                     &lines
                 } else {
                     &cleaned
                 };
                 let delimiter = if let Some((name, rest)) = env {
                     if display_math(name)
-                        || matches!(
-                            name.trim_end_matches('*'),
-                            "figure"
-                                | "lstlisting"
-                                | "tikzpicture"
-                                | "table"
-                                | "tabular"
-                                | "tabularx"
-                                | "longtable"
-                                | "algorithm"
-                                | "algorithmic"
-                                | "algpseudocode"
-                                | "quote"
-                                | "quotation"
-                                | "framed"
-                                | "mdframed"
-                                | "tcolorbox"
-                                | "minipage"
-                                | "multicols"
-                                | "abstract"
-                                | "theorem"
-                                | "lemma"
-                                | "definition"
-                                | "proposition"
-                                | "corollary"
-                                | "remark"
-                                | "proof"
-                                | "assumption"
-                                | "hypothesis"
-                                | "notation"
-                                | "example"
-                                | "claim"
-                                | "problem"
-                                | "solution"
-                                | "itemize"
-                                | "enumerate"
-                                | "description"
-                        )
+                        || BLOCKS.contains(&name.trim_end_matches('*'))
+                        || theorems.contains_key(name)
                     {
                         Some((rest, format!(r"\end{{{name}}}")))
                     } else {
@@ -1677,7 +2174,25 @@ impl Parser {
                     .get(&key)
                     .or_else(|| cache.get(&key))
                     .cloned()
-                    .or_else(|| parse_kind(&key, i - start).map(Arc::new));
+                    .or_else(|| {
+                        let mut kind = parse_kind(&key, i - start);
+                        // The name that the document chose comes first.
+                        if let Some((name, body)) = env
+                            && let Some(printed) = theorems.get(name)
+                        {
+                            let (title, _) = options(body);
+                            let body = key.trim_start();
+                            let body = &body[body.find('}')? + 1..];
+                            let (_, body) = options(body);
+                            let end = format!(r"\end{{{name}}}");
+                            kind = Some(Kind::CalloutBlock {
+                                kind: printed.clone(),
+                                title: (!title.is_empty()).then(|| inline(title)),
+                                body: inline(body.trim().trim_end_matches(&end).trim()),
+                            });
+                        }
+                        kind.map(Arc::new)
+                    });
                 let Some(value) = parsed else {
                     continue;
                 };
@@ -1696,25 +2211,22 @@ impl Parser {
             .iter()
             .any(|b| matches!(&*b.kind, Kind::Outline(_)))
         {
+            let path = self.document.as_ref().and_then(|p| p.canonicalize().ok());
+            let path = path.unwrap_or_default();
+            let base = path.parent().unwrap_or(Path::new(""));
+            let root = self.root.as_ref().and_then(|root| root.canonicalize().ok());
+            let root = root.filter(|root| base.starts_with(root));
             let mut outline = Outline {
                 sources: &mut self.sources,
+                root: root.as_deref().unwrap_or(base),
+                base,
                 entries: vec![],
                 files: vec![],
                 visited: Default::default(),
+                numbers: [0; 5],
+                is_appendix: false,
             };
-            if let Some(path) = self.document.as_ref().and_then(|p| p.canonicalize().ok())
-                && let Some(root) = path.parent()
-            {
-                outline.collect(root, &path, &source, 0);
-            } else {
-                for block in &self.blocks {
-                    if let Kind::Section { level, title, .. } = &*block.kind {
-                        outline
-                            .entries
-                            .push((block.start_line, *level, title.clone()));
-                    }
-                }
-            }
+            outline.collect(&path, &source, 0);
             let entries = Arc::new(Kind::Outline(outline.entries));
             for b in &mut self.blocks {
                 if matches!(&*b.kind, Kind::Outline(_)) {
@@ -1761,6 +2273,139 @@ mod tests {
         );
     }
     #[test]
+    fn a_figure_keeps_every_picture() {
+        let Kind::FigureBlock { images, caption } = figure(
+            r"\centering \includegraphics[width=.4\textwidth]{ç ã.png}\includegraphics{b}\caption{é 🙂}",
+        ) else {
+            panic!()
+        };
+        let paths: Vec<_> = images.iter().map(|i| (i.path.as_str(), i.sub)).collect();
+        assert_eq!(paths, [("ç ã.png", false), ("b", false)]);
+        assert_eq!(caption.as_deref(), Some("é 🙂"));
+        let Kind::FigureBlock { images, .. } = figure(
+            r"\subfloat[Um]{\includegraphics{a}}\subcaptionbox{Dois\label{x}}[3cm]{\includegraphics{b}}\begin{subfigure}{1cm}\includegraphics{c}\includegraphics{d}\caption{Três}\end{subfigure}",
+        ) else {
+            panic!()
+        };
+        let captions: Vec<_> = images
+            .iter()
+            .map(|i| (i.sub, i.caption.as_deref()))
+            .collect();
+        assert_eq!(
+            captions,
+            [
+                (true, Some("Um")),
+                (true, Some("Dois")),
+                (true, Some("Três")),
+                (false, None)
+            ]
+        );
+    }
+    #[test]
+    fn what_is_not_drawn_stays_as_source() {
+        for (text, expected) in [
+            (
+                r"\meu[a]{é}{🙂} fim",
+                r#"[Source("\\meu[a]{é}{🙂}"), Text(" fim")]"#,
+            ),
+            (
+                r"\setcounter{page}{3}",
+                r#"[Source("\\setcounter{page}{3}")]"#,
+            ),
+            (
+                r"\textcite[p.~3]{silva}",
+                r#"[Pill { command: "cite", key: "silva, p.\u{a0}3" }]"#,
+            ),
+            (
+                r"\vspace*{1cm}",
+                r#"[Styled("spacing", [Text("\\vspace*{1cm}")])]"#,
+            ),
+            (r"\newpage", r#"[Styled("spacing", [Text("\\newpage")])]"#),
+            (r"{\bfseries ação}", r#"[Styled("textbf", [Text("ação")])]"#),
+            (
+                r"``a'' -- b\ldots{} \& c",
+                r##"[Text("“a” – b"), Text("… "), Text("& c")]"##,
+            ),
+        ] {
+            assert_eq!(format!("{:?}", inline(text)), expected, "{text}");
+        }
+    }
+    #[test]
+    fn tables_read_repeated_columns_and_wide_cells() {
+        let Some(Kind::TabularBlock { alignments, rows }) = table(
+            r"{@{}l*{2}{c}>{\raggedright}p{3cm}@{}}\toprule[1pt] \multicolumn{2}{c}{ç ã} & \multirow{2}{*}{é} & 🙂 \\[2pt] \cmidrule(lr){1-2} a & b & c & d \\ \bottomrule}",
+        ) else {
+            panic!()
+        };
+        use ColAlign::*;
+        assert_eq!(alignments, [Left, Center, Center, Left]);
+        let cells: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                TabularRow::Cells(cells) => Some(cells.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cells[..2], [4, 4]);
+    }
+    #[test]
+    fn the_document_names_its_theorems() {
+        let text = "\\newtheorem{teo}{Teorema}\r\n\\begin{document}\r\n\\begin{teo}[É 🙂]\r\nç ã\r\n\\end{teo}\r\n\\end{document}";
+        let mut parser = Parser::default();
+        let block = &parser.parse(&Rope::from_str(text))[2];
+        let Kind::CalloutBlock { kind, title, body } = &*block.kind else {
+            panic!("{:?}", block.kind)
+        };
+        assert_eq!((kind.as_str(), block.meta.number), ("Teorema", Some(1)));
+        assert_eq!(
+            format!("{title:?}{body:?}"),
+            r#"Some([Text("É 🙂")])[Text("ç ã")]"#
+        );
+        let text = text.replace("Teorema", "Axioma");
+        let block = &parser.parse(&Rope::from_str(&text))[2];
+        assert!(matches!(&*block.kind, Kind::CalloutBlock { kind, .. } if kind == "Axioma"));
+    }
+    #[test]
+    fn contents_follow_every_kind_of_include() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ç ã 🙂");
+        std::fs::create_dir_all(root.join("tex")).unwrap();
+        std::fs::create_dir_all(root.join("partes")).unwrap();
+        for (name, text) in [
+            ("partes/a.tex", "\\section{A}"),
+            ("partes/b.1.tex", "\\section{B}\n\\subsection{É}"),
+            (
+                "partes/c.tex",
+                "\\section*{Fora}\n\\addcontentsline{toc}{section}{C}",
+            ),
+            (
+                "partes/d.tex",
+                "\\appendix\\section[Curto]{Um título\n longo}",
+            ),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let main = root.join("tex/main.tex");
+        let source = "\\tableofcontents*\n\\input ../partes/a \n\\subfile{../partes/b.1}\n\\import{../partes/}{c}\n\\include{\"../partes/d\"}";
+        std::fs::write(&main, source).unwrap();
+        let mut parser = Parser::default();
+        parser.set_document(Some(&main), Some(&root), 1);
+        let Kind::Outline(entries) = &*parser.parse(&Rope::from_str(source))[0].kind else {
+            panic!()
+        };
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(_, _, title)| {
+                let text = title.iter().map(|span| match span {
+                    InlineSpan::Text(text) => text.as_str(),
+                    _ => "?",
+                });
+                text.collect::<String>()
+            })
+            .collect();
+        assert_eq!(entries, ["1  A", "2  B", "2.1  É", "C", "A  Curto"]);
+    }
+    #[test]
     fn recursive_outline_is_ordered_cycle_safe_and_confined() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
@@ -1780,7 +2425,7 @@ mod tests {
         .unwrap();
         std::fs::write(dir.path().join("escape.tex"), r"\section{outside}").unwrap();
         let mut parser = Parser::default();
-        parser.set_document(Some(&main), 1);
+        parser.set_document(Some(&main), None, 1);
         let toc = &parser.parse(&Rope::from_str(source))[0];
         let Kind::Outline(entries) = &*toc.kind else {
             panic!()
@@ -2062,9 +2707,9 @@ A\columnbreak B\columnbreak C
         assert!(
             matches!(&spans[0],InlineSpan::Styled(b,inner) if b=="textbf" &&
             matches!(&inner[..],[InlineSpan::Styled(i,t)] if i=="textit" &&
-                matches!(&t[..],[InlineSpan::Text(text)] if text=="nested {words}")))
+                matches!(&t[..],[InlineSpan::Text(text)] if text=="nested words")))
         );
-        assert!(matches!(&spans[2],InlineSpan::Text(t) if t=="$"));
+        assert!(matches!(&spans[2], InlineSpan::Text(t) if t.starts_with("$")));
         let math: Vec<_> = spans
             .iter()
             .filter_map(|s| {

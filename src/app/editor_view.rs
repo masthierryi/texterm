@@ -96,6 +96,7 @@ impl Texterm {
                 self.fast_preview.get_or_insert_default().project_cards(
                     buffer,
                     &mut view,
+                    self.project.project_root.as_deref(),
                     self.project.revision,
                 )
             } else {

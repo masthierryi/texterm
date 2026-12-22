@@ -94,9 +94,10 @@ impl Preview {
         &mut self,
         b: &DocumentBuffer,
         view: &mut Projection,
+        root: Option<&Path>,
         revision: u64,
     ) -> Arc<[Card]> {
-        if self.parser.set_document(b.path.as_deref(), revision) {
+        if self.parser.set_document(b.path.as_deref(), root, revision) {
             self.projection = None;
         }
         self.cards(b, view)
@@ -704,7 +705,7 @@ impl Builder<'_> {
                     f.font_id.size *= 0.67;
                     &s.document_marker
                 }
-                InlineSpan::Text(text) => text,
+                InlineSpan::Text(text) | InlineSpan::Source(text) => text,
                 InlineSpan::Comment(text) => {
                     f.color = p.comment.gamma_multiply(self.style.comment_opacity);
                     text
@@ -722,11 +723,26 @@ impl Builder<'_> {
                             });
                             continue;
                         }
-                        "spacing" => f.color = p.muted,
-                        "textbf" => {}
-                        "textit" | "emph" => f.italics = true,
+                        "spacing" => f.color = p.comment.gamma_multiply(self.style.comment_opacity),
+                        "textbf" | "text" | "mbox" | "hbox" | "textsc" | "textsf" | "textrm"
+                        | "textup" | "textmd" | "textnormal" => {}
+                        "textit" | "emph" | "textsl" => f.italics = true,
+                        "sout" | "st" => f.strikethrough = Stroke::new(1. / self.ppp, f.color),
+                        "hl" => f.background = p.selection,
+                        "textsuperscript" | "textsubscript" => {
+                            let raise = if cmd == "textsuperscript" { 0.35 } else { -0.2 };
+                            let raise = raise * f.font_id.size;
+                            f.font_id.size *= 0.7;
+                            let mut small = vec![];
+                            self.runs(children, &f, bold, heading, width, &mut small);
+                            out.extend(small.into_iter().map(|mut run| {
+                                run.baseline += raise;
+                                run
+                            }));
+                            continue;
+                        }
                         "texttt" => f.background = p.surface,
-                        "underline" => f.underline = Stroke::new(1. / self.ppp, f.color),
+                        "underline" | "uline" => f.underline = Stroke::new(1. / self.ppp, f.color),
                         _ => {
                             f.color = match cmd.strip_prefix("color:").unwrap_or("") {
                                 "red" => p.error,
@@ -810,7 +826,11 @@ impl Builder<'_> {
             };
             for chunk in text.split_inclusive(|c: char| width.is_finite() && c.is_whitespace()) {
                 let mut job = LayoutJob::default();
-                job.append(chunk, 0., f.clone());
+                if matches!(span, InlineSpan::Source(_)) {
+                    job = highlight::layout(chunk, BufferKind::Tex, &f.font_id, p);
+                } else {
+                    job.append(chunk, 0., f.clone());
+                }
                 let run = self.text(job, bold);
                 if run.drawing.size.x <= width {
                     out.push(run);
@@ -1402,7 +1422,7 @@ mod tests {
         );
         crate::compiler::synctex::apply_jump(&mut b, span.clone(), true);
         let mut view = Projection::new(&mut b);
-        Preview::default().project_cards(&b, &mut view, 0);
+        Preview::default().project_cards(&b, &mut view, None, 0);
         let selected = b.rope().slice(b.selected()).to_string();
         assert_eq!(selected, r"\c{c}\~ao");
         let glyphs = super::super::parser::projected_chars(&selected).collect::<Vec<_>>();
@@ -1458,7 +1478,7 @@ mod tests {
 let literal=r"\vspace{99em}";
 let loose=builder.body(&super::super::parser::inline(literal),300.);
 assert!(loose.size.y<32.);
-assert!(loose.parts.iter().any(|(_,part)|matches!(part,Part::Shape(Shape::Text(t)) if t.galley.text()==literal && t.galley.job.sections[0].format.color==style.palette.muted)));
+assert!(loose.parts.iter().any(|(_,part)|matches!(part,Part::Shape(Shape::Text(t)) if t.galley.text()==literal && t.galley.job.sections[0].format.color==style.palette.comment.gamma_multiply(style.comment_opacity))));
 let raw = r"$\frac{1}{";
             let drawing = builder.body(&[InlineSpan::RawMath(raw.into())], 300.);
             let wave = drawing.parts.iter().find_map(|(_, part)| match part {
