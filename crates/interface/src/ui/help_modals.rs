@@ -1,6 +1,46 @@
-use crate::i18n::Strings;
+use crate::i18n::{Strings, tr};
 use egui::{Frame, RichText, Ui};
+const QUERY: &str = "cheatsheet_query";
+
+/// The field that filters every sheet.
+pub fn search(ui: &mut Ui) {
+    let mut query = ui
+        .data(|d| d.get_temp::<String>(QUERY.into()))
+        .unwrap_or_default();
+    let field = egui::TextEdit::singleline(&mut query)
+        .id("cheatsheet_field".into())
+        .hint_text(tr("Search shortcuts and snippets"))
+        .desired_width(f32::INFINITY);
+    let field = ui.add(field);
+    if ui.memory(|m| m.focused().is_none()) {
+        field.request_focus();
+    }
+    ui.data_mut(|d| d.insert_temp(QUERY.into(), query));
+}
+
+/// What is being searched, without accents and capitals.
+pub fn query(ui: &Ui) -> String {
+    let query = ui.data(|d| d.get_temp::<String>(QUERY.into()));
+    super::finder::plain(query.unwrap_or_default().trim())
+}
+
+/// For when the sheets close.
+pub fn forget_search(ctx: &egui::Context) {
+    ctx.memory_mut(|m| m.surrender_focus("cheatsheet_field".into()));
+    ctx.data_mut(|d| d.remove::<String>(QUERY.into()));
+}
+
+/// Whether a line of a sheet has every word of the search.
+pub fn is_wanted(query: &str, texts: &[&str]) -> bool {
+    let line = super::finder::plain(&texts.join(" "));
+    query.split_whitespace().all(|word| line.contains(word))
+}
+
 pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    if !query(ui).is_empty() {
+        // Only the lines found, one after the other.
+        return body(ui);
+    }
     let accent = ui.visuals().selection.stroke.color;
     Frame::new()
         .fill(ui.visuals().panel_fill)
@@ -55,7 +95,8 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
 }
 
 pub fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
-    if keys.trim().is_empty() {
+    let label = tr(label);
+    if keys.trim().is_empty() || !is_wanted(&query(ui), &[keys, label]) {
         return;
     }
     ui.horizontal_wrapped(|ui| {

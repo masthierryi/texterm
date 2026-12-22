@@ -235,78 +235,79 @@ fn thumbnail(ui: &Ui, rect: Rect, p: &Palette) {
     }
 }
 
-/// Every theme as a picture. Click to use.
+/// Light, dark or as the system says; then the theme in use, which opens the
+/// pictures of the others of its kind.
 pub fn gallery(ui: &mut Ui, c: &mut Config) {
-    let mut follows = c.theme_mode == "system";
-    widgets::toggle(
-        ui,
-        "Follow the light and dark modes of the system",
-        &mut follows,
-    );
-    c.theme_mode = if follows { "system" } else { "single" }.into();
-    if follows {
-        ui.weak(tr(
-            "A light and a dark theme are kept; the system chooses which one shows.",
-        ));
-    }
+    let is_system = c.theme_mode == "system";
+    let is_dark = theme::palette(c).is_dark();
+    let mode = match (is_system, is_dark) {
+        (true, _) => 2,
+        (_, true) => 1,
+        _ => 0,
+    };
+    let look = c.clone();
+    ui.horizontal(|ui| {
+        for (index, label) in ["Light", "Dark", "As the system"].into_iter().enumerate() {
+            if widgets::choice_button(ui, &look, tr(label), mode == index).clicked()
+                && mode != index
+            {
+                if index == 2 {
+                    c.theme_mode = "system".into();
+                } else {
+                    let theme = if index == 1 {
+                        &c.theme_dark
+                    } else {
+                        &c.theme_light
+                    };
+                    theme::choose(c, &theme.clone());
+                    c.theme_mode = "single".into();
+                }
+            }
+        }
+    });
     let themes = theme::all();
-    let current = theme::current(c).to_owned();
-    let active = theme::palette(c);
-    let gap = 12.;
-    let columns = ((ui.available_width() + gap) / 172.).floor().max(1.);
-    let width = (ui.available_width() + gap) / columns - gap;
-    let caption = c.ui_font_size * 1.8;
+    let kinds = if is_system {
+        &[false, true][..]
+    } else if is_dark {
+        &[true][..]
+    } else {
+        &[false][..]
+    };
     let mut chosen = None;
-    for is_dark in [true, false] {
-        ui.add_space(4.);
-        let title = tr(if is_dark { "Dark" } else { "Light" });
-        ui.label(egui::RichText::new(title).color(active.soft));
+    for &is_dark in kinds {
+        let current = match (is_system, is_dark) {
+            (false, _) => theme::current(c),
+            (_, true) => &c.theme_dark,
+            _ => &c.theme_light,
+        };
         let group: Vec<_> = themes
             .iter()
             .filter(|(_, p)| p.is_dark() == is_dark)
             .collect();
-        for row in group.chunks(columns as usize) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (name, p) in row {
-                    let size = vec2(width, width * 0.5 + caption);
-                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                    let mut picture = rect;
-                    picture.max.y -= caption;
-                    if ui.is_rect_visible(rect) {
-                        thumbnail(ui, picture, p);
-                    }
-                    let kept = [&c.theme_light, &c.theme_dark].contains(&name);
-                    let ring = if *name == current {
-                        (2., active.accent)
-                    } else if follows && kept || response.hovered() {
-                        (1.5, active.soft)
-                    } else {
-                        (1., active.border)
-                    };
-                    ui.painter()
-                        .rect_stroke(picture, 7., ring, egui::StrokeKind::Outside);
-                    let mut job = egui::text::LayoutJob::simple_singleline(
-                        name.clone(),
-                        egui::TextStyle::Button.resolve(ui.style()),
-                        active.fg,
-                    );
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-                    let text = ui.painter().layout_job(job);
-                    let at = pos2(
-                        rect.center().x - text.size().x / 2.,
-                        rect.bottom() - caption + 5.,
-                    );
-                    ui.painter().galley(at, text, active.fg);
-                    response.widget_info(|| {
-                        let is_current = *name == current;
-                        egui::WidgetInfo::selected(egui::WidgetType::Button, true, is_current, name)
-                    });
-                    if response.clicked() {
-                        chosen = Some(name.clone());
-                    }
-                }
-            });
+        let Some((name, palette)) = group.iter().find(|(name, _)| name == current) else {
+            continue;
+        };
+        ui.add_space(4.);
+        let id = ui.id().with(("themes", is_dark));
+        let is_open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let row = theme_row(ui, name, palette, false);
+        // The strip of colors leaves this corner free.
+        let arrow = row.rect.right_center() - vec2(122., 0.);
+        let turn = if is_open { -3. } else { 3. };
+        ui.painter().add(egui::Shape::line(
+            vec![
+                arrow + vec2(-4., -turn / 2.),
+                arrow + vec2(0., turn / 2.),
+                arrow + vec2(4., -turn / 2.),
+            ],
+            (1.5, theme::palette(c).soft),
+        ));
+        let row = row.on_hover_text(tr("Shows the other themes"));
+        if row.clicked() {
+            ui.data_mut(|d| d.insert_temp(id, !is_open));
+        }
+        if is_open {
+            chosen = chosen.or(pictures(ui, c, &group, current));
         }
     }
     if let Some(name) = chosen {
@@ -316,6 +317,69 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         "Zed themes work here: put their .json files in {}.",
         theme::folder().display()
     )));
+}
+
+/// Themes as pictures. Returns the one clicked.
+fn pictures(
+    ui: &mut Ui,
+    c: &Config,
+    group: &[&(String, Palette)],
+    current: &str,
+) -> Option<String> {
+    let active = theme::palette(c);
+    let gap = 12.;
+    let columns = ((ui.available_width() + gap) / 172.).floor().max(1.);
+    let width = (ui.available_width() + gap) / columns - gap;
+    let caption = c.ui_font_size * 1.8;
+    let mut chosen = None;
+    ui.add_space(6.);
+    for row in group.chunks(columns as usize) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (name, p) in row {
+                let size = vec2(width, width * 0.5 + caption);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let mut picture = rect;
+                picture.max.y -= caption;
+                if ui.is_rect_visible(rect) {
+                    thumbnail(ui, picture, p);
+                }
+                let ring = if name == current {
+                    (2., active.accent)
+                } else if response.hovered() {
+                    (1.5, active.soft)
+                } else {
+                    (1., active.border)
+                };
+                ui.painter()
+                    .rect_stroke(picture, 7., ring, egui::StrokeKind::Outside);
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    name.clone(),
+                    egui::TextStyle::Button.resolve(ui.style()),
+                    active.fg,
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+                let text = ui.painter().layout_job(job);
+                let at = pos2(
+                    rect.center().x - text.size().x / 2.,
+                    rect.bottom() - caption + 5.,
+                );
+                ui.painter().galley(at, text, active.fg);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        true,
+                        name == current,
+                        name,
+                    )
+                });
+                if response.clicked() {
+                    chosen = Some(name.clone());
+                }
+            }
+        });
+    }
+    chosen
 }
 
 #[cfg(test)]
@@ -380,21 +444,61 @@ mod tests {
     }
 
     #[test]
-    fn the_gallery_shows_every_theme() {
+    fn the_gallery_opens_to_the_themes_of_one_kind() {
         let ctx = egui::Context::default();
         let mut c = Config::default();
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| gallery(ui, &mut c));
-        out.textures_delta.clear();
-        let names: Vec<_> = out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+        let mut time = 0.;
+        let mut frame = |c: &mut Config, events| {
+            time += 0.1;
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 3000.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| gallery(ui, c));
+            out.textures_delta.clear();
+            let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
                 _ => None,
-            })
-            .collect();
-        for (name, _) in theme::all() {
-            assert!(names.contains(&name), "{name}");
+            });
+            texts.collect::<Vec<_>>()
+        };
+        frame(&mut c, vec![]);
+        let shown = frame(&mut c, vec![]);
+        let count = |shown: &[(String, egui::Pos2)]| {
+            let all = theme::all();
+            let named = shown
+                .iter()
+                .filter(|(t, _)| all.iter().any(|(n, _)| n == t));
+            named.count()
+        };
+        // Closed: only the theme in use.
+        assert_eq!(count(&shown), 1);
+        let press = |label: &str, shown: &[(String, egui::Pos2)]| {
+            let pos = shown.iter().find(|(t, _)| t.contains(label)).unwrap().1 + vec2(3., 3.);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            [
+                vec![egui::Event::PointerMoved(pos), button(true)],
+                vec![button(false)],
+            ]
+        };
+        for events in press(theme::current(&c).to_owned().as_str(), &shown) {
+            frame(&mut c, events);
         }
+        let shown = frame(&mut c, vec![]);
+        let dark = theme::all().iter().filter(|(_, p)| p.is_dark()).count();
+        assert_eq!(count(&shown), dark + 1);
+        for events in press(tr("Light"), &shown) {
+            frame(&mut c, events);
+        }
+        frame(&mut c, vec![]);
+        assert!(!theme::palette(&c).is_dark() && c.theme_mode == "single");
+        assert_eq!(count(&frame(&mut c, vec![])), 1);
     }
 }

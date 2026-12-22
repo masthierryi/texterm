@@ -195,6 +195,39 @@ pub(super) fn parse(source: &str) -> Vec<Definition> {
 }
 
 impl Definition {
+    /// What someone types and what comes out, for the cheatsheet. Patterns
+    /// are shown as something they match: `x2` instead of `([A-Za-z])(\\d)`.
+    pub fn sample(&self) -> (String, String) {
+        let mut typed = self.trigger.clone();
+        let mut groups = None;
+        if let Some(pattern) = &self.pattern {
+            for (piece, sample) in [
+                ("([A-Za-z])", "x"),
+                ("([a-zA-Z])", "x"),
+                ("(\\d\\d)", "12"),
+                ("(\\d)", "2"),
+            ] {
+                typed = typed.replace(piece, sample);
+            }
+            let is_whole = |text: &&str| pattern.find(text).is_some_and(|m| m.start() == 0);
+            let known = [typed.as_str(), "x^2/", "x2", "x"];
+            let Some(found) = known.into_iter().find(is_whole).map(str::to_owned) else {
+                return (typed, self.body.clone());
+            };
+            typed = found;
+            groups = pattern.captures(&typed);
+        }
+        let result = self.render(groups.as_ref(), "", "\n", 0);
+        // A mark where one goes on typing.
+        let mut chars: Vec<char> = result.text.chars().collect();
+        for (number, place) in result.fields.iter().rev() {
+            if *number > 0 && place.is_empty() {
+                chars.insert(place.start, '…');
+            }
+        }
+        let text: String = chars.into_iter().collect();
+        (typed.clone(), text)
+    }
     pub fn use_body(&mut self, body: &str) {
         self.body = body.to_owned();
         self.parts = template(body);
@@ -263,6 +296,25 @@ impl Definition {
         }
         Expansion { text, fields }
     }
+}
+
+#[test]
+fn samples_show_what_to_type() {
+    let all = parse(super::store::DEFAULT);
+    let sample = |description: &str| {
+        let found = all.iter().find(|d| d.description == description);
+        found.unwrap().sample()
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(sample("Single digit subscript"), pair("x2", "x_2"));
+    assert_eq!(
+        sample("Hat over preceding letter"),
+        pair("xhat", "\\hat{x}")
+    );
+    assert_eq!(sample("Fraction"), pair("//", "\\frac{…}{…}"));
+    assert_eq!(sample("Fraction with preceding numerator").0, "x^2/");
+    // No pattern is left for the reader to decipher.
+    assert!(all.iter().all(|d| !d.sample().0.contains("\\d")));
 }
 
 #[test]

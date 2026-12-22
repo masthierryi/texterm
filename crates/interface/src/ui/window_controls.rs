@@ -124,29 +124,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     }
     let p = theme::palette(c);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "controls".into()));
-    let mac = c.window_controls_style == "mac";
-    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
-    let symbols = c.window_controls_style == "symbols"
-        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
-    let colors = if mac {
-        [
-            p.accent,
-            Color32::from_rgb(255, 190, 48),
-            Color32::from_rgb(48, 204, 86),
-            Color32::from_rgb(255, 93, 86),
-        ]
-    } else {
-        [p.accent, p.warning, p.environment, p.error]
-    };
-    for (i, label) in [
-        &s.pin_symbol,
-        &s.min_symbol,
-        if mac { &s.plus_symbol } else { &s.max_symbol },
-        &s.close_symbol,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for i in 0..4 {
         let (x, opacity) = if i == 0 && c.always_on_top {
             (
                 egui::lerp(slot_x(area, 3)..=slot_x(area, 0), reveal_t),
@@ -161,92 +139,139 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
         let center = pos2(x, area.center().y);
         let hover =
             ctx.animate_bool_with_time(egui::Id::new(("window_hover", i)), active == Some(i), 0.15);
-        let scale = 0.85 + 0.15 * opacity;
         if i == 0 && c.always_on_top {
             paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
         }
-        // Custom styles may ship their own SVG icons for the window controls.
-        let name = ["pin", "minimize", "maximize", "close"][i];
-        if let Some(icon) = super::styles::icon(ctx, c, name, 14.) {
-            painter.image(
-                icon.id(),
-                Rect::from_center_size(center, vec2(14., 14.) * scale),
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE
-                    .lerp_to_gamma(colors[i], hover)
-                    .gamma_multiply(opacity),
-            );
-            continue;
+        let is_maximized = maximize == "Restore";
+        paint_control(&painter, c, s, i, center, [hover, opacity], is_maximized);
+    }
+}
+
+/// One control as it is in the corner of the window, for texts about it.
+pub fn example(ui: &mut egui::Ui, c: &Config, s: &Strings, index: usize) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24., 24.), egui::Sense::hover());
+    paint_control(ui.painter(), c, s, index, rect.center(), [0., 1.], false);
+    response
+}
+
+/// Pin, minimize, maximize and close, from 0 to 3. `amounts` are how lit by the
+/// pointer and how visible it is.
+fn paint_control(
+    painter: &egui::Painter,
+    c: &Config,
+    s: &Strings,
+    i: usize,
+    center: Pos2,
+    amounts: [f32; 2],
+    is_maximized: bool,
+) {
+    let ctx = painter.ctx();
+    let [hover, opacity] = amounts;
+    let ui_style = super::styles::active(c);
+    let p = theme::palette(c);
+    let mac = c.window_controls_style == "mac";
+    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
+    let symbols = c.window_controls_style == "symbols"
+        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
+    let colors = if mac {
+        [
+            p.accent,
+            Color32::from_rgb(255, 190, 48),
+            Color32::from_rgb(48, 204, 86),
+            Color32::from_rgb(255, 93, 86),
+        ]
+    } else {
+        [p.accent, p.warning, p.environment, p.error]
+    };
+    let label = match i {
+        0 => &s.pin_symbol,
+        1 => &s.min_symbol,
+        2 if mac => &s.plus_symbol,
+        2 => &s.max_symbol,
+        _ => &s.close_symbol,
+    };
+    let scale = 0.85 + 0.15 * opacity;
+    // Custom styles may ship their own SVG icons for the window controls.
+    let name = ["pin", "minimize", "maximize", "close"][i];
+    if let Some(icon) = super::styles::icon(ctx, c, name, 14.) {
+        painter.image(
+            icon.id(),
+            Rect::from_center_size(center, vec2(14., 14.) * scale),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE
+                .lerp_to_gamma(colors[i], hover)
+                .gamma_multiply(opacity),
+        );
+        return;
+    }
+    if symbols && ui_style.has_shell() {
+        let slot = Rect::from_center_size(center, vec2(28., 28.));
+        let is_close = i == 3;
+        let fill = if is_close {
+            p.error
+        } else {
+            super::styles::modern_gui::hover_fill(p)
+        };
+        painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
+        let icon = ["pin", "minimize", "maximize", "close"][i];
+        let icon = if icon == "maximize" && is_maximized {
+            "restore"
+        } else {
+            icon
+        };
+        let is_pinned = i == 0 && c.always_on_top;
+        let resting = if is_pinned { p.accent } else { p.soft };
+        let lit = if is_close { Color32::WHITE } else { p.fg };
+        let color = resting.lerp_to_gamma(lit, hover);
+        super::icons::paint(painter, slot, icon, 16., color.gamma_multiply(opacity));
+        return;
+    }
+    if !symbols {
+        painter.circle_filled(
+            center,
+            scale * if mac { 7. } else { 4.5 },
+            colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
+                if i == 0 && !c.always_on_top {
+                    opacity * 0.55
+                } else {
+                    opacity
+                },
+            ),
+        );
+    }
+    if symbols || mac {
+        let color = if mac {
+            Color32::BLACK
+        } else if i == 0 && c.always_on_top {
+            p.accent
+        } else {
+            p.fg
         }
-        if symbols && ui_style.has_shell() {
-            let slot = Rect::from_center_size(center, vec2(28., 28.));
-            let is_close = i == 3;
-            let fill = if is_close {
-                p.error
-            } else {
-                super::styles::modern_gui::hover_fill(p)
-            };
-            painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
-            let icon = ["pin", "minimize", "maximize", "close"][i];
-            let icon = if icon == "maximize" && maximize == "Restore" {
-                "restore"
-            } else {
-                icon
-            };
-            let is_pinned = i == 0 && c.always_on_top;
-            let resting = if is_pinned { p.accent } else { p.soft };
-            let lit = if is_close { Color32::WHITE } else { p.fg };
-            let color = resting.lerp_to_gamma(lit, hover);
-            super::icons::paint(&painter, slot, icon, 16., color.gamma_multiply(opacity));
-            continue;
-        }
-        if !symbols {
-            painter.circle_filled(
-                center,
-                scale * if mac { 7. } else { 4.5 },
-                colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
-                    if i == 0 && !c.always_on_top {
-                        opacity * 0.55
-                    } else {
-                        opacity
-                    },
-                ),
-            );
-        }
-        if symbols || mac {
-            let color = if mac {
+        .lerp_to_gamma(
+            if mac {
                 Color32::BLACK
             } else if i == 0 && c.always_on_top {
-                p.accent
-            } else {
                 p.fg
-            }
-            .lerp_to_gamma(
-                if mac {
-                    Color32::BLACK
-                } else if i == 0 && c.always_on_top {
-                    p.fg
-                } else {
-                    colors[i]
-                },
-                hover,
-            )
-            .gamma_multiply(opacity);
-            if symbols && i == 0 {
-                painter.circle_stroke(
-                    center,
-                    3.5 * scale,
-                    egui::Stroke::new(1. / ctx.pixels_per_point(), color),
-                );
             } else {
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
-                    color,
-                );
-            }
+                colors[i]
+            },
+            hover,
+        )
+        .gamma_multiply(opacity);
+        if symbols && i == 0 {
+            painter.circle_stroke(
+                center,
+                3.5 * scale,
+                egui::Stroke::new(1. / ctx.pixels_per_point(), color),
+            );
+        } else {
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
+                color,
+            );
         }
     }
 }
