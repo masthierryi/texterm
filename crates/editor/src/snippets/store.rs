@@ -9,6 +9,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A snippet as the cheatsheet explains it.
+pub struct Reference<'a> {
+    pub typed: String,
+    pub result: String,
+    pub description: &'a str,
+    pub is_automatic: bool,
+    pub context: &'a str,
+    pub category: &'a str,
+}
 pub const DEFAULT: &str = include_str!("../../../../assets/default_tex.snippets");
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("snippets/tex.snippets")
@@ -77,16 +86,17 @@ impl SnippetStore {
         self.definitions = definitions;
         Ok(())
     }
-    pub fn reference(&self) -> impl Iterator<Item = (&str, &str, &str, bool, &str, &str)> {
+    pub fn reference(&self) -> impl Iterator<Item = Reference<'_>> {
         self.definitions.iter().map(|d| {
-            (
-                d.trigger.as_str(),
-                d.description.as_str(),
-                d.body.as_str(),
-                d.automatic,
-                d.context.as_str(),
-                d.category.as_str(),
-            )
+            let (typed, result) = d.sample();
+            Reference {
+                typed,
+                result,
+                description: &d.description,
+                is_automatic: d.automatic,
+                context: &d.context,
+                category: &d.category,
+            }
         })
     }
     pub fn expand(&self, b: &mut DocumentBuffer, auto: bool) -> Option<Tabstops> {
@@ -180,11 +190,11 @@ fn directory_loads_overrides_and_reloads_on_change() {
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(20));
         store.poll().unwrap();
-        if store.reference().any(|d| d.0 == "custom") {
+        if store.reference().any(|d| d.typed == "custom") {
             break;
         }
     }
-    assert!(store.reference().any(|d| d.0 == "custom"));
+    assert!(store.reference().any(|d| d.typed == "custom"));
     fs::write(
         root.path().join("tex.snippets"),
         "snippet x \"Custom\"\nx\nendsnippet",

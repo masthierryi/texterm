@@ -9,7 +9,6 @@ use egui::{Context, Id, Ui};
 
 const QUERY: &str = "settings_query";
 /// The last page with advanced options.
-const PDF_TAB: usize = 4;
 const PENDING: &str = "settings_pending_heading";
 
 fn query(ui: &Ui) -> String {
@@ -955,6 +954,12 @@ pub enum SettingsAction {
 
 fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
+    card(ui, &p, "Settings", |ui| {
+        toggle(ui, "Show advanced settings", &mut c.advanced_settings);
+        if visible(ui, "Show advanced settings") {
+            ui.weak(tr("For every tab of this window."));
+        }
+    });
     card(ui, &p, "Components", |ui| {
         if query(ui).is_empty() {
             let help = "Enabled components can load resources on first use (lazy loading), so the first use may take longer. Disable unused components to reduce startup work and memory use. Save your changes and restart texterm to enable or disable components.";
@@ -1589,25 +1594,7 @@ fn latex(
         }
     });
     card(ui, &p, &s.compiler_mode, |ui| {
-        choice(
-            ui,
-            &s.tex_distribution,
-            &mut c.tex_distribution,
-            &[
-                ("Auto", &s.tex_auto),
-                ("MiKTeX", &s.tex_miktex),
-                ("TeX Live", &s.tex_live),
-                ("Custom", &s.tex_custom),
-            ],
-        );
-        if c.tex_distribution == "Custom" {
-            row(ui, &s.tex_bin, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.tex_custom_bin_dir)
-                        .id_salt("tex_custom_bin_dir"),
-                );
-            });
-        }
+        toolchain_picker(ui, c, s);
         let mut items = vec![
             ("last_used", s.last_used.as_str()),
             (crate::config::AUTO_RECIPE, "Automatic"),
@@ -2035,9 +2022,6 @@ pub fn show(
                                     }
                                     _ => collaboration(ui, c, loaded.collab, collab, &mut result),
                                 }
-                            }
-                            if !searching && *tab <= PDF_TAB {
-                                toggle(ui, "Show advanced settings", &mut c.advanced_settings);
                             }
                         });
                     ui.data_mut(|d| d.insert_temp(scroll_id, body.state.offset.y));
@@ -2490,17 +2474,45 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
         theme::choose(c, &chosen);
     }
 }
+/// Git on or off and, when on, how much of it shows.
 pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
-    let mut mode = c.git_mode;
-    pick(
+    let mut is_on = c.git_mode != GitMode::Disabled;
+    toggle(ui, "Git source control", &mut is_on);
+    if is_on != (c.git_mode != GitMode::Disabled) {
+        c.git_mode = if is_on {
+            GitMode::default()
+        } else {
+            GitMode::Disabled
+        };
+    }
+    if is_on {
+        pick(
+            ui,
+            "Git controls",
+            &mut c.git_mode,
+            &[(GitMode::Simple, "Simple"), (GitMode::Advanced, "Advanced")],
+        );
+    }
+}
+
+/// Which TeX programs compile, and where they are.
+pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    choice(
         ui,
-        "Git source control",
-        &mut mode,
+        &s.tex_distribution,
+        &mut c.tex_distribution,
         &[
-            (GitMode::Simple, "Simple"),
-            (GitMode::Advanced, "Advanced"),
-            (GitMode::Disabled, "Disabled"),
+            ("Auto", &s.tex_auto),
+            ("MiKTeX", &s.tex_miktex),
+            ("TeX Live", &s.tex_live),
+            ("Custom", &s.tex_custom),
         ],
     );
-    c.git_mode = mode;
+    if c.tex_distribution == "Custom" {
+        row(ui, &s.tex_bin, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut c.tex_custom_bin_dir).id_salt("tex_custom_bin_dir"),
+            );
+        });
+    }
 }

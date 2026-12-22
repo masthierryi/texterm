@@ -743,21 +743,36 @@ impl Texterm {
                         }
                     });
                     ui.add_space(4.);
+                    ui::help_modals::search(ui);
+                    ui.add_space(4.);
                 }
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.viewport_rect().height() - 150.).max(100.))
-                    .show(ui, |ui| match action {
-                        Action::PdfRef => {
-                            ui::pdf_cheatsheet_modal::show(ui, &self.strings, &self.bindings, false)
+                    .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        // A search looks in every sheet, whichever is open.
+                        let is_search = !ui::help_modals::query(ui).is_empty();
+                        let is_shown = |tab| is_search || action == tab;
+                        let top = ui.cursor().top();
+                        if is_shown(Action::KeyRef) {
+                            ui::keybinds_modal::show(
+                                ui,
+                                &self.strings,
+                                &self.bindings,
+                                self.config.inline_preview,
+                                self.loaded.git && self.config.modules().git,
+                            );
                         }
-                        Action::KeyRef => ui::keybinds_modal::show(
-                            ui,
-                            &self.strings,
-                            &self.bindings,
-                            self.config.inline_preview,
-                            self.loaded.git && self.config.modules().git,
-                        ),
-                        _ => ui::snippets_modal::show(ui, &self.strings, &self.snippets),
+                        if is_shown(Action::PdfRef) {
+                            let (s, keys) = (&self.strings, &self.bindings);
+                            ui::pdf_cheatsheet_modal::show(ui, s, keys, false);
+                        }
+                        if is_shown(Action::SnippetRef) {
+                            ui::snippets_modal::show(ui, &self.strings, &self.snippets);
+                        }
+                        if is_search && ui.cursor().top() - top < self.config.ui_font_size * 2. {
+                            ui.weak(crate::i18n::tr("Nothing found"));
+                        }
                     });
             });
         if let Some(tab) = switch {
@@ -765,6 +780,7 @@ impl Texterm {
             self.cheatsheet = tab;
         } else if dismiss || modal.should_close() {
             self.info = None;
+            ui::help_modals::forget_search(ctx);
             self.focus_editor = !self.restore_pdf_focus;
             ctx.request_repaint();
         }

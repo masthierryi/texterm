@@ -80,6 +80,7 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
     settings_modal::theme_picker(ui, c, s);
     ui.add_space(widgets::row_height(ui));
     ui.strong(tr("TeX toolchain"));
+    settings_modal::toolchain_picker(ui, c, s);
     let id = egui::Id::new(("tex_probe", &c.tex_distribution, &c.tex_custom_bin_dir));
     let now = ui.input(|i| i.time);
     let status = ui
@@ -185,33 +186,16 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     row(ui, &mut |ui| {
         shortcut(ui, &s.window_move_keys, "move");
         shortcut(ui, &s.window_resize_keys, "resize");
-        for (name, symbol, label) in [
-            ("minimize", &s.min_symbol, "Minimize"),
-            (
-                "maximize",
-                if c.window_controls_style == "mac" {
-                    &s.plus_symbol
-                } else {
-                    &s.max_symbol
-                },
-                "Maximize",
-            ),
-            ("close", &s.close_symbol, "Close"),
-            ("pin", &s.pin_symbol, s.always_on_top.as_str()),
+        // Drawn as they are in the corner of the window with this style.
+        for (index, label) in [
+            (1, "Minimize"),
+            (2, "Maximize"),
+            (3, "Close"),
+            (0, s.always_on_top.as_str()),
         ] {
-            let pin = name == "pin";
-            if let Some(icon) = styles::icon(ui.ctx(), c, name, c.ui_font_size) {
-                ui.image(&icon).on_hover_text(label);
-            } else if styles::active(c).terminal_labels() {
-                ui.monospace(styles::active(c).button_label(symbol));
-            } else {
-                ui.label(egui::RichText::new(symbol).color(if pin { p.accent } else { p.fg }))
-                    .on_hover_text(label);
-            }
-            if pin {
-                ui.colored_label(p.accent, label);
-            }
+            super::window_controls::example(ui, c, s, index).on_hover_text(tr(label));
         }
+        ui.colored_label(p.accent, &s.always_on_top);
     });
     ui.weak("PANELS");
     row(ui, &mut |ui| {

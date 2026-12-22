@@ -658,6 +658,9 @@ impl Texterm {
                 self.cheatsheet = next;
             }
             self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
+            if self.info.is_none() {
+                ui::help_modals::forget_search(ctx);
+            }
             ctx.request_repaint();
         }
     }
@@ -704,7 +707,13 @@ impl Texterm {
             }
             return true;
         }
-        if self.field_focused(ctx) {
+        // The search field of the cheatsheets leaves the keys that switch and
+        // close them.
+        let is_in_sheet = matches!(
+            self.info,
+            Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
+        );
+        if self.field_focused(ctx) && !is_in_sheet {
             // egui installs the arrow lock one pass after focus is acquired.
             // Cancel spatial focus movement on that first keystroke as well.
             if ctx.input(|i| {
