@@ -250,6 +250,7 @@ impl DocumentBuffer {
         self.line_ending
     }
 
+    #[expect(clippy::len_without_is_empty, reason = "nothing asks for it")]
     pub fn len(&self) -> usize {
         self.rope.len_chars()
     }

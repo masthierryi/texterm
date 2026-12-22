@@ -637,7 +637,7 @@ async fn exchange(
                 continue
             }
             _=tokio::task::yield_now(),if transfers.pending()=>{
-                socket.send(transfers.next()).await?;
+                socket.send(transfers.next_frame()).await?;
                 continue
             }
         };

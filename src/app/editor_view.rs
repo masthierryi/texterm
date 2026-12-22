@@ -1,5 +1,13 @@
 //! The text editor pane.
 use super::*;
+use crate::{editor::folding::Projection, preview::renderer::Style, theme::Palette};
+
+struct Caret {
+    rect: Rect,
+    color: egui::Color32,
+    /// A block hides the letter under it, which must be drawn again.
+    covers_glyph: bool,
+}
 
 impl Texterm {
     pub(super) fn editor(&mut self, ui: &mut Ui) {
@@ -21,14 +29,11 @@ impl Texterm {
             self.focus_editor = true;
         }
         if kind != BufferKind::Tex {
-            let help = if kind == BufferKind::Recipes {
-                &self.strings.recipes_help
-            } else if kind == BufferKind::Themes {
-                &self.strings.themes_help
-            } else if kind == BufferKind::Keybinds {
-                &self.strings.keys_help
-            } else {
-                &self.strings.snippets_help
+            let help = match kind {
+                BufferKind::Recipes => &self.strings.recipes_help,
+                BufferKind::Themes => &self.strings.themes_help,
+                BufferKind::Keybinds => &self.strings.keys_help,
+                _ => &self.strings.snippets_help,
             };
             self.help_banner_expanded =
                 ui::widgets::info_badge(ui, &self.config, &self.strings.help_button, help);
@@ -40,7 +45,7 @@ impl Texterm {
         let palette = crate::theme::palette(&self.config);
         let foreground = crate::theme::palette(&self.config).fg;
         let font = FontId::new(self.config.editor_font_size, self.font.clone());
-        let mut view = crate::editor::folding::Projection::new(buffer);
+        let mut view = Projection::new(buffer);
         let show_numbers = self.config.line_numbers;
         let gutter = if show_numbers {
             ui.painter()
@@ -76,34 +81,13 @@ impl Texterm {
             .floor()
             .max(1.)
             * pixel;
-        let style = crate::preview::renderer::Style {
-            left: [
-                &self.config.equation_alignment,
-                &self.config.title_alignment,
-                &self.config.author_alignment,
-                &self.config.date_alignment,
-                &self.config.caption_alignment,
-            ]
-            .map(|a| a == "left"),
-            comment_opacity: self.config.fast_comment_opacity,
-            project_revision: self.project.revision,
-            files: &self.project.entries,
-            palette,
-            font: font.clone(),
-            wrap: self.config.word_wrap,
-            strings: &self.strings,
-            root: self
-                .project
-                .main_tex
-                .as_deref()
-                .and_then(Path::parent)
-                .or(self.project.project_root.as_deref()),
-            parent: buffer
-                .path
-                .as_ref()
-                .and_then(|p| p.parent())
-                .map(Path::to_owned),
-        };
+        let style = preview_style(
+            &self.config,
+            &self.project,
+            &self.strings,
+            buffer.path.as_deref(),
+            &font,
+        );
         let cards =
             if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
                 self.fast_preview.get_or_insert_default().project_cards(
@@ -150,25 +134,8 @@ impl Texterm {
             ui.spacing_mut().scroll.bar_width = self.config.scrollbar_width;
         }
         if reveal_cursor {
-            let cursor_line = view.display_line(buffer.line());
-            let cursor_y = cache.top(cursor_line);
-            let bottom = cache.top(cursor_line + 1);
-            let height = content.height();
-            if bottom <= cache.scroll || cursor_y >= cache.scroll + height {
-                offset = Some(
-                    if cursor_y >= cache.scroll + height
-                        && cursor_y <= cache.scroll + height + cache.base_height()
-                    {
-                        (bottom - height).max(0.)
-                    } else {
-                        (cursor_y - height * 0.4).max(0.)
-                    },
-                );
-            } else if bottom - cursor_y <= cache.base_height() + pixel
-                && bottom > cache.scroll + height
-            {
-                offset = Some((bottom - height).max(0.));
-            }
+            let line = view.display_line(buffer.line());
+            offset = offset_to_reveal(cache, line, content.height(), pixel).or(offset);
         }
         let mut scroll_area = egui::ScrollArea::new([!wrap, true])
             .id_salt(id)
@@ -530,8 +497,6 @@ impl Texterm {
                                 .request_repaint_after(std::time::Duration::from_secs_f64(delay));
                         }
                         if !blink || phase < 0.5 {
-                            let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-                            let pixel = 1. / ui.ctx().pixels_per_point();
                             let mode = if self.config.editor_mode == "vim" {
                                 self.vim.mode
                             } else if self.standard.overwrite {
@@ -539,65 +504,14 @@ impl Texterm {
                             } else {
                                 VimMode::Insert
                             };
-                            let block = matches!(mode, VimMode::Normal | VimMode::Visual);
-                            let underline = mode == VimMode::Replace;
-                            let next = output
-                                .galley
-                                .pos_from_cursor(CCursor::new(view.visible(buffer.cursor) + 1))
-                                .translate(output.galley_pos.to_vec2());
-                            let glyph_width = next.left() - caret.left();
-                            let cell = if next.top() == caret.top() && glyph_width > 0. {
-                                glyph_width
-                            } else {
-                                cell
-                            };
-                            let width = if block || underline {
-                                cell
-                            } else {
-                                (self.config.cursor_width / pixel).round().max(1.) * pixel
-                            };
-                            let color = self
-                                .config
-                                .cursor_color
-                                .map(|[r, g, b, a]| {
-                                    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-                                })
-                                .filter(|c| c.a() > 0)
-                                .unwrap_or(palette.cursor);
-                            let color = if color.a() == 0
-                                || color.to_opaque() == palette.line.to_opaque()
-                                || color.to_opaque() == palette.bg.to_opaque()
-                            {
-                                palette.fg.to_opaque()
-                            } else {
-                                color.to_opaque()
-                            };
-                            let height = if underline {
-                                2. * pixel
-                            } else {
-                                caret.height().max(pixel)
-                            };
-                            let top = if underline {
-                                caret.bottom() - height
-                            } else {
-                                caret.top()
-                            };
-                            let rect = Rect::from_min_size(
-                                pos2(
-                                    if caret.left() <= clip.right() {
-                                        ((caret.left() / pixel).round() * pixel)
-                                            .min(clip.right() - width)
-                                    } else {
-                                        caret.left()
-                                    },
-                                    top,
-                                ),
-                                vec2(width, height),
-                            );
-                            caret_paint = Some((
-                                rect,
-                                color,
-                                block && glyph_width > 0. && next.top() == caret.top(),
+                            caret_paint = Some(caret_shape(
+                                ui,
+                                &output,
+                                view.visible(buffer.cursor),
+                                mode,
+                                &font,
+                                palette,
+                                &self.config,
                             ));
                         }
                     }
@@ -642,58 +556,7 @@ impl Texterm {
                 }
                 let painter = ui.painter().with_clip_rect(clip);
                 for peer in self.collaboration.cursors(buffer) {
-                    let [r, g, b] = peer.accent;
-                    let color = egui::Color32::from_rgb(r, g, b);
-                    if let Some(anchor) = peer.selection {
-                        let range = view.visible(anchor.min(peer.cursor))
-                            ..view.visible(anchor.max(peer.cursor));
-                        paint_editor_span(&painter, &output, range, 1, color.gamma_multiply(0.24));
-                    }
-                    if !view.contains(peer.cursor) || view.hidden(peer.cursor) {
-                        continue;
-                    }
-                    let caret = output
-                        .galley
-                        .pos_from_cursor(CCursor::new(view.visible(peer.cursor)))
-                        .translate(output.galley_pos.to_vec2());
-                    if !clip.intersects(caret.expand(1.)) {
-                        continue;
-                    }
-                    painter.line_segment([caret.left_top(), caret.left_bottom()], (2., color));
-                    let ink = if u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1400 {
-                        egui::Color32::BLACK
-                    } else {
-                        egui::Color32::WHITE
-                    };
-                    let name =
-                        painter.layout_no_wrap(peer.display_name, FontId::proportional(10.), ink);
-                    let size = name.size() + vec2(6., 2.);
-                    if size.x > clip.width() || size.y > clip.height() {
-                        continue;
-                    }
-                    let end = buffer.line_end(buffer.rope().char_to_line(peer.cursor));
-                    let line_end = output
-                        .galley
-                        .pos_from_cursor(CCursor::new(view.visible(end)))
-                        .translate(output.galley_pos.to_vec2());
-                    let after = line_end.right().max(caret.right()) + 6.;
-                    let pos = if after + size.x <= clip.right()
-                        && (line_end.top() - caret.top()).abs() < 1.
-                    {
-                        pos2(after, caret.center().y - size.y / 2.)
-                    } else {
-                        pos2(
-                            caret.left(),
-                            if caret.top() - size.y >= clip.top() {
-                                caret.top() - size.y
-                            } else {
-                                caret.bottom()
-                            },
-                        )
-                    };
-                    let pos = pos.clamp(clip.min, clip.max - size);
-                    painter.rect_filled(Rect::from_min_size(pos, size), 2., color);
-                    painter.galley(pos + vec2(3., 1.), name, ink);
+                    paint_peer(&painter, &output, &view, buffer, peer);
                 }
                 if reveal_cursor
                     && view.contains(buffer.cursor)
@@ -877,22 +740,8 @@ impl Texterm {
                 );
                 // A right-aligned fold label and diagnostic overlays can cover
                 // the insertion point. Keep it last on the editor layer.
-                if let Some((rect, color, redraw_glyph)) = caret_paint {
-                    painter.rect_filled(rect, 0., color);
-                    if redraw_glyph {
-                        let foreground = if egui::Rgba::from(color).intensity() > 0.18 {
-                            egui::Color32::BLACK
-                        } else {
-                            egui::Color32::WHITE
-                        };
-                        painter
-                            .with_clip_rect(rect)
-                            .galley_with_override_text_color(
-                                output.galley_pos,
-                                output.galley.clone(),
-                                foreground,
-                            );
-                    }
+                if let Some(caret) = caret_paint {
+                    paint_caret(painter, &output, &caret);
                 }
                 if let Some(line) = toggle {
                     buffer.move_to(buffer.line_end(line), false);
@@ -1015,4 +864,214 @@ fn editor_scroll_clamps_without_cursor_input() {
     assert_eq!(scroll_editor_viewport(0., -20., 200., 100.), 0.);
     assert_eq!(scroll_editor_viewport(0., 20., 200., 100.), 20.);
     assert_eq!(scroll_editor_viewport(100., 20., 200., 100.), 100.);
+}
+
+/// Selection, caret and name of another person in the document.
+fn paint_peer(
+    painter: &egui::Painter,
+    output: &egui::text_edit::TextEditOutput,
+    view: &Projection,
+    buffer: &DocumentBuffer,
+    peer: crate::collab::awareness::Cursor,
+) {
+    let clip = painter.clip_rect();
+    let [r, g, b] = peer.accent;
+    let color = egui::Color32::from_rgb(r, g, b);
+    if let Some(anchor) = peer.selection {
+        let range = view.visible(anchor.min(peer.cursor))..view.visible(anchor.max(peer.cursor));
+        paint_editor_span(painter, output, range, 1, color.gamma_multiply(0.24));
+    }
+    if !view.contains(peer.cursor) || view.hidden(peer.cursor) {
+        return;
+    }
+    let caret = output
+        .galley
+        .pos_from_cursor(CCursor::new(view.visible(peer.cursor)))
+        .translate(output.galley_pos.to_vec2());
+    if !clip.intersects(caret.expand(1.)) {
+        return;
+    }
+    painter.line_segment([caret.left_top(), caret.left_bottom()], (2., color));
+    let ink = if u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1400 {
+        egui::Color32::BLACK
+    } else {
+        egui::Color32::WHITE
+    };
+    let name = painter.layout_no_wrap(peer.display_name, FontId::proportional(10.), ink);
+    let size = name.size() + vec2(6., 2.);
+    if size.x > clip.width() || size.y > clip.height() {
+        return;
+    }
+    let end = buffer.line_end(buffer.rope().char_to_line(peer.cursor));
+    let line_end = output
+        .galley
+        .pos_from_cursor(CCursor::new(view.visible(end)))
+        .translate(output.galley_pos.to_vec2());
+    let after = line_end.right().max(caret.right()) + 6.;
+    let pos = if after + size.x <= clip.right() && (line_end.top() - caret.top()).abs() < 1. {
+        pos2(after, caret.center().y - size.y / 2.)
+    } else {
+        pos2(
+            caret.left(),
+            if caret.top() - size.y >= clip.top() {
+                caret.top() - size.y
+            } else {
+                caret.bottom()
+            },
+        )
+    };
+    let pos = pos.clamp(clip.min, clip.max - size);
+    painter.rect_filled(Rect::from_min_size(pos, size), 2., color);
+    painter.galley(pos + vec2(3., 1.), name, ink);
+}
+
+/// A block, a line or an underline, depending on the editing mode.
+fn caret_shape(
+    ui: &Ui,
+    output: &egui::text_edit::TextEditOutput,
+    cursor: usize,
+    mode: VimMode,
+    font: &FontId,
+    palette: Palette,
+    config: &Config,
+) -> Caret {
+    let clip = ui.clip_rect();
+    let caret = output
+        .galley
+        .pos_from_cursor(CCursor::new(cursor))
+        .translate(output.galley_pos.to_vec2());
+    let cell = ui.fonts_mut(|fonts| fonts.glyph_width(font, '0'));
+    let pixel = 1. / ui.ctx().pixels_per_point();
+    let block = matches!(mode, VimMode::Normal | VimMode::Visual);
+    let underline = mode == VimMode::Replace;
+    let next = output
+        .galley
+        .pos_from_cursor(CCursor::new(cursor + 1))
+        .translate(output.galley_pos.to_vec2());
+    let glyph_width = next.left() - caret.left();
+    let cell = if next.top() == caret.top() && glyph_width > 0. {
+        glyph_width
+    } else {
+        cell
+    };
+    let width = if block || underline {
+        cell
+    } else {
+        (config.cursor_width / pixel).round().max(1.) * pixel
+    };
+    let color = caret_color(config, palette);
+    let height = if underline {
+        2. * pixel
+    } else {
+        caret.height().max(pixel)
+    };
+    let top = if underline {
+        caret.bottom() - height
+    } else {
+        caret.top()
+    };
+    let rect = Rect::from_min_size(
+        pos2(
+            if caret.left() <= clip.right() {
+                ((caret.left() / pixel).round() * pixel).min(clip.right() - width)
+            } else {
+                caret.left()
+            },
+            top,
+        ),
+        vec2(width, height),
+    );
+    Caret {
+        rect,
+        color,
+        covers_glyph: block && glyph_width > 0. && next.top() == caret.top(),
+    }
+}
+
+/// The chosen caret color, unless it would vanish into the background.
+fn caret_color(config: &Config, palette: Palette) -> egui::Color32 {
+    let color = config
+        .cursor_color
+        .map(|[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a))
+        .filter(|c| c.a() > 0)
+        .unwrap_or(palette.cursor);
+    if color.a() == 0
+        || color.to_opaque() == palette.line.to_opaque()
+        || color.to_opaque() == palette.bg.to_opaque()
+    {
+        palette.fg.to_opaque()
+    } else {
+        color.to_opaque()
+    }
+}
+
+/// Draws the caret, and again the letter that a block covers.
+fn paint_caret(painter: &egui::Painter, output: &egui::text_edit::TextEditOutput, caret: &Caret) {
+    painter.rect_filled(caret.rect, 0., caret.color);
+    if caret.covers_glyph {
+        let foreground = if egui::Rgba::from(caret.color).intensity() > 0.18 {
+            egui::Color32::BLACK
+        } else {
+            egui::Color32::WHITE
+        };
+        painter
+            .with_clip_rect(caret.rect)
+            .galley_with_override_text_color(output.galley_pos, output.galley.clone(), foreground);
+    }
+}
+
+/// Where to scroll so that the line of the cursor shows, if it does not yet.
+fn offset_to_reveal(
+    cache: &highlight::Viewport,
+    line: usize,
+    height: f32,
+    pixel: f32,
+) -> Option<f32> {
+    let top = cache.top(line);
+    let bottom = cache.top(line + 1);
+    let end = cache.scroll + height;
+    let row = cache.base_height();
+    if top >= end && top <= end + row {
+        // The next row below: scroll just enough.
+        Some((bottom - height).max(0.))
+    } else if bottom <= cache.scroll || top >= end {
+        Some((top - height * 0.4).max(0.))
+    } else if bottom - top <= row + pixel && bottom > end {
+        Some((bottom - height).max(0.))
+    } else {
+        None
+    }
+}
+
+/// How the FAST preview draws this document.
+fn preview_style<'a>(
+    config: &'a Config,
+    project: &'a Project,
+    strings: &'a Strings,
+    document: Option<&Path>,
+    font: &FontId,
+) -> Style<'a> {
+    Style {
+        left: [
+            &config.equation_alignment,
+            &config.title_alignment,
+            &config.author_alignment,
+            &config.date_alignment,
+            &config.caption_alignment,
+        ]
+        .map(|a| a == "left"),
+        comment_opacity: config.fast_comment_opacity,
+        project_revision: project.revision,
+        files: &project.entries,
+        palette: crate::theme::palette(config),
+        font: font.clone(),
+        wrap: config.word_wrap,
+        strings,
+        root: project
+            .main_tex
+            .as_deref()
+            .and_then(Path::parent)
+            .or(project.project_root.as_deref()),
+        parent: document.and_then(Path::parent).map(Path::to_owned),
+    }
 }
