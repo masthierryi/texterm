@@ -49,7 +49,12 @@ enum Pending {
 struct PendingSave {
     path: PathBuf,
     rope: ropey::Rope,
-    result: Receiver<std::io::Result<tempfile::NamedTempFile>>,
+    result: Receiver<std::io::Result<crate::files::StagedDocument>>,
+}
+/// A save stopped because another program changed the file.
+struct DiskConflict {
+    path: PathBuf,
+    overwrite: bool,
 }
 struct Build {
     steps: ui::status_bar::Steps,
@@ -77,6 +82,7 @@ pub struct Texterm {
     vim: VimKeyHandler,
     snippets: Snippets,
     image_conflict: Option<crate::editor::clipboard_image::Conflict>,
+    disk_conflict: Option<DiskConflict>,
     figure: Option<crate::snippets::engine::Figure>,
     tabstops: Option<Tabstops>,
     notices: Option<String>,
@@ -271,6 +277,7 @@ impl Texterm {
             vim: VimKeyHandler::default(),
             snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
             image_conflict: None,
+            disk_conflict: None,
             figure: None,
             tabstops: None,
             notices,
@@ -497,12 +504,18 @@ impl Texterm {
             self.diffs.recheck();
         }
         for (index, b) in self.buffers.iter_mut().enumerate() {
-            if b.kind != BufferKind::Tex || b.dirty || b.shared_id().is_some() {
+            if b.kind != BufferKind::Tex || b.shared_id().is_some() {
                 continue;
             }
             let Some(path) = b.path.as_ref().filter(|path| changed.contains(*path)) else {
                 continue;
             };
+            if b.dirty {
+                if b.changed_on_disk() {
+                    self.build_status = Some(self.strings.disk_changed.clone());
+                }
+                continue;
+            }
             match fs::read_to_string(path) {
                 Ok(text) => {
                     if b.reload_external(&text) && index == self.active {
@@ -799,7 +812,19 @@ impl Texterm {
             }
             return true;
         }
-        let saved = if self.collaboration.owns(&path) {
+        let owned_by_session = self.collaboration.owns(&path);
+        let overwrite = self
+            .disk_conflict
+            .take()
+            .is_some_and(|conflict| conflict.overwrite && conflict.path == path);
+        if !ask && !overwrite && !owned_by_session && buffer.changed_on_disk() {
+            self.disk_conflict = Some(DiskConflict {
+                path,
+                overwrite: false,
+            });
+            return false;
+        }
+        let saved = if owned_by_session {
             self.collaboration
                 .save_buffer(&path, buffer)
                 .and_then(|()| buffer.finish_save(path))
@@ -1787,16 +1812,8 @@ impl Texterm {
             && self.completion.is_none()
             && self.tabstops.is_none()
             && self.figure.is_none()
-            && self.settings.is_none()
-            && self.info.is_none()
-            && self.pending.is_none()
-            && self.notices.is_none()
-            && !self.hints
             && !self.menu_open
-            && self.tree.query.is_none()
-            && self.tree.edit.is_none()
-            && self.tree.overwrite.is_none()
-            && self.image_conflict.is_none()
+            && !self.modal_open()
             && ctx.input(|i| i.focused)
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
@@ -1921,7 +1938,10 @@ impl Texterm {
             }
             return;
         }
-        if self.diffs.discard.is_some() || self.collaboration.dialog.is_some() {
+        if self.diffs.discard.is_some()
+            || self.disk_conflict.is_some()
+            || self.collaboration.dialog.is_some()
+        {
             return;
         }
         if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
@@ -2712,10 +2732,7 @@ impl Texterm {
                     "Cannot safely save {name}. Review this tab before syncing."
                 )));
             }
-            let temp = crate::files::stage_file(&path, |f| {
-                f.set_permissions(path.metadata()?.permissions())?;
-                b.rope().write_to(f)
-            })?;
+            let temp = crate::files::stage_file(&path, |f| b.rope().write_to(f))?;
             staged.push((
                 i,
                 path,
@@ -3278,6 +3295,10 @@ impl Texterm {
             }
             return;
         }
+        if b.changed_on_disk() {
+            self.build_status = Some(self.strings.disk_changed.clone());
+            return;
+        }
         let rope = b.rope().clone();
         if self
             .saving
@@ -3295,7 +3316,7 @@ impl Texterm {
         std::thread::spawn(move || {
             let staged =
                 crate::files::writer_lock::ProjectWriter::local(&path).and_then(|_writer| {
-                    crate::files::stage_file(&path, |file| {
+                    crate::files::stage_document(&path, |file| {
                         let mut writer = std::io::BufWriter::new(file);
                         rope.write_to(&mut writer)?;
                         std::io::Write::flush(&mut writer)
@@ -3328,10 +3349,14 @@ impl Texterm {
             }) else {
                 continue;
             };
+            if self.buffers[index].changed_on_disk() {
+                self.build_status = Some(self.strings.disk_changed.clone());
+                continue;
+            }
             let result = staged
                 .and_then(|file| {
                     let _writer = crate::files::writer_lock::ProjectWriter::local(&job.path)?;
-                    file.persist(&job.path).map_err(|e| e.error)
+                    file.publish()
                 })
                 .and_then(|_| self.buffers[index].finish_save(job.path));
             match result {
@@ -3639,6 +3664,7 @@ impl Texterm {
     }
 
     fn editor(&mut self, ui: &mut Ui) {
+        let interactive = !self.collaboration.merging() && !self.modal_open();
         let id = self.editor_id();
         let mut sync_click = None;
         let buffer = &mut self.buffers[self.active];
@@ -3761,17 +3787,6 @@ impl Texterm {
             palette,
         );
         let show_numbers = self.config.line_numbers;
-        let interactive = !self.collaboration.merging()
-            && self.image_conflict.is_none()
-            && self.collaboration.dialog.is_none()
-            && self.settings.is_none()
-            && self.tree.query.is_none()
-            && self.tree.edit.is_none()
-            && self.tree.overwrite.is_none()
-            && self.info.is_none()
-            && self.pending.is_none()
-            && self.notices.is_none()
-            && !self.hints;
         let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
         // ScrollArea owns the offset. Apply key repeats once, after prepare has
         // restored the HeightMap anchor and before selecting the visible rows.
@@ -4744,6 +4759,11 @@ impl Texterm {
             return;
         }
         use ui::dialogs::*;
+        if let Some(conflict) = &self.disk_conflict {
+            let path = conflict.path.clone();
+            self.disk_conflict_dialog(ctx, path);
+            return;
+        }
         if let Some(action) = self.switch_prompt {
             let modal = modal_shell(
                 ctx,
@@ -5408,6 +5428,81 @@ impl Texterm {
         }
     }
 
+    fn disk_conflict_dialog(&mut self, ctx: &Context, path: PathBuf) {
+        use ui::dialogs::{Choice, Footer, modal_callout, modal_shell};
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let modal = modal_shell(
+            ctx,
+            &self.config,
+            "disk-conflict",
+            &self.strings.disk_conflict_title,
+            |ui| {
+                modal_callout(ui, &self.config, true, |ui| {
+                    ui.label(message(&self.strings.disk_conflict_body, "file", &name));
+                });
+                Footer {
+                    danger: &self.strings.disk_overwrite,
+                    cancel: &self.strings.cancel,
+                    primary: &self.strings.disk_use_file,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, &self.config)
+            },
+        );
+        let dismissed = modal.should_close().then_some(Choice::Cancel);
+        let Some(choice) = modal.inner.or(dismissed) else {
+            return;
+        };
+        self.disk_conflict = None;
+        self.focus_editor = true;
+        ctx.request_repaint();
+        let Some(index) = self
+            .buffers
+            .iter()
+            .position(|b| b.path.as_ref() == Some(&path))
+        else {
+            return;
+        };
+        match choice {
+            Choice::Cancel => {}
+            Choice::Danger => {
+                self.disk_conflict = Some(DiskConflict {
+                    path,
+                    overwrite: true,
+                });
+                self.save(index);
+            }
+            Choice::Primary => {
+                if let Err(error) = self.buffers[index].use_disk_version() {
+                    self.report(&self.strings.open_error.clone(), &error.to_string());
+                }
+                self.tabstops = None;
+                self.completion = None;
+                self.reveal_cursor = true;
+            }
+        }
+    }
+
+    /// Any window that must keep typing and scrolling away from the editor.
+    fn modal_open(&self) -> bool {
+        self.settings.is_some()
+            || self.info.is_some()
+            || self.pending.is_some()
+            || self.notices.is_some()
+            || self.hints
+            || self.image_conflict.is_some()
+            || self.disk_conflict.is_some()
+            || self.switch_prompt.is_some()
+            || self.version_label.is_some()
+            || self.versions.is_some()
+            || self.diffs.discard.is_some()
+            || self.collaboration.dialog.is_some()
+            || self.tree.query.is_some()
+            || self.tree.edit.is_some()
+            || self.tree.overwrite.is_some()
+    }
+
     fn collaboration_settings(&mut self) {
         self.settings_tab = ui::settings_modal::COLLABORATION_TAB;
         self.settings = Some(self.config.clone());
@@ -5486,13 +5581,8 @@ impl eframe::App for Texterm {
             } = event
                 && modifiers.ctrl
                 && pointer.is_some_and(|p| self.editor_rect.contains(p))
-                && self.settings.is_none()
-                && self.info.is_none()
                 && !self.menu_open
-                && self.pending.is_none()
-                && self.notices.is_none()
-                && !self.hints
-                && self.tree.query.is_none()
+                && !self.modal_open()
             {
                 let amount = match unit {
                     egui::MouseWheelUnit::Point => delta.y / 45.,
@@ -7299,6 +7389,37 @@ mod tests {
         assert!(app.active().dirty);
         app.buffers[0].undo();
         assert!(!app.active().dirty);
+    }
+
+    #[test]
+    fn save_never_overwrites_an_external_change_silently() {
+        let ctx = Context::default();
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx),
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ação.tex");
+        fs::write(&path, "original").unwrap();
+        app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+        app.buffers[0].insert("meu ", 4);
+        fs::write(&path, "de outro programa").unwrap();
+        assert!(!app.save(0));
+        assert!(app.modal_open() && app.active().dirty);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "de outro programa");
+        app.buffers[0].use_disk_version().unwrap();
+        assert_eq!(app.active().rope().to_string(), "de outro programa");
+        app.buffers[0].undo();
+        assert_eq!(app.active().rope().to_string(), "meu original");
+        app.disk_conflict = Some(DiskConflict {
+            path: path.clone(),
+            overwrite: true,
+        });
+        assert!(app.save(0));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "meu original");
     }
 
     #[test]
