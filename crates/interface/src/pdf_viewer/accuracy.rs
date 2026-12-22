@@ -293,3 +293,31 @@ fn jumps_find_the_exact_word() {
     assert!(total[0].words > 1000);
     assert!(total.iter().all(|score| score.percent()[0] >= 97.));
 }
+
+#[test]
+#[ignore = "Requires pdfLaTeX with hyperref and Pdfium"]
+fn hyperref_links_are_read_with_their_targets() {
+    use super::selection::{LinkTarget, extract};
+    let dir = tempfile::tempdir().unwrap();
+    let text = r"\documentclass{article}\usepackage{hyperref}\begin{document}
+See \ref{far} and \url{https://example.org/a%20b}. \newpage \vspace*{5cm}\section{Far}\label{far}
+\end{document}";
+    std::fs::write(dir.path().join("links.tex"), text).unwrap();
+    assert!(compile(dir.path(), "links"));
+    let file = dir.path().join("links.pdf");
+    let pdf = pdfium().unwrap().load_pdf_from_file(&file, None).unwrap();
+    let targets: Vec<_> = extract(&pdf, 0)
+        .unwrap()
+        .1
+        .into_iter()
+        .map(|l| l.target)
+        .collect();
+    let [LinkTarget::Page(far), LinkTarget::Web(address)] = &targets[..] else {
+        panic!("{targets:?}");
+    };
+    assert_eq!(address, "https://example.org/a%20b");
+    assert!(
+        far.page == 1 && far.point.y > 200. && far.point.y < 500.,
+        "{far:?}"
+    );
+}
