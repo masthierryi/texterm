@@ -1,14 +1,10 @@
 use crate::files::{
     folders::{config_dir, local_dir, project_hash},
+    watch::FileWatch,
     write_data_file,
 };
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    path::PathBuf,
-    sync::mpsc::{self, Receiver},
-};
+use std::{fs, io, path::PathBuf};
 
 pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 
@@ -1423,8 +1419,7 @@ fn update_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
 }
 
 pub struct ConfigWatch {
-    _watcher: RecommendedWatcher,
-    changes: Receiver<()>,
+    file: FileWatch,
     last_read: Option<String>,
     saved_at: Option<std::time::Instant>,
     repaint: egui::Context,
@@ -1433,26 +1428,10 @@ pub struct ConfigWatch {
 impl ConfigWatch {
     pub fn new(repaint: egui::Context) -> notify::Result<Self> {
         let path = config_path();
-        let (send, changes) = mpsc::channel();
-        let wake = repaint.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event
-                    && (event.kind.is_create() || event.kind.is_modify() || event.kind.is_remove())
-                    && event
-                        .paths
-                        .iter()
-                        .any(|path| path.file_name().is_some_and(|name| name == "config.toml"))
-                {
-                    let _ = send.send(());
-                    wake.request_repaint();
-                }
-            })?;
-        watcher.watch(&config_dir(), RecursiveMode::NonRecursive)?;
+        let file = FileWatch::file(&path, repaint.clone())?;
         let last_read = fs::read_to_string(path).ok();
         Ok(Self {
-            _watcher: watcher,
-            changes,
+            file,
             last_read,
             saved_at: None,
             repaint,
@@ -1472,7 +1451,7 @@ impl ConfigWatch {
             self.repaint.request_repaint_after(wait);
             return None;
         }
-        if self.changes.try_iter().count() == 0 {
+        if !self.file.changed() {
             return None;
         }
         let text = fs::read_to_string(config_path()).ok()?;

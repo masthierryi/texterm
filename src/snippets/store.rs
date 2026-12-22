@@ -2,16 +2,11 @@ use super::{
     engine::{self, Tabstops},
     parser::{self, Definition},
 };
-use crate::editor::buffer::DocumentBuffer;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use crate::{editor::buffer::DocumentBuffer, files::watch::FileWatch};
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
 };
 
 pub const DEFAULT: &str = include_str!("../../assets/default_tex.snippets");
@@ -22,16 +17,14 @@ pub fn path() -> PathBuf {
 pub struct SnippetStore {
     definitions: Vec<Definition>,
     directory: Option<PathBuf>,
-    _watcher: Option<RecommendedWatcher>,
-    pending: Arc<AtomicBool>,
+    watch: Option<FileWatch>,
 }
 impl SnippetStore {
     pub fn parse(source: &str) -> Self {
         Self {
             definitions: parser::parse(source),
             directory: None,
-            _watcher: None,
-            pending: Default::default(),
+            watch: None,
         }
     }
     pub fn open(directory: &Path, ctx: egui::Context) -> io::Result<Self> {
@@ -43,27 +36,19 @@ impl SnippetStore {
             Err(e) => return Err(e),
         }
         let mut store = Self::parse("");
-        let pending = store.pending.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if event.is_ok_and(|event| {
-                    !event.kind.is_access() && event.paths.iter().any(|p| is_snippet(p))
-                }) {
-                    pending.store(true, Ordering::Release);
-                    ctx.request_repaint();
-                }
-            })
-            .map_err(io::Error::other)?;
-        watcher
-            .watch(directory, RecursiveMode::NonRecursive)
-            .map_err(io::Error::other)?;
-        store._watcher = Some(watcher);
+        let watch = FileWatch::folder(
+            directory,
+            notify::RecursiveMode::NonRecursive,
+            ctx,
+            |event| event.paths.iter().any(|p| is_snippet(p)),
+        );
+        store.watch = Some(watch.map_err(io::Error::other)?);
         store.directory = Some(directory.to_owned());
         store.reload()?;
         Ok(store)
     }
     pub fn poll(&mut self) -> io::Result<()> {
-        if self.pending.swap(false, Ordering::AcqRel) {
+        if self.watch.as_ref().is_some_and(FileWatch::changed) {
             self.reload()?;
         }
         Ok(())

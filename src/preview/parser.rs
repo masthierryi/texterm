@@ -179,6 +179,7 @@ pub struct Parser {
     previous: Option<Rope>,
     blocks: Vec<Block>,
     cache: HashMap<String, Arc<Kind>>,
+    sources: SourceCache,
     pub labels: HashMap<String, LabelTarget>,
     pub label_revision: u64,
     pub line_bounds: Vec<(usize, usize)>,
@@ -1334,13 +1335,33 @@ fn index_labels(
     labels
 }
 
+/// Project files already read, so typing never reads an unchanged file again.
 #[derive(Default)]
-struct Outline {
+struct SourceCache(HashMap<PathBuf, (std::time::SystemTime, u64, Arc<str>)>);
+
+impl SourceCache {
+    fn read(&mut self, path: &Path) -> Option<Arc<str>> {
+        let file = path.metadata().ok().filter(std::fs::Metadata::is_file)?;
+        let modified = file.modified().ok()?;
+        if let Some((known, length, text)) = self.0.get(path)
+            && (*known, *length) == (modified, file.len())
+        {
+            return Some(text.clone());
+        }
+        let text: Arc<str> = std::fs::read_to_string(path).ok()?.into();
+        self.0
+            .insert(path.to_owned(), (modified, file.len(), text.clone()));
+        Some(text)
+    }
+}
+
+struct Outline<'a> {
+    sources: &'a mut SourceCache,
     entries: Vec<(usize, u8, Vec<InlineSpan>)>,
     files: Vec<Option<PathBuf>>,
     visited: std::collections::HashSet<PathBuf>,
 }
-impl Outline {
+impl Outline<'_> {
     fn collect(&mut self, root: &Path, path: &Path, source: &str, depth: usize) {
         if depth > 48 || !self.visited.insert(path.to_owned()) {
             return;
@@ -1401,9 +1422,7 @@ impl Outline {
                     if !child.starts_with(root) || self.visited.contains(&child) {
                         break;
                     }
-                    if child.is_file()
-                        && let Ok(contents) = std::fs::read_to_string(&child)
-                    {
+                    if let Some(contents) = self.sources.read(&child) {
                         self.collect(root, &child, &contents, depth + 1);
                     }
                     break;
@@ -1682,7 +1701,12 @@ impl Parser {
             .iter()
             .any(|b| matches!(&*b.kind, Kind::Outline(_)))
         {
-            let mut outline = Outline::default();
+            let mut outline = Outline {
+                sources: &mut self.sources,
+                entries: vec![],
+                files: vec![],
+                visited: Default::default(),
+            };
             if let Some(path) = self.document.as_ref().and_then(|p| p.canonicalize().ok())
                 && let Some(root) = path.parent()
             {
@@ -2201,4 +2225,17 @@ let x = 10 % 3;
             matches!(&*blocks[2].kind,Kind::ListingBlock{caption:Some(c),code,language:Some(l)} if l=="Rust" && c=="Code, sample"&&code.contains('%'))
         );
     }
+}
+
+#[test]
+fn unchanged_project_files_are_read_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("ação.tex");
+    std::fs::write(&path, "um").unwrap();
+    let mut sources = SourceCache::default();
+    let first = sources.read(&path).unwrap();
+    assert!(Arc::ptr_eq(&first, &sources.read(&path).unwrap()));
+    std::fs::write(&path, "mais longo").unwrap();
+    assert_eq!(&*sources.read(&path).unwrap(), "mais longo");
+    assert!(sources.read(folder.path()).is_none());
 }

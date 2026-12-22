@@ -22,7 +22,7 @@ use regex::Regex;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, mpsc},
 };
 
 // Offsets include a sentinel for the bottom edge of the last projected line.
@@ -107,7 +107,7 @@ pub struct Preview {
     bibliography: HashMap<Vec<String>, Vec<String>>,
     projection: Option<PreviewProjection>,
     math: MathCache,
-    images: HashMap<String, Option<egui::TextureHandle>>,
+    images: HashMap<String, Option<Picture>>,
     dimensions: Option<DrawingKey>,
     drawings: HashMap<usize, CachedDrawing>,
 }
@@ -336,6 +336,17 @@ impl Preview {
             }
             self.drawings.clear();
             self.dimensions = Some(key);
+        }
+        let mut arrived = false;
+        for picture in self.images.values_mut() {
+            arrived |= picture.as_mut().is_some_and(|p| p.receive(ui.ctx()));
+        }
+        if arrived {
+            for picture in self.images.values_mut() {
+                // A damaged file is shown as a missing one.
+                picture.take_if(|p| p.loading.is_none() && p.texture.is_none());
+            }
+            self.drawings.clear();
         }
         let mut builder = Builder {
             alignment: None,
@@ -635,7 +646,7 @@ struct Builder<'a> {
     note: usize,
     bibliography: &'a mut HashMap<Vec<String>, Vec<String>>,
     math: &'a mut MathCache,
-    images: &'a mut HashMap<String, Option<egui::TextureHandle>>,
+    images: &'a mut HashMap<String, Option<Picture>>,
 }
 struct Run {
     drawing: Drawing,
@@ -1243,22 +1254,23 @@ impl Builder<'_> {
                     let top = d.size.y + 4.;
                     for (i, item) in row.iter().enumerate() {
                         let mut cell = Drawing::default();
-                        let image = self
-                            .images
-                            .entry(item.path.clone())
-                            .or_insert_with(|| texture(self.ui, self.style, &item.path));
+                        let image = self.images.entry(item.path.clone()).or_insert_with(|| {
+                            Picture::open(self.ui.ctx(), self.style, &item.path)
+                        });
                         if let Some(image) = image {
-                            let size = image.size_vec2();
+                            let size = image.size;
                             let size = size * (available / size.x).min(220. / size.y);
                             let slot = Rect::from_min_size(Pos2::ZERO, vec2(available, size.y));
                             cell.parts
                                 .push((Vec2::ZERO, Part::Surface(slot, p.surface)));
-                            cell.shape(Shape::image(
-                                image.id(),
-                                Rect::from_min_size(pos2((available - size.x) * 0.5, 0.), size),
-                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                                C::WHITE,
-                            ));
+                            if let Some(texture) = &image.texture {
+                                cell.shape(Shape::image(
+                                    texture.id(),
+                                    Rect::from_min_size(pos2((available - size.x) * 0.5, 0.), size),
+                                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                                    C::WHITE,
+                                ));
+                            }
                             cell.size = vec2(available, size.y);
                             cell.shape(Shape::rect_stroke(
                                 slot,
@@ -1346,35 +1358,75 @@ fn code_job(code: &str, style: &Style) -> LayoutJob {
     job.append(&code[prev..], 0., fmt(p.fg));
     job
 }
-fn texture(ui: &Ui, style: &Style, file: &str) -> Option<egui::TextureHandle> {
+/// A figure. Its size is known at once; its pixels are decoded in the background.
+struct Picture {
+    size: Vec2,
+    name: String,
+    loading: Option<mpsc::Receiver<egui::ColorImage>>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl Picture {
+    fn open(ctx: &egui::Context, style: &Style, file: &str) -> Option<Self> {
+        let (path, (width, height)) = find_image(style, file)?;
+        let name = path.to_string_lossy().into_owned();
+        let (send, loading) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if let Ok(image) = image::open(&path) {
+                let pixels = image.thumbnail(1200, 900).to_rgba8();
+                let size = [pixels.width() as usize, pixels.height() as usize];
+                let _ = send.send(egui::ColorImage::from_rgba_unmultiplied(size, &pixels));
+            }
+            drop(send);
+            ctx.request_repaint();
+        });
+        Some(Self {
+            size: vec2(width as f32, height as f32),
+            name,
+            loading: Some(loading),
+            texture: None,
+        })
+    }
+
+    /// Takes the decoded pixels. Returns whether decoding ended.
+    fn receive(&mut self, ctx: &egui::Context) -> bool {
+        match self.loading.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(image)) => {
+                let options = egui::TextureOptions::LINEAR;
+                self.texture = Some(ctx.load_texture(&self.name, image, options));
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {}
+            Some(Err(mpsc::TryRecvError::Empty)) | None => return false,
+        }
+        self.loading = None;
+        true
+    }
+}
+
+fn find_image(style: &Style, file: &str) -> Option<(PathBuf, (u32, u32))> {
     let relative = Path::new(file);
     if relative.is_absolute() || file.starts_with(['\\', '/']) || file.contains(':') {
         return None;
     }
-    for base in [style.root, style.parent.as_deref()].into_iter().flatten() {
-        for ext in ["", "png", "jpg", "jpeg"] {
-            if !ext.is_empty() && relative.extension().is_some() {
-                break;
-            }
-            let mut path = base.join(relative);
-            if !ext.is_empty() {
-                path.set_extension(ext);
-            }
-            if let Ok(image) = image::open(&path) {
-                let image = image.thumbnail(1200, 900).to_rgba8();
-                let handle = ui.ctx().load_texture(
-                    path.to_string_lossy(),
-                    egui::ColorImage::from_rgba_unmultiplied(
-                        [image.width() as usize, image.height() as usize],
-                        image.as_raw(),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                );
-                return Some(handle);
-            }
-        }
-    }
-    None
+    let extensions: &[&str] = if relative.extension().is_some() {
+        &[""]
+    } else {
+        &["", "png", "jpg", "jpeg"]
+    };
+    [style.root, style.parent.as_deref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|base| {
+            extensions.iter().map(move |extension| {
+                let path = base.join(relative);
+                match *extension {
+                    "" => path,
+                    _ => path.with_extension(extension),
+                }
+            })
+        })
+        .find_map(|path| image::image_dimensions(&path).ok().map(|size| (path, size)))
 }
 
 #[cfg(test)]
@@ -1887,4 +1939,33 @@ next",
         assert_eq!(view.display_line(4), 4);
         assert!(view.line_text(&b, 0).starts_with(r"\documentclass"));
     }
+}
+
+#[test]
+fn pictures_are_decoded_in_the_background() {
+    let folder = tempfile::tempdir().unwrap();
+    image::RgbaImage::new(4, 2)
+        .save(folder.path().join("maçã.png"))
+        .unwrap();
+    let strings = Strings::default();
+    let style = Style {
+        left: [false; 5],
+        comment_opacity: 0.45,
+        project_revision: 0,
+        files: &[],
+        palette: crate::theme::palette(&Default::default()),
+        font: FontId::monospace(14.),
+        strings: &strings,
+        root: Some(folder.path()),
+        parent: None,
+        wrap: false,
+    };
+    let ctx = egui::Context::default();
+    assert!(Picture::open(&ctx, &style, "../maçã.png").is_none());
+    let mut picture = Picture::open(&ctx, &style, "maçã").unwrap();
+    assert_eq!(picture.size, vec2(4., 2.));
+    while !picture.receive(&ctx) {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(picture.texture.is_some());
 }

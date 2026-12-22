@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub path: Option<PathBuf>,
     pub line: usize,
@@ -198,9 +198,9 @@ use crate::editor::{
     buffer::{BufferKind, DocumentBuffer},
     linter::Analyzer,
 };
-use crate::i18n::Strings;
+use crate::{files::watch::FileWatch, i18n::Strings};
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     sync::mpsc::{self, Receiver},
 };
 
@@ -209,11 +209,17 @@ use std::{
 #[derive(Default)]
 pub struct Live {
     folder: Option<PathBuf>,
-    watcher: Option<notify::RecommendedWatcher>,
-    changes: Option<Receiver<()>>,
+    /// Only for folders outside the open project, which has its own.
+    watch: Option<FileWatch>,
+    /// Some file on disk changed since the last scan.
+    stale: bool,
+    /// Grows whenever the issues may have changed.
+    pub revision: u64,
+    active: usize,
+    open_paths: Vec<Option<PathBuf>>,
     pending: Option<Receiver<Vec<Diagnostic>>>,
     disk: Vec<Diagnostic>,
-    open: HashMap<PathBuf, (ropey::Rope, Vec<Diagnostic>)>,
+    open: BTreeMap<PathBuf, (ropey::Rope, Vec<Diagnostic>)>,
 }
 
 fn syntax(buffer: &DocumentBuffer, strings: &Strings) -> Vec<Diagnostic> {
@@ -223,54 +229,55 @@ fn syntax(buffer: &DocumentBuffer, strings: &Strings) -> Vec<Diagnostic> {
 }
 
 impl Live {
-    fn watch(&mut self, ctx: &egui::Context, folder: &Path) {
-        use notify::Watcher;
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        if let Ok(mut watcher) =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event
-                    && !matches!(event.kind, notify::EventKind::Access(_))
-                    && event.paths.iter().any(|p| crate::project::tex(p))
-                {
-                    let _ = tx.send(());
-                    ctx.request_repaint();
-                }
-            })
-            && watcher
-                .watch(folder, notify::RecursiveMode::Recursive)
-                .is_ok()
-        {
-            self.watcher = Some(watcher);
-            self.changes = Some(rx);
-        }
+    /// Reads the project files again, after something outside changed them.
+    pub fn rescan(&mut self) {
+        self.stale = true;
     }
 
-    pub fn extend(
+    pub fn update(
         &mut self,
         ctx: &egui::Context,
         main: Option<&Path>,
+        watched_root: Option<&Path>,
         buffers: &[DocumentBuffer],
         active: usize,
         strings: &Strings,
-        issues: &mut Vec<Diagnostic>,
     ) {
         let folder = main
             .filter(|p| crate::project::tex(p))
             .and_then(Path::parent);
-        let changed = self.folder.as_deref() != folder;
-        if changed {
-            *self = Self::default();
-            self.folder = folder.map(Path::to_owned);
-            if let Some(folder) = folder {
-                self.watch(ctx, folder);
-            }
+        if self.folder.as_deref() != folder {
+            let is_watched =
+                |folder| watched_root.is_some_and(|root| Path::starts_with(folder, root));
+            *self = Self {
+                folder: folder.map(Path::to_owned),
+                watch: folder
+                    .filter(|folder| !is_watched(folder))
+                    .and_then(|folder| {
+                        FileWatch::folder(
+                            folder,
+                            notify::RecursiveMode::Recursive,
+                            ctx.clone(),
+                            |event| event.paths.iter().any(|p| crate::project::tex(p)),
+                        )
+                        .ok()
+                    }),
+                stale: true,
+                revision: self.revision + 1,
+                ..Default::default()
+            };
+        }
+        if self.active != active || !self.open_paths.iter().eq(buffers.iter().map(|b| &b.path)) {
+            self.active = active;
+            self.open_paths = buffers.iter().map(|b| b.path.clone()).collect();
+            self.revision += 1;
         }
         let Some(folder) = folder else { return };
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(items) => {
                     self.disk = items;
+                    self.revision += 1;
                     self.pending = None;
                 }
                 // The scan died. Allow the next change to start another one.
@@ -278,13 +285,9 @@ impl Live {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if changed
-            || self.pending.is_none()
-                && self
-                    .changes
-                    .as_ref()
-                    .is_some_and(|rx| rx.try_iter().count() > 0)
-        {
+        self.stale |= self.watch.as_ref().is_some_and(FileWatch::changed);
+        if self.stale && self.pending.is_none() {
+            self.stale = false;
             let (tx, rx) = mpsc::channel();
             self.pending = Some(rx);
             let folder = folder.to_owned();
@@ -313,25 +316,31 @@ impl Live {
             else {
                 continue;
             };
-            if index == active {
-                continue;
-            }
-            if self
-                .open
-                .get(path)
-                .is_none_or(|(old, _)| !old.is_instance(b.rope()))
+            if index != active
+                && self
+                    .open
+                    .get(path)
+                    .is_none_or(|(old, _)| !old.is_instance(b.rope()))
             {
                 self.open
                     .insert(path.clone(), (b.rope().clone(), syntax(b, strings)));
+                self.revision += 1;
             }
-            issues.extend(self.open[path].1.iter().cloned());
         }
-        issues.extend(
-            self.disk
-                .iter()
-                .filter(|d| !buffers.iter().any(|b| b.path == d.path))
-                .cloned(),
-        );
+    }
+
+    /// Issues of every project file except the active one.
+    pub fn issues(&self) -> impl Iterator<Item = &Diagnostic> {
+        let active = self.open_paths.get(self.active).and_then(Option::as_ref);
+        let open = self
+            .open
+            .iter()
+            .filter(move |(path, _)| Some(*path) != active);
+        let disk = self
+            .disk
+            .iter()
+            .filter(|d| !self.open_paths.contains(&d.path));
+        open.flat_map(|(_, (_, issues))| issues).chain(disk)
     }
 }
 
@@ -387,18 +396,20 @@ fn project_scan_prefers_unsaved_buffers() {
         DocumentBuffer::new(Some(child.clone()), BufferKind::Tex, "ok\n  $$"),
     ];
     let mut live = Live::default();
-    let mut issues = Vec::new();
     let ctx = egui::Context::default();
     let strings = Strings::default();
-    live.extend(&ctx, Some(&main), &buffers, 0, &strings, &mut issues);
+    let update = |live: &mut Live| live.update(&ctx, Some(&main), None, &buffers, 0, &strings);
+    update(&mut live);
     live.disk = live
         .pending
         .take()
         .unwrap()
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
-    issues.clear();
-    live.extend(&ctx, Some(&main), &buffers, 0, &strings, &mut issues);
+    let revision = live.revision;
+    update(&mut live);
+    assert_eq!(live.revision, revision, "nothing changed");
+    let issues: Vec<_> = live.issues().cloned().collect();
     assert_eq!(issues.len(), 2);
     assert_eq!(issues[0].path, Some(child));
     assert_eq!((issues[0].line, issues[0].column), (2, 3));

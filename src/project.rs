@@ -1,5 +1,5 @@
 use crate::config::{Config, SplitSizes};
-use crate::files::{folders::config_dir, paths::normalize, write_data_file};
+use crate::files::{folders::config_dir, paths::normalize, watch::FileWatch, write_data_file};
 use crate::latex::{included_files, root_directive, standalone, strip_comments};
 use std::collections::{BTreeMap, HashSet};
 use std::{
@@ -96,9 +96,9 @@ pub struct Project {
     key: String,
     baseline: Option<Workspace>,
     last: Option<Workspace>,
-    watch: Option<notify::RecommendedWatcher>,
+    watch: Option<FileWatch>,
+    watch_started: bool,
     rescan_at: Option<std::time::Instant>,
-    changes: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     changed_sources: HashSet<PathBuf>,
 }
 const TRASH: &str = ".texterm-trash";
@@ -318,45 +318,35 @@ impl Project {
         write_data_file(path, |file| file.write_all(text.as_bytes()))
     }
     pub fn poll(&mut self, ctx: &egui::Context) -> io::Result<HashSet<PathBuf>> {
-        use notify::Watcher;
-        if self.changes.is_none()
+        if !self.watch_started
             && let Some(root) = &self.project_root
         {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.changes = Some(rx);
-            let ctx = ctx.clone();
-            let mut watcher =
-                notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                    if let Ok(e) = event
-                        && (matches!(
-                            e.kind,
-                            notify::EventKind::Create(_)
-                                | notify::EventKind::Remove(_)
-                                | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
-                                | notify::EventKind::Any
-                        ) || e.paths.iter().any(|p| {
-                            tex(p)
-                                || p.extension()
-                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
-                        }) && matches!(e.kind, notify::EventKind::Modify(_)))
-                    {
-                        let _ = tx.send(e.paths);
-                        ctx.request_repaint();
-                    }
-                })
-                .map_err(io::Error::other)?;
-            watcher
-                .watch(root, notify::RecursiveMode::Recursive)
-                .map_err(io::Error::other)?;
-            self.watch = Some(watcher);
+            self.watch_started = true;
+            use notify::{EventKind, event::ModifyKind};
+            let bibliography = |p: &Path| {
+                p.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
+            };
+            let watch = FileWatch::folder(
+                root,
+                notify::RecursiveMode::Recursive,
+                ctx.clone(),
+                move |event| match event.kind {
+                    EventKind::Modify(ModifyKind::Name(_)) => true,
+                    EventKind::Modify(_) => event.paths.iter().any(|p| tex(p) || bibliography(p)),
+                    _ => true,
+                },
+            );
+            self.watch = Some(watch.map_err(io::Error::other)?);
         }
-        if let Some(rx) = &self.changes {
-            for paths in rx.try_iter() {
-                self.changed_sources
-                    .extend(paths.into_iter().filter(|p| tex(p)));
+        if let Some(watch) = &self.watch {
+            for path in watch.changed_paths() {
                 self.rescan_at.get_or_insert_with(|| {
                     std::time::Instant::now() + std::time::Duration::from_millis(160)
                 });
+                if tex(&path) {
+                    self.changed_sources.insert(path);
+                }
             }
         }
         if let Some(due) = self.rescan_at {
@@ -677,19 +667,25 @@ fn moving_folder_tracks_main_and_protects_existing_files() {
 }
 
 #[test]
-fn notify_batches_only_tex_reload_paths() {
-    let (tx, rx) = std::sync::mpsc::channel();
+fn poll_reports_each_changed_tex_file_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let path = root.join("ç ã é 🙂.TeX");
+    fs::write(&path, "").unwrap();
     let mut project = Project {
-        changes: Some(rx),
-        rescan_at: Some(std::time::Instant::now()),
+        project_root: Some(root.clone()),
         ..Default::default()
     };
-    let path = PathBuf::from("ç ã é 🙂.TeX");
-    tx.send(vec![path.clone(), PathBuf::from("other.bib")])
-        .unwrap();
-    tx.send(vec![path.clone()]).unwrap();
     let ctx = egui::Context::default();
-    assert_eq!(project.poll(&ctx).unwrap(), HashSet::from([path]));
+    assert!(project.poll(&ctx).unwrap().is_empty());
+    fs::write(&path, "novo").unwrap();
+    fs::write(root.join("other.bib"), "").unwrap();
+    let mut changed = HashSet::new();
+    for _ in 0..100 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        changed.extend(project.poll(&ctx).unwrap());
+    }
+    assert_eq!(changed, HashSet::from([path]));
     assert!(project.poll(&ctx).unwrap().is_empty());
 }
 

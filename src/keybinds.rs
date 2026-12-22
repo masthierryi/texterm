@@ -2,8 +2,7 @@ use crate::{
     config,
     editor::keymap::{Action, matches_chord},
 };
-use notify::Watcher;
-use std::{collections::HashMap, fs, io, path::PathBuf, sync::mpsc};
+use std::{collections::HashMap, fs, io, path::PathBuf};
 pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save to reload shortcuts.
 # Use an empty string to disable a shortcut.
 
@@ -586,37 +585,6 @@ pub fn initialize() -> io::Result<()> {
         std::io::Write::write_all(f, template.as_bytes())
     })
 }
-pub struct Watch {
-    _watch: notify::RecommendedWatcher,
-    rx: mpsc::Receiver<()>,
-}
-impl Watch {
-    pub fn new(ctx: egui::Context) -> notify::Result<Self> {
-        Self::file(ctx, path())
-    }
-    pub fn file(ctx: egui::Context, target: PathBuf) -> notify::Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        let mut watch =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(e) = event
-                    && !e.kind.is_access()
-                    && e.paths.iter().any(|p| p.file_name() == target.file_name())
-                {
-                    let _ = tx.send(());
-                    ctx.request_repaint();
-                }
-            })?;
-        watch.watch(
-            &crate::files::folders::config_dir(),
-            notify::RecursiveMode::NonRecursive,
-        )?;
-        Ok(Self { _watch: watch, rx })
-    }
-    pub fn changed(&self) -> bool {
-        self.rx.try_iter().count() > 0
-    }
-}
-
 #[test]
 fn default_chords_and_custom_overrides() {
     use egui::{Event, Key, Modifiers};
