@@ -472,7 +472,10 @@ impl Collaboration {
                         egui::ScrollArea::vertical()
                             .max_height(225.)
                             .show(ui, |ui| {
-                                ui.add(egui::Label::new(report.summary()).wrap());
+                                for line in report.summary().lines() {
+                                    let line = crate::i18n::tr_message(line);
+                                    ui.add(egui::Label::new(line).wrap());
+                                }
                             });
                         if !report.blocked {
                             ui.label(tr("Copy to local app data? Stopping checks for conflicts before writing back."));
