@@ -547,7 +547,7 @@ impl Texterm {
                 let pointer = ui
                     .input(|i| i.pointer.latest_pos())
                     .filter(|p| clip.contains(*p));
-                let files = dropped.map(|path| vec![(*path).clone()]).unwrap_or(outside);
+                let files = dropped.map_or(outside, |path| self.tree.picked(&path));
                 if interactive && !files.is_empty() {
                     drop = Some((files, pointer.map_or(buffer.cursor, place)));
                 } else if output.response.dnd_hover_payload::<PathBuf>().is_some()

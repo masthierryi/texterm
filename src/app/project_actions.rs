@@ -114,6 +114,12 @@ impl Texterm {
     }
 
     pub(super) fn project_request(&mut self, request: Request) {
+        if let Request::Many(requests) = request {
+            for request in requests {
+                self.project_request(request);
+            }
+            return;
+        }
         if !matches!(
             request,
             Request::Reveal(_) | Request::Main(_) | Request::CopyInto(..)
@@ -160,6 +166,7 @@ impl Texterm {
             }
         }
         match request {
+            Request::Many(_) => {}
             Request::Initialize => {
                 self.collaboration_settings();
             }
