@@ -83,6 +83,18 @@ pub fn modal_shell<R>(
     title: &str,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> egui::ModalResponse<R> {
+    let width = (c.ui_font_size * 36.).clamp(440., 620.);
+    sized_modal(ctx, c, id, title, width, body)
+}
+/// `width` is the most that the window takes.
+pub fn sized_modal<R>(
+    ctx: &Context,
+    c: &Config,
+    id: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> egui::ModalResponse<R> {
     let p = theme::palette(c);
     let style = styles::active(c);
     super::help_modals::modal(Id::new(id))
@@ -94,7 +106,7 @@ pub fn modal_shell<R>(
         .show(ctx, |ui| {
             ui.set_width(
                 (ctx.content_rect().width() - 4. * style.row_height(c))
-                    .clamp(230., (c.ui_font_size * 36.).clamp(440., 620.)),
+                    .clamp(230., width.max(230.)),
             );
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing.y =
