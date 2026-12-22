@@ -8,6 +8,7 @@ use crate::{
     editor::{
         buffer::{BufferKind, DocumentBuffer},
         folding::{Gap, Projection},
+        heights::CoveredLines,
         highlight,
     },
     i18n::Strings,
@@ -330,6 +331,14 @@ impl Preview {
     }
 }
 impl Card {
+    pub fn covered_lines(&self) -> CoveredLines {
+        CoveredLines {
+            start: self.start,
+            end: self.end,
+            width: self.width(),
+            height: self.height,
+        }
+    }
     pub fn outline_targets(&self) -> impl Iterator<Item = usize> + '_ {
         self.drawing
             .iter()
@@ -1695,7 +1704,8 @@ next",
             assert!((cards[1].height - formula(&cards[1]) - 4.).abs() < 1.);
             assert!(formula(&cards[2]) < 3. * base);
             assert!(cards[3].height > 4. * base);
-            let galley = cache.layout(ui, &b, &view, 0..11, &style.font, &cards);
+            let covered: Vec<_> = cards.iter().map(Card::covered_lines).collect();
+            let galley = cache.layout(ui, &b, &view, 0..11, &style.font, &covered);
             assert_eq!(galley.rows.len(), 11);
             for (i, row) in galley.rows.iter().enumerate() {
                 assert!(
@@ -1818,7 +1828,8 @@ next",
             assert_eq!(badges.len(), 1);
             assert!(badges[0].x > 580.);
             assert!(badges[0].y >= base && badges[0].y < 2. * base);
-            let galley = cache.layout(ui, &b, &view, 0..6, &style.font, &cards);
+            let covered: Vec<_> = cards.iter().map(Card::covered_lines).collect();
+            let galley = cache.layout(ui, &b, &view, 0..6, &style.font, &covered);
             assert_eq!(cache.top(3) - cache.top(1), 2. * base);
             assert!(cache.top(4) - cache.top(1) >= drawing.size.y);
             assert!(cache.top(5) - cache.top(4) >= 2. * base);

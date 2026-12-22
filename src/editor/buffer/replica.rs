@@ -18,9 +18,23 @@ use yrs::{
 
 mod anchors;
 mod reviews;
-pub(crate) use reviews::Thread;
+pub use reviews::Thread;
 #[cfg(test)]
 mod tests;
+
+/// A name shown to other people: short, and without control characters.
+pub fn author_name(name: &str) -> String {
+    let text: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " -_.".contains(*c))
+        .take(24)
+        .collect();
+    if text.trim().is_empty() {
+        "Guest".into()
+    } else {
+        text.trim().to_owned()
+    }
+}
 
 const LOCAL_TEXT_ORIGIN: &str = "texterm.local.text";
 const REMOTE_ORIGIN: &str = "texterm.remote";
@@ -271,23 +285,23 @@ fn splices(delta: &[Delta]) -> Vec<Splice> {
 }
 
 impl DocumentBuffer {
-    pub(crate) fn seed_shared_text(&mut self, id: &str) -> io::Result<()> {
+    pub fn seed_shared_text(&mut self, id: &str) -> io::Result<()> {
         FileDoc::seed(self, FileId(id.into())).attach(self)
     }
 
-    pub(crate) fn shared_id(&self) -> Option<&str> {
+    pub fn shared_id(&self) -> Option<&str> {
         self.file_doc().map(|f| f.file_id.0.as_ref())
     }
 
-    pub(crate) fn shared_crlf(&self) -> bool {
+    pub fn shared_crlf(&self) -> bool {
         matches!(self.line_ending(), LineEnding::Crlf)
     }
 
-    pub(crate) fn shared_diff(&self, state: &StateVector) -> Vec<u8> {
+    pub fn shared_diff(&self, state: &StateVector) -> Vec<u8> {
         self.file_doc().unwrap().diff(state).bytes
     }
 
-    pub(crate) fn merge_shared_text(
+    pub fn merge_shared_text(
         &mut self,
         bytes: &[u8],
         stops: &mut Option<Tabstops>,
@@ -307,18 +321,13 @@ impl DocumentBuffer {
         )
     }
 
-    pub(crate) fn detach_shared_text(&mut self) {
+    pub fn detach_shared_text(&mut self) {
         self.binding.0 = None;
     }
 
     // Hydrate an empty replica before binding an already-open editor. Never
     // seed a second CRDT from the local copy, even in the host process.
-    pub(crate) fn join_shared_text(
-        &mut self,
-        guid: &str,
-        crlf: bool,
-        bytes: &[u8],
-    ) -> io::Result<()> {
+    pub fn join_shared_text(&mut self, guid: &str, crlf: bool, bytes: &[u8]) -> io::Result<()> {
         let mut peer = Self::new(None, super::BufferKind::Tex, "");
         let ending = if crlf {
             LineEnding::Crlf
@@ -374,14 +383,14 @@ impl DocumentBuffer {
         Ok(())
     }
 
-    pub(crate) fn local_offsets(&self) -> (usize, Option<usize>) {
+    pub fn local_offsets(&self) -> (usize, Option<usize>) {
         let map = self.positions();
         (
             map.source(self.cursor).unwrap_or_default(),
             self.selection.and_then(|i| map.source(i)),
         )
     }
-    pub(crate) fn remote_offsets(
+    pub fn remote_offsets(
         &self,
         cursor: usize,
         selection: Option<usize>,

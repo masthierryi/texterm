@@ -3,13 +3,13 @@ use std::ops::Range;
 use yrs::{Assoc, IndexedSequence, StickyIndex, Transact};
 
 impl FileDoc {
-    pub(crate) fn cursor_anchor(&self, scalar: usize) -> Option<StickyIndex> {
+    pub fn cursor_anchor(&self, scalar: usize) -> Option<StickyIndex> {
         let byte = self.lf.try_char_to_byte(scalar).ok()?;
         self.text
             .sticky_index(&self.doc.transact(), byte.try_into().ok()?, Assoc::After)
     }
 
-    pub(crate) fn cursor_scalar(&self, anchor: &StickyIndex) -> Option<usize> {
+    pub fn cursor_scalar(&self, anchor: &StickyIndex) -> Option<usize> {
         let byte = anchor.get_offset(&self.doc.transact())?.index as usize;
         let i = self.lf.try_byte_to_char(byte).ok()?;
         (self.lf.char_to_byte(i) == byte).then_some(i)

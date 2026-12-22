@@ -418,7 +418,7 @@ pub fn detach(prompt: &mut String, name: &str) {
         .into_owned();
 }
 
-pub(crate) fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
+pub fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
     if name.contains(':')
         || Path::new(name)
             .components()

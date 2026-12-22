@@ -22,13 +22,13 @@ const MANIFEST: &str = ".texterm-session.json";
 const WARN_BYTES: u64 = 256 * 1024 * 1024;
 type Files = BTreeMap<String, Vec<u8>>;
 
-pub(crate) fn workspace(original: &Path) -> io::Result<PathBuf> {
+pub fn workspace(original: &Path) -> io::Result<PathBuf> {
     Ok(crate::files::folders::collaboration_dir()?
         .join("sessions")
         .join(project_hash(original)?))
 }
 
-pub(crate) fn cloud_hint(root: &Path, isolated: bool) -> bool {
+pub fn cloud_hint(root: &Path, isolated: bool) -> bool {
     !isolated
         && root.iter().any(|part| {
             ["OneDrive", "Dropbox", "Google Drive", "iCloud"]
@@ -100,7 +100,7 @@ fn size(bytes: u64) -> String {
 }
 
 #[derive(Default, Serialize, Deserialize, Debug)]
-pub(super) struct Preflight {
+pub struct Preflight {
     pub bytes: u64,
     pub external: Vec<String>,
     pub blocked: bool,
@@ -207,7 +207,7 @@ fn scan(boundary: &Boundary) -> io::Result<Files> {
 }
 
 /// The caller owns the original lease through approval, publication and serve.
-pub(super) fn prepare(
+pub fn prepare(
     original: &Path,
     data: &Path,
     rc: bool,
@@ -330,7 +330,7 @@ fn activity_path(dir: &Path) -> io::Result<PathBuf> {
         .with_extension("active"))
 }
 
-pub(super) fn activity(dir: &Path) -> io::Result<fs::File> {
+pub fn activity(dir: &Path) -> io::Result<fs::File> {
     let marker = fs::File::options()
         .create(true)
         .truncate(false)
@@ -341,7 +341,7 @@ pub(super) fn activity(dir: &Path) -> io::Result<fs::File> {
     Ok(marker)
 }
 
-pub(super) fn pending() -> io::Result<Vec<PathBuf>> {
+pub fn pending() -> io::Result<Vec<PathBuf>> {
     let base = crate::files::folders::collaboration_dir()?.join("sessions");
     let mut dirs = vec![];
     if base.try_exists()? {
@@ -366,14 +366,14 @@ pub(super) fn pending() -> io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-pub(super) fn original(dir: &Path) -> io::Result<PathBuf> {
+pub fn original(dir: &Path) -> io::Result<PathBuf> {
     Ok(load(dir)?.original)
 }
 
 use crate::diff::DiffDocument;
 
 #[derive(Clone)]
-pub(super) enum Resolution {
+pub enum Resolution {
     Session,
     Original,
     Edited(String),
@@ -383,7 +383,7 @@ use std::sync::Arc;
 /// Freeze exactly the revisions compared by the worker. The UI must not
 /// reopen a path which may already refer to a different cloud revision.
 #[derive(Clone, PartialEq)]
-pub(super) struct Conflict {
+pub struct Conflict {
     pub name: String,
     pub reason: &'static str,
     base: Option<Arc<str>>,
@@ -469,16 +469,16 @@ impl Conflict {
     }
 }
 
-pub(super) type Decisions = Vec<(Conflict, Resolution)>;
+pub type Decisions = Vec<(Conflict, Resolution)>;
 #[derive(Default)]
-pub(crate) struct Recovered {
+pub struct Recovered {
     pub root: PathBuf,
     pub written: usize,
     pub sources: Vec<PathBuf>,
 }
 
 #[derive(Default)]
-pub(super) struct MergeReport {
+pub struct MergeReport {
     pub sources: Vec<PathBuf>,
     pub conflicts: Vec<Conflict>,
     pub written: usize,
@@ -543,11 +543,11 @@ fn install(
 
 /// Match decisions against both digests so an edit made while the dialog is
 /// open invalidates approval. Clean files may be committed independently.
-pub(super) fn merge(dir: &Path, choices: &Decisions) -> io::Result<Vec<Conflict>> {
+pub fn merge(dir: &Path, choices: &Decisions) -> io::Result<Vec<Conflict>> {
     Ok(merge_report(dir, choices)?.conflicts)
 }
 
-pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> {
+pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> {
     let mut m = load(dir)?;
     // On Windows another process's file locks can outlive its exit briefly.
     let acquire = |path: &Path| {
@@ -703,7 +703,7 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
     })
 }
 
-pub(super) fn discard(dir: &Path) -> io::Result<()> {
+pub fn discard(dir: &Path) -> io::Result<()> {
     let _copy = ProjectWriter::acquire(dir)?;
     retire(dir, true)
 }

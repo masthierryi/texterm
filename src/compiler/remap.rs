@@ -8,14 +8,14 @@ use std::ops::Range;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub(crate) text: String,
+    pub text: String,
     sha256: String,
 }
 
 /// A source sequence is scoped to the host session. Snapshots remain tied
 /// to the exact build even when edits arrive during the two downloads.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct GuestRevision {
+pub struct GuestRevision {
     pub build_version: u64,
     pub source_snapshot_seq: u64,
 }
@@ -34,7 +34,7 @@ impl Snapshot {
         }
     }
 
-    pub(crate) fn differs(&self, live: &Rope) -> bool {
+    pub fn differs(&self, live: &Rope) -> bool {
         self.sha256 != sha256_hex(normalize_source_lf(&live.to_string()).0.as_bytes())
     }
     pub fn compare(&self, live: &Rope) -> Remap {

@@ -1,8 +1,8 @@
 use crate::{
-    collab::gui::Collaboration,
     config::{Config, F4Action, GitMode, PaneSide, PinIndicator, WindowBackdrop},
     i18n::Strings,
     theme,
+    ui::collaboration::Collaboration,
 };
 use egui::{Context, Id, Ui};
 

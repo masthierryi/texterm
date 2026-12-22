@@ -6,17 +6,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const FILE_LIMIT: u64 = 16 * 1024 * 1024;
-pub(super) const SNAPSHOT_LIMIT: u64 = 128 * 1024 * 1024;
+pub const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+pub const SNAPSHOT_LIMIT: u64 = 128 * 1024 * 1024;
 
-pub(super) fn check_size(size: u64, other: u64) -> io::Result<()> {
+pub fn check_size(size: u64, other: u64) -> io::Result<()> {
     if size > FILE_LIMIT || other > SNAPSHOT_LIMIT - size {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     Ok(())
 }
 
-pub(super) fn read(path: &Path, other: u64) -> io::Result<Vec<u8>> {
+pub fn read(path: &Path, other: u64) -> io::Result<Vec<u8>> {
     let file = fs::File::open(path)?;
     check_size(file.metadata()?.len(), other)?;
     let mut bytes = Vec::new();
@@ -25,7 +25,7 @@ pub(super) fn read(path: &Path, other: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn portable(path: &Path) -> io::Result<String> {
+pub fn portable(path: &Path) -> io::Result<String> {
     let name = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
     Ok(if cfg!(windows) {
         name.replace('\\', "/")
@@ -34,7 +34,7 @@ pub(super) fn portable(path: &Path) -> io::Result<String> {
     })
 }
 
-pub(super) fn key(path: &Path) -> io::Result<String> {
+pub fn key(path: &Path) -> io::Result<String> {
     Ok(paths::lookup_key(path)?.to_uppercase())
 }
 
@@ -85,7 +85,7 @@ fn directory(name: &str) -> bool {
         )
 }
 
-pub(super) fn allowed(relative: &str, rc: bool) -> bool {
+pub fn allowed(relative: &str, rc: bool) -> bool {
     let lower = relative.to_lowercase();
     let mut parts = lower.split('/');
     let name = parts.next_back().unwrap();
@@ -128,7 +128,7 @@ pub(super) fn allowed(relative: &str, rc: bool) -> bool {
     }
 }
 
-pub(super) struct Boundary {
+pub struct Boundary {
     pub root: PathBuf,
     pub rc: bool,
     excluded: Vec<PathBuf>,
@@ -139,7 +139,7 @@ impl Boundary {
         Self::with_workspace(root, data, rc, false)
     }
 
-    pub(super) fn with_workspace(root: PathBuf, data: &Path, rc: bool, isolated: bool) -> Self {
+    pub fn with_workspace(root: PathBuf, data: &Path, rc: bool, isolated: bool) -> Self {
         let mut excluded = Vec::new();
         if data != root && data.starts_with(&root) {
             excluded.push(data.to_owned());

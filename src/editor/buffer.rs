@@ -47,7 +47,7 @@ pub struct DocumentBuffer {
     rope: Rope,
     revision: u64,
     line_ending: LineEnding,
-    pub(crate) on_mutation: Option<MutationHook>,
+    pub on_mutation: Option<MutationHook>,
     binding: replica::Binding,
     pub cursor: usize,
     pub selection: Option<usize>,
@@ -176,7 +176,7 @@ impl DocumentBuffer {
         });
         error.map_or(Ok(()), Err)
     }
-    pub(crate) fn saved_text(&self) -> &Rope {
+    pub fn saved_text(&self) -> &Rope {
         &self.saved
     }
     pub fn save_to(&mut self, path: PathBuf) -> io::Result<()> {
@@ -235,7 +235,7 @@ impl DocumentBuffer {
     }
 
     #[cfg(test)]
-    pub(crate) fn trace_mutations(
+    pub fn trace_mutations(
         &mut self,
     ) -> std::sync::mpsc::Receiver<(MutationOrigin, u64, Range<usize>, String)> {
         let (send, changes) = std::sync::mpsc::channel();
@@ -384,7 +384,7 @@ impl DocumentBuffer {
 
     /// Cancel a provisional figure or reject a filename edit without rewinding
     /// the live revision, detaching the observer or adding an undo step.
-    pub(crate) fn rollback(&mut self, before: Self) {
+    pub fn rollback(&mut self, before: Self) {
         if !self.same_revision(&before.rope) {
             self.restore(before.snapshot(), MutationOrigin::Rollback);
         }
@@ -526,7 +526,7 @@ impl DocumentBuffer {
     }
 
     /// Join an existing undo group (typing, mirrored fields, indentation).
-    pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
+    pub fn edit(&mut self, range: Range<usize>, text: &str) {
         self.apply_edit(range, Replacement::Text(text), MutationOrigin::LocalUser);
     }
 
@@ -561,7 +561,7 @@ impl DocumentBuffer {
         self.move_to(cursor, false);
     }
 
-    pub(crate) fn reload_external(&mut self, text: &str) -> bool {
+    pub fn reload_external(&mut self, text: &str) -> bool {
         if self.dirty || self.rope == text {
             return false;
         }
@@ -569,11 +569,11 @@ impl DocumentBuffer {
         true
     }
 
-    pub(crate) fn restore_history(&mut self, text: &str) {
+    pub fn restore_history(&mut self, text: &str) {
         self.load_disk_text(text, MutationOrigin::Restore, 0);
     }
 
-    pub(crate) fn recover(&mut self, text: &str, cursor: usize, ending: Option<LineEnding>) {
+    pub fn recover(&mut self, text: &str, cursor: usize, ending: Option<LineEnding>) {
         self.line_ending = ending
             .or_else(|| LineEnding::detect(text))
             .unwrap_or(self.line_ending);

@@ -1,6 +1,11 @@
 //! FileOp v1. Only the host assigns IDs and sequence numbers. Paths on the
 //! wire use '/', even when both endpoints are running on Windows.
-use super::{Frame, FrameKind, Project, Server, boundary, sync::Shared};
+use super::{
+    Project, Server, boundary,
+    guest::invalid,
+    sync::Shared,
+    transport::{Frame, FrameKind, Transport},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -13,7 +18,7 @@ use tempfile::NamedTempFile;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
-pub(super) enum Command {
+pub enum Command {
     Create {
         relative_path: String,
         #[serde(default)]
@@ -37,7 +42,7 @@ pub(super) enum Command {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Listing {
+pub struct Listing {
     pub seq: u64,
     pub files: BTreeMap<String, String>,
     #[serde(default)]
@@ -45,7 +50,7 @@ pub(super) struct Listing {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Change {
+pub struct Change {
     pub seq: u64,
     pub file_id: String,
     pub relative_path: Option<String>,
@@ -336,9 +341,84 @@ impl Server {
     }
 }
 
-pub(super) fn local_name(root: &Path, path: &Path) -> io::Result<String> {
+pub fn local_name(root: &Path, path: &Path) -> io::Result<String> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| io::ErrorKind::PermissionDenied)?;
     boundary::portable(relative)
+}
+
+pub async fn list_tree(socket: &mut impl Transport) -> io::Result<Listing> {
+    let transfer_id = Some(1);
+    socket
+        .send(Frame {
+            kind: FrameKind::Control,
+            transfer_id,
+            payload: b"LIST_TREE".to_vec(),
+        })
+        .await?;
+    let mut data = Vec::new();
+    let mut length = None;
+    loop {
+        let frame = socket
+            .receive()
+            .await?
+            .ok_or(io::ErrorKind::UnexpectedEof)?;
+        if frame.transfer_id != transfer_id {
+            continue;
+        }
+        match frame.kind {
+            FrameKind::Control => return Ok(serde_json::from_slice(&frame.payload)?),
+            FrameKind::BundleMeta => {
+                let size = u64::from_be_bytes(frame.payload.try_into().map_err(|_| invalid())?);
+                if size > super::boundary::SNAPSHOT_LIMIT {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+                length = Some(size);
+            }
+            FrameKind::BundleChunk => {
+                let size = length.ok_or_else(invalid)?;
+                data.extend_from_slice(&frame.payload);
+                if data.len() as u64 > size {
+                    return Err(invalid());
+                }
+                if data.len() as u64 == size {
+                    return Ok(serde_json::from_slice(&data)?);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn large_listing_reassembles_before_tree_is_enabled() -> io::Result<()> {
+    use std::collections::VecDeque;
+    struct Loopback(VecDeque<Frame>);
+    impl Transport for Loopback {
+        async fn send(&mut self, frame: Frame) -> io::Result<()> {
+            if frame.kind != FrameKind::Control {
+                self.0.push_back(frame);
+            }
+            Ok(())
+        }
+        async fn receive(&mut self) -> io::Result<Option<Frame>> {
+            Ok(self.0.pop_front())
+        }
+    }
+    let mut socket = Loopback(VecDeque::new());
+    let listing = Listing {
+        seq: 42,
+        assets: Default::default(),
+        files: (0..5000)
+            .map(|i| (format!("file-{i}"), format!("ç ã é 😀 {i}.tex")))
+            .collect(),
+    };
+    super::send_bytes(&mut socket, 1, &serde_json::to_vec(&listing)?).await?;
+    assert!(socket.0.len() > 2);
+    let got = list_tree(&mut socket).await?;
+    assert_eq!(got.seq, 42);
+    assert_eq!(got.files, listing.files);
+    Ok(())
 }

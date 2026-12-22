@@ -200,7 +200,7 @@ pub struct Revision {
     stages: [Option<Vec<u8>>; 3],
 }
 impl Revision {
-    pub(crate) fn disk(&self) -> crate::files::DiskRevision {
+    pub fn disk(&self) -> crate::files::DiskRevision {
         crate::files::DiskRevision::new(&self.root, self.work.as_deref())
     }
 }
@@ -1322,7 +1322,7 @@ enum Update {
     Resolved(Option<String>),
 }
 
-pub(crate) fn is_worktree(root: &Path, s: &Strings) -> bool {
+pub fn is_worktree(root: &Path, s: &Strings) -> bool {
     Runner {
         root: root.to_owned(),
         s,

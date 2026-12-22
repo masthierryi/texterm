@@ -37,7 +37,7 @@ impl Steps {
         }
     }
 }
-pub(crate) fn collaborators(ui: &mut Ui, count: Option<usize>, c: &Config) {
+pub fn collaborators(ui: &mut Ui, count: Option<usize>, c: &Config) {
     if let Some(count) = count {
         let full = format!("{count} online");
         let compact = if ui.available_width() < 24. * c.ui_font_size {

@@ -114,8 +114,8 @@ pub struct PdfView {
     writing: Option<FileVersion>,
     inverse: Option<Destination>,
     jump: Option<Destination>,
-    pub(crate) sync_message: Option<String>,
-    pub(crate) subtle: bool,
+    pub sync_message: Option<String>,
+    pub subtle: bool,
     pulse: Option<(usize, Rect, f64)>,
     source: Option<PathBuf>,
     document: Option<RasterWorker>,
@@ -131,7 +131,7 @@ pub struct PdfView {
     colors: Colors,
     invert: bool,
     error: Option<String>,
-    pub(crate) host_status: Option<String>,
+    pub host_status: Option<String>,
     motion: f32,
     raster_due: Option<std::time::Instant>,
     pub sequence: Option<f64>,
@@ -148,7 +148,7 @@ struct RasterRequest {
 }
 mod selection;
 #[cfg(test)]
-pub(crate) use selection::verify_text;
+pub use selection::verify_text;
 use selection::{Glyph, TextPoint};
 
 struct RasterWorker {
@@ -338,7 +338,7 @@ fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
         .collect()
 }
 
-pub(crate) fn render(
+pub fn render(
     document: &PdfDocument<'_>,
     index: usize,
     width: i32,
@@ -362,7 +362,7 @@ pub(crate) fn render(
     })
 }
 
-pub(crate) fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
+pub fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     pdfium()?
         .load_pdf_from_byte_vec(bytes, None)
@@ -697,7 +697,7 @@ impl PdfView {
         requests
     }
 
-    pub(crate) fn set_source(&mut self, source: Option<PathBuf>) {
+    pub fn set_source(&mut self, source: Option<PathBuf>) {
         if self.source != source {
             *self = Self {
                 source,

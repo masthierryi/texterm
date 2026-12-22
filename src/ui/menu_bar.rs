@@ -1,5 +1,5 @@
 use super::widgets::{row, row_width};
-use crate::collab::gui::Dialog;
+use crate::ui::collaboration::Dialog;
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
@@ -8,7 +8,7 @@ use crate::{
 };
 use egui::Ui;
 #[derive(Clone, Copy)]
-pub(crate) enum ToolAction {
+pub enum ToolAction {
     Open(Dialog),
     CollaborationSettings,
     CopyInvite,
@@ -43,7 +43,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show(
+pub fn show(
     ui: &mut Ui,
     s: &Strings,
     c: &Config,
@@ -53,7 +53,7 @@ pub(crate) fn show(
     running: bool,
     pdf: bool,
     main: (bool, bool),
-    collab: &crate::collab::gui::Collaboration,
+    collab: &crate::ui::collaboration::Collaboration,
 ) -> (bool, Option<Action>, Option<ToolAction>) {
     let mut session = None;
     let mut chosen = None;

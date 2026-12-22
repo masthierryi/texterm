@@ -79,7 +79,7 @@ impl ProjectWriter {
     }
 
     /// Read-only UI hint. Mutations must still acquire the actual writer lease.
-    pub(crate) fn server_active(project: &Path) -> io::Result<bool> {
+    pub fn server_active(project: &Path) -> io::Result<bool> {
         let base = collaboration_dir()?.join("collab");
         for dir in canonical_project(project)?.ancestors() {
             let key = canonical_project_hash(dir)?;

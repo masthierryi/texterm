@@ -422,7 +422,7 @@ fn setup_rules(ui: &mut Ui, git: &Git, c: &Config, access: &Access, job: &mut Op
         }
     }
 }
-pub(crate) fn sync_button(ui: &mut Ui, c: &Config, git: &Git, access: &Access) -> egui::Response {
+pub fn sync_button(ui: &mut Ui, c: &Config, git: &Git, access: &Access) -> egui::Response {
     let reason = git.sync_reason(access);
     ui.add_enabled(reason.is_none(), |ui: &mut Ui| {
         widgets::primary(ui, c, "Git Sync")

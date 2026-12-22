@@ -51,7 +51,7 @@ pub fn local_dir() -> PathBuf {
 }
 
 /// A missing profile must never turn a persistent session into temporary data.
-pub(crate) fn collaboration_dir() -> io::Result<PathBuf> {
+pub fn collaboration_dir() -> io::Result<PathBuf> {
     #[cfg(test)]
     {
         Ok(std::env::var_os("TEXTERM_TEST_COLLAB_DIR")
@@ -65,7 +65,7 @@ pub(crate) fn collaboration_dir() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("Local application data directory unavailable"))
 }
 
-pub(crate) fn project_hash(source: &Path) -> io::Result<String> {
+pub fn project_hash(source: &Path) -> io::Result<String> {
     let path = match source.canonicalize() {
         Ok(path) => path,
         Err(e) if e.kind() == io::ErrorKind::NotFound => normalize(&std::path::absolute(source)?),
@@ -76,7 +76,7 @@ pub(crate) fn project_hash(source: &Path) -> io::Result<String> {
 
 /// Ancestors of a physical directory are already canonical. Opening them
 /// again may require permissions that a user of the project doesn't have.
-pub(crate) fn canonical_project_hash(path: &Path) -> io::Result<String> {
+pub fn canonical_project_hash(path: &Path) -> io::Result<String> {
     let hash = sha256_hex(lookup_key(path)?.as_bytes());
     Ok(hash.chars().take(24).collect())
 }

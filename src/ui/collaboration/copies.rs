@@ -132,7 +132,7 @@ impl Review {
             self.worker = None;
             match result {
                 Ok(report) => return self.apply_report(report),
-                Err(e) => self.error = Some(super::super::redact(&e.to_string())),
+                Err(e) => self.error = Some(redact(&e.to_string())),
             }
         }
         if !self.conflicts.is_empty() {
@@ -208,14 +208,14 @@ impl Copies {
 
 impl Collaboration {
     #[cfg(test)]
-    pub(crate) fn confirm_test_copy(&mut self) {
+    pub fn confirm_test_copy(&mut self) {
         if let Some((report, tx)) = self.copies.preflight.take() {
             assert!(report.external.is_empty(), "{report:?}");
             tx.send(true).unwrap();
         }
     }
     #[cfg(test)]
-    pub(crate) fn test_view(&mut self) -> io::Result<(String, String)> {
+    pub fn test_view(&mut self) -> io::Result<(String, String)> {
         let review = self.copies.review.as_mut().unwrap();
         let report = review
             .worker
@@ -228,17 +228,17 @@ impl Collaboration {
         Ok(review.conflicts.last().unwrap().versions())
     }
 
-    pub(crate) fn take_recovered(&mut self) -> Option<isolation::Recovered> {
+    pub fn take_recovered(&mut self) -> Option<isolation::Recovered> {
         self.copies.recovered.take()
     }
 
-    pub(crate) fn merging(&self) -> bool {
+    pub fn merging(&self) -> bool {
         self.copies
             .review
             .as_ref()
             .is_some_and(|r| !r.conflicts.is_empty())
     }
-    pub(crate) fn session_conflict(&self, path: &Path) -> Option<String> {
+    pub fn session_conflict(&self, path: &Path) -> Option<String> {
         let review = self.copies.review.as_ref()?;
         review
             .conflicts
@@ -253,20 +253,20 @@ impl Collaboration {
             })
             .map(|item| item.name.clone())
     }
-    pub(crate) fn open_session_diff(&mut self, name: String) {
+    pub fn open_session_diff(&mut self, name: String) {
         if let Some(review) = &mut self.copies.review {
             review.open = Some(name);
             review.chooser = false;
         }
     }
-    pub(crate) fn session_conflicts(&self) -> Vec<String> {
+    pub fn session_conflicts(&self) -> Vec<String> {
         self.copies
             .review
             .iter()
             .flat_map(|r| r.conflicts.iter().rev().map(|item| item.name.clone()))
             .collect()
     }
-    pub(crate) fn take_applied(&mut self) -> Option<(String, bool)> {
+    pub fn take_applied(&mut self) -> Option<(String, bool)> {
         // The Git panel is reset when returning from a copy to the original.
         // Deliver the final result to the original project's panel.
         if self.copies.review.is_none() && self.copies.reopen.is_some() {
@@ -274,9 +274,7 @@ impl Collaboration {
         }
         self.copies.applied.take()
     }
-    pub(crate) fn take_session_diff(
-        &mut self,
-    ) -> Option<(DiffDocument, Vec<crate::files::DiskRevision>)> {
+    pub fn take_session_diff(&mut self) -> Option<(DiffDocument, Vec<crate::files::DiskRevision>)> {
         let review = self.copies.review.as_mut()?;
         let name = review.open.take()?;
         let item = review.conflicts.iter().find(|item| item.name == name)?;
@@ -285,7 +283,7 @@ impl Collaboration {
             item.revisions(review.original.as_deref()?, &review.dir),
         ))
     }
-    pub(crate) fn reload_session_diff(&mut self, name: &str) -> io::Result<()> {
+    pub fn reload_session_diff(&mut self, name: &str) -> io::Result<()> {
         let review = self.copies.review.as_mut().ok_or(io::ErrorKind::NotFound)?;
         let item = review
             .conflicts
@@ -296,12 +294,12 @@ impl Collaboration {
         review.open = Some(name.into());
         Ok(())
     }
-    pub(crate) fn session_chooser(&mut self) {
+    pub fn session_chooser(&mut self) {
         if let Some(review) = &mut self.copies.review {
             review.chooser = true;
         }
     }
-    pub(crate) fn apply_session_diff(&mut self, doc: &DiffDocument) -> Result<(), String> {
+    pub fn apply_session_diff(&mut self, doc: &DiffDocument) -> Result<(), String> {
         let review = self.copies.review.as_mut().ok_or("Session closed.")?;
         let item = review
             .conflicts
@@ -326,25 +324,25 @@ impl Collaboration {
         review.run(false);
         Ok(())
     }
-    pub(crate) fn startup() -> Self {
+    pub fn startup() -> Self {
         let mut state = Self::default();
         if !cfg!(test) {
             state.copies.discover();
         }
         state
     }
-    pub(crate) fn isolated(&self) -> bool {
+    pub fn isolated(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.original.is_some())
     }
-    pub(crate) fn is_copy(&self, root: &Path) -> bool {
+    pub fn is_copy(&self, root: &Path) -> bool {
         self.isolated() && self.server.as_ref().is_some_and(|s| s.root == root)
     }
-    pub(crate) fn copy_busy(&self) -> bool {
+    pub fn copy_busy(&self) -> bool {
         self.copies.review.is_some()
             || self.copies.reopen.is_some()
             || self.isolated() && self.invite().is_none()
     }
-    pub(crate) fn copy_setup(&self, ui: &mut egui::Ui, c: &mut Config) {
+    pub fn copy_setup(&self, ui: &mut egui::Ui, c: &mut Config) {
         let mut active = self.isolated();
         let help = r"Work in %LOCALAPPDATA%\texterm\sessions\<hash>\ (local app data on other platforms) to avoid OneDrive, Dropbox, Google Drive or iCloud sync conflicts. External ../ paths may break. Stopping checks for changes before writing back.";
         let expanded = ui
@@ -417,24 +415,24 @@ impl Collaboration {
         }
     }
 
-    pub(crate) fn copy_to_open(&self, current: Option<&Path>) -> Option<PathBuf> {
+    pub fn copy_to_open(&self, current: Option<&Path>) -> Option<PathBuf> {
         let server = self.server.as_ref()?;
         (server.original.is_some()
             && server.original.as_deref() == current
             && server.link.is_some())
         .then(|| server.root.clone())
     }
-    pub(crate) fn take_reopen(&mut self) -> Option<PathBuf> {
+    pub fn take_reopen(&mut self) -> Option<PathBuf> {
         if self.copies.review.is_none() {
             self.copies.reopen.take()
         } else {
             None
         }
     }
-    pub(crate) fn clean_writeback(&self) -> bool {
+    pub fn clean_writeback(&self) -> bool {
         self.copies.clean_writeback
     }
-    pub(crate) fn finish_copy(&mut self, entered: bool) {
+    pub fn finish_copy(&mut self, entered: bool) {
         self.stop_requested = false;
         self.copies.preflight = None;
         let Some(mut server) = self.server.take() else {
@@ -457,7 +455,7 @@ impl Collaboration {
         }
     }
 
-    pub(crate) fn copy_dialog(&mut self, ctx: &egui::Context, c: &Config) -> bool {
+    pub fn copy_dialog(&mut self, ctx: &egui::Context, c: &Config) -> bool {
         use crate::ui::dialogs::*;
         if let Some((report, _)) = &self.copies.preflight {
             let modal = modal_shell(

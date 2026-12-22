@@ -3,8 +3,8 @@
 use super::{
     Frame, FrameKind, boundary,
     bundle::{Manifest, PdfReady},
-    gui::{list_tree, parse_invite},
     transport::{Transport, WebSocketTransport},
+    tree::list_tree,
 };
 use crate::{
     compiler::{
@@ -19,11 +19,34 @@ use std::{
     collections::HashMap,
     fs,
     io::{self, Read, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-pub(super) struct Installed {
+pub fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "Invalid collaboration invite")
+}
+
+pub fn parse_invite(link: &str) -> io::Result<(SocketAddr, &str, &str)> {
+    let (endpoint, token) = link
+        .trim()
+        .strip_prefix("texterm://")
+        .and_then(|s| s.split_once('#'))
+        .ok_or_else(invalid)?;
+    let (addr, project) = endpoint.split_once('/').ok_or_else(invalid)?;
+    let address: SocketAddr = addr.parse().map_err(|_| invalid())?;
+    if address.port() == 0
+        || [project, token]
+            .iter()
+            .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(invalid());
+    }
+    Ok((address, project, token))
+}
+
+pub struct Installed {
     pub main: PathBuf,
     pub revision: GuestRevision,
     pub sources: Sources,
@@ -102,7 +125,7 @@ impl Download {
     }
 }
 
-pub(super) fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
+pub fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
     if !boundary::allowed(name, true) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -124,7 +147,7 @@ pub(super) fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
     paths::confined_path(root, relative)
 }
 
-pub(super) fn binary(name: &str) -> bool {
+pub fn binary(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(
             ext.to_ascii_lowercase().as_str(),
@@ -133,7 +156,7 @@ pub(super) fn binary(name: &str) -> bool {
     })
 }
 
-pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing> {
+pub async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing> {
     let mut download = Download::connect(link).await?;
     let tree = list_tree(&mut download.socket).await?;
     let mut assets = Vec::new();
@@ -175,7 +198,7 @@ pub(super) async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::L
 
 // Run on the session worker before notifying the UI. Only touch names from the
 // previous validated listing. A move preserves the exact bytes and lazy assets.
-pub(super) async fn apply_change(
+pub async fn apply_change(
     link: &str,
     root: &Path,
     tree: &mut super::tree::Listing,
@@ -224,7 +247,7 @@ pub(super) async fn apply_change(
 }
 
 // A listing may have advanced during the initial download or a disconnect.
-pub(super) async fn reconcile(
+pub async fn reconcile(
     link: &str,
     root: &Path,
     previous: &mut super::tree::Listing,
@@ -264,7 +287,7 @@ pub(super) async fn reconcile(
     Ok(())
 }
 
-pub(super) async fn asset(link: &str, root: &Path, name: &str, digest: &str) -> io::Result<()> {
+pub async fn asset(link: &str, root: &Path, name: &str, digest: &str) -> io::Result<()> {
     // Keep a handle to the placeholder. A concurrent rename or deletion must
     // never recreate the old path after a slow asset download.
     let path = checked(root, name)?;
@@ -338,7 +361,7 @@ fn rebase(
     out.finish()
 }
 
-pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Installed> {
+pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Installed> {
     let mut d = Download::connect(link).await?;
     let manifest: Manifest = serde_json::from_slice(
         &d.get(

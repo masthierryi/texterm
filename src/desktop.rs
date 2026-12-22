@@ -54,7 +54,7 @@ pub fn reveal(path: &Path) -> io::Result<()> {
 }
 
 /// System file picker, kept above the main window.
-pub(crate) fn file_dialog() -> rfd::FileDialog {
+pub fn file_dialog() -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new();
     #[cfg(windows)]
     if let Some(owner) = DIALOG_OWNER.get() {
@@ -94,6 +94,6 @@ thread_local! {
 }
 
 #[cfg(windows)]
-pub(crate) fn set_dialog_owner(window: Option<raw_window_handle::Win32WindowHandle>) {
+pub fn set_dialog_owner(window: Option<raw_window_handle::Win32WindowHandle>) {
     DIALOG_OWNER.set(window.map(DialogOwner));
 }

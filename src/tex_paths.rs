@@ -13,7 +13,7 @@ use std::{
 /// SyncTeX paths are relative to TeX's working directory, which may be
 /// below the project root. Normalize separators before joining a verbatim
 /// Windows path (where '/' would otherwise be a literal character).
-pub(crate) fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
+pub fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
     let dir = std::path::absolute(if dir.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -33,12 +33,7 @@ pub(crate) fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
 
 /// Interpret foreign paths lexically before using any native path APIs.
 /// Exclude host system packages and never follow a guest symlink.
-pub(crate) fn guest_input(
-    root: &Path,
-    main: &Path,
-    prefix: &str,
-    input: &str,
-) -> io::Result<PathBuf> {
+pub fn guest_input(root: &Path, main: &Path, prefix: &str, input: &str) -> io::Result<PathBuf> {
     let relative = guest_relative(root, main, prefix, input)?;
     let path = confined_path(root, &relative)?;
     if !path.is_file() {
@@ -47,12 +42,7 @@ pub(crate) fn guest_input(
     Ok(path)
 }
 
-pub(crate) fn guest_relative(
-    root: &Path,
-    main: &Path,
-    prefix: &str,
-    input: &str,
-) -> io::Result<PathBuf> {
+pub fn guest_relative(root: &Path, main: &Path, prefix: &str, input: &str) -> io::Result<PathBuf> {
     let clean = |s: &str| s.replace('\\', "/").trim_start_matches("//?/").to_owned();
     let clean = |s: &str| {
         let mut path = clean(s);

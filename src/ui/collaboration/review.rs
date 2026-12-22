@@ -175,14 +175,14 @@ fn popover(
 }
 
 impl Collaboration {
-    pub(crate) fn review_writable(&self, b: &DocumentBuffer) -> bool {
+    pub fn review_writable(&self, b: &DocumentBuffer) -> bool {
         self.server
             .as_ref()
             .and_then(|s| s.files.get(b.path.as_ref()?))
             .is_some_and(|f| f.ready() && !f.viewer)
     }
 
-    pub(crate) fn open_review(&mut self, file: &str, row: usize, position: Pos2) {
+    pub fn open_review(&mut self, file: &str, row: usize, position: Pos2) {
         if let Some(panel) = &mut self.review
             && !panel.draft.is_empty()
         {
@@ -201,13 +201,13 @@ impl Collaboration {
         });
     }
 
-    pub(crate) fn confirming_review(&self) -> bool {
+    pub fn confirming_review(&self) -> bool {
         self.review.as_ref().is_some_and(|panel| panel.confirm)
     }
 
     // Run before the editor and tab strip, including frames where another
     // view replaces the editor. A pending decision always owns the draft.
-    pub(crate) fn review_guard(&mut self, ctx: &Context, c: &Config) -> Option<String> {
+    pub fn review_guard(&mut self, ctx: &Context, c: &Config) -> Option<String> {
         let panel = self.review.as_mut()?;
         if !panel.confirm
             && ctx.input(|i| {
@@ -243,7 +243,7 @@ impl Collaboration {
         None
     }
 
-    pub(crate) fn review_overlay(
+    pub fn review_overlay(
         &mut self,
         ctx: &Context,
         c: &Config,

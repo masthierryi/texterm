@@ -772,7 +772,7 @@ fn copy_spans_pages_and_keeps_unicode() {
 }
 
 #[cfg(test)]
-pub(crate) fn verify_text(
+pub fn verify_text(
     doc: &PdfDocument<'_>,
     target: &Destination,
     index: &crate::compiler::synctex::Index,

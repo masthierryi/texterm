@@ -86,7 +86,7 @@ fn states(path: &Path) -> io::Result<States> {
 }
 #[derive(Default)]
 pub struct Project {
-    pub(crate) splits: SplitSizes,
+    pub splits: SplitSizes,
     pub project_root: Option<PathBuf>,
     pub main_tex: Option<PathBuf>,
     pub manual_main_tex: Option<PathBuf>,
@@ -103,7 +103,7 @@ pub struct Project {
 }
 const TRASH: &str = ".texterm-trash";
 /// Never shown or searched. The last one comes from releases named termtex.
-pub(crate) const IGNORED_FOLDERS: [&str; 3] = [".git", TRASH, ".termtex-trash"];
+pub const IGNORED_FOLDERS: [&str; 3] = [".git", TRASH, ".termtex-trash"];
 
 pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))

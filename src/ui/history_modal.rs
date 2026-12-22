@@ -66,11 +66,11 @@ fn disk(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 impl Review {
-    pub(crate) fn disk_revision(&self) -> crate::files::DiskRevision {
+    pub fn disk_revision(&self) -> crate::files::DiskRevision {
         crate::files::DiskRevision::new(&self.root, self.disk.as_deref())
     }
 
-    pub(crate) fn reload(
+    pub fn reload(
         &mut self,
         name: &str,
         buffers: &[DocumentBuffer],

@@ -27,7 +27,7 @@ use yrs::{
     updates::{decoder::Decode, encoder::Encode},
 };
 
-pub(super) const VERSION: u8 = 1;
+pub const VERSION: u8 = 1;
 const HELLO: u8 = 0;
 const STATE: u8 = 1;
 const UPDATE: u8 = 2;
@@ -36,7 +36,7 @@ const GONE: u8 = 4;
 const SAVE: u8 = 5;
 const SAVE_FAILED: u8 = 6;
 const DEBOUNCE: Duration = Duration::from_millis(250);
-pub(super) const BURST: u32 = 64;
+pub const BURST: u32 = 64;
 
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
@@ -51,7 +51,7 @@ fn field<'a>(bytes: &mut &'a [u8]) -> io::Result<&'a str> {
     std::str::from_utf8(field).map_err(|_| invalid())
 }
 
-pub(super) struct Packet<'a> {
+pub struct Packet<'a> {
     op: u8,
     pub key: &'a str,
     guid: &'a str,
@@ -88,7 +88,7 @@ impl<'a> Packet<'a> {
     }
 }
 
-pub(super) fn read_request(frame: &Frame) -> bool {
+pub fn read_request(frame: &Frame) -> bool {
     frame.payload.starts_with(&[VERSION, HELLO])
 }
 
@@ -123,8 +123,8 @@ fn vector(bytes: &[u8]) -> io::Result<StateVector> {
     StateVector::decode_v1(bytes).map_err(|_| invalid())
 }
 
-pub(super) struct Shared {
-    pub(super) buffer: DocumentBuffer,
+pub struct Shared {
+    pub buffer: DocumentBuffer,
     due: Option<Instant>,
 }
 
@@ -135,7 +135,7 @@ impl Shared {
         buffer.seed_shared_text(id)?;
         Ok(Self { buffer, due: None })
     }
-    pub(super) fn restore_reviews(&mut self, update: &mut Vec<u8>) -> io::Result<()> {
+    pub fn restore_reviews(&mut self, update: &mut Vec<u8>) -> io::Result<()> {
         let mut restored =
             DocumentBuffer::new(None, BufferKind::Tex, &self.buffer.rope().to_string());
         restored.join_shared_text(self.id(), self.buffer.shared_crlf(), update)?;
@@ -206,12 +206,12 @@ impl Shared {
     }
 }
 
-pub(super) fn gone(key: &str) -> io::Result<Frame> {
+pub fn gone(key: &str) -> io::Result<Frame> {
     packet(GONE, key, key, &[], None)
 }
 
 impl Server {
-    pub(super) fn list_text(&self) -> io::Result<Vec<u8>> {
+    pub fn list_text(&self) -> io::Result<Vec<u8>> {
         let p = self.project.lock().unwrap();
         let names: std::collections::BTreeMap<_, _> = p
             .text
@@ -222,7 +222,7 @@ impl Server {
         Ok(serde_json::to_vec(&names)?)
     }
 
-    pub(super) fn flush_text(&self, force: bool) -> io::Result<()> {
+    pub fn flush_text(&self, force: bool) -> io::Result<()> {
         let mut error = None;
         let mut project = self.project.lock().unwrap();
         let super::Project {
@@ -252,7 +252,7 @@ impl Server {
         error.map_or(Ok(()), Err)
     }
 
-    pub(super) fn sync_text(
+    pub fn sync_text(
         &self,
         source: u64,
         subscriptions: &mut HashMap<String, String>,
@@ -351,7 +351,7 @@ impl Server {
     }
 }
 
-pub(super) fn subscribed(subscriptions: &HashMap<String, String>, frame: &Frame) -> bool {
+pub fn subscribed(subscriptions: &HashMap<String, String>, frame: &Frame) -> bool {
     frame.kind != FrameKind::SyncText
         || Packet::parse(frame)
             .is_ok_and(|p| subscriptions.get(p.key).is_some_and(|guid| guid == p.guid))
@@ -408,7 +408,7 @@ pub struct ClientFile {
     server: StateVector,
     seen: Option<Rope>,
     review_revision: u64,
-    pub(super) viewer: bool,
+    pub viewer: bool,
     ready: bool,
     dirty: bool,
     pending: Option<u64>,
@@ -432,10 +432,10 @@ impl ClientFile {
     pub fn key(&self) -> &str {
         &self.key
     }
-    pub(super) fn started(&self) -> bool {
+    pub fn started(&self) -> bool {
         self.seen.is_some()
     }
-    pub(super) fn ready(&self) -> bool {
+    pub fn ready(&self) -> bool {
         self.ready
     }
     pub fn begin(&mut self, b: &DocumentBuffer) -> io::Result<Frame> {
