@@ -732,8 +732,7 @@ fn disabled_modules_stay_unloaded_until_restart() {
         crate::compiler::synctex::Destination {
             page: 0,
             point: Pos2::ZERO,
-            word: "test".into(),
-            neighbors: Default::default(),
+            bounds: None,
         },
         &ctx,
     );
@@ -2058,17 +2057,19 @@ Second page.
         let pdf = path.with_extension("pdf");
         let sync =
             crate::compiler::synctex::Index::load(&path, Some(&cache), Some(root.path())).unwrap();
-        let dest = sync.forward(&path, 6, 0, 12, "Second".into()).unwrap();
-        let child_dest = sync.forward(&child, 0, 0, 11, "First".into()).unwrap();
-        assert_eq!(child_dest.page, 0);
-        assert_eq!(dest.page, 1);
-        let (source_path, line, _) = sync.inverse(&dest).unwrap();
-        assert_eq!(source_path, path);
-        assert!(line.abs_diff(6) <= 2);
+        assert_eq!(sync.pages_for(&child, 0), [0]);
+        assert_eq!(sync.pages_for(&path, 6), [1]);
         for (index, recolor) in [(0, false), (1, true), (0, false)] {
             let document = crate::pdf_viewer::load(&pdf).unwrap();
-            crate::pdf_viewer::verify_text(&document, &dest, &sync, &path);
-            crate::pdf_viewer::verify_text(&document, &child_dest, &sync, &child);
+            for (file, text, page) in [(&path, source, 1), (&child, "First page.", 0)] {
+                let word = if page == 1 { "Second" } else { "First" };
+                let start = text.find(word).unwrap();
+                let words = crate::pdf_viewer::read_words(&document, page);
+                let print = sync.print_of(file, start + 1, &[(page, words.clone())]);
+                let print = print.unwrap();
+                let (found, chars) = sync.source_at(page, print.point, &words).unwrap();
+                assert_eq!((&found.path, chars), (file, start..start + word.len()));
+            }
             let count = document.pages().len();
             let image = crate::pdf_viewer::render(
                 &document,
@@ -3823,12 +3824,23 @@ fn missing_index_finds_macro_argument_and_selects_it() {
     );
     app.buffers[0] =
         DocumentBuffer::new(None, BufferKind::Tex, "ç 🙂\r\nantes~\\emph{ação} depois");
+    let bounds = |i: usize| Rect::from_min_size(pos2(i as f32 * 40., 0.), vec2(35., 10.));
+    let words = ["antes", "ação", "depois"].into_iter().enumerate();
+    let words = words.map(|(i, text)| crate::compiler::alignment::PrintedWord {
+        text: text.into(),
+        bounds: bounds(i),
+        is_split: false,
+    });
+    let mut pdf = PdfView::default();
+    pdf.set_words(0, words.collect());
+    app.pdf = Some(pdf);
+    app.loaded.pdf = true;
+    app.config.pdf_viewer_enabled = true;
     app.sync_inverse(
         crate::compiler::synctex::Destination {
             page: 0,
-            point: Pos2::ZERO,
-            word: "ação".into(),
-            neighbors: ["antes".into(), "depois".into()],
+            point: bounds(1).center(),
+            bounds: None,
         },
         &ctx,
     );

@@ -1,0 +1,604 @@
+//! Pairs each printed word of a PDF page with the source word behind it.
+//!
+//! SyncTeX says roughly where every source line landed. The words say the rest:
+//! a page is read in order and each word votes for its copies in the source,
+//! paying for distance to the SyncTeX boxes and for leaving the reading order.
+//! The cheapest whole reading wins, so the tenth "palavra" of a page finds the
+//! tenth one in the source. Jumps in both directions read the same table.
+use crate::{latex::accent, symbols};
+use egui::Rect;
+use std::{collections::HashMap, ops::Range};
+
+/// A word on a page, in points from the top left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrintedWord {
+    pub text: String,
+    pub bounds: Rect,
+    /// Hyphenated at the end of a line: the next word completes it.
+    pub is_split: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceWord {
+    pub line: usize,
+    pub chars: Range<usize>,
+    pub text: String,
+    /// Titles are printed again in the table of contents and page headers.
+    is_title: bool,
+    /// Footnotes and floats are read apart from the text around them.
+    stream: usize,
+    /// Position among the words of the same stream.
+    order: usize,
+}
+
+/// Where a printed word came from: a document and a range of its characters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub document: usize,
+    pub chars: Range<usize>,
+}
+
+/// Letters and digits, or one mathematical sign.
+pub fn is_word_letter(c: char) -> bool {
+    c.is_alphanumeric()
+}
+pub fn is_sign(c: char) -> bool {
+    !c.is_ascii() && !c.is_alphanumeric() && matches!(c, '\u{2190}'..='\u{2bff}' | '′')
+}
+
+const HIDDEN_ARGUMENTS: &[&str] = &[
+    "begin",
+    "end",
+    "label",
+    "ref",
+    "eqref",
+    "pageref",
+    "autoref",
+    "cref",
+    "Cref",
+    "cite",
+    "citep",
+    "citet",
+    "citeonline",
+    "textcite",
+    "parencite",
+    "nocite",
+    "bibliography",
+    "bibliographystyle",
+    "addbibresource",
+    "input",
+    "include",
+    "includeonly",
+    "includegraphics",
+    "graphicspath",
+    "documentclass",
+    "usepackage",
+    "RequirePackage",
+    "vspace",
+    "hspace",
+    "setlength",
+    "addtolength",
+    "setcounter",
+    "addtocounter",
+    "pagestyle",
+    "thispagestyle",
+    "hypersetup",
+    "definecolor",
+    "color",
+    "textcolor",
+    "pagenumbering",
+    "selectlanguage",
+    "tikzset",
+    "lstset",
+    "geometry",
+    "newtheorem",
+    "fontsize",
+    "rule",
+    "phantom",
+];
+const TITLES: &[&str] = &[
+    "part",
+    "chapter",
+    "section",
+    "subsection",
+    "subsubsection",
+    "paragraph",
+    "title",
+    "author",
+    "date",
+    "caption",
+    "titulo",
+    "autor",
+    "orientador",
+    "instituicao",
+    "local",
+    "data",
+    "preambulo",
+    "tipotrabalho",
+];
+/// Set in another part of the page than the text around them.
+const ASIDES: &[&str] = &["footnote", "marginpar", "thanks", "footnotetext"];
+const FLOATS: &[&str] = &["figure", "table", "figure*", "table*", "wrapfigure"];
+const VERBATIM: &[&str] = &["verbatim", "lstlisting", "minted", "Verbatim", "alltt"];
+
+/// The words of a source file that can appear on paper, in order.
+pub fn source_words(text: &str) -> Vec<SourceWord> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut words = Vec::new();
+    let (mut i, mut line) = (0, 0);
+    let mut depth = 0usize;
+    let mut title_depth: Option<usize> = None;
+    let mut verbatim = false;
+    // The text, then each footnote or float: where it opened and its number.
+    let mut streams: Vec<(usize, usize)> = vec![(usize::MAX, 0)];
+    let mut stream_count = 1;
+    let group = |mut i: usize, open: char, close: char| -> usize {
+        let mut depth = 0;
+        while let Some(&c) = chars.get(i) {
+            i += 1;
+            if c == '\\' {
+                i += 1;
+            } else if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+        }
+        chars.len()
+    };
+    let mut unprinted: Vec<Range<usize>> = Vec::new();
+    while i < chars.len() {
+        if let Some(skip) = unprinted.pop_if(|skip| skip.start == i) {
+            line += chars[skip.clone()].iter().filter(|c| **c == '\n').count();
+            i = skip.end;
+            continue;
+        }
+        let stream = streams.last().unwrap().1;
+        let start = i;
+        let mut word = String::new();
+        while let Some(&c) = chars.get(i) {
+            if is_word_letter(c) {
+                word.push(c);
+                i += 1;
+            } else if verbatim {
+                break;
+            } else if c == '\\'
+                && let Some((letter, count)) = accent(chars[i..].iter().copied())
+            {
+                word.push(letter);
+                i += count;
+            } else if c == '\\' && chars.get(i + 1) == Some(&'-') && !word.is_empty() {
+                i += 2;
+            } else if c == '{'
+                && let Some((letter, count)) = accent(chars[i + 1..].iter().copied())
+                && chars.get(i + 1 + count) == Some(&'}')
+            {
+                word.push(letter);
+                i += count + 2;
+            } else {
+                break;
+            }
+        }
+        if i > start {
+            words.push(SourceWord {
+                line,
+                chars: start..i,
+                text: symbols::fold(&word),
+                is_title: title_depth.is_some(),
+                stream,
+                order: 0,
+            });
+            continue;
+        }
+        let c = chars[i];
+        i += 1;
+        match c {
+            '\n' => line += 1,
+            '%' if !verbatim => {
+                while chars.get(i).is_some_and(|c| *c != '\n') {
+                    i += 1;
+                }
+            }
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if title_depth.is_some_and(|d| depth <= d) {
+                    title_depth = None;
+                }
+                if streams.last().is_some_and(|(opened, _)| *opened == depth) {
+                    streams.pop();
+                }
+            }
+            '\\' => {
+                let name_start = i;
+                while chars.get(i).is_some_and(char::is_ascii_alphabetic) {
+                    i += 1;
+                }
+                let name: String = chars[name_start..i].iter().collect();
+                if name.is_empty() {
+                    i += usize::from(chars.get(i).is_some_and(|c| *c != '\n'));
+                    continue;
+                }
+                let starts_with = |i: usize, text: &str| {
+                    text.chars()
+                        .enumerate()
+                        .all(|(n, c)| chars.get(i + n) == Some(&c))
+                };
+                if verbatim {
+                    verbatim = name != "end"
+                        || !VERBATIM.iter().any(|v| starts_with(i, &format!("{{{v}}}")));
+                    if !verbatim {
+                        i = group(i, '{', '}');
+                    }
+                    continue;
+                }
+                if matches!(name.as_str(), "begin" | "end")
+                    && FLOATS.iter().any(|f| starts_with(i, &format!("{{{f}}}")))
+                {
+                    if name == "begin" {
+                        // Closed by `\end`, never by a brace.
+                        streams.push((usize::MAX, stream_count));
+                        stream_count += 1;
+                    } else if streams.len() > 1 {
+                        streams.pop();
+                    }
+                }
+                if name == "begin" {
+                    verbatim = VERBATIM.iter().any(|v| starts_with(i, &format!("{{{v}}}")));
+                }
+                if let Some(sign) = symbols::character(&format!("\\{name}")) {
+                    words.push(SourceWord {
+                        line,
+                        chars: start..i,
+                        text: symbols::fold(&sign.to_string()),
+                        is_title: false,
+                        stream,
+                        order: 0,
+                    });
+                } else if name == "texorpdfstring" && chars.get(i) == Some(&'{') {
+                    // Only the first argument is typeset.
+                    let end = group(i, '{', '}');
+                    if chars.get(end) == Some(&'{') {
+                        unprinted.push(end..group(end, '{', '}'));
+                    }
+                } else if ASIDES.contains(&name.as_str()) {
+                    streams.push((depth, stream_count));
+                    stream_count += 1;
+                } else if TITLES.contains(&name.as_str()) {
+                    title_depth.get_or_insert(depth);
+                } else if HIDDEN_ARGUMENTS.contains(&name.as_str()) {
+                    if chars.get(i) == Some(&'*') {
+                        i += 1;
+                    }
+                    let from = i;
+                    if chars.get(i) == Some(&'[') {
+                        i = group(i, '[', ']');
+                    }
+                    if chars.get(i) == Some(&'{') {
+                        i = group(i, '{', '}');
+                    }
+                    line += chars[from..i].iter().filter(|c| **c == '\n').count();
+                }
+            }
+            c if is_sign(c) => words.push(SourceWord {
+                line,
+                chars: start..i,
+                text: symbols::fold(&c.to_string()),
+                is_title: false,
+                stream,
+                order: 0,
+            }),
+            _ => {}
+        }
+    }
+    let mut counts = vec![0; stream_count];
+    for word in &mut words {
+        word.order = counts[word.stream];
+        counts[word.stream] += 1;
+    }
+    words
+}
+
+/// Longest distance, in points, that still says something about the source line.
+const FAR: f32 = 100.;
+/// Alternatives kept open while reading a page.
+const BEAM: usize = 256;
+
+#[derive(Clone, Copy)]
+struct Reading {
+    word: Option<(usize, usize)>,
+    score: f32,
+    /// Index of the previous step in the history.
+    step: usize,
+}
+
+/// `distance(document, line, bounds)` is how far a word is from the boxes
+/// SyncTeX recorded for a source line, or `None` when it has none on this page.
+pub fn align(
+    printed: &[PrintedWord],
+    documents: &[&[SourceWord]],
+    distance: impl Fn(usize, usize, Rect) -> Option<f32>,
+    is_on_page: impl Fn(usize, usize) -> bool,
+) -> Vec<Option<Place>> {
+    let mut nearby: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    let mut titles: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    for (d, words) in documents.iter().enumerate() {
+        for (w, word) in words.iter().enumerate() {
+            if is_on_page(d, word.line) {
+                nearby.entry(&word.text).or_default().push((d, w));
+            }
+            if word.is_title {
+                titles.entry(&word.text).or_default().push((d, w));
+            }
+        }
+    }
+    let folded: Vec<String> = printed.iter().map(|p| symbols::fold(&p.text)).collect();
+    // Hyphenated halves are read as the one word they form.
+    let mut reading_order: Vec<(Range<usize>, String)> = Vec::new();
+    let mut i = 0;
+    while i < printed.len() {
+        let joined = printed[i]
+            .is_split
+            .then(|| folded.get(i + 1).map(|next| format!("{}{next}", folded[i])))
+            .flatten()
+            .filter(|text| nearby.contains_key(text.as_str()));
+        let count = 1 + usize::from(joined.is_some());
+        reading_order.push((i..i + count, joined.unwrap_or_else(|| folded[i].clone())));
+        i += count;
+    }
+
+    type Step = (usize, Option<(usize, (usize, usize))>);
+    let mut history: Vec<Step> = vec![(0, None)];
+    let mut beam = vec![Reading {
+        word: None,
+        score: 0.,
+        step: 0,
+    }];
+    for (position, (pieces, text)) in reading_order.iter().enumerate() {
+        let bounds = printed[pieces.start].bounds;
+        let weight = 1.5 + 0.5 * text.chars().count().min(8) as f32;
+        let copies = nearby.get(text.as_str()).into_iter().flatten();
+        // Of a word with hundreds of copies, only those that continue a reading.
+        let is_open = beam.iter().any(|r| r.word.is_some());
+        let is_common = is_open && nearby.get(text.as_str()).is_some_and(|c| c.len() > BEAM);
+        let continues = |id: &&(usize, usize)| {
+            !is_common
+                || beam
+                    .iter()
+                    .filter_map(|r| r.word)
+                    .any(|from| from.0 == id.0 && (from.1..from.1 + 40).contains(&id.1))
+        };
+        let options = copies.filter(continues).map(|&id| {
+            let line = documents[id.0][id.1].line;
+            // A line's last word may be recorded on the line below or above.
+            let near = distance(id.0, line, bounds)
+                .into_iter()
+                .chain(distance(id.0, line + 1, bounds).map(|d| d + 8.))
+                .chain(
+                    line.checked_sub(1)
+                        .and_then(|l| distance(id.0, l, bounds))
+                        .map(|d| d + 8.),
+                )
+                .fold(FAR, f32::min);
+            (id, weight - near / 20.)
+        });
+        let titles = titles.get(text.as_str()).into_iter().flatten();
+        // Contents and page headers repeat a title far from its boxes.
+        let options = options.chain(titles.map(|&id| (id, weight - 1.5)));
+        let mut next: Vec<Reading> = Vec::new();
+        for (id, gain) in options {
+            let (score, step) = beam
+                .iter()
+                .map(|r| {
+                    (
+                        r.score + r.word.map_or(0., |from| step_cost(documents, from, id)),
+                        r.step,
+                    )
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap();
+            history.push((step, Some((position, id))));
+            next.push(Reading {
+                word: Some(id),
+                score: score + gain,
+                step: history.len() - 1,
+            });
+        }
+        next.extend(beam.iter().copied());
+        next.sort_by(|a, b| b.score.total_cmp(&a.score));
+        next.truncate(BEAM);
+        // No later word can make up for being this far behind.
+        let worst = next[0].score - 12.;
+        next.truncate(next.partition_point(|r| r.score >= worst));
+        beam = next;
+    }
+
+    let mut chosen: Vec<Option<(usize, usize)>> = vec![None; printed.len()];
+    let mut step = beam[0].step;
+    while let (previous, Some((position, id))) = history[step] {
+        for piece in reading_order[position].0.clone() {
+            chosen[piece] = Some(id);
+        }
+        step = previous;
+    }
+    let mut places: Vec<Option<Place>> = chosen
+        .iter()
+        .map(|id| {
+            id.map(|(document, w)| Place {
+                document,
+                chars: documents[document][w].chars.clone(),
+            })
+        })
+        .collect();
+    fill_gaps(&folded, documents, &chosen, &mut places);
+    places
+}
+
+/// The price of reading source word `to` right after `from`.
+fn step_cost(documents: &[&[SourceWord]], from: (usize, usize), to: (usize, usize)) -> f32 {
+    if from.0 != to.0 {
+        return -6.;
+    }
+    let [a, b] = [&documents[from.0][from.1], &documents[to.0][to.1]];
+    if a.stream != b.stream {
+        return -4.;
+    }
+    let distance = b.order as f32 - a.order as f32;
+    if distance >= 1. {
+        -(0.4 * distance.log2()).min(5.)
+    } else {
+        -(4. + 0.3 * (1. - distance).log2()).min(7.)
+    }
+}
+
+/// Formulas and broken words rarely match whole. Between two paired words,
+/// compare what is left letter by letter.
+fn fill_gaps(
+    folded: &[String],
+    documents: &[&[SourceWord]],
+    chosen: &[Option<(usize, usize)>],
+    places: &mut [Option<Place>],
+) {
+    let mut i = 0;
+    while i < folded.len() {
+        if chosen[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let end = (i..folded.len())
+            .find(|&n| chosen[n].is_some())
+            .unwrap_or(folded.len());
+        let before = i.checked_sub(1).and_then(|n| chosen[n]);
+        let after = chosen.get(end).copied().flatten();
+        let run = i..end;
+        i = end;
+        let (document, words) = match (before, after) {
+            (Some(a), Some(b)) if a.0 == b.0 && a.1 < b.1 => (a.0, a.1 + 1..b.1),
+            (Some(a), None) => (a.0, a.1 + 1..(a.1 + 40).min(documents[a.0].len())),
+            (None, Some(b)) => (b.0, b.1.saturating_sub(40)..b.1),
+            _ => continue,
+        };
+        let mut source: Vec<(char, &SourceWord)> = documents[document][words]
+            .iter()
+            .flat_map(|w| w.text.chars().map(move |c| (c, w)))
+            .collect();
+        let mut print: Vec<(char, usize)> = run
+            .flat_map(|n| folded[n].chars().map(move |c| (c, n)))
+            .collect();
+        // With one anchor, letters are matched outwards from it.
+        if before.is_none() {
+            source.reverse();
+            print.reverse();
+        }
+        if source.is_empty() || source.len() * print.len() > 400_000 {
+            continue;
+        }
+        let width = source.len() + 1;
+        let mut length = vec![0u16; (print.len() + 1) * width];
+        for (a, p) in print.iter().enumerate().rev() {
+            for (b, s) in source.iter().enumerate().rev() {
+                length[a * width + b] = if p.0 == s.0 {
+                    length[(a + 1) * width + b + 1] + 1
+                } else {
+                    length[(a + 1) * width + b].max(length[a * width + b + 1])
+                };
+            }
+        }
+        let (mut a, mut b) = (0, 0);
+        let mut hits: HashMap<usize, (usize, Range<usize>)> = HashMap::new();
+        while a < print.len() && b < source.len() {
+            if print[a].0 == source[b].0 {
+                let span = &source[b].1.chars;
+                let hit = hits.entry(print[a].1).or_insert((0, span.clone()));
+                hit.0 += 1;
+                hit.1 = hit.1.start.min(span.start)..hit.1.end.max(span.end);
+                a += 1;
+                b += 1;
+            } else if length[(a + 1) * width + b] >= length[a * width + b + 1] {
+                a += 1;
+            } else {
+                b += 1;
+            }
+        }
+        for (n, (count, chars)) in hits {
+            // Half of a word by chance proves nothing.
+            let size = folded[n].chars().count();
+            if count * 3 >= size * 2 && chars.len() <= 12 * size + 40 {
+                places[n] = Some(Place { document, chars });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::pos2;
+
+    fn printed(text: &str) -> Vec<PrintedWord> {
+        text.split_whitespace()
+            .enumerate()
+            .map(|(i, word)| PrintedWord {
+                is_split: word.ends_with('-'),
+                text: word.trim_end_matches('-').into(),
+                bounds: Rect::from_min_max(
+                    pos2(i as f32 * 30., 100.),
+                    pos2(i as f32 * 30. + 25., 110.),
+                ),
+            })
+            .collect()
+    }
+    fn read(source: &str, print: &str) -> Vec<Option<String>> {
+        let words = source_words(source);
+        let chars: Vec<char> = source.chars().collect();
+        align(&printed(print), &[&words], |_, _, _| Some(0.), |_, _| true)
+            .into_iter()
+            .map(|p| {
+                p.map(|p| {
+                    format!(
+                        "{}@{}",
+                        chars[p.chars.clone()].iter().collect::<String>(),
+                        p.chars.start
+                    )
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn source_words_skip_what_is_not_printed() {
+        let text = "\\section{Introdu\\c{c}\\~ao}\\label{sec:x} % não\n\\textbf{coração} 😀 \\cite{a} com\\-pi\\-la";
+        let words: Vec<_> = source_words(text)
+            .into_iter()
+            .map(|w| (w.line, w.text))
+            .collect();
+        assert_eq!(
+            words,
+            [(0, "introducao"), (1, "coracao"), (1, "compila")].map(|(l, t)| (l, t.to_owned()))
+        );
+    }
+
+    #[test]
+    fn repeated_words_keep_their_order() {
+        let found = read("eco um eco dois eco três", "eco um eco dois eco três");
+        let starts: Vec<_> = found.into_iter().flatten().collect();
+        assert_eq!(
+            starts,
+            ["eco@0", "um@4", "eco@7", "dois@11", "eco@16", "três@20"]
+        );
+    }
+
+    #[test]
+    fn hyphens_accents_and_formulas_are_paired() {
+        let source = "A compilação de $E = mc^2 + \\alpha_i$ terminou";
+        let found = read(source, "A compi- lac¸˜ao de E mc 2 αi terminou");
+        assert_eq!(found[1].as_deref(), Some("compilação@2"));
+        assert_eq!(found[2].as_deref(), Some("compilação@2"));
+        assert_eq!(found[5].as_deref(), Some("mc@21"));
+        assert_eq!(found[7].as_deref(), Some("\\alpha_i@28"));
+        assert_eq!(found[8].as_deref(), Some("terminou@38"));
+    }
+}

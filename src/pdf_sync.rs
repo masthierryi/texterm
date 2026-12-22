@@ -1,6 +1,12 @@
-//! Double-click jumps between the source and the PDF, on top of SyncTeX.
+//! Double-click jumps between the source and the PDF.
+//!
+//! `compiler::alignment` pairs the words of the compiled text with the printed
+//! ones; this file follows the edits made after that build.
 use crate::{
-    compiler::synctex::{self, Destination, Index},
+    compiler::{
+        alignment::PrintedWord,
+        synctex::{self, Destination, Index},
+    },
     editor::buffer::{BufferKind, DocumentBuffer},
     files::paths::same_source,
     line_endings::normalize_source_lf,
@@ -9,6 +15,7 @@ use std::{
     io,
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Where a PDF word lives in the source. `chars` indexes the editor rope.
@@ -21,134 +28,99 @@ pub struct SourceHit {
     pub has_errors: bool,
 }
 
-/// PDF to source. The first buffer is the document on screen.
-pub fn find_source(
-    index: Option<&Index>,
-    target: &Destination,
-    buffers: &[DocumentBuffer],
-    main: Option<&Path>,
-) -> io::Result<Option<SourceHit>> {
-    let open_buffer = |path: &Path| {
-        buffers.iter().find(|buffer| {
-            buffer.kind == BufferKind::Tex
-                && buffer
-                    .path
-                    .as_deref()
-                    .is_some_and(|open| same_source(open, path))
-        })
-    };
-    if let Some(index) = index
-        && let Some((path, line, column)) = index.inverse(target)
-        && path.is_file()
-    {
-        let from_disk;
-        let buffer = match open_buffer(&path) {
-            Some(buffer) => buffer,
-            None => {
-                from_disk = DocumentBuffer::open(path, BufferKind::Tex)?;
-                &from_disk
-            }
-        };
-        let (chars, is_stale) = locate_word(index, buffer, target, line, column);
-        return Ok(buffer.path.clone().map(|file| SourceHit {
-            file,
-            chars,
-            is_stale,
-            has_errors: index.has_errors,
-        }));
-    }
-    // No usable map: accept the word only where its neighbors match too.
-    let search = |buffer: &DocumentBuffer| {
-        let chars = synctex::context_span(buffer, None, &target.word, &target.neighbors)?;
-        Some(SourceHit {
-            file: buffer.path.clone()?,
-            chars,
-            is_stale: buffer.dirty,
-            has_errors: false,
-        })
-    };
-    let current = buffers.first();
-    if let Some(hit) = current.and_then(search) {
-        return Ok(Some(hit));
-    }
-    let Some(path) = main.filter(|main| Some(*main) != current.and_then(|b| b.path.as_deref()))
-    else {
-        return Ok(None);
-    };
-    Ok(match open_buffer(path) {
-        Some(buffer) => search(buffer),
-        None => DocumentBuffer::open(path.to_owned(), BufferKind::Tex)
-            .ok()
-            .as_ref()
-            .and_then(search),
+fn open_buffer<'a>(buffers: &'a [DocumentBuffer], path: &Path) -> Option<&'a DocumentBuffer> {
+    buffers.iter().find(|buffer| {
+        // A buffer never saved is known by an empty path.
+        let open = buffer.path.as_deref().unwrap_or(Path::new(""));
+        buffer.kind == BufferKind::Tex && same_source(open, path)
     })
 }
 
-/// The word near `line`, plus whether the buffer moved on since the build.
-fn locate_word(
-    index: &Index,
-    buffer: &DocumentBuffer,
+/// PDF to source. Without a map, `buffers[0]` and `main` are searched instead.
+pub fn find_source(
+    index: Option<&Index>,
     target: &Destination,
-    line: usize,
-    column: Option<usize>,
-) -> (Range<usize>, bool) {
-    let path = buffer.path.as_deref().unwrap_or(Path::new(""));
-    let refine = |buffer: &DocumentBuffer| {
-        let column = column.or_else(|| {
-            let line_length = buffer.rope().get_line(line)?.len_chars();
-            index.estimated_column(target, path, line, line_length)
-        });
-        synctex::refine(buffer, line, column, &target.word, &target.neighbors)
+    printed: &Arc<[PrintedWord]>,
+    buffers: &[DocumentBuffer],
+    main: Option<&Path>,
+) -> io::Result<Option<SourceHit>> {
+    let from_text;
+    let index = match index {
+        Some(index) => index,
+        None => {
+            let current = buffers.first();
+            let mut paths: Vec<PathBuf> = current
+                .map(|b| b.path.clone().unwrap_or_default())
+                .into_iter()
+                .collect();
+            paths.extend(main.map(Path::to_owned));
+            paths.dedup();
+            from_text = Index::without_map(paths.into_iter().filter_map(|path| {
+                let text = match open_buffer(buffers, &path) {
+                    Some(buffer) => buffer.rope().to_string(),
+                    None => std::fs::read_to_string(&path).ok()?,
+                };
+                Some((path, text))
+            }));
+            &from_text
+        }
     };
-    let Some(snapshot) = index.sources.get(path) else {
-        return (refine(buffer), index.stale_for(path) || buffer.dirty);
+    let Some((document, chars)) = index.source_at(target.page, target.point, printed) else {
+        return Ok(None);
     };
-    let changes = snapshot.compare(buffer.rope());
-    if !changes.is_stale {
-        return (refine(buffer), false);
-    }
-    // Find the word in the text that was compiled, then follow the edits.
-    let compiled = DocumentBuffer::new(None, BufferKind::Tex, &snapshot.text);
-    let moved = changes.to_live(refine(&compiled));
+    let from_disk;
+    let buffer = match open_buffer(buffers, &document.path) {
+        Some(buffer) => buffer,
+        None => {
+            from_disk = DocumentBuffer::open(document.path.clone(), BufferKind::Tex)?;
+            &from_disk
+        }
+    };
+    let changes = document.snapshot.compare(buffer.rope());
+    let moved = changes.to_live(chars.clone());
     let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
     let to_editor = |lf| offsets.to_editor_char_offset(lf).unwrap_or(buffer.len());
     let start = to_editor(moved.chars.start);
-    let end = if moved.confidence == 0. {
+    let is_lost = changes.is_stale && moved.confidence == 0.;
+    let end = if is_lost {
         start
     } else {
         to_editor(moved.chars.end)
     };
-    (start..end, true)
+    Ok(Some(SourceHit {
+        file: document.path.clone(),
+        chars: start..end,
+        is_stale: changes.is_stale || !document.is_pinned && index.stale_for(&document.path),
+        has_errors: index.has_errors,
+    }))
 }
 
-/// Source to PDF.
-pub fn find_in_pdf(
+/// The compiled position of the word under the cursor, and the pages to read
+/// before asking for its place in the PDF.
+pub fn prepare_print(
     index: &Index,
     buffer: &DocumentBuffer,
-    (line, column, line_length, word): (usize, usize, usize, String),
-) -> Option<Destination> {
+    cursor: usize,
+) -> Option<(usize, Vec<usize>)> {
     let path = buffer.path.as_deref()?;
-    let Some(snapshot) = index.sources.get(path) else {
-        return index.forward(path, line, column, line_length, word);
+    let document = index.document(path)?;
+    let (start, length) = match synctex::word_at(buffer, cursor) {
+        Some((line, column, _, word)) => (
+            buffer.rope().line_to_char(line) + column,
+            word.chars().count(),
+        ),
+        None => (cursor, 0),
     };
-    let changes = snapshot.compare(buffer.rope());
-    if !changes.is_stale {
-        return index.forward(path, line, column, line_length, word);
-    }
     let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
-    let start = offsets.from_editor_char_offset(buffer.rope().line_to_char(line) + column)?;
-    let moved = changes.to_snapshot(start..start + word.chars().count());
-    if moved.confidence == 0. {
+    let start = offsets.from_editor_char_offset(start)?;
+    let changes = document.snapshot.compare(buffer.rope());
+    let compiled = changes.to_snapshot(start..start + length);
+    if changes.is_stale && compiled.confidence == 0. {
         return None;
     }
-    let compiled = ropey::Rope::from_str(&snapshot.text);
-    index.forward(
-        path,
-        moved.line,
-        moved.chars.start - compiled.line_to_char(moved.line),
-        compiled.line(moved.line).len_chars(),
-        compiled.slice(moved.chars).to_string(),
-    )
+    // The middle of the word: hyphens may split it into several printed ones.
+    let position = compiled.chars.start + usize::from(!compiled.chars.is_empty());
+    Some((position, index.pages_for(path, compiled.line)))
 }
 
 #[test]
@@ -167,8 +139,20 @@ fn jumps_follow_edits_made_after_the_build() {
     .unwrap();
     writer.finish().unwrap();
     let index = Index::load(&path, None, None).unwrap();
-    let target = index.forward(&path, 1, 0, 10, "alpha".into()).unwrap();
-    let hit = find_source(Some(&index), &target, &[], None)
+    let bounds = |x| egui::Rect::from_min_size(egui::pos2(x, 125.), egui::vec2(30., 10.));
+    let printed: Arc<[PrintedWord]> = [("alpha", 170.), ("beta", 205.)]
+        .map(|(text, x)| PrintedWord {
+            text: text.into(),
+            bounds: bounds(x),
+            is_split: false,
+        })
+        .into();
+    let target = Destination {
+        page: 1,
+        point: bounds(170.).center(),
+        bounds: None,
+    };
+    let hit = find_source(Some(&index), &target, &printed, &[], None)
         .unwrap()
         .unwrap();
     let start = first_line.chars().count();
@@ -176,16 +160,16 @@ fn jumps_follow_edits_made_after_the_build() {
     assert_eq!(hit.chars, start..start + 5);
     let mut buffer = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
     buffer.replace(1..1, &"alpha beta\r\n".repeat(8));
-    let moved = find_source(Some(&index), &target, std::slice::from_ref(&buffer), None)
+    let open = std::slice::from_ref(&buffer);
+    let moved = find_source(Some(&index), &target, &printed, open, None)
         .unwrap()
         .unwrap();
     assert_eq!(buffer.rope().char_to_line(moved.chars.start), 9);
     assert!(moved.is_stale);
-    let word = synctex::word_at(&buffer, buffer.rope().line_to_char(9)).unwrap();
-    assert_eq!(
-        find_in_pdf(&index, &buffer, word).unwrap().point,
-        target.point
-    );
-    let inserted = synctex::word_at(&buffer, buffer.rope().line_to_char(3)).unwrap();
-    assert!(find_in_pdf(&index, &buffer, inserted).is_none());
+    let cursor = buffer.rope().line_to_char(9) + 7;
+    let (position, pages) = prepare_print(&index, &buffer, cursor).unwrap();
+    assert_eq!(pages, [1]);
+    let found = index.print_of(&path, position, &[(1, printed)]).unwrap();
+    assert_eq!(found.bounds, Some(bounds(205.)));
+    assert!(prepare_print(&index, &buffer, buffer.rope().line_to_char(3)).is_none());
 }
