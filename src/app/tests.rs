@@ -709,6 +709,29 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
                     .save_buffer(&mirror_root.join("main.tex"), &remote[0])
                     .is_err()
             );
+            // A message shows a note while the conversation is closed.
+            guest.say("veja a ação\nsegunda linha 🙂");
+            let until = Instant::now() + Duration::from_secs(12);
+            let mut texts = String::new();
+            while !texts.contains("segunda linha 🙂") {
+                assert!(Instant::now() < until, "{texts}");
+                guest.poll(&ctx, Some(&mirror_root));
+                app.collaboration.poll(&ctx, Some(&root_path));
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    let (session, project) = (&mut app.collaboration, &app.project);
+                    app.session_chat
+                        .show(ui.ctx(), &app.config, session, project);
+                });
+                out.textures_delta.clear();
+                let shown = out.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                });
+                texts = shown.collect::<Vec<_>>().join("\n");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!app.session_chat.open && texts.contains("veja a ação"));
+            assert_eq!(app.collaboration.unread(), 1);
             guest.stop();
             continue;
         }

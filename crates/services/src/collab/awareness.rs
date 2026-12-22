@@ -90,10 +90,16 @@ const CHAT_LINES: usize = 300;
 
 impl ChatLine {
     fn clean(mut self) -> Option<Self> {
-        let text = self.chat.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Lines stay apart; what is around them does not.
+        let lines = self.chat.lines().map(|line| {
+            let words = line.split_whitespace();
+            words.collect::<Vec<_>>().join(" ")
+        });
+        let text = lines.filter(|line| !line.is_empty()).collect::<Vec<_>>();
         self.chat = text
+            .join("\n")
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| *c == '\n' || !c.is_control())
             .take(CHAT_LENGTH)
             .collect();
         self.display_name = author_name(&self.display_name);
@@ -351,7 +357,7 @@ fn chat_lines_are_cleaned_relayed_and_not_confused_with_cursors() {
     let mut jose = Presence::default();
     jose.receive(Instant::now(), relay(7, frame).unwrap());
     assert_eq!((jose.chat.len(), jose.unread, jose.count()), (1, 1, 1));
-    assert!(jose.chat[0].chat.starts_with("olá @José 😀 ã") && !jose.chat[0].is_mine);
+    assert!(jose.chat[0].chat.starts_with("olá\n@José 😀 ã") && !jose.chat[0].is_mine);
     assert!(ana.chat[0].is_mine);
     assert!(mentions(&jose.chat[0].chat, "José Lima") && !mentions(&jose.chat[0].chat, "Joana"));
     assert!(mentions("veja, @ana.souza.", "Ana Souza") && mentions("@all", "Ana"));

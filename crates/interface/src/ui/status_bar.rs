@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
@@ -37,21 +38,30 @@ impl Steps {
         }
     }
 }
-pub fn collaborators(ui: &mut Ui, count: Option<usize>, c: &Config) {
-    if let Some(count) = count {
-        let full = format!("{count} online");
-        let compact = if ui.available_width() < 24. * c.ui_font_size {
-            format!("●{count}")
-        } else {
-            full.clone()
-        };
-        ui.add(
-            egui::Label::new(egui::RichText::new(compact).color(crate::theme::palette(c).accent))
-                .truncate()
-                .selectable(false),
-        )
-        .on_hover_text(full);
+/// How many people are in the session and how many messages wait. `true` when
+/// clicked, which opens the conversation.
+pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Config) -> bool {
+    let Some(count) = count else {
+        return false;
+    };
+    let p = crate::theme::palette(c);
+    let full = tr("{} online").replace("{}", &count.to_string());
+    let mut text = if ui.available_width() < 24. * c.ui_font_size {
+        format!("{count} @")
+    } else {
+        full.clone()
+    };
+    if waiting > 0 {
+        text += &format!(" · {waiting}");
     }
+    let color = if waiting > 0 { p.warning } else { p.accent };
+    let text = egui::RichText::new(text).color(color);
+    let text = if waiting > 0 { text.strong() } else { text };
+    let label = egui::Label::new(text).truncate().selectable(false);
+    ui.add(label.sense(egui::Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{full} · {}", tr("Session chat")))
+        .clicked()
 }
 
 #[test]
@@ -77,9 +87,9 @@ fn collaborators_fit_both_styles_at_800() {
                     ui.add_space(684.);
                     let position = ui.label("12:4").rect;
                     let before = ui.cursor().left();
-                    collaborators(ui, None, &config);
+                    collaborators(ui, None, 0, &config);
                     assert_eq!(before, ui.cursor().left());
-                    collaborators(ui, Some(64), &config);
+                    collaborators(ui, Some(64), 3, &config);
                     assert!(before >= position.right() && ui.min_rect().right() <= 800.);
                 });
             },

@@ -104,7 +104,10 @@ impl Texterm {
                 }
                 self.persist(config, ui.ctx());
             }
-            Some(ToolAction::Chat) => self.session_chat.open = true,
+            Some(ToolAction::Chat) => {
+                self.session_chat.open = true;
+                self.session_chat.focus = true;
+            }
             Some(ToolAction::Stop) => self.collaboration.request_end(),
             Some(ToolAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
             None => {}
@@ -199,12 +202,9 @@ impl Texterm {
         let open_chat = std::cell::Cell::new(false);
         let badges = |ui: &mut Ui| {
             let mut action = None;
-            ui::status_bar::collaborators(ui, self.collaboration.count(), &self.config);
             let news = self.collaboration.unread() + self.session_chat.unread_news;
-            if news > 0
-                && !self.session_chat.open
-                && ui::widgets::tool_text(ui, &self.config, &format!("✉ {news}")).clicked()
-            {
+            let people = self.collaboration.count();
+            if ui::status_bar::collaborators(ui, people, news, &self.config) {
                 open_chat.set(true);
             }
             let measure = |text: &str| {
@@ -385,7 +385,10 @@ impl Texterm {
         if go_back {
             self.action(Action::BackToTex, ui.ctx());
         }
-        self.session_chat.open |= open_chat.get();
+        if open_chat.get() {
+            self.session_chat.open = !self.session_chat.open;
+            self.session_chat.focus = self.session_chat.open;
+        }
         dropup_open
     }
 
