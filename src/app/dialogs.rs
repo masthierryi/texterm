@@ -920,8 +920,7 @@ impl Texterm {
             if let Some(label) = self.version_label.take()
                 && modal.inner == Some(true)
             {
-                self.history
-                    .checkpoint(label, self.config.history_max_unpinned);
+                self.history.checkpoint(label, crate::history::MAX_UNPINNED);
             }
             self.focus_editor = true;
         }

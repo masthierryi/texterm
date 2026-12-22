@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, F4Action, GitMode, PaneSide, PinIndicator, WindowBackdrop},
+    config::{Config, GitMode, PaneSide, WindowBackdrop},
     i18n::Strings,
     theme,
     ui::collaboration::Collaboration,
@@ -220,14 +220,6 @@ impl SettingOption for crate::config::CollabBindMode {
         }
     }
 }
-impl SettingOption for crate::config::UndoGrouping {
-    fn description(&self) -> &'static str {
-        match self {
-            Self::Smart => "Undo related typing together.",
-            Self::Character => "Undo one character at a time.",
-        }
-    }
-}
 impl SettingOption for WindowBackdrop {
     fn description(&self) -> &'static str {
         match self {
@@ -235,27 +227,6 @@ impl SettingOption for WindowBackdrop {
             Self::PlainAlpha => "Use window opacity without blur.",
             Self::Mica => "Use the Windows Mica backdrop.",
             Self::Acrylic => "Blur the background with Windows Acrylic.",
-        }
-    }
-}
-impl SettingOption for PinIndicator {
-    fn description(&self) -> &'static str {
-        match self {
-            Self::Glow => "Highlight the pinned window control with a glow.",
-            Self::Circle => "Draw a circle behind the pinned window control.",
-        }
-    }
-}
-impl SettingOption for F4Action {
-    fn description(&self) -> &'static str {
-        match self {
-            Self::Default => "Toggle tab visibility.",
-            Self::None => "Leave the key unassigned.",
-            Self::ToggleProblems => "Show or hide the Problems panel.",
-            Self::ToggleProjectTree => "Show or hide the project tree.",
-            Self::CompileDraft => "Run a draft compilation.",
-            Self::OpenAi => "Open the AI assistant.",
-            Self::OpenGit => "Open the Git panel.",
         }
     }
 }
@@ -299,19 +270,11 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
         match id.as_str() {
             "standard" => "Use standard text editing shortcuts.".into(),
             "vim" => "Use Vim Normal, Insert and Visual modes.".into(),
-            "auto" | "match" => "Follow the active interface style.".into(),
-            "dots" => "Draw compact colored window controls.".into(),
-            "mac" => "Use traffic-light window controls.".into(),
-            "symbols" => format!("Use symbols for {label}."),
-            "ascii" => "Use text characters for icons.".into(),
-            "vector" => "Draw scalable vector icons.".into(),
             "Auto" => "Detect the TeX distribution from the compiler.".into(),
             "Custom" => "Use the configured TeX binary directory.".into(),
             "MiKTeX" | "TeX Live" => format!("Use {name} compiler conventions."),
-            "left" | "center" => format!("Align {label} to the {name}."),
             "single" => "Display one PDF page at a time.".into(),
             "continuous" => "Scroll through PDF pages continuously.".into(),
-            "theme" | "canvas" | "page" => format!("Match the PDF status strip to the {id}."),
             "htbp" | "H" | "ht" | "hb" | "h!" | "tbp" | "p" => {
                 format!("Insert [{id}] as the LaTeX figure placement specifier.")
             }
@@ -513,7 +476,7 @@ fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
 
 fn git_settings(ui: &mut Ui, c: &mut Config, collab_loaded: bool, state: &Collaboration) {
     card(ui, &c.clone(), "Git", |ui| {
-        let enabled = c.git_mode() != GitMode::Disabled;
+        let enabled = c.git_mode != GitMode::Disabled;
         ui.add_enabled_ui(enabled, |ui| {
             let mut mode = if enabled {
                 c.git_mode
@@ -530,7 +493,7 @@ fn git_settings(ui: &mut Ui, c: &mut Config, collab_loaded: bool, state: &Collab
                 c.git_mode = mode;
             }
         });
-        let reason = if c.git_mode() == GitMode::Disabled {
+        let reason = if c.git_mode == GitMode::Disabled {
             Some("Git is disabled.")
         } else if !collab_loaded || !c.collab_enabled {
             Some("Enable Collaboration and restart to use session sync.")
@@ -942,36 +905,28 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             );
         }
         toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-        let mut enabled = c.git_mode() != GitMode::Disabled;
+        let mut enabled = c.git_mode != GitMode::Disabled;
         toggle(ui, "Git source control", &mut enabled);
-        if enabled != (c.git_mode() != GitMode::Disabled) {
-            c.git_enabled = enabled;
-            if enabled && c.git_mode == GitMode::Disabled {
-                c.git_mode = GitMode::default();
-            }
+        if enabled != (c.git_mode != GitMode::Disabled) {
+            c.git_mode = if enabled {
+                GitMode::default()
+            } else {
+                GitMode::Disabled
+            };
         }
         toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
-        if ["On pause", "Idle delay", "On file switch", "On focus lost"]
-            .iter()
-            .any(|label| label.to_lowercase().contains(&query(ui)))
-        {
-            ui.add_enabled_ui(c.auto_save, |ui| {
-                toggle(ui, "On pause", &mut c.auto_save_on_pause);
-                row(ui, "Idle delay", |ui| {
-                    ui.add_enabled(
-                        c.auto_save_on_pause,
-                        egui::DragValue::new(&mut c.auto_save_delay_ms)
-                            .range(100..=60000)
-                            .suffix(" ms"),
-                    );
-                });
-                toggle(ui, "On file switch", &mut c.auto_save_on_switch);
-                toggle(ui, "On focus lost", &mut c.auto_save_on_focus_lost);
+        ui.add_enabled_ui(c.auto_save, |ui| {
+            row(ui, "Idle delay", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut c.auto_save_delay_ms)
+                        .range(100..=60000)
+                        .suffix(" ms"),
+                );
             });
-        }
+        });
         toggle(ui, &s.remember, &mut c.remember_project_state);
     });
     card(ui, &p, &s.discovery, |ui| {
@@ -1042,16 +997,6 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
 fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.behavior, |ui| {
-        use crate::config::UndoGrouping;
-        pick(
-            ui,
-            "Undo grouping",
-            &mut c.undo_grouping,
-            &[
-                (UndoGrouping::Smart, "Smart"),
-                (UndoGrouping::Character, "Character"),
-            ],
-        );
         choice(
             ui,
             &s.mode,
@@ -1074,9 +1019,6 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
         row(ui, &s.column_guide_position, |ui| {
             slider(ui, &mut c.column_guide_position, 1..=1000);
         });
-        row(ui, &s.column_guide_width, |ui| {
-            slider(ui, &mut c.column_guide_width, 0.5..=8.0);
-        });
     });
     card(ui, &p, &s.caret_settings, |ui| {
         toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
@@ -1089,29 +1031,7 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.weak(&s.vim_block_note);
         }
     });
-    card(ui, &p, &s.folding_options, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.fold_part, &mut c.fold_part),
-                (&s.fold_chapter, &mut c.fold_chapter),
-                (&s.fold_section, &mut c.fold_section),
-                (&s.fold_subsection, &mut c.fold_subsection),
-                (&s.fold_subsubsection, &mut c.fold_subsubsection),
-                (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
-                (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
-                (&s.fold_comments, &mut c.fold_comments),
-                (&s.fold_listings, &mut c.fold_listings),
-                (&s.fold_tikz, &mut c.fold_tikz),
-                (&s.fold_math, &mut c.fold_math),
-                (&s.fold_figures, &mut c.fold_figures),
-            ],
-        );
-    });
     card(ui, &p, &s.typography, |ui| {
-        row(ui, &s.gutter_width, |ui| {
-            slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
-        });
         searchable(
             ui,
             s,
@@ -1210,19 +1130,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
     });
     card(ui, &p, &s.appearance, |ui| {
         theme_picker(ui, c, s);
-        let p = theme::palette(c);
-        for (label, value, base) in [
-            (&s.background, &mut c.bg_color, p.bg),
-            (&s.foreground, &mut c.fg_color, p.fg),
-            (&s.accent, &mut c.accent_color, p.accent),
-            (
-                &s.vim_showcmd,
-                &mut c.vim_showcmd_color,
-                p.fg.gamma_multiply(0.55),
-            ),
-        ] {
-            theme_color(ui, s, label, value, base);
-        }
     });
     card(ui, &p, "Transparency", |ui| {
         let mut modes = vec![(WindowBackdrop::Solid, "Off")];
@@ -1265,51 +1172,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             slider(ui, &mut c.backdrop_noise, 0.0..=1.);
         });
         toggle(ui, "PDF Transparency", &mut c.pdf_transparency);
-        if c.pdf_transparency {
-            toggle(
-                ui,
-                "PDF · Inherit Window Opacity",
-                &mut c.pdf_match_interface_opacity,
-            );
-            if !c.pdf_match_interface_opacity {
-                row(ui, "PDF Background Opacity", |ui| {
-                    slider(ui, &mut c.pdf_opacity, 0.0..=1.);
-                });
-            }
-        }
-        toggle(
-            ui,
-            "Fast Mode Blocks · Inherit Window Opacity",
-            &mut c.fast_blocks_inherit,
-        );
-        if !c.fast_blocks_inherit {
-            row(ui, "Fast Mode Blocks Opacity", |ui| {
-                slider(ui, &mut c.fast_blocks_opacity, 0.0..=1.);
-            });
-        }
     });
     card(ui, &p, &s.window_card_title, |ui| {
-        choice(
-            ui,
-            &s.controls,
-            &mut c.window_controls_style,
-            &[
-                ("auto", &s.match_style),
-                ("dots", &s.dots),
-                ("mac", &s.mac),
-                ("symbols", &s.symbols),
-            ],
-        );
         toggle(ui, &s.always_on_top, &mut c.always_on_top);
-        pick(
-            ui,
-            &s.always_on_top_indicator,
-            &mut c.always_on_top_indicator,
-            &[
-                (PinIndicator::Glow, &s.pin_indicator_glow),
-                (PinIndicator::Circle, &s.pin_indicator_circle),
-            ],
-        );
     });
     card(ui, &p, "Layout", |ui| {
         side_picker(
@@ -1339,20 +1204,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (&s.viewer_tabs, &mut c.enable_viewer_tabs),
             ],
         );
-        if !c.enable_editor_tabs && !c.enable_viewer_tabs {
-            let mut actions: Vec<(F4Action, &str)> = vec![
-                (F4Action::Default, &s.f4_toggle_tabs),
-                (F4Action::None, &s.f4_nothing),
-                (F4Action::ToggleProblems, &s.problems),
-                (F4Action::ToggleProjectTree, &s.tree),
-                (F4Action::CompileDraft, &s.draft_run),
-                (F4Action::OpenAi, &s.ai_assistant),
-            ];
-            if c.modules().git {
-                actions.push((F4Action::OpenGit, &s.git_title));
-            }
-            pick(ui, &s.f4_action, &mut c.f4_action, &actions);
-        }
     });
     card(ui, &p, &s.typography, |ui| {
         let style_font = super::styles::active(c).default_ui_font().0;
@@ -1369,17 +1220,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
-        choice(
-            ui,
-            &s.icon_style_label,
-            &mut c.icon_style,
-            &[
-                ("match", &s.match_style),
-                ("vector", &s.icons_vector),
-                ("ascii", &s.icons_ascii),
-                ("symbols", &s.icons_symbols),
-            ],
-        );
     });
     if query(ui).is_empty() {
         heading(ui, &s.style_options);
@@ -1538,18 +1378,6 @@ fn latex(
             });
         }
     });
-    card(ui, &p, &s.draft_options, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.draft_show_images, &mut c.draft_show_images),
-                (&s.draft_show_tikz, &mut c.draft_show_tikz),
-                (&s.draft_show_tables, &mut c.draft_show_tables),
-                (&s.draft_show_listings, &mut c.draft_show_listings),
-                (&s.draft_resolve_references, &mut c.draft_resolve_references),
-            ],
-        );
-    });
     card(ui, &p, &s.cache_options, |ui| {
         if visible(ui, &s.cache_options) {
             if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
@@ -1589,7 +1417,6 @@ fn latex(
         toggles(
             ui,
             vec![
-                (&s.auto_prune_build_cache, &mut c.auto_prune_build_cache),
                 (&s.precompile_preamble, &mut c.precompile_preamble),
                 (&s.tikz_externalize, &mut c.tikz_externalize),
             ],
@@ -1629,23 +1456,6 @@ fn latex(
     });
     card(ui, &p, &s.toggle_preview, |ui| {
         toggle(ui, &s.render, &mut c.fast_render_enabled);
-        for (label, value) in [
-            (&s.equation_alignment, &mut c.equation_alignment),
-            (&s.title_alignment, &mut c.title_alignment),
-            (&s.author_alignment, &mut c.author_alignment),
-            (&s.date_alignment, &mut c.date_alignment),
-            (&s.caption_alignment, &mut c.caption_alignment),
-        ] {
-            choice(
-                ui,
-                label,
-                value,
-                &[("center", &s.alignment_center), ("left", &s.alignment_left)],
-            );
-        }
-        row(ui, &s.fast_comment_opacity, |ui| {
-            slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
-        });
     });
 }
 
@@ -1657,17 +1467,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &s.pdf_layout,
             &mut c.pdf_view_mode,
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
-        );
-        toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
-        choice(
-            ui,
-            &s.pdf_strip,
-            &mut c.pdf_status_mode,
-            &[
-                ("theme", &s.match_theme),
-                ("canvas", &s.match_canvas),
-                ("page", &s.pdf_match),
-            ],
         );
     });
     card(ui, &p, &s.pdf_colors, |ui| {
@@ -1682,49 +1481,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 (&s.invert_colors, &mut c.pdf_invert_colors),
             ],
         );
-
-        for (label, color, follow) in [
-            (
-                &s.foreground,
-                &mut c.pdf_fg_color,
-                &mut c.pdf_fg_match_theme,
-            ),
-            (
-                &s.background,
-                &mut c.pdf_bg_color,
-                &mut c.pdf_bg_match_theme,
-            ),
-        ] {
-            if visible(ui, label) {
-                ui.add_enabled_ui(c.pdf_recolor_enabled, |ui| {
-                    hover_row(ui, |ui| {
-                        row_body(ui, label, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_enabled_ui(!*follow, |ui| {
-                                    ui.color_edit_button_srgba_unmultiplied(color);
-                                });
-                                ui.checkbox(follow, &s.match_theme);
-                            });
-                        })
-                    });
-                });
-            }
-        }
-
-        row(ui, &s.pdf_selection_color, |ui| {
-            ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
-        });
-    });
-    card(ui, &p, &s.canvas, |ui| {
-        toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
-        if !c.pdf_canvas_match_theme {
-            toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
-        }
-        if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
-            row(ui, &s.background, |ui| {
-                ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
-            });
-        }
     });
 }
 
@@ -2341,7 +2097,7 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     );
 }
 pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
-    let mut mode = c.git_mode();
+    let mut mode = c.git_mode;
     pick(
         ui,
         "Git source control",
@@ -2352,8 +2108,5 @@ pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
             (GitMode::Disabled, "Disabled"),
         ],
     );
-    if mode != c.git_mode() {
-        c.git_enabled = mode != GitMode::Disabled;
-        c.git_mode = mode;
-    }
+    c.git_mode = mode;
 }

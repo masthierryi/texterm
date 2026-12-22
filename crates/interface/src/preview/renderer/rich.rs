@@ -222,7 +222,7 @@ impl Builder<'_> {
                 let right = width.max(total * scale + badge_width) - badge.size.x;
                 d.place(badge, right, y + offset);
             }
-            let mut x = if self.left(0) {
+            let mut x = if self.left() {
                 0.
             } else {
                 ((width - total * scale) * 0.5)
@@ -238,7 +238,7 @@ impl Builder<'_> {
                         run.drawing.size *= factor;
                     }
                     let spare = (widths[i] * scale - run.drawing.size.x).max(0.);
-                    let offset = if widths.len() == 1 && self.left(0) {
+                    let offset = if widths.len() == 1 && self.left() {
                         0.
                     } else if widths.len() == 1 {
                         spare * 0.5
@@ -335,7 +335,7 @@ impl Builder<'_> {
             }
             Kind::TableBlock { grid, caption: cap } => {
                 let title = caption(&s.table_name, meta.number, cap, s);
-                d.aligned(self.body(&inline(&title), width), width, self.left(4));
+                d.aligned(self.body(&inline(&title), width), width, self.left());
                 d.place(self.block(grid, width, meta, 0.), 0., d.size.y + 4.);
             }
             Kind::Algorithm {

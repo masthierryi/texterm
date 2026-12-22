@@ -913,9 +913,7 @@ fn build_steps<'a>(
 ) -> io::Result<&'a [CompileStep]> {
     let steps = &config.selected_recipe().steps;
     let supports_draft = |step: &CompileStep| engine(step) || program(step) == "tectonic";
-    if cache.mode == BuildMode::Full
-        || config.draft_resolve_references && steps.iter().any(supports_draft)
-    {
+    if cache.mode == BuildMode::Full {
         return Ok(steps);
     }
     steps
@@ -925,24 +923,16 @@ fn build_steps<'a>(
         .ok_or_else(|| io::Error::other(strings.draft_engine.clone()))
 }
 
-fn draft_prefix(mode: BuildMode, config: &Config) -> String {
-    let mut prefix = String::new();
-    if mode == BuildMode::Full {
-        return prefix;
+/// A draft leaves out what takes long to typeset. References need more passes.
+fn draft_prefix(mode: BuildMode) -> &'static str {
+    match mode {
+        BuildMode::Full => "",
+        _ => concat!(
+            r"\PassOptionsToPackage{draft}{graphicx}",
+            r"\AddToHook{package/tikz/after}{\RequirePackage{environ}\RenewEnviron{tikzpicture}[1][]{\fbox{\texttt{[TikZ figure (draft)]}}}}",
+            r"\PassOptionsToPackage{draft}{listings}",
+        ),
     }
-    if !config.draft_show_images {
-        prefix.push_str(r"\PassOptionsToPackage{draft}{graphicx}");
-    }
-    if !config.draft_show_tikz {
-        prefix.push_str(r"\AddToHook{package/tikz/after}{\RequirePackage{environ}\RenewEnviron{tikzpicture}[1][]{\fbox{\texttt{[TikZ figure (draft)]}}}}");
-    }
-    if !config.draft_show_tables {
-        prefix.push_str(r"\AddToHook{begindocument/before}{\AtBeginDocument{\renewenvironment{table}[1][]{\setbox0=\vbox\bgroup}{\egroup\par\medskip\noindent\fbox{\texttt{[Table (draft)]}}\par\medskip}}}");
-    }
-    if !config.draft_show_listings {
-        prefix.push_str(r"\PassOptionsToPackage{draft}{listings}");
-    }
-    prefix
 }
 
 #[cfg(test)]
@@ -1096,7 +1086,7 @@ fn run_steps(
     let mut settled_pass = None;
     let mut issues = Vec::new();
     let mut tool_issues = Vec::new();
-    let prefix = draft_prefix(cache.mode, config);
+    let prefix = draft_prefix(cache.mode);
     let inputs = if steps
         .iter()
         .any(|step| engine(step) || matches!(program(step).as_str(), "latexmk" | "tectonic"))
@@ -1155,7 +1145,7 @@ fn run_steps(
         }
         settled_pass = None;
         emit(Progress::Step(i + 1, steps.len(), step.program.clone()));
-        let mut prefix = prefix.clone();
+        let mut prefix = prefix.to_owned();
         if tikz && tex {
             prefix.push_str(&tikz_hook(cache, step)?);
             if !tikz_announced {
@@ -1980,24 +1970,17 @@ fn draft_only_runs_the_primary_engine() {
     let cache = Cache::new(main, BuildMode::Draft).unwrap();
     let steps = build_steps(&cache, &config, &crate::i18n::Strings::default()).unwrap();
     assert_eq!(steps, &config.recipes[1].steps[..1]);
-    config.draft_resolve_references = true;
-    let steps = build_steps(&cache, &config, &crate::i18n::Strings::default()).unwrap();
-    assert_eq!(steps, &config.recipes[1].steps);
 }
 
 #[test]
-fn draft_visibility_is_independent_of_full_builds() {
-    let mut config = Config::default();
-    let prefix = draft_prefix(BuildMode::Draft, &config);
-    assert!(prefix.contains("{graphicx}") && prefix.contains("{listings}"));
-    assert!(prefix.contains("{tikzpicture}") && !prefix.contains("{table}"));
-    config.draft_show_images = true;
-    config.draft_show_listings = true;
-    config.draft_show_tikz = true;
-    assert!(draft_prefix(BuildMode::Draft, &config).is_empty());
-    config.draft_show_tables = false;
-    assert!(draft_prefix(BuildMode::Draft, &config).contains("{table}"));
-    assert!(draft_prefix(BuildMode::Full, &config).is_empty());
+fn drafts_leave_out_slow_content() {
+    let prefix = draft_prefix(BuildMode::Draft);
+    assert!(
+        ["{graphicx}", "{listings}", "{tikzpicture}"]
+            .iter()
+            .all(|name| prefix.contains(name))
+    );
+    assert!(draft_prefix(BuildMode::Full).is_empty());
 }
 
 #[test]

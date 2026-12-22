@@ -13,7 +13,7 @@ impl Texterm {
 
     pub(super) fn session_git_root(&self) -> Option<PathBuf> {
         if !self.config.git_sync_on_session_end
-            || self.config.git_mode() == config::GitMode::Disabled
+            || self.config.git_mode == config::GitMode::Disabled
             || self.git.is_none()
         {
             return None;
