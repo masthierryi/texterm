@@ -442,6 +442,9 @@ impl PdfView {
     pub fn id() -> Id {
         Id::new("pdf_viewer")
     }
+    pub fn page_count(&self) -> usize {
+        self.sizes.len()
+    }
     /// The words printed on a page. `None` while they are being read.
     pub fn words_on(&mut self, page: usize) -> Option<Arc<[PrintedWord]>> {
         if let Some(words) = self.printed.get(&page) {

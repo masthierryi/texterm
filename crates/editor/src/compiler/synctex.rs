@@ -300,6 +300,10 @@ impl Index {
                 });
             }
         }
+        if index.files.is_empty() {
+            // An empty map: the text of the document alone finds the words.
+            index.files.insert(1, main.to_owned());
+        }
         index.nodes.retain(|n| index.files.contains_key(&n.tag));
         Ok(index)
     }

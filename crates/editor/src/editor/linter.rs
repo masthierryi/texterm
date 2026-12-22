@@ -102,7 +102,11 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 });
 impl Analyzer {
     pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
-        if b.kind != BufferKind::Tex {
+        let is_markup = b
+            .path
+            .as_deref()
+            .is_some_and(|p| crate::project::markup(p).is_some());
+        if b.kind != BufferKind::Tex || is_markup {
             if self.source.is_some() {
                 *self = Self {
                     revision: self.revision + 1,

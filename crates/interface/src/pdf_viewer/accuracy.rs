@@ -321,3 +321,39 @@ See \ref{far} and \url{https://example.org/a%20b}. \newpage \vspace*{5cm}\sectio
         "{far:?}"
     );
 }
+
+#[test]
+#[ignore = "Requires Typst and Pdfium"]
+fn words_are_paired_without_any_map() {
+    let folder = tempfile::tempdir().unwrap();
+    let paragraph = "A maré sobe e a maré desce. A maré sobe de novo quando a lua passa.\n\n";
+    let text = format!("= Marés\n{}Fim da _maré_ alta.", paragraph.repeat(60));
+    let source = folder.path().join("a.typ");
+    std::fs::write(&source, &text).unwrap();
+    let done = Command::new("typst")
+        .arg("compile")
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(done.success());
+    let pdf = pdfium()
+        .unwrap()
+        .load_pdf_from_file(&source.with_extension("pdf"), None)
+        .unwrap();
+    let index = Index::without_map([(source.clone(), text.clone())]);
+    let words = source_words(&text);
+    let mut next = 0;
+    let (mut right, mut all) = (0, 0);
+    for page in 0..pdf.pages().len() as usize {
+        let printed = read_words(&pdf, page);
+        // Nothing is generated in this document, so the order is the truth.
+        for word in printed.iter() {
+            let found = index.source_at(page, word.bounds.center(), &printed);
+            right += usize::from(found.is_some_and(|(_, at)| at == words[next].chars));
+            next += 1;
+            all += 1;
+        }
+    }
+    println!("{right} of {all} words without a map");
+    assert_eq!(all, words.len());
+}

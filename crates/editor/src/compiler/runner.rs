@@ -1008,7 +1008,7 @@ fn publish(
             "The compiler left an incomplete PDF",
         )
     })?;
-    if publication.has_no_map {
+    if publication.has_no_map && crate::project::markup(&cache.source).is_none() {
         emit(Progress::Line(
             "[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone.".into(),
         ));
@@ -1112,6 +1112,9 @@ fn run_steps(
     packages: &mut Packages,
     control: &Control,
 ) -> io::Result<bool> {
+    if let Some(kind) = crate::project::markup(&cache.source) {
+        return markup::build(kind, cache, steps, emit, control);
+    }
     let optimized = config
         .selected_recipe()
         .options
@@ -1321,6 +1324,7 @@ fn run_steps(
 
 #[cfg(test)]
 mod engine_matrix;
+mod markup;
 mod preamble;
 
 #[cfg(any(test, feature = "testing"))]

@@ -54,7 +54,7 @@ impl Texterm {
 
     pub(super) fn compiled_tab(&self) -> Option<PathBuf> {
         self.build_path()
-            .filter(|p| crate::project::tex(p))
+            .filter(|p| crate::project::compiles(p))
             .map(|p| p.with_extension("pdf"))
     }
 
