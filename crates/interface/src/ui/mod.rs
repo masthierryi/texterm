@@ -3,6 +3,7 @@ pub mod collaboration;
 pub mod dialogs;
 pub mod diff_view;
 pub mod file_icons;
+pub mod finder;
 pub mod fonts;
 pub mod git_modal;
 pub mod help_modals;

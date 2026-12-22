@@ -2,6 +2,33 @@
 use super::*;
 
 impl Texterm {
+    /// Goes where the finder pointed.
+    pub(super) fn go_to(&mut self, goal: ui::finder::Goal, ctx: &Context) {
+        use ui::finder::Goal;
+        match goal {
+            Goal::File(path) => self.project_request(Request::Open(path)),
+            Goal::Command(action) => self.action(action, ctx),
+            Goal::ChooseFolder => self.choose_folder(),
+            Goal::Line(path, line) => {
+                if path.is_none_or(|path| self.open_project_file(path)) {
+                    let rope = self.active().rope();
+                    let position = rope.line_to_char(line.min(rope.len_lines() - 1));
+                    self.jump_to(position, ctx);
+                }
+            }
+        }
+    }
+
+    /// Shows a position of the current document and gives it the keyboard.
+    pub(super) fn jump_to(&mut self, position: usize, ctx: &Context) {
+        self.buffers[self.active].reveal_position(position);
+        self.reveal_cursor = true;
+        self.focus_editor = true;
+        self.selection_drag = None;
+        ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+        ctx.request_repaint();
+    }
+
     pub(super) fn choose_folder(&mut self) {
         if let Some(root) = crate::desktop::file_dialog()
             .set_title(&self.strings.folder)

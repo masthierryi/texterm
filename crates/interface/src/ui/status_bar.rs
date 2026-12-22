@@ -170,19 +170,24 @@ pub fn actions(
     let outline = |ui: &mut Ui, width: f32| super::widgets::tool(ui, c, tool_width(width));
     if c.inline_preview && !running {
         let terminal = super::styles::active(c).terminal_labels();
-        let width = if terminal && c.toolbar_style == "ascii" {
-            // `[x] [R]`: the text indicator plus the label, cell by cell.
-            size * 0.62 * (4 + s.render_ascii.chars().count()) as f32 + 16.
+        let width = if terminal {
+            // `[x]` and then the label, or an icon two cells wide.
+            let label = if c.toolbar_style == "ascii" {
+                s.render_ascii.chars().count()
+            } else {
+                2
+            };
+            size * 0.62 * (4 + label) as f32 + 16.
         } else {
             size * 3.35
         };
-        let (rect, response) = outline(ui, width);
+        let (rect, response) = super::widgets::tool(ui, c, width - 2.);
         let end = super::widgets::paint(
             ui,
             rect.left_center() + egui::vec2(10., 0.),
             Some(c.fast_render_enabled),
         );
-        let center = rect.center() + egui::vec2(size * 0.4, 0.);
+        let center = egui::pos2(end + 4. + size * 0.4, rect.center().y);
         if c.toolbar_style == "ascii" {
             ui.painter().text(
                 egui::pos2(end + 4., rect.center().y),

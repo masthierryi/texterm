@@ -70,6 +70,42 @@ pub fn standalone(text: &str) -> bool {
         .is_some_and(|c| c[1].trim() != "subfiles")
 }
 
+/// A place worth jumping to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landmark {
+    Section,
+    Label,
+}
+
+/// Every section title and label, with its line. Comments do not count.
+pub fn landmarks(text: &str) -> Vec<(usize, Landmark, String)> {
+    static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\\(?:(part|chapter|(?:sub){0,2}section|label)\*?)\s*(?:\[[^\]]*\])?\s*\{")
+            .unwrap()
+    });
+    let mut found = Vec::new();
+    for (line, code) in strip_comments(text).lines().enumerate() {
+        for command in COMMAND.captures_iter(code) {
+            let argument = &code[command.get(0).unwrap().end()..];
+            let mut depth = 1;
+            let end = argument.find(|c| {
+                depth += i32::from(c == '{') - i32::from(c == '}');
+                depth == 0
+            });
+            let argument = argument[..end.unwrap_or(argument.len())].trim();
+            if !argument.is_empty() {
+                let kind = if &command[1] == "label" {
+                    Landmark::Label
+                } else {
+                    Landmark::Section
+                };
+                found.push((line, kind, argument.to_owned()));
+            }
+        }
+    }
+    found
+}
+
 /// File names given to `\input` and `\include`, in order. Expects code without comments.
 pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
@@ -154,4 +190,17 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
         .find(|&(c, _)| c == base)?
         .1;
     Some((value, i + 1))
+}
+
+#[test]
+fn landmarks_skip_comments_and_keep_nested_braces() {
+    let text = "% \\section{Não}\n\\section*[curto]{Introdução à \\emph{ação} 🙂}\\label{sec:ação}\nx \\subsection{B";
+    assert_eq!(
+        landmarks(text),
+        [
+            (1, Landmark::Section, r"Introdução à \emph{ação} 🙂".into()),
+            (1, Landmark::Label, "sec:ação".into()),
+            (2, Landmark::Section, "B".into()),
+        ]
+    );
 }

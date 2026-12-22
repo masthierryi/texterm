@@ -264,15 +264,23 @@ impl Texterm {
             return;
         }
         if self.notices.is_none() && self.pending.is_none() {
-            let tree_modal = self.tree.query.is_some() || self.tree.edit.is_some();
-            if let Some(request) = self
-                .tree
-                .modal(ctx, &self.strings, &self.project, &self.config)
-            {
+            if let Some(finder) = &mut self.finder {
+                let has_folder = self.project.project_root.is_some();
+                if let Some(goal) = finder.show(ctx, &self.config, &self.strings, has_folder) {
+                    self.finder = None;
+                    self.focus_editor = true;
+                    if let Some(goal) = goal {
+                        self.go_to(goal, ctx);
+                    }
+                }
+                return;
+            }
+            let tree_modal = self.tree.edit.is_some();
+            if let Some(request) = self.tree.modal(ctx, &self.strings, &self.config) {
                 self.project_request(request);
                 self.focus_editor = true;
             }
-            if tree_modal && self.tree.query.is_none() && self.tree.edit.is_none() {
+            if tree_modal && self.tree.edit.is_none() {
                 self.focus_editor = true;
             }
             if self.info == Some(Action::Git) {
@@ -1021,7 +1029,7 @@ impl Texterm {
             || self.versions.is_some()
             || self.diffs.discard.is_some()
             || self.collaboration.dialog.is_some()
-            || self.tree.query.is_some()
+            || self.finder.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()
     }

@@ -4057,6 +4057,7 @@ dependencies = [
  "texterm-services",
  "tokio",
  "toml",
+ "unicode-normalization",
  "windows-sys 0.61.2",
 ]
 

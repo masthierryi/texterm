@@ -320,8 +320,14 @@ impl Texterm {
                 return;
             }
             Action::Quick => {
-                self.tree.query = Some(String::new());
-                ctx.memory_mut(|m| m.request_focus(Id::new("quick_query")));
+                self.finder = Some(ui::finder::Finder::open(
+                    ctx,
+                    &self.strings,
+                    &self.bindings,
+                    &self.project,
+                    &self.buffers,
+                    self.active,
+                ));
             }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
             Action::CompileOnSave => config.auto_compile_on_save = !config.auto_compile_on_save,
@@ -543,7 +549,7 @@ impl Texterm {
             || self.versions.is_some()
             || self.settings.is_some()
             || self.info.is_some()
-            || self.tree.query.is_some()
+            || self.finder.is_some()
             || self.pending.is_some()
             || self.notices.is_some()
     }
@@ -699,7 +705,7 @@ impl Texterm {
         }
         if self.settings.is_some()
             || self.info.is_some()
-            || self.tree.query.is_some()
+            || self.finder.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()
         {
