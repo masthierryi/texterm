@@ -83,11 +83,14 @@ fn stage(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    #[cfg(unix)]
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    let new_file = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(new_file_mode);
-    #[cfg(unix)]
-    builder.permissions(new_file);
+    builder.permissions(
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(new_file_mode),
+    );
+    #[cfg(not(unix))]
+    let builder = tempfile::Builder::new();
     let mut temporary = builder.tempfile_in(directory)?;
     #[cfg(unix)]
     if let Ok(replaced) = fs::metadata(path) {
