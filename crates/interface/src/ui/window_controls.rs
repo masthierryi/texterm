@@ -1,4 +1,8 @@
-use crate::{config::Config, i18n::Strings, theme};
+use crate::{
+    config::{Config, PinIndicator},
+    i18n::Strings,
+    theme,
+};
 use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 
 fn zone(rect: Rect) -> Rect {
@@ -15,28 +19,41 @@ fn slot_x(area: Rect, index: usize) -> f32 {
     area.left() + 11.5 + 23. * index as f32
 }
 
-fn paint_pin_backing(painter: &egui::Painter, center: Pos2, p: theme::Palette, strength: f32) {
+fn paint_pin_backing(
+    painter: &egui::Painter,
+    center: Pos2,
+    p: theme::Palette,
+    indicator: PinIndicator,
+    strength: f32,
+) {
     if strength <= 0. {
         return;
     }
-    let [r, g, b, _] = p.bg.to_array();
-    let is_dark = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.;
-    if is_dark {
-        for (radius, alpha) in [(10.5, 0.06), (8.0, 0.10), (5.5, 0.14)] {
-            painter.circle_filled(
-                center,
-                radius,
-                Color32::WHITE.gamma_multiply(alpha * strength),
-            );
+    match indicator {
+        PinIndicator::Glow => {
+            let [r, g, b, _] = p.bg.to_array();
+            let is_dark = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.;
+            if is_dark {
+                for (radius, alpha) in [(10.5, 0.06), (8.0, 0.10), (5.5, 0.14)] {
+                    painter.circle_filled(
+                        center,
+                        radius,
+                        Color32::WHITE.gamma_multiply(alpha * strength),
+                    );
+                }
+            } else {
+                let offset = center + vec2(0., 1.);
+                for (radius, alpha) in [(10.5, 0.08), (8.0, 0.12), (5.5, 0.16)] {
+                    painter.circle_filled(
+                        offset,
+                        radius,
+                        Color32::BLACK.gamma_multiply(alpha * strength),
+                    );
+                }
+            }
         }
-    } else {
-        let offset = center + vec2(0., 1.);
-        for (radius, alpha) in [(10.5, 0.08), (8.0, 0.12), (5.5, 0.16)] {
-            painter.circle_filled(
-                offset,
-                radius,
-                Color32::BLACK.gamma_multiply(alpha * strength),
-            );
+        PinIndicator::Circle => {
+            painter.circle_stroke(center, 9., (1.3, p.accent.gamma_multiply(strength)));
         }
     }
 }
@@ -90,12 +107,28 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     }
     let p = theme::palette(c);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "controls".into()));
-    // VS Code glyphs in Modern GUI, minimal dots in TUI.
-    let symbols = !ui_style.terminal_labels();
-    let colors = [p.accent, p.warning, p.environment, p.error];
-    for (i, label) in [&s.pin_symbol, &s.min_symbol, &s.max_symbol, &s.close_symbol]
-        .into_iter()
-        .enumerate()
+    let mac = c.window_controls_style == "mac";
+    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
+    let symbols = c.window_controls_style == "symbols"
+        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
+    let colors = if mac {
+        [
+            p.accent,
+            Color32::from_rgb(255, 190, 48),
+            Color32::from_rgb(48, 204, 86),
+            Color32::from_rgb(255, 93, 86),
+        ]
+    } else {
+        [p.accent, p.warning, p.environment, p.error]
+    };
+    for (i, label) in [
+        &s.pin_symbol,
+        &s.min_symbol,
+        if mac { &s.plus_symbol } else { &s.max_symbol },
+        &s.close_symbol,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let (x, opacity) = if i == 0 && c.always_on_top {
             (
@@ -113,7 +146,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
             ctx.animate_bool_with_time(egui::Id::new(("window_hover", i)), active == Some(i), 0.15);
         let scale = 0.85 + 0.15 * opacity;
         if i == 0 && c.always_on_top {
-            paint_pin_backing(&painter, center, p, reveal_t);
+            paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
         }
         // Custom styles may ship their own SVG icons for the window controls.
         let name = ["pin", "minimize", "maximize", "close"][i];
@@ -131,7 +164,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
         if !symbols {
             painter.circle_filled(
                 center,
-                scale * 4.5,
+                scale * if mac { 7. } else { 4.5 },
                 colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
                     if i == 0 && !c.always_on_top {
                         opacity * 0.55
@@ -141,14 +174,26 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
                 ),
             );
         }
-        if symbols {
-            let color = if i == 0 && c.always_on_top {
-                p.accent.lerp_to_gamma(p.fg, hover)
+        if symbols || mac {
+            let color = if mac {
+                Color32::BLACK
+            } else if i == 0 && c.always_on_top {
+                p.accent
             } else {
-                p.fg.lerp_to_gamma(colors[i], hover)
+                p.fg
             }
+            .lerp_to_gamma(
+                if mac {
+                    Color32::BLACK
+                } else if i == 0 && c.always_on_top {
+                    p.fg
+                } else {
+                    colors[i]
+                },
+                hover,
+            )
             .gamma_multiply(opacity);
-            if i == 0 {
+            if symbols && i == 0 {
                 painter.circle_stroke(
                     center,
                     3.5 * scale,
@@ -159,7 +204,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
                     center,
                     egui::Align2::CENTER_CENTER,
                     label,
-                    egui::FontId::monospace(15. * scale),
+                    egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
                     color,
                 );
             }
@@ -170,6 +215,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::PinIndicator;
 
     #[test]
     fn clicks_are_ready_during_controls_animation() {
@@ -292,15 +338,17 @@ mod tests {
         let c = Config {
             ui_style: crate::ui::styles::TUI.into(),
             always_on_top: true,
+            always_on_top_indicator: PinIndicator::Circle,
             ..Default::default()
         };
         let rest = render(&ctx, &c, None);
-        let rest_x = rest.last().unwrap().visual_bounding_rect().center().x;
+        assert_eq!(rest.len(), 1);
+        let rest_x = rest[0].visual_bounding_rect().center().x;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
         assert!((rest_x - slot_x(zone(rect), 3)).abs() < 0.5);
 
         let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
-        // The glow of the pin and 4 control dots.
-        assert_eq!(hovered.len(), 7);
+        // 1 circle stroke + 4 control dots.
+        assert_eq!(hovered.len(), 5);
     }
 }

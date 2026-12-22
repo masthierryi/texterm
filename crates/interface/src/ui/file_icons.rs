@@ -67,8 +67,14 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     }
 }
 
+/// The icon look from `icon_style`, following the interface style on `match`.
 pub fn resolve(c: &Config) -> IconStyle {
-    super::styles::active(c).icon_style()
+    match c.icon_style.as_str() {
+        "vector" => IconStyle::Vector,
+        "ascii" => IconStyle::Ascii,
+        "symbols" => IconStyle::Symbols,
+        _ => super::styles::active(c).icon_style(),
+    }
 }
 
 fn tint(kind: Kind, p: Palette) -> Color32 {
@@ -110,6 +116,26 @@ fn badge(s: &Strings, kind: Kind) -> &str {
     }
 }
 
+fn symbol(s: &Strings, kind: Kind) -> &str {
+    match kind {
+        Kind::FolderOpen => &s.folder_open,
+        Kind::FolderClosed => &s.folder_closed,
+        Kind::Tex => &s.icon_tex,
+        Kind::Package => &s.icon_style,
+        Kind::Bib => &s.icon_bib,
+        Kind::Pdf => &s.icon_pdf,
+        Kind::Image => &s.icon_image,
+        Kind::Vector => &s.icon_vector,
+        Kind::Markdown => &s.icon_markdown,
+        Kind::Text => &s.icon_text,
+        Kind::Config => &s.icon_config,
+        Kind::Code => &s.icon_code,
+        Kind::Archive => &s.icon_archive,
+        Kind::Build => &s.icon_build,
+        Kind::Other => &s.icon_other,
+    }
+}
+
 /// Width of the icon column: 16 pt glyphs, or three cells of `font`.
 pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) -> f32 {
     match style {
@@ -118,7 +144,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Vector => 16.,
+        IconStyle::Vector | IconStyle::Symbols => 16.,
     }
 }
 
@@ -141,6 +167,29 @@ pub fn paint(
                 badge(s, kind),
                 font.clone(),
                 color,
+            );
+        }
+        IconStyle::Symbols => {
+            let center = left + vec2(8., 0.);
+            let folder = matches!(kind, Kind::FolderOpen | Kind::FolderClosed);
+            if !folder {
+                painter.rect_stroke(
+                    Rect::from_center_size(center, vec2(16., 18.)),
+                    2.,
+                    Stroke::new(1., color.gamma_multiply(0.55)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let mut glyph = font.clone();
+            if !folder {
+                glyph.size = 11.;
+            }
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                symbol(s, kind),
+                glyph,
+                color.gamma_multiply(0.83),
             );
         }
         IconStyle::Vector => vector(painter, left - vec2(0., 8.), kind, color, s),
@@ -294,12 +343,17 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         ..Config::default()
     };
     assert_eq!(resolve(&modern), IconStyle::Vector);
+    let manual = Config {
+        icon_style: "symbols".into(),
+        ..modern
+    };
+    assert_eq!(resolve(&manual), IconStyle::Symbols);
     let ctx = egui::Context::default();
     let s = Strings::default();
     let p = crate::theme::palette(&tui);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        for style in [IconStyle::Vector, IconStyle::Ascii] {
+        for style in [IconStyle::Vector, IconStyle::Ascii, IconStyle::Symbols] {
             assert!(width(ui.painter(), style, &s, &font) >= 16.);
             for kind in [
                 Kind::FolderOpen,

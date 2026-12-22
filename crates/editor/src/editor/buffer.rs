@@ -57,6 +57,7 @@ pub struct DocumentBuffer {
     saved: Rope,
     pub dirty: bool,
     pub review_snapshot: bool,
+    pub(super) fold_options: super::folding::FoldOptions,
     pub(super) fold_cache: Option<(
         Rope,
         std::sync::Arc<std::collections::BTreeMap<usize, usize>>,
@@ -120,6 +121,7 @@ impl DocumentBuffer {
             dirty: false,
             review_snapshot: false,
             fold_cache: None,
+            fold_options: Default::default(),
             collapsed: Default::default(),
         }
     }
@@ -677,8 +679,9 @@ impl DocumentBuffer {
                 return;
             }
         }
-        let word =
-            text.chars().count() == 1 && text.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let word = config.undo_grouping == crate::config::UndoGrouping::Smart
+            && text.chars().count() == 1
+            && text.chars().all(|c| c.is_alphanumeric() || c == '_');
         // Replacing a selection starts a new undo step. Let the rest of
         // that word join it, keeping ordinary Vim insertion per character.
         let replacing = !self.selected().is_empty();
@@ -974,35 +977,42 @@ impl Indentation {
 
 #[test]
 fn typing_transactions() {
-    use crate::config::Config;
-    let config = Config {
-        indent_width: 2,
-        ..Default::default()
-    };
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
-    for s in ["🙂", " ", "ç", "ã", "é"] {
-        b.type_text(s, &config);
+    use crate::config::{Config, UndoGrouping};
+    for smart in [true, false] {
+        let config = Config {
+            indent_width: 2,
+            undo_grouping: if smart {
+                UndoGrouping::Smart
+            } else {
+                UndoGrouping::Character
+            },
+            ..Default::default()
+        };
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        for s in ["🙂", " ", "ç", "ã", "é"] {
+            b.type_text(s, &config);
+        }
+        b.undo();
+        assert_eq!(b.rope.to_string(), if smart { "🙂 " } else { "🙂 çã" });
+        b.redo();
+        b.enter(2);
+        b.undo();
+        assert_eq!(b.rope.to_string(), "🙂 çãé");
+        b.type_text("x", &config);
+        if let Some((_, time)) = &mut b.typing {
+            *time -= std::time::Duration::from_secs(1);
+        }
+        b.type_text("y", &config);
+        b.undo();
+        assert_eq!(b.rope.to_string(), "🙂 çãéx");
+        b.move_to(2, false);
+        b.move_to(b.len(), true);
+        for ch in ["é", "ç", "ã"] {
+            b.type_text(ch, &config);
+        }
+        b.undo();
+        assert_eq!(b.rope.to_string(), if smart { "🙂 çãéx" } else { "🙂 éç" });
     }
-    b.undo();
-    assert_eq!(b.rope.to_string(), "🙂 ");
-    b.redo();
-    b.enter(2);
-    b.undo();
-    assert_eq!(b.rope.to_string(), "🙂 çãé");
-    b.type_text("x", &config);
-    if let Some((_, time)) = &mut b.typing {
-        *time -= std::time::Duration::from_secs(1);
-    }
-    b.type_text("y", &config);
-    b.undo();
-    assert_eq!(b.rope.to_string(), "🙂 çãéx");
-    b.move_to(2, false);
-    b.move_to(b.len(), true);
-    for ch in ["é", "ç", "ã"] {
-        b.type_text(ch, &config);
-    }
-    b.undo();
-    assert_eq!(b.rope.to_string(), "🙂 çãéx");
 }
 fn is_list(scope: &Scope) -> bool {
     matches!(scope, Scope::Environment { name, .. } if matches!(name.as_str(), "itemize" | "enumerate"))

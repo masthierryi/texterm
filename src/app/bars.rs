@@ -316,7 +316,10 @@ impl Texterm {
                 ui.label(RichText::new(position));
             }
             if vim && let Some(command) = self.vim.pending_command() {
-                let color = crate::theme::palette(&self.config).fg.gamma_multiply(0.55);
+                let color = self.config.vim_showcmd_color.map_or_else(
+                    || crate::theme::palette(&self.config).fg.gamma_multiply(0.55),
+                    |[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a),
+                );
                 ui.label(
                     RichText::new(command)
                         .font(ui::help_modals::key_font(self.config.ui_font_size))

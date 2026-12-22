@@ -35,10 +35,6 @@ pub struct Snapshot {
 
 use crate::files::sha256_hex;
 
-const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(20 * 60);
-/// Older automatic versions beyond this many are removed. Pinned ones stay.
-pub const MAX_UNPINNED: usize = 200;
-
 impl Snapshot {
     // BTreeMap order, length-prefixed UTF-8 paths and fixed-width hashes of raw bytes.
     // Deriving this from the manifest works for old snapshots without reading blobs.
@@ -140,7 +136,7 @@ impl Sessions {
             self.active = None;
             return;
         };
-        let interval = SNAPSHOT_INTERVAL;
+        let interval = Duration::from_secs(u64::from(config.history_interval_mins.max(1)) * 60);
         let capture = match &self.active {
             Some((path, start)) if path == root => {
                 if let Some(wait) = interval.checked_sub(start.elapsed()) {
@@ -154,7 +150,7 @@ impl Sessions {
         self.worker
             .get_or_insert_with(|| Worker::start(ctx.clone()));
         self.active = Some((root.to_owned(), Instant::now()));
-        self.enqueue(capture, MAX_UNPINNED);
+        self.enqueue(capture, config.history_max_unpinned);
         ctx.request_repaint_after(interval);
     }
 

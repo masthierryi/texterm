@@ -27,7 +27,7 @@ use std::{
 
 #[derive(PartialEq)]
 struct DrawingKey {
-    left: bool,
+    left: [bool; 5],
     comment_opacity: f32,
     project_revision: u64,
     width: f32,
@@ -67,7 +67,7 @@ pub struct Card {
     drawing: Option<Arc<Drawing>>,
 }
 pub struct Style<'a> {
-    pub left: bool,
+    pub left: [bool; 5],
     pub palette: Palette,
     pub font: FontId,
     pub strings: &'a Strings,
@@ -426,13 +426,15 @@ impl Card {
         None
     }
     fn surface_alpha(&self, c: &crate::config::Config) -> f32 {
-        if matches!(
-            &*self.kind,
-            Kind::ListingBlock { .. } | Kind::FigureBlock { .. } | Kind::TikzPlaceholder { .. }
-        ) {
+        if c.fast_blocks_inherit
+            && matches!(
+                &*self.kind,
+                Kind::ListingBlock { .. } | Kind::FigureBlock { .. } | Kind::TikzPlaceholder { .. }
+            )
+        {
             c.window_opacity.min(0.5)
         } else {
-            c.window_opacity
+            c.block_alpha()
         }
     }
     pub fn paint(&self, ui: &Ui, rect: Rect, c: &crate::config::Config) {
@@ -597,8 +599,8 @@ struct Run {
     math: bool,
 }
 impl Builder<'_> {
-    fn left(&self) -> bool {
-        self.alignment.unwrap_or(self.style.left)
+    fn left(&self, index: usize) -> bool {
+        self.alignment.unwrap_or(self.style.left[index])
     }
     fn text(&self, mut job: LayoutJob, bold: bool) -> Run {
         job.keep_trailing_whitespace = true;
@@ -954,14 +956,17 @@ impl Builder<'_> {
                 author,
                 date,
             } => {
-                for (value, strong) in [(title, true), (author, false), (date, false)] {
+                for (i, (value, strong)) in [(title, true), (author, false), (date, false)]
+                    .into_iter()
+                    .enumerate()
+                {
                     if let Some(value) = value {
                         let left = if value.contains(r"\centering") {
                             false
                         } else if value.contains(r"\raggedright") {
                             true
                         } else {
-                            self.left()
+                            self.left(i + 1)
                         };
                         d.aligned(
                             self.flow(
@@ -1126,7 +1131,7 @@ impl Builder<'_> {
                     d.place(self.text(job, false).drawing, indent, y);
                 }
                 if let Some(label) = caption {
-                    d.aligned(self.body(&inline(label), inner), inner, self.left());
+                    d.aligned(self.body(&inline(label), inner), inner, self.left(4));
                 }
                 return d.bounded_frame(width, pad, p, px);
             }
@@ -1257,7 +1262,7 @@ impl Builder<'_> {
                     d.size.y += 4.;
                 }
                 let label = rich::caption(&s.figure_name, meta.number, caption, s);
-                d.aligned(self.body(&inline(&label), width), width, self.left());
+                d.aligned(self.body(&inline(&label), width), width, self.left(4));
             }
             _ => return self.rich_block(kind, width, meta),
         }
@@ -1433,7 +1438,7 @@ mod tests {
         let ctx = egui::Context::default();
         let strings = Strings::default();
         let style = Style {
-            left: false,
+            left: [false; 5],
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1568,6 +1573,9 @@ after child
             assert_eq!(card.surface_alpha(&config), 0.5);
             config.window_opacity = 0.35;
             assert_eq!(card.surface_alpha(&config), 0.35);
+            config.fast_blocks_inherit = false;
+            config.fast_blocks_opacity = 0.8;
+            assert_eq!(card.surface_alpha(&config), 0.8);
         }
     }
 
@@ -1583,7 +1591,7 @@ after child
         let mut cards = preview.cards(&b, &mut view).to_vec();
         let strings = Strings::default();
         let style = Style {
-            left: false,
+            left: [false; 5],
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1661,7 +1669,7 @@ next",
         let mut cache = highlight::Viewport::default();
         let strings = Strings::default();
         let style = Style {
-            left: false,
+            left: [false; 5],
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1736,7 +1744,7 @@ next",
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
         let style = Style {
-            left: false,
+            left: [false; 5],
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1787,7 +1795,7 @@ next",
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
         let style = Style {
-            left: false,
+            left: [false; 5],
             font: FontId::monospace(14.),
             palette: crate::theme::palette(&Default::default()),
             strings: &Strings::default(),
@@ -1863,7 +1871,7 @@ fn pictures_are_decoded_in_the_background() {
         .unwrap();
     let strings = Strings::default();
     let style = Style {
-        left: false,
+        left: [false; 5],
         comment_opacity: 0.45,
         project_revision: 0,
         files: &[],
