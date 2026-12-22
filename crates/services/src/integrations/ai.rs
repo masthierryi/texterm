@@ -318,12 +318,8 @@ impl Client {
             .iter()
             .map(|m| json!({"role":m.role,"content":m.content}))
             .collect();
-        let mut body = json!({"model": self.model, "messages":messages,
-            "max_tokens": if inline {60} else {2048}, "temperature":if inline {0.2} else {0.5}});
-        if inline {
-            body["stop"] = json!(["\n\n"]);
-        }
-        body
+        json!({"model": self.model, "messages":messages,
+            "max_tokens": if inline {400} else {2048}, "temperature":if inline {0.2} else {0.5}})
     }
 }
 
