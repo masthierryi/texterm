@@ -536,6 +536,23 @@ pub fn format(
         return None;
     }
     let selected = buffer.selected();
+    let is_bibliography = buffer
+        .path
+        .as_deref()
+        .and_then(std::path::Path::extension)
+        .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
+    if action == Action::SmartIndent && is_bibliography {
+        // A `.bib` file is tidied whole: fields aligned and in the usual order.
+        let text = buffer.rope().to_string().replace("\r\n", "\n");
+        let tidy = crate::bibtex::format(&text);
+        if tidy != text {
+            let cursor = buffer.cursor;
+            let tidy = tidy.replace('\n', buffer.newline());
+            buffer.replace(0..buffer.len(), &tidy);
+            buffer.move_to(cursor.min(buffer.len()), false);
+        }
+        return None;
+    }
     if action == Action::SmartIndent {
         let range = if selected.is_empty() {
             0..buffer.len()
@@ -1126,4 +1143,14 @@ mod tests {
             Outcome::Action(Action::Settings)
         ));
     }
+}
+
+#[test]
+fn smart_indent_tidies_a_bibliography() {
+    let text = "@book{a,year=1984,\r\nauthor={Ação}}\r\n";
+    let path = Some("refs.bib".into());
+    let mut buffer = DocumentBuffer::new(path, BufferKind::Tex, text);
+    format(&mut buffer, Action::SmartIndent, &Config::default());
+    let tidy = "@book{a,\r\n  author = {Ação},\r\n  year   = 1984,\r\n}\r\n";
+    assert_eq!(buffer.rope().to_string(), tidy);
 }
