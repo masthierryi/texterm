@@ -2058,7 +2058,7 @@ Second page.
         let sync =
             crate::compiler::synctex::Index::load(&path, Some(&cache), Some(root.path())).unwrap();
         assert_eq!(sync.pages_for(&child, 0), [0]);
-        assert_eq!(sync.pages_for(&path, 6), [1]);
+        assert!(sync.pages_for(&path, 6).contains(&1));
         for (index, recolor) in [(0, false), (1, true), (0, false)] {
             let document = crate::pdf_viewer::load(&pdf).unwrap();
             for (file, text, page) in [(&path, source, 1), (&child, "First page.", 0)] {

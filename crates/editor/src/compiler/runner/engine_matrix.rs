@@ -202,7 +202,7 @@ fn engine_matrix_thesis_benchmark() {
         include_str!("../../../../../examples/thesis_benchmark/main.tex"),
     );
     project.cache.root =
-        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/thesis_benchmark"));
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/thesis_benchmark"));
     let mut mismatch = recipe("lualatex", Some("biber"), true);
     mismatch.recipes[0].steps.truncate(3);
     let err = project.build(&mismatch).err().unwrap().to_string();

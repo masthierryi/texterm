@@ -178,6 +178,24 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     Some(source.split_at(cut))
 }
 
+/// LuaLaTeX keeps its Unicode tables in bytecode and reads them only outside
+/// INITEX. Classes such as memoir and abntex2 need them while the format is
+/// made, so load them by hand and leave the bytecode for the next run.
+const LUA_TABLES: &str = r"\directlua{
+  local token_name = '@expl@luadata@bytecode'
+  local register = token.create(token_name).index
+  local tables = register and lua.bytecode[register]
+  if tables then
+    local real = status
+    status = setmetatable({ini_version = false}, {__index = real})
+    package.loaded['expl3'] = nil
+    require('expl3')
+    status = real
+    lua.bytecode[register] = tables
+  end
+}
+";
+
 fn dump_input(head: &str, engine: &str) -> String {
     let mut input = if matches!(engine, "xelatex" | "lualatex") {
         // XeTeX cannot dump native fonts and LuaTeX loses their shaping data.
@@ -195,6 +213,9 @@ fn dump_input(head: &str, engine: &str) -> String {
             r#"\directlua{if luatexbase.in_callback("pre_dump","ltx.luadata") then luatexbase.remove_from_callback("pre_dump","ltx.luadata") end}"#,
         );
         input.push('\n');
+    }
+    if engine == "lualatex" {
+        input.insert_str(0, LUA_TABLES);
     }
     if matches!(engine, "lualatex" | "xelatex") {
         input.push_str("\\RequirePackage{expl3}\n");
@@ -245,7 +266,7 @@ pub(super) fn prepare(
             split(source.trim_start_matches('\u{feff}'), &engine, tikz).ok_or_else(unsupported)?;
         let input = dump_input(head, &engine);
         let executable = cache.tools.command(&step.program);
-        let seed = format!("v5\0{:?}\0{input}", executable.get_program());
+        let seed = format!("v6\0{:?}\0{input}", executable.get_program());
         let hash = sha256_hex(seed.as_bytes());
         let job = format!("preamble_{}", &hash[..24]);
         let path = cache.directory.join(format!("{job}.fmt"));
