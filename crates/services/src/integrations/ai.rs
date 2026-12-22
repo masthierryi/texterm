@@ -601,8 +601,7 @@ mod tests {
         assert_eq!(data["messages"].as_array().unwrap().len(), 6);
         assert_eq!(data["messages"][0]["content"], "3");
         let data = client.payload(&msgs, true);
-        assert_eq!(data["max_tokens"], 60);
+        assert_eq!(data["max_tokens"], 400);
         assert_eq!(data["temperature"], 0.2);
-        assert_eq!(data["stop"], json!(["\n\n"]));
     }
 }

@@ -729,13 +729,16 @@ impl Tree {
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
                 super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
+                // A picture carries the mark on its corner, a word before it.
+                let is_word = matches!(icons, super::styles::IconStyle::Ascii);
+                let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);
                 if p.manual_main_tex.as_ref() == Some(path) {
-                    let pin = pos + egui::vec2(6., -6.);
+                    let pin = pos + corner;
                     ui.painter().circle_filled(pin, 3., colors.accent);
                     ui.painter()
                         .line_segment([pin, pin + egui::vec2(0., 7.)], (1.5, colors.accent));
                 } else if p.main_tex.as_ref() == Some(path) {
-                    let badge = pos + egui::vec2(6., -6.);
+                    let badge = pos + corner;
                     let ground = if has_shell { colors.panel } else { colors.bg };
                     ui.painter().circle_filled(badge, 4.5, ground);
                     ui.painter().text(

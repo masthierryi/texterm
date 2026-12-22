@@ -203,6 +203,7 @@ impl UiStyle for Tui {
         egui::Frame::popup(style)
             .fill(style.visuals.window_fill)
             .stroke((1., p.border))
+            .inner_margin(10)
             .corner_radius(0)
             .shadow(egui::Shadow::NONE)
     }
