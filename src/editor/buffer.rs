@@ -1,4 +1,4 @@
-use crate::sync::contract::fragment_lf;
+use crate::line_endings::fragment_lf;
 use regex::Regex;
 use ropey::Rope;
 use std::{fs, io, ops::Range, path::PathBuf, sync::LazyLock};
@@ -15,7 +15,7 @@ pub enum BufferKind {
     Recipes,
 }
 
-pub use crate::sync::contract::LineEnding;
+pub use crate::line_endings::LineEnding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MutationOrigin {
@@ -991,7 +991,7 @@ fn is_list(scope: &Scope) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::contract::normalize_source_lf;
+    use crate::line_endings::normalize_source_lf;
 
     #[test]
     fn canonical_mutations_replay_across_edits_and_snapshots() {

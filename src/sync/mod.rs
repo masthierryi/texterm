@@ -1,210 +1,166 @@
-pub mod aligner;
-pub use aligner::fallback;
+//! Double-click jumps between the source and the PDF, on top of SyncTeX.
 pub(crate) mod build_state;
-pub mod contract;
 pub mod paths;
-pub mod pdf_words;
-pub mod projector;
 pub mod remap;
-pub mod synctex_parser;
 
 use crate::{
     compiler::synctex::{self, Destination, Index},
     editor::buffer::{BufferKind, DocumentBuffer},
+    line_endings::normalize_source_lf,
 };
-use aligner::Aligner;
-pub use contract::*;
-use std::{io, ops::Range, path::Path};
+use std::{
+    io,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
-pub(crate) fn legacy_span(
+/// Where a PDF word lives in the source. `chars` indexes the editor rope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceHit {
+    pub file: PathBuf,
+    pub chars: Range<usize>,
+    /// The source changed after the PDF was built.
+    pub is_stale: bool,
+    pub has_errors: bool,
+}
+
+/// PDF to source. The first buffer is the document on screen.
+pub fn find_source(
+    index: Option<&Index>,
+    target: &Destination,
+    buffers: &[DocumentBuffer],
+    main: Option<&Path>,
+) -> io::Result<Option<SourceHit>> {
+    let open_buffer = |path: &Path| {
+        buffers.iter().find(|buffer| {
+            buffer.kind == BufferKind::Tex
+                && buffer
+                    .path
+                    .as_deref()
+                    .is_some_and(|open| paths::same_source(open, path))
+        })
+    };
+    if let Some(index) = index
+        && let Some((path, line, column)) = index.inverse(target)
+        && path.is_file()
+    {
+        let from_disk;
+        let buffer = match open_buffer(&path) {
+            Some(buffer) => buffer,
+            None => {
+                from_disk = DocumentBuffer::open(path, BufferKind::Tex)?;
+                &from_disk
+            }
+        };
+        let (chars, is_stale) = locate_word(index, buffer, target, line, column);
+        return Ok(buffer.path.clone().map(|file| SourceHit {
+            file,
+            chars,
+            is_stale,
+            has_errors: index.has_errors,
+        }));
+    }
+    // No usable map: accept the word only where its neighbors match too.
+    let search = |buffer: &DocumentBuffer| {
+        let chars = synctex::context_span(buffer, None, &target.word, &target.neighbors)?;
+        Some(SourceHit {
+            file: buffer.path.clone()?,
+            chars,
+            is_stale: buffer.dirty,
+            has_errors: false,
+        })
+    };
+    let current = buffers.first();
+    if let Some(hit) = current.and_then(search) {
+        return Ok(Some(hit));
+    }
+    let Some(path) = main.filter(|main| Some(*main) != current.and_then(|b| b.path.as_deref()))
+    else {
+        return Ok(None);
+    };
+    Ok(match open_buffer(path) {
+        Some(buffer) => search(buffer),
+        None => DocumentBuffer::open(path.to_owned(), BufferKind::Tex)
+            .ok()
+            .as_ref()
+            .and_then(search),
+    })
+}
+
+/// The word near `line`, plus whether the buffer moved on since the build.
+fn locate_word(
     index: &Index,
     buffer: &DocumentBuffer,
     target: &Destination,
     line: usize,
     column: Option<usize>,
-) -> (Range<usize>, bool, SyncLayer) {
+) -> (Range<usize>, bool) {
     let path = buffer.path.as_deref().unwrap_or(Path::new(""));
-    let refine = |b: &DocumentBuffer| {
-        let col = column.or_else(|| {
-            index.estimated_column(target, path, line, b.rope().get_line(line)?.len_chars())
+    let refine = |buffer: &DocumentBuffer| {
+        let column = column.or_else(|| {
+            let line_length = buffer.rope().get_line(line)?.len_chars();
+            index.estimated_column(target, path, line, line_length)
         });
-        synctex::refine(b, line, col, &target.word, &target.neighbors)
+        synctex::refine(buffer, line, column, &target.word, &target.neighbors)
     };
-    if let Some(snapshot) = index.sources.get(path) {
-        let map = snapshot.compare(buffer.rope());
-        if map.is_stale {
-            let old = DocumentBuffer::new(None, BufferKind::Tex, &snapshot.text);
-            let hit = map.to_live(refine(&old));
-            let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
-            let pos = |i| offsets.to_editor_char_offset(i).unwrap_or(buffer.len());
-            let start = pos(hit.chars.start);
-            let end = if hit.confidence == 0. {
-                start
-            } else {
-                pos(hit.chars.end)
-            };
-            return (start..end, true, SyncLayer::DiffRemapped);
-        }
-        return (refine(buffer), false, SyncLayer::SyncTexBox);
+    let Some(snapshot) = index.sources.get(path) else {
+        return (refine(buffer), index.stale_for(path) || buffer.dirty);
+    };
+    let changes = snapshot.compare(buffer.rope());
+    if !changes.is_stale {
+        return (refine(buffer), false);
     }
-    (
-        refine(buffer),
-        index.stale_for(path) || buffer.dirty,
-        SyncLayer::SyncTexBox,
+    // Find the word in the text that was compiled, then follow the edits.
+    let compiled = DocumentBuffer::new(None, BufferKind::Tex, &snapshot.text);
+    let moved = changes.to_live(refine(&compiled));
+    let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
+    let to_editor = |lf| offsets.to_editor_char_offset(lf).unwrap_or(buffer.len());
+    let start = to_editor(moved.chars.start);
+    let end = if moved.confidence == 0. {
+        start
+    } else {
+        to_editor(moved.chars.end)
+    };
+    (start..end, true)
+}
+
+/// Source to PDF.
+pub(crate) fn find_in_pdf(
+    index: &Index,
+    buffer: &DocumentBuffer,
+    (line, column, line_length, word): (usize, usize, usize, String),
+) -> Option<Destination> {
+    let path = buffer.path.as_deref()?;
+    let Some(snapshot) = index.sources.get(path) else {
+        return index.forward(path, line, column, line_length, word);
+    };
+    let changes = snapshot.compare(buffer.rope());
+    if !changes.is_stale {
+        return index.forward(path, line, column, line_length, word);
+    }
+    let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
+    let start = offsets.from_editor_char_offset(buffer.rope().line_to_char(line) + column)?;
+    let moved = changes.to_snapshot(start..start + word.chars().count());
+    if moved.confidence == 0. {
+        return None;
+    }
+    let compiled = ropey::Rope::from_str(&snapshot.text);
+    index.forward(
+        path,
+        moved.line,
+        moved.chars.start - compiled.line_to_char(moved.line),
+        compiled.line(moved.line).len_chars(),
+        compiled.slice(moved.chars).to_string(),
     )
 }
 
-pub(crate) fn legacy_forward(
-    index: &Index,
-    buffer: &DocumentBuffer,
-    (line, column, len, word): (usize, usize, usize, String),
-) -> Option<Destination> {
-    let path = buffer.path.as_deref()?;
-    if let Some(snapshot) = index.sources.get(path) {
-        let map = snapshot.compare(buffer.rope());
-        if map.is_stale {
-            let offsets = normalize_source_lf(&buffer.rope().to_string()).1;
-            let start =
-                offsets.from_editor_char_offset(buffer.rope().line_to_char(line) + column)?;
-            let hit = map.to_snapshot(start..start + word.chars().count());
-            if hit.confidence == 0. {
-                return None;
-            }
-            let old = ropey::Rope::from_str(&snapshot.text);
-            let col = hit.chars.start - old.line_to_char(hit.line);
-            return index.forward(
-                path,
-                hit.line,
-                col,
-                old.line(hit.line).len_chars(),
-                old.slice(hit.chars).to_string(),
-            );
-        }
-    }
-    index.forward(path, line, column, len, word)
-}
-
-pub enum SyncIndex<'a> {
-    Legacy(Option<&'a Index>),
-    V2(&'a Aligner),
-}
-
-impl<'a> From<Option<&'a Index>> for SyncIndex<'a> {
-    fn from(index: Option<&'a Index>) -> Self {
-        Self::Legacy(index)
-    }
-}
-
-impl SyncEngineMode {
-    /// Headless inverse search. The first buffer is the current TeX source.
-    /// Supply the same index and main path as the viewer, including cached builds.
-    /// Pass a prepared V2 index for repeated queries. Its source revisions
-    /// must match the editor buffers. Preparation includes PDF extraction.
-    pub fn resolve<'a>(
-        self,
-        index: impl Into<SyncIndex<'a>>,
-        target: &Destination,
-        buffers: &[DocumentBuffer],
-        main: Option<&Path>,
-        has_errors: bool,
-    ) -> io::Result<Option<SyncResult>> {
-        let index = match (self, index.into()) {
-            (Self::Legacy, SyncIndex::Legacy(index)) => index,
-            (Self::V2, SyncIndex::V2(prepared)) => {
-                return Ok(prepared.inverse(target.page, target.point, has_errors));
-            }
-            (Self::V2, SyncIndex::Legacy(_)) => {
-                let Some(main) = main else { return Ok(None) };
-                return Ok(Aligner::load(main, buffers)?.inverse(
-                    target.page,
-                    target.point,
-                    has_errors,
-                ));
-            }
-            (Self::Legacy, SyncIndex::V2(_)) => return Err(io::ErrorKind::InvalidInput.into()),
-        };
-        let open = |path: &Path| {
-            buffers.iter().find(|b| {
-                b.kind == BufferKind::Tex
-                    && b.path
-                        .as_deref()
-                        .is_some_and(|p| paths::same_source(p, path))
-            })
-        };
-        let result = |buffer: &DocumentBuffer, span: Range<usize>, stale: bool, layer| {
-            let (source, map) = normalize_source_lf(&buffer.rope().to_string());
-            let char_start = map.from_editor_char_offset(span.start)?;
-            let char_end = map.from_editor_char_offset(span.end)?;
-            Some(SyncResult {
-                file: buffer.path.clone()?,
-                line: source
-                    .chars()
-                    .take(char_start)
-                    .filter(|&c| c == '\n')
-                    .count(),
-                char_start,
-                char_end,
-                precision: if span.is_empty() {
-                    PrecisionLevel::Line
-                } else {
-                    PrecisionLevel::WordApprox
-                },
-                // Legacy provides no calibrated score.
-                confidence: 0.0,
-                layer,
-                is_stale: stale,
-
-                has_errors,
-                candidates: Vec::new(),
-            })
-        };
-        if let Some(index) = index
-            && let Some((path, line, column)) = index.inverse(target)
-            && path.is_file()
-        {
-            let disk;
-            let buffer = match open(&path) {
-                Some(b) => b,
-                None => {
-                    disk = DocumentBuffer::open(path.clone(), BufferKind::Tex)?;
-                    &disk
-                }
-            };
-            let (span, stale, layer) = legacy_span(index, buffer, target, line, column);
-            let mut hit = result(buffer, span, stale, layer);
-            if let Some(hit) = &mut hit {
-                hit.has_errors |= index.has_errors;
-            }
-            return Ok(hit);
-        }
-        let search = |b: &DocumentBuffer| {
-            let span = synctex::context_span(b, None, &target.word, &target.neighbors)?;
-            result(b, span, b.dirty, SyncLayer::Fallback)
-        };
-        let current = buffers.first();
-        if let Some(hit) = current.and_then(search) {
-            return Ok(Some(hit));
-        }
-        let Some(path) = main.filter(|p| Some(*p) != current.and_then(|b| b.path.as_deref()))
-        else {
-            return Ok(None);
-        };
-        Ok(match open(path) {
-            Some(b) => search(b),
-            None => DocumentBuffer::open(path.to_owned(), BufferKind::Tex)
-                .ok()
-                .as_ref()
-                .and_then(search),
-        })
-    }
-}
-
 #[test]
-fn legacy_inverse_uses_index_and_returns_lf_chars() {
+fn jumps_follow_edits_made_after_the_build() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tex");
-    std::fs::write(&path, "\u{feff}ç ã é 😀\r\nalpha beta").unwrap();
+    let first_line = "\u{feff}ç ã é 😀\r\n";
+    std::fs::write(&path, format!("{first_line}alpha beta")).unwrap();
     let file = std::fs::File::create(path.with_extension("synctex.gz")).unwrap();
     let mut writer = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     writeln!(
@@ -215,34 +171,24 @@ fn legacy_inverse_uses_index_and_returns_lf_chars() {
     writer.finish().unwrap();
     let index = Index::load(&path, None, None).unwrap();
     let target = index.forward(&path, 1, 0, 10, "alpha".into()).unwrap();
-    let hit = SyncEngineMode::default()
-        .resolve(Some(&index), &target, &[], None, true)
+    let hit = find_source(Some(&index), &target, &[], None)
         .unwrap()
         .unwrap();
+    let start = first_line.chars().count();
     assert_eq!(hit.file, path);
-    assert_eq!((hit.line, hit.char_start, hit.char_end), (1, 8, 13));
-    assert_eq!(hit.layer, SyncLayer::SyncTexBox);
-    assert!(hit.has_errors);
+    assert_eq!(hit.chars, start..start + 5);
     let mut buffer = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
     buffer.replace(1..1, &"alpha beta\r\n".repeat(8));
-    let moved = SyncEngineMode::Legacy
-        .resolve(
-            Some(&index),
-            &target,
-            std::slice::from_ref(&buffer),
-            None,
-            false,
-        )
+    let moved = find_source(Some(&index), &target, std::slice::from_ref(&buffer), None)
         .unwrap()
         .unwrap();
-    assert_eq!(moved.line, 9);
-    assert_eq!(moved.layer, SyncLayer::DiffRemapped);
+    assert_eq!(buffer.rope().char_to_line(moved.chars.start), 9);
     assert!(moved.is_stale);
     let word = synctex::word_at(&buffer, buffer.rope().line_to_char(9)).unwrap();
     assert_eq!(
-        legacy_forward(&index, &buffer, word).unwrap().point,
+        find_in_pdf(&index, &buffer, word).unwrap().point,
         target.point
     );
     let inserted = synctex::word_at(&buffer, buffer.rope().line_to_char(3)).unwrap();
-    assert!(legacy_forward(&index, &buffer, inserted).is_none());
+    assert!(find_in_pdf(&index, &buffer, inserted).is_none());
 }

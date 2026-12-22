@@ -46,7 +46,6 @@
 - [x] Text selection
 - [x] Theme-synced duotone recoloring and transparency
 - [x] Double-click bidirectional word-level SyncTeX
-- [x] Optional V2 SyncTeX engine (selection-aware, cross-file, fallbacks)
 - [x] Background page prefetching
 - [ ] PDF viewer in a separate window (multi-monitor)
 

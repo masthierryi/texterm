@@ -214,7 +214,7 @@ fn conflict_abort_then_choose_local_or_remote_preserves_history() {
         let mut plan = pair.local.compare(MAIN.into()).unwrap();
         assert_eq!(
             plan.document.line_ending,
-            crate::sync::contract::LineEnding::Crlf
+            crate::line_endings::LineEnding::Crlf
         );
         assert!(!plan.revision.stages[1].as_ref().unwrap().contains(&13));
         assert!(pair.local.resolve(&plan).is_err());

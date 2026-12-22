@@ -13,6 +13,7 @@ pub mod history;
 mod i18n;
 mod integrations;
 mod keybinds;
+mod line_endings;
 mod pdf_viewer;
 mod preview;
 mod project;

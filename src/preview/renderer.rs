@@ -1383,16 +1383,16 @@ mod tests {
 
     #[test]
     fn fast_sync_unfolds_and_roundtrips_accent_boundaries() {
-        use crate::sync::normalize_source_lf;
+        use crate::line_endings::normalize_source_lf;
         let raw = "\u{feff}ç ã é 🙂\r\n\\section{Start}\r\nantes \\c{c}\\~ao depois\r\n\r\nend";
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
         let (lf, map) = normalize_source_lf(raw);
-        let token = crate::sync::projector::project_band(&lf, 0..lf.chars().count())
-            .into_iter()
-            .find(|t| t.folded_key == "cao")
-            .unwrap();
-        let span = map.to_editor_char_offset(token.raw_char_start).unwrap()
-            ..map.to_editor_char_offset(token.raw_char_end).unwrap();
+        let word = r"\c{c}\~ao";
+        let word_start = lf[..lf.find(word).unwrap()].chars().count();
+        let span = map.to_editor_char_offset(word_start).unwrap()
+            ..map
+                .to_editor_char_offset(word_start + word.chars().count())
+                .unwrap();
         b.seed_shared_text("accent-review").unwrap();
         b.create_review(span.clone(), "check accent").unwrap();
         let anchored = b.reviews().pop().unwrap().span.unwrap();
@@ -1414,10 +1414,7 @@ mod tests {
             for i in [range.start, range.end] {
                 let pos = span.start + i;
                 assert_eq!(view.source(view.visible(pos)), pos);
-                assert_eq!(
-                    map.from_editor_char_offset(pos),
-                    Some(token.raw_char_start + i)
-                );
+                assert_eq!(map.from_editor_char_offset(pos), Some(word_start + i));
             }
         }
     }

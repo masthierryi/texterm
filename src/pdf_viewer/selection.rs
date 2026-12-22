@@ -231,13 +231,12 @@ impl PdfView {
                     } else {
                         self.selection = None;
                         if input.pointer.button_double_clicked(PointerButton::Primary)
-                            && let Some((target, start, click)) = self.clicked_word(pos)
+                            && let Some((target, start)) = self.clicked_word(pos)
                         {
                             self.selection = Some((
                                 (target.page, start),
                                 (target.page, start + target.word.chars().count() - 1),
                             ));
-                            self.click_point = Some(click);
                             self.inverse = Some(target);
                         }
                     }
@@ -322,10 +321,9 @@ impl PdfView {
                     self.copy_selection(ui.ctx(), a, b);
                     ui.close();
                 }
-                if let Some((target, _, click)) = self.clicked_word(pos)
+                if let Some((target, _)) = self.clicked_word(pos)
                     && row(ui, &s.source, "", None).clicked()
                 {
-                    self.click_point = Some(click);
                     action = Some(ViewerEvent::Inverse(target));
                 }
                 ui.separator();
@@ -394,7 +392,7 @@ impl PdfView {
         }
     }
 
-    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize, Pos2)> {
+    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize)> {
         let (rect, _, page) = self
             .displayed
             .iter()
@@ -412,13 +410,6 @@ impl PdfView {
                 a.0.distance_sq_to_pos(relative.to_pos2())
                     .total_cmp(&b.0.distance_sq_to_pos(relative.to_pos2()))
             })?;
-        // The picker accepts a two-point margin, but V2 requires an actual
-        // glyph hit. Keep interior clicks (including wrapped halves) intact.
-        let click = if bounds.contains(relative.to_pos2()) {
-            relative
-        } else {
-            bounds.center().to_vec2()
-        };
         let point = pos2(bounds.center().x * size.x, bounds.bottom() * size.y);
         let glyphs = self.text.get(page)?;
         let before = words(&glyphs[..start])
@@ -437,7 +428,6 @@ impl PdfView {
                 neighbors: [before, after],
             },
             start,
-            (click * size).to_pos2(),
         ))
     }
     pub fn navigate(&mut self, source: Option<PathBuf>, target: Destination) {
@@ -445,8 +435,7 @@ impl PdfView {
         self.motion = 0.;
         self.menu = None;
         self.pulse = None;
-        self.quads.clear();
-        self.review = None;
+        self.sync_message = None;
         self.subtle = false;
         self.jump = Some(target);
     }
@@ -470,26 +459,24 @@ impl PdfView {
         let Some(glyphs) = self.text.get(&target.page) else {
             return Vec2::ZERO;
         };
-        let bounds = self.quads.first().copied().unwrap_or_else(|| {
-            words(glyphs)
-                .filter(|(_, word, _)| word.eq_ignore_ascii_case(&target.word))
-                .min_by(|(a, _, _), (b, _, _)| {
-                    let score = |r: Rect| {
-                        let delta = r.center().to_vec2() * size - target.point.to_vec2();
-                        delta.x.abs() + delta.y.abs() * 5.
-                    };
-                    score(*a).total_cmp(&score(*b))
-                })
-                .map_or_else(
-                    || {
-                        Rect::from_center_size(
-                            (target.point.to_vec2() / size).to_pos2(),
-                            vec2(0.01, 0.015),
-                        )
-                    },
-                    |p| p.0,
-                )
-        });
+        let bounds = words(glyphs)
+            .filter(|(_, word, _)| word.eq_ignore_ascii_case(&target.word))
+            .min_by(|(a, _, _), (b, _, _)| {
+                let score = |r: Rect| {
+                    let delta = r.center().to_vec2() * size - target.point.to_vec2();
+                    delta.x.abs() + delta.y.abs() * 5.
+                };
+                score(*a).total_cmp(&score(*b))
+            })
+            .map_or_else(
+                || {
+                    Rect::from_center_size(
+                        (target.point.to_vec2() / size).to_pos2(),
+                        vec2(0.01, 0.015),
+                    )
+                },
+                |p| p.0,
+            );
         let offset = |i: usize| {
             if continuous {
                 self.offsets[i] * zoom + i as f32 * GAP
@@ -538,19 +525,12 @@ impl PdfView {
             if let Some((rect, _, _)) = self.displayed.iter().find(|(_, _, p)| *p == page) {
                 let screen =
                     RectTransform::from_to(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), *rect);
-                let rects = if self.quads.is_empty() {
-                    std::slice::from_ref(&bounds)
-                } else {
-                    &self.quads
-                };
                 let alpha = if self.subtle { 70. } else { 155. };
-                for &r in rects {
-                    painter.rect_filled(
-                        screen.transform_rect(r),
-                        2.,
-                        Color32::from_rgba_unmultiplied(255, 187, 38, (alpha * remaining) as u8),
-                    );
-                }
+                painter.rect_filled(
+                    screen.transform_rect(bounds),
+                    2.,
+                    Color32::from_rgba_unmultiplied(255, 187, 38, (alpha * remaining) as u8),
+                );
             }
             ui.ctx().request_repaint();
         }
@@ -608,53 +588,10 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
         0,
     ));
     view.text.insert(0, glyphs);
-    let (target, start, _) = view.clicked_word(pos2(85., 76.)).unwrap();
+    let (target, start) = view.clicked_word(pos2(85., 76.)).unwrap();
     assert_eq!(target.word, "two");
     assert!((target.point.x - 192.).abs() < 0.01);
     assert!(start > 0);
-}
-
-#[test]
-fn primeiro_wrapped_item() {
-    let engine = crate::sync::aligner::tests::fixture(
-        "• Primeiro item com hifenização automática em uma palavra longa como incompreensibili-\ndade e descaracterização para forçar quebra de linha.",
-        "(2,3:10,10:450,8,0\n(2,2:10,10:0,4,0\nx2,2:10,10\n)\nx2,2:50,10\ng2,2:55,10\nx2,2:75,10\n)\n",
-        concat!(
-            "\\begin{itemize}\r\n",
-            r"  \item Primeiro item com hifeniza\c{c}\~ao autom\'atica em uma palavra longa como incompreensibilidade e descaracteriza\c{c}\~ao para for\c{c}ar quebra de linha.",
-            "\r\n\\end{itemize}"
-        ),
-    );
-    let mut view = PdfView::default();
-    let size = vec2(200., 100.);
-    view.sizes.push(size);
-    view.displayed.push((
-        Rect::from_min_size(Pos2::ZERO, size),
-        Context::default().load_texture(
-            "page",
-            egui::ColorImage::filled([1, 1], Color32::WHITE),
-            Default::default(),
-        ),
-        0,
-    ));
-    view.text.insert(
-        0,
-        "• Primeiro"
-            .chars()
-            .enumerate()
-            .map(|(i, ch)| Glyph {
-                ch,
-                bounds: Rect::from_min_size(pos2(i as f32 * 0.025, 0.02), vec2(0.025, 0.08)),
-            })
-            .collect(),
-    );
-    // A double-click just inside the viewer's two-point picking margin.
-    let pos = pos2(9., 6.);
-    let (target, _, click) = view.clicked_word(pos).unwrap();
-    assert_eq!(target.word, "Primeiro");
-    let hit = engine.inverse(0, click, false).unwrap();
-    assert_eq!(hit.precision, crate::sync::PrecisionLevel::ExactSourceSpan);
-    assert_eq!((hit.line, hit.char_start, hit.char_end), (1, 24, 32));
 }
 
 #[test]
@@ -833,10 +770,6 @@ fn copy_spans_pages_and_keeps_unicode() {
     }
     assert_eq!(view.selected_text((0, 1), (1, 1)), "bc\nα\nβc");
 }
-
-#[cfg(test)]
-#[path = "../../tests/sync_bench/host.rs"]
-mod sync_bench;
 
 #[cfg(test)]
 pub(crate) fn verify_text(
