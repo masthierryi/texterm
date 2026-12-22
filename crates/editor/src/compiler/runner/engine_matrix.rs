@@ -205,12 +205,8 @@ fn engine_matrix_thesis_benchmark() {
         Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/thesis_benchmark"));
     let mut mismatch = recipe("lualatex", Some("biber"), true);
     mismatch.recipes[0].steps.truncate(3);
-    let err = project.build(&mismatch).err().unwrap().to_string();
-    assert!(
-        err.contains("main.bcf") && err.contains("BibTeX recipe"),
-        "{err}"
-    );
-    assert!(!project.cache.source.with_extension("pdf").exists());
+    let (_, report) = project.build(&mismatch).unwrap();
+    assert!(report.log.contains("needs bibtex"), "{}", report.log);
     project.check(&recipe("lualatex", Some("bibtex"), true), true);
     let bbl = project.artifact("bbl");
     for key in ["knuth1984", "burden2011"] {
@@ -294,12 +290,13 @@ fn engine_matrix_switch_and_edit() {
     let mut builtin = Config::default();
     assert_eq!(builtin.selected_recipe().steps.len(), 1);
     builtin.active_recipe = builtin.recipes[1].name.clone();
-    let err = project.build(&builtin).err().unwrap().to_string();
-    assert!(err.contains("BibTeX recipe"), "{err}");
+    // The Biber recipe runs BibTeX when that is what the document uses.
+    let (ok, report) = project.build(&builtin).unwrap();
+    assert!(ok && report.log.contains("needs bibtex"), "{}", report.log);
     project.check(&classic, true);
     fs::write(&project.cache.source, MODERN).unwrap();
-    let err = project.build(&classic).err().unwrap().to_string();
-    assert!(err.contains("Biber recipe"), "{err}");
+    let (ok, report) = project.build(&classic).unwrap();
+    assert!(ok && report.log.contains("needs biber"), "{}", report.log);
     project.check(&builtin, true);
     assert!(project.artifact("bbl").contains("Primeiro"));
     assert!(!project.check(&builtin, true).steps.contains(&2));
@@ -345,5 +342,49 @@ fn engine_matrix_halts_on_errors() {
             report.diagnostics
         );
         assert!(!project.cache.source.with_extension("pdf").exists());
+    }
+}
+
+/// A recipe made for another document, and none at all.
+#[test]
+#[ignore = "Requires pdfLaTeX, LuaLaTeX, BibTeX, biblatex and Biber"]
+fn engine_matrix_any_recipe_follows_the_document() {
+    let plain = "\\documentclass{article}\\begin{document}Ação sem bibliografia.\\end{document}";
+    let unicode = "\\documentclass{article}\\usepackage{fontspec}\\usepackage{imakeidx}\\makeindex\\begin{document}Ação.\\end{document}";
+    let index = "\\documentclass{article}\\usepackage{makeidx}\\makeindex\\begin{document}Ação\\index{acao}.\\printindex\\end{document}";
+    for (doc, bibliography) in [
+        (plain, None),
+        (CLASSIC, Some("bibtex")),
+        (MODERN, Some("biber")),
+    ] {
+        for backend in ["biber", "bibtex"] {
+            for optimized in [false, true] {
+                let project = Project::new("main.tex", doc);
+                let config = recipe("pdflatex", Some(backend), optimized);
+                let (ok, report) = project.build(&config).unwrap();
+                assert!(ok, "{backend} {optimized}\n{}", report.log);
+                let has_list = project.cache.output().with_extension("bbl").is_file();
+                assert_eq!(has_list, bibliography.is_some(), "{backend} {optimized}");
+            }
+        }
+    }
+    for (doc, program) in [
+        (plain, "auto: pdflatex"),
+        (unicode, "auto: lualatex"),
+        (index, "auto: pdflatex + makeindex"),
+        (CLASSIC, "auto: pdflatex + bibtex"),
+        (MODERN, "auto: pdflatex + biber"),
+    ] {
+        let project = Project::new("main.tex", doc);
+        let mut config = Config {
+            active_recipe: crate::config::AUTO_RECIPE.into(),
+            ..Default::default()
+        };
+        crate::compiler::detect::settle(&mut config, &project.cache.source);
+        assert_eq!(config.active_recipe, program);
+        let (ok, report) = project.build(&config).unwrap();
+        assert!(ok, "{program}\n{}", report.log);
+        let log = project.artifact("log");
+        assert!(!log.contains("undefined references"), "{program}\n{log}");
     }
 }
