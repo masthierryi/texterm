@@ -37,8 +37,6 @@ const STRUCTURES: &[&str] = &[
     r"\dot{□}",
     r"\overline{□}",
     r"\underbrace{□}_{□}",
-    r"\begin{pmatrix} □ & □ \\ □ & □ \end{pmatrix}",
-    r"\begin{bmatrix} □ & □ \\ □ & □ \end{bmatrix}",
     r"\begin{cases} □ & □ \\ □ & □ \end{cases}",
     r"\mathbf{□}",
     r"\mathbb{□}",

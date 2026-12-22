@@ -1,6 +1,7 @@
 //! The windows of the Insert menu. Each one is a file here that implements
 //! `Panel` and a line in `open`.
 mod equation;
+mod grid;
 mod references;
 mod symbols;
 mod table;
@@ -54,6 +55,25 @@ pub fn open(tool: Tool, selection: &str) -> Box<dyn Panel> {
         Tool::Table => Box::new(table::Table::open(selection)),
         Tool::References => Box::new(references::References::default()),
         Tool::Templates => Box::new(templates::Templates::default()),
+    }
+}
+
+/// A button that says what it does: an icon where the style draws icons, and
+/// its name in the terminal style.
+fn tool_button(
+    ui: &mut egui::Ui,
+    config: &Config,
+    icon: &str,
+    name: &str,
+    tip: &str,
+    is_on: bool,
+) -> egui::Response {
+    use crate::ui::{shell, styles, widgets};
+    let tip = crate::i18n::tr(tip);
+    if styles::active(config).has_shell() {
+        shell::icon_button(ui, config, icon, tip, is_on)
+    } else {
+        widgets::choice_button(ui, config, name, is_on).on_hover_text(tip)
     }
 }
 
