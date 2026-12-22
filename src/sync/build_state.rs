@@ -203,19 +203,6 @@ impl Pointers {
     }
 }
 
-// Pin both artifacts and snapshots to one pointer read.
-pub(super) fn committed(root: &Path) -> Option<(PathBuf, Sources, bool)> {
-    let state = root.join(STATE);
-    let pointers = Pointers::read(&state)?;
-    let dir = state.join(&pointers.active().id);
-    let data = fs::read(dir.join("sources.json")).ok()?;
-    Some((
-        dir,
-        serde_json::from_slice(&data).ok()?,
-        pointers.current.has_errors,
-    ))
-}
-
 pub(crate) fn active(root: &Path) -> Option<(Sources, bool)> {
     let state = root.join(STATE);
     let pointers = Pointers::read(&state)?;
@@ -386,7 +373,7 @@ fn remove_pair(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
-// Publication needs a complete gzip stream and trailer, not a full V2 node
+// Publication needs a complete gzip stream and trailer, not a full node
 // index. Input names can use the engine's native encoding on Windows.
 /// Read only a complete, bounded pair from the private host job directory.
 pub(crate) fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
@@ -787,9 +774,6 @@ pub(crate) mod tests {
         run("other", true, true)?;
         assert!(!state.join(p.current.id).exists());
         assert_eq!(active(&root).unwrap().0.get(&source).unwrap().text, "clean");
-        let (dir, saved, broken) = committed(&root).unwrap();
-        assert!(broken && dir.ends_with(&clean));
-        assert_eq!(saved.get(&source).unwrap().text, "clean");
         assert!(fs::read_to_string(source.with_extension("pdf"))?.contains("clean"));
         assert!(output.with_extension("viewer.synctex.gz").is_file());
         fs::write(output.with_extension("synctex.gz"), "unfinished")?;

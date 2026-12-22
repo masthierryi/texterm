@@ -1,5 +1,5 @@
 //! Unified, line-oriented comparisons. All internal fragments retain their LF terminators.
-use crate::sync::contract::{LineEnding, fragment_lf};
+use crate::line_endings::{LineEnding, fragment_lf};
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 use std::ops::Range;
 

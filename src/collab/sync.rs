@@ -9,8 +9,8 @@
 use super::{Frame, FrameKind, Server, transport};
 use crate::{
     editor::buffer::{BufferKind, DocumentBuffer},
+    line_endings::normalize_source_lf,
     snippets::engine::Tabstops,
-    sync::contract::normalize_source_lf,
 };
 use ropey::Rope;
 use std::{

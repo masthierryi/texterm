@@ -286,31 +286,6 @@ fn source_path(root: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     canonical_source(root, &path)
 }
 
-/// Only a standalone include followed by a shipout can transfer attribution.
-/// Blank lines and comments are common between the two commands.
-pub(super) fn break_inputs(root: &Path, dir: &Path, text: &str) -> Vec<(usize, PathBuf)> {
-    static INCLUDE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\\(?:input|include)\s*\{([^{}\\%]+)\}$").unwrap());
-    let mut inputs = Vec::new();
-    let mut previous = "";
-    for (line, raw) in text.lines().enumerate() {
-        let code = raw.split('%').next().unwrap().trim();
-        if code.is_empty() {
-            continue;
-        }
-        if matches!(
-            code,
-            r"\clearpage" | r"\cleardoublepage" | r"\newpage" | r"\pagebreak" | r"\end{document}"
-        ) && let Some(cap) = INCLUDE.captures(previous)
-            && let Ok(child) = source_path(root, dir, &cap[1])
-        {
-            inputs.push((line, child));
-        }
-        previous = code;
-    }
-    inputs
-}
-
 fn directive(text: &str) -> Option<&str> {
     static ROOT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)^[ \t]*%+[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(.+?)[ \t]*\r?$").unwrap()

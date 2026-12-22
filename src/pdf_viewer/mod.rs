@@ -94,7 +94,6 @@ pub enum ViewerEvent {
     Reload,
     External,
     Inverse(Destination),
-    Choose(crate::sync::Candidate),
 }
 #[derive(Default)]
 pub struct PdfView {
@@ -104,10 +103,8 @@ pub struct PdfView {
     next_check: Option<std::time::Instant>,
     missing: bool,
     inverse: Option<Destination>,
-    pub(crate) click_point: Option<egui::Pos2>,
     jump: Option<Destination>,
-    pub(crate) review: Option<(String, Vec<crate::sync::Candidate>)>,
-    pub(crate) quads: Vec<Rect>,
+    pub(crate) sync_message: Option<String>,
     pub(crate) subtle: bool,
     pulse: Option<(usize, Rect, f64)>,
     source: Option<PathBuf>,
@@ -364,11 +361,11 @@ pub(crate) fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
 
 const GAP: f32 = 12.;
 fn status_notice<'a>(
-    review: Option<&'a str>,
+    sync_message: Option<&'a str>,
     error: bool,
     host: Option<&'a str>,
 ) -> Option<&'a str> {
-    if let Some(message) = review {
+    if let Some(message) = sync_message {
         Some(if message.contains("match") && message.starts_with("No ") {
             "no match"
         } else if message.contains("stale") {
@@ -424,8 +421,7 @@ impl PdfView {
         self.menu = None;
         self.inverse = None;
         self.jump = None;
-        self.review = None;
-        self.quads.clear();
+        self.sync_message = None;
         self.pulse = None;
         self.selection = None;
         self.error = None;
@@ -1111,7 +1107,6 @@ impl PdfView {
             "pages",
             &count.to_string(),
         );
-        let mut choice = None;
         if c.show_status_bar {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
@@ -1156,35 +1151,9 @@ impl PdfView {
             );
             let mut left = strip.shrink2(vec2(8., 0.));
             left.max.x = zoom_rect.left() - 8.;
-            if let Some((_, choices)) = &self.review {
-                for (i, candidate) in choices.iter().enumerate() {
-                    if left.width() < 100. {
-                        break;
-                    }
-                    let rect = Rect::from_center_size(
-                        left.right_center() - vec2(10., 0.),
-                        vec2(20., strip.height()),
-                    );
-                    if !resizing
-                        && ui
-                            .interact(rect, Self::id().with(("match", i)), Sense::click())
-                            .clicked()
-                    {
-                        choice = Some(candidate.clone());
-                    }
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        (i + 2).to_string(),
-                        font.clone(),
-                        theme.accent,
-                    );
-                    left.max.x -= 22.;
-                }
-            }
             if left.is_positive()
                 && let Some(message) = status_notice(
-                    self.review.as_ref().map(|r| r.0.as_str()),
+                    self.sync_message.as_deref(),
                     self.error.is_some(),
                     self.host_status.as_deref(),
                 )
@@ -1201,17 +1170,13 @@ impl PdfView {
                 );
             }
         }
-        let mut event = if reload {
+        let event = if reload {
             Some(ViewerEvent::Reload)
         } else if resizing {
             None
         } else {
             self.popup(&response, s, c)
         };
-        if let Some(candidate) = choice {
-            self.review = None;
-            event = Some(ViewerEvent::Choose(candidate));
-        }
         // The strip paints its own background too. Exclude both from the window fill.
         (bounds, event)
     }

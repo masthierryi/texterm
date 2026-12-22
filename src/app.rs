@@ -4721,7 +4721,6 @@ impl Texterm {
             match event {
                 ViewerEvent::Action(action) => self.pdf_action(action, ui.ctx()),
                 ViewerEvent::Reload => self.reset_viewer(),
-                ViewerEvent::Choose(candidate) => self.choose_jump(candidate, ui.ctx()),
                 ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
                 ViewerEvent::External => {
                     if let Some(path) = path.filter(|path| path.is_file()) {

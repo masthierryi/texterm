@@ -150,8 +150,8 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
         )
     });
     widgets::divider(ui);
-    section(ui, "SyncTeX V2");
-    ui.label("Double-click jumps between source and PDF, word-level, selection-aware, cross-file, with fallbacks.");
+    section(ui, "SyncTeX");
+    ui.label("Double-click jumps between source and PDF, word by word and across files.");
     widgets::divider(ui);
     section(ui, "Local version history");
     row(ui, &mut |ui| {

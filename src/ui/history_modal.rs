@@ -43,7 +43,7 @@ fn line_stats(old: &[u8], current: &[u8]) -> Option<String> {
         return Some("binary".into());
     }
     let lines =
-        |b: &[u8]| crate::sync::contract::fragment_lf(std::str::from_utf8(b).unwrap()).into_owned();
+        |b: &[u8]| crate::line_endings::fragment_lf(std::str::from_utf8(b).unwrap()).into_owned();
     let (a, b) = (lines(old), lines(current));
     if a == b {
         return None;
@@ -121,7 +121,7 @@ impl Review {
             .disk
             .as_deref()
             .and_then(|s| std::str::from_utf8(s).ok())
-            .and_then(crate::sync::contract::LineEnding::detect)
+            .and_then(crate::line_endings::LineEnding::detect)
         {
             doc.line_ending = eol;
         }

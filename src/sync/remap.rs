@@ -1,5 +1,5 @@
 //! Both revisions use zero-based lines and document-wide LF scalar offsets.
-use super::normalize_source_lf;
+use crate::line_endings::normalize_source_lf;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

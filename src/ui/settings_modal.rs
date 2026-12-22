@@ -1686,24 +1686,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
         );
     });
     card(ui, &p, &s.pdf_colors, |ui| {
-        if visible(ui, "SyncTeX engine Legacy V2") {
-            use crate::sync::SyncEngineMode::*;
-            picker(
-                ui,
-                "SyncTeX engine",
-                &mut c.sync_engine,
-                &[(Legacy, "Legacy"), (V2, "V2")],
-                Some(1),
-                |i| {
-                    if i == 0 {
-                        "Use the original SyncTeX mapping engine."
-                    } else {
-                        "Use Legacy for source to PDF and V2 for PDF to source."
-                    }
-                    .into()
-                },
-            );
-        }
         toggles(
             ui,
             vec![

@@ -433,10 +433,10 @@ impl Conflict {
         if self
             .base
             .as_deref()
-            .and_then(crate::sync::contract::LineEnding::detect)
-            == Some(crate::sync::contract::LineEnding::Crlf)
+            .and_then(crate::line_endings::LineEnding::detect)
+            == Some(crate::line_endings::LineEnding::Crlf)
         {
-            doc.line_ending = crate::sync::contract::LineEnding::Crlf;
+            doc.line_ending = crate::line_endings::LineEnding::Crlf;
         }
         doc
     }
@@ -497,7 +497,7 @@ fn formatted(bytes: &[u8], prior: Option<&Baseline>) -> Vec<u8> {
         && !bytes.contains(&0)
         && let Ok(text) = std::str::from_utf8(bytes)
     {
-        let normalized = crate::sync::contract::fragment_lf(text);
+        let normalized = crate::line_endings::fragment_lf(text);
         if base.ending == Ending::Crlf {
             return normalized.replace('\n', "\r\n").into_bytes();
         }

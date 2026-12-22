@@ -12,7 +12,7 @@
   <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
 </p>
 
-texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level improved (V2) **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
+texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
 
 It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
 
@@ -85,9 +85,9 @@ Fast Mode renders supported math, tables, subfigures, theorem-like environments,
 <tr>
 <td valign="top" width="30%">
 
-### Embedded PDF viewer and improved (V2) SyncTeX
+### Embedded PDF viewer and SyncTeX
 
-PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click bidirectional word-level SyncTeX jumps between source and PDF, with an optional V2 SyncTeX engine (selectable in Settings) that adds selection-aware, cross-file jumps, and improved precision and fallbacks.
+PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click bidirectional word-level SyncTeX jumps between source and PDF, including across files and after unsaved edits.
 
 </td>
 <td valign="top" width="70%">
