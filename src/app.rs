@@ -6954,6 +6954,11 @@ mod tests {
     use eframe::App;
     use egui::Modifiers;
 
+    #[test]
+    fn collaboration_host_child() -> io::Result<()> {
+        ui::collaboration::test_host_child()
+    }
+
     fn pressed(key: Key, modifiers: Modifiers) -> Event {
         Event::Key {
             key,
@@ -7480,7 +7485,7 @@ mod tests {
         let root = runner::build_directory(&path).unwrap();
         fs::create_dir_all(&root).unwrap();
         let output = root.join("main.tex");
-        build_state::tests::pair(&output, "saved").unwrap();
+        build_state::write_test_pair(&output, "saved").unwrap();
         Publication::prepare(&output, &path, &Sources::default(), false, false)
             .unwrap()
             .unwrap()
