@@ -16,6 +16,7 @@ impl Texterm {
         let id = self.editor_id();
         let mut sync_click = None;
         let mut menu_action = None;
+        let mut drop = None;
         let buffer = &mut self.buffers[self.active];
         let kind = buffer.kind;
         if let Some(find) = &mut self.find
@@ -536,6 +537,26 @@ impl Texterm {
                     let cursor = output.galley.cursor_from_pos(local);
                     view.source(usize::from(cursor.index)).min(buffer.len())
                 };
+                let dropped = output.response.dnd_release_payload::<PathBuf>();
+                let outside: Vec<PathBuf> = ui.input(|i| {
+                    let files = i.raw.dropped_files.iter();
+                    files.map(|file| file.path().to_owned()).collect()
+                });
+                let pointer = ui
+                    .input(|i| i.pointer.latest_pos())
+                    .filter(|p| clip.contains(*p));
+                let files = dropped.map(|path| vec![(*path).clone()]).unwrap_or(outside);
+                if interactive && !files.is_empty() {
+                    drop = Some((files, pointer.map_or(buffer.cursor, place)));
+                } else if output.response.dnd_hover_payload::<PathBuf>().is_some()
+                    && let Some(pointer) = pointer
+                {
+                    let cursor = output.galley.cursor_from_pos(pointer - output.galley_pos);
+                    let mark = output.galley.pos_from_cursor(cursor);
+                    let mark = mark.translate(output.galley_pos.to_vec2());
+                    ui.painter()
+                        .vline(mark.left(), mark.y_range(), (2., palette.accent));
+                }
                 if interactive {
                     let chosen = spelling::editor_menu(
                         &output.response,
@@ -792,6 +813,9 @@ impl Texterm {
         // during TextEdit::show because the click was outside its rect.
         if let Some(target) = self.jumps.focus.take() {
             ui.memory_mut(|m| m.request_focus(target));
+        }
+        if let Some((files, position)) = drop {
+            self.drop_files(&files, position, ui.ctx());
         }
         if let Some(action) = menu_action {
             self.editor_menu_action(action, ui.ctx());

@@ -37,7 +37,9 @@ pub(super) fn move_by_row(
             let x = *goal.get_or_insert_with(|| galley.pos_from_cursor(here).left());
             galley.cursor_from_pos(vec2(x, row.rect().center().y))
         }
-        Key::Home if starts_inside && usize::from(place.column) > 0 => galley.cursor_begin_of_row(&here),
+        Key::Home if starts_inside && usize::from(place.column) > 0 => {
+            galley.cursor_begin_of_row(&here)
+        }
         Key::End if ends_inside => {
             // The end of a wrapped row is also the start of the next one.
             let end = galley.cursor_end_of_row(&here);
