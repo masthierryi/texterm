@@ -49,6 +49,7 @@ enable_editor_tabs = true
 enable_viewer_tabs = false
 hide_build_files = false
 image_default_dir = "images"
+image_drop_figure = true # false: only \includegraphics for a dropped image
 image_placement = "htbp"
 image_default_width = "0.5"
 image_include_caption = true
@@ -567,6 +568,8 @@ pub struct Config {
     pub enable_viewer_tabs: bool,
     pub hide_build_files: bool,
     pub image_default_dir: String,
+    /// A dropped image comes inside a figure, with caption and label.
+    pub image_drop_figure: bool,
     pub image_placement: String,
     pub image_default_width: String,
     pub image_include_caption: bool,
@@ -737,6 +740,7 @@ impl Default for Config {
             enable_viewer_tabs: false,
             hide_build_files: false,
             image_default_dir: "images".into(),
+            image_drop_figure: true,
             image_placement: "htbp".into(),
             image_default_width: "0.5".into(),
             image_include_caption: true,

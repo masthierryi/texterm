@@ -291,6 +291,10 @@ pub(super) fn expand(
     let (start, expansion) = if let Some(found) = balanced {
         found
     } else {
+        // `\al` is the start of `\alpha`, not of a snippet named `al`.
+        let before_name = prefix.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let is_command = before_name.len() < prefix.len() && before_name.ends_with('\\');
+        let name = first + before_name.chars().count();
         // Prefer the longest suffix, then the most recently loaded definition.
         let (start, def, groups) = defs
             .iter()
@@ -298,6 +302,9 @@ pub(super) fn expand(
             .filter(|d| !auto || d.automatic)
             .filter_map(|d| {
                 let (start, groups) = d.matches(&prefix, b.rope(), first)?;
+                if is_command && start >= name {
+                    return None;
+                }
                 Some((start, d, groups))
             })
             .min_by_key(|(start, _, _)| *start)?;

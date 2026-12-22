@@ -5,7 +5,7 @@ use crate::{
         buffer::DocumentBuffer,
         keymap::{Action, COMMANDS},
     },
-    i18n::Strings,
+    i18n::{Strings, tr},
     integrations::background,
     keybinds::Bindings,
     latex::{Landmark, landmarks},
@@ -59,6 +59,8 @@ pub struct Finder {
     /// Indices of the entries that match, best first.
     matches: Vec<usize>,
     selected: usize,
+    /// The document on screen, for `:120`.
+    current: Option<PathBuf>,
 }
 
 impl Finder {
@@ -132,13 +134,33 @@ impl Finder {
             places: Some(places),
             matches: vec![],
             selected: 0,
+            current: buffers[active].path.clone(),
         };
         finder.search();
         finder
     }
 
+    /// Opens it ready to receive the number of a line.
+    pub fn ask_line(&mut self) {
+        self.query = ":".into();
+        self.search();
+    }
+
     fn search(&mut self) {
+        self.entries.retain(|entry| entry.filter != Some(':'));
         let query = self.query.trim_start();
+        if let Some(number) = query.strip_prefix(':') {
+            self.matches.clear();
+            self.selected = 0;
+            if let Ok(number) = number.trim().parse::<usize>() {
+                let text = tr("Line {}").replace("{}", &number.to_string());
+                let goal = Goal::Line(self.current.clone(), number.max(1) - 1);
+                self.matches.push(self.entries.len());
+                self.entries
+                    .push(Entry::new(Some(':'), text, String::new(), goal));
+            }
+            return;
+        }
         let filter = query.chars().next().filter(|c| ">#@".contains(*c));
         let words = plain(query.trim_start_matches(['>', '#', '@']));
         let words: Vec<_> = words.split_whitespace().collect();
@@ -189,6 +211,14 @@ impl Finder {
                 .desired_width(f32::INFINITY);
             let field = ui.add(field);
             field.request_focus();
+            if self.query == ":" {
+                // The colon stays; typing goes after it.
+                let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+                let end = egui::text::CCursor::new(1);
+                let end = egui::text::CCursorRange::one(end);
+                state.cursor.set_char_range(Some(end));
+                egui::TextEdit::store_state(ui.ctx(), field.id, state);
+            }
             if field.changed() {
                 self.search();
             }

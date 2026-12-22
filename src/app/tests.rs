@@ -1735,6 +1735,147 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
     assert!(app.layout_cache.scroll > 0.);
     assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
 }
+/// What any text editor does with a mouse and the page keys.
+#[test]
+fn mouse_and_page_keys_do_what_every_editor_does() {
+    for style in ["tui", "modern_gui"] {
+        let ctx = Context::default();
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config {
+                ui_style: style.into(),
+                show_hints_on_startup: false,
+                show_project_tree: false,
+                pdf_viewer_enabled: false,
+                line_numbers: true,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.notices = None;
+        app.watch = None;
+        let text = "um dois três 🙂 fim\nação aqui\núltima linha";
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 1.;
+        let mut run = |app: &mut Texterm, events| {
+            time += 0.05;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 640.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui(ui, &mut frame),
+            )
+            .textures_delta
+            .clear();
+        };
+        let press = |pos, button, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button,
+            modifiers: Modifiers::NONE,
+        };
+        let primary = PointerButton::Primary;
+        run(&mut app, vec![]);
+        run(&mut app, vec![]);
+        let area = ctx.read_response(app.editor_id()).unwrap().rect;
+        let row = area.height() / 3.;
+        let cell = ctx.fonts_mut(|f| {
+            f.glyph_width(
+                &FontId::new(app.config.editor_font_size, app.font.clone()),
+                '0',
+            )
+        });
+        let place = |line: f32, column: f32| area.min + vec2(column * cell, (line + 0.5) * row);
+
+        // Below the text, dragging up: from the end of the text.
+        let (below, first) = (place(9., 2.), place(0., 3.));
+        run(
+            &mut app,
+            vec![Event::PointerMoved(below), press(below, primary, true)],
+        );
+        run(&mut app, vec![Event::PointerMoved(first)]);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(first), press(first, primary, false)],
+        );
+        assert_eq!(app.active().selected(), 3..text.chars().count(), "{style}");
+
+        // The right button keeps what is selected under it.
+        let inside = place(1., 2.);
+        let secondary = PointerButton::Secondary;
+        run(
+            &mut app,
+            vec![Event::PointerMoved(inside), press(inside, secondary, true)],
+        );
+        run(&mut app, vec![press(inside, secondary, false)]);
+        assert_eq!(app.active().selected(), 3..text.chars().count(), "{style}");
+        egui::Popup::close_all(&ctx);
+        run(&mut app, vec![]);
+
+        // Two clicks take a word, and dragging from there takes more words.
+        for _ in 0..12 {
+            run(&mut app, vec![]);
+        }
+        let word = place(1., 1.5);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(word), press(word, primary, true)],
+        );
+        run(&mut app, vec![press(word, primary, false)]);
+        run(&mut app, vec![press(word, primary, true)]);
+        let selected = |app: &Texterm| {
+            let buffer = app.active();
+            buffer.rope().slice(buffer.selected()).to_string()
+        };
+        assert_eq!(selected(&app), "ação", "{style}");
+        let next = place(1., 7.);
+        run(&mut app, vec![Event::PointerMoved(next)]);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(next), press(next, primary, false)],
+        );
+        assert_eq!(selected(&app), "ação aqui", "{style}");
+
+        // A line number takes its line.
+        for _ in 0..12 {
+            run(&mut app, vec![]);
+        }
+        let number = pos2(app.editor_rect.left() + 6., word.y);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(number), press(number, primary, true)],
+        );
+        run(&mut app, vec![press(number, primary, false)]);
+        assert_eq!(selected(&app), "ação aqui\n", "{style}");
+
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"ç linha 🙂\n".repeat(300));
+        ctx.memory_mut(|m| m.request_focus(app.editor_id()));
+        run(&mut app, vec![]);
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run(&mut app, vec![key(Key::PageDown)]);
+        run(&mut app, vec![]);
+        let page = app.active().line();
+        assert!(page > 10, "{style} {page}");
+        assert!(app.layout_cache.scroll > 0., "{style}");
+        run(&mut app, vec![key(Key::PageDown)]);
+        assert_eq!(app.active().line(), page * 2);
+        run(&mut app, vec![key(Key::PageUp)]);
+        assert_eq!(app.active().line(), page);
+    }
+}
+
 #[test]
 fn all_dividers_commit_on_release_at_800x600() {
     for style in ["tui", "modern_gui"] {
@@ -3310,6 +3451,8 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     for mode in [VimMode::Normal, VimMode::Insert] {
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "words");
         app.vim.mode = mode;
+        // Not the second click of the round before.
+        app.clicks = (f64::NEG_INFINITY, Pos2::ZERO, 0);
         run(&mut app, vec![]);
         let start = ctx.read_response(app.editor_id()).unwrap().rect.min + vec2(1., 6.);
         let end = start + vec2(64., 0.);
