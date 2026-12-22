@@ -1708,7 +1708,7 @@ fn format_arguments_preload_latex_and_use_the_cached_stem() {
                 "-output-directory=cache dir",
                 "-jobname=preamble_abc",
                 &format!("&{engine}"),
-                "cache dir/preamble_abc.tex",
+                "\"cache dir/preamble_abc.tex\"",
             ]
         );
         let run = arguments(&step, &cache, "", Some(&input.with_extension("fmt")), false);

@@ -4127,3 +4127,86 @@ fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_colum
     assert!((app.project.splits.editor_ratio - 0.7).abs() < 0.01);
     assert!(app.split_drag.is_none());
 }
+
+#[test]
+fn tools_insert_with_packages_and_cite_in_the_project() {
+    let folder = tempfile::tempdir().unwrap();
+    let main = folder.path().join("main.tex");
+    let text = "\\documentclass{article}\r\n\\begin{document}\r\nAção \r\n\\begin{tabular}{l}\r\na\\\\\r\n\\end{tabular}\r\n\\end{document}";
+    fs::write(&main, text).unwrap();
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(
+        &creation,
+        Config::default(),
+        Strings::default(),
+        None,
+        false,
+    );
+    app.open_folder(folder.path().to_owned(), false);
+    let cursor = text
+        .replace("\r\n", "\n")
+        .find("\n\\begin{tabular}")
+        .unwrap();
+    let place = |app: &Texterm, piece: &str| {
+        let text = app.active().rope().to_string();
+        text[..text.find(piece).unwrap() + piece.len()]
+            .chars()
+            .count()
+    };
+    assert!(cursor > 0);
+    let at = place(&app, "Ação ");
+    app.buffers[0].move_to(at, false);
+    let symbol = |text: &str, package| crate::ui::tools::Insertion {
+        text: text.into(),
+        packages: vec![package],
+        is_math: true,
+        ..Default::default()
+    };
+    app.insert(symbol("\\leqslant ", "amssymb"));
+    let written = app.active().rope().to_string();
+    assert!(written.starts_with("\\documentclass{article}\r\n\\usepackage{amssymb}\r\n"));
+    assert!(written.contains("Ação $\\leqslant$\r\n"));
+    assert_eq!(app.active().cursor, place(&app, "$\\leqslant$"));
+    app.insert(symbol("\\geqslant ", "amssymb"));
+    assert_eq!(
+        app.active()
+            .rope()
+            .to_string()
+            .matches("usepackage")
+            .count(),
+        1
+    );
+    let entry = || bibtex_entry("souza2024", "10.1/a");
+    app.cite(entry());
+    let at = place(&app, "\\cite{souza2024");
+    app.buffers[0].move_to(at, false);
+    app.cite(bibtex_entry("costa2023", "10.1/b"));
+    app.cite(entry());
+    let written = app.active().rope().to_string();
+    assert!(
+        written.contains("\\cite{souza2024, costa2023, souza2024}"),
+        "{written}"
+    );
+    let saved = fs::read_to_string(folder.path().join("references.bib")).unwrap();
+    assert_eq!(crate::bibtex::parse(&saved).len(), 2);
+    // The table around the cursor opens in the editor.
+    let at = place(&app, "{l}\r\n");
+    app.buffers[0].move_to(at, false);
+    app.open_tool(crate::editor::keymap::Tool::Table, &ctx);
+    assert!(app.tools.panel.is_some());
+    let selected = app
+        .active()
+        .rope()
+        .slice(app.active().selected())
+        .to_string();
+    assert!(selected.starts_with("\\begin{tabular}") && selected.ends_with("\\end{tabular}"));
+}
+
+fn bibtex_entry(key: &str, doi: &str) -> crate::bibtex::Entry {
+    crate::bibtex::Entry::new(
+        "misc",
+        key.into(),
+        vec![("title", key.into()), ("doi", doi.into())],
+    )
+}

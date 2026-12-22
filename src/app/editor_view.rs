@@ -532,7 +532,10 @@ impl Texterm {
                     && view.contains(buffer.cursor)
                     && interactive
                     && output.response.has_focus()
-                    && let Some(index) = menu.show(ui.ctx(), caret.left_bottom(), palette)
+                    && let Some(index) =
+                        menu.show(ui.ctx(), caret.left_bottom(), palette, |ui, area, sign| {
+                            Self::draw_sign(&mut self.tools.math, ui, area, sign)
+                        })
                 {
                     menu.accept(buffer, self.config.indent_width, index, &mut self.tabstops);
                     self.completion = crate::editor::autocomplete::Completion::environment(buffer);

@@ -13,10 +13,12 @@ mod session;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod window;
 #[cfg(windows)]
 mod windows;
 
+use crate::i18n::tr;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
     compiler::runner,
@@ -150,6 +152,7 @@ pub struct Texterm {
     diffs: ui::diff_view::Tabs,
     tree: Tree,
     finder: Option<ui::finder::Finder>,
+    tools: tools::Tools,
     compiler_tab: bool,
     build_log: String,
     build_summary: String,
@@ -346,6 +349,7 @@ impl Texterm {
             diffs: Default::default(),
             tree: Default::default(),
             finder: None,
+            tools: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
             build_summary: String::new(),
@@ -689,6 +693,7 @@ impl Texterm {
                 self.resolve_document();
             }
         }
+        self.poll_names();
         self.poll_session_sync();
         if self.sync_after_copy.is_none()
             && self.git.as_ref().is_some_and(|git| git.synced)

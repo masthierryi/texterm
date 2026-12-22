@@ -531,6 +531,10 @@ impl Publication {
             return Ok(None);
         }
         let has_no_map = !valid_map(&map).unwrap_or(false);
+        if has_no_map && errors {
+            // The engine stopped halfway: keep the last good pair.
+            return Ok(None);
+        }
         let state = output.parent().unwrap().join(STATE);
         fs::create_dir_all(&state)?;
         let generation = tempfile::Builder::new()

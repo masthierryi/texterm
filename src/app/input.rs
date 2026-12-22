@@ -348,6 +348,10 @@ impl Texterm {
                     self.active,
                 ));
             }
+            Action::Tool(tool) => {
+                self.open_tool(tool, ctx);
+                return;
+            }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
             Action::CompileOnSave => config.auto_compile_on_save = !config.auto_compile_on_save,
             Action::AutoSave => config.auto_save = !config.auto_save,
@@ -569,6 +573,7 @@ impl Texterm {
             || self.settings.is_some()
             || self.info.is_some()
             || self.finder.is_some()
+            || self.tools.panel.is_some()
             || self.pending.is_some()
             || self.notices.is_some()
     }
@@ -728,6 +733,7 @@ impl Texterm {
         if self.settings.is_some()
             || self.info.is_some()
             || self.finder.is_some()
+            || self.tools.panel.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()
         {
@@ -1093,8 +1099,13 @@ impl Texterm {
                             }
                     )
                 {
+                    let buffer = &self.buffers[self.active];
+                    let needs_names = crate::editor::autocomplete::Completion::wants_names(buffer);
                     self.completion =
-                        crate::editor::autocomplete::Completion::detect(&self.buffers[self.active]);
+                        crate::editor::autocomplete::Completion::detect(buffer, &self.tools.names);
+                    if needs_names || self.completion.is_some() {
+                        self.read_names(ctx);
+                    }
                 }
                 if inserting
                     && self.config.ai_include_active_context

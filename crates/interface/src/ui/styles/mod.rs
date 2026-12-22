@@ -1219,10 +1219,15 @@ fn completion_menu_is_visible_in_local_and_shared_buffers() {
                 b.seed_shared_text("secondary").unwrap();
             }
             b.move_to(b.len(), false);
-            let menu = Completion::detect(&b).unwrap();
+            let menu = Completion::detect(&b, &Default::default()).unwrap();
             let render = || {
                 ctx.run_ui(Default::default(), |_| {
-                    menu.show(&ctx, egui::pos2(40., 40.), crate::theme::palette(&c));
+                    menu.show(
+                        &ctx,
+                        egui::pos2(40., 40.),
+                        crate::theme::palette(&c),
+                        |_, _, _| {},
+                    );
                 })
             };
             render().textures_delta.clear();

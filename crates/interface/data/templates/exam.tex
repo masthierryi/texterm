@@ -1,0 +1,25 @@
+% name: Exam
+% about: Numbered questions with points and answers that can be hidden.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,enumitem}
+\pagestyle{empty}
+\newif\ifanswers
+\answersfalse % \answerstrue shows the answers
+\newcounter{question}
+\newcommand{\question}[1]{\par\bigskip\stepcounter{question}\textbf{\thequestion.} (#1 points) }
+\newcommand{\answer}[1]{\ifanswers\par\smallskip\textit{Answer: #1}\else\vspace{3cm}\fi}
+
+\begin{document}
+\textbf{Subject}\hfill Name: \rule{7cm}{0.4pt}
+
+\question{2} Solve $x^2 - 5x + 6 = 0$.
+\answer{$x = 2$ or $x = 3$.}
+
+\question{3} Choose the right option.
+\begin{enumerate}[label=(\alph*)]
+  \item First
+  \item Second
+\end{enumerate}
+\answer{(a)}
+\end{document}

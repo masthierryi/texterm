@@ -20,6 +20,7 @@ pub mod split;
 pub mod status_bar;
 pub mod styles;
 pub mod tabs;
+pub mod tools;
 pub mod welcome;
 pub mod widgets;
 pub mod window_controls;

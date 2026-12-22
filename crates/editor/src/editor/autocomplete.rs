@@ -1,17 +1,49 @@
 use super::buffer::{BufferKind, DocumentBuffer};
 use super::snippets::Tabstops;
+use crate::{
+    names::{Name, Names},
+    symbols,
+};
 use egui::{Event, Key};
 const COMMANDS: &str = "section{} subsection{} subsubsection{} textbf{} textit{} textcolor{}{} texttt{} underline{} emph{} frac{}{} sqrt{} sum int lim usepackage[]{} label{} ref{} eqref{} cite{} citep{} citet{} cref{} Cref{} includegraphics[]{} begin{} end{} documentclass[]{} title{} author{} date{} maketitle item chapter{} paragraph{} caption{} footnote{} href{}{} url{} input{} include{} newcommand{}{} part{} color{} SI{}{} qty{}{} left right times cdot infty partial nabla sin cos tan log exp alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega";
+/// Commands whose argument names something the project defines.
+const REFERENCES: &[&str] = &[
+    "ref", "eqref", "pageref", "autoref", "cref", "Cref", "nameref", "vref",
+];
+const FILES: &[&str] = &[
+    "input",
+    "include",
+    "includegraphics",
+    "subfile",
+    "bibliography",
+    "addbibresource",
+];
 const ENVS: &str = "equation equation* align align* gather gather* itemize tabular figure cases pmatrix bmatrix document table matrix array center alignat alignat* flalign flalign* eqnarray eqnarray* multline multline* subequations tikzpicture lstlisting algorithm algorithmic theorem proof minipage tabularx longtable enumerate description";
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Command,
+    Environment,
+    /// A label, citation or file inside braces.
+    Name,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Item {
+    /// What is typed, without the backslash of a command.
+    text: String,
+    detail: String,
+    sign: Option<char>,
+}
+
 pub struct Completion {
     start: usize,
     end: usize,
-    env: bool,
-    items: Vec<&'static str>,
+    kind: Kind,
+    items: Vec<Item>,
     index: usize,
 }
 impl Completion {
-    pub fn detect(b: &DocumentBuffer) -> Option<Self> {
+    pub fn detect(b: &DocumentBuffer, names: &Names) -> Option<Self> {
         if b.kind != BufferKind::Tex || !b.selected().is_empty() {
             return None;
         }
@@ -23,6 +55,9 @@ impl Completion {
         if before.ends_with('\\') || before.replace("\\%", "").contains('%') {
             return None;
         }
+        if let Some(completion) = Self::name(b, suffix, names) {
+            return Some(completion);
+        }
         let environment = suffix.strip_prefix("begin{");
         let env = environment.is_some();
         // Typing '}' moves past the auto-paired brace. Include it in the
@@ -33,23 +68,112 @@ impl Completion {
         if prefix.is_empty() && (!env || closed.is_some()) {
             return None;
         }
-        let items: Vec<_> = (if env { ENVS } else { COMMANDS })
-            .split_whitespace()
-            .filter(|v| {
-                v.split(['{', '['])
-                    .next()
-                    .is_some_and(|name| name.starts_with(prefix))
+        let own = if env {
+            &names.environments
+        } else {
+            &names.commands
+        };
+        let known = (if env { ENVS } else { COMMANDS }).split_whitespace();
+        let mut items: Vec<Item> = own
+            .iter()
+            .map(|name| (name.text.as_str(), name.detail.as_str()))
+            .chain(known.map(|name| (name, "")))
+            .filter(|(text, _)| {
+                let name = text.split(['{', '[']).next();
+                name.is_some_and(|name| name.starts_with(prefix))
+            })
+            .map(|(text, detail)| Item {
+                text: text.to_owned(),
+                detail: detail.to_owned(),
+                sign: symbols::character(&format!("\\{text}")).filter(|_| !env),
             })
             .collect();
-        if items.is_empty() || closed.is_some() && items.contains(&prefix) {
+        // Symbols answer to synonyms too: `\somat` finds `\sum`.
+        if !env && prefix.chars().all(char::is_alphabetic) && prefix.chars().count() > 1 {
+            for symbol in symbols::search(prefix) {
+                let name = &symbol.command[1..];
+                if !items.iter().any(|item| item.text == name) {
+                    items.push(Item {
+                        text: name.to_owned(),
+                        detail: symbol.package.map(str::to_owned).unwrap_or_default(),
+                        sign: Some(symbol.character),
+                    });
+                }
+            }
+        }
+        if items.is_empty() || closed.is_some() && items.iter().any(|item| item.text == prefix) {
             return None;
         }
         Some(Self {
             start: b.cursor - fragment.chars().count(),
             end: b.cursor,
             items,
-            env,
+            kind: if env {
+                Kind::Environment
+            } else {
+                Kind::Command
+            },
             index: 0,
+        })
+    }
+
+    /// `\cite{a,b|` completes `b`; accents and the words of the title count.
+    fn name(b: &DocumentBuffer, suffix: &str, names: &Names) -> Option<Self> {
+        let (command, typed) = suffix.split_once('{')?;
+        let command = command.split('[').next()?.trim_end_matches('*');
+        let is_citation = command.contains("cite") || command.contains("Cite");
+        let list: &[Name] = if is_citation {
+            &names.citations
+        } else if REFERENCES.contains(&command) {
+            &names.labels
+        } else if FILES.contains(&command) {
+            &names.files
+        } else {
+            return None;
+        };
+        if typed.contains('}') {
+            return None;
+        }
+        let typed = typed.rsplit(',').next()?.trim_start();
+        let wanted = symbols::fold(typed);
+        let is_match = |name: &&Name| {
+            symbols::fold(&name.text).contains(&wanted)
+                || symbols::fold(&name.detail).contains(&wanted)
+        };
+        let mut found: Vec<&Name> = list.iter().filter(is_match).collect();
+        found.sort_by_key(|name| !symbols::fold(&name.text).starts_with(&wanted));
+        if found.is_empty() || found.len() == 1 && found[0].text == typed {
+            return None;
+        }
+        Some(Self {
+            start: b.cursor - typed.chars().count(),
+            end: b.cursor,
+            items: found
+                .into_iter()
+                .take(200)
+                .map(|name| Item {
+                    text: name.text.clone(),
+                    detail: name.detail.clone(),
+                    sign: None,
+                })
+                .collect(),
+            kind: Kind::Name,
+            index: 0,
+        })
+    }
+
+    /// Whether the cursor is where the names of the project are needed.
+    pub fn wants_names(b: &DocumentBuffer) -> bool {
+        let line = b
+            .rope()
+            .slice(b.line_range(b.line()).start..b.cursor)
+            .to_string();
+        line.rsplit_once('\\').is_some_and(|(_, suffix)| {
+            let command = suffix.split(['{', '[']).next().unwrap_or_default();
+            command.contains("cite")
+                || REFERENCES.contains(&command)
+                || FILES.contains(&command)
+                || command == "begin"
         })
     }
     pub fn after_accept(b: &DocumentBuffer, event: &Event) -> Option<Self> {
@@ -65,7 +189,7 @@ impl Completion {
         Self::environment(b)
     }
     pub fn environment(b: &DocumentBuffer) -> Option<Self> {
-        Self::detect(b).filter(|c| c.env)
+        Self::detect(b, &Names::default()).filter(|c| c.kind == Kind::Environment)
     }
     pub fn handle(
         &mut self,
@@ -110,8 +234,9 @@ impl Completion {
         index: usize,
         stops: &mut Option<Tabstops>,
     ) {
-        let item = self.items[index];
-        if self.env
+        let item = self.items[index].text.as_str();
+        let env = self.kind == Kind::Environment;
+        if env
             && let Some(fields) = stops
                 .as_mut()
                 .filter(|s| s.mirrors_active(self.start..self.end))
@@ -122,7 +247,9 @@ impl Completion {
                 *stops = None;
             }
             return;
-        } else if self.env {
+        } else if self.kind == Kind::Name {
+            b.replace(self.start..self.end, item);
+        } else if env {
             let indent: String = b
                 .rope()
                 .line(b.line())
@@ -163,69 +290,91 @@ impl Completion {
     pub fn layer() -> egui::LayerId {
         egui::LayerId::new(egui::Order::Foreground, "completion".into())
     }
+    /// `draw_sign` paints a mathematical character inside a rectangle.
     pub fn show(
         &self,
         ctx: &egui::Context,
         pos: egui::Pos2,
         p: crate::theme::Palette,
+        mut draw_sign: impl FnMut(&egui::Ui, egui::Rect, char),
     ) -> Option<usize> {
+        const SHOWN: usize = 8;
         let mut chosen = None;
         egui::Area::new(Self::layer().id)
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .fade_in(false)
             .movable(false)
+            .constrain(true)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(p.surface)
-                    .inner_margin(4)
-                    .show(ui, |ui| {
-                        let start = self.index.saturating_sub(5);
-                        let labels: Vec<_> = self
-                            .items
-                            .iter()
-                            .skip(start)
-                            .take(6)
-                            .map(|name| {
-                                if self.env {
-                                    name.to_string()
-                                } else {
-                                    format!("\\{name}")
-                                }
-                            })
-                            .collect();
-                        let font =
-                            egui::FontId::monospace(egui::TextStyle::Body.resolve(ui.style()).size);
-                        let lines: Vec<_> = labels
-                            .into_iter()
-                            .map(|label| ui.painter().layout_no_wrap(label, font.clone(), p.fg))
-                            .collect();
-                        let width = lines.iter().map(|line| line.size().x).fold(0., f32::max) + 12.;
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        for (offset, line) in lines.into_iter().enumerate() {
-                            let i = start + offset;
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(width, line.size().y + 3.),
-                                egui::Sense::click(),
-                            );
-                            if i == self.index || response.hovered() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    0.,
-                                    p.accent.gamma_multiply(if i == self.index {
-                                        0.32
-                                    } else {
-                                        0.14
-                                    }),
-                                );
+                let frame = egui::Frame::new().fill(p.surface).stroke((1., p.border));
+                frame.inner_margin(4).show(ui, |ui| {
+                    let start = self.index.saturating_sub(SHOWN - 1);
+                    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+                    let font = egui::FontId::monospace(size);
+                    let layout = |text: String, color| {
+                        ui.painter().layout_no_wrap(text, font.clone(), color)
+                    };
+                    let lines: Vec<_> = self.items[start..]
+                        .iter()
+                        .take(SHOWN)
+                        .map(|item| {
+                            let mark = if self.kind == Kind::Command { "\\" } else { "" };
+                            let mut detail: String = item.detail.chars().take(56).collect();
+                            if detail.len() < item.detail.len() {
+                                detail.push('…');
                             }
+                            (
+                                layout(format!("{mark}{}", item.text), p.fg),
+                                layout(detail, p.muted),
+                                item.sign,
+                            )
+                        })
+                        .collect();
+                    let widest = |f: &dyn Fn(&_) -> f32| lines.iter().map(f).fold(0., f32::max);
+                    type Line = (
+                        std::sync::Arc<egui::Galley>,
+                        std::sync::Arc<egui::Galley>,
+                        Option<char>,
+                    );
+                    let name = widest(&|l: &Line| l.0.size().x);
+                    let detail = widest(&|l: &Line| l.1.size().x);
+                    let sign = if lines.iter().any(|l| l.2.is_some()) {
+                        size * 2.
+                    } else {
+                        0.
+                    };
+                    let gap = if detail > 0. { size } else { 0. };
+                    let width = 12. + sign + name + gap + detail;
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for (offset, (label, detail, character)) in lines.into_iter().enumerate() {
+                        let i = start + offset;
+                        let height = label.size().y + if sign > 0. { size * 0.5 } else { 3. };
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+                        if i == self.index || response.hovered() {
+                            let strength = if i == self.index { 0.32 } else { 0.14 };
                             ui.painter()
-                                .galley(rect.min + egui::vec2(6., 1.), line, p.fg);
-                            if response.clicked() {
-                                chosen = Some(i);
-                            }
+                                .rect_filled(rect, 0., p.accent.gamma_multiply(strength));
                         }
-                    });
+                        let middle = rect.center().y - label.size().y * 0.5;
+                        let mut x = rect.left() + 6.;
+                        if let Some(character) = character {
+                            let area = egui::Rect::from_min_max(
+                                egui::pos2(x, rect.top()),
+                                egui::pos2(x + sign, rect.bottom()),
+                            );
+                            draw_sign(ui, area, character);
+                        }
+                        x += sign;
+                        ui.painter().galley(egui::pos2(x, middle), label, p.fg);
+                        ui.painter()
+                            .galley(egui::pos2(x + name + gap, middle), detail, p.muted);
+                        if response.clicked() {
+                            chosen = Some(i);
+                        }
+                    }
+                });
             });
         chosen
     }
@@ -241,7 +390,7 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
         let mut b = DocumentBuffer::new(None, BufferKind::Tex, input);
         b.move_to(b.len(), false);
         let changes = b.trace_mutations();
-        Completion::detect(&b)
+        Completion::detect(&b, &Names::default())
             .unwrap()
             .accept(&mut b, 4, 0, &mut None);
         assert_eq!(
@@ -252,4 +401,38 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
         assert_eq!(b.cursor, column);
         assert_eq!(Completion::environment(&b).is_some(), input == r"\beg");
     }
+}
+
+#[test]
+fn names_and_synonyms_are_completed() {
+    let name = |text: &str, detail: &str| Name {
+        text: text.into(),
+        detail: detail.into(),
+    };
+    let names = Names {
+        citations: vec![
+            name("knuth1984", "Knuth (1984) The TeXbook"),
+            name("souza", "Souza (2024) Marés"),
+        ],
+        labels: vec![name("fig:maré", "Introdução")],
+        commands: vec![name("vetor{}{}", "main.tex")],
+        ..Default::default()
+    };
+    for (typed, first, result) in [
+        ("ç \\cite{a, mares", "souza", "ç \\cite{a, souza"),
+        ("\\citep[p. 2]{tex", "knuth1984", "\\citep[p. 2]{knuth1984"),
+        ("\\ref{mar", "fig:maré", "\\ref{fig:maré"),
+        ("\\somat", "sum", "\\sum"),
+        ("\\vet", "vetor{}{}", "\\vetor{}{}"),
+    ] {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, typed);
+        b.move_to(b.len(), false);
+        let menu = Completion::detect(&b, &names).unwrap();
+        assert_eq!(menu.items[0].text, first);
+        menu.accept(&mut b, 4, 0, &mut None);
+        assert_eq!(b.rope().to_string(), result);
+    }
+    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "\\cite{souza");
+    b.move_to(b.len(), false);
+    assert!(Completion::wants_names(&b) && Completion::detect(&b, &names).is_none());
 }

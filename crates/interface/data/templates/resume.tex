@@ -1,0 +1,31 @@
+% name: Résumé
+% about: One page with experience and education, without extra classes.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage{enumitem,titlesec}
+\usepackage[hidelinks]{hyperref}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlist[itemize]{leftmargin=1.2em,nosep}
+\titleformat{\section}{\large\bfseries}{}{0pt}{}[\titlerule]
+% \job{role}{place}{dates}
+\newcommand{\job}[3]{\textbf{#1}, #2\hfill #3\par}
+
+\begin{document}
+\begin{center}
+  {\LARGE\bfseries Your name}\\[4pt]
+  City \enspace|\enspace \href{mailto:name@example.org}{name@example.org}
+\end{center}
+
+\section{Experience}
+\job{Role}{Company}{2024 -- today}
+\begin{itemize}
+  \item What you did and what came of it.
+\end{itemize}
+
+\section{Education}
+\job{Course}{University}{2020 -- 2024}
+
+\section{Skills}
+Languages, tools, methods.
+\end{document}

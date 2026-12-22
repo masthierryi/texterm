@@ -1,6 +1,6 @@
 use crate::{
     config,
-    editor::keymap::{Action, matches_chord},
+    editor::keymap::{Action, Tool, matches_chord},
 };
 use std::{collections::HashMap, fs, io, path::PathBuf};
 pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save to reload shortcuts.
@@ -39,6 +39,10 @@ previous_buffer = "Ctrl+Shift+Tab"
 paste_image = "Ctrl+Alt+V"
 
 [latex]
+insert_symbol = "Ctrl+Shift+M"
+insert_equation = "Ctrl+Shift+E"
+insert_table = "Ctrl+Shift+T"
+insert_reference = "Ctrl+Shift+R"
 toggle_bold = "Ctrl+B"
 toggle_italic = "Ctrl+I"
 apply_text_color = "Ctrl+Shift+C"
@@ -165,6 +169,10 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("global", "next_buffer", Action::CycleBuffer(false)),
     ("global", "previous_buffer", Action::CycleBuffer(true)),
     ("global", "paste_image", Action::PasteImage),
+    ("latex", "insert_symbol", Action::Tool(Tool::Symbols)),
+    ("latex", "insert_equation", Action::Tool(Tool::Equation)),
+    ("latex", "insert_table", Action::Tool(Tool::Table)),
+    ("latex", "insert_reference", Action::Tool(Tool::References)),
     ("latex", "toggle_bold", Action::Bold),
     ("latex", "toggle_italic", Action::Italic),
     ("latex", "apply_text_color", Action::TextColor),

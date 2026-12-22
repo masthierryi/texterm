@@ -1,5 +1,6 @@
 //! What everything else stands on: files, settings, texts, themes and LaTeX rules.
 
+pub mod bibtex;
 pub mod calendar;
 pub mod config;
 pub mod desktop;
@@ -10,6 +11,7 @@ pub mod i18n;
 pub mod latex;
 pub mod line_endings;
 pub mod migration;
+pub mod names;
 pub mod project;
 pub mod symbols;
 pub mod tex_paths;

@@ -1,0 +1,35 @@
+% name: Report
+% about: Lab or technical report with cover, contents and chapters.
+\documentclass[12pt,a4paper]{report}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,graphicx,booktabs}
+\usepackage{hyperref}
+
+\title{Title of the report}
+\author{Your name}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\chapter{Objective}
+
+\chapter{Procedure}
+
+\chapter{Results}
+\begin{table}[htbp]
+  \centering
+  \caption{Measurements}\label{tab:data}
+  \begin{tabular}{lrr}
+    \toprule
+    Sample & Mass (g) & Volume (mL) \\
+    \midrule
+    A & 1.0 & 2.0 \\
+    B & 1.5 & 3.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\chapter{Conclusion}
+\end{document}

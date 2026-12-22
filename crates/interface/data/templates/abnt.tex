@@ -1,0 +1,40 @@
+% name: ABNT thesis
+% about: Trabalho acadêmico nas normas da ABNT, com a classe abntex2.
+\documentclass[12pt,a4paper,oneside,english,brazil]{abntex2}
+\usepackage{fontspec}
+\usepackage{graphicx,booktabs,amsmath}
+\usepackage[alf]{abntex2cite}
+
+\titulo{Título do trabalho}
+\autor{Seu nome}
+\local{Cidade}
+\data{2026}
+\orientador{Nome do orientador}
+\instituicao{Nome da universidade}
+\tipotrabalho{Trabalho de conclusão de curso}
+\preambulo{Trabalho apresentado como requisito parcial para a conclusão do curso.}
+
+\begin{document}
+\imprimircapa
+\imprimirfolhaderosto
+
+\begin{resumo}
+Escreva o resumo em um só parágrafo.
+
+\textbf{Palavras-chave}: palavra. outra palavra.
+\end{resumo}
+
+\tableofcontents*
+\cleardoublepage
+\textual
+
+\chapter{Introdução}
+Apresente o tema e o objetivo \cite{knuth1984texbook}.
+
+\chapter{Desenvolvimento}
+\section{Método}
+
+\chapter{Conclusão}
+
+\bibliography{references}
+\end{document}
