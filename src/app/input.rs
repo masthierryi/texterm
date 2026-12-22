@@ -147,6 +147,25 @@ impl Texterm {
                 return;
             }
         }
+        if action == Action::ToggleTabs
+            && !self.config.enable_editor_tabs
+            && !self.config.enable_viewer_tabs
+        {
+            use crate::config::F4Action;
+            // With tabs disabled the user may repurpose F4 from Settings.
+            let fallback = match self.config.f4_action {
+                F4Action::Default => None,
+                F4Action::None => return,
+                F4Action::ToggleProblems => Some(Action::Problems),
+                F4Action::ToggleProjectTree => Some(Action::Tree),
+                F4Action::CompileDraft => Some(Action::DraftRun),
+                F4Action::OpenGit => Some(Action::Git),
+                F4Action::OpenAi => Some(Action::Ai),
+            };
+            if let Some(fallback) = fallback {
+                return self.action(fallback, ctx);
+            }
+        }
         let disabled = match action {
             Action::Ai => !self.loaded.ai,
             Action::Git => !self.loaded.git || !self.config.modules().git,
@@ -687,6 +706,9 @@ impl Texterm {
         }
         if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
             return true;
+        }
+        if self.diffs.active.is_none() {
+            self.buffers[self.active].configure_folds(&self.config);
         }
         if self.image_conflict.is_some() || self.recovery.as_ref().is_some_and(|r| r.pending()) {
             return true;

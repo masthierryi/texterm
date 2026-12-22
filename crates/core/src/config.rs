@@ -27,7 +27,7 @@ ai_include_active_context = true
 ai_base_url = "http://localhost:11434/v1"
 ai_model = "llama3.2"
 
-# Appearance. Colors live in themes.toml.
+# Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
 theme = "Gruvbox Material Dark"
 relative_line_numbers = false
 tab_sizing = "fit_text"
@@ -35,8 +35,12 @@ tab_width_ch = 18
 ui_style = "tui"
 window_backdrop = "solid"
 backdrop_noise = 0.0
+fast_blocks_inherit = true
+fast_blocks_opacity = 0.5
 pdf_transparency = true
+undo_grouping = "smart"
 cursor_width = 2.0
+f4_action = "default"
 enable_editor_tabs = false
 enable_viewer_tabs = false
 hide_build_files = false
@@ -46,23 +50,38 @@ image_default_width = "0.5"
 image_include_caption = true
 image_include_label = true
 auto_save = false
+auto_save_on_pause = true
 auto_save_delay_ms = 800
+auto_save_on_switch = true
+auto_save_on_focus_lost = false
 history_enabled = true
+history_interval_mins = 20
+history_max_unpinned = 200
 auto_compile_on_save = false
+auto_prune_build_cache = true
+draft_show_images = false
+draft_show_tikz = false
+draft_show_tables = true
+draft_show_listings = false
+draft_resolve_references = false
 precompile_preamble = false
 tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
-# Visual guide only. Position is measured in editor columns.
+# Visual guide only. Position is measured in editor columns and width in pixels.
 show_column_guide = true
 column_guide_position = 80
+column_guide_width = 1.0
 show_project_tree = false
+line_number_min_width = 16.0
 scrollbar_mode = "hidden" # always, hover (overlay), or hidden
 scrollbar_width = 6.0
 window_opacity = 1.0
 problems_panel_height = 150.0
 project_tree_width = 220.0
 remember_project_state = true
+window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
+icon_style = "match" # project tree icons: match (the interface style's), vector, ascii, or symbols
 show_status_bar = false
 show_menu_hint = false
 border_width = 1.0
@@ -71,6 +90,9 @@ ui_font_size = 14.0
 language = "en"
 editor_font_size = 14.0
 editor_font_family = "Iosevka" # monospace, proportional, or an installed font family
+# bg_color = [24, 26, 31, 255]
+# fg_color = [223, 227, 233, 255]
+# accent_color = [133, 185, 241, 255]
 line_numbers = true
 padding = 10.0
 
@@ -94,14 +116,45 @@ active_recipe = "LuaLaTeX"
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
 always_on_top = false
+always_on_top_indicator = "glow"
 project_tree_side = "left"
 pdf_viewer_side = "right"
+pdf_opacity = 1.0
+pdf_match_interface_opacity = false
+pdf_canvas_match_theme = true
+pdf_fg_match_theme = false
+pdf_bg_match_theme = false
+pdf_status_mode = "theme"
 pdf_view_mode = "single"
 synctex_focus_editor = true
 pdf_invert_colors = false
 pdf_recolor_enabled = false
+pdf_fg_color = [255, 255, 255, 255]
+pdf_bg_color = [0, 0, 0, 255]
+pdf_show_border = false
+pdf_canvas_match_bg = true
+pdf_canvas_color = [36, 36, 40, 255]
 fast_render_enabled = true
+fast_comment_opacity = 0.45
 cursor_blink = true
+fold_part = true
+fold_chapter = true
+fold_section = true
+fold_subsection = true
+fold_subsubsection = true
+fold_subsubsubsection = true
+fold_subsubsubsubsection = true
+fold_comments = true
+fold_listings = true
+fold_tikz = true
+fold_math = false
+fold_figures = false
+equation_alignment = "center"
+title_alignment = "center"
+author_alignment = "center"
+date_alignment = "center"
+caption_alignment = "center"
+pdf_selection_color = [100, 170, 255, 85]
 
 # Keyboard shortcuts are stored in keybinds.toml.
 "#;
@@ -363,6 +416,14 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum UndoGrouping {
+    #[default]
+    Smart,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WindowBackdrop {
     #[default]
     #[serde(alias = "Solid")]
@@ -376,11 +437,34 @@ pub enum WindowBackdrop {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum F4Action {
+    #[default]
+    Default,
+    None,
+    ToggleProblems,
+    ToggleProjectTree,
+    CompileDraft,
+    OpenGit,
+    OpenAi,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GitMode {
     Simple,
     #[default]
     Advanced,
     Disabled,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinIndicator {
+    #[default]
+    #[serde(alias = "Glow")]
+    Glow,
+    #[serde(alias = "Circle")]
+    Circle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,9 +531,13 @@ pub struct Config {
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
     pub backdrop_noise: f32,
+    pub fast_blocks_inherit: bool,
+    pub fast_blocks_opacity: f32,
     pub pdf_transparency: bool,
+    pub undo_grouping: UndoGrouping,
     pub tab_width_ch: u16,
     pub cursor_width: f32,
+    pub f4_action: F4Action,
     pub tab_sizing: TabSizing,
     pub enable_editor_tabs: bool,
     pub enable_viewer_tabs: bool,
@@ -461,15 +549,28 @@ pub struct Config {
     pub image_include_label: bool,
     #[serde(default, alias = "compile_on_save")]
     pub auto_compile_on_save: bool,
+    pub auto_prune_build_cache: bool,
+    pub draft_show_images: bool,
+    pub draft_show_tikz: bool,
+    pub draft_show_tables: bool,
+    pub draft_show_listings: bool,
+    pub draft_resolve_references: bool,
     pub precompile_preamble: bool,
     pub tikz_externalize: bool,
     pub auto_save: bool,
+    pub auto_save_on_pause: bool,
     pub auto_save_delay_ms: u64,
+    pub auto_save_on_switch: bool,
+    pub auto_save_on_focus_lost: bool,
     pub history_enabled: bool,
+    pub history_interval_mins: u32,
+    pub history_max_unpinned: usize,
     pub show_problems_panel: bool,
     pub word_wrap: bool,
     pub show_column_guide: bool,
     pub column_guide_position: usize,
+    pub column_guide_width: f32,
+    pub line_number_min_width: f32,
     pub scrollbar_mode: String,
     pub scrollbar_width: f32,
     pub window_opacity: f32,
@@ -477,17 +578,23 @@ pub struct Config {
     pub project_tree_width: f32,
     pub remember_project_state: bool,
     pub show_project_tree: bool,
+    pub window_controls_style: String,
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
     /// Interface font; empty means the active interface style's default.
     pub interface_font: String,
+    /// Project tree icons: `match`, `vector`, `ascii` or `symbols`.
+    pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
     #[serde(alias = "font_size")]
     pub editor_font_size: f32,
     #[serde(alias = "font_family")]
     pub editor_font_family: String,
+    pub bg_color: Option<[u8; 4]>,
+    pub fg_color: Option<[u8; 4]>,
+    pub accent_color: Option<[u8; 4]>,
     pub line_numbers: bool,
     pub padding: f32,
     pub menu_bar_mode: String,
@@ -501,20 +608,52 @@ pub struct Config {
     pub snippets_enabled: bool,
     pub indent_width: usize,
     pub always_on_top: bool,
+    pub always_on_top_indicator: PinIndicator,
     pub project_tree_side: PaneSide,
     pub pdf_viewer_side: PaneSide,
     pub active_recipe: String,
     pub last_used_recipe: String,
     #[serde(skip_serializing)]
     pub recipes: Vec<CompileRecipe>,
+    pub pdf_opacity: f32,
+    pub pdf_match_interface_opacity: bool,
+    pub pdf_canvas_match_theme: bool,
+    pub pdf_fg_match_theme: bool,
+    pub pdf_bg_match_theme: bool,
+    pub pdf_status_mode: String,
     pub pdf_view_mode: String,
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
     pub pdf_invert_colors: bool,
     pub pdf_recolor_enabled: bool,
+    pub pdf_fg_color: [u8; 4],
+    pub pdf_bg_color: [u8; 4],
+    pub pdf_show_border: bool,
+    pub pdf_canvas_match_bg: bool,
+    pub pdf_canvas_color: [u8; 4],
     pub fast_render_enabled: bool,
+    pub fast_comment_opacity: f32,
+    pub vim_showcmd_color: Option<[u8; 4]>,
     pub cursor_color: Option<[u8; 4]>,
     pub cursor_blink: bool,
+    pub fold_part: bool,
+    pub fold_chapter: bool,
+    pub fold_section: bool,
+    pub fold_subsection: bool,
+    pub fold_subsubsection: bool,
+    pub fold_subsubsubsection: bool,
+    pub fold_subsubsubsubsection: bool,
+    pub fold_comments: bool,
+    pub fold_listings: bool,
+    pub fold_tikz: bool,
+    pub fold_math: bool,
+    pub fold_figures: bool,
+    pub equation_alignment: String,
+    pub title_alignment: String,
+    pub author_alignment: String,
+    pub date_alignment: String,
+    pub caption_alignment: String,
+    pub pdf_selection_color: [u8; 4],
 }
 
 impl Default for Config {
@@ -549,9 +688,13 @@ impl Default for Config {
             style_drafts: Default::default(),
             window_backdrop: WindowBackdrop::Solid,
             backdrop_noise: 0.,
+            fast_blocks_inherit: true,
+            fast_blocks_opacity: 0.5,
             pdf_transparency: true,
+            undo_grouping: UndoGrouping::Smart,
             tab_width_ch: 18,
             cursor_width: 2.,
+            f4_action: F4Action::Default,
             tab_sizing: TabSizing::FitText,
             enable_editor_tabs: false,
             enable_viewer_tabs: false,
@@ -562,15 +705,28 @@ impl Default for Config {
             image_include_caption: true,
             image_include_label: true,
             auto_compile_on_save: false,
+            auto_prune_build_cache: true,
+            draft_show_images: false,
+            draft_show_tikz: false,
+            draft_show_tables: true,
+            draft_show_listings: false,
+            draft_resolve_references: false,
             precompile_preamble: false,
             tikz_externalize: false,
             auto_save: false,
+            auto_save_on_pause: true,
             auto_save_delay_ms: 800,
+            auto_save_on_switch: true,
+            auto_save_on_focus_lost: false,
             history_enabled: true,
+            history_interval_mins: 20,
+            history_max_unpinned: 200,
             show_problems_panel: false,
             word_wrap: false,
             show_column_guide: true,
             column_guide_position: 80,
+            column_guide_width: 1.0,
+            line_number_min_width: 16.0,
             scrollbar_mode: "hidden".into(),
             scrollbar_width: 6.0,
             window_opacity: 1.0,
@@ -578,14 +734,19 @@ impl Default for Config {
             project_tree_width: 220.,
             remember_project_state: true,
             show_project_tree: false,
+            window_controls_style: "auto".into(),
             show_status_bar: true,
             show_menu_hint: true,
             border_width: 1.0,
             interface_font: String::new(),
+            icon_style: "match".into(),
             ui_font_size: 14.0,
             language: "en".into(),
             editor_font_size: 14.0,
             editor_font_family: "Iosevka".into(),
+            bg_color: None,
+            fg_color: None,
+            accent_color: None,
             line_numbers: true,
             padding: 10.0,
             menu_bar_mode: "hover".into(),
@@ -597,19 +758,51 @@ impl Default for Config {
             snippets_enabled: true,
             indent_width: 4,
             always_on_top: false,
+            always_on_top_indicator: PinIndicator::Glow,
             project_tree_side: PaneSide::Left,
             pdf_viewer_side: PaneSide::Right,
             last_used_recipe: LUA_RECIPE.into(),
             active_recipe: LUA_RECIPE.into(),
             recipes: recipe_presets(),
+            pdf_opacity: 1.0,
+            pdf_match_interface_opacity: false,
+            pdf_canvas_match_theme: true,
+            pdf_fg_match_theme: false,
+            pdf_bg_match_theme: false,
+            pdf_status_mode: "theme".into(),
             pdf_view_mode: "single".into(),
             live_preview_strip: true,
             synctex_focus_editor: true,
             pdf_invert_colors: false,
             pdf_recolor_enabled: false,
+            pdf_fg_color: [255, 255, 255, 255],
+            pdf_bg_color: [0, 0, 0, 255],
+            pdf_show_border: false,
+            pdf_canvas_match_bg: true,
+            pdf_canvas_color: [36, 36, 40, 255],
             fast_render_enabled: true,
+            fast_comment_opacity: 0.45,
+            vim_showcmd_color: None,
             cursor_color: None,
             cursor_blink: true,
+            fold_part: true,
+            fold_chapter: true,
+            fold_section: true,
+            fold_subsection: true,
+            fold_subsubsection: true,
+            fold_subsubsubsection: true,
+            fold_subsubsubsubsection: true,
+            fold_comments: true,
+            fold_listings: true,
+            fold_tikz: true,
+            fold_math: false,
+            fold_figures: false,
+            equation_alignment: "center".into(),
+            title_alignment: "center".into(),
+            author_alignment: "center".into(),
+            date_alignment: "center".into(),
+            caption_alignment: "center".into(),
+            pdf_selection_color: [100, 170, 255, 85],
         }
     }
 }
@@ -762,6 +955,7 @@ fn opacity_clamps_at_zero() {
     for opacity in ["0.0", "-0.25"] {
         let c = Config::parse(&format!("window_opacity={opacity}")).unwrap();
         assert_eq!(c.window_opacity, 0.);
+        assert_eq!(c.block_alpha(), 0.);
     }
 }
 
@@ -790,114 +984,45 @@ fn legacy_surfaces_and_save_triggers() {
             .unwrap()
             .contains("transparent_floating_surfaces")
     );
-    let c=Config::parse("floating_inherit=false\nfloating_opacity=0.2\npunch_through_surfaces=true\nauto_save=true\nauto_save_delay_ms=1234").unwrap();
+    let c=Config::parse("floating_inherit=false\nfloating_opacity=0.2\npunch_through_surfaces=true\nauto_save=true\nauto_save_on_pause=false\nauto_save_delay_ms=1234\nauto_save_on_switch=false\nauto_save_on_focus_lost=true").unwrap();
     let text = toml::to_string(&c).unwrap();
     assert!(!text.contains("floating_"));
     let d = Config::parse(&text).unwrap();
-    assert!(d.auto_save);
+    assert!(
+        d.auto_save && !d.auto_save_on_pause && !d.auto_save_on_switch && d.auto_save_on_focus_lost
+    );
     assert_eq!(d.auto_save_delay_ms, 1234);
 }
 #[test]
 fn transparency_roundtrip() {
     let c = Config {
+        fast_blocks_inherit: true,
+        fast_blocks_opacity: 0.81,
         window_opacity: 0.62,
         window_backdrop: WindowBackdrop::PlainAlpha,
         pdf_transparency: false,
+        pdf_match_interface_opacity: true,
+        pdf_opacity: 0.43,
         backdrop_noise: 0.32,
+        undo_grouping: UndoGrouping::Character,
         ..Default::default()
     };
     let d = Config::parse(&toml::to_string(&c).unwrap()).unwrap();
-    assert_eq!((d.window_opacity, d.backdrop_noise), (0.62, 0.32));
-    assert!(!d.pdf_transparency);
+    assert_eq!((d.block_alpha(), d.fast_blocks_opacity), (0.62, 0.81));
+    assert!(!d.pdf_transparency && d.pdf_match_interface_opacity);
+    assert_eq!(
+        (d.pdf_opacity, d.backdrop_noise, d.undo_grouping),
+        (0.43, 0.32, UndoGrouping::Character)
+    );
 }
-/// Options of older versions, removed from the file on the next save.
-const OLD_OPTIONS: &[&str] = &[
-    "recipes",
-    "sync_engine",
-    "ai_api_key",
-    "compile_on_save",
-    "ai_inline_copilot",
-    "draft_skip_images",
-    "pdf_dark_invert",
-    "pdf_status_match_bg",
-    "pdf_status_color",
-    "compiler_cmd",
-    "compiler_args",
-    "show_scrollbar",
-    "show_hint_popup",
-    "bottom_hint_hover",
-    "keybinds",
-    "inline_math",
-    "display_math",
-    "fold_environments",
-    "fold_headings",
-    "fold_subheadings",
-    "toolbar_button_style",
-    "vim_showcmd_color",
-    "cursor_color",
-    "cursor_width",
-    "bg_color",
-    "fg_color",
-    "accent_color",
-    "font_family",
-    "font_size",
-    "ui_font_family",
-    "show_activity_bar",
-    "fold_part",
-    "fold_chapter",
-    "fold_section",
-    "fold_subsection",
-    "fold_subsubsection",
-    "fold_subsubsubsection",
-    "fold_subsubsubsubsection",
-    "fold_comments",
-    "fold_listings",
-    "fold_tikz",
-    "fold_math",
-    "fold_figures",
-    "equation_alignment",
-    "title_alignment",
-    "author_alignment",
-    "date_alignment",
-    "caption_alignment",
-    "draft_show_images",
-    "draft_show_tikz",
-    "draft_show_tables",
-    "draft_show_listings",
-    "draft_resolve_references",
-    "auto_save_on_pause",
-    "auto_save_on_switch",
-    "auto_save_on_focus_lost",
-    "pdf_opacity",
-    "pdf_match_interface_opacity",
-    "pdf_canvas_match_theme",
-    "pdf_fg_match_theme",
-    "pdf_bg_match_theme",
-    "pdf_status_mode",
-    "pdf_last_clean_on_error",
-    "pdf_fg_color",
-    "pdf_bg_color",
-    "pdf_show_border",
-    "pdf_canvas_match_bg",
-    "pdf_canvas_color",
-    "pdf_selection_color",
-    "fast_blocks_inherit",
-    "fast_blocks_opacity",
-    "fast_comment_opacity",
-    "column_guide_width",
-    "line_number_min_width",
-    "window_controls_style",
-    "icon_style",
-    "always_on_top_indicator",
-    "history_interval_mins",
-    "history_max_unpinned",
-    "f4_action",
-    "auto_prune_build_cache",
-    "undo_grouping",
-    "git_enabled",
-];
-
 impl Config {
+    pub fn block_alpha(&self) -> f32 {
+        if self.fast_blocks_inherit {
+            self.window_opacity
+        } else {
+            self.fast_blocks_opacity
+        }
+    }
     pub fn modules(&self) -> Modules {
         Modules {
             collab: self.collab_enabled,
@@ -921,6 +1046,11 @@ impl Config {
         let table = text.parse::<toml::Table>()?;
         if table.get("git_enabled").and_then(|v| v.as_bool()) == Some(false) {
             config.git_mode = GitMode::Disabled;
+        }
+        if !table.contains_key("draft_show_images")
+            && let Some(skip) = table.get("draft_skip_images").and_then(|v| v.as_bool())
+        {
+            config.draft_show_images = !skip;
         }
         // `ui_font_family` stored the old global default ("Iosevka"); an
         // explicit other font carries over, the default follows the style.
@@ -947,6 +1077,11 @@ impl Config {
             .retain(|r| !r.steps.is_empty() && !r.name.trim().is_empty());
         if !config.valid_width() {
             config.image_default_width = "0.5".into();
+        }
+        if !table.contains_key("pdf_status_mode")
+            && table.get("pdf_status_match_bg").and_then(|v| v.as_bool()) == Some(true)
+        {
+            config.pdf_status_mode = "page".into();
         }
         if !table.contains_key("pdf_recolor_enabled")
             && let Some(old) = table.get("pdf_dark_invert").and_then(|v| v.as_bool())
@@ -979,13 +1114,43 @@ impl Config {
                 });
             }
         }
+        // Migrate the original generated palette while retaining customized channels.
+        if !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("theme"))
+        {
+            if config.bg_color == Some([24, 26, 31, 255]) {
+                config.bg_color = None;
+            }
+            if config.fg_color == Some([223, 227, 233, 255]) {
+                config.fg_color = None;
+            }
+            if config.accent_color == Some([133, 185, 241, 255]) {
+                config.accent_color = None;
+            }
+        }
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
         // An unknown choice becomes the first one.
         for (value, choices) in [
-            (&mut config.editor_mode, &["standard", "vim"][..]),
+            // `dots_9x9` was the old written default; explicit dots are `dots` now.
+            (
+                &mut config.window_controls_style,
+                &["auto", "dots", "mac", "symbols"][..],
+            ),
+            (
+                &mut config.icon_style,
+                &["match", "vector", "ascii", "symbols"],
+            ),
+            (&mut config.editor_mode, &["standard", "vim"]),
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
+            (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
             (&mut config.pdf_view_mode, &["single", "continuous"]),
+            (&mut config.equation_alignment, &["center", "left"]),
+            (&mut config.title_alignment, &["center", "left"]),
+            (&mut config.author_alignment, &["center", "left"]),
+            (&mut config.date_alignment, &["center", "left"]),
+            (&mut config.caption_alignment, &["center", "left"]),
         ] {
             if !choices.contains(&value.as_str()) {
                 *value = choices[0].into();
@@ -995,12 +1160,17 @@ impl Config {
         for (value, range, fallback) in [
             (&mut config.backdrop_noise, 0.0..=1., 0.),
             (&mut config.cursor_width, 1.0..=8., 2.),
+            (&mut config.line_number_min_width, 0.0..=160., 16.),
             (&mut config.scrollbar_width, 2.0..=24., 6.),
             (&mut config.window_opacity, 0.0..=1., 1.),
             (&mut config.problems_panel_height, 90.0..=450., 150.),
             (&mut config.project_tree_width, 160.0..=560., 220.),
+            (&mut config.fast_comment_opacity, 0.15..=1., 0.45),
+            (&mut config.pdf_opacity, 0.0..=1., 1.),
+            (&mut config.column_guide_width, 0.5..=8., 1.),
             (&mut config.ui_font_size, 8.0..=96., 14.),
             (&mut config.border_width, 0.5..=2.5, 1.),
+            (&mut config.fast_blocks_opacity, 0.0..=1., 1.),
             (&mut config.editor_font_size, 8.0..=36., 14.),
             (&mut config.padding, 0.0..=48., 10.),
         ] {
@@ -1116,7 +1286,41 @@ impl Config {
         let mut document = existing
             .parse::<toml_edit::DocumentMut>()
             .map_err(io::Error::other)?;
-        for &name in OLD_OPTIONS {
+        for name in [
+            "recipes",
+            "sync_engine",
+            "git_enabled",
+            "pdf_last_clean_on_error",
+            "ai_api_key",
+            "compile_on_save",
+            "ai_inline_copilot",
+            "draft_skip_images",
+            "pdf_dark_invert",
+            "pdf_status_match_bg",
+            "pdf_status_color",
+            "compiler_cmd",
+            "compiler_args",
+            "show_scrollbar",
+            "show_hint_popup",
+            "bottom_hint_hover",
+            "keybinds",
+            "inline_math",
+            "display_math",
+            "fold_environments",
+            "fold_headings",
+            "fold_subheadings",
+            "toolbar_button_style",
+            "vim_showcmd_color",
+            "cursor_color",
+            "cursor_width",
+            "bg_color",
+            "fg_color",
+            "accent_color",
+            "font_family",
+            "font_size",
+            "ui_font_family",
+            "show_activity_bar",
+        ] {
             if !values.contains_key(name) {
                 document.remove(name);
             }
@@ -1250,9 +1454,13 @@ mod tests {
         for text in ["", DEFAULT_CONFIG] {
             let c = Config::parse(text).unwrap();
             assert!(c.history_enabled);
+            assert_eq!((c.history_interval_mins, c.history_max_unpinned), (20, 200));
         }
-        let c = Config::parse("history_enabled=false").unwrap();
+        let c =
+            Config::parse("history_enabled=false\nhistory_interval_mins=3\nhistory_max_unpinned=0")
+                .unwrap();
         assert!(!c.history_enabled);
+        assert_eq!((c.history_interval_mins, c.history_max_unpinned), (3, 0));
         assert_eq!(Config::parse(&c.update_document("").unwrap()).unwrap(), c);
     }
 
@@ -1318,14 +1526,18 @@ mod tests {
 
     #[test]
     fn editor_preferences_migrate_and_roundtrip() {
-        let mut config = Config::parse("editor_mode='normal'\ncursor_blink=false").unwrap();
+        let mut config =
+            Config::parse("editor_mode='normal'\nauthor_alignment='left'\ncursor_blink=false")
+                .unwrap();
         assert_eq!(config.editor_mode, "standard");
         assert!(!config.inline_preview);
         assert_eq!(config.tab_sizing, TabSizing::FitText);
         config.tab_sizing = TabSizing::EqualWidth;
+        config.vim_showcmd_color = Some([33, 44, 55, 129]);
         config.cursor_color = Some([1, 2, 3, 255]);
         let updated = config.update_document("").unwrap();
         assert_eq!(Config::parse(&updated).unwrap(), config);
+        config.vim_showcmd_color = None;
         config.cursor_color = None;
         assert_eq!(
             Config::parse(&config.update_document(&updated).unwrap()).unwrap(),
@@ -1334,11 +1546,10 @@ mod tests {
     }
     #[test]
     fn settings_roundtrip_migrates_fonts_and_clears_overrides() {
-        let original =
-            "font_size = 17.0\nfont_family = \"Consolas\"\ncursor_color = [10,20,30,255]\n";
+        let original = "font_size = 17.0\nfont_family = \"Consolas\"\nbg_color = [10,20,30,255]\n";
         let mut config = Config::parse(original).unwrap();
         config.theme = "Nord".into();
-        config.cursor_color = None;
+        config.bg_color = None;
         config.ui_font_size = 18.;
         config.relative_line_numbers = true;
         let updated = config.update_document(original).unwrap();
@@ -1361,9 +1572,10 @@ mod tests {
 
 #[test]
 fn column_guide_settings_round_trip() {
-    let config = Config::parse("column_guide_position = 76").unwrap();
+    let config = Config::parse("column_guide_position = 76\ncolumn_guide_width = 2.5").unwrap();
     assert!(config.show_column_guide && !config.word_wrap);
     assert_eq!(config.column_guide_position, 76);
+    assert_eq!(config.column_guide_width, 2.5);
     assert_eq!(
         Config::parse(&config.update_document("").unwrap()).unwrap(),
         config
@@ -1396,6 +1608,7 @@ compiler_args = ['-synctex=1']"#,
 
 #[test]
 fn scrollbar_modes_migrate_and_persist() {
+    assert_eq!(Config::default().line_number_min_width, 16.);
     for (old, mode) in [(true, "always"), (false, "hidden")] {
         let text = format!("show_scrollbar = {old}");
         let mut c = Config::parse(&text).unwrap();
@@ -1465,6 +1678,31 @@ fn startup_hints_and_first_launch_layout() {
     assert!(!updated.contains("show_hint_popup"));
     assert!(updated.contains("show_hints_on_startup = false"));
     assert!(!Config::parse(&updated).unwrap().show_hints_on_startup);
+}
+
+#[test]
+fn viewer_opacity_and_status_migration() {
+    let config = Config::parse("pdf_opacity = 0.1\npdf_status_match_bg = true").unwrap();
+    assert_eq!(config.pdf_opacity, 0.1);
+    assert!(!config.pdf_match_interface_opacity);
+    assert_eq!(config.pdf_status_mode, "page");
+    let config = Config::parse("pdf_opacity = nan").unwrap();
+    assert_eq!(config.pdf_opacity, 1.);
+}
+
+#[test]
+fn legacy_draft_image_setting_migrates_on_save() {
+    let old = "draft_skip_images = false";
+    let config = Config::parse(old).unwrap();
+    assert!(config.draft_show_images && config.auto_prune_build_cache);
+    let saved = config.update_document(old).unwrap();
+    assert!(!saved.contains("draft_skip_images"));
+    assert!(Config::parse(&saved).unwrap().draft_show_images);
+    assert!(
+        !Config::parse("draft_skip_images = false\ndraft_show_images = false")
+            .unwrap()
+            .draft_show_images
+    );
 }
 
 #[test]
@@ -1539,6 +1777,17 @@ fn old_default_interface_font_follows_the_style() {
         .unwrap();
     assert!(!saved.contains("ui_font_family"), "{saved}");
     assert!(!saved.contains("show_activity_bar"), "{saved}");
+    // The old written default follows the style; explicit choices stay.
+    let old = Config::parse("window_controls_style = 'dots_9x9'\nicon_style = 'x'").unwrap();
+    assert_eq!(
+        (old.window_controls_style.as_str(), old.icon_style.as_str()),
+        ("auto", "match")
+    );
+    let mac = Config::parse("window_controls_style = 'mac'\nicon_style = 'ascii'").unwrap();
+    assert_eq!(
+        (mac.window_controls_style.as_str(), mac.icon_style.as_str()),
+        ("mac", "ascii")
+    );
 }
 
 #[test]
@@ -1552,12 +1801,17 @@ fn live_preview_strip_roundtrip() {
 }
 
 #[test]
-fn layout_sides_roundtrip() {
+fn layout_sides_and_pin_indicator_roundtrip() {
     let defaults = Config::parse(DEFAULT_CONFIG).unwrap();
+    assert_eq!(defaults.always_on_top_indicator, PinIndicator::Glow);
     assert_eq!(defaults.project_tree_side, PaneSide::Left);
     assert_eq!(defaults.pdf_viewer_side, PaneSide::Right);
 
-    let mut c = Config::parse("project_tree_side = 'right'\npdf_viewer_side = 'left'").unwrap();
+    let mut c = Config::parse(
+        "always_on_top_indicator = 'circle'\nproject_tree_side = 'right'\npdf_viewer_side = 'left'",
+    )
+    .unwrap();
+    assert_eq!(c.always_on_top_indicator, PinIndicator::Circle);
     assert_eq!(c.project_tree_side, PaneSide::Right);
     assert_eq!(c.pdf_viewer_side, PaneSide::Left);
     let saved = c.update_document(DEFAULT_CONFIG).unwrap();
@@ -1586,21 +1840,4 @@ fn api_key_never_reaches_the_settings_file() {
     assert_eq!(config.ai_api_key, "segredo");
     let saved = config.update_document(old).unwrap();
     assert!(!saved.contains("segredo") && !saved.contains("ai_api_key"));
-}
-
-#[test]
-fn old_options_are_ignored_and_leave_the_file() {
-    let old = "fold_math = true\npdf_fg_color = [1, 2, 3, 4]\ngit_enabled = false\n# mine\nword_wrap = true\n";
-    let config = Config::parse(old).unwrap();
-    assert_eq!(config.git_mode, GitMode::Disabled);
-    let saved = config.update_document(old).unwrap();
-    assert!(saved.contains("# mine") && saved.contains("word_wrap = true"));
-    for name in ["fold_math", "pdf_fg_color", "git_enabled"] {
-        assert!(!saved.contains(name), "{name}");
-    }
-    assert_eq!(Config::parse(&saved).unwrap(), config);
-    let known = toml::Table::try_from(Config::default()).unwrap();
-    for (name, _) in DEFAULT_CONFIG.parse::<toml::Table>().unwrap() {
-        assert!(known.contains_key(&name), "{name} is written but not read");
-    }
 }

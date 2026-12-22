@@ -362,7 +362,7 @@ impl Texterm {
     }
 
     pub(super) fn save_before_switch(&mut self) {
-        if self.active == 0 {
+        if self.config.auto_save_on_switch && self.active == 0 {
             self.queue_autosave();
         }
     }
@@ -490,7 +490,7 @@ impl Texterm {
                 .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
         }
         let away = !ctx.input(|i| i.focused) || self.show_pdf && PdfView::focused(ctx);
-        if away && !self.focus_away && self.active == 0 {
+        if away && !self.focus_away && self.config.auto_save_on_focus_lost && self.active == 0 {
             self.queue_autosave();
         }
         self.focus_away = away;
@@ -498,6 +498,7 @@ impl Texterm {
         if self.figure.is_some()
             || self.collaboration.guest()
             || !self.config.auto_save
+            || !self.config.auto_save_on_pause
             || b.review_snapshot
             || !b.dirty
             || b.path.is_none()

@@ -222,11 +222,22 @@ pub fn names() -> Vec<String> {
 }
 pub fn palette(c: &Config) -> Palette {
     let list = LOADED.read().unwrap();
-    list.iter()
+    let mut palette = list
+        .iter()
         .find(|(n, _)| n == &c.theme)
         .or_else(|| list.first())
         .map(|(_, p)| *p)
-        .unwrap_or_else(|| builtin(NAMES.iter().position(|n| *n == c.theme).unwrap_or(0)))
+        .unwrap_or_else(|| builtin(NAMES.iter().position(|n| *n == c.theme).unwrap_or(0)));
+    for (target, value) in [
+        (&mut palette.bg, c.bg_color),
+        (&mut palette.fg, c.fg_color),
+        (&mut palette.accent, c.accent_color),
+    ] {
+        if let Some([r, g, b, a]) = value {
+            *target = C::from_rgba_unmultiplied(r, g, b, a);
+        }
+    }
+    palette
 }
 #[test]
 fn editable_catalog() {

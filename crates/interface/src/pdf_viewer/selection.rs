@@ -356,7 +356,7 @@ impl PdfView {
             return;
         };
         let (start, end) = (a.min(b), a.max(b));
-        let accent = crate::theme::palette(c).accent;
+        let [r, g, b, a] = c.pdf_selection_color;
         for (rect, _, page) in &self.displayed {
             let Some(glyphs) = self.text.get(page) else {
                 continue;
@@ -364,13 +364,22 @@ impl PdfView {
             let screen =
                 RectTransform::from_to(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), *rect);
             for band in bands(glyphs, *page, start, end) {
-                painter.rect_filled(screen.transform_rect(band), 0., accent.gamma_multiply(0.33));
+                painter.rect_filled(
+                    screen.transform_rect(band),
+                    0.,
+                    Color32::from_rgba_unmultiplied(r, g, b, a),
+                );
                 painter.rect_stroke(
                     screen.transform_rect(band),
                     0.,
                     (
                         0.7 / ui.ctx().pixels_per_point(),
-                        accent.gamma_multiply(0.5),
+                        Color32::from_rgba_unmultiplied(
+                            r - r / 4,
+                            g - g / 4,
+                            b - b / 4,
+                            a.saturating_add(25),
+                        ),
                     ),
                     egui::StrokeKind::Inside,
                 );

@@ -137,6 +137,7 @@ impl Texterm {
 
     fn apply_sync_span(&mut self, span: Range<usize>, ctx: &Context) {
         self.selection_drag = None;
+        self.buffers[0].configure_folds(&self.config);
         synctex::apply_jump(&mut self.buffers[0], span.clone(), true);
         self.sync_highlight = Some((span, ctx.input(|i| i.time)));
         self.focus_editor = false;
@@ -231,6 +232,7 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
                 pdf_viewer_enabled: true,
                 git_mode: config::GitMode::Disabled,
                 ai_enabled: false,
+                auto_save_on_switch: false,
                 ..Default::default()
             },
             Strings::default(),
