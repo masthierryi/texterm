@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     config::Config,
     editor::buffer::DocumentBuffer,
@@ -370,10 +371,10 @@ impl Timeline {
         }
         let Some(rows) = &self.rows else { return };
         if rows.is_empty() {
-            ui.weak("Matches current files");
+            ui.weak(tr("Matches current files"));
             return;
         }
-        ui.strong("Changes since snapshot");
+        ui.strong(tr("Changes since snapshot"));
         for (name, stats) in rows {
             if super::widgets::file_row(ui, config, name, stats, "Check diff") {
                 self.file = name.clone();
@@ -398,7 +399,7 @@ impl Timeline {
         restore: &mut Option<bool>,
     ) {
         ui.horizontal(|ui| {
-            ui.heading("Version History");
+            ui.heading(tr("Version History"));
             if super::widgets::tool_text(ui, config, "Refresh").clicked() {
                 match self.history.snapshots() {
                     Ok(versions) => {
@@ -417,7 +418,9 @@ impl Timeline {
             }
         });
         if self.versions.is_empty() {
-            ui.label("No versions yet. Use File → Save Version... to create a checkpoint.");
+            ui.label(tr(
+                "No versions yet. Use File → Save Version... to create a checkpoint.",
+            ));
             *close = super::widgets::tool_text(ui, config, "Close").clicked();
             return;
         }

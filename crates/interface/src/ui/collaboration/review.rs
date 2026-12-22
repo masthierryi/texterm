@@ -1,4 +1,5 @@
 use super::{Collaboration, Config, DocumentBuffer};
+use crate::i18n::tr;
 use crate::{
     editor::buffer::replica::Thread,
     theme,
@@ -102,14 +103,14 @@ fn status(ui: &mut Ui, c: &Config, t: &Thread) {
 fn header(ui: &mut Ui, c: &Config, thread: Option<&Thread>, pinned: bool) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.strong("Review");
+        ui.strong(tr("Review"));
         if let Some(t) = thread {
             status(ui, c, t);
         }
         if pinned {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = widgets::tool_text(ui, c, styles::active(c).symbol("×", "x"))
-                    .on_hover_text("Close")
+                    .on_hover_text(tr("Close"))
                     .clicked();
             });
         }
@@ -370,7 +371,7 @@ impl Collaboration {
             let reply = panel.reply.is_some();
             let missing = reply && selected.is_none();
             if missing {
-                ui.weak("This thread was deleted.");
+                ui.weak(tr("This thread was deleted."));
             }
             let enter = review_input(
                 ui,

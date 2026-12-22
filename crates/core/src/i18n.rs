@@ -1,5 +1,14 @@
-//! Interface texts. English lives here; `locales/<language>.toml` overrides it.
-use std::fs;
+//! Interface texts. English lives in the code; a language file overrides it.
+//!
+//! Texts of the menus and settings have a name (`interface_texts!`). Any other
+//! text is its own key: write it in English and show it through `tr`.
+//! Languages in `crates/core/locales` ship with the app, and a file with the
+//! same name in the user's `locales` folder replaces single texts of them.
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{LazyLock, RwLock},
+};
 
 use crate::files::folders::config_dir;
 
@@ -9,11 +18,12 @@ macro_rules! interface_texts {
         #[derive(Clone)]
         pub struct Strings {
             $(pub $name: String,)*
+            texts: HashMap<String, String>,
         }
 
         impl Default for Strings {
             fn default() -> Self {
-                Self { $($name: $english.into(),)* }
+                Self { $($name: $english.into(),)* texts: HashMap::new() }
             }
         }
 
@@ -31,7 +41,13 @@ macro_rules! interface_texts {
 }
 
 impl Strings {
+    /// `auto` follows the system.
     pub fn load(language: &str) -> Self {
+        let language = if language == "auto" {
+            system_language()
+        } else {
+            language
+        };
         let mut strings = Self::default();
         let directory = config_dir().join("locales");
         write_template(&directory);
@@ -42,16 +58,33 @@ impl Strings {
         if !valid_name || language == "en" {
             return strings;
         }
-        let translation = fs::read_to_string(directory.join(format!("{language}.toml")))
-            .ok()
-            .and_then(|text| text.parse::<toml::Table>().ok())
-            .unwrap_or_default();
-        strings.translate(translation);
+        let shipped = SHIPPED
+            .iter()
+            .find(|l| l.0 == language)
+            .map(|l| l.2.to_owned());
+        let own = fs::read_to_string(directory.join(format!("{language}.toml"))).ok();
+        for text in shipped.into_iter().chain(own) {
+            strings.translate(text.parse().unwrap_or_default());
+        }
         strings
+    }
+
+    /// Makes `tr` answer in the language of these strings.
+    pub fn activate(&self) {
+        *TEXTS.write().unwrap() = Box::leak(Box::new(self.texts.clone()));
     }
 
     fn translate(&mut self, translation: toml::Table) {
         for (name, text) in translation {
+            if name == "texts"
+                && let toml::Value::Table(texts) = text
+            {
+                let texts = texts
+                    .into_iter()
+                    .filter_map(|(english, text)| Some((english, text.as_str()?.to_owned())));
+                self.texts.extend(texts);
+                continue;
+            }
             // Files written before the rename still call the app termtex.
             if let toml::Value::String(text) = text
                 && !text.contains("termtex")
@@ -60,6 +93,116 @@ impl Strings {
             }
         }
     }
+}
+
+/// Languages shipped with the app: file name, name in the language, texts.
+const SHIPPED: &[(&str, &str, &str)] = &[(
+    "pt-BR",
+    "Português (BR)",
+    include_str!("../locales/pt-BR.toml"),
+)];
+
+/// The language called by its own name, or its file name.
+pub fn language_name(language: &str) -> &str {
+    if language == "en" {
+        return "English";
+    }
+    let shipped = SHIPPED.iter().find(|l| l.0 == language);
+    shipped.map_or(language, |l| l.1)
+}
+
+pub fn shipped_languages() -> impl Iterator<Item = &'static str> {
+    std::iter::once("en").chain(SHIPPED.iter().map(|l| l.0))
+}
+
+/// The shipped language of the system, for the first run.
+pub fn system_language() -> &'static str {
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .or_else(sys_locale)
+        .unwrap_or_default();
+    let code = locale.get(..2).unwrap_or_default().to_lowercase();
+    let mut shipped = shipped_languages();
+    shipped
+        .find(|l| l.starts_with(&code) && !code.is_empty())
+        .unwrap_or("en")
+}
+
+#[cfg(windows)]
+fn sys_locale() -> Option<String> {
+    let mut name = [0u16; 85];
+    let length = unsafe {
+        windows_sys::Win32::Globalization::GetUserDefaultLocaleName(name.as_mut_ptr(), 85)
+    };
+    String::from_utf16(name.get(..(length as usize).saturating_sub(1))?).ok()
+}
+#[cfg(target_os = "macos")]
+fn sys_locale() -> Option<String> {
+    let defaults = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLocale"])
+        .output()
+        .ok()?;
+    String::from_utf8(defaults.stdout).ok()
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn sys_locale() -> Option<String> {
+    None
+}
+
+type Texts = HashMap<String, String>;
+static TEXTS: LazyLock<RwLock<&'static Texts>> =
+    LazyLock::new(|| RwLock::new(Box::leak(Box::default())));
+
+/// The text in the current language, or itself when it has no translation.
+pub fn tr(english: &str) -> &str {
+    let texts: &'static Texts = *TEXTS.read().unwrap();
+    texts.get(english).map_or(english, String::as_str)
+}
+
+/// `tr` for messages built with values: `Could not read a.tex` is translated
+/// by the entry `Could not read {}`.
+pub fn tr_message(english: &str) -> String {
+    let texts: &'static Texts = *TEXTS.read().unwrap();
+    translate_message(texts, english)
+}
+
+fn translate_message(texts: &Texts, english: &str) -> String {
+    if let Some(text) = texts.get(english) {
+        return text.clone();
+    }
+    let values = |pattern: &str| -> Option<Vec<String>> {
+        let mut parts = pattern.split("{}");
+        let mut rest = english.strip_prefix(parts.next()?)?;
+        let mut values = Vec::new();
+        for part in parts {
+            let end = if part.is_empty() {
+                rest.len()
+            } else {
+                rest.find(part)?
+            };
+            values.push(rest[..end].to_owned());
+            rest = &rest[end + part.len()..];
+        }
+        (rest.is_empty() && !values.is_empty()).then_some(values)
+    };
+    let found = texts
+        .iter()
+        .filter(|(pattern, _)| pattern.contains("{}"))
+        .filter_map(|(pattern, text)| Some((pattern.len(), text, values(pattern)?)))
+        .max_by_key(|(length, _, _)| *length);
+    let Some((_, text, values)) = found else {
+        return english.to_owned();
+    };
+    let mut values = values.into_iter();
+    let mut parts = text.split("{}");
+    let mut result = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        result += &values.next().unwrap_or_default();
+        result += part;
+    }
+    result
 }
 
 /// Keeps a current list of the English texts for translators to copy.
@@ -775,4 +918,123 @@ fn translations_may_name_the_app_and_unknown_keys_are_ignored() {
     );
     assert_eq!(strings.error_title, "Mensagem do texterm");
     assert_eq!(strings.cancel, english_cancel);
+}
+
+#[test]
+fn messages_with_values_are_translated_by_their_pattern() {
+    let texts = Texts::from([
+        (
+            "Could not read {}: {}".into(),
+            "Não foi possível ler {}: {}".into(),
+        ),
+        ("Saved".into(), "Salvo".into()),
+    ]);
+    let translate = |text| translate_message(&texts, text);
+    assert_eq!(
+        translate("Could not read ação 😀.tex: denied"),
+        "Não foi possível ler ação 😀.tex: denied"
+    );
+    assert_eq!(translate("Saved"), "Salvo");
+    assert_eq!(translate("Something else"), "Something else");
+}
+
+#[test]
+fn shipped_languages_are_complete() {
+    for (language, _, text) in SHIPPED {
+        let table: toml::Table = text.parse().unwrap();
+        let same: Vec<&str> = table["same"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n.as_str())
+            .collect();
+        // Symbols and abbreviations need no translation.
+        let is_word = |text: &str| {
+            text.split(|c: char| !c.is_alphabetic())
+                .any(|w| w.len() > 3)
+        };
+        let missing: Vec<_> = Strings::ENGLISH
+            .iter()
+            .filter(|(name, english)| {
+                is_word(english) && !table.contains_key(*name) && !same.contains(name)
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(missing.is_empty(), "{language} lacks {missing:?}");
+        for (name, english) in Strings::ENGLISH {
+            let values = |text: &str| -> Vec<String> {
+                let mut names: Vec<String> = text
+                    .split('{')
+                    .skip(1)
+                    .filter_map(|part| Some(part.split_once('}')?.0.to_owned()))
+                    .filter(|name| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+                    .collect();
+                names.sort();
+                names
+            };
+            let Some(translated) = table.get(*name).and_then(toml::Value::as_str) else {
+                continue;
+            };
+            assert_eq!(values(english), values(translated), "{language}: {name}");
+        }
+        for name in table
+            .keys()
+            .filter(|name| *name != "texts" && *name != "same")
+        {
+            let known = Strings::ENGLISH.iter().any(|(known, _)| known == name);
+            assert!(known, "{language} translates {name}, which is gone");
+        }
+    }
+}
+
+#[test]
+fn every_translated_call_has_a_portuguese_text() {
+    let texts = |file: &str| {
+        file.parse::<toml::Table>().unwrap()["texts"]
+            .as_table()
+            .unwrap()
+            .clone()
+    };
+    let portuguese = texts(SHIPPED[0].2);
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")];
+    let mut missing = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for path in fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if path.is_dir()
+                && matches!(
+                    name.as_str(),
+                    "crates"
+                        | "src"
+                        | "core"
+                        | "editor"
+                        | "services"
+                        | "interface"
+                        | "ui"
+                        | "app"
+                        | "collaboration"
+                        | "styles"
+                        | "pdf_viewer"
+                        | "preview"
+                )
+            {
+                folders.push(path);
+            } else if name.ends_with(".rs") && name != "i18n.rs" {
+                let code = fs::read_to_string(path).unwrap();
+                for (at, _) in code.match_indices("tr(\"") {
+                    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+                    let Some((english, _)) = code[at + 4..].split_once("\")") else {
+                        continue;
+                    };
+                    if !code[..at].ends_with(is_name)
+                        && !english.contains('"')
+                        && !portuguese.contains_key(english)
+                    {
+                        missing.push(format!("{name}: {english}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
 }

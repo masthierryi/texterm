@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     config::{Config, F4Action, GitMode, PaneSide, PinIndicator, WindowBackdrop},
     i18n::Strings,
@@ -7,6 +8,8 @@ use crate::{
 use egui::{Context, Id, Ui};
 
 const QUERY: &str = "settings_query";
+/// The last page with advanced options.
+const PDF_TAB: usize = 4;
 const PENDING: &str = "settings_pending_heading";
 
 fn query(ui: &Ui) -> String {
@@ -21,17 +24,24 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     if q.is_empty() {
         return true;
     }
-    let hit = label.to_lowercase().contains(&q);
+    let hit = [label, tr(label)]
+        .iter()
+        .any(|text| text.to_lowercase().contains(&q));
     if hit && let Some(title) = ui.data_mut(|d| d.remove_temp::<String>(Id::new(PENDING))) {
         heading(ui, &title);
     }
     hit
 }
 
+/// Whether options few people need are listed. A search always finds them.
+fn advanced(ui: &Ui, c: &Config) -> bool {
+    c.advanced_settings || !query(ui).is_empty()
+}
+
 fn heading(ui: &mut Ui, title: &str) {
     ui.add_space(6.);
     let color = ui.visuals().selection.stroke.color;
-    ui.label(egui::RichText::new(title).strong().color(color));
+    ui.label(egui::RichText::new(tr(title)).strong().color(color));
     ui.add_space(2.);
 }
 
@@ -39,7 +49,9 @@ fn heading(ui: &mut Ui, title: &str) {
 /// collapse into a flat list of matches.
 fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
-        let matched = title.to_lowercase().contains(&query(ui));
+        let matched = [title, tr(title)]
+            .iter()
+            .any(|text| text.to_lowercase().contains(&query(ui)));
         if matched {
             // A matching section title reveals the whole section.
             heading(ui, title);
@@ -55,7 +67,7 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
         return;
     }
     let mut body = Some(body);
-    super::styles::active(c).section(ui, c, title, &mut |ui| {
+    super::styles::active(c).section(ui, c, tr(title), &mut |ui| {
         if let Some(body) = body.take() {
             body(ui)
         }
@@ -85,6 +97,7 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 }
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+    let label = tr(label);
     if ui.available_width() < 310. {
         ui.add(egui::Label::new(label).wrap());
         ui.spacing_mut().text_edit_width = ui.available_width();
@@ -490,19 +503,28 @@ fn buttons(ui: &mut Ui, c: &Config, labels: &[&str]) -> Option<usize> {
     clicked
 }
 
-fn languages() -> Vec<String> {
-    let mut names = vec!["en".to_owned()];
+/// The languages to choose from: file name and name shown.
+fn languages() -> Vec<(String, String)> {
+    use crate::i18n::{language_name, shipped_languages, system_language};
+    let mut codes: Vec<String> = shipped_languages().map(str::to_owned).collect();
     if let Ok(entries) = std::fs::read_dir(crate::files::folders::config_dir().join("locales")) {
-        names.extend(entries.flatten().filter_map(|e| {
+        codes.extend(entries.flatten().filter_map(|e| {
             let path = e.path();
             let name = path.file_stem()?.to_str()?;
             (path.extension()? == "toml" && name != crate::i18n::TEMPLATE_NAME)
                 .then(|| name.to_owned())
         }));
     }
-    names.sort();
-    names.dedup();
-    names
+    codes.sort();
+    codes.dedup();
+    let system = format!("{} ({})", tr("System"), language_name(system_language()));
+    let named = codes.into_iter().map(|code| {
+        let name = language_name(&code).to_owned();
+        (code, name)
+    });
+    std::iter::once(("auto".to_owned(), system))
+        .chain(named)
+        .collect()
 }
 
 fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
@@ -551,7 +573,7 @@ fn git_settings(ui: &mut Ui, c: &mut Config, collab_loaded: bool, state: &Collab
         if let Some(reason) = reason
             && visible(ui, "Git Sync on session end")
         {
-            ui.weak(reason);
+            ui.weak(tr(reason));
         }
     });
 }
@@ -747,7 +769,9 @@ fn collaboration(
         });
         if !loaded || !c.collab_enabled {
             if visible(ui, "Enable Collaboration") {
-                ui.weak("Enable Collaboration in General → Components, save and restart.");
+                ui.weak(tr(
+                    "Enable Collaboration in General → Components, save and restart.",
+                ));
             }
             if state.running() && !state.guest() && buttons(ui, c, &["Stop Server"]).is_some() {
                 state.request_end();
@@ -789,10 +813,10 @@ fn collaboration(
         if visible(ui, "Start Server invite security and host compile") {
             super::dialogs::modal_callout(ui, c, true, |ui| {
                 ui.label(super::dialogs::HOST_WARNING);
-                ui.label(
+                ui.label(tr(
                     "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
-                );
-                ui.label("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed.");
+                ));
+                ui.label(tr("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed."));
             });
         }
         if let Some(error) = state.error
@@ -802,12 +826,12 @@ fn collaboration(
         }
         if state.guest() {
             if query(ui).is_empty() {
-                ui.weak("Joined as guest. Use Tools → Exit Session to leave.");
+                ui.weak(tr("Joined as guest. Use Tools → Exit Session to leave."));
             }
         } else if state.running() {
             if let Some(invite) = state.invite() {
                 if query(ui).is_empty() {
-                    ui.weak("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server.");
+                    ui.weak(tr("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server."));
                 }
                 match buttons(ui, c, &["Copy Invite Link", "Stop Server", "Rotate Token"]) {
                     Some(0) => ui.ctx().copy_text(invite.to_owned()),
@@ -817,14 +841,14 @@ fn collaboration(
                 }
             } else {
                 if query(ui).is_empty() {
-                    ui.label("Connecting as Host…");
+                    ui.label(tr("Connecting as Host…"));
                 }
                 if buttons(ui, c, &["Stop Server"]).is_some() {
                     state.request_end();
                 }
             }
             if let Some(id) = state.pending() {
-                ui.label(format!("Compile request {id}"));
+                ui.label(crate::i18n::tr_message(&format!("Compile request {id}")));
                 if let Some(choice) = buttons(ui, c, &["Allow compile", "Deny compile"]) {
                     state.confirm(choice == 0);
                 }
@@ -852,11 +876,15 @@ fn collaboration(
     }
     card(ui, &p, "Tailscale setup", |ui| {
         if c.collab_bind_mode == CollabBindMode::Localhost && query(ui).is_empty() {
-            ui.weak("Optional. Choose Tailscale as the bind mode to set up remote sharing.");
+            ui.weak(tr(
+                "Optional. Choose Tailscale as the bind mode to set up remote sharing.",
+            ));
             return;
         }
         if visible(ui, "Tailscale sharing") {
-            ui.weak("Install Tailscale and join the same tailnet as your invitees.");
+            ui.weak(tr(
+                "Install Tailscale and join the same tailnet as your invitees.",
+            ));
         }
         if visible(ui, "Tailscale status refresh show IP hide IP") {
             let id = Id::new(IP_VISIBLE);
@@ -887,7 +915,7 @@ fn collaboration(
 
         const COMMANDS: &str = "tailscale login\ntailscale status\ntailscale ip -4";
         if visible(ui, "Tailscale terminal commands") {
-            ui.weak("After installation, run these in your terminal.");
+            ui.weak(tr("After installation, run these in your terminal."));
             ui.monospace(COMMANDS);
         }
         match buttons(
@@ -938,7 +966,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
         toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
         if !c.pdf_viewer_enabled && query(ui).is_empty() {
             ui.label(
-                egui::RichText::new("In-app SyncTeX jumps require the built-in PDF viewer.")
+                egui::RichText::new(tr("In-app SyncTeX jumps require the built-in PDF viewer."))
                     .small()
                     .weak(),
             );
@@ -957,10 +985,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
-        if ["On pause", "Idle delay", "On file switch", "On focus lost"]
-            .iter()
-            .any(|label| label.to_lowercase().contains(&query(ui)))
-        {
+        if advanced(ui, &p) {
             ui.add_enabled_ui(c.auto_save, |ui| {
                 toggle(ui, "On pause", &mut c.auto_save_on_pause);
                 row(ui, "Idle delay", |ui| {
@@ -985,15 +1010,24 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 (&s.menu_hint, &mut c.show_menu_hint),
             ],
         );
-        searchable(ui, s, &s.language, &mut c.language, false, languages);
+        let languages = languages();
+        let items: Vec<_> = languages
+            .iter()
+            .map(|(code, name)| (code.clone(), name.as_str()))
+            .collect();
+        picker(ui, &s.language, &mut c.language, &items, Some(0), |i| {
+            items[i].1.into()
+        });
     });
-    card(ui, &p, &s.project_state, |ui| {
-        match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {
-            Some(0) => *result = Some(SettingsAction::ClearState(false)),
-            Some(_) => *result = Some(SettingsAction::ClearState(true)),
-            None => {}
-        }
-    });
+    if advanced(ui, &p) {
+        card(ui, &p, &s.project_state, |ui| {
+            match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {
+                Some(0) => *result = Some(SettingsAction::ClearState(false)),
+                Some(_) => *result = Some(SettingsAction::ClearState(true)),
+                None => {}
+            }
+        });
+    }
     card(ui, &p, &s.settings_file, |ui| {
         match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
             Some(0) => {
@@ -1045,16 +1079,6 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
 fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.behavior, |ui| {
-        use crate::config::UndoGrouping;
-        pick(
-            ui,
-            "Undo grouping",
-            &mut c.undo_grouping,
-            &[
-                (UndoGrouping::Smart, "Smart"),
-                (UndoGrouping::Character, "Character"),
-            ],
-        );
         choice(
             ui,
             &s.mode,
@@ -1077,9 +1101,21 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
         row(ui, &s.column_guide_position, |ui| {
             slider(ui, &mut c.column_guide_position, 1..=1000);
         });
-        row(ui, &s.column_guide_width, |ui| {
-            slider(ui, &mut c.column_guide_width, 0.5..=8.0);
-        });
+        if advanced(ui, &p) {
+            use crate::config::UndoGrouping;
+            row(ui, &s.column_guide_width, |ui| {
+                slider(ui, &mut c.column_guide_width, 0.5..=8.0);
+            });
+            pick(
+                ui,
+                "Undo grouping",
+                &mut c.undo_grouping,
+                &[
+                    (UndoGrouping::Smart, "Smart"),
+                    (UndoGrouping::Character, "Character"),
+                ],
+            );
+        }
     });
     card(ui, &p, &s.caret_settings, |ui| {
         toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
@@ -1092,29 +1128,28 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.weak(&s.vim_block_note);
         }
     });
-    card(ui, &p, &s.folding_options, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.fold_part, &mut c.fold_part),
-                (&s.fold_chapter, &mut c.fold_chapter),
-                (&s.fold_section, &mut c.fold_section),
-                (&s.fold_subsection, &mut c.fold_subsection),
-                (&s.fold_subsubsection, &mut c.fold_subsubsection),
-                (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
-                (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
-                (&s.fold_comments, &mut c.fold_comments),
-                (&s.fold_listings, &mut c.fold_listings),
-                (&s.fold_tikz, &mut c.fold_tikz),
-                (&s.fold_math, &mut c.fold_math),
-                (&s.fold_figures, &mut c.fold_figures),
-            ],
-        );
-    });
-    card(ui, &p, &s.typography, |ui| {
-        row(ui, &s.gutter_width, |ui| {
-            slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
+    if advanced(ui, &p) {
+        card(ui, &p, &s.folding_options, |ui| {
+            toggles(
+                ui,
+                vec![
+                    (&s.fold_part, &mut c.fold_part),
+                    (&s.fold_chapter, &mut c.fold_chapter),
+                    (&s.fold_section, &mut c.fold_section),
+                    (&s.fold_subsection, &mut c.fold_subsection),
+                    (&s.fold_subsubsection, &mut c.fold_subsubsection),
+                    (&s.fold_subsubsubsection, &mut c.fold_subsubsubsection),
+                    (&s.fold_subsubsubsubsection, &mut c.fold_subsubsubsubsection),
+                    (&s.fold_comments, &mut c.fold_comments),
+                    (&s.fold_listings, &mut c.fold_listings),
+                    (&s.fold_tikz, &mut c.fold_tikz),
+                    (&s.fold_math, &mut c.fold_math),
+                    (&s.fold_figures, &mut c.fold_figures),
+                ],
+            );
         });
+    }
+    card(ui, &p, &s.typography, |ui| {
         searchable(
             ui,
             s,
@@ -1126,6 +1161,11 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.editor_font_size, 8.0..=36.0);
         });
+        if advanced(ui, &p) {
+            row(ui, &s.gutter_width, |ui| {
+                slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
+            });
+        }
     });
 }
 
@@ -1213,6 +1253,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
     });
     card(ui, &p, &s.appearance, |ui| {
         theme_picker(ui, c, s);
+        if !advanced(ui, &p) {
+            return;
+        }
         let p = theme::palette(c);
         for (label, value, base) in [
             (&s.background, &mut c.bg_color, p.bg),
@@ -1264,6 +1307,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 super::styles::backdrop::set_transparency(c, true);
             }
         });
+        if !advanced(ui, &p) {
+            return;
+        }
         row(ui, &s.backdrop_noise, |ui| {
             slider(ui, &mut c.backdrop_noise, 0.0..=1.);
         });
@@ -1304,6 +1350,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
         toggle(ui, &s.always_on_top, &mut c.always_on_top);
+        if !advanced(ui, &p) {
+            return;
+        }
         pick(
             ui,
             &s.always_on_top_indicator,
@@ -1342,7 +1391,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (&s.viewer_tabs, &mut c.enable_viewer_tabs),
             ],
         );
-        if !c.enable_editor_tabs && !c.enable_viewer_tabs {
+        if !c.enable_editor_tabs && !c.enable_viewer_tabs && advanced(ui, &p) {
             let mut actions: Vec<(F4Action, &str)> = vec![
                 (F4Action::Default, &s.f4_toggle_tabs),
                 (F4Action::None, &s.f4_nothing),
@@ -1372,6 +1421,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
+        if !advanced(ui, &p) {
+            return;
+        }
         choice(
             ui,
             &s.icon_style_label,
@@ -1384,6 +1436,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
     });
+    if !advanced(ui, &p) {
+        return;
+    }
     if query(ui).is_empty() {
         heading(ui, &s.style_options);
     }
@@ -1541,18 +1596,20 @@ fn latex(
             });
         }
     });
-    card(ui, &p, &s.draft_options, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.draft_show_images, &mut c.draft_show_images),
-                (&s.draft_show_tikz, &mut c.draft_show_tikz),
-                (&s.draft_show_tables, &mut c.draft_show_tables),
-                (&s.draft_show_listings, &mut c.draft_show_listings),
-                (&s.draft_resolve_references, &mut c.draft_resolve_references),
-            ],
-        );
-    });
+    if advanced(ui, &p) {
+        card(ui, &p, &s.draft_options, |ui| {
+            toggles(
+                ui,
+                vec![
+                    (&s.draft_show_images, &mut c.draft_show_images),
+                    (&s.draft_show_tikz, &mut c.draft_show_tikz),
+                    (&s.draft_show_tables, &mut c.draft_show_tables),
+                    (&s.draft_show_listings, &mut c.draft_show_listings),
+                    (&s.draft_resolve_references, &mut c.draft_resolve_references),
+                ],
+            );
+        });
+    }
     card(ui, &p, &s.cache_options, |ui| {
         if visible(ui, &s.cache_options) {
             if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
@@ -1632,6 +1689,9 @@ fn latex(
     });
     card(ui, &p, &s.toggle_preview, |ui| {
         toggle(ui, &s.render, &mut c.fast_render_enabled);
+        if !advanced(ui, &p) {
+            return;
+        }
         for (label, value) in [
             (&s.equation_alignment, &mut c.equation_alignment),
             (&s.title_alignment, &mut c.title_alignment),
@@ -1662,6 +1722,9 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
         );
         toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
+        if !advanced(ui, &p) {
+            return;
+        }
         choice(
             ui,
             &s.pdf_strip,
@@ -1718,17 +1781,19 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
         });
     });
-    card(ui, &p, &s.canvas, |ui| {
-        toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
-        if !c.pdf_canvas_match_theme {
-            toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
-        }
-        if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
-            row(ui, &s.background, |ui| {
-                ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
-            });
-        }
-    });
+    if advanced(ui, &p) {
+        card(ui, &p, &s.canvas, |ui| {
+            toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
+            if !c.pdf_canvas_match_theme {
+                toggle(ui, &s.pdf_match, &mut c.pdf_canvas_match_bg);
+            }
+            if !c.pdf_canvas_match_theme && !c.pdf_canvas_match_bg {
+                row(ui, &s.background, |ui| {
+                    ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_canvas_color);
+                });
+            }
+        });
+    }
 }
 
 /// VS Code-style category rail; returns the clicked category.
@@ -1895,6 +1960,9 @@ pub fn show(
                                     }
                                     _ => collaboration(ui, c, loaded.collab, collab, &mut result),
                                 }
+                            }
+                            if !searching && *tab <= PDF_TAB {
+                                toggle(ui, "Show advanced settings", &mut c.advanced_settings);
                             }
                         });
                     ui.data_mut(|d| d.insert_temp(scroll_id, body.state.offset.y));

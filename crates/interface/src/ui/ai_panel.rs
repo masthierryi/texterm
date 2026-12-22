@@ -1,4 +1,5 @@
 use super::{dialogs, styles, widgets};
+use crate::i18n::tr;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -123,7 +124,7 @@ impl Candidates {
                         .show(ui, |ui| {
                             let files = self.files(ui.ctx(), p, root);
                             if files.is_empty() {
-                                ui.weak("No project files");
+                                ui.weak(tr("No project files"));
                             }
                             for name in files {
                                 if widgets::item(ui, name).clicked() {
@@ -637,7 +638,7 @@ impl Composer<'_> {
                                 widgets::choice_button(ui, c, context, span.is_some())
                             })
                             .inner
-                            .on_hover_text("Include selection or nearby LaTeX lines")
+                            .on_hover_text(tr("Include selection or nearby LaTeX lines"))
                             .clicked()
                         {
                             tab.draft.include_context = Some(span.is_none());
@@ -969,8 +970,8 @@ fn conversation(
         let height = styles::active(c).row_height(c);
         ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
         ui.vertical_centered(|ui| {
-            ui.strong("Ask about your LaTeX project");
-            ui.weak("Chat runs against your configured server. Attach files with @ or reference a selection.");
+            ui.strong(tr("Ask about your LaTeX project"));
+            ui.weak(tr("Chat runs against your configured server. Attach files with @ or reference a selection."));
         });
         return (None, None);
     }
@@ -1030,7 +1031,7 @@ fn transcript(
                         widgets::tool_text(ui, c, styles::active(c).symbol("↻", "R"))
                     })
                     .inner
-                    .on_hover_text("Regenerate with current files and editor context")
+                    .on_hover_text(tr("Regenerate with current files and editor context"))
                     .clicked()
                 {
                     retry = Some(i);

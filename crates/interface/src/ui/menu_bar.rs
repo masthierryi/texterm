@@ -1,4 +1,5 @@
 use super::widgets::{row, row_width};
+use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
 use crate::{
     config::Config,
@@ -176,7 +177,7 @@ pub fn show(
                                 .max(row_width(ui, "Git Panel", &panel));
                             ui.set_width(width);
                             if git {
-                                ui.strong("Git");
+                                ui.strong(tr("Git"));
                                 if row(ui, "Git Panel", &panel, None).clicked() {
                                     chosen = Some(Git);
                                 }
@@ -195,7 +196,7 @@ pub fn show(
                                 if git {
                                     super::widgets::divider(ui);
                                 }
-                                ui.strong("Collaboration");
+                                ui.strong(tr("Collaboration"));
                                 for &(label, action) in items {
                                     if matches!(
                                         action,
@@ -240,7 +241,7 @@ pub fn show(
                                 }
                             }
                             if !git && !ai && !collaboration && !collab.running() {
-                                ui.weak("Enable tools in Settings → General → Components.");
+                                ui.weak(tr("Enable tools in Settings → General → Components."));
                             }
                             if chosen.is_some() || session.is_some_and(tool_closes) {
                                 ui.close();

@@ -2,6 +2,7 @@ use super::{
     dialogs::{badge, modal_callout},
     help_modals, widgets,
 };
+use crate::i18n::{tr, tr_message};
 use crate::{
     config::{Config, GitMode},
     i18n::{Strings, message},
@@ -78,7 +79,7 @@ fn changes(
                         });
                     }
                     if super::dialogs::tag(ui, c, &file.code.to_string(), p.accent, true)
-                        .on_hover_text("Preview diff below")
+                        .on_hover_text(tr("Preview diff below"))
                         .clicked()
                     {
                         *job = Some(Job::Diff(file.clone(), staged));
@@ -139,7 +140,7 @@ fn history(ui: &mut Ui, git: &Git, c: &Config, s: &Strings, job: &mut Option<Job
     let p = theme::palette(c);
     modal_callout(ui, c, false, |ui| {
         ui.horizontal(|ui| {
-            ui.colored_label(p.accent, RichText::new("Commit History").strong());
+            ui.colored_label(p.accent, RichText::new(tr("Commit History")).strong());
             badge(ui, c, &repo.history.len().to_string());
         });
         if repo.history.is_empty() {
@@ -211,7 +212,7 @@ fn inspector(
         ui.separator();
     }
     if view.path.is_empty() {
-        ui.weak("Select a status badge to preview its diff here.");
+        ui.weak(tr("Select a status badge to preview its diff here."));
         return;
     }
     ui.horizontal_wrapped(|ui| {
@@ -240,7 +241,7 @@ fn inspector(
         });
     }
     if let Some(msg) = &view.notice {
-        ui.weak(msg);
+        ui.weak(tr_message(msg));
     }
     let snapshot = git.snapshot && view.snapshot.is_some();
     let content = if snapshot {
@@ -284,7 +285,9 @@ fn conflicts(
         ui.colored_label(p.error, format!("{count} unresolved Git conflicts. Files may contain conflict markers. Resolve them before compiling."));
     }
     if !repo.merging {
-        ui.label("Finish or abort the current Git operation outside texterm.");
+        ui.label(tr(
+            "Finish or abort the current Git operation outside texterm.",
+        ));
     }
     for file in repo.conflicts() {
         let live = tabs
@@ -327,28 +330,28 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
     let mut enter = false;
     modal_callout(ui, c, !review.warnings.is_empty(), |ui| {
         if git.confirmation_after_session {
-            ui.label("Collaboration session ended — sync changes with Git?");
+            ui.label(tr("Collaboration session ended — sync changes with Git?"));
         }
 
         if review.commit_only {
-            ui.label(format!(
+            ui.label(tr_message(&format!(
                 "Commit {} staged files locally?",
                 review.paths.len()
-            ));
+            )));
         } else if clean {
-            ui.label(format!(
+            ui.label(tr_message(&format!(
                 "Sync with upstream and push outgoing commits ({} ahead)?",
                 git.repo.as_ref().map_or(0, |repo| repo.ahead)
-            ));
+            )));
         } else {
-            ui.label(format!(
+            ui.label(tr_message(&format!(
                 "Commit {} paths, then sync with the upstream branch?",
                 review.paths.len()
-            ));
+            )));
         }
     });
     if !clean {
-        ui.label("Commit message");
+        ui.label(tr("Commit message"));
         let edit = ui.add(
             egui::TextEdit::singleline(&mut git.sync_message)
                 .id_salt("sync_message")
@@ -357,7 +360,7 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
         );
         enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if git.sync_message.trim().is_empty() {
-            ui.weak("Blank messages use the automatic summary.");
+            ui.weak(tr("Blank messages use the automatic summary."));
         }
     }
     for path in &review.paths {
@@ -378,7 +381,7 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
     }
     let reason = git.review_reason(access);
     if let Some(reason) = reason {
-        ui.weak(reason);
+        ui.weak(tr_message(reason));
     }
     let enabled = reason.is_none() && (review.warnings.is_empty() || git.approved);
     let decision = Footer {
@@ -438,7 +441,7 @@ fn controls(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access, job: &mut O
         setup_rules(ui, git, c, access, job);
     });
     if c.git_mode == GitMode::Simple {
-        ui.weak("Sync checkpoints the project, commits reviewed files, fetches upstream changes and pushes outgoing commits.");
+        ui.weak(tr("Sync checkpoints the project, commits reviewed files, fetches upstream changes and pushes outgoing commits."));
     }
 }
 
@@ -504,7 +507,7 @@ pub fn show(
             // so the scroll area cannot inherit the old, smaller available height.
             ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
             ui.horizontal(|ui| {
-                ui.heading("Git Panel");
+                ui.heading(tr("Git Panel"));
                 if ui.max_rect().width() > 350. {
                     badge(
                         ui,
@@ -550,10 +553,10 @@ pub fn show(
                 .show(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     if !git.session_files.is_empty() {
-                        ui.label(format!(
+                        ui.label(tr_message(&format!(
                             "Will save before committing: {}",
                             git.session_files.join(", ")
-                        ));
+                        )));
                     }
                     if busy {
                         ui.weak(&s.git_busy);
@@ -593,9 +596,9 @@ pub fn show(
                                 &repo.remote
                             };
                             ui.horizontal_wrapped(|ui| {
-                                ui.weak("Branch");
+                                ui.weak(tr("Branch"));
                                 ref_badge(ui, c, &repo.branch);
-                                ui.weak("Upstream");
+                                ui.weak(tr("Upstream"));
                                 ref_badge(ui, c, upstream);
                                 super::dialogs::colored_badge(
                                     ui,
@@ -614,7 +617,7 @@ pub fn show(
                                             egui::TextEdit::singleline(&mut git.remote_url)
                                                 .id_salt("remote_url")
                                                 .desired_width(245.)
-                                                .hint_text("Add remote URL (origin)"),
+                                                .hint_text(tr("Add remote URL (origin)")),
                                         );
                                         if widgets::tool_text(ui, c, "Add origin").clicked() {
                                             job = Some(Job::AddRemote(git.remote_url.clone()));
@@ -626,12 +629,12 @@ pub fn show(
                                 ui.add_enabled_ui(!busy, |ui| changed_files(ui, git, c, &mut job));
                             }
                             if let Some(error) = &repo.preflight {
-                                ui.colored_label(p.error, error);
+                                ui.colored_label(p.error, tr_message(error));
                             }
                         } else if let Some(error) = &git.error {
-                            ui.colored_label(p.error, error);
+                            ui.colored_label(p.error, tr_message(error));
                         } else if git.uninitialized {
-                            ui.label("This project has no Git repository.");
+                            ui.label(tr("This project has no Git repository."));
                             if !busy
                                 && git.blocked(&access).is_none()
                                 && widgets::tool_text(ui, c, "Initialize Git repository").clicked()
@@ -642,9 +645,11 @@ pub fn show(
                             ui.weak(&s.git_none);
                         }
                         if let Some(reason) = git.blocked(&access) {
-                            ui.colored_label(p.error, reason);
+                            ui.colored_label(p.error, tr_message(reason));
                         } else if access.dirty {
-                            ui.weak("Save edited buffers before syncing or resolving a merge.");
+                            ui.weak(tr(
+                                "Save edited buffers before syncing or resolving a merge.",
+                            ));
                         }
                     });
                     if git.visible_result(&access).is_some() {
@@ -658,7 +663,7 @@ pub fn show(
                                         ui.label(*label);
                                     }
                                     Some(Err(error)) => {
-                                        ui.colored_label(p.error, error);
+                                        ui.colored_label(p.error, tr_message(error));
                                     }
                                     None => (),
                                 }

@@ -87,7 +87,9 @@ show_menu_hint = false
 border_width = 1.0
 interface_font = "" # empty: TUI uses Iosevka, Modern GUI uses Segoe UI on Windows or proportional elsewhere
 ui_font_size = 14.0
-language = "en"
+language = "auto"
+# List every option in Settings, not only the common ones
+advanced_settings = false
 editor_font_size = 14.0
 editor_font_family = "Iosevka" # monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -588,6 +590,7 @@ pub struct Config {
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
+    pub advanced_settings: bool,
     #[serde(alias = "font_size")]
     pub editor_font_size: f32,
     #[serde(alias = "font_family")]
@@ -741,7 +744,8 @@ impl Default for Config {
             interface_font: String::new(),
             icon_style: "match".into(),
             ui_font_size: 14.0,
-            language: "en".into(),
+            language: "auto".into(),
+            advanced_settings: false,
             editor_font_size: 14.0,
             editor_font_family: "Iosevka".into(),
             bg_color: None,

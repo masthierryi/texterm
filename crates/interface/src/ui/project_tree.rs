@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     i18n::Strings,
     project::{Operation, Project},
@@ -302,7 +303,7 @@ impl Tree {
         header.context_menu(|ui| {
             if c.collab_enabled
                 && !self.hosting
-                && ui.button("Initialize collaborative session").clicked()
+                && ui.button(tr("Initialize collaborative session")).clicked()
             {
                 request = Some(Request::Initialize);
                 ui.close();
@@ -423,7 +424,7 @@ impl Tree {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let button = super::widgets::tool_text(ui, c, "Filter")
-                            .on_hover_text("Project tree filters");
+                            .on_hover_text(tr("Project tree filters"));
                         super::widgets::dropdown(&button).show(|ui| {
                             super::widgets::dropdown_spacing(ui);
                             super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);

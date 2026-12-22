@@ -1,5 +1,6 @@
 use super::styles::ButtonKind;
 pub use super::styles::Marker;
+use crate::i18n::tr;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
 pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
@@ -172,7 +173,7 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
 /// A labelled boolean drawn by the active style (`[x]` or a sliding switch).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     let (style, palette) = active_style(ui);
-    if style.toggle(ui, palette, label, *value) {
+    if style.toggle(ui, palette, tr(label), *value) {
         *value = !*value;
     }
 }
@@ -180,7 +181,7 @@ pub fn auto_compile(ui: &mut Ui, s: &crate::i18n::Strings, armed: &mut bool, aut
     toggle(ui, &s.compile_on_save, armed);
     if *armed && !auto_save {
         ui.label(
-            egui::RichText::new("Auto-Save is off — runs on manual save (Ctrl+S).")
+            egui::RichText::new(tr("Auto-Save is off — runs on manual save (Ctrl+S)."))
                 .small()
                 .weak(),
         );
@@ -256,6 +257,7 @@ pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: boo
 }
 
 pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &str) -> bool {
+    let (label, help) = (tr(label), tr(help));
     let palette = crate::theme::palette(c);
     let width = ui
         .painter()
@@ -364,7 +366,7 @@ pub fn visibility_button(ui: &mut Ui, c: &crate::config::Config, visible: bool) 
 }
 
 pub fn tool_width(ui: &Ui, c: &crate::config::Config, label: &str) -> f32 {
-    let text = super::styles::active(c).button_label(label);
+    let text = super::styles::active(c).button_label(tr(label));
     label_width(ui, [text.as_str()].into_iter(), 14.)
 }
 pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
@@ -403,6 +405,7 @@ fn text_button(
     selected: bool,
     tint: Option<egui::Color32>,
 ) -> Response {
+    let label = tr(label);
     let style = super::styles::active(c);
     let color = style.button_text(crate::theme::palette(c), kind);
     let text = ui.painter().layout_no_wrap(
@@ -501,6 +504,7 @@ pub fn diagnostics(
     response
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
+    let label = tr(label);
     let (rect, r) = row_rect(ui);
     let highlighted = r.hovered() || r.has_focus();
     let (style, palette) = active_style(ui);
@@ -578,6 +582,7 @@ fn paint_row_text(
 /// Width a list row needs to show `label` and `chord` without collisions:
 /// indicator column, label, gap, shortcut and padding.
 pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
+    let label = tr(label);
     let (style, palette) = active_style(ui);
     let look = style.row_look(palette, false, false, None);
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -628,6 +633,7 @@ pub fn described_row(
     highlighted: Option<bool>,
     family: Option<egui::FontFamily>,
 ) -> Response {
+    let label = tr(label);
     let (rect, r) = row_rect(ui);
     let highlighted = highlighted.unwrap_or_else(|| r.hovered());
     let (style, palette) = active_style(ui);
@@ -759,7 +765,7 @@ pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: 
     labels
         .map(|name| {
             ui.painter()
-                .layout_no_wrap(name.into(), font.clone(), ui.visuals().text_color())
+                .layout_no_wrap(tr(name).into(), font.clone(), ui.visuals().text_color())
                 .size()
                 .x
                 + padding
@@ -1161,7 +1167,7 @@ pub fn divider(ui: &mut Ui) {
 }
 pub fn description(ui: &mut Ui, text: String) {
     divider(ui);
-    ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    ui.add(egui::Label::new(egui::RichText::new(crate::i18n::tr_message(&text)).weak()).wrap());
 }
 
 #[test]

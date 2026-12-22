@@ -1,5 +1,6 @@
 //! Virtual editor tabs. Resolution drafts never enter a DocumentBuffer.
 use super::{history_modal, widgets};
+use crate::i18n::tr;
 use crate::{
     config::Config,
     diff::{DiffDocument, DiffHunk, Resolution},
@@ -220,7 +221,7 @@ impl DiffView {
         let mut action = None;
         if self.stale {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(p.warning, "File changed on disk ·");
+                ui.colored_label(p.warning, tr("File changed on disk ·"));
                 if widgets::tool_text(ui, c, "Reload diff").clicked() {
                     action = Some(Action::Reload);
                 }
@@ -314,7 +315,7 @@ impl DiffView {
             }
         });
         if let Some(msg) = doc.error.or(blocked.filter(|_| !self.stale)).or(doc.notice) {
-            ui.colored_label(p.warning, msg);
+            ui.colored_label(p.warning, tr(msg));
         }
         ui.separator();
         egui::ScrollArea::vertical()
@@ -323,7 +324,9 @@ impl DiffView {
             .min_scrolled_height(0.)
             .show(ui, |ui| {
                 if matches!(self.source, Source::Session) {
-                    ui.weak("Local = original on disk · Remote = isolated session copy");
+                    ui.weak(tr(
+                        "Local = original on disk · Remote = isolated session copy",
+                    ));
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -425,7 +428,7 @@ impl DiffView {
                                     });
                                     if let Some(base) = &h.base {
                                         egui::CollapsingHeader::new(
-                                            RichText::new("Base (common ancestor)").weak(),
+                                            RichText::new(tr("Base (common ancestor)")).weak(),
                                         )
                                         .default_open(false)
                                         .show(ui, |ui| {
@@ -499,7 +502,7 @@ fn controls(ui: &mut Ui, c: &Config, h: &mut DiffHunk) {
         h.resolution = Resolution::Custom(h.result().unwrap_or_else(|_| h.left.clone()));
     }
     if h.resolution == Resolution::Pending {
-        ui.weak("Pending");
+        ui.weak(tr("Pending"));
     }
 }
 

@@ -1,5 +1,6 @@
 //! Resizing and placing the frameless window.
 use super::*;
+use crate::i18n::tr;
 
 pub(super) fn apply_window_level(ctx: &Context, pinned: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if pinned {
@@ -147,7 +148,7 @@ impl Texterm {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             } else {
                 egui::Area::new(Id::new("session-sync-notice")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_TOP,vec2(0.,12.)).show(ctx,|ui|{
-egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pending. Reopen the project to review changes."));
+egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync pending. Reopen the project to review changes.")));
 });
                 ctx.request_repaint_after(remaining);
             }

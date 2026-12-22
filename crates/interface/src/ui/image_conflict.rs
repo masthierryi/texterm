@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     editor::clipboard_image::{Conflict, Decision},
     i18n::Strings,
@@ -16,7 +17,7 @@ pub fn show(
     use super::dialogs::*;
     let modal = modal_shell(ctx, config, "image_conflict", heading, |ui| {
         modal_callout(ui, config, true, |ui| {
-            ui.label("Existing item");
+            ui.label(tr("Existing item"));
             ui.monospace(&c.relative);
         });
         ui.label(s.rename_image.trim_end_matches(" (Enter)"));

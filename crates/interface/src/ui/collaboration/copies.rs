@@ -2,6 +2,7 @@
 use super::*;
 use crate::collab::isolation::{self, Conflict, Decisions, MergeReport, Preflight};
 use crate::diff::{DiffDocument, Resolution};
+use crate::i18n::tr;
 
 #[derive(Default)]
 pub(super) struct Copies {
@@ -122,7 +123,7 @@ impl Review {
             ui.label(path.display().to_string());
         }
         if let Some(rx) = &self.worker {
-            ui.label("Finishing session…");
+            ui.label(tr("Finishing session…"));
             ui.ctx().request_repaint_after(Duration::from_millis(50));
             let result = match rx.try_recv() {
                 Ok(result) => result,
@@ -152,7 +153,7 @@ impl Review {
         }
         if self.discard {
             modal_callout(ui, c, true, |ui| {
-                ui.label("Permanently discard all remaining session edits?");
+                ui.label(tr("Permanently discard all remaining session edits?"));
                 ui.label(self.dir.display().to_string());
             });
             let choice = Footer {
@@ -171,7 +172,7 @@ impl Review {
             }
         } else {
             modal_callout(ui, c, true, |ui| {
-                ui.label("Unmerged session found");
+                ui.label(tr("Unmerged session found"));
                 ui.label(self.dir.display().to_string());
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -375,7 +376,7 @@ impl Collaboration {
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "local app data/texterm/sessions/<project_hash>".into());
-            ui.label("Target: isolated copy");
+            ui.label(tr("Target: isolated copy"));
             crate::ui::dialogs::modal_callout(ui, c, false, |ui| {
                 let response = ui
                     .add(
@@ -394,14 +395,14 @@ impl Collaboration {
                     .data(|d| d.get_temp::<f64>(response.id))
                     .is_some_and(|until| until > now)
                 {
-                    ui.small("Copied");
+                    ui.small(tr("Copied"));
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                 } else {
-                    ui.small("Click to copy · Drag to select");
+                    ui.small(tr("Click to copy · Drag to select"));
                 }
             });
         } else {
-            ui.label("Target: original folder");
+            ui.label(tr("Target: original folder"));
             if self
                 .setup_root
                 .as_deref()
@@ -474,7 +475,7 @@ impl Collaboration {
                                 ui.add(egui::Label::new(report.summary()).wrap());
                             });
                         if !report.blocked {
-                            ui.label("Copy to local app data? Stopping checks for conflicts before writing back.");
+                            ui.label(tr("Copy to local app data? Stopping checks for conflicts before writing back."));
                         }
                     });
                     Footer {
@@ -508,7 +509,7 @@ impl Collaboration {
                 "Isolated session copy",
                 |ui| {
                     modal_callout(ui, c, false, |ui| {
-                        ui.label("Preparing isolated session…");
+                        ui.label(tr("Preparing isolated session…"));
                     });
                     if (Footer {
                         cancel: "Cancel",
