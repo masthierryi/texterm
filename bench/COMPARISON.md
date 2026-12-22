@@ -5,7 +5,7 @@
 - **CPU:** Intel Xeon E5-2640 v4 (`Intel64 Family 6 Model 79 Stepping 1`)
 - **RAM:** 15.9 GB
 - **TeX Distribution:** TeX Live 2026
-- **texterm build:** `0.1.0` (`--release`, headless `--bench` and GUI tested separately)
+- **texterm build:** `0.1.0-alpha.3` (`--release`, headless `--bench` and GUI tested separately)
 
 ## 1. Headless CLI Benchmark (`texterm --bench`, median of 5 runs)
 
@@ -34,3 +34,21 @@
 - **Headless vs. GUI:** The `16.402 MiB` figure measures only the headless `--bench` CLI without a `wgpu` window, GPU swapchain, or PDFium context; GUI memory is reported separately.
 - **Why TeXworks uses less RAM:** TeXworks uses Qt/Poppler without a GPU-accelerated `wgpu` rendering pipeline, Fast Mode caches, snippet/folding engines, or backdrop composition.
 - **Why compile times are not compared across editors:** Overleaf executes on remote servers with different hardware/caching, and local editors invoke different default recipes and flags. `latexmk` timings above reflect external TeX engine cost on this machine, not editor latency.
+
+# Compile-on-Save Benchmark (Preliminary)
+
+* **Document:** `examples/thesis_benchmark`
+* **Engine:** `pdfLaTeX`
+* **TeX Distribution:** TeX Live 2026 (both in Overleaf and texterm)
+* **texterm build:** `0.5.0-beta.1`
+* **Network (Speedtest):** 607.47 Mbps download, 48.14 Mbps upload, 29 ms idle/upload ping, 40 ms download ping
+* **Runs:** `n = 2` (frame-accurate video comparison using matching start/end visual cues)
+
+| Run | texterm (raw) | texterm (s) | Overleaf (raw) | Overleaf (s) | Delta (Overleaf − texterm) |
+| --- | --- | ---: | --- | ---: | ---: |
+| 1 | `05.54 -> 09.48` | 3.94 | `16.49 -> 21.21` | 4.72 | +0.78 s |
+| 2 | `50.33 -> 54.24` | 3.91 | `23.19 -> 27.56` | 4.37 | +0.46 s |
+| **Mean** | — | **3.93** | — | **4.55** | **+0.62 s (13.6% faster, 1.16×)** |
+
+*Caveats: Preliminary small sample (`n = 2`). Overleaf latency varies with server queue, subscription tier, and routing. Hardware specs, debounce inclusion, warm vs. cold cache state, and start/end event definition should be documented before drawing broader conclusions.*
+
