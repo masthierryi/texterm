@@ -100,6 +100,7 @@ impl Texterm {
                 }
                 self.persist(config, ui.ctx());
             }
+            Some(ToolAction::Chat) => self.session_chat.open = true,
             Some(ToolAction::Stop) => self.collaboration.request_end(),
             Some(ToolAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
             None => {}
@@ -176,9 +177,17 @@ impl Texterm {
             workflow.into()
         };
         let palette = crate::theme::palette(&self.config);
+        let open_chat = std::cell::Cell::new(false);
         let badges = |ui: &mut Ui| {
             let mut action = None;
             ui::status_bar::collaborators(ui, self.collaboration.count(), &self.config);
+            let news = self.collaboration.unread() + self.session_chat.unread_news;
+            if news > 0
+                && !self.session_chat.open
+                && ui::widgets::tool_text(ui, &self.config, &format!("✉ {news}")).clicked()
+            {
+                open_chat.set(true);
+            }
             let measure = |text: &str| {
                 ui.painter()
                     .layout_no_wrap(
@@ -361,6 +370,7 @@ impl Texterm {
         if go_back {
             self.action(Action::BackToTex, ui.ctx());
         }
+        self.session_chat.open |= open_chat.get();
         dropup_open
     }
 
