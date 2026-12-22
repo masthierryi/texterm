@@ -218,6 +218,19 @@ impl DocumentBuffer {
         Ok(())
     }
 
+    /// Takes the text agreed on after another program changed the file.
+    pub fn merge_disk(&mut self, disk: &str, merged: &str) {
+        self.checkpoint();
+        self.saved = Rope::from_str(disk);
+        let cursor = self.cursor;
+        self.apply_edit(
+            0..self.len(),
+            Replacement::Snapshot(Rope::from_str(merged)),
+            MutationOrigin::ExternalReload,
+        );
+        self.move_to(cursor.min(self.len()), false);
+    }
+
     pub fn finish_save(&mut self, path: PathBuf) -> io::Result<()> {
         self.path = Some(path);
         self.typing = None;
@@ -562,11 +575,18 @@ impl DocumentBuffer {
         self.move_to(cursor, false);
     }
 
+    /// Follows a file that another program changed. Undo brings back the text
+    /// from before: it may have been written here a moment ago.
     pub fn reload_external(&mut self, text: &str) -> bool {
         if self.dirty || self.rope == text {
             return false;
         }
+        if self.binding.0.is_none() {
+            self.checkpoint();
+        }
+        let undo = std::mem::take(&mut self.undo_stack);
         self.load_disk_text(text, MutationOrigin::ExternalReload, self.cursor);
+        self.undo_stack = undo;
         true
     }
 

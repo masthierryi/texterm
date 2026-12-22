@@ -26,8 +26,11 @@ impl Texterm {
                 continue;
             };
             if b.dirty {
-                if b.changed_on_disk() {
-                    self.build_status = Some(self.strings.disk_changed.clone());
+                if b.changed_on_disk() && self.disk_conflict.is_none() {
+                    self.disk_conflict = Some(DiskConflict {
+                        path: path.clone(),
+                        overwrite: false,
+                    });
                 }
                 continue;
             }
@@ -37,6 +40,12 @@ impl Texterm {
                         self.tabstops = None;
                         self.completion = None;
                         self.reveal_cursor = true;
+                        self.build_status = Some(
+                            crate::i18n::tr(
+                                "Another program changed this file · undo brings back what was here",
+                            )
+                            .to_owned(),
+                        );
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -257,9 +266,10 @@ impl Texterm {
             buffer.save_to(path)
         };
         if let Err(error) = saved {
-            self.report(&self.strings.save_error.clone(), &error.to_string());
+            self.notices = Some(self.save_problem(index, &error));
             return false;
         }
+        self.unsaved = None;
         if let Some(recovery) = &mut self.recovery
             && let Err(error) = recovery.update(&self.buffers, true)
         {
@@ -289,6 +299,42 @@ impl Texterm {
             self.resolve_document();
         }
         true
+    }
+
+    /// Why a file was not saved, and the way out.
+    fn save_problem(&self, index: usize, error: &io::Error) -> String {
+        let mut text = message(&self.strings.save_error, "error", &error.to_string());
+        if let Some(path) = &self.buffers[index].path {
+            text.push_str(&format!("\n{}", path.display()));
+        }
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            text.push_str("\n\n");
+            text.push_str(crate::i18n::tr(
+                "Your text is still open here. File > Save as puts it somewhere else.",
+            ));
+        }
+        text
+    }
+
+    /// Saving without being asked failed. It is said once in a window, then in
+    /// the status bar, and the same text is not tried again: a window that
+    /// comes back at every pause would lock the program.
+    fn autosave_failed(&mut self, index: usize, error: &io::Error) {
+        let Some(path) = self.buffers[index].path.clone() else {
+            return;
+        };
+        let is_known = self
+            .unsaved
+            .as_ref()
+            .is_some_and(|(known, _)| *known == path);
+        let rope = self.buffers[index].rope().clone();
+        self.unsaved = Some((path, rope));
+        if is_known {
+            let text = message(&self.strings.save_error, "error", &error.to_string());
+            self.build_status = Some(text);
+        } else {
+            self.notices = Some(self.save_problem(index, error));
+        }
     }
 
     pub(super) fn discard_images(&mut self, index: usize) -> bool {
@@ -383,6 +429,10 @@ impl Texterm {
             || !b.dirty
             || b.review_snapshot
             || b.kind != BufferKind::Tex
+            || self
+                .unsaved
+                .as_ref()
+                .is_some_and(|(failed, rope)| *failed == path && rope.is_instance(b.rope()))
         {
             return;
         }
@@ -461,6 +511,7 @@ impl Texterm {
                 .and_then(|_| self.buffers[index].finish_save(job.path));
             match result {
                 Ok(()) => {
+                    self.unsaved = None;
                     if index == 0 {
                         self.resolve_document();
                     }
@@ -471,7 +522,7 @@ impl Texterm {
                         self.recovery_error(e);
                     }
                 }
-                Err(e) => self.report(&self.strings.save_error.clone(), &e.to_string()),
+                Err(e) => self.autosave_failed(index, &e),
             }
         }
     }

@@ -15,6 +15,18 @@ pub enum Source {
     Git(Box<git::Revision>),
     GitSnapshot(bool),
     Session,
+    /// Another program changed a file that has unsaved edits here.
+    Disk,
+}
+
+impl Source {
+    /// What the two sides are called in the buttons.
+    fn sides(&self) -> [&'static str; 2] {
+        match self {
+            Self::Disk => ["Use the disk", "Use mine"],
+            _ => ["Keep Local", "Use Remote"],
+        }
+    }
 }
 
 pub enum Action {
@@ -100,7 +112,7 @@ impl Tabs {
         let disk = match &source {
             Source::Git(r) => vec![r.disk()],
             Source::History(r) => vec![r.disk_revision()],
-            Source::GitSnapshot(_) | Source::Session => vec![],
+            Source::GitSnapshot(_) | Source::Session | Source::Disk => vec![],
         };
         self.views.push(DiffView {
             document,
@@ -112,6 +124,8 @@ impl Tabs {
             stale: false,
         });
         self.active = Some(self.views.len() - 1);
+        // What changed is what one opens it for, not the top of the file.
+        self.views.last_mut().unwrap().edge(true);
     }
 
     pub fn recheck(&mut self) {
@@ -204,6 +218,7 @@ impl DiffView {
             Source::GitSnapshot(true) => "Δ Staged".into(),
             Source::GitSnapshot(false) => "Δ Changes".into(),
             Source::Session => "Δ Session".into(),
+            Source::Disk => "Δ Disk".into(),
         }
     }
 
@@ -240,6 +255,7 @@ impl DiffView {
             Source::GitSnapshot(true) => "Staged Changes",
             Source::GitSnapshot(false) => "Changes",
             Source::Session => "Session Conflict",
+            Source::Disk => "Changed on disk",
         };
         let count = doc.hunks.len();
         let whole = doc.non_textual_reason.is_some();
@@ -284,10 +300,15 @@ impl DiffView {
                 }
             } else {
                 if !whole && count != 0 {
-                    for (label, value) in [
-                        ("Accept All Local", Resolution::KeepLocal),
-                        ("Accept All Remote", Resolution::UseRemote),
-                    ] {
+                    let labels = if matches!(self.source, Source::Disk) {
+                        ["Use all from the disk", "Use all mine"]
+                    } else {
+                        ["Accept All Local", "Accept All Remote"]
+                    };
+                    for (label, value) in labels
+                        .into_iter()
+                        .zip([Resolution::KeepLocal, Resolution::UseRemote])
+                    {
                         if widgets::tool_text(ui, c, label).clicked() {
                             doc.select_all(value);
                         }
@@ -295,7 +316,12 @@ impl DiffView {
                 }
                 if ui
                     .add_enabled(reason.is_none(), |ui: &mut Ui| {
-                        widgets::primary(ui, c, "Apply & Mark Resolved")
+                        let label = if matches!(self.source, Source::Disk) {
+                            "Join and save"
+                        } else {
+                            "Apply & Mark Resolved"
+                        };
+                        widgets::primary(ui, c, label)
                     })
                     .on_disabled_hover_text(reason.unwrap_or_default())
                     .clicked()
@@ -423,7 +449,7 @@ impl DiffView {
                                                 action = Some(Action::Restore(Some(index)));
                                             }
                                         } else {
-                                            controls(ui, c, h);
+                                            controls(ui, c, h, self.source.sides());
                                         }
                                     });
                                     if let Some(base) = &h.base {
@@ -487,10 +513,10 @@ fn resolution_button(
     widgets::tinted_choice_button(ui, c, label, choice == current, tint)
 }
 
-fn controls(ui: &mut Ui, c: &Config, h: &mut DiffHunk) {
+fn controls(ui: &mut Ui, c: &Config, h: &mut DiffHunk, sides: [&str; 2]) {
     for (label, choice) in [
-        ("Keep Local", Resolution::KeepLocal),
-        ("Use Remote", Resolution::UseRemote),
+        (sides[0], Resolution::KeepLocal),
+        (sides[1], Resolution::UseRemote),
         ("Keep Both", Resolution::KeepBoth),
     ] {
         if resolution_button(ui, c, label, &choice, &h.resolution).clicked() {

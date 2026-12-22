@@ -983,7 +983,14 @@ impl Texterm {
     }
 
     pub(super) fn disk_conflict_dialog(&mut self, ctx: &Context, path: PathBuf) {
-        use ui::dialogs::{Choice, Footer, modal_callout, modal_shell};
+        use ui::dialogs::{Choice, Footer, explained_choice, modal_callout, modal_shell};
+        #[derive(Clone, Copy)]
+        enum Answer {
+            Compare,
+            Mine,
+            Disk,
+            Later,
+        }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let modal = modal_shell(
             ctx,
@@ -994,18 +1001,39 @@ impl Texterm {
                 modal_callout(ui, &self.config, true, |ui| {
                     ui.label(message(&self.strings.disk_conflict_body, "file", &name));
                 });
-                Footer {
-                    danger: &self.strings.disk_overwrite,
-                    cancel: &self.strings.cancel,
-                    primary: &self.strings.disk_use_file,
+                let mut answer = None;
+                for (value, title, detail) in [
+                    (
+                        Answer::Compare,
+                        "Compare the two",
+                        "Shows what changed on each side and joins them. Nothing is lost.",
+                    ),
+                    (
+                        Answer::Mine,
+                        "Keep my text",
+                        "Saves what is in texterm. What the other program wrote is replaced.",
+                    ),
+                    (
+                        Answer::Disk,
+                        "Use the file on the disk",
+                        "Shows what the other program wrote. Undo brings your text back.",
+                    ),
+                ] {
+                    if explained_choice(ui, &self.config, title, detail) {
+                        answer = Some(value);
+                    }
+                }
+                let footer = Footer {
+                    cancel: "Decide later",
                     esc: true,
                     ..Default::default()
                 }
-                .modal_footer(ui, &self.config)
+                .modal_footer(ui, &self.config);
+                answer.or((footer == Some(Choice::Cancel)).then_some(Answer::Later))
             },
         );
-        let dismissed = modal.should_close().then_some(Choice::Cancel);
-        let Some(choice) = modal.inner.or(dismissed) else {
+        let dismissed = modal.should_close().then_some(Answer::Later);
+        let Some(answer) = modal.inner.or(dismissed) else {
             return;
         };
         self.disk_conflict = None;
@@ -1018,16 +1046,17 @@ impl Texterm {
         else {
             return;
         };
-        match choice {
-            Choice::Cancel => {}
-            Choice::Danger => {
+        match answer {
+            Answer::Later => self.build_status = Some(self.strings.disk_changed.clone()),
+            Answer::Compare => self.compare_with_disk(index),
+            Answer::Mine => {
                 self.disk_conflict = Some(DiskConflict {
                     path,
                     overwrite: true,
                 });
                 self.save(index);
             }
-            Choice::Primary => {
+            Answer::Disk => {
                 if let Err(error) = self.buffers[index].use_disk_version() {
                     self.report(&self.strings.open_error.clone(), &error.to_string());
                 }

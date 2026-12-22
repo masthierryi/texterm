@@ -3,6 +3,61 @@ use crate::integrations::git::{Comparison, Job, Visit};
 use ui::diff_view::{Action as DiffAction, Source};
 
 impl Texterm {
+    /// Opens the unsaved text of a buffer against its file.
+    pub(super) fn compare_with_disk(&mut self, index: usize) {
+        let buffer = &self.buffers[index];
+        let Some(path) = buffer.path.clone() else {
+            return;
+        };
+        let disk = match fs::read(&path) {
+            Ok(disk) => disk,
+            Err(e) => return self.report(&self.strings.open_error.clone(), &e.to_string()),
+        };
+        let name = path.to_string_lossy();
+        // The source tells one state of the file from another.
+        let source = format!("disk {}", crate::files::sha256_hex(&disk));
+        let document = crate::diff::DiffDocument::disk(
+            &name,
+            source,
+            &buffer.saved_text().to_string(),
+            &disk,
+            &buffer.rope().to_string(),
+        );
+        self.diffs
+            .remove(|v| matches!(v.source, Source::Disk) && v.document.relative_path == name);
+        self.diffs.open(document, Source::Disk);
+    }
+
+    /// Writes what was agreed on in a comparison with the disk.
+    pub(super) fn join_with_disk(&mut self, view: usize) {
+        let document = &self.diffs.views[view].document;
+        let path = PathBuf::from(&document.relative_path);
+        let index = self
+            .buffers
+            .iter()
+            .position(|b| b.path.as_ref() == Some(&path));
+        let (Some(index), Ok(merged)) = (index, document.resolve()) else {
+            return;
+        };
+        let disk = match fs::read_to_string(&path) {
+            Ok(disk) => disk,
+            Err(e) => return self.report(&self.strings.open_error.clone(), &e.to_string()),
+        };
+        let source = format!("disk {}", crate::files::sha256_hex(disk.as_bytes()));
+        if source != document.source_ref {
+            // It changed once more while the comparison was open.
+            self.compare_with_disk(index);
+            self.notices = Some("The file changed again. Here is the new comparison.".into());
+            return;
+        }
+        self.diffs.close(view);
+        self.buffers[index].merge_disk(&disk, &merged);
+        self.tabstops = None;
+        self.completion = None;
+        self.switch(index);
+        self.save(index);
+    }
+
     pub(super) fn close_diff(&mut self, index: usize) {
         if self.diffs.request_close(index) {
             self.discard_diff(index);
@@ -76,7 +131,7 @@ impl Texterm {
             return;
         }
         let paths: Vec<_> = match view.source {
-            Source::GitSnapshot(_) | Source::History(_) => vec![],
+            Source::GitSnapshot(_) | Source::History(_) | Source::Disk => vec![],
             Source::Git(_) => self
                 .git
                 .as_ref()
@@ -313,7 +368,7 @@ impl Texterm {
                     None
                 }
             }
-            Source::GitSnapshot(_) | Source::Session => None,
+            Source::GitSnapshot(_) | Source::Session | Source::Disk => None,
         };
         let Some(action) = view.show(ui, &self.config, blocked) else {
             return;
@@ -326,7 +381,7 @@ impl Texterm {
         if matches!(action, DiffAction::Reload) {
             let name = view.document.relative_path.clone();
             match &mut view.source {
-                Source::GitSnapshot(_) => {}
+                Source::GitSnapshot(_) | Source::Disk => {}
                 Source::Git(_) => self.visit_git(name, Visit::Reload),
                 Source::History(review) => match review.reload(&name, &self.buffers) {
                     Ok(doc) => {
@@ -381,6 +436,7 @@ impl Texterm {
                     Err(e) => self.notices = Some(e.to_string()),
                 }
             }
+            (Source::Disk, DiffAction::Apply) => self.join_with_disk(i),
             (Source::Session, DiffAction::Apply) => {
                 match self.collaboration.apply_session_diff(doc) {
                     Ok(()) => (),

@@ -241,6 +241,27 @@ impl DiffDocument {
         doc
     }
 
+    /// The file as another program left it, against the unsaved text. What
+    /// only one side changed is already settled.
+    pub fn disk(path: &str, source: String, base: &str, disk: &[u8], mine: &str) -> Self {
+        let mut doc = Self::session(
+            path,
+            source,
+            Some(base.as_bytes()),
+            Some(disk),
+            Some(mine.as_bytes()),
+            false,
+        );
+        doc.left_label = "File on disk";
+        doc.right_label = "Your text in texterm".into();
+        for hunk in &mut doc.hunks {
+            if hunk.base.as_ref() == Some(&hunk.left) {
+                hunk.resolution = Resolution::UseRemote;
+            }
+        }
+        doc
+    }
+
     // Group only overlapping baseline intervals. External-only edits become
     // protected context, so even Accept All Remote leaves them in place.
     fn align(&mut self, base: &str, a: &str, b: &str) {
@@ -546,6 +567,27 @@ fn marker(line: &str) -> Option<char> {
 mod tests {
     use super::*;
     use Resolution::*;
+    #[test]
+    fn disk_changes_merge_with_unsaved_text() {
+        let base = "um\ndois\ntrês\nquatro\ncinco\n";
+        let disk = "UM\ndois\ntrês\nquatro 🎨\ncinco\n";
+        let mine = "um\ndois\ntrês ç\nquatro ã\ncinco\nseis\n";
+        let mut doc = DiffDocument::disk("a.tex", "x".into(), base, disk.as_bytes(), mine);
+        // Only the line both changed waits for an answer.
+        assert_eq!(doc.pending(), 1);
+        for hunk in &mut doc.hunks {
+            if hunk.resolution == Resolution::Pending {
+                hunk.resolution = Resolution::KeepLocal;
+            }
+        }
+        let merged = doc.resolve().unwrap();
+        assert!(
+            merged.starts_with("UM\ndois\n") && merged.ends_with("cinco\nseis\n"),
+            "{merged}"
+        );
+        assert!(merged.contains("quatro 🎨"));
+    }
+
     #[test]
     fn side_labels_follow_source_even_for_binary_files() {
         let data = b"\0";
