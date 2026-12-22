@@ -7,3 +7,4 @@ pub mod editor;
 pub mod keybinds;
 pub mod recovery;
 pub mod snippets;
+pub mod spelling;

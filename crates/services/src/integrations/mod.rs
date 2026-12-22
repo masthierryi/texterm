@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod copilot;
+pub mod dictionaries;
 pub mod git;
 pub mod references;
 

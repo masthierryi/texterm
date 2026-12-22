@@ -15,6 +15,7 @@ impl Texterm {
         let interactive = !self.collaboration.merging() && !self.modal_open();
         let id = self.editor_id();
         let mut sync_click = None;
+        let mut menu_action = None;
         let buffer = &mut self.buffers[self.active];
         let kind = buffer.kind;
         if let Some(find) = &mut self.find
@@ -517,6 +518,32 @@ impl Texterm {
                         }
                     }
                 }
+                spelling::paint_wrong(
+                    ui.painter(),
+                    &output,
+                    &self.spelling.wrong,
+                    |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at)),
+                    palette.error,
+                );
+                let has_pdf = self.loaded.pdf && self.config.pdf_viewer_enabled;
+                let place = |pointer: Pos2| {
+                    let local = pointer - output.galley_pos;
+                    let cursor = output.galley.cursor_from_pos(local);
+                    view.source(usize::from(cursor.index)).min(buffer.len())
+                };
+                if interactive {
+                    let chosen = spelling::editor_menu(
+                        &output.response,
+                        &mut self.spelling,
+                        buffer,
+                        &self.strings,
+                        has_pdf,
+                        place,
+                    );
+                    if chosen.is_some() {
+                        menu_action = chosen;
+                    }
+                }
                 self.analyzer
                     .paint(ui, &output, buffer.cursor, &view, palette);
                 ui::problems_panel::paint(
@@ -760,6 +787,9 @@ impl Texterm {
         // during TextEdit::show because the click was outside its rect.
         if let Some(target) = self.jumps.focus.take() {
             ui.memory_mut(|m| m.request_focus(target));
+        }
+        if let Some(action) = menu_action {
+            self.editor_menu_action(action, ui.ctx());
         }
         if self.loaded.pdf
             && let Some((path, index)) = sync_click

@@ -91,6 +91,10 @@ language = "auto"
 # List every option in Settings, not only the common ones
 advanced_settings = false
 
+# Spell check with the dictionaries chosen in Settings
+spell_check = true
+spell_languages = ["pt", "en"]
+
 # zotero.org library. Without a key, the Zotero on this computer is used
 zotero_user = ""
 zotero_key = ""
@@ -594,6 +598,8 @@ pub struct Config {
     pub ui_font_size: f32,
     pub language: String,
     pub advanced_settings: bool,
+    pub spell_check: bool,
+    pub spell_languages: Vec<String>,
     pub zotero_user: String,
     pub zotero_key: String,
     #[serde(alias = "font_size")]
@@ -751,6 +757,8 @@ impl Default for Config {
             ui_font_size: 14.0,
             language: "auto".into(),
             advanced_settings: false,
+            spell_check: true,
+            spell_languages: vec!["pt".into(), "en".into()],
             zotero_user: String::new(),
             zotero_key: String::new(),
             editor_font_size: 14.0,

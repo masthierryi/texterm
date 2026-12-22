@@ -1117,6 +1117,44 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             );
         }
     });
+    card(ui, &p, "Spelling", |ui| {
+        use crate::integrations::dictionaries::{Download, download, state};
+        toggle(ui, "Check spelling while typing", &mut c.spell_check);
+        if !c.spell_check && query(ui).is_empty() {
+            return;
+        }
+        for (language, name) in crate::spelling::LANGUAGES {
+            if !visible(ui, name) {
+                continue;
+            }
+            let mut on = c.spell_languages.iter().any(|l| l == language);
+            let was_on = on;
+            super::widgets::toggle(ui, name, &mut on);
+            if on != was_on {
+                c.spell_languages.retain(|l| l != language);
+                if on {
+                    c.spell_languages.push((*language).to_owned());
+                }
+            }
+            if !on || crate::spelling::installed(language).is_some() {
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| match state(language) {
+                Some(Download::Running) => {
+                    ui.spinner();
+                }
+                other => {
+                    ui.weak(tr("This dictionary is not installed."));
+                    if super::widgets::tool_text(ui, &p, "Download").clicked() {
+                        download(ui.ctx(), language);
+                    }
+                    if let Some(Download::Failed(reason)) = other {
+                        ui.colored_label(ui.visuals().error_fg_color, tr(&reason));
+                    }
+                }
+            });
+        }
+    });
     card(ui, &p, &s.caret_settings, |ui| {
         toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
         let cursor = theme::palette(c).cursor;

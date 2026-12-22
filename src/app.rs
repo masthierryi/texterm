@@ -11,6 +11,7 @@ mod pdf_view;
 mod project_actions;
 mod session;
 mod settings;
+mod spelling;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -153,6 +154,7 @@ pub struct Texterm {
     tree: Tree,
     finder: Option<ui::finder::Finder>,
     tools: tools::Tools,
+    spelling: spelling::Spelling,
     compiler_tab: bool,
     build_log: String,
     build_summary: String,
@@ -350,6 +352,7 @@ impl Texterm {
             tree: Default::default(),
             finder: None,
             tools: Default::default(),
+            spelling: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
             build_summary: String::new(),
@@ -731,6 +734,8 @@ impl Texterm {
         }
         self.analyzer
             .update(ctx, &self.buffers[self.active], &self.strings);
+        self.spelling
+            .update(ctx, &self.config, &self.buffers[self.active]);
         self.live.update(
             ctx,
             self.build_path().as_deref(),

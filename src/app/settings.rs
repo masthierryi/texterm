@@ -15,6 +15,11 @@ impl Texterm {
         {
             ui::styles::backdrop::apply(&config);
         }
+        if (config.spell_check, &config.spell_languages)
+            != (self.config.spell_check, &self.config.spell_languages)
+        {
+            self.spelling.reload();
+        }
         if config.language != self.config.language {
             self.fast_preview = Default::default();
             self.analyzer = Default::default();
