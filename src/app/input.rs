@@ -169,7 +169,7 @@ impl Texterm {
         let disabled = match action {
             Action::Ai => !self.loaded.ai,
             Action::Git => !self.loaded.git || !self.config.modules().git,
-            Action::TogglePdf => !self.loaded.pdf,
+            Action::TogglePdf | Action::PdfWindow => !self.loaded.pdf,
             Action::TogglePreview | Action::ToggleRender => !self.loaded.fast,
             _ => false,
         };
@@ -359,6 +359,10 @@ impl Texterm {
                 self.save_as(self.active, true);
             }
             Action::ToggleRelative => config.relative_line_numbers = !config.relative_line_numbers,
+            Action::PdfWindow => {
+                config.pdf_window = !config.pdf_window;
+                self.show_pdf |= config.pdf_window && self.loaded.pdf;
+            }
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
             Action::Problems => {
                 self.problems_before_status_hide = None;

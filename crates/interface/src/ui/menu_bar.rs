@@ -101,7 +101,7 @@ pub fn show(
             &[
                 &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
-                &[TogglePdf, Tree, Problems, LiveStrip],
+                &[TogglePdf, PdfWindow, Tree, Problems, LiveStrip],
             ],
         ),
         (
@@ -307,6 +307,7 @@ pub fn show(
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
                                     LiveStrip => Some(c.live_preview_strip),
+                                    PdfWindow => Some(c.pdf_window),
                                     TogglePdf => Some(pdf),
                                     TogglePreview => Some(c.inline_preview),
                                     EnableSnippets => Some(c.snippets_enabled),

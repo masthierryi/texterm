@@ -35,7 +35,10 @@ fn window_options() -> eframe::NativeOptions {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
+    let mut requested = None;
     if let Some(flag) = args.next() {
+        // `texterm thesis.tex`, or "Open with" in a file manager.
+        requested = std::path::absolute(&flag).ok().filter(|path| path.exists());
         #[cfg(all(windows, not(debug_assertions)))]
         if flag == "--bench"
             || flag == "--version"
@@ -149,6 +152,9 @@ fn main() -> eframe::Result {
                 }),
             );
             let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
+            if let Some(path) = requested {
+                app.open_argument(path, &context.egui_ctx);
+            }
             match recovery::Recovery::open(&crate::files::folders::local_dir().join("recovery")) {
                 Ok(recovery) => {
                     recovery.install_hook();

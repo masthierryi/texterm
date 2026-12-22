@@ -277,8 +277,28 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                     if chars.get(i) == Some(&'[') {
                         i = group(i, '[', ']');
                     }
+                    let name_start = i + 1;
                     if chars.get(i) == Some(&'{') {
                         i = group(i, '{', '}');
+                    }
+                    // The columns of `\begin{tabular}{lrr}` are not words.
+                    let environment: String = chars[name_start.min(i)..i].iter().collect();
+                    let takes_more = [
+                        "tabular",
+                        "array",
+                        "longtable",
+                        "minipage",
+                        "multicols",
+                        "wrapfigure",
+                    ];
+                    if name == "begin" && takes_more.iter().any(|t| environment.starts_with(t)) {
+                        while let Some((open, close)) = match chars.get(i) {
+                            Some('[') => Some(('[', ']')),
+                            Some('{') => Some(('{', '}')),
+                            _ => None,
+                        } {
+                            i = group(i, open, close);
+                        }
                     }
                     line += chars[from..i].iter().filter(|c| **c == '\n').count();
                 }
@@ -570,7 +590,7 @@ mod tests {
 
     #[test]
     fn source_words_skip_what_is_not_printed() {
-        let text = "\\section{Introdu\\c{c}\\~ao}\\label{sec:x} % não\n\\textbf{coração} 😀 \\cite{a} com\\-pi\\-la";
+        let text = "\\section{Introdu\\c{c}\\~ao}\\label{sec:x} % não\n\\textbf{coração} 😀 \\cite{a} com\\-pi\\-la\\begin{tabular}[t]{lrr}";
         let words: Vec<_> = source_words(text)
             .into_iter()
             .map(|w| (w.line, w.text))
