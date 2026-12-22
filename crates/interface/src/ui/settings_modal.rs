@@ -291,50 +291,33 @@ fn picker<T: PartialEq + Clone>(
     });
 }
 
+/// The first item is the default, as in `Config::parse`.
 fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
     let items: Vec<(String, &str)> = items.iter().map(|(id, n)| (id.to_string(), *n)).collect();
-    let default = match items.first().map(|x| x.0.as_str()) {
-        Some("standard") => "standard",
-        Some("auto") => "auto",
-        Some("match") => "match",
-        Some("Auto") => "Auto",
-        Some("htbp") => "htbp",
-        Some("left") => "center",
-        Some("single") => "single",
-        Some("theme") => "theme",
-        _ => "",
-    };
-    picker(
-        ui,
-        label,
-        value,
-        &items,
-        items.iter().position(|(v, _)| v == default),
-        |i| {
-            let (id, name) = &items[i];
-            match id.as_str() {
-                "standard" => "Use standard text editing shortcuts.".into(),
-                "vim" => "Use Vim Normal, Insert and Visual modes.".into(),
-                "auto" | "match" => "Follow the active interface style.".into(),
-                "dots" => "Draw compact colored window controls.".into(),
-                "mac" => "Use traffic-light window controls.".into(),
-                "symbols" => format!("Use symbols for {label}."),
-                "ascii" => "Use text characters for icons.".into(),
-                "vector" => "Draw scalable vector icons.".into(),
-                "Auto" => "Detect the TeX distribution from the compiler.".into(),
-                "Custom" => "Use the configured TeX binary directory.".into(),
-                "MiKTeX" | "TeX Live" => format!("Use {name} compiler conventions."),
-                "left" | "center" => format!("Align {label} to the {name}."),
-                "single" => "Display one PDF page at a time.".into(),
-                "continuous" => "Scroll through PDF pages continuously.".into(),
-                "theme" | "canvas" | "page" => format!("Match the PDF status strip to the {id}."),
-                "htbp" | "H" | "ht" | "hb" | "h!" | "tbp" | "p" => {
-                    format!("Insert [{id}] as the LaTeX figure placement specifier.")
-                }
-                _ => format!("Use {name} for {label}."),
+    picker(ui, label, value, &items, Some(0), |i| {
+        let (id, name) = &items[i];
+        match id.as_str() {
+            "standard" => "Use standard text editing shortcuts.".into(),
+            "vim" => "Use Vim Normal, Insert and Visual modes.".into(),
+            "auto" | "match" => "Follow the active interface style.".into(),
+            "dots" => "Draw compact colored window controls.".into(),
+            "mac" => "Use traffic-light window controls.".into(),
+            "symbols" => format!("Use symbols for {label}."),
+            "ascii" => "Use text characters for icons.".into(),
+            "vector" => "Draw scalable vector icons.".into(),
+            "Auto" => "Detect the TeX distribution from the compiler.".into(),
+            "Custom" => "Use the configured TeX binary directory.".into(),
+            "MiKTeX" | "TeX Live" => format!("Use {name} compiler conventions."),
+            "left" | "center" => format!("Align {label} to the {name}."),
+            "single" => "Display one PDF page at a time.".into(),
+            "continuous" => "Scroll through PDF pages continuously.".into(),
+            "theme" | "canvas" | "page" => format!("Match the PDF status strip to the {id}."),
+            "htbp" | "H" | "ht" | "hb" | "h!" | "tbp" | "p" => {
+                format!("Insert [{id}] as the LaTeX figure placement specifier.")
             }
-        },
-    );
+            _ => format!("Use {name} for {label}."),
+        }
+    });
 }
 
 /// A dropdown with a filter box. `list` runs once when the popup opens, so a
@@ -1657,7 +1640,7 @@ fn latex(
                 ui,
                 label,
                 value,
-                &[("left", &s.alignment_left), ("center", &s.alignment_center)],
+                &[("center", &s.alignment_center), ("left", &s.alignment_left)],
             );
         }
         row(ui, &s.fast_comment_opacity, |ui| {
