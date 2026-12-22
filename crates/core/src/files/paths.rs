@@ -84,6 +84,24 @@ pub fn same_source(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
+/// The path as seen from a folder, with `..` where needed.
+pub fn relative_to(path: &Path, folder: &Path) -> PathBuf {
+    let [path, folder] = [path, folder].map(|p| p.canonicalize().unwrap_or_else(|_| p.to_owned()));
+    let shared = path
+        .iter()
+        .zip(folder.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if shared == 0 {
+        return path;
+    }
+    let up = folder
+        .iter()
+        .skip(shared)
+        .map(|_| std::ffi::OsStr::new(".."));
+    up.chain(path.iter().skip(shared)).collect()
+}
+
 /// The `C:/Users/JOHNDO~1` form of an existing folder, when Windows keeps one.
 #[cfg(windows)]
 pub fn short_path(path: &Path) -> Option<PathBuf> {

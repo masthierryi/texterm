@@ -3,6 +3,7 @@ mod build;
 mod dialogs;
 mod diffs;
 mod documents;
+mod drops;
 mod editor_view;
 mod input;
 mod jumps;
