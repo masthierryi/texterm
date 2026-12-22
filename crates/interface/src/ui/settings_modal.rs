@@ -169,7 +169,9 @@ fn slider<T: egui::emath::Numeric>(
         let track = ui.add(egui::Slider::new(value, range.clone()).show_value(false));
         let number = ui.add_sized(
             [numeric_w, height],
-            egui::DragValue::new(value).range(range).max_decimals(2),
+            egui::DragValue::new(value)
+                .range(range)
+                .max_decimals(if T::INTEGRAL { 0 } else { 2 }),
         );
         track.rect.union(number.rect)
     })

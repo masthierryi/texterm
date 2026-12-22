@@ -79,3 +79,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# What people download: smaller and faster, but slow to build.
+# cargo build --profile dist
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -200,8 +200,6 @@ impl Finder {
                 .max_height(310.)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    // Each row picks its own text color when highlighted.
-                    ui.visuals_mut().override_text_color = None;
                     for (row, &index) in self.matches.iter().take(SHOWN).enumerate() {
                         let entry = &self.entries[index];
                         let mark = entry.filter.map_or(String::new(), |c| format!("{c} "));
