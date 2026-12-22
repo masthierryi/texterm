@@ -8,13 +8,13 @@ Before a large change, open an issue describing the user problem and proposed sc
 
 Install Rust and the TeX tools needed for your recipe. Build with `cargo build --release --locked`; Windows PDF viewing also needs the x64 `pdfium.dll` beside the executable.
 
-Follow the repository's AGENTS.md instructions. Preserve both TUI and Modern GUI behavior, use character-safe text operations, and avoid adding dependencies without agreement. Add meaningful tests for behavioral changes, including `ç ã é` and an emoji when changing text positions or editing.
+Follow the repository's AGENTS.md instructions, which also map the crates. Preserve both TUI and Modern GUI behavior, use character-safe text operations, and avoid adding dependencies without agreement. Add meaningful tests for behavioral changes, including `ç ã é` and an emoji when changing text positions or editing.
 
 Before submitting, run:
 
 ```sh
-cargo fmt --check
-cargo clippy -- -D warnings
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 

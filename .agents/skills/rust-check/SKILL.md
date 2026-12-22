@@ -4,7 +4,7 @@ description: Run fmt, clippy (-D warnings), and cargo test with compact diagnost
 ---
 
 Run at the repository root after every change:
-1. `cargo fmt`
+1. `cargo fmt --all`
 2. `cargo check`
 
 Run only at the end of a stage, before pushing:
