@@ -1,0 +1,56 @@
+//! Reports file changes made by any program.
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+};
+
+pub struct FileWatch {
+    _watcher: RecommendedWatcher,
+    changes: Receiver<Vec<PathBuf>>,
+}
+
+impl FileWatch {
+    /// Watches every folder under `folder`, or only itself.
+    pub fn folder(
+        folder: &Path,
+        mode: RecursiveMode,
+        wake: egui::Context,
+        wanted: impl Fn(&Event) -> bool + Send + 'static,
+    ) -> notify::Result<Self> {
+        let (send, changes) = mpsc::channel();
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            if let Ok(event) = event
+                && !event.kind.is_access()
+                && wanted(&event)
+            {
+                let _ = send.send(event.paths);
+                wake.request_repaint();
+            }
+        })?;
+        watcher.watch(folder, mode)?;
+        Ok(Self {
+            _watcher: watcher,
+            changes,
+        })
+    }
+
+    /// Watches one file through its folder, since saving often replaces the file.
+    pub fn file(path: &Path, wake: egui::Context) -> notify::Result<Self> {
+        let folder = path.parent().unwrap_or(Path::new("."));
+        let name = path.file_name().map(ToOwned::to_owned);
+        Self::folder(folder, RecursiveMode::NonRecursive, wake, move |event| {
+            event.paths.iter().any(|p| p.file_name() == name.as_deref())
+        })
+    }
+
+    /// Whether anything changed since the last call.
+    pub fn changed(&self) -> bool {
+        self.changes.try_iter().count() > 0
+    }
+
+    /// Everything that changed since the last call.
+    pub fn changed_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.changes.try_iter().flatten()
+    }
+}

@@ -1,6 +1,7 @@
 //! Everything that writes to disk: atomic saves, checked replacement, hashes.
 pub mod folders;
 pub mod paths;
+pub mod watch;
 pub mod writer_lock;
 
 use std::{

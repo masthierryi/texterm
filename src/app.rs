@@ -32,6 +32,7 @@ use crate::{
         keymap::{self, Action, KeyHandler, Outcome, StandardKeyHandler, VimKeyHandler, VimMode},
         snippets::Tabstops,
     },
+    files::watch::FileWatch,
     i18n::{Strings, message},
 };
 
@@ -115,8 +116,8 @@ pub struct Texterm {
     last_backdrop: Option<config::WindowBackdrop>,
     editor_rect: Rect,
     zoom_due: Option<std::time::Instant>,
-    theme_watch: Option<keybinds::Watch>,
-    key_watch: Option<keybinds::Watch>,
+    theme_watch: Option<FileWatch>,
+    key_watch: Option<FileWatch>,
     info: Option<Action>,
     project: Project,
     history: crate::history::Sessions,
@@ -129,6 +130,9 @@ pub struct Texterm {
     build_summary: String,
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
+    issues_revision: (u64, u64),
+    /// Where the compiler part of `issues` begins.
+    first_compiler_issue: usize,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
     saving: Vec<PendingSave>,
     focus_away: bool,
@@ -143,7 +147,7 @@ pub struct Texterm {
     settings_models: ui::widgets::Models,
     collaboration: crate::collab::gui::Collaboration,
     settings_tab: usize,
-    recipe_watch: Option<keybinds::Watch>,
+    recipe_watch: Option<FileWatch>,
     secondary_resize: Option<ResizeDrag>,
     resize_commit: Option<(egui::Vec2, std::time::Instant)>,
     menu_hover: bool,
@@ -199,21 +203,21 @@ impl Texterm {
         }
         ui::styles::backdrop::preload(ctx);
         ui::styles::backdrop::attach(context, &config);
-        let recipe_watch = keybinds::Watch::file(ctx.clone(), config::recipes_path());
+        let recipe_watch = FileWatch::file(&config::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {
             recipe_watch
                 .as_ref()
                 .err()
                 .map(|e| message(&strings.watch_error, "error", &e.to_string()))
         });
-        let key_watch = keybinds::Watch::new(ctx.clone());
+        let key_watch = FileWatch::file(&keybinds::path(), ctx.clone());
         let notices = notices.or_else(|| {
             key_watch
                 .as_ref()
                 .err()
                 .map(|e| message(&strings.watch_error, "error", &e.to_string()))
         });
-        let theme_watch = keybinds::Watch::file(ctx.clone(), crate::theme::path());
+        let theme_watch = FileWatch::file(&crate::theme::path(), ctx.clone());
         let loaded = ensure_file(&crate::theme::path(), &crate::theme::template())
             .and_then(|_| crate::theme::reload());
         let notices = notices
@@ -321,6 +325,8 @@ impl Texterm {
             build_summary: String::new(),
             compiler_issues: vec![],
             issues: vec![],
+            issues_revision: Default::default(),
+            first_compiler_issue: 0,
             autosave: None,
             saving: vec![],
             focus_away: false,
@@ -2573,6 +2579,20 @@ impl Texterm {
                         .as_deref(),
                 )
             });
+    }
+    /// Rebuilds the list of problems only when one of its sources changed.
+    fn collect_issues(&mut self) {
+        let revision = (self.analyzer.revision, self.live.revision);
+        if self.issues_revision == revision
+            && self.issues[self.first_compiler_issue..] == self.compiler_issues
+        {
+            return;
+        }
+        self.issues_revision = revision;
+        self.issues = self.analyzer.diagnostics(self.active());
+        self.issues.extend(self.live.issues().cloned());
+        self.first_compiler_issue = self.issues.len();
+        self.issues.extend(self.compiler_issues.iter().cloned());
     }
     fn build_path(&self) -> Option<PathBuf> {
         self.project
@@ -5832,7 +5852,10 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         self.reload(&ctx);
         let revision = self.project.revision;
         match self.project.poll(&ctx) {
-            Ok(changed) if !changed.is_empty() => self.reload_sources(&changed),
+            Ok(changed) if !changed.is_empty() => {
+                self.live.rescan();
+                self.reload_sources(&changed);
+            }
             Ok(_) => {}
             Err(e) => {
                 self.notices = Some(message(
@@ -5918,16 +5941,15 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         }
         self.analyzer
             .update(&ctx, &self.buffers[self.active], &self.strings);
-        self.issues = self.analyzer.diagnostics(self.active());
-        self.live.extend(
+        self.live.update(
             &ctx,
             self.build_path().as_deref(),
+            self.project.project_root.as_deref(),
             &self.buffers,
             self.active,
             &self.strings,
-            &mut self.issues,
         );
-        self.issues.extend(self.compiler_issues.iter().cloned());
+        self.collect_issues();
         ui.visuals_mut().override_text_color = Some(crate::theme::palette(&self.config).fg);
         ui.visuals_mut().selection.bg_fill = crate::theme::palette(&self.config).selection;
         let active = self.settings.as_ref().unwrap_or(&self.config);

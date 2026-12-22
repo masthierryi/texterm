@@ -12,6 +12,8 @@ use std::{
 type Span = Range<usize>;
 #[derive(Default)]
 pub struct Analyzer {
+    /// Grows whenever the issues may have changed.
+    pub revision: u64,
     source: Option<ropey::Rope>,
     due: Option<Instant>,
     issues: Vec<(Span, bool, String)>,
@@ -24,7 +26,12 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 impl Analyzer {
     pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
         if b.kind != BufferKind::Tex {
-            *self = Self::default();
+            if self.source.is_some() {
+                *self = Self {
+                    revision: self.revision + 1,
+                    ..Default::default()
+                };
+            }
             return;
         }
         if self
@@ -33,6 +40,7 @@ impl Analyzer {
             .is_none_or(|old| !old.is_instance(b.rope()))
         {
             self.source = Some(b.rope().clone());
+            self.revision += 1;
             self.issues.clear();
             self.pairs.clear();
             if b.rope().len_bytes() <= 32 * 1024 {
@@ -52,6 +60,7 @@ impl Analyzer {
         }
     }
     pub(crate) fn scan(&mut self, b: &DocumentBuffer, s: &Strings) {
+        self.revision += 1;
         self.pairs.clear();
         self.issues.clear();
         let text = b.rope().to_string();

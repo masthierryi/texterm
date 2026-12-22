@@ -95,6 +95,13 @@ pub enum ViewerEvent {
     External,
     Inverse(Destination),
 }
+type FileVersion = (std::time::SystemTime, u64);
+
+fn file_version(path: &Path) -> Option<FileVersion> {
+    let file = path.metadata().ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
 #[derive(Default)]
 pub struct PdfView {
     press: Option<selection::Press>,
@@ -102,6 +109,9 @@ pub struct PdfView {
     image: Option<egui::TextureHandle>,
     next_check: Option<std::time::Instant>,
     missing: bool,
+    /// Version of the file on screen, and of a newer one still being written.
+    shown: Option<FileVersion>,
+    writing: Option<FileVersion>,
     inverse: Option<Destination>,
     jump: Option<Destination>,
     pub(crate) sync_message: Option<String>,
@@ -428,7 +438,21 @@ impl PdfView {
         self.textures.clear();
         self.raster_due = None;
     }
+    /// Another program may have rebuilt the file. Waits until it stops changing
+    /// and is readable, so the old pages stay on screen until then.
+    fn reload_rebuilt(&mut self, path: &Path) {
+        let current = file_version(path);
+        if self.shown.is_none() || current.is_none() || current == self.shown {
+            return;
+        }
+        if self.writing != current {
+            self.writing = current;
+        } else if self.image.is_some() || load(path).is_ok() {
+            self.reload();
+        }
+    }
     fn open(&mut self, path: &Path, ctx: &Context) -> Result<(), String> {
+        self.shown = file_version(path);
         if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
@@ -703,6 +727,7 @@ impl PdfView {
             let now = std::time::Instant::now();
             let interval = std::time::Duration::from_secs(1);
             if self.next_check.is_none_or(|next| next <= now) {
+                self.reload_rebuilt(path);
                 if !path.is_file() {
                     if !self.missing {
                         self.reload();
@@ -1422,6 +1447,15 @@ fn images_share_zoom_pan_and_missing_file_recovery() {
         view.next_check = None;
         draw(&mut view, &config, false);
         assert!(view.image.is_some() && view.error.is_none());
+        // Rebuilt by another program: shown once the file stops changing.
+        image::RgbImage::new(30, 60).save(&path).unwrap();
+        let old = view.sizes.clone();
+        view.next_check = None;
+        draw(&mut view, &config, false);
+        assert_eq!(view.sizes, old);
+        view.next_check = None;
+        draw(&mut view, &config, false);
+        assert_eq!(view.sizes, [vec2(30., 60.)]);
     }
 }
 
