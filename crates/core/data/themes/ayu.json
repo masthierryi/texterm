@@ -1,0 +1,201 @@
+{
+  "name": "Ayu",
+  "author": "Zed Industries",
+  "themes": [
+    {
+      "name": "Ayu Dark",
+      "appearance": "dark",
+      "style": {
+        "background": "#313337ff",
+        "panel.background": "#1f2127ff",
+        "elevated_surface.background": "#1f2127ff",
+        "editor.background": "#0d1016ff",
+        "editor.foreground": "#bfbdb6ff",
+        "text": "#bfbdb6ff",
+        "text.muted": "#8a8986ff",
+        "text.accent": "#5ac1feff",
+        "border": "#3f4043ff",
+        "border.variant": "#2d2f34ff",
+        "editor.line_number": "#4b4c4e",
+        "editor.active_line.background": "#1f2127bf",
+        "error": "#ef7177ff",
+        "warning": "#feb454ff",
+        "success": "#aad84cff",
+        "created": "#aad84cff",
+        "element.hover": "#2d2f34ff",
+        "element.selected": "#3e4043ff",
+        "players": [
+          {
+            "cursor": "#5ac1feff",
+            "selection": "#5ac1fe3d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#ff8f3fff"
+          },
+          "function": {
+            "color": "#ffb353ff"
+          },
+          "type": {
+            "color": "#59c2ffff"
+          },
+          "punctuation.bracket": {
+            "color": "#a6a5a0ff"
+          },
+          "punctuation": {
+            "color": "#a6a5a0ff"
+          },
+          "constant": {
+            "color": "#d2a6ffff"
+          },
+          "comment": {
+            "color": "#5c6773ff"
+          },
+          "string": {
+            "color": "#a9d94bff"
+          },
+          "number": {
+            "color": "#d2a6ffff"
+          },
+          "tag": {
+            "color": "#5ac1feff"
+          },
+          "attribute": {
+            "color": "#5ac1feff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Ayu Light",
+      "appearance": "light",
+      "style": {
+        "background": "#dcdddeff",
+        "panel.background": "#ececedff",
+        "elevated_surface.background": "#ececedff",
+        "editor.background": "#fcfcfcff",
+        "editor.foreground": "#5c6166ff",
+        "text": "#5c6166ff",
+        "text.muted": "#8b8e92ff",
+        "text.accent": "#3b9ee5ff",
+        "border": "#cfd1d2ff",
+        "border.variant": "#dfe0e1ff",
+        "editor.line_number": "#b0b3b5",
+        "editor.active_line.background": "#ececedbf",
+        "error": "#ef7271ff",
+        "warning": "#f1ad49ff",
+        "success": "#85b304ff",
+        "created": "#85b304ff",
+        "element.hover": "#dfe0e1ff",
+        "element.selected": "#cfd0d2ff",
+        "players": [
+          {
+            "cursor": "#3b9ee5ff",
+            "selection": "#3b9ee53d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#fa8d3eff"
+          },
+          "function": {
+            "color": "#f2ad48ff"
+          },
+          "type": {
+            "color": "#389ee6ff"
+          },
+          "punctuation.bracket": {
+            "color": "#73777bff"
+          },
+          "punctuation": {
+            "color": "#73777bff"
+          },
+          "constant": {
+            "color": "#a37accff"
+          },
+          "comment": {
+            "color": "#abb0b6ff"
+          },
+          "string": {
+            "color": "#86b300ff"
+          },
+          "number": {
+            "color": "#a37accff"
+          },
+          "tag": {
+            "color": "#3b9ee5ff"
+          },
+          "attribute": {
+            "color": "#3b9ee5ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Ayu Mirage",
+      "appearance": "dark",
+      "style": {
+        "background": "#464a52ff",
+        "panel.background": "#353944ff",
+        "elevated_surface.background": "#353944ff",
+        "editor.background": "#242835ff",
+        "editor.foreground": "#cccac2ff",
+        "text": "#cccac2ff",
+        "text.muted": "#9a9a98ff",
+        "text.accent": "#72cffeff",
+        "border": "#53565dff",
+        "border.variant": "#43464fff",
+        "editor.line_number": "#575c6b",
+        "editor.active_line.background": "#353944bf",
+        "error": "#f18779ff",
+        "warning": "#fecf72ff",
+        "success": "#d5fe80ff",
+        "created": "#d5fe80ff",
+        "element.hover": "#43464fff",
+        "element.selected": "#53565dff",
+        "players": [
+          {
+            "cursor": "#72cffeff",
+            "selection": "#72cffe3d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#ffad65ff"
+          },
+          "function": {
+            "color": "#ffd173ff"
+          },
+          "type": {
+            "color": "#73cfffff"
+          },
+          "punctuation.bracket": {
+            "color": "#b4b3aeff"
+          },
+          "punctuation": {
+            "color": "#b4b3aeff"
+          },
+          "constant": {
+            "color": "#dfbfffff"
+          },
+          "comment": {
+            "color": "#5c6773ff"
+          },
+          "string": {
+            "color": "#d4fe7fff"
+          },
+          "number": {
+            "color": "#dfbfffff"
+          },
+          "tag": {
+            "color": "#72cffeff"
+          },
+          "attribute": {
+            "color": "#72cffeff"
+          }
+        }
+      }
+    }
+  ]
+}

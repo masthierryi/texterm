@@ -1,0 +1,414 @@
+{
+  "name": "Gruvbox",
+  "author": "Zed Industries",
+  "themes": [
+    {
+      "name": "Gruvbox Dark",
+      "appearance": "dark",
+      "style": {
+        "background": "#4c4642ff",
+        "panel.background": "#3a3735ff",
+        "elevated_surface.background": "#3a3735ff",
+        "editor.background": "#282828ff",
+        "editor.foreground": "#ebdbb2ff",
+        "text": "#fbf1c7ff",
+        "text.muted": "#c5b597ff",
+        "text.accent": "#83a598ff",
+        "border": "#5b534dff",
+        "border.variant": "#494340ff",
+        "editor.line_number": "#6e6b5e",
+        "editor.active_line.background": "#3a3735bf",
+        "error": "#fb4a35ff",
+        "warning": "#f9bd2fff",
+        "success": "#b7bb26ff",
+        "created": "#b7bb26ff",
+        "element.hover": "#494340ff",
+        "element.selected": "#5b524cff",
+        "players": [
+          {
+            "cursor": "#83a598ff",
+            "selection": "#83a5983d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#fb4833ff"
+          },
+          "function": {
+            "color": "#b8bb25ff"
+          },
+          "type": {
+            "color": "#fabd2eff"
+          },
+          "punctuation.bracket": {
+            "color": "#a89984ff"
+          },
+          "punctuation": {
+            "color": "#d5c4a1ff"
+          },
+          "constant": {
+            "color": "#fabd2eff"
+          },
+          "variable.special": {
+            "color": "#83a598ff"
+          },
+          "comment": {
+            "color": "#a89984ff"
+          },
+          "string": {
+            "color": "#b8bb25ff"
+          },
+          "number": {
+            "color": "#d3869bff"
+          },
+          "tag": {
+            "color": "#8ec07cff"
+          },
+          "attribute": {
+            "color": "#83a598ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gruvbox Dark Hard",
+      "appearance": "dark",
+      "style": {
+        "background": "#4c4642ff",
+        "panel.background": "#393634ff",
+        "elevated_surface.background": "#393634ff",
+        "editor.background": "#1d2021ff",
+        "editor.foreground": "#ebdbb2ff",
+        "text": "#fbf1c7ff",
+        "text.muted": "#c5b597ff",
+        "text.accent": "#83a598ff",
+        "border": "#5b534dff",
+        "border.variant": "#494340ff",
+        "editor.line_number": "#6e6b5e",
+        "editor.active_line.background": "#393634bf",
+        "error": "#fb4a35ff",
+        "warning": "#f9bd2fff",
+        "success": "#b7bb26ff",
+        "created": "#b7bb26ff",
+        "element.hover": "#494340ff",
+        "element.selected": "#5b524cff",
+        "players": [
+          {
+            "cursor": "#83a598ff",
+            "selection": "#83a5983d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#fb4833ff"
+          },
+          "function": {
+            "color": "#b8bb25ff"
+          },
+          "type": {
+            "color": "#fabd2eff"
+          },
+          "punctuation.bracket": {
+            "color": "#a89984ff"
+          },
+          "punctuation": {
+            "color": "#d5c4a1ff"
+          },
+          "constant": {
+            "color": "#fabd2eff"
+          },
+          "variable.special": {
+            "color": "#83a598ff"
+          },
+          "comment": {
+            "color": "#a89984ff"
+          },
+          "string": {
+            "color": "#b8bb25ff"
+          },
+          "number": {
+            "color": "#d3869bff"
+          },
+          "tag": {
+            "color": "#8ec07cff"
+          },
+          "attribute": {
+            "color": "#83a598ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gruvbox Dark Soft",
+      "appearance": "dark",
+      "style": {
+        "background": "#4c4642ff",
+        "panel.background": "#3b3735ff",
+        "elevated_surface.background": "#3b3735ff",
+        "editor.background": "#32302fff",
+        "editor.foreground": "#ebdbb2ff",
+        "text": "#fbf1c7ff",
+        "text.muted": "#c5b597ff",
+        "text.accent": "#83a598ff",
+        "border": "#5b534dff",
+        "border.variant": "#494340ff",
+        "editor.line_number": "#6e6b5e",
+        "editor.active_line.background": "#3b3735bf",
+        "error": "#fb4a35ff",
+        "warning": "#f9bd2fff",
+        "success": "#b7bb26ff",
+        "created": "#b7bb26ff",
+        "element.hover": "#494340ff",
+        "element.selected": "#5b524cff",
+        "players": [
+          {
+            "cursor": "#83a598ff",
+            "selection": "#83a5983d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#fb4833ff"
+          },
+          "function": {
+            "color": "#b8bb25ff"
+          },
+          "type": {
+            "color": "#fabd2eff"
+          },
+          "punctuation.bracket": {
+            "color": "#a89984ff"
+          },
+          "punctuation": {
+            "color": "#d5c4a1ff"
+          },
+          "constant": {
+            "color": "#fabd2eff"
+          },
+          "variable.special": {
+            "color": "#83a598ff"
+          },
+          "comment": {
+            "color": "#a89984ff"
+          },
+          "string": {
+            "color": "#b8bb25ff"
+          },
+          "number": {
+            "color": "#d3869bff"
+          },
+          "tag": {
+            "color": "#8ec07cff"
+          },
+          "attribute": {
+            "color": "#83a598ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gruvbox Light",
+      "appearance": "light",
+      "style": {
+        "background": "#d9c8a4ff",
+        "panel.background": "#ecddb4ff",
+        "elevated_surface.background": "#ecddb4ff",
+        "editor.background": "#fbf1c7ff",
+        "editor.foreground": "#282828ff",
+        "text": "#282828ff",
+        "text.muted": "#5f5650ff",
+        "text.accent": "#0b6678ff",
+        "border": "#c8b899ff",
+        "border.variant": "#ddcca7ff",
+        "editor.line_number": "#a9a389",
+        "editor.active_line.background": "#ecddb4bf",
+        "error": "#9d0308ff",
+        "warning": "#b57615ff",
+        "success": "#797410ff",
+        "created": "#797410ff",
+        "element.hover": "#ddcca7ff",
+        "element.selected": "#c8b899ff",
+        "players": [
+          {
+            "cursor": "#0b6678ff",
+            "selection": "#0b66783d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#9d0006ff"
+          },
+          "function": {
+            "color": "#79740eff"
+          },
+          "type": {
+            "color": "#b57613ff"
+          },
+          "punctuation.bracket": {
+            "color": "#665c54ff"
+          },
+          "punctuation": {
+            "color": "#3c3836ff"
+          },
+          "constant": {
+            "color": "#b57613ff"
+          },
+          "variable.special": {
+            "color": "#066578ff"
+          },
+          "comment": {
+            "color": "#7c6f64ff"
+          },
+          "string": {
+            "color": "#79740eff"
+          },
+          "number": {
+            "color": "#8f3e71ff"
+          },
+          "tag": {
+            "color": "#427b58ff"
+          },
+          "attribute": {
+            "color": "#0b6678ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gruvbox Light Hard",
+      "appearance": "light",
+      "style": {
+        "background": "#d9c8a4ff",
+        "panel.background": "#ecddb5ff",
+        "elevated_surface.background": "#ecddb5ff",
+        "editor.background": "#f9f5d7ff",
+        "editor.foreground": "#282828ff",
+        "text": "#282828ff",
+        "text.muted": "#5f5650ff",
+        "text.accent": "#0b6678ff",
+        "border": "#c8b899ff",
+        "border.variant": "#ddcca7ff",
+        "editor.line_number": "#a9a389",
+        "editor.active_line.background": "#ecddb5bf",
+        "error": "#9d0308ff",
+        "warning": "#b57615ff",
+        "success": "#797410ff",
+        "created": "#797410ff",
+        "element.hover": "#ddcca7ff",
+        "element.selected": "#c8b899ff",
+        "players": [
+          {
+            "cursor": "#0b6678ff",
+            "selection": "#0b66783d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#9d0006ff"
+          },
+          "function": {
+            "color": "#79740eff"
+          },
+          "type": {
+            "color": "#b57613ff"
+          },
+          "punctuation.bracket": {
+            "color": "#665c54ff"
+          },
+          "punctuation": {
+            "color": "#3c3836ff"
+          },
+          "constant": {
+            "color": "#b57613ff"
+          },
+          "variable.special": {
+            "color": "#066578ff"
+          },
+          "comment": {
+            "color": "#7c6f64ff"
+          },
+          "string": {
+            "color": "#79740eff"
+          },
+          "number": {
+            "color": "#8f3e71ff"
+          },
+          "tag": {
+            "color": "#427b58ff"
+          },
+          "attribute": {
+            "color": "#0b6678ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gruvbox Light Soft",
+      "appearance": "light",
+      "style": {
+        "background": "#d9c8a4ff",
+        "panel.background": "#ecdcb3ff",
+        "elevated_surface.background": "#ecdcb3ff",
+        "editor.background": "#f2e5bcff",
+        "editor.foreground": "#282828ff",
+        "text": "#282828ff",
+        "text.muted": "#5f5650ff",
+        "text.accent": "#0b6678ff",
+        "border": "#c8b899ff",
+        "border.variant": "#ddcca7ff",
+        "editor.line_number": "#a9a389",
+        "editor.active_line.background": "#ecdcb3bf",
+        "error": "#9d0308ff",
+        "warning": "#b57615ff",
+        "success": "#797410ff",
+        "created": "#797410ff",
+        "element.hover": "#ddcca7ff",
+        "element.selected": "#c8b899ff",
+        "players": [
+          {
+            "cursor": "#0b6678ff",
+            "selection": "#0b66783d"
+          }
+        ],
+        "syntax": {
+          "keyword": {
+            "color": "#9d0006ff"
+          },
+          "function": {
+            "color": "#79740eff"
+          },
+          "type": {
+            "color": "#b57613ff"
+          },
+          "punctuation.bracket": {
+            "color": "#665c54ff"
+          },
+          "punctuation": {
+            "color": "#3c3836ff"
+          },
+          "constant": {
+            "color": "#b57613ff"
+          },
+          "variable.special": {
+            "color": "#066578ff"
+          },
+          "comment": {
+            "color": "#7c6f64ff"
+          },
+          "string": {
+            "color": "#79740eff"
+          },
+          "number": {
+            "color": "#8f3e71ff"
+          },
+          "tag": {
+            "color": "#427b58ff"
+          },
+          "attribute": {
+            "color": "#0b6678ff"
+          }
+        }
+      }
+    }
+  ]
+}

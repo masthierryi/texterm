@@ -271,8 +271,10 @@ pub enum IconStyle {
 pub struct PaneFrame {
     pub gap: f32,
     pub radius: f32,
-    /// Tint drawn over the workbench inside each pane.
+    /// Inside the editor and the PDF.
     pub fill: Color32,
+    /// Inside tool windows: project, problems, assistant.
+    pub panel: Color32,
     pub stroke: egui::Stroke,
 }
 
@@ -423,9 +425,17 @@ pub trait UiStyle: Send + Sync {
         folder: Option<bool>,
         highlighted: bool,
     ) -> f32;
-    /// Fill of raised surfaces (sidebar, status bar) over `bg`.
-    fn raised_fill(&self, _c: &Config, _bg: Color32) -> Option<Color32> {
-        None
+    /// A main toolbar, bars of tool window buttons and a status bar around
+    /// the panes, instead of a menu and rows of text buttons.
+    fn has_shell(&self) -> bool {
+        false
+    }
+    fn tab_height(&self, c: &Config) -> f32 {
+        self.row_height(c)
+    }
+    /// What is behind the panes.
+    fn window_fill(&self, p: Palette) -> Color32 {
+        p.bg
     }
     /// Outline of text inputs and dropdown fields, at rest and hovered.
     fn field_stroke(&self, _p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
@@ -435,9 +445,9 @@ pub trait UiStyle: Send + Sync {
     fn setting_row_hover(&self, _p: Palette) -> Option<Color32> {
         None
     }
-    /// Framed panes over `bg` (the workbench fill); `None` keeps panes edge
-    /// to edge with splitter lines.
-    fn pane_frame(&self, _c: &Config, _p: Palette, _bg: Color32) -> Option<PaneFrame> {
+    /// Framed panes over the window fill; `None` keeps panes edge to edge
+    /// with splitter lines.
+    fn pane_frame(&self, _c: &Config, _p: Palette) -> Option<PaneFrame> {
         None
     }
     fn icon_dir(&self) -> Option<PathBuf> {
@@ -625,11 +635,17 @@ impl UiStyle for Custom {
         self.base
             .paint_tree_row(painter, rect, p, depth, folder, highlighted)
     }
-    fn raised_fill(&self, c: &Config, bg: Color32) -> Option<Color32> {
-        self.base.raised_fill(c, bg)
+    fn has_shell(&self) -> bool {
+        self.base.has_shell()
     }
-    fn pane_frame(&self, c: &Config, p: Palette, bg: Color32) -> Option<PaneFrame> {
-        self.base.pane_frame(c, p, bg)
+    fn tab_height(&self, c: &Config) -> f32 {
+        self.base.tab_height(c)
+    }
+    fn window_fill(&self, p: Palette) -> Color32 {
+        self.base.window_fill(p)
+    }
+    fn pane_frame(&self, c: &Config, p: Palette) -> Option<PaneFrame> {
+        self.base.pane_frame(c, p)
     }
     fn field_stroke(&self, p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
         self.base.field_stroke(p)
@@ -772,6 +788,9 @@ fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
 pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     let p = crate::theme::palette(c);
     let ui_style = active(c);
+    let title = ui_style
+        .has_shell()
+        .then(|| crate::ui::fonts::strong(ctx, c.ui_font_size * 1.1));
     ctx.all_styles_mut(|style| {
         let v = &mut style.visuals;
         v.dark_mode = p.bg.r() < 128;
@@ -817,6 +836,11 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         style.spacing.window_margin = egui::Margin::same(c.padding as i8);
         for f in style.text_styles.values_mut() {
             *f = egui::FontId::new(c.ui_font_size, font.clone())
+        }
+        if let Some(title) = &title {
+            style
+                .text_styles
+                .insert(egui::TextStyle::Heading, title.clone());
         }
         // Radii, shadows and outlines belong to the interface style.
         ui_style.visuals(style, p, c);
@@ -956,7 +980,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          digits, `-`, `_` and spaces, may not start with `_`, and may not be `tui`, \
          `modern_gui` or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
          ## Top-level keys\n\n\
-         - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (VS Code-like look) or \
+         - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars) or \
          `\"skinned\"` (Modern GUI painters plus your assets).\n\
          - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
          icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
@@ -1020,7 +1044,7 @@ pub fn icon(ctx: &egui::Context, c: &Config, name: &str, size: f32) -> Option<eg
     texture
 }
 
-fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
+pub(super) fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
@@ -1169,9 +1193,9 @@ mod tests {
         c.style_drafts.insert(TUI.into(), params(&c));
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
-        assert_eq!((c.border_width, c.padding, c.corner_radius), (1., 0., 6));
+        assert_eq!((c.border_width, c.padding, c.corner_radius), (1., 0., 10));
         assert!(c.pin_window_controls);
-        c.corner_radius = 10;
+        c.corner_radius = 7;
         c.pin_window_controls = false;
         commit_in(root.path(), &mut c).unwrap();
         assert!(c.style_drafts.is_empty());
@@ -1186,7 +1210,7 @@ mod tests {
         assert!(!c.pin_window_controls);
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
-        assert_eq!((c.corner_radius, c.pin_window_controls), (10, false));
+        assert_eq!((c.corner_radius, c.pin_window_controls), (7, false));
         // Hand-edited values are clamped or ignored.
         fs::write(
             root.path().join("tui.toml"),

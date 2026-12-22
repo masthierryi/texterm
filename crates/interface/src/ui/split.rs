@@ -159,6 +159,10 @@ impl Divider {
                 });
             }
         }
+        // Framed panes already have space between them.
+        if !hovered && super::widgets::active_style(ui).0.has_shell() {
+            return None;
+        }
         ui.painter().line_segment(
             edge,
             Stroke::new(

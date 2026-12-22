@@ -70,6 +70,8 @@ jobs:
           tar -xzf pdfium.tgz -C pdfium_tmp
           cp "target/dist/$BINARY" "pdfium_tmp/$LIBRARY" LICENSE README.md dist/
           cp pdfium_tmp/LICENSE dist/LICENSE-PDFium
+          mkdir dist/licenses
+          cp crates/interface/data/fonts/*.txt crates/core/data/themes/*.LICENSE dist/licenses/
           cp -R assets dist/
           if [[ "$RUNNER_OS" == Windows ]]; then
             (cd dist && 7z a -tzip "../$ARCHIVE" .)

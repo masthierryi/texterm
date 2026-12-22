@@ -37,7 +37,13 @@ impl Spelling {
     }
 
     pub fn update(&mut self, ctx: &Context, config: &Config, buffer: &DocumentBuffer) {
-        if !config.spell_check || buffer.kind != BufferKind::Tex {
+        // Logs and data files are not prose.
+        let is_prose = buffer.kind == BufferKind::Tex
+            && buffer
+                .path
+                .as_deref()
+                .is_none_or(|p| crate::project::tex(p) || crate::project::compiles(p));
+        if !config.spell_check || !is_prose {
             if self.text.take().is_some() {
                 self.wrong.clear();
                 self.checked = None;

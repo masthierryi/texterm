@@ -37,7 +37,10 @@ pub fn panel(
                 *compiler = v;
             }
         }
-        if *compiler {
+        let copy = if *compiler { &s.copy_log } else { &s.copy_all };
+        if ui.available_width() < widgets::tool_width(ui, config, copy) {
+            // A narrow panel keeps its tabs and drops the button.
+        } else if *compiler {
             if widgets::tool_text(ui, config, &s.copy_log).clicked() {
                 ui.ctx().copy_text(format!("{summary}\n{log}"));
             }

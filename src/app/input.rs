@@ -363,6 +363,14 @@ impl Texterm {
                 config.pdf_window = !config.pdf_window;
                 self.show_pdf |= config.pdf_window && self.loaded.pdf;
             }
+            Action::ChooseTheme => {
+                egui::Popup::close_all(ctx);
+                // New files in the themes folder are found here.
+                let _ = crate::theme::reload();
+                self.themes = Some(ui::themes::Selector::open(&config));
+                return;
+            }
+            Action::ToggleLight => crate::theme::toggle_light(&mut config),
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
             Action::Problems => {
                 self.problems_before_status_hide = None;
@@ -577,6 +585,7 @@ impl Texterm {
             || self.settings.is_some()
             || self.info.is_some()
             || self.finder.is_some()
+            || self.themes.is_some()
             || self.tools.panel.is_some()
             || self.pending.is_some()
             || self.notices.is_some()
@@ -737,6 +746,7 @@ impl Texterm {
         if self.settings.is_some()
             || self.info.is_some()
             || self.finder.is_some()
+            || self.themes.is_some()
             || self.tools.panel.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()

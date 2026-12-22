@@ -254,62 +254,67 @@ impl Tree {
             ));
         }
     }
-    pub fn show(
+    fn filters(&mut self, button: &egui::Response, c: &mut crate::config::Config) {
+        super::widgets::dropdown(button).show(|ui| {
+            super::widgets::dropdown_spacing(ui);
+            super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
+            super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
+        });
+    }
+
+    fn reveal_target(&self, p: &Project, root: &Path) -> PathBuf {
+        let selected = self.selected.as_ref().filter(|f| p.entries.contains(f));
+        selected.map_or(root, |path| path).to_owned()
+    }
+
+    /// The name of the project with the buttons beside it.
+    fn title(
         &mut self,
         ui: &mut Ui,
         s: &Strings,
         p: &Project,
+        root: &Path,
         c: &mut crate::config::Config,
-        repo: Option<&crate::integrations::git::Repository>,
-    ) -> Option<Request> {
-        let mut request = None;
-        let Some(root) = &p.project_root else {
-            return super::widgets::tool_text(ui, c, &s.folder)
-                .clicked()
-                .then_some(Request::Folder);
-        };
-        if self.edit.as_ref().is_some_and(|(_, path, _)| {
-            path != root
-                && (!p.entries.contains(path)
-                    || !tree_visible(
-                        path.strip_prefix(root).unwrap_or(path),
-                        p.dirs.contains(path),
-                        self.show_hidden,
-                        c.hide_build_files,
-                    ))
-        }) {
-            self.edit = None;
-        }
-        let colors = crate::theme::palette(c);
-        let header = ui.add_sized(
-            [ui.available_width(), 22.],
-            egui::Button::new(
-                root.file_name()
-                    .unwrap_or(root.as_os_str())
-                    .to_string_lossy(),
-            )
-            .frame(false),
-        );
-        let focus = ui.interact(
-            ui.max_rect(),
-            Self::focus_id(),
-            egui::Sense::focusable_noninteractive(),
-        );
-        if header.clicked() || header.secondary_clicked() {
-            self.selected = Some(root.clone());
-            focus.request_focus();
-        }
-        self.drop_on(&header, root, &mut request);
-        header.context_menu(|ui| {
-            if c.collab_enabled
-                && !self.hosting
-                && ui.button(tr("Initialize collaborative session")).clicked()
-            {
-                request = Some(Request::Initialize);
-                ui.close();
+        request: &mut Option<Request>,
+    ) -> egui::Response {
+        use super::shell::{pane_title, title_button};
+        let name = root.file_name().unwrap_or(root.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        let look = c.clone();
+        let (title, _) = pane_title(ui, &look, &name, |ui| {
+            if title_button(ui, &look, "hide", &s.close).clicked() {
+                c.show_project_tree = false;
             }
-            self.actions(ui, s, root, true, true, false, &mut request);
+            let filter = title_button(ui, &look, "filter", tr("Project tree filters"));
+            self.filters(&filter, c);
+            if title_button(ui, &look, "reveal", &s.reveal_file).clicked() {
+                *request = Some(Request::Reveal(self.reveal_target(p, root)));
+            }
+            for (op, icon, label) in [
+                (Operation::Folder, "new_folder", &s.new_folder),
+                (Operation::File, "new_file", &s.new_file),
+            ] {
+                let is_enabled = !(self.offline || self.hosting && op == Operation::Folder);
+                let button =
+                    ui.add_enabled_ui(is_enabled, |ui| title_button(ui, &look, icon, label));
+                if button.inner.clicked() {
+                    self.begin(op, root, String::new());
+                }
+            }
         });
+        title.on_hover_text(root.display().to_string())
+    }
+
+    fn tool_row(
+        &mut self,
+        ui: &mut Ui,
+        s: &Strings,
+        p: &Project,
+        root: &Path,
+        c: &mut crate::config::Config,
+        request: &mut Option<Request>,
+    ) {
+        let colors = crate::theme::palette(c);
         egui::Panel::bottom("tree_tools")
             .exact_size(super::styles::active(c).row_height(c))
             .resizable(false)
@@ -414,25 +419,97 @@ impl Tree {
                         ));
                     }
                     if reveal.on_hover_text(&s.reveal_file).clicked() {
-                        request = Some(Request::Reveal(
-                            self.selected
-                                .as_ref()
-                                .filter(|f| p.entries.contains(f))
-                                .unwrap_or(root)
-                                .clone(),
-                        ));
+                        *request = Some(Request::Reveal(self.reveal_target(p, root)));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let button = super::widgets::tool_text(ui, c, "Filter")
                             .on_hover_text(tr("Project tree filters"));
-                        super::widgets::dropdown(&button).show(|ui| {
-                            super::widgets::dropdown_spacing(ui);
-                            super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
-                            super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
-                        });
+                        self.filters(&button, c);
                     });
                 });
             });
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        s: &Strings,
+        p: &Project,
+        c: &mut crate::config::Config,
+        repo: Option<&crate::integrations::git::Repository>,
+    ) -> Option<Request> {
+        let mut request = None;
+        let Some(root) = &p.project_root else {
+            if !super::styles::active(c).has_shell() {
+                let button = super::widgets::tool_text(ui, c, &s.folder);
+                return button.clicked().then_some(Request::Folder);
+            }
+            let look = c.clone();
+            super::shell::pane_title(ui, &look, &s.tree, |ui| {
+                if super::shell::title_button(ui, &look, "hide", &s.close).clicked() {
+                    c.show_project_tree = false;
+                }
+            });
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.3);
+                ui.weak(tr("No folder is open"));
+                ui.add_space(6.);
+                if super::widgets::tool_text(ui, &look, &s.folder).clicked() {
+                    request = Some(Request::Folder);
+                }
+            });
+            return request;
+        };
+        if self.edit.as_ref().is_some_and(|(_, path, _)| {
+            path != root
+                && (!p.entries.contains(path)
+                    || !tree_visible(
+                        path.strip_prefix(root).unwrap_or(path),
+                        p.dirs.contains(path),
+                        self.show_hidden,
+                        c.hide_build_files,
+                    ))
+        }) {
+            self.edit = None;
+        }
+        let colors = crate::theme::palette(c);
+        let has_shell = super::styles::active(c).has_shell();
+        let header = if has_shell {
+            self.title(ui, s, p, root, c, &mut request)
+        } else {
+            ui.add_sized(
+                [ui.available_width(), 22.],
+                egui::Button::new(
+                    root.file_name()
+                        .unwrap_or(root.as_os_str())
+                        .to_string_lossy(),
+                )
+                .frame(false),
+            )
+        };
+        let focus = ui.interact(
+            ui.max_rect(),
+            Self::focus_id(),
+            egui::Sense::focusable_noninteractive(),
+        );
+        if header.clicked() || header.secondary_clicked() {
+            self.selected = Some(root.clone());
+            focus.request_focus();
+        }
+        self.drop_on(&header, root, &mut request);
+        header.context_menu(|ui| {
+            if c.collab_enabled
+                && !self.hosting
+                && ui.button(tr("Initialize collaborative session")).clicked()
+            {
+                request = Some(Request::Initialize);
+                ui.close();
+            }
+            self.actions(ui, s, root, true, true, false, &mut request);
+        });
+        if !has_shell {
+            self.tool_row(ui, s, p, root, c, &mut request);
+        }
         let icons = super::file_icons::resolve(c);
         egui::ScrollArea::both().show(ui, |ui| {
             let mut hidden: Option<&Path> = None;
@@ -483,7 +560,7 @@ impl Tree {
                     0.
                 };
                 let kind = super::file_icons::kind(path, dir, expanded, build);
-                let indent = depth as f32 * 13.;
+                let indent = depth as f32 * 13. + if has_shell { 6. } else { 0. };
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let text = ui
                     .painter()
@@ -516,7 +593,8 @@ impl Tree {
                         .line_segment([pin, pin + egui::vec2(0., 7.)], (1.5, colors.accent));
                 } else if p.main_tex.as_ref() == Some(path) {
                     let badge = pos + egui::vec2(6., -6.);
-                    ui.painter().circle_filled(badge, 4.5, colors.bg);
+                    let ground = if has_shell { colors.panel } else { colors.bg };
+                    ui.painter().circle_filled(badge, 4.5, ground);
                     ui.painter().text(
                         badge,
                         egui::Align2::CENTER_CENTER,

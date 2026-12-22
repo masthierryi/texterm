@@ -160,7 +160,15 @@ impl Strip {
         true
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, b: &DocumentBuffer, c: &Config, s: &Strings) {
+    /// Returns where it is, when it shows.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        b: &DocumentBuffer,
+        c: &Config,
+        s: &Strings,
+        margin: egui::Margin,
+    ) -> Option<egui::Rect> {
         let now = Instant::now();
         let visible = self.update(b, now);
         if let Some(due) = self.due {
@@ -168,11 +176,9 @@ impl Strip {
                 .request_repaint_after(due.saturating_duration_since(now));
         }
         if !visible {
-            return;
+            return None;
         }
-        let Some((_, card)) = &mut self.current else {
-            return;
-        };
+        let (_, card) = self.current.as_mut()?;
         let width = (ui.available_width() - 32.).max(1.);
         self.preview.measure(
             ui,
@@ -184,12 +190,20 @@ impl Strip {
         let height = (card.height + 6.).clamp(22., 132.);
         let height = height.min(ui.available_height() * 0.3);
         if height < 20. {
-            return;
+            return None;
         }
-        egui::Panel::bottom("live_preview_strip")
+        // A framed pane needs air inside its rounded corners.
+        let air = if margin == egui::Margin::ZERO { 0 } else { 6 };
+        let height = height + margin.sum().y + 2. * f32::from(air);
+        let panel = egui::Panel::bottom("live_preview_strip")
             .exact_size(height)
             .resizable(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)))
+            .show_separator_line(margin == egui::Margin::ZERO)
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(10, air))
+                    .outer_margin(margin),
+            )
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 egui::ScrollArea::both()
@@ -202,6 +216,7 @@ impl Strip {
                         card.paint(ui, rect, c);
                     });
             });
+        Some(panel.response.rect)
     }
 }
 

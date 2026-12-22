@@ -137,6 +137,60 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
+/// The recipes, and compiling on save. Returns also whether it is open.
+pub fn recipe_menu(
+    button: &egui::Response,
+    s: &Strings,
+    c: &Config,
+    is_upwards: bool,
+) -> (Option<Action>, Option<String>, bool) {
+    let (mut chosen, mut recipe) = (None, None);
+    let screen = button.ctx.content_rect();
+    let room = if is_upwards {
+        button.rect.top() - screen.top() - 28.
+    } else {
+        screen.bottom() - button.rect.bottom() - 28.
+    };
+    let align = if is_upwards {
+        [egui::RectAlign::TOP_END, egui::RectAlign::TOP_START]
+    } else {
+        [egui::RectAlign::BOTTOM_END, egui::RectAlign::BOTTOM_START]
+    };
+    let is_open = super::widgets::dropdown(button)
+        .align(align[0])
+        .align_alternatives(&align[1..])
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let names = c.recipes.iter().map(|r| r.name.as_str());
+            let labels = names.chain([s.compile_on_save.as_str()]);
+            let width = super::widgets::rows_width(ui, labels) + 12.;
+            ui.set_width(width.min(screen.width() - 32.));
+            egui::ScrollArea::vertical()
+                .max_height(room.clamp(32., 360.))
+                .min_scrolled_height(room.clamp(32., 360.))
+                .show(ui, |ui| {
+                    let mut armed = c.auto_compile_on_save;
+                    super::widgets::auto_compile(ui, s, &mut armed, c.auto_save);
+                    if armed != c.auto_compile_on_save {
+                        chosen = Some(CompileOnSave);
+                    }
+                    super::widgets::divider(ui);
+                    let current = &c.selected_recipe().name;
+                    for entry in &c.recipes {
+                        let is_current = entry.name == *current;
+                        let row =
+                            super::widgets::option_row(ui, &entry.name, is_current, None, None);
+                        if row.clicked() {
+                            recipe = Some(entry.name.clone());
+                            ui.close();
+                        }
+                    }
+                });
+        })
+        .is_some();
+    (chosen, recipe, is_open)
+}
+
 pub fn actions(
     ui: &mut Ui,
     s: &Strings,
@@ -258,50 +312,7 @@ pub fn actions(
                     true,
                 );
                 let button = arrow.1.on_hover_text(&s.run_recipe);
-                let height =
-                    (button.rect.top() - ui.ctx().content_rect().top() - 28.).clamp(32., 360.);
-                dropup_open = egui::Popup::menu(&button)
-                    .align(egui::RectAlign::TOP_END)
-                    .align_alternatives(&[egui::RectAlign::TOP_START])
-                    .frame(super::styles::active(c).popup_frame(ui.style(), palette))
-                    .show(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        let width = super::widgets::rows_width(
-                            ui,
-                            c.recipes
-                                .iter()
-                                .map(|r| r.name.as_str())
-                                .chain([s.compile_on_save.as_str()]),
-                        ) + 12.;
-                        ui.set_width(width.min(ui.ctx().content_rect().width() - 32.));
-                        let current = c.selected_recipe().name.clone();
-                        egui::ScrollArea::vertical()
-                            .max_height(height)
-                            .show(ui, |ui| {
-                                let mut armed = c.auto_compile_on_save;
-                                super::widgets::auto_compile(ui, s, &mut armed, c.auto_save);
-                                if armed != c.auto_compile_on_save {
-                                    chosen = Some(CompileOnSave);
-                                }
-                                ui.separator();
-                                for entry in &c.recipes {
-                                    let selected = entry.name == current;
-                                    if super::widgets::option_row(
-                                        ui,
-                                        &entry.name,
-                                        selected,
-                                        None,
-                                        None,
-                                    )
-                                    .clicked()
-                                    {
-                                        recipe = Some(entry.name.clone());
-                                        ui.close();
-                                    }
-                                }
-                            });
-                    })
-                    .is_some();
+                (chosen, recipe, dropup_open) = recipe_menu(&button, s, c, true);
                 run
             } else {
                 outline(ui, size * 2.35)

@@ -5,18 +5,35 @@ use crate::{
 };
 use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 
-fn zone(rect: Rect) -> Rect {
-    Rect::from_min_size(rect.right_top() - vec2(92., 0.), vec2(92., 24.))
+/// Width of one control and height of the row: a main toolbar has more room.
+fn size(c: &Config) -> egui::Vec2 {
+    if super::styles::active(c).has_shell() {
+        // The toolbar starts after the border of the window.
+        let border = 2. * c.border_width.round();
+        vec2(32., super::shell::toolbar_height(c) + 2. * border)
+    } else {
+        vec2(23., 24.)
+    }
 }
 
-pub fn hit(rect: Rect, pos: Pos2) -> Option<usize> {
-    let area = zone(rect);
+/// The space the controls take from the top row.
+pub fn width(c: &Config) -> f32 {
+    4. * size(c).x
+}
+
+fn zone(rect: Rect, c: &Config) -> Rect {
+    let size = vec2(width(c), size(c).y);
+    Rect::from_min_size(rect.right_top() - vec2(size.x, 0.), size)
+}
+
+pub fn hit(rect: Rect, pos: Pos2, c: &Config) -> Option<usize> {
+    let area = zone(rect, c);
     area.contains(pos)
-        .then(|| (((pos.x - area.left()) / 23.) as usize).min(3))
+        .then(|| (((pos.x - area.left()) / (area.width() / 4.)) as usize).min(3))
 }
 
 fn slot_x(area: Rect, index: usize) -> f32 {
-    area.left() + 11.5 + 23. * index as f32
+    area.left() + area.width() / 4. * (index as f32 + 0.5)
 }
 
 fn paint_pin_backing(
@@ -66,10 +83,10 @@ pub fn click_ready(ctx: &Context, index: usize) -> bool {
 pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     let ctx = ui.ctx();
     let rect = ctx.viewport_rect();
-    let area = zone(rect);
+    let area = zone(rect, c);
     let active = ctx
         .input(|i| i.pointer.hover_pos())
-        .and_then(|pos| hit(rect, pos));
+        .and_then(|pos| hit(rect, pos, c));
     let maximize = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
         "Restore"
     } else {
@@ -81,7 +98,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     {
         let slot = Rect::from_center_size(
             pos2(slot_x(area, i), area.center().y),
-            vec2(23., area.height()),
+            vec2(area.width() / 4., area.height()),
         );
         let response = ui.interact(
             slot,
@@ -161,6 +178,28 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
             );
             continue;
         }
+        if symbols && ui_style.has_shell() {
+            let slot = Rect::from_center_size(center, vec2(28., 28.));
+            let is_close = i == 3;
+            let fill = if is_close {
+                p.error
+            } else {
+                super::styles::modern_gui::hover_fill(p)
+            };
+            painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
+            let icon = ["pin", "minimize", "maximize", "close"][i];
+            let icon = if icon == "maximize" && maximize == "Restore" {
+                "restore"
+            } else {
+                icon
+            };
+            let is_pinned = i == 0 && c.always_on_top;
+            let resting = if is_pinned { p.accent } else { p.soft };
+            let lit = if is_close { Color32::WHITE } else { p.fg };
+            let color = resting.lerp_to_gamma(lit, hover);
+            super::icons::paint(&painter, slot, icon, 16., color.gamma_multiply(opacity));
+            continue;
+        }
         if !symbols {
             painter.circle_filled(
                 center,
@@ -225,7 +264,7 @@ mod tests {
             ..Default::default()
         };
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
-        let area = zone(rect);
+        let area = zone(rect, &c);
         let run = |time, index| {
             let pointer = pos2(slot_x(area, index), area.center().y);
             ctx.run_ui(
@@ -302,16 +341,19 @@ mod tests {
             always_on_top: true,
             ..Default::default()
         };
-        let area = zone(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.)));
+        let area = zone(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.)), &c);
         let tint = |slot| {
             let pointer = pos2(slot_x(area, slot), area.center().y);
             render(&Context::default(), &c, Some(pointer))
                 .into_iter()
                 .find_map(|shape| match shape {
-                    egui::Shape::Circle(dot) if dot.radius <= 3.5 => {
-                        assert_eq!(dot.center, pos2(slot_x(area, 0), area.center().y));
-                        Some(dot.stroke.color)
+                    egui::Shape::Mesh(icon) => {
+                        let at = icon.calc_bounds().center();
+                        let pin = pos2(slot_x(area, 0), area.center().y);
+                        assert!(at.distance(pin) <= 1., "{at:?} {pin:?}");
+                        Some(icon.vertices[0].color)
                     }
+                    egui::Shape::Rect(icon) if icon.brush.is_some() => Some(icon.fill),
                     _ => None,
                 })
                 .unwrap()
@@ -345,7 +387,7 @@ mod tests {
         assert_eq!(rest.len(), 1);
         let rest_x = rest[0].visual_bounding_rect().center().x;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
-        assert!((rest_x - slot_x(zone(rect), 3)).abs() < 0.5);
+        assert!((rest_x - slot_x(zone(rect, &c), 3)).abs() < 0.5);
 
         let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
         // 1 circle stroke + 4 control dots.

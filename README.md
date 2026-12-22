@@ -24,6 +24,7 @@ It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming
 
 - **`F11`** — cheatsheets (snippets, keybindings, interface & PDF)
 - **`Ctrl+P`** — go to anything: files, commands, sections and `\label`s of the whole project
+- **`Ctrl+Alt+T`** — choose a color theme, shown live; **`Ctrl+Alt+L`** — light or dark
 - **`Alt+S` `Alt+E` `Alt+T` `Alt+R`** — insert a symbol, an equation, a table or a reference
 - **Right-click** — spelling corrections, and *Show in the PDF*
 - **`F1`–`F4`** — UI and panes (project tree, menu bar, status bar, editor/PDF tabs)
@@ -137,6 +138,10 @@ VIM or Standard editing; **Context-aware** UltiSnips snippets with nested tabsto
 <td valign="top" width="50%">
 
 ### Modular, hackable UI and tools
+
+Two looks: **Modern GUI**, arranged like IntelliJ, with a main toolbar, tool window bars and rounded panes; and **TUI**, for terminal people. Colors come from 27 themes, among them those of the Zed editor, and any Zed theme file works in the `themes` folder. `Ctrl+Alt+T` shows each one live, and a light and a dark theme can follow the system.
+
+![Modern GUI](assets/screenshots/modern-gui.png)
 
 TUI-style and Modern GUI render through egui by default, with per-style TOML. Appearance is customizable at several levels: color themes, per-style TOML or layout toggles, and Rust modular style files (built for ricers). Borderless window ergonomics, animated Always on Top controls, and Windows 10/11 Acrylic/Mica backdrops.
 
@@ -287,5 +292,7 @@ masthierryi created the program and leads it; the refactoring into crates and th
 - Benchmarks describe the recorded `0.1.0` environment; extension versions and Copilot state were not recorded, limiting reproducibility.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under your choice of the [MIT License](LICENSE) or the [Apache License 2.0](LICENSE-APACHE).
+
+Included work of others, with the licenses beside the files: the fonts [Inter and JetBrains Mono](crates/interface/data/fonts) (SIL Open Font License) and the [One, Ayu and Gruvbox themes](crates/core/data/themes) as adapted by Zed (MIT).
 
 

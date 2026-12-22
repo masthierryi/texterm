@@ -4,6 +4,9 @@ use super::*;
 impl Texterm {
     /// Whether the menu shows now: always, while open, or under the pointer.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
+        if ui::styles::active(&self.config).has_shell() {
+            return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
+        }
         let pointer = ctx.input(|input| input.pointer.hover_pos());
         self.menu_hover = self.config.menu_bar_mode == "hover"
             && pointer.is_some_and(|p| {
@@ -27,6 +30,7 @@ impl Texterm {
             }
         }
         if !show_menu
+            && !ui::styles::active(&self.config).has_shell()
             && !self.hints
             && (self.config.show_menu_hint || self.menu_tip_until.is_some())
             && ui::menu_bar::hint(
@@ -107,6 +111,7 @@ impl Texterm {
         }
         self.menu_open = open;
         if let Some(action) = chosen {
+            self.menu_expanded = false;
             let dialog = matches!(
                 action,
                 Action::Save | Action::Compile | Action::DraftRun | Action::CleanAuxRebuild
@@ -125,16 +130,13 @@ impl Texterm {
         }
     }
 
-    pub(super) fn statusline(&mut self, ui: &mut Ui) -> bool {
-        let mut dropup_open = false;
-        let buffer = self.active();
+    /// lualine speaks `NORMAL` and `12:4`; editors with menus speak
+    /// `Vim: Normal` and `Ln 12, Col 4`.
+    pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
-        let style = ui::styles::active(&self.config);
-        let terminal = style.terminal_labels();
+        let terminal = ui::styles::active(&self.config).terminal_labels();
         let strings = &self.strings;
-        // lualine speaks `NORMAL` / `[COMPILER]` / `12:4`; VS Code speaks
-        // `Vim: Normal` / `LuaLaTeX` / `Ln 12, Col 4`.
-        let modes = if terminal {
+        if terminal {
             if vim {
                 match self.vim.mode {
                     VimMode::Normal => &strings.mode_normal,
@@ -165,7 +167,24 @@ impl Texterm {
             )
         } else {
             strings.status_standard.clone()
-        };
+        }
+    }
+
+    pub(super) fn show_problems(&mut self, ctx: &Context) {
+        if self.config.show_problems_panel && self.compiler_tab {
+            self.compiler_tab = false;
+        } else {
+            self.action(Action::Problems, ctx);
+        }
+    }
+
+    pub(super) fn statusline(&mut self, ui: &mut Ui) -> bool {
+        let mut dropup_open = false;
+        let buffer = self.active();
+        let vim = self.config.editor_mode == "vim";
+        let style = ui::styles::active(&self.config);
+        let terminal = style.terminal_labels();
+        let modes = self.mode_name();
         let workflow = if self.config.inline_preview {
             "FAST"
         } else {
@@ -361,11 +380,7 @@ impl Texterm {
             self.build(ui.ctx(), runner::BuildMode::Full, recipe);
         }
         if problems {
-            if self.config.show_problems_panel && self.compiler_tab {
-                self.compiler_tab = false;
-            } else {
-                self.action(Action::Problems, ui.ctx());
-            }
+            self.show_problems(ui.ctx());
         }
         if go_back {
             self.action(Action::BackToTex, ui.ctx());

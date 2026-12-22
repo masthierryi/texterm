@@ -14,6 +14,9 @@ pub struct Tab<'a> {
     pub caption: Option<String>,
 }
 
+/// Room for the icon of the file.
+const ICON_ROOM: egui::Vec2 = egui::vec2(16., 16.);
+
 pub enum Action {
     Select(usize),
     Close(usize),
@@ -103,10 +106,14 @@ pub fn strip(
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
     let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-        ui.horizontal_top(|ui| {
+        let height = super::styles::active(config).tab_height(config);
+        let row = egui::vec2(ui.available_width(), height);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, layout, |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             // The same row height as the rest of the interface.
-            let height = widgets::row_height(ui);
+            let style = super::styles::active(config);
+            let height = style.tab_height(config);
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
                 if let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
@@ -116,6 +123,7 @@ pub fn strip(
                     name.push_str(&s.dirty_marker);
                 }
                 let close_id = ui.id().with((id, tab.index, "close"));
+                let icon_id = ui.id().with((id, tab.index, "icon"));
                 let response = widgets::tab_with_layout(
                     ui,
                     palette,
@@ -123,6 +131,9 @@ pub fn strip(
                     active == tab.index,
                     |ui, button| {
                         let mut button = button.min_size(egui::vec2(0., height));
+                        if style.has_shell() {
+                            button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
+                        }
                         if tab.closable {
                             button = button
                                 .right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
@@ -135,6 +146,20 @@ pub fn strip(
                         }
                     },
                 );
+                if style.has_shell() {
+                    let path = tab.path.unwrap_or(Path::new("untitled.tex"));
+                    let kind = super::file_icons::kind(path, false, false, false);
+                    let left = response.rect.left() + ui.spacing().button_padding.x;
+                    super::file_icons::paint(
+                        ui.painter(),
+                        egui::pos2(left, response.rect.center().y),
+                        super::file_icons::resolve(config),
+                        kind,
+                        palette,
+                        s,
+                        &font,
+                    );
+                }
                 if active == tab.index && reveal {
                     response.scroll_to_me(None);
                 }

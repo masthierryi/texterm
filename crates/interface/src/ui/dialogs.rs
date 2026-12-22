@@ -108,6 +108,19 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
+    if style.has_shell() && !warning {
+        // A plain card: color is for what needs attention.
+        egui::Frame::new()
+            .fill(p.bg)
+            .stroke((1., p.border))
+            .corner_radius(8)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                body(ui);
+            });
+        return;
+    }
     egui::Frame::new()
         .fill(p.bg.lerp_to_gamma(tint, 0.08))
         .stroke((1., tint))
