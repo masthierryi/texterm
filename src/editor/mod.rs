@@ -7,3 +7,4 @@ pub mod highlight;
 pub mod keymap;
 pub mod linter;
 pub mod snippets;
+pub mod vim;
