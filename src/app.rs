@@ -760,10 +760,14 @@ impl Texterm {
                 copilot.dismiss();
             }
         } else if let Some(copilot) = &mut self.copilot
-            && let Some(error) =
+            && let Some(trouble) =
                 copilot.update(ctx, &self.config, &self.strings, &self.buffers[self.active])
         {
-            self.notices = Some(error);
+            if trouble.is_asked {
+                self.notices = Some(trouble.text);
+            } else {
+                self.build_status = Some(trouble.text);
+            }
         }
         self.analyzer
             .update(ctx, &self.buffers[self.active], &self.strings);

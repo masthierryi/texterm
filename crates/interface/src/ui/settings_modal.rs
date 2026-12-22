@@ -596,6 +596,11 @@ fn integrations(
             return;
         }
         toggle(ui, &s.ai_inline, &mut c.ghost_text_enabled);
+        if c.ghost_text_enabled {
+            ui.weak(tr(
+                "Tab takes the suggestion, Ctrl+Right takes one word and Esc closes it",
+            ));
+        }
         toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
         if !c.ai_include_active_context && c.ghost_text_enabled {
             ui.add(egui::Label::new(egui::RichText::new(&s.ai_privacy).weak()).wrap());

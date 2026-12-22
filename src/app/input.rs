@@ -928,16 +928,36 @@ impl Texterm {
             }
             return Continue(true);
         }
-        if matches!(
-            event,
-            Event::Key { pressed: true, .. }
-                | Event::Text(_)
-                | Event::Ime(_)
-                | Event::Paste(_)
-                | Event::Cut
-                | Event::PointerButton { pressed: true, .. }
-        ) && let Some(copilot) = &mut self.copilot
+        if focused
+            && let Event::Key {
+                key: key @ (Key::Tab | Key::ArrowRight),
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            && let Some(copilot) = &mut self.copilot
+            && copilot.is_showing(&self.buffers[self.active])
         {
+            // As in other editors: Tab takes it all, Ctrl+Right a word.
+            let buffer = &mut self.buffers[self.active];
+            let is_used = match key {
+                Key::Tab => modifiers.is_none() && copilot.accept(buffer),
+                _ => modifiers.command_only() && copilot.accept_word(buffer),
+            };
+            if is_used {
+                self.reveal_cursor = true;
+                return Continue(true);
+            }
+        }
+        // Whatever else is typed ends it. Moving away only hides it.
+        let ends = match event {
+            Event::Text(text) => !self.copilot.as_ref().is_some_and(|c| c.expects(text)),
+            Event::Key { key, pressed, .. } => *key == Key::Escape && *pressed,
+            Event::PointerButton { pressed, .. } => *pressed,
+            Event::Ime(_) | Event::Paste(_) | Event::Cut => true,
+            _ => false,
+        };
+        if ends && let Some(copilot) = &mut self.copilot {
             copilot.dismiss();
         }
         if let Some(action) = shortcut
@@ -1174,7 +1194,12 @@ impl Texterm {
                     && self.inline_ready(ctx)
                     && let Some(copilot) = &mut self.copilot
                 {
-                    copilot.schedule(&self.buffers[self.active], false);
+                    let buffer = &self.buffers[self.active];
+                    let is_next =
+                        matches!(event, Event::Text(text) if copilot.follow(buffer, text));
+                    if !is_next {
+                        copilot.schedule(buffer, false);
+                    }
                 }
                 match outcome {
                     Outcome::Action(action) => self.action(action, ctx),

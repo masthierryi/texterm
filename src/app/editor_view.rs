@@ -574,7 +574,7 @@ impl Texterm {
                         if buffer.selected().is_empty()
                             && let Some(copilot) = &self.copilot
                         {
-                            copilot.paint(ui, buffer, caret, &font, palette);
+                            copilot.paint(ui, buffer, caret, output.galley_pos.x, &font, palette);
                         }
                         let phase = (now - self.caret_steady_until).max(0.) % 1.;
                         let blink = self.config.cursor_blink && ui.input(|i| i.focused);
