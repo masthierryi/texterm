@@ -1,7 +1,7 @@
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::files::paths;
-use crate::pdf_sync::{SourceHit, find_in_pdf, find_source};
+use crate::pdf_sync::{SourceHit, find_source, prepare_print};
 use crate::tex_paths::input_path;
 use std::ops::Range;
 
@@ -9,7 +9,19 @@ use std::ops::Range;
 pub(super) struct Jumps {
     pub failed: Option<PathBuf>,
     pub(super) focus: Option<Id>,
+    /// A jump to the PDF waiting for the text of the pages it may land on.
+    forward: Option<Forward>,
 }
+
+struct Forward {
+    main: PathBuf,
+    path: PathBuf,
+    position: usize,
+    pages: Vec<usize>,
+    asked: std::time::Instant,
+}
+/// A PDF that takes longer to read gets the approximate SyncTeX position.
+const READING_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn pdf_state(stale: bool, errors: bool) -> Option<String> {
     if errors {
@@ -42,36 +54,64 @@ impl Texterm {
         self.show_pdf = true;
         self.viewer.selected = None;
         self.pdf.as_mut().unwrap().set_source(Some(main.clone()));
-        let broken = self.jumps.failed.as_ref() == Some(&main);
         self.sync_index(None);
-        let Some((target, stale, errors)) = self.sync_index.as_ref().and_then(|(root, map)| {
-            if root != &main {
-                return None;
-            }
-            let buffer = self
-                .buffers
-                .iter()
-                .find(|b| b.path.as_ref() == Some(&path))?;
-            let target = find_in_pdf(map, buffer, synctex::word_at(buffer, index)?)?;
-            Some((
-                target,
-                map.stale_for(&path) || buffer.dirty,
-                broken || map.has_errors,
-            ))
-        }) else {
+        let place = self.sync_index.as_ref().and_then(|(root, map)| {
+            let is_open = |b: &&DocumentBuffer| b.path.as_ref() == Some(&path);
+            let buffer = self.buffers.iter().find(is_open)?;
+            (root == &main).then(|| prepare_print(map, buffer, index))?
+        });
+        let Some((position, pages)) = place else {
             self.sync_warning("No PDF match");
             return;
         };
-        let pdf = self.pdf.as_mut().unwrap();
-        pdf.navigate(Some(main), target);
-        pdf.subtle = true;
-        pdf.sync_message = pdf_state(stale, errors);
+        self.jumps.forward = Some(Forward {
+            main,
+            path,
+            position,
+            pages,
+            asked: std::time::Instant::now(),
+        });
+        self.finish_forward();
+    }
+
+    /// Completes a jump to the PDF once its pages have been read.
+    pub(super) fn finish_forward(&mut self) {
+        let (Some(jump), Some(pdf)) = (&self.jumps.forward, &mut self.pdf) else {
+            return;
+        };
+        let words = jump.pages.iter();
+        let words: Vec<_> = words
+            .filter_map(|&page| Some((page, pdf.words_on(page)?)))
+            .collect();
+        if words.len() < jump.pages.len() && jump.asked.elapsed() < READING_LIMIT {
+            return;
+        }
+        let jump = self.jumps.forward.take().unwrap();
+        let broken = self.jumps.failed.as_ref() == Some(&jump.main);
+        let found = self.sync_index.as_ref().and_then(|(root, map)| {
+            let target =
+                (root == &jump.main).then(|| map.print_of(&jump.path, jump.position, &words))??;
+            let mut open = self.buffers.iter();
+            let dirty = open.any(|b| b.path.as_ref() == Some(&jump.path) && b.dirty);
+            let stale = map.stale_for(&jump.path) || dirty;
+            Some((target, pdf_state(stale, broken || map.has_errors)))
+        });
+        match found {
+            Some((target, state)) => {
+                pdf.navigate(Some(jump.main), target);
+                pdf.subtle = true;
+                pdf.sync_message = state;
+            }
+            None => self.sync_warning("No PDF match"),
+        }
     }
 
     pub(super) fn sync_inverse(&mut self, target: Destination, ctx: &Context) {
         if !self.sync_enabled() {
             return;
         }
+        let printed = self.pdf.as_mut().and_then(|pdf| pdf.words_on(target.page));
+        let printed = printed.unwrap_or_else(|| Vec::new().into());
         let selected = self.viewer.selected.clone();
         let Some(main) = selected
             .as_ref()
@@ -79,12 +119,12 @@ impl Texterm {
             .or_else(|| self.build_path())
         else {
             // A scratch buffer has no project path. Only accept a unique local context.
-            let buffer = &self.buffers[0];
-            if !buffer.dirty
-                && let Some(span) =
-                    synctex::context_span(buffer, None, &target.word, &target.neighbors)
+            let buffer = &self.buffers[..1];
+            if !buffer[0].dirty
+                && let Ok(Some(hit)) = find_source(None, &target, &printed, buffer, None)
+                && !hit.chars.is_empty()
             {
-                self.apply_sync_span(span, ctx);
+                self.apply_sync_span(hit.chars, ctx);
             }
             return;
         };
@@ -94,7 +134,8 @@ impl Texterm {
             .as_ref()
             .filter(|(root, _)| root == &main)
             .map(|(_, map)| map);
-        let Ok(Some(mut hit)) = find_source(map, &target, &self.buffers, Some(&main)) else {
+        let Ok(Some(mut hit)) = find_source(map, &target, &printed, &self.buffers, Some(&main))
+        else {
             self.sync_warning("No source match");
             return;
         };
@@ -187,11 +228,20 @@ fn word_jumps_both_ways_through_the_compiled_map() -> io::Result<()> {
     app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Tex)?;
     app.sync_forward(main.clone(), 9);
     assert!(app.pdf.as_ref().unwrap().sync_message.is_none());
-    let target = app
-        .sync_index(None)
-        .unwrap()
-        .forward(&main, 1, 0, 10, "alpha".into())
-        .unwrap();
+    let bounds = Rect::from_min_size(pos2(170., 125.), vec2(30., 10.));
+    let word = crate::compiler::alignment::PrintedWord {
+        text: "alpha".into(),
+        bounds,
+        is_split: false,
+    };
+    app.pdf.as_mut().unwrap().set_words(1, vec![word]);
+    app.finish_forward();
+    assert!(app.jumps.forward.is_none());
+    let target = Destination {
+        page: 1,
+        point: bounds.center(),
+        bounds: None,
+    };
     app.sync_inverse(target, &ctx);
     assert!(app.pdf.as_ref().unwrap().sync_message.is_none());
     assert_eq!(app.active().rope().slice(app.active().selected()), "alpha");

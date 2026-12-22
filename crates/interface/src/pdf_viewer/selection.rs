@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler::alignment::PrintedWord;
 use egui::{PointerButton, Pos2, Response, emath::RectTransform};
 
 pub(super) type TextPoint = (usize, usize);
@@ -77,6 +78,89 @@ fn bands(glyphs: &[Glyph], page: usize, start: TextPoint, end: TextPoint) -> Vec
         lines.push(line);
     }
     lines
+}
+
+/// The words of a page in points, cut the way the source is: subscripts apart,
+/// accents typed as separate marks joined, hyphens at line ends noted.
+pub(super) fn printed_words(glyphs: &[Glyph], size: Vec2) -> Vec<PrintedWord> {
+    use crate::compiler::alignment::{is_sign, is_word_letter};
+    let to_points = |r: Rect| {
+        Rect::from_min_max(
+            (r.min.to_vec2() * size).to_pos2(),
+            (r.max.to_vec2() * size).to_pos2(),
+        )
+    };
+    let is_accent = |c: char| {
+        matches!(
+            c,
+            '´' | '`' | 'ˆ' | '˜' | '¨' | '¸' | '˚' | 'ˇ' | '\u{300}'..='\u{36f}'
+        )
+    };
+    let mut words: Vec<PrintedWord> = Vec::new();
+    let mut open = false;
+    let mut accented = false;
+    for (i, glyph) in glyphs.iter().enumerate() {
+        let (c, bounds) = (glyph.ch, to_points(glyph.bounds));
+        if is_accent(c) {
+            // Keep the word open over the mark and a space PDFium may add.
+            accented = true;
+            if !open && glyphs.get(i + 1).is_some_and(|g| g.ch.is_alphabetic()) {
+                words.push(PrintedWord {
+                    text: String::new(),
+                    bounds: Rect::NOTHING,
+                    is_split: false,
+                });
+                open = true;
+            }
+            continue;
+        }
+        if accented && c == ' ' {
+            continue;
+        }
+        if is_word_letter(c) && glyph.bounds.is_positive() {
+            let fits = open
+                && words.last().is_some_and(|w| {
+                    let (a, b) = (w.bounds, bounds);
+                    !a.is_positive()
+                        || accented
+                        || ((a.bottom() - b.bottom()).abs() < 0.15 * a.height()
+                            && b.height() > 0.8 * a.height()
+                            && b.height() < 1.25 * a.height())
+                });
+            if !fits {
+                words.push(PrintedWord {
+                    text: String::new(),
+                    bounds: Rect::NOTHING,
+                    is_split: false,
+                });
+            }
+            let word = words.last_mut().unwrap();
+            word.text.push(c);
+            word.bounds |= bounds;
+            open = true;
+        } else {
+            let is_hyphen = matches!(c, '-' | '\u{2}' | '\u{ad}' | '\u{2010}' | '\u{fffe}');
+            if open && is_hyphen {
+                let next = glyphs[i + 1..]
+                    .iter()
+                    .find(|g| is_word_letter(g.ch) && g.bounds.is_positive());
+                let word = words.last_mut().unwrap();
+                word.is_split =
+                    next.is_some_and(|g| to_points(g.bounds).left() < word.bounds.left());
+            }
+            open = false;
+            if is_sign(c) && glyph.bounds.is_positive() {
+                words.push(PrintedWord {
+                    text: c.into(),
+                    bounds,
+                    is_split: false,
+                });
+            }
+        }
+        accented = false;
+    }
+    words.retain(|w| !w.text.is_empty());
+    words
 }
 fn words(glyphs: &[Glyph]) -> impl Iterator<Item = (Rect, String, usize)> + '_ {
     use crate::compiler::synctex::word_char;
@@ -231,12 +315,11 @@ impl PdfView {
                     } else {
                         self.selection = None;
                         if input.pointer.button_double_clicked(PointerButton::Primary)
-                            && let Some((target, start)) = self.clicked_word(pos)
+                            && let Some((target, word)) = self.clicked_word(pos)
                         {
-                            self.selection = Some((
-                                (target.page, start),
-                                (target.page, start + target.word.chars().count() - 1),
-                            ));
+                            self.selection = word.map(|(start, length)| {
+                                ((target.page, start), (target.page, start + length - 1))
+                            });
                             self.inverse = Some(target);
                         }
                     }
@@ -392,42 +475,32 @@ impl PdfView {
         }
     }
 
-    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, usize)> {
+    /// The point under the pointer and, when a word is there, its characters.
+    fn clicked_word(&self, pos: Pos2) -> Option<(Destination, Option<(usize, usize)>)> {
         let (rect, _, page) = self
             .displayed
             .iter()
             .find(|(rect, _, _)| rect.contains(pos))?;
         let size = *self.sizes.get(*page)?;
-        let relative = (pos - rect.min) / rect.size();
-
-        let (bounds, word, start) = words(self.text.get(page)?)
-            .filter(|(bounds, _, _)| {
-                bounds
-                    .expand2(vec2(2. / size.x, 2. / size.y))
-                    .contains(relative.to_pos2())
-            })
-            .min_by(|a, b| {
-                a.0.distance_sq_to_pos(relative.to_pos2())
-                    .total_cmp(&b.0.distance_sq_to_pos(relative.to_pos2()))
-            })?;
-        let point = pos2(bounds.center().x * size.x, bounds.bottom() * size.y);
-        let glyphs = self.text.get(page)?;
-        let before = words(&glyphs[..start])
-            .last()
-            .map(|w| w.1)
-            .unwrap_or_default();
-        let after = words(&glyphs[start + word.chars().count()..])
-            .next()
-            .map(|w| w.1)
-            .unwrap_or_default();
+        let relative = ((pos - rect.min) / rect.size()).to_pos2();
+        let word = self.text.get(page).and_then(|glyphs| {
+            words(glyphs)
+                .filter(|(bounds, _, _)| {
+                    let reach = vec2(2. / size.x, 2. / size.y);
+                    bounds.expand2(reach).contains(relative)
+                })
+                .min_by(|a, b| {
+                    let distance = |r: Rect| r.distance_sq_to_pos(relative);
+                    distance(a.0).total_cmp(&distance(b.0))
+                })
+        });
         Some((
             Destination {
                 page: *page,
-                point,
-                word,
-                neighbors: [before, after],
+                point: (relative.to_vec2() * size).to_pos2(),
+                bounds: None,
             },
-            start,
+            word.map(|(_, text, start)| (start, text.chars().count())),
         ))
     }
     pub fn navigate(&mut self, source: Option<PathBuf>, target: Destination) {
@@ -449,34 +522,22 @@ impl PdfView {
         };
         let zoom = self.position.zoom.max(0.001);
         if self.position.page != target.page
-            && (!continuous || !self.text.contains_key(&target.page))
+            && (!continuous || self.position.page.abs_diff(target.page) > 1)
         {
             self.position.page = target.page;
             self.position.ratio = ((target.point.y - area.height() * 0.5 / zoom) / size.y).max(0.);
             ui.ctx().request_repaint();
             return Vec2::ZERO;
         }
-        let Some(glyphs) = self.text.get(&target.page) else {
-            return Vec2::ZERO;
+        let bounds = match target.bounds {
+            Some(r) => Rect::from_min_max(
+                (r.min.to_vec2() / size).to_pos2(),
+                (r.max.to_vec2() / size).to_pos2(),
+            ),
+            None => {
+                Rect::from_center_size((target.point.to_vec2() / size).to_pos2(), vec2(0.01, 0.015))
+            }
         };
-        let bounds = words(glyphs)
-            .filter(|(_, word, _)| word.eq_ignore_ascii_case(&target.word))
-            .min_by(|(a, _, _), (b, _, _)| {
-                let score = |r: Rect| {
-                    let delta = r.center().to_vec2() * size - target.point.to_vec2();
-                    delta.x.abs() + delta.y.abs() * 5.
-                };
-                score(*a).total_cmp(&score(*b))
-            })
-            .map_or_else(
-                || {
-                    Rect::from_center_size(
-                        (target.point.to_vec2() / size).to_pos2(),
-                        vec2(0.01, 0.015),
-                    )
-                },
-                |p| p.0,
-            );
         let offset = |i: usize| {
             if continuous {
                 self.offsets[i] * zoom + i as f32 * GAP
@@ -588,10 +649,15 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
         0,
     ));
     view.text.insert(0, glyphs);
-    let (target, start) = view.clicked_word(pos2(85., 76.)).unwrap();
-    assert_eq!(target.word, "two");
-    assert!((target.point.x - 192.).abs() < 0.01);
-    assert!(start > 0);
+    let (target, word) = view.clicked_word(pos2(85., 76.)).unwrap();
+    assert_eq!(word, Some((4, 3)));
+    assert!((target.point - pos2(150., 112.)).length() < 0.01);
+    let words = view.words_on(0).unwrap();
+    let texts: Vec<_> = words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, ["one", "two", "three"]);
+    assert!(words[1].bounds.contains(target.point));
+    // Outside every word the point alone is still a destination.
+    assert_eq!(view.clicked_word(pos2(300., 400.)).unwrap().1, None);
 }
 
 #[test]
@@ -709,7 +775,7 @@ fn click_menu_double_click_sync_pan_and_selection() {
             run(&mut view, 30., Some(true), false);
             run(&mut view, 30., Some(false), false);
             assert_eq!(view.selection, Some(((0, 0), (0, 4))));
-            assert_eq!(view.inverse.take().unwrap().word, "aaaaa");
+            assert!(view.inverse.take().is_some());
         }
         view.menu = None;
         view.selection = None;
@@ -771,66 +837,10 @@ fn copy_spans_pages_and_keeps_unicode() {
     assert_eq!(view.selected_text((0, 1), (1, 1)), "bc\nα\nβc");
 }
 
+/// Reads the words of a page of a real document.
 #[cfg(any(test, feature = "testing"))]
-pub fn verify_text(
-    doc: &PdfDocument<'_>,
-    target: &Destination,
-    index: &crate::compiler::synctex::Index,
-    path: &Path,
-) {
-    let glyphs = extract(doc, target.page).unwrap();
-    let text: String = glyphs.iter().map(|g| g.ch).collect();
-    assert!(text.contains(&target.word), "{text}");
-    let bounds = words(&glyphs)
-        .find(|(_, word, _)| word == &target.word)
-        .unwrap()
-        .0;
-    let page = doc.pages().get(target.page as PdfPageIndex).unwrap();
-    let size = vec2(page.width().value, page.height().value);
-    let ctx = Context::default();
-    let texture = ctx.load_texture(
-        "test",
-        egui::ColorImage::filled([1, 1], Color32::WHITE),
-        Default::default(),
-    );
-    let area = Rect::from_min_size(Pos2::ZERO, size);
-    let mut view = PdfView {
-        displayed: vec![(area, texture, target.page)],
-        sizes: vec![size; 2],
-        position: Position {
-            page: target.page,
-            zoom: 1.,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    view.text.insert(target.page, glyphs);
-    view.navigate(None, target.clone());
-    ctx.run_ui(Default::default(), |ui| {
-        view.center_word(ui, area, false);
-    })
-    .textures_delta
-    .clear();
-    assert_eq!(view.pulse.unwrap().1, bounds);
-    let clicked = view
-        .clicked_word((bounds.center().to_vec2() * size).to_pos2())
-        .unwrap()
-        .0;
-    assert_eq!(clicked.word, target.word);
-    let (source, line, column) = index.inverse(&clicked).unwrap();
-    assert_eq!(source, path);
-    let buffer =
-        crate::editor::buffer::DocumentBuffer::open(source, crate::editor::buffer::BufferKind::Tex)
-            .unwrap();
-    let span =
-        crate::compiler::synctex::refine(&buffer, line, column, &clicked.word, &clicked.neighbors);
-    assert_eq!(buffer.rope().slice(span), target.word.as_str());
-    let first = view.text[&target.page]
-        .iter()
-        .find(|g| target.word.starts_with(g.ch))
-        .unwrap();
-    assert!(
-        first.bounds.is_positive()
-            && Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)).contains(first.bounds.center())
-    );
+pub fn read_words(doc: &PdfDocument<'_>, page: usize) -> Arc<[PrintedWord]> {
+    let size = doc.pages().get(page as PdfPageIndex).unwrap().page_size();
+    let size = vec2(size.width().value, size.height().value);
+    printed_words(&extract(doc, page).unwrap(), size).into()
 }

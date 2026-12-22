@@ -1,0 +1,45 @@
+\documentclass[twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{amsmath,amssymb}
+\title{Marés e correntes na costa norte}
+\author{Ana Souza}
+\newcommand{\tese}{método proposto}
+\begin{document}
+\maketitle
+\tableofcontents
+\begin{abstract}
+Este resumo descreve o método e o resultado do método. O método é simples, e o resultado do método é o resultado esperado pelo leitor.
+\end{abstract}
+\section{Introdução ao problema}
+A água sobe e a água desce. A água sobe de novo quando a lua passa, e a água desce de novo quando a lua se afasta da água. Cada ciclo repete o ciclo anterior\footnote{O ciclo anterior repete o ciclo que veio antes do ciclo anterior.} e prepara o próximo ciclo.
+
+O \tese{} observa o ciclo com \textbf{sensores de pressão} e \emph{sensores de velocidade}. Os sensores de pressão ficam no fundo; os sensores de velocidade ficam na superfície. Veja a Tabela~\ref{tab:dados} e a equação~\eqref{eq:onda}.
+\begin{equation}\label{eq:onda}
+\eta(x,t) = A \cos(kx - \omega t) + \sum_{i=1}^{n} \alpha_i \sin(\beta_i t)
+\end{equation}
+onde $A$ é a amplitude, $k$ é o número de onda e $\omega$ é a frequência.
+\begin{table}[t]
+\centering
+\caption{Dados de pressão e de velocidade dos sensores}\label{tab:dados}
+\begin{tabular}{lrr}
+Sensor & Pressão & Velocidade \\ \hline
+Norte & 10 & 20 \\
+Sul & 10 & 30 \\
+Leste & 20 & 30 \\
+\end{tabular}
+\end{table}
+\section{Método}
+\begin{itemize}
+\item Medir a pressão da água no fundo.
+\item Medir a velocidade da água na superfície.
+\item Comparar a pressão da água com a velocidade da água.
+\end{itemize}
+A água sobe e a água desce. A água sobe de novo quando a lua passa, e a água desce de novo quando a lua se afasta da água. Cada ciclo repete o ciclo anterior e prepara o próximo ciclo.
+% a água desce comentada
+\subsection{Calibração dos sensores}
+A água sobe e a água desce. A água sobe de novo quando a lua passa, e a água desce de novo quando a lua se afasta da água. Cada ciclo repete o ciclo anterior e prepara o próximo ciclo.
+\section{Conclusão}
+O resultado esperado foi obtido pelo método. A pressão e a velocidade concordam com a amplitude $A$ e com a frequência $\omega$ previstas pelo método em toda a costa norte.
+\end{document}

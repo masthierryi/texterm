@@ -1,0 +1,259 @@
+# One symbol per line: command, character, search words (English, then Portuguese).
+# A line starting with "=" opens a group. `$` marks a command that needs a package.
+= Greek
+\alpha α alfa
+\beta β
+\gamma γ gama
+\delta δ
+\epsilon ϵ
+\varepsilon ε
+\zeta ζ
+\eta η
+\theta θ teta
+\vartheta ϑ teta
+\iota ι
+\kappa κ capa
+\lambda λ
+\mu μ micro mi
+\nu ν ni
+\xi ξ
+\pi π
+\varpi ϖ
+\rho ρ
+\varrho ϱ
+\sigma σ
+\varsigma ς final
+\tau τ
+\upsilon υ
+\phi ϕ fi
+\varphi φ fi
+\chi χ qui
+\psi ψ
+\omega ω
+\Gamma Γ gama
+\Delta Δ change variação
+\Theta Θ teta
+\Lambda Λ
+\Xi Ξ
+\Pi Π
+\Sigma Σ
+\Upsilon Υ
+\Phi Φ fi
+\Psi Ψ
+\Omega Ω ohm
+= Operators
+\pm ± plus minus mais menos
+\mp ∓ minus plus menos mais
+\times × cross product multiply vezes produto vetorial
+\div ÷ divide dividir
+\cdot ⋅ dot product multiply produto escalar ponto
+\ast ∗ asterisk asterisco
+\star ⋆ estrela
+\circ ∘ compose composição
+\bullet ∙ marcador
+\oplus ⊕ direct sum xor soma direta
+\ominus ⊖
+\otimes ⊗ tensor product produto tensorial
+\oslash ⊘
+\odot ⊙ hadamard
+\wedge ∧ wedge exterior e
+\vee ∨ or ou
+\cap ∩ intersection interseção
+\cup ∪ union união
+\setminus ∖ set difference diferença
+\amalg ⨿ coproduct coproduto
+\dagger † adaga
+\ddagger ‡
+\sqcap ⊓ meet
+\sqcup ⊔ join
+\uplus ⊎
+\wr ≀ wreath
+\bigtriangleup △ triangle triângulo
+\bigtriangledown ▽
+\diamond ⋄ losango
+= Large operators
+\sum ∑ summation somatório soma
+\prod ∏ product produtório
+\coprod ∐ coproduct
+\int ∫ integral
+\iint ∬ double integral dupla
+\iiint ∭ triple integral tripla
+\oint ∮ contour closed integral fechada
+\bigcup ⋃ union união
+\bigcap ⋂ intersection interseção
+\bigoplus ⨁ direct sum soma direta
+\bigotimes ⨂ tensor
+\bigvee ⋁ or ou
+\bigwedge ⋀ and e
+\sqrt √ square root raiz quadrada
+= Relations
+\leq ≤ less equal menor igual
+\geq ≥ greater equal maior igual
+\neq ≠ not equal diferente
+\equiv ≡ equivalent identical equivalente congruente
+\sim ∼ similar distributed semelhante
+\simeq ≃
+\approx ≈ approximately aproximadamente
+\cong ≅ congruent isomorphic congruente
+\propto ∝ proportional proporcional
+\ll ≪ much less muito menor
+\gg ≫ much greater muito maior
+\prec ≺ precedes precede
+\succ ≻ succeeds sucede
+\preceq ⪯
+\succeq ⪰
+\parallel ∥ parallel paralelo
+\perp ⊥ perpendicular orthogonal
+\mid ∣ divides such that divide tal que
+\asymp ≍
+\doteq ≐
+\models ⊨ satisfies satisfaz
+\vdash ⊢ proves deduz
+\dashv ⊣
+\bowtie ⋈ join
+\smile ⌣
+\frown ⌢
+\lesssim ≲ $amssymb
+\gtrsim ≳ $amssymb
+\triangleq ≜ defined definido $amssymb
+\leqslant ⩽ menor igual $amssymb
+\geqslant ⩾ maior igual $amssymb
+\nparallel ∦ not parallel $amssymb
+\nmid ∤ not divides não divide $amssymb
+= Sets and logic
+\in ∈ element belongs pertence
+\notin ∉ not element não pertence
+\ni ∋ contains contém
+\subset ⊂ subconjunto
+\supset ⊃ superset
+\subseteq ⊆ subset subconjunto
+\supseteq ⊇ superset
+\subsetneq ⊊ proper subset próprio $amssymb
+\sqsubseteq ⊑
+\sqsupseteq ⊒
+\emptyset ∅ empty set conjunto vazio
+\varnothing ∅ empty set conjunto vazio $amssymb
+\forall ∀ for all para todo
+\exists ∃ there is existe
+\nexists ∄ not exists não existe $amssymb
+\neg ¬ not negation não negação
+\land ∧ and e
+\lor ∨ or ou
+\top ⊤ true verdadeiro
+\bot ⊥ false falso
+\therefore ∴ portanto logo $amssymb
+\because ∵ porque pois $amssymb
+\complement ∁ complementar $amssymb
+\mathbb{R} ℝ real numbers números reais $amssymb
+\mathbb{N} ℕ natural numbers números naturais $amssymb
+\mathbb{Z} ℤ integers números inteiros $amssymb
+\mathbb{Q} ℚ rational numbers números racionais $amssymb
+\mathbb{C} ℂ complex numbers números complexos $amssymb
+\mathbb{P} ℙ prime probability primos probabilidade $amssymb
+\mathbb{E} 𝔼 expected value esperança $amssymb
+= Arrows
+\leftarrow ← seta esquerda
+\rightarrow → to seta direita
+\to → seta
+\gets ← seta
+\leftrightarrow ↔ seta dupla
+\Leftarrow ⇐ implied
+\Rightarrow ⇒ implies implica
+\Leftrightarrow ⇔ equivalent iff equivalência
+\implies ⟹ implica $amsmath
+\impliedby ⟸ $amsmath
+\iff ⟺ if and only if se e somente se
+\longleftarrow ⟵
+\longrightarrow ⟶
+\Longrightarrow ⟹ implies implica
+\Longleftrightarrow ⟺
+\uparrow ↑ up seta cima
+\downarrow ↓ down seta baixo
+\updownarrow ↕
+\Uparrow ⇑
+\Downarrow ⇓
+\mapsto ↦ maps to função leva
+\longmapsto ⟼ maps to
+\hookleftarrow ↩
+\hookrightarrow ↪ injection inclusão injeção
+\nearrow ↗
+\searrow ↘
+\swarrow ↙
+\nwarrow ↖
+\leftharpoonup ↼
+\rightharpoonup ⇀ weak convergence convergência fraca
+\rightleftharpoons ⇌ equilibrium equilíbrio reaction
+\leadsto ⇝ $amssymb
+\twoheadrightarrow ↠ surjection sobrejeção $amssymb
+\rightrightarrows ⇉ $amssymb
+\curvearrowright ↷ $amssymb
+\circlearrowleft ↺ $amssymb
+= Delimiters
+\langle ⟨ bra angle ângulo
+\rangle ⟩ ket angle ângulo
+\lceil ⌈ ceiling teto
+\rceil ⌉ ceiling teto
+\lfloor ⌊ floor piso
+\rfloor ⌋ floor piso
+\lVert ‖ norm norma $amsmath
+\rVert ‖ norm norma $amsmath
+\| ‖ norm norma
+\backslash ∖ barra
+= Calculus and others
+\infty ∞ infinity infinito
+\partial ∂ partial derivative derivada parcial
+\nabla ∇ gradient del gradiente
+\hbar ℏ planck reduced constante reduzida
+\ell ℓ
+\Re ℜ real part parte real
+\Im ℑ imaginary part parte imaginária
+\aleph ℵ
+\beth ℶ $amssymb
+\wp ℘ weierstrass
+\imath ı
+\jmath ȷ
+\angle ∠ ângulo
+\measuredangle ∡ ângulo medido $amssymb
+\triangle △ triângulo
+\square □ quadrado $amssymb
+\blacksquare ■ qed end proof fim prova $amssymb
+\lozenge ◊ $amssymb
+\prime ′ linha derivada
+\surd √ root raiz
+\clubsuit ♣
+\diamondsuit ♢
+\heartsuit ♡
+\spadesuit ♠
+\checkmark ✓ check certo $amssymb
+\flat ♭
+\natural ♮
+\sharp ♯
+\degree ° graus $gensymb
+\ldots … dots reticências
+\dots … reticências
+\cdots ⋯ reticências
+\vdots ⋮ vertical
+\ddots ⋱ diagonal
+= Text
+\S § section paragraph seção parágrafo
+\P ¶ paragraph parágrafo
+\copyright © direitos
+\pounds £ libra
+\textdegree ° degree grau
+\texteuro € $textcomp
+\textregistered ® marca
+\texttrademark ™ marca
+\textbullet • marcador
+\textordfeminine ª ordinal feminino
+\textordmasculine º ordinal masculino
+\ss ß eszett
+\ae æ
+\AE Æ
+\oe œ
+\OE Œ
+\o ø
+\O Ø
+\aa å
+\AA Å angstrom
+\l ł
+\L Ł

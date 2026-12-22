@@ -88,7 +88,8 @@ struct Position {
     fit: Fit,
 }
 
-use crate::compiler::synctex::Destination;
+use crate::compiler::{alignment::PrintedWord, synctex::Destination};
+use std::sync::Arc;
 pub enum ViewerEvent {
     Action(PdfAction),
     Reload,
@@ -127,6 +128,9 @@ pub struct PdfView {
     // Hold the last painted frame independently of cache eviction and reload.
     displayed: Vec<(Rect, egui::TextureHandle, usize)>,
     text: HashMap<usize, Vec<Glyph>>,
+    /// Words of the pages read so far, kept for jumps until the next build.
+    printed: HashMap<usize, Arc<[PrintedWord]>>,
+    awaited: std::collections::HashSet<usize>,
     selection: Option<(TextPoint, TextPoint)>,
     colors: Colors,
     invert: bool,
@@ -146,13 +150,20 @@ struct RasterRequest {
     colors: Colors,
     invert: bool,
 }
+#[cfg(test)]
+mod accuracy;
 mod selection;
 #[cfg(any(test, feature = "testing"))]
-pub use selection::verify_text;
+pub use selection::read_words;
 use selection::{Glyph, TextPoint};
 
+enum Request {
+    /// A picture of a page, plus its text when `true`.
+    Page(RasterRequest, bool),
+    Text(usize),
+}
 struct RasterWorker {
-    send: std::sync::mpsc::Sender<(RasterRequest, bool)>,
+    send: std::sync::mpsc::Sender<Request>,
     text: std::sync::mpsc::Receiver<(usize, Vec<Glyph>)>,
     receive: std::sync::mpsc::Receiver<(RasterRequest, Result<egui::ColorImage, String>)>,
     busy: bool,
@@ -160,11 +171,23 @@ struct RasterWorker {
 }
 impl RasterWorker {
     fn new(doc: PdfDocument<'static>, ctx: Context) -> Self {
-        let (send, requests) = std::sync::mpsc::channel::<(RasterRequest, bool)>();
+        let (send, requests) = std::sync::mpsc::channel::<Request>();
         let (extracted, text) = std::sync::mpsc::channel();
         let (results, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok((request, need_text)) = requests.recv() {
+            let send_text = |index| {
+                let glyphs = selection::extract(&doc, index).unwrap_or_default();
+                ctx.request_repaint();
+                extracted.send((index, glyphs)).is_ok()
+            };
+            while let Ok(request) = requests.recv() {
+                let (request, need_text) = match request {
+                    Request::Page(request, need_text) => (request, need_text),
+                    Request::Text(index) => {
+                        send_text(index);
+                        continue;
+                    }
+                };
                 let image = render(&doc, request.index, request.width, request.colors)
                     .map(|mut image| {
                         if request.invert {
@@ -179,12 +202,8 @@ impl RasterWorker {
                     break;
                 }
                 ctx.request_repaint();
-                if need_text {
-                    let glyphs = selection::extract(&doc, request.index).unwrap_or_default();
-                    if extracted.send((request.index, glyphs)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
+                if need_text && !send_text(request.index) {
+                    break;
                 }
             }
         });
@@ -417,6 +436,27 @@ impl PdfView {
     pub fn id() -> Id {
         Id::new("pdf_viewer")
     }
+    /// The words printed on a page. `None` while they are being read.
+    pub fn words_on(&mut self, page: usize) -> Option<Arc<[PrintedWord]>> {
+        if let Some(words) = self.printed.get(&page) {
+            return Some(words.clone());
+        }
+        if let (Some(glyphs), Some(size)) = (self.text.get(&page), self.sizes.get(page)) {
+            let words: Arc<[_]> = selection::printed_words(glyphs, *size).into();
+            self.printed.insert(page, words.clone());
+            return Some(words);
+        }
+        if let Some(worker) = &self.document
+            && self.awaited.insert(page)
+        {
+            let _ = worker.send.send(Request::Text(page));
+        }
+        None
+    }
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_words(&mut self, page: usize, words: Vec<PrintedWord>) {
+        self.printed.insert(page, words.into());
+    }
     pub fn focused(ctx: &Context) -> bool {
         ctx.memory(|m| m.has_focus(Self::id()))
     }
@@ -427,6 +467,8 @@ impl PdfView {
         self.next_check = None;
         self.missing = false;
         self.text.clear();
+        self.printed.clear();
+        self.awaited.clear();
         self.press = None;
         self.menu = None;
         self.inverse = None;
@@ -921,6 +963,12 @@ impl PdfView {
                     });
                 }
                 for (index, glyphs) in worker.text.try_iter() {
+                    if self.awaited.remove(&index)
+                        && let Some(size) = self.sizes.get(index)
+                    {
+                        let words = selection::printed_words(&glyphs, *size);
+                        self.printed.insert(index, words.into());
+                    }
                     if wanted(index) {
                         self.text.insert(index, glyphs);
                     }
@@ -987,7 +1035,7 @@ impl PdfView {
                     if let Some((_, next)) = best {
                         worker.busy = worker
                             .send
-                            .send((next, !self.text.contains_key(&next.index)))
+                            .send(Request::Page(next, !self.text.contains_key(&next.index)))
                             .is_ok();
                     }
                 }
@@ -1293,7 +1341,7 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
         assert!(requests.try_recv().is_err());
         for _ in 0..12 {
             draw(&mut view, &config, false);
-            let Ok((request, _)) = requests.try_recv() else {
+            let Ok(Request::Page(request, _)) = requests.try_recv() else {
                 break;
             };
             results
@@ -1313,7 +1361,10 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
         assert_eq!(view.position.page, 5);
         assert_eq!(view.textures[&5].0, 2400);
         assert_eq!(view.displayed[0].1.id(), view.textures[&5].1.id());
-        assert_ne!(requests.try_recv().unwrap().0.index, 5);
+        let Request::Page(request, _) = requests.try_recv().unwrap() else {
+            panic!("only pages were asked for");
+        };
+        assert_ne!(request.index, 5);
         view.action(PdfAction::Previous, &mut config);
         draw(&mut view, &config, false);
         assert_eq!(view.textures[&4].1.id(), original);

@@ -11,5 +11,6 @@ pub mod latex;
 pub mod line_endings;
 pub mod migration;
 pub mod project;
+pub mod symbols;
 pub mod tex_paths;
 pub mod theme;

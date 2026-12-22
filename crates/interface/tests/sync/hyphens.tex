@@ -1,0 +1,16 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\DeclareUnicodeCharacter{00AD}{\-}
+\hyphenation{incompreen-sibilidade descaracte-rização}
+\pagestyle{empty}
+\begin{document}
+O laborat\'orio registra co\-ordenada no caderno.
+
+Um sinal trans­parente cruza a amostra.
+
+% A leading glue node lets TeX hyphenate the first word in each paragraph.
+\noindent\parbox{65pt}{\raggedright\hspace{0pt}incompreensibilidade}\par
+\noindent\parbox{57pt}{\raggedright\hspace{0pt}descaracterização}\par
+A grafia literal \verb|\u00AD| permanece intacta.
+\end{document}

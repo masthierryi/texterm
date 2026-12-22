@@ -1,27 +1,47 @@
-use crate::compiler::build_state;
+use crate::compiler::{
+    alignment::{self, Place, PrintedWord, SourceWord},
+    build_state,
+    remap::Snapshot,
+};
 use crate::editor::buffer::DocumentBuffer;
-use crate::latex::accent;
-use egui::Pos2;
+use egui::{Pos2, Rect};
 use flate2::read::GzDecoder;
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader},
+    ops::Range,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
 };
 
-#[derive(Clone, Debug)]
+/// A spot on a page, in points from the top left corner.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Destination {
     pub page: usize,
     pub point: Pos2,
-    pub word: String,
-    pub neighbors: [String; 2],
+    /// The word found there, when one was.
+    pub bounds: Option<Rect>,
+}
+
+/// A source file as it was compiled.
+pub struct Document {
+    pub path: PathBuf,
+    pub snapshot: Snapshot,
+    /// The text comes from the build, not from the file as it is today.
+    pub is_pinned: bool,
+    words: Vec<SourceWord>,
+}
+
+/// A page's words with the source of each one.
+struct PairedPage {
+    printed: Arc<[PrintedWord]>,
+    places: Vec<Option<Place>>,
 }
 
 #[derive(Debug)]
 struct Node {
     tag: usize,
     line: usize,
-    column: Option<usize>,
     page: usize,
     point: Pos2,
     container: bool,
@@ -34,6 +54,8 @@ pub struct Index {
     modified: Option<std::time::SystemTime>,
     files: HashMap<usize, PathBuf>,
     nodes: Vec<Node>,
+    documents: OnceLock<Vec<Document>>,
+    pages: Mutex<HashMap<usize, Arc<PairedPage>>>,
 }
 fn same(a: &Path, b: &Path) -> bool {
     a == b
@@ -140,20 +162,12 @@ impl Index {
         }
         let stream = BufReader::new(GzDecoder::new(std::fs::File::open(&file)?));
         let mut index = Self::parse(stream, main, &file, root)?;
-        if let Some(file) = cached {
-            if let Some(pair) = file.parent().and_then(build_state::active) {
-                (index.sources, index.has_errors) = pair;
-            }
-        } else {
-            // Standalone SyncTeX has no managed snapshot. Pin only inputs
-            // which still match the map when the index is opened.
-            for path in index.files.values() {
-                if !index.stale_for(path)
-                    && let Ok(text) = std::fs::read_to_string(path)
-                {
-                    index.sources.capture(path, &text);
-                }
-            }
+        if let Some(pair) = cached
+            .as_deref()
+            .and_then(Path::parent)
+            .and_then(build_state::active)
+        {
+            (index.sources, index.has_errors) = pair;
         }
         Ok(index)
     }
@@ -259,10 +273,6 @@ impl Index {
             ) else {
                 continue;
             };
-            let column = link
-                .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .and_then(|c| c.checked_sub(1));
             let Some((x, y)) = fields.next().and_then(|f| f.split_once(',')) else {
                 continue;
             };
@@ -284,7 +294,6 @@ impl Index {
                 index.nodes.push(Node {
                     tag,
                     line: number - 1,
-                    column,
                     page,
                     point,
                     container: matches!(kind, '(' | '[' | 'v' | 'h'),
@@ -295,83 +304,281 @@ impl Index {
         Ok(index)
     }
 
-    pub fn inverse(&self, target: &Destination) -> Option<(PathBuf, usize, Option<usize>)> {
-        let distance = |n: &Node| {
-            let delta = n.point - target.point;
-            delta.x.abs() + 4. * delta.y.abs() + if n.container { 24. } else { 0. }
-        };
-        let n = self
-            .nodes
-            .iter()
-            .filter(|n| n.page == target.page && self.files.contains_key(&n.tag))
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        Some((self.files.get(&n.tag)?.clone(), n.line, n.column))
+    /// Pairs words with sources that have no SyncTeX map.
+    pub fn without_map(files: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
+        let documents = files
+            .into_iter()
+            .map(|(path, text)| Document::new(path, &text, true));
+        Self {
+            documents: documents.collect::<Vec<_>>().into(),
+            ..Default::default()
+        }
     }
-    // SyncTeX often omits columns. Use the nearest node's position in
-    // source order to disambiguate repeated words on a long source line.
-    pub fn estimated_column(
-        &self,
-        target: &Destination,
-        path: &Path,
-        line: usize,
-        len: usize,
-    ) -> Option<usize> {
-        let mut count = 0usize;
-        let mut closest = None;
-        let mut distance = f32::INFINITY;
-        for node in self.nodes.iter().filter(|n| {
-            n.line == line
-                && !n.container
-                && self.files.get(&n.tag).is_some_and(|file| same(file, path))
-        }) {
-            let delta = node.point - target.point;
-            let score = delta.x.abs() + 4. * delta.y.abs();
-            if node.page == target.page && score < distance {
-                distance = score;
-                closest = Some(count);
+
+    pub fn documents(&self) -> &[Document] {
+        self.documents.get_or_init(|| {
+            let mut paths: Vec<&PathBuf> = Vec::new();
+            for path in self.files.values() {
+                if !paths.iter().any(|known| same(known, path)) {
+                    paths.push(path);
+                }
             }
-            count += 1;
-        }
-        if count < 2 {
-            return None;
-        }
-        Some(closest?.saturating_mul(len) / (count - 1))
+            paths.sort();
+            paths
+                .into_iter()
+                .filter_map(|path| match self.sources.get(path) {
+                    Some(snapshot) => Some(Document::new(path.clone(), &snapshot.text, true)),
+                    None => {
+                        let text = std::fs::read(path).ok()?;
+                        let text = String::from_utf8_lossy(&text);
+                        Some(Document::new(path.clone(), &text, false))
+                    }
+                })
+                .collect()
+        })
     }
-    pub fn forward(
-        &self,
-        path: &Path,
-        line: usize,
-        column: usize,
-        len: usize,
-        word: String,
-    ) -> Option<Destination> {
-        let tags: Vec<_> = self
+
+    pub fn document(&self, path: &Path) -> Option<&Document> {
+        self.documents()
+            .iter()
+            .find(|d| crate::files::paths::same_source(&d.path, path))
+    }
+
+    fn pair(&self, page: usize, printed: &Arc<[PrintedWord]>) -> Arc<PairedPage> {
+        let mut pages = self.pages.lock().unwrap();
+        if let Some(paired) = pages.get(&page)
+            && paired.printed == *printed
+        {
+            return paired.clone();
+        }
+        let documents = self.documents();
+        let number: HashMap<usize, usize> = self
             .files
             .iter()
-            .filter_map(|(tag, p)| same(p, path).then_some(*tag))
+            .filter_map(|(tag, path)| {
+                let document = documents.iter().position(|d| same(&d.path, path))?;
+                Some((*tag, document))
+            })
             .collect();
-        let candidates = || self.nodes.iter().filter(|n| tags.contains(&n.tag));
-        let best = candidates().min_by_key(|n| {
-            (
-                n.line.abs_diff(line),
-                n.container,
-                n.column.map_or(usize::MAX, |c| c.abs_diff(column)),
-            )
-        })?;
-        let mut node = best;
-        if best.column.is_none() {
-            let rows: Vec<_> = candidates()
-                .filter(|n| n.line == best.line && n.container == best.container)
-                .collect();
-            let i = column.saturating_mul(rows.len()) / len.max(1);
-            node = rows[i.min(rows.len() - 1)];
+        let mut boxes: HashMap<(usize, usize), Vec<(Pos2, bool)>> = HashMap::new();
+        for node in self.nodes.iter().filter(|n| n.page == page) {
+            if let Some(&document) = number.get(&node.tag) {
+                let line = boxes.entry((document, node.line)).or_default();
+                line.push((node.point, node.container));
+            }
         }
-        Some(Destination {
-            page: node.page,
-            point: node.point,
-            word,
-            neighbors: Default::default(),
-        })
+        let words: Vec<&[SourceWord]> = documents.iter().map(|d| &d.words[..]).collect();
+        let places = alignment::align(
+            printed,
+            &words,
+            |document, line, bounds| {
+                if self.nodes.is_empty() {
+                    return Some(0.);
+                }
+                boxes
+                    .get(&(document, line))?
+                    .iter()
+                    .map(|(point, container)| {
+                        let dx = (bounds.left() - point.x)
+                            .max(point.x - bounds.right())
+                            .max(0.);
+                        let dy = (bounds.top() - point.y)
+                            .max(point.y - bounds.bottom())
+                            .max(0.);
+                        dx * 0.5 + 4. * dy + if *container { 24. } else { 0. }
+                    })
+                    .min_by(f32::total_cmp)
+            },
+            |document, line| {
+                self.nodes.is_empty()
+                    || (line.saturating_sub(2)..=line + 2)
+                        .any(|near| boxes.contains_key(&(document, near)))
+            },
+        );
+        let paired = Arc::new(PairedPage {
+            printed: printed.clone(),
+            places,
+        });
+        pages.insert(page, paired.clone());
+        paired
+    }
+
+    /// PDF to source: the characters behind a point of a page. An empty range
+    /// means "around here": nothing was printed there, or a macro made it.
+    pub fn source_at(
+        &self,
+        page: usize,
+        point: Pos2,
+        printed: &Arc<[PrintedWord]>,
+    ) -> Option<(&Document, Range<usize>)> {
+        let paired = self.pair(page, printed);
+        let documents = self.documents();
+        let distance = |bounds: Rect| {
+            let delta = point - bounds.clamp(point);
+            delta.x.abs() + 4. * delta.y.abs()
+        };
+        let clicked = printed
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| word.bounds.expand(2.).contains(point))
+            .min_by(|a, b| distance(a.1.bounds).total_cmp(&distance(b.1.bounds)))
+            .map(|(i, _)| i);
+        if let Some(place) = clicked.and_then(|i| paired.places[i].as_ref()) {
+            return Some((&documents[place.document], place.chars.clone()));
+        }
+        // The closest paired word on the same printed line beats SyncTeX,
+        // which only knows whole source lines.
+        let beside = printed
+            .iter()
+            .zip(&paired.places)
+            .filter(|(word, _)| (word.bounds.top()..=word.bounds.bottom()).contains(&point.y))
+            .filter_map(|(word, place)| Some((word.bounds, place.as_ref()?)))
+            .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)))
+            .filter(|(bounds, _)| distance(*bounds) < 60.);
+        if let Some((bounds, place)) = beside {
+            let position = if bounds.center().x < point.x {
+                place.chars.end
+            } else {
+                place.chars.start
+            };
+            return Some((&documents[place.document], position..position));
+        }
+        let node = self
+            .nodes
+            .iter()
+            .filter(|n| n.page == page)
+            .min_by(|a, b| {
+                let distance = |n: &Node| {
+                    let delta = n.point - point;
+                    delta.x.abs() + 4. * delta.y.abs() + if n.container { 24. } else { 0. }
+                };
+                distance(a).total_cmp(&distance(b))
+            })?;
+        let document = documents
+            .iter()
+            .find(|d| Some(&d.path) == self.files.get(&node.tag))?;
+        let position = document.first_word(node.line);
+        Some((document, position..position))
+    }
+
+    fn tags_of(&self, path: &Path) -> Vec<usize> {
+        let is_same = |file: &Path| crate::files::paths::same_source(file, path);
+        let files = self.files.iter();
+        files
+            .filter(|(_, file)| is_same(file))
+            .map(|(tag, _)| *tag)
+            .collect()
+    }
+
+    /// Pages where a source line, or the closest one that printed, may be.
+    pub fn pages_for(&self, path: &Path, line: usize) -> Vec<usize> {
+        let tags = self.tags_of(path);
+        let nodes = || self.nodes.iter().filter(|n| tags.contains(&n.tag));
+        let Some(closest) = nodes().map(|n| n.line.abs_diff(line)).min() else {
+            return Vec::new();
+        };
+        let mut pages: Vec<usize> = nodes()
+            .filter(|n| n.line.abs_diff(line) <= closest.max(1))
+            .map(|n| n.page)
+            .collect();
+        pages.sort_unstable();
+        pages.dedup();
+        pages
+    }
+
+    /// Source to PDF: where a character of a compiled file was printed.
+    pub fn print_of(
+        &self,
+        path: &Path,
+        position: usize,
+        pages: &[(usize, Arc<[PrintedWord]>)],
+    ) -> Option<Destination> {
+        let documents = self.documents();
+        let document = documents
+            .iter()
+            .position(|d| crate::files::paths::same_source(&d.path, path))?;
+        let tags = self.tags_of(path);
+        let words = &documents[document].words;
+        let index = words
+            .partition_point(|w| w.chars.end < position)
+            .min(words.len().checked_sub(1)?);
+        let line = words[index].line;
+        let mut best: Option<((bool, usize, f32), Destination)> = None;
+        for (page, printed) in pages {
+            let paired = self.pair(*page, printed);
+            for (word, place) in printed.iter().zip(&paired.places) {
+                let Some(place) = place.as_ref().filter(|p| p.document == document) else {
+                    continue;
+                };
+                let is_hit = place.chars.start <= position && position <= place.chars.end;
+                let away = place.chars.start.abs_diff(position);
+                let boxes = self
+                    .nodes
+                    .iter()
+                    .filter(|n| n.page == *page && n.line == line);
+                let distance = if is_hit {
+                    boxes
+                        .map(|n| (n.point - word.bounds.left_bottom()).length())
+                        .fold(f32::MAX, f32::min)
+                } else {
+                    0.
+                };
+                let rank = (!is_hit, if is_hit { 0 } else { away }, distance);
+                if best
+                    .as_ref()
+                    .is_none_or(|(old, _)| rank.partial_cmp(old).is_some_and(|o| o.is_lt()))
+                {
+                    let destination = Destination {
+                        page: *page,
+                        point: word.bounds.center(),
+                        bounds: Some(word.bounds),
+                    };
+                    best = Some((rank, destination));
+                }
+            }
+        }
+        // Nothing was paired nearby: a figure, or a page with no text.
+        if best
+            .as_ref()
+            .is_none_or(|((missed, away, _), _)| *missed && *away > 400)
+        {
+            let node = self
+                .nodes
+                .iter()
+                .filter(|n| tags.contains(&n.tag))
+                .min_by_key(|n| (n.line.abs_diff(line), n.container));
+            if let Some(node) = node {
+                return Some(Destination {
+                    page: node.page,
+                    point: node.point,
+                    bounds: None,
+                });
+            }
+        }
+        best.map(|(_, destination)| destination)
+    }
+}
+
+impl Document {
+    fn new(path: PathBuf, text: &str, is_pinned: bool) -> Self {
+        let snapshot = Snapshot::new(text);
+        Self {
+            words: alignment::source_words(&snapshot.text),
+            path,
+            snapshot,
+            is_pinned,
+        }
+    }
+
+    /// The first printed character of a line, or its start.
+    fn first_word(&self, line: usize) -> usize {
+        let word = self.words.partition_point(|w| w.line < line);
+        match self.words.get(word) {
+            Some(word) if word.line == line => word.chars.start,
+            _ => ropey::Rope::from_str(&self.snapshot.text)
+                .try_line_to_char(line)
+                .unwrap_or_default(),
+        }
     }
 }
 pub fn word_char(c: char) -> bool {
@@ -405,311 +612,11 @@ pub fn apply_jump(buffer: &mut DocumentBuffer, span: std::ops::Range<usize>, sel
     }
 }
 #[test]
-fn focus_selects_unicode_word() {
-    let mut b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, "🙂\r\nçãé");
-    let span = refine(&b, 1, None, "çãé", &Default::default());
-    apply_jump(&mut b, span.clone(), false);
-    assert!(b.selected().is_empty());
-    apply_jump(&mut b, span, true);
-    assert_eq!(b.rope().slice(b.selected()).to_string(), "çãé");
-}
-
-// Both sides use the same tokenizer. Ranges always refer to the original Rope.
-fn tokens(chars: &[char], origin: usize) -> Vec<(std::ops::Range<usize>, String)> {
-    let mut result = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let start = i;
-        let mut text = String::new();
-        while let Some(&c) = chars.get(i) {
-            if word_char(c) {
-                text.push(c);
-                i += 1;
-            } else if c == '\\'
-                && let Some((letter, count)) = accent(chars[i..].iter().copied())
-            {
-                text.push(letter);
-                i += count;
-            } else {
-                break;
-            }
-        }
-        if i != start {
-            result.push((origin + start..origin + i, text.to_lowercase()));
-            continue;
-        }
-        match chars[i] {
-            '%' => {
-                while i < chars.len() && !matches!(chars[i], '\r' | '\n') {
-                    i += 1;
-                }
-            }
-            '\\' => {
-                i += 1;
-                if chars.get(i).is_some_and(char::is_ascii_alphabetic) {
-                    while chars.get(i).is_some_and(char::is_ascii_alphabetic) {
-                        i += 1;
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    result
-}
-
-fn normalized(word: &str) -> String {
-    tokens(&word.chars().collect::<Vec<_>>(), 0)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect()
-}
-
-// The PDF's next token may be a generated number or body text, while the
-// source has a label. Relax that neighbor only at the end of a heading.
-fn heading_end(chars: &[char], span: std::ops::Range<usize>, single_word: bool) -> bool {
-    let start = chars[..span.start]
-        .iter()
-        .rposition(|c| matches!(c, '\n' | '\r'))
-        .map_or(0, |i| i + 1);
-    let prefix: String = chars[start..span.start].iter().collect();
-    let Some(tail) = [
-        "\\section",
-        "\\subsection",
-        "\\subsubsection",
-        "\\chapter",
-        "\\paragraph",
-    ]
-    .iter()
-    .find_map(|cmd| prefix.trim_start().strip_prefix(cmd)) else {
-        return false;
-    };
-    let tail = tail.trim_start_matches('*').trim_start();
-    let tail = if tail.starts_with('[') {
-        tail.split_once(']')
-            .map_or(tail, |(_, rest)| rest.trim_start())
-    } else {
-        tail
-    };
-    if !tail.starts_with('{') || single_word && tail.trim_end() != "{" {
-        return false;
-    }
-    let mut depth = 0;
-    for c in tail.chars() {
-        if c == '{' {
-            depth += 1;
-        }
-        if c == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return false;
-            }
-        }
-    }
-    for &c in &chars[span.end..] {
-        if c == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return true;
-            }
-        } else if !c.is_whitespace()
-            && !matches!(c, '.' | ',' | '!' | '?' | ':' | ';' | '…' | ')' | '”')
-        {
-            break;
-        }
-    }
-    false
-}
-
-pub fn context_span(
-    buffer: &DocumentBuffer,
-    line: Option<usize>,
-    word: &str,
-    neighbors: &[String; 2],
-) -> Option<std::ops::Range<usize>> {
-    if word.is_empty() || neighbors.iter().all(String::is_empty) {
-        return None;
-    }
-    let n = buffer.rope().len_lines();
-    let (first, end) = match line.filter(|&l| l < n) {
-        Some(l) => (l.saturating_sub(4), (l + 5).min(n)),
-        None => (0, n),
-    };
-    let start = buffer.rope().line_to_char(first);
-    let chars: Vec<_> = buffer
-        .rope()
-        .slice(start..buffer.rope().line_to_char(end))
-        .chars()
-        .collect();
-    let tokens = tokens(&chars, start);
-    let word = normalized(word);
-    let [before, after] = neighbors.each_ref().map(|s| normalized(s));
-    if before.is_empty() && after.is_empty() {
-        return None;
-    }
-    let mut hits = tokens
-        .iter()
-        .enumerate()
-        .filter(|(i, (range, text))| {
-            if *text != word {
-                return false;
-            }
-            let left = *i > 0 && tokens[i - 1].1 == before;
-            let right = tokens.get(i + 1).is_some_and(|t| t.1 == after);
-            if (left || before.is_empty()) && (right || after.is_empty()) {
-                return true;
-            }
-            // A one-word title may only have a generated section number
-            // before it. Never use this weaker match outside a local index.
-            let numbered =
-                line.is_some_and(|l| l < n) && before.chars().all(|c| c.is_ascii_digit());
-            (left || numbered) && heading_end(&chars, range.start - start..range.end - start, !left)
-        })
-        .map(|(_, (range, _))| range.clone());
-    let hit = hits.next()?;
-    hits.next().is_none().then_some(hit)
-}
-
-#[test]
-fn context_is_unique_local_macro_and_unicode_safe() {
-    let paragraph = "🙂 ç~\\textbf{ãé}\r\n\\emph{depois} % ç ãé depois\r\n";
-    let text = format!("{paragraph}{}{paragraph}", "\r\n".repeat(50));
-    let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
-    let around = ["ç".into(), "depois".into()];
-    assert!(context_span(&b, None, "ãé", &around).is_none());
-    assert!(context_span(&b, Some(6), "ãé", &around).is_none());
-    let hit = context_span(&b, Some(4), "ãé", &around).unwrap();
-    assert_eq!(b.rope().slice(hit.clone()), "ãé");
-    assert_eq!(b.rope().char_to_line(hit.start), 0);
-    let near = DocumentBuffer::new(
-        None,
-        crate::editor::buffer::BufferKind::Tex,
-        &paragraph.repeat(2),
-    );
-    assert!(context_span(&near, Some(0), "ãé", &around).is_none());
-}
-
-#[test]
-fn final_heading_word_ignores_label_but_stays_local() {
-    for (command, source, clicked) in [
-        ("section", "Estudo", "Estudo}"),
-        ("subsection", r"Compila\c{c}\~ao", "Compilação."),
-        ("subsubsection", r"Refer\^encia", "Referência"),
-    ] {
-        let text = format!(
-            "🙂 ç ã é\r\n\\{command}*{{Sobre {source}!}}\\label{{sec:key}}\r\nTexto{}",
-            "\r\n".repeat(6)
-        );
-        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
-        let nearby = ["Sobre".into(), "Texto".into()];
-        let span = refine(&b, 5, None, clicked, &nearby);
-        assert_eq!(b.rope().slice(span), source);
-        assert!(context_span(&b, Some(6), clicked, &nearby).is_none());
-        let text = format!("🙂\r\n\\{command}{{{source}}}\\label{{sec:key}}\r\nTexto");
-        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
-        let span = refine(&b, 1, None, clicked, &["2".into(), "Texto".into()]);
-        assert_eq!(b.rope().slice(span), source);
-    }
-}
-
-#[test]
-fn accents_preserve_original_spans_and_local_context() {
-    let tex = r"a\c{c}\~ao";
-    for (source, target) in [
-        (tex, "ação"),
-        ("ação", tex),
-        (r"\c c", "ç"),
-        (r"\'a", "á"),
-        ("á", r"\'{a}"),
-    ] {
-        let text = format!("🙂 ç ã é\r\nantes {source} depois\r\n");
-        let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
-        let hit = context_span(&b, Some(0), target, &["antes".into(), "depois".into()]).unwrap();
-        assert_eq!(b.rope().slice(hit), source);
-    }
-    assert_eq!(normalized(r#"\^e\`a\"u"#), "êàü");
-    let text = format!(
-        "aqui\r\nantes ação errado{}antes ação depois",
-        "\r\n".repeat(40)
-    );
-    let b = DocumentBuffer::new(None, crate::editor::buffer::BufferKind::Tex, &text);
-    assert_eq!(
-        refine(&b, 0, Some(2), "ação", &["antes".into(), "depois".into()]),
-        2..2
-    );
-}
-
-pub fn refine(
-    buffer: &DocumentBuffer,
-    line: usize,
-    col: Option<usize>,
-    word: &str,
-    neighbors: &[String; 2],
-) -> std::ops::Range<usize> {
-    let valid = line < buffer.rope().len_lines();
-    if neighbors.iter().any(|s| !s.is_empty()) {
-        if let Some(hit) = context_span(buffer, valid.then_some(line), word, neighbors) {
-            return hit;
-        }
-    } else if valid && !word.is_empty() {
-        // With no PDF context only refine an exact, unique word on the indexed line.
-        let start = buffer.rope().line_to_char(line);
-        let chars: Vec<_> = buffer
-            .rope()
-            .slice(start..buffer.line_end(line))
-            .chars()
-            .collect();
-        let word = normalized(word);
-        let mut hits = tokens(&chars, start)
-            .into_iter()
-            .filter(|(_, s)| *s == word);
-        if let Some((range, _)) = hits.next()
-            && hits.next().is_none()
-        {
-            return range;
-        }
-    }
-    approximate(buffer, line, col)
-}
-
-pub fn approximate(
-    buffer: &DocumentBuffer,
-    line: usize,
-    col: Option<usize>,
-) -> std::ops::Range<usize> {
-    let line = line.min(buffer.rope().len_lines() - 1);
-    let pos = buffer
-        .rope()
-        .line_to_char(line)
-        .saturating_add(col.unwrap_or(0))
-        .min(buffer.line_end(line));
-    pos..pos
-}
-
-#[test]
-fn repeated_words_use_pdf_neighbors() {
-    let buffer = DocumentBuffer::new(
-        None,
-        crate::editor::buffer::BufferKind::Tex,
-        "first target here and other target there",
-    );
-    let span = refine(
-        &buffer,
-        0,
-        Some(0),
-        "target",
-        &["other".into(), "there".into()],
-    );
-    assert_eq!(span, 28..34);
-}
-#[test]
-fn compressed_records_and_unicode_refinement() {
+fn compressed_records_work_without_page_text() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tex");
-    std::fs::write(&path, "alpha").unwrap();
+    std::fs::write(&path, "ç ã\n😀 é\n\talpha beta").unwrap();
     let gzip = std::fs::File::create(path.with_extension("synctex.gz")).unwrap();
     let mut writer = flate2::write::GzEncoder::new(gzip, flate2::Compression::fast());
     writeln!(writer,"Input:1:./main.tex\nUnit:1\nMagnification:1000\n{{2\nx1,3,5:11162458,8865054\ng1,4:21582701,=\n}}2").unwrap();
@@ -718,20 +625,19 @@ fn compressed_records_and_unicode_refinement() {
     assert!(!index.stale_for(&path));
     std::fs::remove_file(path.with_extension("synctex.gz")).unwrap();
     assert!(index.stale_for(&path));
-    let target = index.forward(&path, 2, 4, 20, "alpha".into()).unwrap();
-    assert_eq!(target.page, 1);
-    assert!((target.point - egui::pos2(169.69, 134.76)).length() < 0.1);
-    assert_eq!(index.inverse(&target), Some((path, 2, Some(4))));
+    assert_eq!(index.pages_for(&path, 2), [1]);
+    assert_eq!(index.pages_for(&path, 9), [1]);
+    let point = index.nodes[0].point;
+    assert!((point - egui::pos2(169.69, 134.76)).length() < 0.1);
+    // Nothing is printed at this point, so the map alone answers.
+    let (document, chars) = index.source_at(1, point, &Vec::new().into()).unwrap();
+    assert_eq!((&document.path, chars), (&path, 9..9));
+    let target = index.print_of(&path, 9, &[]).unwrap();
+    assert_eq!((target.page, target.point), (1, point));
     let b = DocumentBuffer::new(
         None,
         crate::editor::buffer::BufferKind::Tex,
         "α beta\nalpha alphabet\n\n",
-    );
-    let range = refine(&b, 1, None, "alpha", &Default::default());
-    assert_eq!(range, 7..12);
-    assert_eq!(
-        refine(&b, 2, None, "alpha", &Default::default()),
-        approximate(&b, 2, None)
     );
     assert_eq!(word_at(&b, 9).unwrap().3, "alpha");
 }
@@ -787,7 +693,9 @@ fn relocated_inputs_use_the_longest_unambiguous_suffix() {
     assert!(!index.files.contains_key(&3));
     assert_eq!(index.files[&4], chapter);
     for (path, line) in [(intro, 1), (chapter, 2)] {
-        let target = index.forward(&path, line, 0, 4, "text".into()).unwrap();
-        assert_eq!(index.inverse(&target), Some((path, line, None)));
+        let page = index.pages_for(&path, line)[0];
+        let node = index.nodes.iter().find(|n| n.line == line).unwrap();
+        let hit = index.source_at(page, node.point, &Vec::new().into());
+        assert_eq!(hit.unwrap().0.path, path);
     }
 }

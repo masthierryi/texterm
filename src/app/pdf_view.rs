@@ -81,6 +81,7 @@ impl Texterm {
                     .unwrap_or_else(|| source.with_extension("pdf"))
             })
         });
+        self.finish_forward();
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
         };
