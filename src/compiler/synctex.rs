@@ -190,9 +190,9 @@ impl Index {
                     if !crate::project::tex(Path::new(&input)) {
                         continue;
                     }
-                    let input = crate::project::normalize(Path::new(&input));
+                    let input = crate::files::paths::normalize(Path::new(&input));
                     for base in std::iter::once(parent).chain(root) {
-                        let candidate = crate::project::normalize(&base.join(&input));
+                        let candidate = crate::files::paths::normalize(&base.join(&input));
                         let path = if same(&candidate, &draft)
                             || same(&candidate, main)
                             || (file.parent() != main.parent() && same(&candidate, &body))

@@ -276,7 +276,7 @@ impl Collaboration {
     }
     pub(crate) fn take_session_diff(
         &mut self,
-    ) -> Option<(DiffDocument, Vec<crate::sync::paths::DiskRevision>)> {
+    ) -> Option<(DiffDocument, Vec<crate::files::DiskRevision>)> {
         let review = self.copies.review.as_mut()?;
         let name = review.open.take()?;
         let item = review.conflicts.iter().find(|item| item.name == name)?;

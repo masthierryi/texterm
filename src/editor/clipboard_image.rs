@@ -89,7 +89,7 @@ pub fn save(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let root = root.canonicalize()?;
-    let _writer = crate::collab::writer::ProjectWriter::local(&root.join(path))?;
+    let _writer = crate::files::writer_lock::ProjectWriter::local(&root.join(path))?;
     let mut dir = root.clone();
     for part in path.parent().unwrap().components() {
         dir.push(part);

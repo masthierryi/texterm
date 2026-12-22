@@ -16,7 +16,7 @@ use std::{
 
 pub const DEFAULT: &str = include_str!("../../assets/default_tex.snippets");
 pub fn path() -> PathBuf {
-    crate::config::config_dir().join("snippets/tex.snippets")
+    crate::files::folders::config_dir().join("snippets/tex.snippets")
 }
 
 pub struct SnippetStore {

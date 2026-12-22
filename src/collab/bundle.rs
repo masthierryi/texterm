@@ -5,8 +5,8 @@ use super::{
     storage::{BundleKind, Storage},
     transport,
 };
+use crate::files::sha256_hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs, io,
@@ -17,10 +17,6 @@ use std::{
 // Virtual prefix keeps host paths out of the SyncTeX bundle.
 pub(super) const SAVED_ROOT: &str = "/texterm-saved";
 
-pub(super) fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
 #[derive(Clone)]
 pub(super) struct Blob {
     pub hash: String,
@@ -29,7 +25,7 @@ pub(super) struct Blob {
 impl Blob {
     pub fn new(bytes: Vec<u8>) -> Self {
         Self {
-            hash: hash(&bytes),
+            hash: sha256_hex(&bytes),
             data: Arc::new(bytes),
         }
     }
@@ -97,7 +93,7 @@ impl Job {
             if path.file_name().is_some_and(|n| {
                 n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
             }) {
-                rc.push((name.clone(), hash(&bytes)));
+                rc.push((name.clone(), sha256_hex(&bytes)));
             }
             files.insert(name, bytes);
         }
@@ -157,7 +153,7 @@ impl Job {
             if crate::project::tex(&path)
                 && let Some(source) = snapshots.get(&path)
             {
-                let key = hash(source.text.as_bytes());
+                let key = sha256_hex(source.text.as_bytes());
                 objects.insert(key.clone(), Arc::new(source.text.as_bytes().to_vec()));
                 sources.insert(name.clone(), key);
             }
@@ -181,7 +177,7 @@ impl Job {
                 else {
                     continue;
                 };
-                let Ok(relative) = crate::sync::paths::guest_relative(
+                let Ok(relative) = crate::tex_paths::guest_relative(
                     root,
                     &revision.main,
                     &root.to_string_lossy(),
@@ -203,8 +199,8 @@ impl Job {
         self.store.put_bundle(BundleKind::Pdf, &pdf)?;
         self.store.put_bundle(BundleKind::SyncTex, &map)?;
         let ready = PdfReady {
-            pdf_hash: hash(&pdf),
-            synctex_hash: hash(&map),
+            pdf_hash: sha256_hex(&pdf),
+            synctex_hash: sha256_hex(&map),
             build_version: 0,
             source_snapshot_seq: self.seq,
             root_prefix: SAVED_ROOT.into(),
@@ -223,7 +219,7 @@ impl Job {
         // host keeps even this scratch work on the session volume.
         let dir = if let Some(workspace) = self.workspace {
             let scratch =
-                crate::sync::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
+                crate::files::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
             fs::create_dir_all(&scratch)?;
             tempfile::tempdir_in(scratch)?
         } else {
@@ -244,12 +240,12 @@ impl Job {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(&path, &*bytes)?;
             if crate::project::tex(&path) {
-                let key = hash(&bytes);
+                let key = sha256_hex(&bytes);
                 objects.insert(key.clone(), bytes);
                 sources.insert(name, key);
             }
         }
-        let main = crate::sync::paths::resolve_root(root, &local(&self.main))?;
+        let main = crate::tex_paths::resolve_root(root, &local(&self.main))?;
         let relative = boundary::portable(
             main.strip_prefix(root.canonicalize()?)
                 .map_err(io::Error::other)?,
@@ -267,8 +263,8 @@ impl Job {
         self.store.put_bundle(BundleKind::Pdf, &pdf)?;
         self.store.put_bundle(BundleKind::SyncTex, &map)?;
         let ready = PdfReady {
-            pdf_hash: hash(&pdf),
-            synctex_hash: hash(&map),
+            pdf_hash: sha256_hex(&pdf),
+            synctex_hash: sha256_hex(&map),
             build_version: version,
             source_snapshot_seq: self.seq,
             root_prefix: root.to_string_lossy().replace('\\', "/"),

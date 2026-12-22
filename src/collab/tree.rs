@@ -325,7 +325,7 @@ impl Server {
         }
         let id = p.find(Path::new(&relative_path));
         boundary::check_size(text.len() as u64, p.other_bytes(id.as_deref()))?;
-        crate::config::write_file(&dest, |file| file.write_all(text.as_bytes()))?;
+        crate::files::write_file(&dest, |file| file.write_all(text.as_bytes()))?;
         if let Some(id) = id {
             p.sizes.insert(id.clone(), text.len() as u64);
             p.files

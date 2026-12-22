@@ -1,6 +1,7 @@
 use super::diagnostics;
 pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config, RecipeOption};
+use crate::files::{folders::project_hash, sha256_hex};
 use crate::sync::build_state::{self, Publication, Sidecar};
 #[path = "bibliography.rs"]
 mod bibliography;
@@ -8,7 +9,6 @@ mod bibliography;
 mod distribution;
 use distribution::{Packages, Tools};
 pub use preamble::clear_rejected;
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, BufRead, BufReader},
@@ -50,30 +50,12 @@ pub struct Cache {
     mode: BuildMode,
 }
 
-pub(crate) fn project_hash(source: &Path) -> io::Result<String> {
-    let path = match source.canonicalize() {
-        Ok(path) => path,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            crate::project::normalize(&std::path::absolute(source)?)
-        }
-        Err(e) => return Err(e),
-    };
-    canonical_project_hash(&path)
-}
-
-/// Ancestors of a physical directory are already canonical. Opening them
-/// again may require permissions that a user of the project doesn't have.
-pub(crate) fn canonical_project_hash(path: &Path) -> io::Result<String> {
-    let hash = digest(crate::sync::paths::lookup_key(path)?.as_bytes());
-    Ok(hash.chars().take(24).collect())
-}
-
 pub(crate) fn build_directory(source: &Path) -> io::Result<PathBuf> {
     Ok(build_root().join(project_hash(source)?))
 }
 
 fn build_root() -> PathBuf {
-    crate::config::cache_dir().join("build")
+    crate::files::folders::cache_dir().join("build")
 }
 
 use std::time::{Duration, SystemTime};
@@ -481,9 +463,6 @@ Probe\end{document}"#,
     Ok(())
 }
 
-fn digest(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
-}
 fn program(step: &CompileStep) -> String {
     Path::new(&step.program)
         .file_stem()
@@ -518,7 +497,7 @@ fn rerun_needed(log: &str) -> bool {
 
 fn file_hash(path: &Path) -> io::Result<Option<String>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(digest(&bytes))),
+        Ok(bytes) => Ok(Some(sha256_hex(&bytes))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }

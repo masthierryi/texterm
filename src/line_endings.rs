@@ -1,5 +1,4 @@
 //! LF normalization and the offsets that map it back to the original text.
-use std::ops::Range;
 
 /// Editor char offset of each boundary in the normalized text.
 #[derive(Debug)]

@@ -2,14 +2,17 @@
 //! or a large PDF cannot hold up the client's text socket.
 use super::{
     Frame, FrameKind, boundary,
-    bundle::{Manifest, PdfReady, hash},
+    bundle::{Manifest, PdfReady},
     gui::{list_tree, parse_invite},
     transport::{Transport, WebSocketTransport},
 };
-use crate::sync::{
-    build_state::{self, Sources},
-    paths,
-    remap::GuestRevision,
+use crate::{
+    files::{paths, sha256_hex},
+    sync::{
+        build_state::{self, Sources},
+        remap::GuestRevision,
+    },
+    tex_paths,
 };
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
@@ -92,7 +95,7 @@ impl Download {
                 break;
             }
         }
-        if !matches!(command, "GET_BUILD" | "GET_TEXT") && hash(&bytes) != key {
+        if !matches!(command, "GET_BUILD" | "GET_TEXT") && sha256_hex(&bytes) != key {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(bytes)
@@ -201,7 +204,7 @@ pub(super) async fn apply_change(
                 .await?
                 .get("GET_TEXT", id, boundary::FILE_LIMIT)
                 .await?;
-            crate::config::write_file(dest, |f| f.write_all(&bytes))?;
+            crate::files::write_file(dest, |f| f.write_all(&bytes))?;
         }
     } else if let Some(src) = old {
         fs::remove_file(src)?;
@@ -304,7 +307,7 @@ fn rebase(
             else {
                 continue;
             };
-            match paths::guest_input(root, main, prefix, name) {
+            match tex_paths::guest_input(root, main, prefix, name) {
                 Ok(path) => writeln!(
                     out,
                     "Input:{tag}:{}",
@@ -316,7 +319,7 @@ fn rebase(
                 // packages and generated inputs. Only warn about sources
                 // used in this build and shared in its project manifest.
                 Err(e) if e.kind() == io::ErrorKind::NotFound && missing.len() < 3 => {
-                    let relative = paths::guest_relative(root, main, prefix, name)?;
+                    let relative = tex_paths::guest_relative(root, main, prefix, name)?;
                     let name = boundary::portable(&relative)?;
                     if crate::project::tex(&relative)
                         && boundary::allowed(&name, false)
@@ -381,7 +384,7 @@ pub(super) async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Res
             continue;
         };
         let bytes = match boundary::read(&path, 0) {
-            Ok(local) if hash(&local) == digest => local,
+            Ok(local) if sha256_hex(&local) == digest => local,
             _ => d.get("GET_SOURCE", &digest, boundary::FILE_LIMIT).await?,
         };
         sources.capture(
@@ -512,7 +515,7 @@ async fn host_publish_guest_sync_and_remap(isolated: bool) -> io::Result<()> {
     let root = dir.path().canonicalize()?;
     mirror(&link, &root).await?;
     assert_eq!(fs::metadata(root.join("photo.png"))?.len(), 0);
-    asset(&link, &root, "photo.png", &hash(&vec![77; 320000])).await?;
+    asset(&link, &root, "photo.png", &sha256_hex(&vec![77; 320000])).await?;
     assert_eq!(fs::metadata(root.join("photo.png"))?.len(), 320000);
     let mut d = Download::connect(&link).await?;
     d.socket

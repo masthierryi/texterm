@@ -3,7 +3,7 @@ mod request;
 #[cfg(test)]
 mod tests;
 use crate::{
-    config::{Config, write_file},
+    config::Config,
     editor::buffer::{BufferKind, DocumentBuffer},
     i18n::{Strings, message},
     integrations::{
@@ -203,7 +203,7 @@ impl Tab {
         let file = dir.join(format!("chat_{}.json", self.id));
         if fs::create_dir_all(dir)
             .and_then(|_| {
-                write_file(&file, |f| {
+                crate::files::write_file(&file, |f| {
                     serde_json::to_writer_pretty(f, &self.history).map_err(std::io::Error::other)
                 })
             })
@@ -310,7 +310,7 @@ impl Panel {
             let key = root.canonicalize().ok()?;
             let hash = Sha256::digest(key.as_os_str().as_encoded_bytes());
             Some(
-                crate::config::local_dir()
+                crate::files::folders::local_dir()
                     .join("chats")
                     .join(format!("{hash:x}")),
             )

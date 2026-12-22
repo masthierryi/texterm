@@ -1397,7 +1397,7 @@ mod tests {
                 .env(CHILD, root)
                 .env(
                     "TEXTERM_TEST_COLLAB_DIR",
-                    crate::config::collaboration_dir()?,
+                    crate::files::folders::collaboration_dir()?,
                 )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped());
@@ -1482,7 +1482,7 @@ mod tests {
 
     #[test]
     fn isolated_child_holds_both_leases_and_writes_only_the_copy() -> io::Result<()> {
-        use crate::collab::{isolation, writer::ProjectWriter};
+        use crate::{collab::isolation, files::writer_lock::ProjectWriter};
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
         std::fs::write(root.join("main.tex"), r"\input{../outside}")?;
@@ -1523,7 +1523,7 @@ mod tests {
 
     #[test]
     fn host_lifecycle() -> io::Result<()> {
-        use crate::collab::writer::ProjectWriter;
+        use crate::files::writer_lock::ProjectWriter;
         if let Some(root) = std::env::var_os(CHILD) {
             let c = Config {
                 collab_port: 0,

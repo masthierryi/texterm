@@ -85,8 +85,8 @@ impl Project {
         rc: bool,
         initialize: bool,
     ) -> io::Result<Self> {
-        let original = super::writer::canonical_project(original)?;
-        let root = super::writer::canonical_project(root)?;
+        let original = crate::files::writer_lock::canonical_project(original)?;
+        let root = crate::files::writer_lock::canonical_project(root)?;
         let isolated = original != root;
         if isolated && root != super::isolation::workspace(&original)?.canonicalize()? {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -226,19 +226,19 @@ impl Project {
 fn project_id(root: &Path) -> io::Result<String> {
     Ok(format!(
         "{:x}",
-        Sha256::digest(crate::sync::paths::lookup_key(root)?)
+        Sha256::digest(crate::files::paths::lookup_key(root)?)
     ))
 }
 
 /// Called only while holding the original project's exclusive lease. Reviews
 /// live in Metadata. Bundles are the only separate objects in this format.
 pub(super) fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
-    use crate::sync::paths::confined_path;
+    use crate::files::paths::confined_path;
     if let Some(dir) = explicit {
         return Ok(dir);
     }
-    let base = crate::config::collaboration_dir()?.join("collab");
-    let key = crate::compiler::runner::project_hash(original)?;
+    let base = crate::files::folders::collaboration_dir()?.join("collab");
+    let key = crate::files::folders::project_hash(original)?;
     fs::create_dir_all(&base)?;
     let destination = confined_path(&base, Path::new(&key))?;
     if destination.try_exists()? {
@@ -300,8 +300,8 @@ pub struct Storage(PathBuf);
 impl Storage {
     pub fn open(dir: &Path) -> io::Result<(Self, Metadata)> {
         fs::create_dir_all(dir)?;
-        let store = Self(super::writer::canonical_project(dir)?);
-        let meta = match fs::File::open(crate::sync::paths::confined_path(
+        let store = Self(crate::files::writer_lock::canonical_project(dir)?);
+        let meta = match fs::File::open(crate::files::paths::confined_path(
             &store.0,
             Path::new("collab_meta.json"),
         )?) {
@@ -352,9 +352,9 @@ mod tests {
     fn default_override_and_verified_once_only_migration() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
-        let _writer = crate::collab::writer::ProjectWriter::acquire(&root)?;
+        let _writer = crate::files::writer_lock::ProjectWriter::acquire(&root)?;
         assert!(!root.join(".texterm").exists());
-        let expected = crate::config::local_dir().join("collab").join(
+        let expected = crate::files::folders::local_dir().join("collab").join(
             crate::compiler::runner::build_directory(&root)?
                 .file_name()
                 .unwrap(),

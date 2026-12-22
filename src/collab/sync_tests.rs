@@ -368,7 +368,7 @@ async fn pdf_ready_and_asset_chunks_interleave_with_edits() -> io::Result<()> {
             .map(|i| i as u8)
             .collect::<Vec<_>>(),
     );
-    let key = bundle::hash(&bytes);
+    let key = crate::files::sha256_hex(&bytes);
     let ready = bundle::PdfReady {
         pdf_hash: key.clone(),
         synctex_hash: "a".repeat(64),
@@ -419,7 +419,8 @@ async fn pdf_ready_and_asset_chunks_interleave_with_edits() -> io::Result<()> {
         &serde_json::to_string(&(root.join("figure.png"), "asset"))?,
     )?;
     assert_eq!(
-        &**f.server.fetch_blob("GET_ASSET", &bundle::hash(b"asset"))?,
+        &**f.server
+            .fetch_blob("GET_ASSET", &crate::files::sha256_hex(b"asset"))?,
         b"asset"
     );
     assert!(f.server.fetch_blob("GET_ASSET", "main").is_err());

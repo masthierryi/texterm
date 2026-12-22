@@ -1,11 +1,11 @@
 //! Double-click jumps between the source and the PDF, on top of SyncTeX.
 pub(crate) mod build_state;
-pub mod paths;
 pub mod remap;
 
 use crate::{
     compiler::synctex::{self, Destination, Index},
     editor::buffer::{BufferKind, DocumentBuffer},
+    files::paths::same_source,
     line_endings::normalize_source_lf,
 };
 use std::{
@@ -37,7 +37,7 @@ pub fn find_source(
                 && buffer
                     .path
                     .as_deref()
-                    .is_some_and(|open| paths::same_source(open, path))
+                    .is_some_and(|open| same_source(open, path))
         })
     };
     if let Some(index) = index

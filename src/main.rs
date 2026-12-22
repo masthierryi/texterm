@@ -8,18 +8,22 @@ mod compiler;
 mod config;
 mod diff;
 mod editor;
+mod files;
 mod fonts;
 pub mod history;
 mod i18n;
 mod integrations;
 mod keybinds;
+mod latex;
 mod line_endings;
+mod migration;
 mod pdf_viewer;
 mod preview;
 mod project;
 mod recovery;
 mod snippets;
 pub mod sync;
+mod tex_paths;
 mod theme;
 mod ui;
 
@@ -106,7 +110,9 @@ fn main() -> eframe::Result {
         }
     }
     let options = window_options();
+    let migration_error = migration::run().err().map(|error| error.to_string());
     let (mut config, first_launch, config_error) = config::Config::start();
+    let config_error = migration_error.or(config_error);
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
@@ -162,7 +168,7 @@ fn main() -> eframe::Result {
                 }),
             );
             let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
-            match recovery::Recovery::open(&config::local_dir().join("recovery")) {
+            match recovery::Recovery::open(&crate::files::folders::local_dir().join("recovery")) {
                 Ok(recovery) => {
                     recovery.install_hook();
                     app.recovery = Some(recovery);

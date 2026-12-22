@@ -78,7 +78,7 @@ fn usage_path() -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::config::local_dir().join("ai_usage.json"))
+    Some(crate::files::folders::local_dir().join("ai_usage.json"))
 }
 static STATS: LazyLock<Mutex<Ledger>> = LazyLock::new(|| {
     Mutex::new(
@@ -324,7 +324,7 @@ impl Client {
         if let Some(path) = usage_path()
             && fs::create_dir_all(path.parent().unwrap()).is_ok()
         {
-            let _ = crate::config::write_file(&path, |file| {
+            let _ = crate::files::write_file(&path, |file| {
                 serde_json::to_writer(file, &*stats).map_err(std::io::Error::other)
             });
         }
