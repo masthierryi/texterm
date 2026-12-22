@@ -266,6 +266,7 @@ pub struct Gap {
     projected: usize,
     preview: bool,
 }
+#[derive(Clone)]
 pub struct Projection {
     // Mixed raw/preview list row. Its character count matches the source row.
     pub inline_item: Option<(usize, Arc<str>)>,

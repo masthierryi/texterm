@@ -9,6 +9,7 @@ mod jumps;
 mod layout;
 mod pdf_view;
 mod project_actions;
+mod rows;
 mod session;
 mod settings;
 mod spelling;
@@ -154,6 +155,8 @@ pub struct Texterm {
     tree: Tree,
     finder: Option<ui::finder::Finder>,
     tools: tools::Tools,
+    rows: Option<rows::Rows>,
+    row_goal: Option<f32>,
     spelling: spelling::Spelling,
     compiler_tab: bool,
     build_log: String,
@@ -352,6 +355,8 @@ impl Texterm {
             tree: Default::default(),
             finder: None,
             tools: Default::default(),
+            rows: None,
+            row_goal: None,
             spelling: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
