@@ -1,0 +1,956 @@
+//! Questions and dialogs that wait for an answer.
+use super::*;
+
+impl Texterm {
+    pub(super) fn dirty_for(&self, pending: Pending) -> Option<usize> {
+        match pending {
+            Pending::Open => {
+                (!self.config.enable_editor_tabs && self.buffers[0].dirty).then_some(0)
+            }
+            Pending::CloseBuffer => self.active().dirty.then_some(self.active),
+            Pending::Folder
+            | Pending::Recovered
+            | Pending::Join
+            | Pending::ExitSession
+            | Pending::Quit
+            | Pending::Restart => self.buffers.iter().position(|buffer| buffer.dirty),
+        }
+    }
+
+    pub(super) fn request(&mut self, pending: Pending, ctx: &Context) {
+        if self.dirty_for(pending).is_some() {
+            self.pending = Some(pending);
+        } else {
+            self.finish(pending, ctx);
+        }
+    }
+
+    pub(super) fn finish(&mut self, pending: Pending, ctx: &Context) {
+        self.pending = None;
+        if !self.collaboration.isolated() && self.collaboration.copy_busy() {
+            return;
+        }
+        if matches!(
+            pending,
+            Pending::Folder | Pending::Join | Pending::Recovered
+        ) && self.session_git_root().is_some()
+        {
+            self.switch_prompt = Some(pending);
+            return;
+        }
+        if matches!(pending, Pending::Quit) && self.session_git_root().is_some() {
+            self.quit_notice = Some(std::time::Instant::now());
+            if !self.collaboration.isolated()
+                && let Err(e) = self.collaboration.stop_host()
+            {
+                self.notices = Some(e.to_string());
+                self.quit_notice = None;
+                return;
+            }
+        }
+        if self.collaboration.isolated() && !matches!(pending, Pending::CloseBuffer | Pending::Open)
+        {
+            self.after_merge = Some(pending);
+            self.collaboration.stop();
+            return;
+        }
+        match pending {
+            Pending::Folder => self.choose_folder(),
+            Pending::Recovered => {
+                if let Some(recovered) = self.recovered_project.take() {
+                    self.open_folder(recovered.root.clone(), false);
+                    self.open_recovered_sources(recovered);
+                }
+            }
+            Pending::ExitSession => {
+                self.buffers.retain(|b| {
+                    !b.path
+                        .as_deref()
+                        .is_some_and(|p| self.collaboration.owns(p))
+                });
+                if self.buffers.is_empty() {
+                    self.buffers
+                        .push(DocumentBuffer::new(None, BufferKind::Tex, ""));
+                }
+                self.project.global(&mut self.config);
+                self.project = Project::default();
+                self.tree = Default::default();
+                self.viewer = Default::default();
+                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.show_pdf = false;
+                self.revision = None;
+                self.sync_index = None;
+                self.queued_compile = None;
+                self.history.reset_project();
+                self.collaboration.exit_guest();
+                self.switch(0);
+            }
+            Pending::Join => {
+                if let Some(root) = self.collaboration.prepared_root() {
+                    self.open_folder(root, true);
+                }
+            }
+            Pending::Open => {
+                if let Some(path) = self.switch_file.take().or_else(|| {
+                    crate::desktop::file_dialog()
+                        .set_title(&self.strings.open)
+                        .add_filter(&self.strings.tex_file_type, &["tex"])
+                        .pick_file()
+                }) {
+                    let outside = self
+                        .project
+                        .project_root
+                        .as_ref()
+                        .is_none_or(|root| !path.starts_with(root));
+                    if outside && self.session_git_root().is_some() {
+                        self.switch_file = Some(path);
+                        self.switch_prompt = Some(Pending::Open);
+                        return;
+                    }
+                    if self.collaboration.isolated() && outside {
+                        self.switch_file = Some(path);
+                        self.after_merge = Some(Pending::Open);
+                        self.collaboration.stop();
+                        return;
+                    }
+                    if self.config.enable_editor_tabs {
+                        if self.open_project_file(path)
+                            && outside
+                            && self.project.project_root.is_some()
+                        {
+                            self.project.global(&mut self.config);
+                            self.project = Project::default();
+                            self.tree = Tree::default();
+                            self.viewer = Default::default();
+                            self.compiler_issues.clear();
+                            self.resolve_document();
+                        }
+                        return;
+                    }
+                    let result =
+                        if let Some(index) = self.buffers.iter().position(|b| {
+                            b.kind == BufferKind::Tex && b.path.as_ref() == Some(&path)
+                        }) && index > 0
+                        {
+                            Ok(self.buffers.remove(index))
+                        } else {
+                            DocumentBuffer::open(path, BufferKind::Tex)
+                        };
+                    match result {
+                        Ok(buffer) => {
+                            if !self.discard_images(0) {
+                                self.buffers.push(buffer);
+                                return;
+                            }
+                            if outside {
+                                self.project.global(&mut self.config);
+                                if self.config.inline_preview {
+                                    self.show_pdf = false;
+                                }
+                                self.project = Project::default();
+                                self.viewer = Default::default();
+                                self.compiler_issues.clear();
+                            }
+                            self.buffers[0] = buffer;
+                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.switch(0);
+                        }
+                        Err(error) => {
+                            self.report(&self.strings.open_error.clone(), &error.to_string())
+                        }
+                    }
+                }
+            }
+            Pending::CloseBuffer => {
+                if !self.discard_images(self.active) {
+                    return;
+                }
+                if self.active > 0 {
+                    self.buffers.remove(self.active);
+                } else if let Some(index) =
+                    (1..self.buffers.len()).find(|&i| self.buffers[i].kind == BufferKind::Tex)
+                {
+                    self.buffers.swap_remove(0);
+                    if index < self.buffers.len() {
+                        self.buffers.swap(0, index);
+                    }
+                } else {
+                    self.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
+                }
+                self.switch(0);
+            }
+            Pending::Quit | Pending::Restart => {
+                for index in 0..self.buffers.len() {
+                    if !self.discard_images(index) {
+                        return;
+                    }
+                }
+                if matches!(pending, Pending::Restart)
+                    && let Err(error) = std::env::current_exe()
+                        .and_then(|exe| std::process::Command::new(exe).spawn())
+                {
+                    self.report(&self.strings.restart_error.clone(), &error.to_string());
+                    return;
+                }
+                self.permit_close = true;
+                if self.quit_notice.is_some() {
+                    self.quit_notice =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(1400));
+                    ctx.request_repaint();
+                } else {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    pub(super) fn dialogs(&mut self, ctx: &Context) {
+        if self.diffs.discard.is_some() {
+            self.confirm_discard(ctx);
+            return;
+        }
+        use ui::dialogs::*;
+        if let Some(conflict) = &self.disk_conflict {
+            let path = conflict.path.clone();
+            self.disk_conflict_dialog(ctx, path);
+            return;
+        }
+        if let Some(action) = self.switch_prompt {
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "switch-host-project",
+                "Stop hosting before switching projects?",
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push.");
+                    });
+                    Footer {
+                        danger: "Stop & Switch",
+                        cancel: "Cancel",
+                        primary: "Stop, Sync & Switch",
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| match v {
+                        Choice::Danger => 1,
+                        Choice::Primary => 0,
+                        Choice::Cancel => 2,
+                    })
+                },
+            );
+            if let Some(choice) = modal.inner.or_else(|| modal.should_close().then_some(2)) {
+                self.switch_prompt = None;
+                if choice == 2 {
+                    self.discard_on_stop = false;
+                    self.switch_file = None;
+                    if matches!(action, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
+                } else {
+                    if choice == 0 {
+                        if let Some(git) = &mut self.git {
+                            git.synced = false;
+                        }
+                        self.after_sync = Some(action);
+                    } else {
+                        self.after_merge = Some(action);
+                    }
+                    self.end_host(choice == 0, ctx);
+                }
+            }
+            return;
+        }
+        if self.pending.is_none() && self.collaboration.copy_dialog(ctx, &self.config) {
+            return;
+        }
+        let clean = self.build.is_none()
+            && self.saving.is_empty()
+            && self
+                .buffers
+                .iter()
+                .all(|b| !b.dirty && b.session_created_images.is_empty());
+
+        if self.collaboration.pending().is_some() {
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "approve-compile",
+                "Host compile approval",
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label(HOST_WARNING);
+                        if self.collaboration.approving_rc() {
+                            ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
+                        }
+                    });
+                    Footer {
+                        cancel: "Deny",
+                        primary: "Allow",
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| v == Choice::Primary)
+                },
+            );
+            if let Some(allow) = modal.inner {
+                self.collaboration.confirm(allow)
+            } else if modal.should_close() {
+                self.collaboration.confirm(false)
+            }
+            return;
+        }
+        if self.collaboration.dialog.is_some() && self.pending.is_none() && self.notices.is_none() {
+            let c = &mut self.collaboration;
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "session-dialog",
+                "Join Hosted Project",
+                |ui| {
+                    if let Some(error) = c.error {
+                        ui.colored_label(ui.visuals().warn_fg_color, error);
+                    }
+                    if c.joining() {
+                        ui.label("Connecting and downloading project…");
+                    } else {
+                        ui.label(format!("Display name · {}", c.name));
+                        modal_callout(ui, &self.config, true, |ui| {
+                            ui.label("Paste a private texterm:// invite. Use a trusted network.");
+                            ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
+                        });
+                        ui::dialogs::invite_field(
+                            ui,
+                            &self.config,
+                            &mut c.invite_input,
+                            &mut self.invite_visible,
+                        );
+                    }
+                    let choice = Footer {
+                        cancel: "Close",
+                        esc: true,
+                        primary: if c.joining() {
+                            ""
+                        } else {
+                            "Join in temporary folder"
+                        },
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config);
+                    if choice == Some(Choice::Primary) && c.begin_join().is_err() {
+                        c.error = Some("Invalid collaboration invite.");
+                    }
+                    choice == Some(Choice::Cancel)
+                },
+            );
+            if modal.inner || modal.should_close() {
+                c.dialog = None;
+                c.cancel_join();
+            }
+            return;
+        }
+        if self.notices.is_none()
+            && self.pending.is_none()
+            && let Some(recovery) = &mut self.recovery
+            && recovery.pending()
+        {
+            let decision = modal_shell(
+                ctx,
+                &self.config,
+                "recovery",
+                &self.strings.recovery_title,
+                |ui| {
+                    Footer {
+                        danger: &self.strings.discard_recovery,
+                        primary: &self.strings.restore_unsaved,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| v == Choice::Primary)
+                },
+            )
+            .inner;
+            if let Some(restore) = decision {
+                // Resolve into a staging copy so even a partially decoded
+                // recovery cannot replace the current editor on failure.
+                let mut buffers = self.buffers.clone();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    recovery.resolve(&mut buffers, restore)
+                }))
+                .unwrap_or_else(|_| Err(io::Error::other("Could not restore the crash buffer")));
+                match result {
+                    Err(error) => self.recovery_error(error),
+                    Ok(_) if restore && !buffers.is_empty() => self.restore_buffers(buffers),
+                    Ok(_) => {}
+                }
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if self.notices.is_none()
+            && self.pending.is_none()
+            && let Some(conflict) = &mut self.image_conflict
+        {
+            use crate::editor::clipboard_image::Decision;
+            match ui::image_conflict::show(
+                ctx,
+                conflict,
+                &self.strings,
+                &self.strings.image_exists,
+                &self.config,
+            ) {
+                Some(Decision::Cancel) => {
+                    self.image_conflict = None;
+                    self.focus_editor = true;
+                    self.reveal_cursor = true;
+                    if let Some(f) = &self.figure {
+                        f.select(&mut self.buffers[self.active]);
+                    }
+                }
+                Some(Decision::Rename(name)) => self.finish_image(Some(&name), false),
+                Some(Decision::Overwrite) => self.finish_image(None, true),
+                None => {}
+            }
+            return;
+        }
+        if !self.collaboration.isolated() {
+            self.collaboration.git_available = self.git.as_ref().is_some_and(|g| g.repo.is_some());
+        }
+        if self.notices.is_none()
+            && self.pending.is_none()
+            && let Some(draft) = &mut self.settings
+            && self.info != Some(Action::Git)
+        {
+            use crate::ui::settings_modal::{self, SettingsAction};
+            let previous = (draft.window_backdrop, draft.needs_alpha());
+            let action = settings_modal::show(
+                ctx,
+                draft,
+                &self.strings,
+                &mut self.settings_tab,
+                self.loaded,
+                &mut self.settings_models,
+                &mut self.collaboration,
+            );
+            if draft.collab_enabled && draft.collab_host_compile {
+                egui::Area::new(Id::new("host-compile-warning"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_TOP, vec2(0., 6.))
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.colored_label(ui.visuals().warn_fg_color, HOST_WARNING);
+                        });
+                    });
+            }
+            if previous != (draft.window_backdrop, draft.needs_alpha()) {
+                ui::styles::backdrop::apply(draft);
+            }
+            if let Some(action) = action {
+                match action {
+                    SettingsAction::StartServer => {
+                        let draft = draft.clone();
+                        if draft.display_name != self.config.display_name {
+                            let mut config = self.config.clone();
+                            config.display_name.clone_from(&draft.display_name);
+                            self.persist(config, ctx);
+                            if self.notices.is_some() {
+                                return;
+                            }
+                        }
+                        self.collaboration.start(
+                            self.project.project_root.as_deref(),
+                            &draft,
+                            clean,
+                        );
+
+                        if self.collaboration.running() {
+                            self.config.collab_enabled = true;
+                        }
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::ClearProject => {
+                        self.action(Action::CleanBuild, ctx);
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::ClearState(all) => {
+                        if let Err(error) = self.project.clear_states(all, &self.config) {
+                            self.notices = Some(message(
+                                &self.strings.project_error,
+                                "error",
+                                &error.to_string(),
+                            ));
+                        } else {
+                            self.build_status = Some(self.strings.state_cleared.clone());
+                        }
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::Notice(text) => {
+                        self.notices = Some(text);
+                        ctx.request_repaint();
+                        return;
+                    }
+                    SettingsAction::Save | SettingsAction::Restart => {
+                        let draft = draft.clone();
+                        self.persist(draft, ctx);
+                        if self.notices.is_none() && matches!(action, SettingsAction::Restart) {
+                            self.request(Pending::Restart, ctx);
+                        }
+                    }
+                    SettingsAction::Cancel => ui::styles::backdrop::apply(&self.config),
+                }
+                if self.notices.is_none() {
+                    self.settings = None;
+                    self.focus_editor = true;
+                }
+            }
+            return;
+        }
+        if self.notices.is_none() && self.pending.is_none() {
+            let tree_modal = self.tree.query.is_some() || self.tree.edit.is_some();
+            if let Some(request) = self
+                .tree
+                .modal(ctx, &self.strings, &self.project, &self.config)
+            {
+                self.project_request(request);
+                self.focus_editor = true;
+            }
+            if tree_modal && self.tree.query.is_none() && self.tree.edit.is_none() {
+                self.focus_editor = true;
+            }
+            if self.info == Some(Action::Git) {
+                let access = self.git_access();
+                let Some(git) = self.git.as_mut() else { return };
+                let (close, restore, confirmed) =
+                    ui::git_modal::show(ctx, git, &self.config, &self.strings, access, &self.diffs);
+                if let Some(job) = confirmed {
+                    let saved = self.save_session_files();
+                    let access = self.git_access();
+                    let git = self.git.as_mut().unwrap();
+                    git.session_files.clear();
+                    git.confirmation_after_session = false;
+                    match saved {
+                        Ok(()) => git.start(ctx, &self.strings, job, access),
+                        Err(e) => git.last = Some(Err(e.to_string())),
+                    }
+                }
+                let git = self.git.as_ref().unwrap();
+                if self.after_sync.is_some()
+                    && (close
+                        || (!git.sync_requested
+                            && git.confirmation.is_none()
+                            && !git.writing
+                            && !git.synced))
+                {
+                    self.cancel_sync_switch();
+                }
+                if let Some(text) = restore {
+                    self.cancel_figure();
+                    self.tabstops = None;
+                    self.completion = None;
+                    self.buffers[self.active].restore_snapshot(&text);
+                    self.reveal_cursor = true;
+                }
+                if close {
+                    self.info = None;
+                    self.focus_editor = true;
+                    ctx.request_repaint();
+                }
+                return;
+            }
+            if let Some(action) = self.info {
+                if matches!(action, Action::About | Action::Guide) {
+                    let modal = modal_shell(
+                        ctx,
+                        &self.config,
+                        "help-guide",
+                        action.label(&self.strings),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height((ctx.content_rect().height() - 150.).max(100.))
+                                .show(ui, |ui| {
+                                    if action == Action::About {
+                                        ui::help_modals::about(
+                                            ui,
+                                            &self.strings,
+                                            &self.about_logo,
+                                            &self.config,
+                                        );
+                                    } else {
+                                        ui::help_modals::guide(ui, &self.strings);
+                                    }
+                                });
+                            Footer {
+                                cancel: &self.strings.close,
+                                esc: true,
+                                ..Default::default()
+                            }
+                            .modal_footer(ui, &self.config)
+                            .is_some()
+                        },
+                    );
+                    if modal.inner || modal.should_close() {
+                        self.info = None;
+                        self.focus_editor = !self.restore_pdf_focus;
+                        ctx.request_repaint();
+                    }
+                    return;
+                }
+                let id = Id::new("cheatsheets");
+                let mut switch = None;
+                let mut dismiss = false;
+                let modal = ui::help_modals::modal(id)
+                    .frame(
+                        ui::styles::active(&self.config)
+                            .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
+                        {
+                            let palette = crate::theme::palette(&self.config);
+                            ui.horizontal(|ui| {
+                                ui.heading(&self.strings.cheatsheets);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (_, close) = ui
+                                        .allocate_exact_size(vec2(17., 17.), egui::Sense::click());
+                                    ui::widgets::marker(
+                                        ui.painter(),
+                                        &close,
+                                        &self.config,
+                                        ui::widgets::Marker::Close,
+                                    );
+                                    dismiss = close.on_hover_text(&self.strings.close).clicked();
+                                });
+                            });
+                            ui::widgets::tab_bar(ui, palette, |ui| {
+                                for (tab, label) in [
+                                    (Action::SnippetRef, &self.strings.snippets_tab),
+                                    (Action::KeyRef, &self.strings.keybindings_tab),
+                                    (Action::PdfRef, &self.strings.interface_pdf_tab),
+                                ] {
+                                    if ui::widgets::tab(ui, palette, label, action == tab).clicked()
+                                    {
+                                        switch = Some(tab);
+                                    }
+                                }
+                            });
+                            ui.add_space(4.);
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height((ctx.viewport_rect().height() - 150.).max(100.))
+                            .show(ui, |ui| match action {
+                                Action::PdfRef => ui::pdf_cheatsheet_modal::show(
+                                    ui,
+                                    &self.strings,
+                                    &self.bindings,
+                                    false,
+                                ),
+                                Action::KeyRef => ui::keybinds_modal::show(
+                                    ui,
+                                    &self.strings,
+                                    &self.bindings,
+                                    self.config.inline_preview,
+                                    self.loaded.git && self.config.modules().git,
+                                ),
+                                _ => ui::snippets_modal::show(ui, &self.strings, &self.snippets),
+                            });
+                    });
+                if let Some(tab) = switch {
+                    self.info = Some(tab);
+                    self.cheatsheet = tab;
+                } else if dismiss || modal.should_close() {
+                    self.info = None;
+                    self.focus_editor = !self.restore_pdf_focus;
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if let Some(notice) = &self.notices {
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "notice",
+                &self.strings.error_title,
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                ui.label(notice);
+                            });
+                    });
+                    Footer {
+                        cancel: &self.strings.close,
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .is_some()
+                },
+            );
+            if modal.inner || modal.should_close() {
+                self.notices = None;
+                self.focus_editor = true;
+            }
+        } else if let Some(pending) = self.pending {
+            let modal = modal_shell(
+                ctx,
+                &self.config,
+                "unsaved",
+                &self.strings.unsaved_title,
+                |ui| {
+                    modal_callout(ui, &self.config, true, |ui| {
+                        ui.label(&self.strings.unsaved_body);
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(ctx.content_rect().height() * 0.4)
+                        .show(ui, |ui| {
+                            let mut images = 0;
+                            for (_, b) in
+                                self.buffers
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(i, _)| match pending {
+                                        Pending::Folder
+                                        | Pending::Recovered
+                                        | Pending::Join
+                                        | Pending::ExitSession
+                                        | Pending::Quit
+                                        | Pending::Restart => true,
+                                        Pending::Open => *i == 0,
+                                        Pending::CloseBuffer => *i == self.active,
+                                    })
+                            {
+                                images += b.session_created_images.len();
+                                if b.dirty {
+                                    ui.monospace(
+                                        b.path
+                                            .as_ref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or(&self.strings.untitled),
+                                    );
+                                }
+                            }
+                            if images > 0 {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    self.strings
+                                        .delete_images
+                                        .replace("{count}", &images.to_string()),
+                                );
+                            }
+                        });
+                    Footer {
+                        danger: &self.strings.discard,
+                        cancel: &self.strings.cancel,
+                        primary: &self.strings.save,
+                        esc: true,
+                        ..Default::default()
+                    }
+                    .modal_footer(ui, &self.config)
+                    .map(|v| match v {
+                        Choice::Danger => 1,
+                        Choice::Primary => 0,
+                        Choice::Cancel => 2,
+                    })
+                },
+            );
+            match modal.inner {
+                Some(0) => {
+                    for index in 0..self.buffers.len() {
+                        let should_save = self.buffers[index].dirty
+                            && match pending {
+                                Pending::Folder
+                                | Pending::Recovered
+                                | Pending::Join
+                                | Pending::ExitSession
+                                | Pending::Quit
+                                | Pending::Restart => true,
+                                Pending::Open => index == 0,
+                                Pending::CloseBuffer => index == self.active,
+                            };
+                        if should_save && !self.save(index) {
+                            return;
+                        }
+                    }
+                    self.finish(pending, ctx);
+                }
+                Some(1) => {
+                    self.discard_on_stop =
+                        self.collaboration.running() && !matches!(pending, Pending::CloseBuffer);
+                    self.finish(pending, ctx);
+                }
+                Some(2) => {
+                    if matches!(pending, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
+                    self.pending = None;
+                    self.focus_editor = true;
+                }
+                _ if modal.should_close() => {
+                    if matches!(pending, Pending::Join) {
+                        self.collaboration.cancel_join();
+                    }
+                    self.pending = None;
+                    self.focus_editor = true;
+                }
+                _ => {}
+            }
+        } else if let Some(timeline) = &mut self.versions {
+            let result = timeline.show(ctx, &self.config, &mut self.buffers);
+            if timeline.changed {
+                timeline.changed = false;
+                let _ = self.project.refresh();
+                self.tabstops = None;
+                self.completion = None;
+                self.reveal_cursor = true;
+            }
+            if let Some(outcome) = result {
+                self.versions = None;
+                self.focus_editor = true;
+                match outcome {
+                    ui::history_modal::Outcome::Compare(plan) => {
+                        let (doc, review) = *plan;
+                        self.diffs
+                            .open(doc, ui::diff_view::Source::History(Box::new(review)));
+                    }
+                    ui::history_modal::Outcome::Close => {}
+                }
+            }
+        } else if let Some(label) = &mut self.version_label {
+            let modal = modal_shell(ctx, &self.config, "save_version", "Save Version", |ui| {
+                modal_callout(ui, &self.config, false, |ui| {
+                    ui.label("Pin a checkpoint of the project files saved on disk.");
+                });
+                let input = ui.add(
+                    egui::TextEdit::singleline(label)
+                        .id(Id::new("version_label"))
+                        .hint_text("Optional label"),
+                );
+                let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                Footer {
+                    cancel: &self.strings.cancel,
+                    primary: &self.strings.save,
+                    enter: true,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, &self.config)
+                .map(|v| v == Choice::Primary)
+                .or(enter.then_some(true))
+            });
+            if modal.inner.is_some() || modal.should_close() {
+                if let Some(label) = self.version_label.take()
+                    && modal.inner == Some(true)
+                {
+                    self.history
+                        .checkpoint(label, self.config.history_max_unpinned);
+                }
+                self.focus_editor = true;
+            }
+        } else if self.hints {
+            let mut next = self.config.clone();
+            let (close, settings) = ui::welcome::show(
+                ctx,
+                &mut next,
+                &self.strings,
+                &self.bindings,
+                &self.about_logo,
+            );
+            if next != self.config {
+                self.persist(next, ctx);
+            }
+            if close || settings {
+                self.hints = false;
+                self.focus_editor = !settings;
+                if settings {
+                    self.action(Action::Settings, ctx);
+                }
+                if std::mem::take(&mut self.first_launch) {
+                    self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub(super) fn disk_conflict_dialog(&mut self, ctx: &Context, path: PathBuf) {
+        use ui::dialogs::{Choice, Footer, modal_callout, modal_shell};
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let modal = modal_shell(
+            ctx,
+            &self.config,
+            "disk-conflict",
+            &self.strings.disk_conflict_title,
+            |ui| {
+                modal_callout(ui, &self.config, true, |ui| {
+                    ui.label(message(&self.strings.disk_conflict_body, "file", &name));
+                });
+                Footer {
+                    danger: &self.strings.disk_overwrite,
+                    cancel: &self.strings.cancel,
+                    primary: &self.strings.disk_use_file,
+                    esc: true,
+                    ..Default::default()
+                }
+                .modal_footer(ui, &self.config)
+            },
+        );
+        let dismissed = modal.should_close().then_some(Choice::Cancel);
+        let Some(choice) = modal.inner.or(dismissed) else {
+            return;
+        };
+        self.disk_conflict = None;
+        self.focus_editor = true;
+        ctx.request_repaint();
+        let Some(index) = self
+            .buffers
+            .iter()
+            .position(|b| b.path.as_ref() == Some(&path))
+        else {
+            return;
+        };
+        match choice {
+            Choice::Cancel => {}
+            Choice::Danger => {
+                self.disk_conflict = Some(DiskConflict {
+                    path,
+                    overwrite: true,
+                });
+                self.save(index);
+            }
+            Choice::Primary => {
+                if let Err(error) = self.buffers[index].use_disk_version() {
+                    self.report(&self.strings.open_error.clone(), &error.to_string());
+                }
+                self.tabstops = None;
+                self.completion = None;
+                self.reveal_cursor = true;
+            }
+        }
+    }
+
+    /// Any window that must keep typing and scrolling away from the editor.
+    pub(super) fn modal_open(&self) -> bool {
+        self.settings.is_some()
+            || self.info.is_some()
+            || self.pending.is_some()
+            || self.notices.is_some()
+            || self.hints
+            || self.image_conflict.is_some()
+            || self.disk_conflict.is_some()
+            || self.switch_prompt.is_some()
+            || self.version_label.is_some()
+            || self.versions.is_some()
+            || self.diffs.discard.is_some()
+            || self.collaboration.dialog.is_some()
+            || self.tree.query.is_some()
+            || self.tree.edit.is_some()
+            || self.tree.overwrite.is_some()
+    }
+}

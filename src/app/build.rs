@@ -1,0 +1,323 @@
+//! Compiling and what comes out of it.
+use super::*;
+
+impl Texterm {
+    pub(super) fn build(&mut self, ctx: &Context, mode: runner::BuildMode, recipe: Option<String>) {
+        if self.build.is_some() || self.collaboration.copy_busy() {
+            return;
+        }
+        if self.collaboration.uses_host_compile() {
+            self.collaboration
+                .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+            if self.collaboration.request_compile() {
+                self.show_pdf = self.loaded.pdf;
+                return;
+            }
+        }
+        // Named buffers are compiled from disk. Only an untitled document
+        // requires an explicit Save As dialog before it can be built.
+        if self.buffers[0].path.is_none() && !self.write_buffer(0, true) {
+            self.build_status = Some(self.strings.save_cancelled.clone());
+            return;
+        }
+        self.resolve_document();
+        let Some(path) = self.build_path() else {
+            return;
+        };
+        self.queued_compile = None;
+        self.run_recipe(ctx, path, mode, recipe, false);
+    }
+
+    pub(super) fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
+        if !self.config.auto_compile_on_save || self.collaboration.guest() {
+            self.queued_compile = None;
+            return;
+        }
+        if self.build.is_some() || self.collaboration.copy_busy() {
+            return;
+        }
+        if let Some((_, due)) = &self.queued_compile {
+            let remaining = due.saturating_duration_since(now);
+            if remaining.is_zero() {
+                let (path, _) = self.queued_compile.take().unwrap();
+                self.run_recipe(ctx, path, runner::BuildMode::Full, None, true);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+        }
+    }
+
+    pub(super) fn build_error(&mut self, path: PathBuf, reason: String, automatic: bool) {
+        if automatic {
+            self.build_status = Some(reason.clone());
+            self.compiler_issues = vec![Diagnostic {
+                path: Some(path),
+                line: 1,
+                column: 1,
+                length: 1,
+                warning: false,
+                compiler: true,
+                message: reason,
+            }];
+        } else {
+            self.notices = Some(reason);
+        }
+    }
+
+    pub(super) fn run_recipe(
+        &mut self,
+        ctx: &Context,
+        path: PathBuf,
+        mode: runner::BuildMode,
+        recipe: Option<String>,
+        automatic: bool,
+    ) {
+        if self.build.is_some() || automatic && self.collaboration.guest() {
+            return;
+        }
+        if self
+            .git
+            .as_ref()
+            .is_some_and(|g| self.config.modules().git && g.blocks_build())
+        {
+            self.build_error(
+                path,
+                "Wait for Git or resolve conflicts in Git source control before compiling.".into(),
+                automatic,
+            );
+            return;
+        }
+        if self.collaboration.copy_busy()
+            || self.collaboration.isolated()
+                && !path.canonicalize().is_ok_and(|p| {
+                    self.project
+                        .project_root
+                        .as_ref()
+                        .and_then(|root| root.canonicalize().ok())
+                        .is_some_and(|root| p.starts_with(root))
+                })
+        {
+            return;
+        }
+        let mut cache = match runner::Cache::new(path.clone(), mode) {
+            Ok(cache) => cache,
+            Err(error) => {
+                self.build_error(
+                    path,
+                    message(&self.strings.compiler_error, "error", &error.to_string()),
+                    automatic,
+                );
+                return;
+            }
+        };
+        self.compiler_issues.clear();
+        if !automatic {
+            self.compiler_tab = true;
+        }
+        self.build_log.clear();
+        if self.buffers.iter().any(|b| b.dirty) {
+            self.build_log
+                .push_str("Compiling saved files. Unsaved edits are excluded.\n");
+        }
+        self.build_summary.clear();
+        let mut job = self.config.clone();
+        let one_shot = recipe.is_some();
+        if let Some(name) = recipe {
+            job.active_recipe = name;
+        }
+        let selected = job.selected_recipe().name.clone();
+        cache.root = self.project.project_root.clone();
+        if automatic && self.collaboration.running() {
+            cache.restrict_host();
+        }
+        let control = runner::Control::default();
+        let started = std::time::Instant::now();
+        let result = runner::start(ctx, &job, cache, control.clone(), automatic);
+        if !automatic && !one_shot && selected != self.config.last_used_recipe {
+            let mut config = self.config.clone();
+            if let Some(draft) = &mut self.settings {
+                draft.last_used_recipe = selected.clone();
+            }
+            config.last_used_recipe = selected;
+            self.persist(config, ctx);
+        }
+        self.build_status = Some(format!("● 0/{}", job.selected_recipe().steps.len()));
+        self.build = Some(Build {
+            steps: Default::default(),
+            started,
+            control,
+            result,
+            path,
+            automatic,
+        });
+    }
+
+    pub(super) fn check_build(&mut self) {
+        while let Some(build) = &self.build {
+            let path = build.path.clone();
+            let event = match build.result.try_recv() {
+                Ok(event) => event,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => runner::Progress::Done(Err(io::Error::other("Build worker stopped"))),
+            };
+            if build.control.cancelled() {
+                match event {
+                    runner::Progress::Done(_) => {
+                        self.build = None;
+                        self.build_status = Some("■ cancelled".into());
+                        self.compiler_issues.clear();
+                        return;
+                    }
+                    runner::Progress::Line(line) => {
+                        self.build_log.push_str(&line);
+                        self.build_log.push('\n');
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if self.build_path().as_ref() != Some(&path) {
+                if matches!(event, runner::Progress::Done(_)) {
+                    self.build = None;
+                    self.build_status = None;
+                    return;
+                }
+                continue;
+            }
+            match event {
+                runner::Progress::Diagnostics(items) => self.compiler_issues = items,
+                runner::Progress::Line(line) => {
+                    self.build_log.push_str(&line);
+                    self.build_log.push('\n');
+                }
+                runner::Progress::Skipped(i, n, program) => {
+                    self.build_log.push_str(&format!(
+                        "\n{} [{i}/{n}]  {program}\n",
+                        self.strings.step_skipped
+                    ));
+                    self.build.as_mut().unwrap().steps.skipped.push(program);
+                }
+                runner::Progress::Step(i, n, program) => {
+                    let status = format!("{} [{i}/{n}]  {program}", self.strings.step);
+                    self.build_log.push_str(&format!("\n{status}\n"));
+                    self.build.as_mut().unwrap().steps.ran.push(program);
+                    self.build_status = Some(format!("● {i}/{n}"));
+                }
+                runner::Progress::Done(result) => {
+                    let finished = self.build.take().unwrap();
+                    self.jumps.failed =
+                        (!matches!(result, Ok(true))).then(|| finished.path.clone());
+                    let seconds = finished.started.elapsed().as_secs_f64();
+                    self.build_summary = finished.steps.summary(seconds);
+                    self.build_status =
+                        Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
+                    let has_error = self.compiler_issues.iter().any(|d| !d.warning);
+                    if matches!(result, Ok(true)) {
+                        let viewing_build = self.viewer.selected.is_none() || !finished.automatic;
+                        if viewing_build {
+                            self.viewer.selected = None;
+                            if let Some(pdf) = &mut self.pdf {
+                                pdf.reload();
+                            }
+                        }
+                        self.revision = crate::compiler::build_state::Revision::open(&path);
+                        if finished.automatic
+                            && let Some(rev) = &self.revision
+                        {
+                            self.collaboration.publish_saved(rev);
+                        }
+                        self.sync_index = None;
+                        if !finished.automatic {
+                            self.show_pdf = self.loaded.pdf
+                                && (!self.config.inline_preview
+                                    || (!self.config.enable_viewer_tabs && self.show_pdf));
+                        }
+                    } else {
+                        if !finished.automatic {
+                            self.problems_before_status_hide = None;
+                            self.config.show_problems_panel = true;
+                            self.compiler_tab = true;
+                        }
+                        let reason = match result {
+                            Err(e) => {
+                                message(&self.strings.compiler_error, "error", &e.to_string())
+                            }
+                            _ => message(
+                                &self.strings.compiler_failed,
+                                "error",
+                                finished
+                                    .steps
+                                    .ran
+                                    .last()
+                                    .map(String::as_str)
+                                    .unwrap_or_default(),
+                            ),
+                        };
+                        self.build_log.push_str(&reason);
+                        if !has_error {
+                            self.compiler_issues.push(Diagnostic {
+                                path: Some(path),
+                                line: 1,
+                                column: 1,
+                                length: 1,
+                                warning: false,
+                                compiler: true,
+                                message: reason,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn clean_build(&mut self) -> io::Result<()> {
+        self.sync_index = None;
+        self.revision = None;
+        self.queued_compile = None;
+        if let Some(main) = self.build_path().filter(|p| crate::project::tex(p)) {
+            runner::clean_build(&main, self.project.project_root.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Rebuilds the list of problems only when one of its sources changed.
+    pub(super) fn collect_issues(&mut self) {
+        let revision = (self.analyzer.revision, self.live.revision);
+        if self.issues_revision == revision
+            && self.issues[self.first_compiler_issue..] == self.compiler_issues
+        {
+            return;
+        }
+        self.issues_revision = revision;
+        self.issues = self.analyzer.diagnostics(self.active());
+        self.issues.extend(self.live.issues().cloned());
+        self.first_compiler_issue = self.issues.len();
+        self.issues.extend(self.compiler_issues.iter().cloned());
+    }
+
+    pub(super) fn build_path(&self) -> Option<PathBuf> {
+        self.project
+            .main_tex
+            .clone()
+            .or_else(|| self.buffers[0].path.clone())
+    }
+
+    pub(super) fn resolve_document(&mut self) {
+        let document = &self.buffers[0];
+        self.project.main_tex = document
+            .path
+            .as_deref()
+            .filter(|p| crate::project::tex(p) || bibliography(p))
+            .map(|p| {
+                crate::project::resolve_source(
+                    p,
+                    self.project.project_root.as_deref(),
+                    self.project.manual_main_tex.as_deref(),
+                    (!bibliography(p))
+                        .then(|| document.rope().to_string())
+                        .as_deref(),
+                )
+            });
+    }
+}
