@@ -1141,9 +1141,13 @@ fn run_steps(
     };
     let tikz = !cache.tools.hosted && inputs.tikz && steps.iter().any(engine);
     let mut tikz_announced = false;
-    for (i, step) in steps.iter().enumerate() {
+    let backends = ["biber", "bibtex"].map(|program| CompileStep {
+        program: program.into(),
+        args: vec!["%DOC_NO_EXT%".into()],
+    });
+    for (i, mut step) in steps.iter().enumerate() {
         let tex = engine(step);
-        let tool = program(step);
+        let mut tool = program(step);
         if first && (tex || tool == "latexmk") {
             bibliography::prepare(&output, &inputs, tex)?;
             let has_backend = steps
@@ -1153,12 +1157,13 @@ fn run_steps(
                 bibliography::hide_project_copy(&output, &inputs, &cache.source)?;
             }
         }
-        let biber = tool == "biber" && !step.args.iter().any(|arg| arg == "--tool");
-        if biber || tool == "bibtex" {
-            let optional = biber && optimized && !first && !inputs.biblatex && !inputs.bibliography;
-            if !bibliography::preflight(&output, &tool, optional)? {
+        let is_backend =
+            tool == "bibtex" || tool == "biber" && !step.args.iter().any(|arg| arg == "--tool");
+        if is_backend {
+            // The document decides. A recipe made for another one still works.
+            let Some(needed) = bibliography::backend(&output)? else {
                 emit(Progress::Line(
-                    "Skipping Biber because this document has no bibliography.".into(),
+                    "This document has no bibliography to process.".into(),
                 ));
                 emit(Progress::Skipped(
                     i + 1,
@@ -1166,7 +1171,25 @@ fn run_steps(
                     format!("{} (no bibliography)", step.program),
                 ));
                 continue;
+            };
+            if needed != tool {
+                emit(Progress::Line(format!(
+                    "This document needs {needed}, not {tool}. Running {needed}."
+                )));
+                step = backends.iter().find(|step| step.program == needed).unwrap();
+                tool = needed.into();
             }
+        }
+        if tool == "makeindex" && !output.with_extension("idx").is_file() {
+            emit(Progress::Skipped(
+                i + 1,
+                steps.len(),
+                format!("{} (no index)", step.program),
+            ));
+            continue;
+        }
+        let biber = is_backend && tool == "biber";
+        if is_backend {
             if optimized
                 && biber
                 && !first
@@ -1496,7 +1519,7 @@ pub fn start(
     control: Control,
     automatic: bool,
 ) -> Receiver<Progress> {
-    let config = config.clone();
+    let mut config = config.clone();
     let (send, result) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -1505,6 +1528,7 @@ pub fn start(
             ctx.request_repaint();
         };
         let started = std::time::Instant::now();
+        super::detect::settle(&mut config, &cache.source);
         let outcome =
             if let Some(_lease) = Lease::acquire(cache.root.as_deref().unwrap_or(&cache.source)) {
                 controlled(&control, &cache, &config, &emit)

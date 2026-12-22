@@ -131,7 +131,8 @@ indent_width = 4
 # Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
 tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
 tex_custom_bin_dir = ""
-active_recipe = "LuaLaTeX"
+log_hide_user = true # changed in the log itself
+active_recipe = "auto" # auto reads the document; or the name of a recipe, or last_used
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
 always_on_top = false
@@ -364,7 +365,7 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
         || recipes.iter().enumerate().any(|(i, r)| {
             r.name.trim().is_empty()
                 || r.options.len() > 1
-                || r.name == "last_used"
+                || matches!(r.name.as_str(), "last_used" | AUTO_RECIPE)
                 || recipes[..i].iter().any(|other| other.name == r.name)
                 || r.steps.is_empty()
                 || r.steps.iter().any(|step| step.program.trim().is_empty())
@@ -375,9 +376,11 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
     Ok(recipes)
 }
 
-const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used and at least one step with balanced quotes. Options can contain either optimized or draft.";
+const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used or auto and at least one step with balanced quotes. Options can contain either optimized or draft.";
 
 // Preset names are also stable identifiers in existing configuration files.
+/// Not a recipe: the document is read before each build to make one.
+pub const AUTO_RECIPE: &str = "auto";
 pub const LUA_RECIPE: &str = "LuaLaTeX";
 const BIBER_RECIPE: &str = "LuaLaTeX + Biber";
 const TECTONIC_RECIPE: &str = "Tectonic";
@@ -644,6 +647,7 @@ pub struct Config {
     pub always_on_top_indicator: PinIndicator,
     pub project_tree_side: PaneSide,
     pub pdf_viewer_side: PaneSide,
+    pub log_hide_user: bool,
     pub active_recipe: String,
     pub last_used_recipe: String,
     #[serde(skip_serializing)]
@@ -808,6 +812,7 @@ impl Default for Config {
             always_on_top_indicator: PinIndicator::Glow,
             project_tree_side: PaneSide::Left,
             pdf_viewer_side: PaneSide::Right,
+            log_hide_user: true,
             last_used_recipe: LUA_RECIPE.into(),
             active_recipe: LUA_RECIPE.into(),
             recipes: recipe_presets(),
@@ -1250,9 +1255,25 @@ impl Config {
             .or_else(|| self.recipes.iter().find(|r| r.name == LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
+    /// Runs with this recipe from now on.
+    pub fn choose_recipe(&mut self, name: &str) {
+        if self.active_recipe == "last_used" && name != AUTO_RECIPE {
+            self.last_used_recipe = name.into();
+        } else {
+            self.active_recipe = name.into();
+        }
+    }
+    /// What the run button says it will use.
+    pub fn recipe_label(&self) -> &str {
+        if self.active_recipe == AUTO_RECIPE {
+            crate::i18n::tr("Automatic")
+        } else {
+            &self.selected_recipe().name
+        }
+    }
     pub fn install_recipes(&mut self, recipes: Vec<CompileRecipe>) {
         self.recipes = recipes;
-        if self.active_recipe != "last_used" {
+        if !matches!(self.active_recipe.as_str(), "last_used" | AUTO_RECIPE) {
             self.active_recipe = self.selected_recipe().name.clone();
         }
     }

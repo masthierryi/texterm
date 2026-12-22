@@ -2,10 +2,45 @@ use super::widgets;
 use crate::{
     editor::linter::Diagnostic,
     editor::{buffer::DocumentBuffer, folding::Projection},
-    i18n::Strings,
+    i18n::{Strings, tr},
     theme::Palette,
 };
 use egui::{Ui, pos2};
+
+/// The log with the folder of the user as `~`: it is what people paste when
+/// they ask for help, and it carries their name.
+#[derive(Default)]
+struct Mask;
+type Masked = egui::cache::FrameCache<std::sync::Arc<str>, Mask>;
+impl egui::cache::ComputerMut<&str, std::sync::Arc<str>> for Mask {
+    fn compute(&mut self, log: &str) -> std::sync::Arc<str> {
+        let home = std::env::home_dir().unwrap_or_default();
+        hide_home(log, &home.to_string_lossy()).into()
+    }
+}
+
+fn hide_home(log: &str, home: &str) -> String {
+    static FOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        // Other forms of it, such as the short names of Windows.
+        regex::Regex::new(r#"(?i)(?:\b[a-z]:)?[\\/](?:users|home)[\\/][^\\/\s"'()]+"#).unwrap()
+    });
+    let mut text = log.to_owned();
+    if home.len() > 3 {
+        for form in [home.to_owned(), home.replace('\\', "/")] {
+            text = text.replace(&form, "~");
+        }
+    }
+    FOLDER.replace_all(&text, "~").into_owned()
+}
+
+#[test]
+fn the_log_does_not_carry_the_name_of_the_user() {
+    let log = "(C:/Users/José Ção/tese/main.tex \"C:\\Users\\José Ção\\a b.tex\" C:\\Users\\JOSÇÃ~1\\x /home/ana/y.tex)";
+    assert_eq!(
+        hide_home(log, "C:\\Users\\José Ção"),
+        "(~/tese/main.tex \"~\\a b.tex\" ~\\x ~/y.tex)"
+    );
+}
 
 pub fn panel(
     ui: &mut Ui,
@@ -13,10 +48,18 @@ pub fn panel(
     s: &Strings,
     config: &crate::config::Config,
     compiler: &mut bool,
+    hide_user: &mut bool,
     output: (&str, &str),
     base: Option<&std::path::Path>,
 ) -> (bool, Option<Diagnostic>) {
     let (log, summary) = output;
+    let log: std::sync::Arc<str> = if *compiler && *hide_user {
+        ui.memory_mut(|m| m.caches.cache::<Masked>().get(log).clone())
+    } else if *compiler {
+        log.into()
+    } else {
+        "".into()
+    };
     let p = crate::theme::palette(config);
     let mut selected = None;
     let count = items.iter().filter(|d| d.compiler).count();
@@ -44,6 +87,13 @@ pub fn panel(
             if widgets::tool_text(ui, config, &s.copy_log).clicked() {
                 ui.ctx().copy_text(format!("{summary}\n{log}"));
             }
+            let tip = "Shows your folder as ~ in the log, also when copying";
+            if widgets::tab(ui, p, tr("Hide my name"), *hide_user)
+                .on_hover_text(tr(tip))
+                .clicked()
+            {
+                *hide_user = !*hide_user;
+            }
         } else if widgets::tool_text(ui, config, &s.copy_all).clicked() {
             ui.ctx().copy_text(
                 items
@@ -65,7 +115,7 @@ pub fn panel(
         .show(ui, |ui| {
             if *compiler {
                 ui.add(
-                    egui::Label::new(egui::RichText::new(log).monospace())
+                    egui::Label::new(egui::RichText::new(&*log).monospace())
                         .extend()
                         .selectable(true),
                 );
@@ -246,6 +296,7 @@ fn diagnostic_click_nested_unicode() {
                     std::slice::from_ref(&d),
                     &Strings::default(),
                     &Default::default(),
+                    &mut false,
                     &mut false,
                     ("", ""),
                     None,

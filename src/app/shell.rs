@@ -174,8 +174,11 @@ impl Texterm {
             ui.add_space(8.);
             ui.add_enabled_ui(is_tex, |ui| {
                 let is_running = self.build.is_some();
-                if !is_running && !c.inline_preview && bar.width() > ROOM_FOR_EXTRAS {
-                    button(ui, "draft", Action::DraftRun, false);
+                if !c.inline_preview && bar.width() > ROOM_FOR_EXTRAS {
+                    // It stays while running, so Stop is where Run was.
+                    ui.add_enabled_ui(!is_running, |ui| {
+                        button(ui, "draft", Action::DraftRun, false);
+                    });
                 }
                 let tip = if is_running {
                     "Stop".to_owned()
@@ -186,7 +189,7 @@ impl Texterm {
                     chosen.set(Some(Action::Compile));
                 }
                 if bar.width() > ROOM_FOR_RECIPE {
-                    let name = &c.selected_recipe().name;
+                    let name = c.recipe_label();
                     let names = shell::name_button(ui, c, None, name, false, 190.)
                         .on_hover_text(&self.strings.run_recipe);
                     let (action, picked, _) =

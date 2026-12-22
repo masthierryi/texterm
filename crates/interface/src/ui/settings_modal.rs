@@ -1608,7 +1608,10 @@ fn latex(
                 );
             });
         }
-        let mut items = vec![("last_used", s.last_used.as_str())];
+        let mut items = vec![
+            ("last_used", s.last_used.as_str()),
+            (crate::config::AUTO_RECIPE, "Automatic"),
+        ];
         items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
         let items: Vec<_> = items
             .into_iter()
@@ -1621,10 +1624,12 @@ fn latex(
             &items,
             items
                 .iter()
-                .position(|(id, _)| id == crate::config::LUA_RECIPE),
+                .position(|(id, _)| id == crate::config::AUTO_RECIPE),
             |i| {
                 if i == 0 {
                     "Reuse the last compilation recipe.".into()
+                } else if i == 1 {
+                    "Reads the document to choose the engine and the bibliography program.".into()
                 } else {
                     format!("Compile with the {} recipe.", items[i].1)
                 }
