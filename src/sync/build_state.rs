@@ -16,7 +16,13 @@ const AUX: &[&str] = &[
     "aux", "toc", "lof", "lot", "bbl", "bcf", "blg", "out", "idx", "ind", "nav", "snm",
 ];
 
-fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
+const CANCELLED: &[&str] = &["aux", "bbl", "bcf", "fdb_latexmk", "fls"];
+
+fn visit(
+    dir: &Path,
+    extensions: &[&str],
+    f: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -27,11 +33,12 @@ fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> io::Result<()>) -> io::Result<
                     .file_name()
                     .eq_ignore_ascii_case(std::ffi::OsStr::new(s))
             }) {
-                visit(&path, f)?;
+                visit(&path, extensions, f)?;
             }
         } else if kind.is_file()
             && path.extension().is_some_and(|e| {
-                AUX.iter()
+                extensions
+                    .iter()
                     .any(|s| e.eq_ignore_ascii_case(std::ffi::OsStr::new(s)))
             })
         {
@@ -54,7 +61,7 @@ impl Sidecar {
         fs::create_dir_all(&state)?;
         let backup = (!clean).then(|| tempfile::tempdir_in(state)).transpose()?;
         let mut files = BTreeMap::new();
-        visit(root, &mut |path| {
+        visit(root, AUX, &mut |path| {
             let Some(dir) = &backup else {
                 return fs::remove_file(path);
             };
@@ -73,6 +80,20 @@ impl Sidecar {
 
     pub fn commit(&mut self) {
         self.backup = None;
+    }
+
+    // The cancelled run cannot safely reuse even a complete-looking Biber
+    // or latexmk state. Do not run normal failure rollback over these files.
+    pub fn cancel(&mut self) -> io::Result<()> {
+        self.commit();
+        let mut error = None;
+        visit(&self.root, CANCELLED, &mut |file| {
+            if let Err(e) = fs::remove_file(file) {
+                error = Some(e);
+            }
+            Ok(())
+        })?;
+        error.map_or(Ok(()), Err)
     }
 
     fn restore(&self, dir: &Path) {
@@ -97,7 +118,7 @@ impl Sidecar {
                 cleanup_truncated(&dest, *size);
             }
         }
-        let _ = visit(&self.root, &mut |p| {
+        let _ = visit(&self.root, AUX, &mut |p| {
             if !self.files.contains_key(p.strip_prefix(&self.root).unwrap()) {
                 // An empty new file has no pre-run copy to restore.
                 cleanup_truncated(p, 1);
@@ -203,6 +224,64 @@ pub(crate) fn active(root: &Path) -> Option<(Sources, bool)> {
     Some((serde_json::from_slice(&data).ok()?, build.has_errors))
 }
 
+// A viewer can still be reading the previous pair when the worker commits.
+// Defer retirement until the UI has released that pair, including its map.
+static VIEWED: Mutex<BTreeMap<PathBuf, (usize, bool)>> = Mutex::new(BTreeMap::new());
+
+pub(crate) struct Revision {
+    pub main: PathBuf,
+    pub dir: PathBuf,
+}
+
+impl Revision {
+    pub fn open(main: &Path) -> Option<Self> {
+        let root = crate::compiler::runner::build_directory(main).ok()?;
+        Self::pin(main, &root)
+    }
+
+    fn pin(main: &Path, root: &Path) -> Option<Self> {
+        let mut viewed = VIEWED.lock().unwrap();
+        let state = root.join(STATE);
+        let dir = state.join(&Pointers::read(&state)?.active().id);
+        if !dir.join("document.pdf").is_file() || !dir.join("synctex.gz").is_file() {
+            return None;
+        }
+        viewed.entry(dir.clone()).or_default().0 += 1;
+        Some(Self {
+            main: main.into(),
+            dir,
+        })
+    }
+
+    pub fn pdf(&self) -> PathBuf {
+        self.dir.join("document.pdf")
+    }
+
+    pub fn root(&self) -> &Path {
+        self.dir.parent().unwrap().parent().unwrap()
+    }
+
+    pub fn sources(&self) -> io::Result<Sources> {
+        Ok(serde_json::from_slice(&fs::read(
+            self.dir.join("sources.json"),
+        )?)?)
+    }
+}
+
+impl Drop for Revision {
+    fn drop(&mut self) {
+        let mut viewed = VIEWED.lock().unwrap();
+        let (count, retired) = viewed.get_mut(&self.dir).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            if *retired {
+                remove_pair(&self.dir);
+            }
+            viewed.remove(&self.dir);
+        }
+    }
+}
+
 pub(crate) fn viewer(main: &Path) -> Option<PathBuf> {
     let root = crate::compiler::runner::build_directory(main).ok()?;
     let path = root
@@ -261,7 +340,7 @@ pub(crate) fn shutdown() {
 }
 fn retire(path: PathBuf, remove: impl FnOnce(&Path) -> io::Result<()>) {
     if let Err(e) = remove(&path)
-        && e.raw_os_error() == Some(32)
+        && (e.raw_os_error() == Some(32) || e.kind() == io::ErrorKind::PermissionDenied)
     {
         LOCKED.lock().unwrap().push(path);
     }
@@ -291,20 +370,34 @@ fn prune(state: &Path, keep: &Pointers) {
             continue;
         }
         let dir = entry.path();
-        for name in ["sources.json", "synctex.gz"] {
-            let _ = fs::remove_file(dir.join(name));
+        if let Some((_, retired)) = VIEWED.lock().unwrap().get_mut(&dir) {
+            *retired = true;
+        } else {
+            remove_pair(&dir);
         }
-        retire(dir.join("document.pdf"), |p| fs::remove_file(p));
-        let _ = fs::remove_dir(dir);
     }
+}
+
+fn remove_pair(dir: &Path) {
+    for name in ["sources.json", "synctex.gz"] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    retire(dir.join("document.pdf"), |p| fs::remove_file(p));
+    let _ = fs::remove_dir(dir);
 }
 
 // Publication needs a complete gzip stream and trailer, not a full V2 node
 // index. Input names can use the engine's native encoding on Windows.
 /// Read only a complete, bounded pair from the private host job directory.
 pub(crate) fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
-    let pdf = output.with_extension("pdf");
-    let map = output.with_extension("synctex.gz");
+    checked_pair(
+        output.with_extension("pdf"),
+        output.with_extension("synctex.gz"),
+        cap,
+    )
+}
+
+pub(crate) fn checked_pair(pdf: PathBuf, map: PathBuf, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut remaining = cap;
     for path in [&pdf, &map] {
         let meta = path.symlink_metadata()?;
@@ -339,9 +432,13 @@ pub(crate) fn install_guest(
     let output = directory.join(main.file_name().ok_or(io::ErrorKind::InvalidInput)?);
     fs::write(output.with_extension("pdf"), pdf)?;
     fs::write(output.with_extension("synctex.gz"), map)?;
-    Publication::prepare(&output, main, sources, false, false)?
+    if let Some(warning) = Publication::prepare(&output, main, sources, false, false)?
         .ok_or(io::ErrorKind::InvalidData)?
-        .commit()
+        .commit()?
+    {
+        eprintln!("{warning}");
+    }
+    Ok(())
 }
 
 fn valid_map(path: &Path) -> io::Result<bool> {
@@ -463,6 +560,8 @@ impl Replacement {
 pub(crate) struct Publication {
     generation: TempDir,
     aliases: Vec<Replacement>,
+    project_pdf: PathBuf,
+    copy: io::Result<tempfile::NamedTempFile>,
     pointers: Pointers,
     metadata: tempfile::NamedTempFile,
 }
@@ -518,8 +617,14 @@ impl Publication {
                 true,
             )?,
             Replacement::stage(&viewed, output.with_extension("viewer.pdf"), true)?,
-            Replacement::stage(&viewed, source.with_extension("pdf"), false)?,
         ];
+        // An external reader may deny replacement. Stage on the project
+        // volume, but never put this export in the cache transaction.
+        let project_pdf = source.with_extension("pdf");
+        let copy = crate::config::stage_file(&project_pdf, |file| {
+            io::copy(&mut fs::File::open(viewed)?, file)?;
+            Ok(())
+        });
         let metadata = crate::config::stage_file(&state.join("pointers.json"), |file| {
             serde_json::to_writer(file, &pointers)?;
             Ok(())
@@ -527,11 +632,13 @@ impl Publication {
         Ok(Some(Self {
             generation,
             aliases,
+            project_pdf,
+            copy,
             pointers,
             metadata,
         }))
     }
-    pub fn commit(self) -> io::Result<()> {
+    pub fn commit(self) -> io::Result<Option<String>> {
         let state = self.generation.path().parent().unwrap().to_owned();
         let mut applied = 0;
         let result = (|| {
@@ -542,7 +649,7 @@ impl Publication {
             self.metadata
                 .persist(state.join("pointers.json"))
                 .map_err(|e| e.error)?;
-            Ok(())
+            Ok::<_, io::Error>(())
         })();
         if result.is_err() {
             for alias in self.aliases[..applied].iter().rev() {
@@ -552,7 +659,17 @@ impl Publication {
             let _ = self.generation.keep();
             prune(&state, &self.pointers);
         }
-        result
+        result?;
+        Ok(self
+            .copy
+            .and_then(|file| file.persist(&self.project_pdf).map_err(|e| e.error))
+            .err()
+            .map(|e| {
+                format!(
+                    "Warning: could not update {}: {e}",
+                    self.project_pdf.display()
+                )
+            }))
     }
 }
 
@@ -592,6 +709,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn versioned_swap_waits_for_viewer_and_survives_copy_failure() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = project.path().join("cache");
+        fs::create_dir(&root)?;
+        let source = project.path().join("ç ã é 🙂.tex");
+        let output = root.join(source.file_name().unwrap());
+        let run = |text| -> io::Result<_> {
+            fs::write(&source, text)?;
+            pair(&output, text)?;
+            let mut sources = Sources::default();
+            sources.capture(&source, text);
+            Publication::prepare(&output, &source, &sources, false, false)?
+                .unwrap()
+                .commit()
+        };
+        assert!(run("first")?.is_none());
+        let old = Revision::pin(&source, &root).unwrap();
+        let previous = old.pdf();
+        let project_pdf = source.with_extension("pdf");
+        #[cfg(windows)]
+        let _reader = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&project_pdf)?
+        };
+        #[cfg(not(windows))]
+        {
+            fs::remove_file(&project_pdf)?;
+            fs::create_dir(&project_pdf)?;
+        }
+        assert!(run("second")?.is_some());
+        let current = Revision::pin(&source, &root).unwrap();
+        assert_ne!(previous, current.pdf());
+        assert!(previous.exists());
+        for (revision, text) in [(&old, "first"), (&current, "second")] {
+            let index = crate::compiler::synctex::Index::load_revision(revision, None)?;
+            assert_eq!(index.sources.get(&source).unwrap().text, text);
+        }
+        drop(old);
+        assert!(!previous.exists());
+        assert!(current.pdf().exists());
+        assert!(current.dir.join("synctex.gz").exists());
+        Ok(())
+    }
+
+    #[test]
     fn nonstopmode_current_and_last_clean_stay_paired_and_bounded() -> io::Result<()> {
         let project = tempfile::tempdir()?;
         let root = project.path().join("cache");
@@ -607,6 +772,7 @@ pub(crate) mod tests {
             Publication::prepare(&output, &source, &sources, errors, prefer)?
                 .unwrap()
                 .commit()
+                .map(|_| ())
         };
         run("clean", false, false)?;
         let clean = Pointers::read(&state).unwrap().current.id;

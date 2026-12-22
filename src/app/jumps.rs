@@ -1,7 +1,7 @@
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::sync::{
-    Candidate, PrecisionLevel, SourceChar, SyncEngineMode, SyncIndex, SyncResult, aligner::Aligner,
+    Candidate, PrecisionLevel, SyncEngineMode, SyncIndex, SyncResult, aligner::Aligner,
     normalize_source_lf, paths, pdf_words::folded_key, projector,
 };
 use std::ops::Range;
@@ -19,8 +19,51 @@ struct Review {
     sources: std::collections::BTreeMap<PathBuf, ropey::Rope>,
 }
 
-// Clean dev exact spans scored >= 0.717. A fuzzy anchor tops out at 0.70.
-const HIGH_CONFIDENCE: f32 = 0.71;
+#[test]
+fn sync_routes_use_legacy_forward_and_selected_inverse() -> io::Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let main = dir.path().join("main.tex");
+    fs::write(&main, "ç ã é 🙂\nalpha beta")?;
+    let mut map = flate2::write::GzEncoder::new(
+        fs::File::create(main.with_extension("synctex.gz"))?,
+        flate2::Compression::fast(),
+    );
+    writeln!(
+        map,
+        "Input:1:./main.tex\nUnit:1\nMagnification:1000\n{{2\nx1,2,1:11162458,8865054\n}}2"
+    )?;
+    map.finish()?;
+    let ctx = Context::default();
+    for mode in [SyncEngineMode::Legacy, SyncEngineMode::V2] {
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config {
+                sync_engine: mode,
+                pdf_viewer_enabled: true,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Tex)?;
+        // Only the legacy map exists. A V2 lookup needs the absent PDF.
+        app.sync_forward(main.clone(), 9);
+        assert!(app.pdf.as_ref().unwrap().review.is_none());
+        let target = app
+            .sync_index(None)
+            .unwrap()
+            .forward(&main, 1, 0, 10, "alpha".into())
+            .unwrap();
+        app.sync_inverse(target, &ctx);
+        assert_eq!(
+            app.pdf.as_ref().unwrap().review.is_some(),
+            mode == SyncEngineMode::V2
+        );
+    }
+    Ok(())
+}
 
 fn source_span(source: &str, range: Range<usize>, clicked: &str) -> Range<usize> {
     if !range.is_empty() {
@@ -78,70 +121,30 @@ impl Texterm {
         self.pdf.as_mut().unwrap().set_source(Some(main.clone()));
         self.jumps.review = None;
         let broken = self.jumps.failed.as_ref() == Some(&main);
-        if self.config.sync_engine == SyncEngineMode::Legacy {
-            self.sync_index(None);
-            let Some((target, stale, errors)) = self.sync_index.as_ref().and_then(|(root, map)| {
-                if root != &main {
-                    return None;
-                }
-                let b = self
-                    .buffers
-                    .iter()
-                    .find(|b| b.path.as_ref() == Some(&path))?;
-                let dest = crate::sync::legacy_forward(map, b, synctex::word_at(b, index)?)?;
-                Some((
-                    dest,
-                    map.stale_for(&path) || b.dirty,
-                    broken || map.has_errors,
-                ))
-            }) else {
-                self.sync_warning("No PDF match");
-                return;
-            };
-            let pdf = self.pdf.as_mut().unwrap();
-            pdf.navigate(Some(main), target);
-            pdf.subtle = true;
-            pdf.review = indicator(stale, errors, false).map(|m| (m.into(), vec![]));
-            return;
-        }
-        let found = (|| {
+        // Both modes use SyncTeX source coordinates for forward search.
+        self.sync_index(None);
+        let Some((target, stale, errors)) = self.sync_index.as_ref().and_then(|(root, map)| {
+            if root != &main {
+                return None;
+            }
             let b = self
                 .buffers
                 .iter()
                 .find(|b| b.path.as_ref() == Some(&path))?;
-            let pos = normalize_source_lf(&b.rope().to_string())
-                .1
-                .from_editor_char_offset(index)?;
-            let engine = Aligner::load(&main, &self.buffers).ok()?;
-            let hit = engine.forward(&path, SourceChar(pos))?;
-            let page = engine.page(hit.page)?;
-            let point = page.center(hit.quads.first()?);
-            let quads = hit
-                .quads
-                .iter()
-                .map(|q| page.normalized_rect(q))
-                .collect::<Vec<_>>();
+            let dest = crate::sync::legacy_forward(map, b, synctex::word_at(b, index)?)?;
             Some((
-                Destination {
-                    page: hit.page,
-                    point,
-                    word: String::new(),
-                    neighbors: Default::default(),
-                },
-                quads,
-                hit,
+                dest,
+                map.stale_for(&path) || b.dirty,
+                broken || map.has_errors,
             ))
-        })();
-        let Some((target, quads, hit)) = found else {
+        }) else {
             self.sync_warning("No PDF match");
             return;
         };
         let pdf = self.pdf.as_mut().unwrap();
         pdf.navigate(Some(main), target);
-        pdf.subtle = broken || hit.is_stale || hit.confidence < HIGH_CONFIDENCE;
-        pdf.review =
-            indicator(hit.is_stale, broken || hit.has_errors, false).map(|m| (m.into(), vec![]));
-        pdf.quads = quads;
+        pdf.subtle = true;
+        pdf.review = indicator(stale, errors, false).map(|m| (m.into(), vec![]));
     }
 
     pub(super) fn sync_inverse(&mut self, mut target: Destination, ctx: &Context) {
@@ -184,11 +187,12 @@ impl Texterm {
                 mode.resolve(map, &target, &self.buffers, Some(&main), broken)
             }
             SyncEngineMode::V2 => {
-                let Ok(engine) = Aligner::load_page(
+                let Ok(engine) = Aligner::load_viewed(
                     &main,
                     &self.buffers,
-                    target.page,
+                    Some(target.page),
                     self.project.project_root.as_deref(),
+                    self.viewed_revision(&main),
                 ) else {
                     self.sync_warning("PDF or source unavailable");
                     return;
@@ -313,7 +317,11 @@ impl Texterm {
             self.viewer.selected = None;
         }
         let (source, map) = normalize_source_lf(&self.buffers[0].rope().to_string());
-        let range = source_span(&source, range, clicked);
+        let range = if self.config.sync_engine == SyncEngineMode::V2 {
+            source_span(&source, range, clicked)
+        } else {
+            range
+        };
         if let (Some(a), Some(b)) = (
             map.to_editor_char_offset(range.start),
             map.to_editor_char_offset(range.end),
@@ -460,6 +468,10 @@ fn ambiguous_stale_click_jumps_first_and_keeps_only_alternatives() {
         app.follow_hit(file.clone(), hit.clone(), "different", &ctx);
         assert_eq!(app.active().selected(), 9..9);
         hit.char_end = hit.char_start;
+        app.config.sync_engine = SyncEngineMode::Legacy;
+        app.follow_hit(file.clone(), hit.clone(), "um", &ctx);
+        assert_eq!(app.active().selected(), 9..9);
+        app.config.sync_engine = SyncEngineMode::V2;
         app.follow_hit(file.clone(), hit.clone(), "um", &ctx);
         assert_eq!(app.active().selected(), 9..11);
     }
@@ -529,7 +541,7 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
         let mut run = |app: &mut Texterm, events| {
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100., 700.))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
                     events,
                     ..Default::default()
                 },
@@ -572,18 +584,39 @@ fn closed_child_and_review_click_keep_selection_focus_and_undo() {
         let _ = run(&mut app, vec![]);
         check(&app, first);
 
-        // Return to the parent, then use the real overlay button to switch
+        // Return to the parent, then use the status strip button to switch
         // back to the existing folded child on a PDF click frame.
         app.buffers[0].collapsed.insert(1);
         assert!(app.open_project_file(main.clone()));
         assert!(app.active().selected().is_empty());
         let out = run(&mut app, vec![]);
         let canvas = ctx.read_response(PdfView::id()).unwrap().rect;
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t)
+                    if t.pos.y >= canvas.bottom() - 1. && t.pos.x >= canvas.left() =>
+                {
+                    Some((t.pos.x, t.galley.text()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!labels.iter().any(|(_, text)| text.contains("main.pdf")));
+        assert!(
+            labels
+                .iter()
+                .any(|(x, text)| text.ends_with('%') && labels.iter().any(|(other, _)| other > x)),
+            "{labels:?}"
+        );
         let pos = out
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "2" && canvas.contains(t.pos) => {
+                egui::Shape::Text(t)
+                    if t.galley.text() == "2" && t.pos.y >= canvas.bottom() - 1. =>
+                {
                     Some(t.pos + t.galley.size() * 0.5)
                 }
                 _ => None,

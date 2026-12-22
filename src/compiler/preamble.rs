@@ -284,7 +284,7 @@ pub(super) fn prepare(
             let temp = tempfile::TempPath::try_from_path(path.with_extension("fmt.tmp"))?;
             fs::rename(generated, &temp)?;
             let state = control.0.lock().unwrap();
-            if state.cancelled {
+            if state.dirty_after_cancel {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             temp.persist(&path).map_err(|e| e.error)?;

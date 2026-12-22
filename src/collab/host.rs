@@ -453,6 +453,17 @@ async fn serve(
                     }
                     continue;
                 }
+                if let Some(data) = command.strip_prefix("PUBLISH_SAVED ") {
+                    let (main, id): (PathBuf, String) = serde_json::from_str(data)?;
+                    let host = server.clone();
+                    sessions.spawn(async move {
+                        if let Err(error) = host.publish_saved(main, id).await {
+                            eprintln!("Could not share saved build: {error}");
+                        }
+                        Ok(())
+                    });
+                    continue;
+                }
                 if let Some(data) = command.strip_prefix("SAVE ") {
                     reply(if server.save_project_file(&root, data).is_ok() { "OK SAVE" } else { "ERROR SAVE" })?;
                     continue;

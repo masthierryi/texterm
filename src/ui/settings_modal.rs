@@ -989,13 +989,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 toggle(ui, "On focus lost", &mut c.auto_save_on_focus_lost);
             });
         }
-        toggles(
-            ui,
-            vec![
-                (&s.compile_on_save, &mut c.compile_on_save),
-                (&s.remember, &mut c.remember_project_state),
-            ],
-        );
+        toggle(ui, &s.remember, &mut c.remember_project_state);
     });
     card(ui, &p, &s.discovery, |ui| {
         toggles(
@@ -1553,7 +1547,11 @@ fn latex(
                 }
             },
         );
-        toggle(ui, &s.compile_on_save, &mut c.compile_on_save);
+        if visible(ui, &s.compile_on_save) {
+            hover_row(ui, |ui| {
+                super::widgets::auto_compile(ui, s, &mut c.auto_compile_on_save, c.auto_save)
+            });
+        }
     });
     card(ui, &p, &s.draft_options, |ui| {
         toggles(
@@ -1700,7 +1698,7 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                     if i == 0 {
                         "Use the original SyncTeX mapping engine."
                     } else {
-                        "Use the updated SyncTeX mapping engine."
+                        "Use Legacy for source to PDF and V2 for PDF to source."
                     }
                     .into()
                 },
@@ -1715,10 +1713,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                     &mut c.synctex_focus_editor,
                 ),
                 (&s.invert_colors, &mut c.pdf_invert_colors),
-                (
-                    "Show last clean PDF on compilation errors",
-                    &mut c.pdf_last_clean_on_error,
-                ),
             ],
         );
 

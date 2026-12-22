@@ -63,6 +63,7 @@ enum Download {
     Asset(String, String),
 }
 enum Request {
+    Publish(PathBuf, String),
     Asset(String, String),
     Rotate,
     Open(PathBuf),
@@ -614,7 +615,10 @@ async fn session(
                                 match notice{
                                     Notice::PdfReady(ready) if ready.build_version>latest=>{
                                         latest=ready.build_version;
-                                        let _=downloads.send(Download::Build(ready));
+                                        // The host already holds this exact local generation.
+                                        if guest_link.is_some() || ready.root_prefix != super::bundle::SAVED_ROOT {
+                                            let _=downloads.send(Download::Build(ready));
+                                        }
                                     }
                                     Notice::SourceChanged(seq)=>{let _=events.send(Event::Sequence(seq));}
                                     _=>{}
@@ -669,6 +673,7 @@ async fn session(
                             rotate = true;
                             continue 'credentials;
                         }
+                        Some(Request::Publish(main, id)) => writeln!(input, "PUBLISH_SAVED {}", serde_json::to_string(&(main, id))?)?,
                         Some(Request::Open(path)) => writeln!(input, "OPEN {}", serde_json::to_string(&path)?)?,
                         Some(Request::Confirm(id, allow)) => {
                             let verdict = if allow { "allow" } else { "deny" };
@@ -862,12 +867,37 @@ impl Collaboration {
         };
         s.presence.visible(file.key(), b)
     }
+    #[cfg(test)]
+    pub(crate) fn test_guest(&mut self, root: &Path) {
+        let mut server = Server::new(
+            root,
+            tokio::sync::oneshot::channel().0,
+            channel::unbounded_channel().0,
+            mpsc::channel().1,
+        );
+        server.guest = true;
+        server.compile = true;
+        self.server = Some(server);
+    }
+
     pub(crate) fn guest(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.guest)
     }
     pub(crate) fn uses_host_compile(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.compile)
     }
+    pub(crate) fn publish_saved(&mut self, revision: &crate::sync::build_state::Revision) {
+        if let Some(server) = self.server.as_mut().filter(|s| s.compile && !s.guest)
+            && let Some(id) = revision.dir.file_name().and_then(|s| s.to_str())
+        {
+            server.installed = None;
+            server.compile_error = None;
+            let _ = server
+                .requests
+                .send(Request::Publish(revision.main.clone(), id.into()));
+        }
+    }
+
     pub(crate) fn request_compile(&mut self) -> bool {
         let Some(s) = self.server.as_mut().filter(|s| s.compile) else {
             return false;
@@ -1271,6 +1301,9 @@ impl Collaboration {
             .is_some_and(|s| path.starts_with(&s.root))
     }
     pub(crate) fn save_buffer(&mut self, path: &Path, b: &DocumentBuffer) -> io::Result<()> {
+        if self.guest() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         if !crate::project::tex(path) || b.shared_id().is_none() && !path.try_exists()? {
             return self.save(path, b.rope().to_string());
         }

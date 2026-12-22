@@ -106,6 +106,24 @@ impl Index {
         modified(&self.map) != self.modified || modified(path) > self.modified
     }
 
+    pub(crate) fn load_revision(
+        revision: &build_state::Revision,
+        root: Option<&Path>,
+    ) -> io::Result<Self> {
+        let file = revision.dir.join("synctex.gz");
+        let stream = BufReader::new(GzDecoder::new(std::fs::File::open(&file)?));
+        // Inputs name the compiler's working directory, not the immutable pair.
+        let alias = revision
+            .root()
+            .join(revision.main.file_name().unwrap())
+            .with_extension("viewer.synctex.gz");
+        let mut index = Self::parse(stream, &revision.main, &alias, root)?;
+        index.modified = file.metadata()?.modified().ok();
+        index.map = file;
+        index.sources = revision.sources()?;
+        Ok(index)
+    }
+
     pub fn load(
         main: &Path,
         cache: Option<&super::runner::Cache>,

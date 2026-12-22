@@ -60,7 +60,7 @@ auto_save_on_focus_lost = false
 history_enabled = true
 history_interval_mins = 20
 history_max_unpinned = 200
-compile_on_save = false
+auto_compile_on_save = false
 auto_prune_build_cache = true
 draft_show_images = false
 draft_show_tikz = false
@@ -548,7 +548,8 @@ pub struct Config {
     pub image_default_width: String,
     pub image_include_caption: bool,
     pub image_include_label: bool,
-    pub compile_on_save: bool,
+    #[serde(default, alias = "compile_on_save")]
+    pub auto_compile_on_save: bool,
     pub auto_prune_build_cache: bool,
     pub draft_show_images: bool,
     pub draft_show_tikz: bool,
@@ -707,7 +708,7 @@ impl Default for Config {
             image_default_width: "0.5".into(),
             image_include_caption: true,
             image_include_label: true,
-            compile_on_save: false,
+            auto_compile_on_save: false,
             auto_prune_build_cache: true,
             draft_show_images: false,
             draft_show_tikz: false,
@@ -1071,6 +1072,22 @@ fn opacity_clamps_at_zero() {
 }
 
 #[test]
+fn auto_compile_on_save_migrates_once() {
+    assert!(!Config::parse("").unwrap().auto_compile_on_save);
+    let old = "compile_on_save = true\nauto_save = false\n";
+    let config = Config::parse(old).unwrap();
+    assert!(config.auto_compile_on_save && !config.auto_save);
+    let saved = config.update_document(old).unwrap();
+    assert!(
+        !saved
+            .parse::<toml::Table>()
+            .unwrap()
+            .contains_key("compile_on_save")
+    );
+    assert!(Config::parse(&saved).unwrap().auto_compile_on_save);
+}
+
+#[test]
 fn legacy_surfaces_and_save_triggers() {
     let legacy = Config::parse("transparent_floating_surfaces=true\nwindow_opacity=0.4").unwrap();
     assert_eq!(legacy.window_opacity, 0.4);
@@ -1424,6 +1441,7 @@ impl Config {
             .map_err(io::Error::other)?;
         for name in [
             "recipes",
+            "compile_on_save",
             "ai_inline_copilot",
             "draft_skip_images",
             "pdf_dark_invert",
@@ -1795,7 +1813,7 @@ fn scrollbar_modes_migrate_and_persist() {
         let mut c = Config::parse(&text).unwrap();
         assert_eq!(c.scrollbar_mode, mode);
         c.scrollbar_mode = "hover".into();
-        c.compile_on_save = true;
+        c.auto_compile_on_save = true;
         let updated = c.update_document(&text).unwrap();
         assert!(!updated.contains("show_scrollbar"));
         assert_eq!(Config::parse(&updated).unwrap(), c);

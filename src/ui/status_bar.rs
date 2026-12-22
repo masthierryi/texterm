@@ -166,11 +166,9 @@ pub fn actions(
     let accent = palette.accent;
     let size = c.ui_font_size;
     let modern = !super::styles::active(c).terminal_labels();
-    let outline = |ui: &mut Ui, width: f32| {
-        let width = if modern { size * 1.65 } else { width };
-        super::widgets::tool(ui, c, width - 2.)
-    };
-    if c.inline_preview {
+    let tool_width = |width: f32| (if modern { size * 1.65 } else { width }) - 2.;
+    let outline = |ui: &mut Ui, width: f32| super::widgets::tool(ui, c, tool_width(width));
+    if c.inline_preview && !running {
         let terminal = super::styles::active(c).terminal_labels();
         let width = if terminal && c.toolbar_style == "ascii" {
             // `[x] [R]`: the text indicator plus the label, cell by cell.
@@ -225,17 +223,14 @@ pub fn actions(
         }
     } else {
         for action in [Compile, DraftRun, TogglePdf] {
+            if c.inline_preview && action != Compile {
+                continue;
+            }
             let (rect, response) = if action == Compile && running {
-                // Match the combined run and recipe controls, including their gap.
-                let width = if modern {
-                    size * 1.65 * 2. - 4.
-                        + super::styles::active(c).icon_padding()
-                        + ui.spacing().item_spacing.x
-                } else {
-                    size * 3.4 - 4.
-                        + super::styles::active(c).icon_padding()
-                        + ui.spacing().item_spacing.x
-                };
+                // Match the combined run and recipe controls, which have zero spacing.
+                let width = tool_width(size * 2.05)
+                    + tool_width(size * 1.35)
+                    + super::styles::active(c).icon_padding();
                 super::widgets::tool(ui, c, width)
             } else if action == Compile {
                 let spacing = ui.spacing().item_spacing.x;
@@ -268,13 +263,22 @@ pub fn actions(
                         ui.spacing_mut().item_spacing.y = 0.;
                         let width = super::widgets::rows_width(
                             ui,
-                            c.recipes.iter().map(|r| r.name.as_str()),
+                            c.recipes
+                                .iter()
+                                .map(|r| r.name.as_str())
+                                .chain([s.compile_on_save.as_str()]),
                         ) + 12.;
                         ui.set_width(width.min(ui.ctx().content_rect().width() - 32.));
                         let current = c.selected_recipe().name.clone();
                         egui::ScrollArea::vertical()
                             .max_height(height)
                             .show(ui, |ui| {
+                                let mut armed = c.auto_compile_on_save;
+                                super::widgets::auto_compile(ui, s, &mut armed, c.auto_save);
+                                if armed != c.auto_compile_on_save {
+                                    chosen = Some(CompileOnSave);
+                                }
+                                ui.separator();
                                 for entry in &c.recipes {
                                     let selected = entry.name == current;
                                     if super::widgets::option_row(
@@ -356,9 +360,14 @@ pub fn actions(
                     "Stop".to_owned()
                 } else if action == Compile {
                     format!(
-                        "{}\n{}",
+                        "{}\n{}{}",
                         tip(action, action.label(s)),
-                        c.selected_recipe().name
+                        c.selected_recipe().name,
+                        if c.auto_compile_on_save {
+                            format!("\n✓ {}", s.compile_on_save)
+                        } else {
+                            String::new()
+                        }
                     )
                 } else {
                     tip(action, action.label(s))
@@ -371,6 +380,42 @@ pub fn actions(
     }
 
     (chosen, recipe, dropup_open)
+}
+
+#[test]
+fn stop_matches_armed_compile_and_arrow_at_800() {
+    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    for style in ["tui", "modern_gui"] {
+        let c = Config {
+            ui_style: style.into(),
+            auto_compile_on_save: true,
+            inline_preview: false,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut widths = [0.; 2];
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 600.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                for (i, running) in [false, true].into_iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = super::styles::active(&c).status_gap();
+                        let before = ui.cursor().left();
+                        actions(ui, &Strings::default(), &c, &keys, running);
+                        widths[i] = ui.cursor().left() - before;
+                    });
+                }
+            },
+        );
+        output.textures_delta.clear();
+        assert!((widths[0] - widths[1]).abs() < 0.1, "{style}: {widths:?}");
+    }
 }
 
 #[test]
@@ -427,6 +472,7 @@ fn dropup_runs_once_above_the_status_bar() {
     assert!(click(arrow).is_none());
     frame(vec![]);
     let shapes = frame(vec![]).1;
+    assert!(shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(t) if t.galley.text().contains(&s.compile_on_save))));
     for recipe in &c.recipes {
         let label = shapes
             .iter()

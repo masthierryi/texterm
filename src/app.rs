@@ -55,7 +55,7 @@ struct Build {
     steps: ui::status_bar::Steps,
     started: std::time::Instant,
     control: runner::Control,
-    cache: runner::Cache,
+    automatic: bool,
     path: PathBuf,
     result: Receiver<runner::Progress>,
 }
@@ -84,7 +84,7 @@ pub struct Texterm {
     problems_before_status_hide: Option<bool>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
-    build_cache: Option<runner::Cache>,
+    revision: Option<crate::sync::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
@@ -275,7 +275,7 @@ impl Texterm {
             problems_before_status_hide: None,
             queued_compile: None,
             build: None,
-            build_cache: None,
+            revision: None,
             jumps: Default::default(),
             sync_index: None,
             sync_highlight: None,
@@ -448,7 +448,7 @@ impl Texterm {
         if config.precompile_preamble != self.config.precompile_preamble {
             runner::clear_rejected();
         }
-        if !config.compile_on_save {
+        if !config.auto_compile_on_save {
             self.queued_compile = None;
         }
         if let Some(copilot) = &mut self.copilot {
@@ -685,7 +685,8 @@ impl Texterm {
         if let Some(git) = &mut self.git {
             git.refresh = true;
         }
-        if self.config.compile_on_save
+        if self.config.auto_compile_on_save
+            && !self.collaboration.guest()
             && let Some(path) = self.buffers[index].path.as_deref()
             && (crate::project::tex(path) || bibliography(path))
         {
@@ -699,6 +700,13 @@ impl Texterm {
                 )
             };
             if crate::project::tex(&main) {
+                // Only completed writes reach this point. A later save
+                // replaces the one pending deadline, even during cleanup.
+                if let Some(build) = &self.build
+                    && build.automatic
+                {
+                    build.control.cancel();
+                }
                 self.queued_compile = Some((
                     main,
                     std::time::Instant::now() + std::time::Duration::from_millis(800),
@@ -920,7 +928,7 @@ impl Texterm {
                 self.viewer = Default::default();
                 self.pdf = self.loaded.pdf.then(PdfView::default);
                 self.show_pdf = false;
-                self.build_cache = None;
+                self.revision = None;
                 self.sync_index = None;
                 self.queued_compile = None;
                 self.history.reset_project();
@@ -1058,34 +1066,54 @@ impl Texterm {
                 return;
             }
         }
-        if (self.buffers[0].dirty || self.build_path().is_none()) && !self.write_buffer(0, false) {
+        // Named buffers are compiled from disk. Only an untitled document
+        // requires an explicit Save As dialog before it can be built.
+        if self.buffers[0].path.is_none() && !self.write_buffer(0, true) {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
-        }
-        if let Some(root) = self
-            .project
-            .project_root
-            .clone()
-            .or_else(|| self.build_path()?.parent().map(Path::to_owned))
-        {
-            for i in 1..self.buffers.len() {
-                if self.buffers[i].dirty
-                    && self.buffers[i]
-                        .path
-                        .as_ref()
-                        .is_some_and(|p| p.starts_with(&root))
-                    && !self.write_buffer(i, false)
-                {
-                    return;
-                }
-            }
         }
         self.resolve_document();
         let Some(path) = self.build_path() else {
             return;
         };
         self.queued_compile = None;
-        self.run_recipe(ctx, path, mode, recipe);
+        self.run_recipe(ctx, path, mode, recipe, false);
+    }
+
+    fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
+        if !self.config.auto_compile_on_save || self.collaboration.guest() {
+            self.queued_compile = None;
+            return;
+        }
+        if self.build.is_some() || self.collaboration.copy_busy() {
+            return;
+        }
+        if let Some((_, due)) = &self.queued_compile {
+            let remaining = due.saturating_duration_since(now);
+            if remaining.is_zero() {
+                let (path, _) = self.queued_compile.take().unwrap();
+                self.run_recipe(ctx, path, runner::BuildMode::Full, None, true);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+        }
+    }
+
+    fn build_error(&mut self, path: PathBuf, reason: String, automatic: bool) {
+        if automatic {
+            self.build_status = Some(reason.clone());
+            self.compiler_issues = vec![Diagnostic {
+                path: Some(path),
+                line: 1,
+                column: 1,
+                length: 1,
+                warning: false,
+                compiler: true,
+                message: reason,
+            }];
+        } else {
+            self.notices = Some(reason);
+        }
     }
     fn run_recipe(
         &mut self,
@@ -1093,14 +1121,20 @@ impl Texterm {
         path: PathBuf,
         mode: runner::BuildMode,
         recipe: Option<String>,
+        automatic: bool,
     ) {
+        if self.build.is_some() || automatic && self.collaboration.guest() {
+            return;
+        }
         if self
             .git
             .as_ref()
             .is_some_and(|g| self.config.modules().git && g.blocks_build())
         {
-            self.notices = Some(
+            self.build_error(
+                path,
                 "Wait for Git or resolve conflicts in Git source control before compiling.".into(),
+                automatic,
             );
             return;
         }
@@ -1119,13 +1153,23 @@ impl Texterm {
         let mut cache = match runner::Cache::new(path.clone(), mode) {
             Ok(cache) => cache,
             Err(error) => {
-                self.report(&self.strings.compiler_error.clone(), &error.to_string());
+                self.build_error(
+                    path,
+                    message(&self.strings.compiler_error, "error", &error.to_string()),
+                    automatic,
+                );
                 return;
             }
         };
         self.compiler_issues.clear();
-        self.compiler_tab = true;
+        if !automatic {
+            self.compiler_tab = true;
+        }
         self.build_log.clear();
+        if self.buffers.iter().any(|b| b.dirty) {
+            self.build_log
+                .push_str("Compiling saved files. Unsaved edits are excluded.\n");
+        }
         self.build_summary.clear();
         let mut job = self.config.clone();
         let one_shot = recipe.is_some();
@@ -1134,10 +1178,13 @@ impl Texterm {
         }
         let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
+        if automatic && self.collaboration.running() {
+            cache.restrict_host();
+        }
         let control = runner::Control::default();
         let started = std::time::Instant::now();
-        let result = runner::start(ctx, &job, cache.clone(), control.clone());
-        if !one_shot && selected != self.config.last_used_recipe {
+        let result = runner::start(ctx, &job, cache, control.clone(), automatic);
+        if !automatic && !one_shot && selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
             if let Some(draft) = &mut self.settings {
                 draft.last_used_recipe = selected.clone();
@@ -1152,20 +1199,31 @@ impl Texterm {
             control,
             result,
             path,
-            cache,
+            automatic,
         });
     }
 
     fn check_build(&mut self) {
         while let Some(build) = &self.build {
             let path = build.path.clone();
-            let Ok(event) = build.result.try_recv() else {
-                break;
+            let event = match build.result.try_recv() {
+                Ok(event) => event,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => runner::Progress::Done(Err(io::Error::other("Build worker stopped"))),
             };
             if build.control.cancelled() {
-                if matches!(event, runner::Progress::Done(_)) {
-                    self.build = None;
-                    return;
+                match event {
+                    runner::Progress::Done(_) => {
+                        self.build = None;
+                        self.build_status = Some("■ cancelled".into());
+                        self.compiler_issues.clear();
+                        return;
+                    }
+                    runner::Progress::Line(line) => {
+                        self.build_log.push_str(&line);
+                        self.build_log.push('\n');
+                    }
+                    _ => {}
                 }
                 continue;
             }
@@ -1205,21 +1263,32 @@ impl Texterm {
                     self.build_status =
                         Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
-                    if finished.control.published() || matches!(result, Ok(true)) {
-                        self.viewer.selected = None;
-                        self.build_cache = Some(finished.cache);
-                        self.sync_index = None;
-                        self.show_pdf = self.loaded.pdf
-                            && (!self.config.inline_preview
-                                || (!self.config.enable_viewer_tabs && self.show_pdf));
-                        if let Some(pdf) = &mut self.pdf {
-                            pdf.reload();
+                    if matches!(result, Ok(true)) {
+                        let viewing_build = self.viewer.selected.is_none() || !finished.automatic;
+                        if viewing_build {
+                            self.viewer.selected = None;
+                            if let Some(pdf) = &mut self.pdf {
+                                pdf.reload();
+                            }
                         }
-                    }
-                    if !matches!(result, Ok(true)) {
-                        self.problems_before_status_hide = None;
-                        self.config.show_problems_panel = true;
-                        self.compiler_tab = true;
+                        self.revision = crate::sync::build_state::Revision::open(&path);
+                        if finished.automatic
+                            && let Some(rev) = &self.revision
+                        {
+                            self.collaboration.publish_saved(rev);
+                        }
+                        self.sync_index = None;
+                        if !finished.automatic {
+                            self.show_pdf = self.loaded.pdf
+                                && (!self.config.inline_preview
+                                    || (!self.config.enable_viewer_tabs && self.show_pdf));
+                        }
+                    } else {
+                        if !finished.automatic {
+                            self.problems_before_status_hide = None;
+                            self.config.show_problems_panel = true;
+                            self.compiler_tab = true;
+                        }
                         let reason = match result {
                             Err(e) => {
                                 message(&self.strings.compiler_error, "error", &e.to_string())
@@ -1589,7 +1658,7 @@ impl Texterm {
                 ctx.memory_mut(|m| m.request_focus(Id::new("quick_query")));
             }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
-            Action::CompileOnSave => config.compile_on_save = !config.compile_on_save,
+            Action::CompileOnSave => config.auto_compile_on_save = !config.auto_compile_on_save,
             Action::AutoSave => config.auto_save = !config.auto_save,
             Action::SaveAs => {
                 self.save_as(self.active, true);
@@ -2372,8 +2441,7 @@ impl Texterm {
                 return;
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
-            // Keep the receiver until rollback completes under build.lock.
-            self.queued_compile = None;
+            // The receiver fences cleanup. A newer save still owns its deadline.
             self.build_status = Some("■ cancel".into());
             self.compiler_issues.clear();
             ctx.request_repaint();
@@ -2882,7 +2950,7 @@ impl Texterm {
                     if guest {
                         self.collaboration.activate_guest();
                     }
-                    self.build_cache = None;
+                    self.revision = None;
                     self.sync_index = None;
                     self.queued_compile = None;
                 } else {
@@ -3187,7 +3255,7 @@ impl Texterm {
         }
         let b = &self.buffers[0];
         let Some(path) = b.path.clone() else { return };
-        if self.collaboration.owns(&path)
+        if self.collaboration.guest()
             || self
                 .deferred_saves
                 .iter()
@@ -3198,6 +3266,14 @@ impl Texterm {
             || b.review_snapshot
             || b.kind != BufferKind::Tex
         {
+            return;
+        }
+        if self.collaboration.owns(&path) {
+            // The host is the sole project writer. Wait for its SAVE ack
+            // before marking the buffer clean and queuing a build.
+            if b.shared_id().is_some() {
+                self.save(0);
+            }
             return;
         }
         let rope = b.rope().clone();
@@ -3257,10 +3333,10 @@ impl Texterm {
                 .and_then(|_| self.buffers[index].finish_save(job.path));
             match result {
                 Ok(()) => {
-                    self.after_save(index);
                     if index == 0 {
                         self.resolve_document();
                     }
+                    self.after_save(index);
                     if let Some(recovery) = &mut self.recovery
                         && let Err(e) = recovery.update(&self.buffers, true)
                     {
@@ -3291,9 +3367,7 @@ impl Texterm {
         self.focus_away = away;
         let b = &self.buffers[0];
         if self.figure.is_some()
-            || b.path
-                .as_deref()
-                .is_some_and(|path| self.collaboration.owns(path))
+            || self.collaboration.guest()
             || !self.config.auto_save
             || !self.config.auto_save_on_pause
             || b.review_snapshot
@@ -4481,16 +4555,22 @@ impl Texterm {
         }
     }
 
+    fn viewed_revision(&self, main: &Path) -> Option<&crate::sync::build_state::Revision> {
+        self.revision.as_ref().filter(|rev| rev.main == main)
+    }
+
     fn sync_index(&mut self, pdf: Option<&Path>) -> Option<&crate::compiler::synctex::Index> {
         let main = pdf
             .map(|path| path.with_extension("tex"))
             .or_else(|| self.build_path())?;
         if self.sync_index.as_ref().is_none_or(|(p, _)| p != &main) {
-            let index = crate::compiler::synctex::Index::load(
-                &main,
-                self.build_cache.as_ref(),
-                self.project.project_root.as_deref(),
-            )
+            use crate::compiler::synctex::Index;
+            let root = self.project.project_root.as_deref();
+            let index = if let Some(revision) = self.viewed_revision(&main) {
+                Index::load_revision(revision, root)
+            } else {
+                Index::load(&main, None, root)
+            }
             .ok()?;
             self.sync_index = Some((main, index));
         }
@@ -4574,7 +4654,7 @@ impl Texterm {
     }
     fn clean_build(&mut self) -> io::Result<()> {
         self.sync_index = None;
-        self.build_cache = None;
+        self.revision = None;
         self.queued_compile = None;
         if let Some(main) = self.build_path().filter(|p| crate::project::tex(p)) {
             runner::clean_build(&main, self.project.project_root.as_deref())?;
@@ -4610,11 +4690,13 @@ impl Texterm {
             return Rect::NOTHING;
         }
         let source = self.viewer.selected.clone().or_else(|| self.build_path());
-        let path = self
-            .viewer
-            .selected
-            .clone()
-            .or_else(|| source.as_deref().map(|source| source.with_extension("pdf")));
+        let path = self.viewer.selected.clone().or_else(|| {
+            source.as_deref().map(|source| {
+                self.viewed_revision(source)
+                    .map(|rev| rev.pdf())
+                    .unwrap_or_else(|| source.with_extension("pdf"))
+            })
+        });
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
         };
@@ -4634,11 +4716,6 @@ impl Texterm {
             &self.bindings,
             resizing,
         );
-        if self.viewer.selected.is_none()
-            && let Some(text) = self.collaboration.overlay(&self.buffers)
-        {
-            PdfView::host_overlay(ui, canvas, text);
-        }
         use crate::pdf_viewer::ViewerEvent;
         if let Some(event) = toggle {
             match event {
@@ -5357,6 +5434,8 @@ impl eframe::App for Texterm {
                 }
             }
         }
+        self.pdf = None;
+        self.revision = None;
         crate::sync::build_state::shutdown();
         self.history.finish(self.config.history_max_unpinned);
         if let Some(recovery) = &self.recovery {
@@ -6293,7 +6372,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
                 self.notices = Some(warning);
             }
             self.project.main_tex = Some(main.clone());
-            self.build_cache = runner::Cache::new(main, runner::BuildMode::Full).ok();
+            self.revision = crate::sync::build_state::Revision::open(&main);
             self.sync_index = None;
             self.viewer.selected = None;
             self.show_pdf = self.loaded.pdf;
@@ -6324,17 +6403,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pe
         #[cfg(windows)]
         TREE_FOCUSED
             .set(self.config.show_project_tree && ctx.memory(|m| m.has_focus(Tree::focus_id())));
-        if self.build.is_none()
-            && let Some((_, due)) = &self.queued_compile
-        {
-            let remaining = due.saturating_duration_since(std::time::Instant::now());
-            if remaining.is_zero() {
-                let (path, _) = self.queued_compile.take().unwrap();
-                self.run_recipe(&ctx, path, runner::BuildMode::Draft, None);
-            } else {
-                ctx.request_repaint_after(remaining);
-            }
-        }
+        self.poll_compile(&ctx, std::time::Instant::now());
     }
 }
 
@@ -7231,6 +7300,234 @@ mod tests {
     }
 
     #[test]
+    fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("ç ã é 🙂.tex");
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config {
+                auto_compile_on_save: true,
+                auto_save: false,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.buffers[0] = DocumentBuffer::new(Some(main.clone()), BufferKind::Tex, "ç ã é 🙂");
+        app.buffers[0].dirty = true;
+        app.poll_compile(&ctx, std::time::Instant::now());
+        assert!(app.queued_compile.is_none() && app.build.is_none() && !main.exists());
+        for _ in 0..5 {
+            assert!(app.save(0));
+        }
+        let deadline = app.queued_compile.as_ref().unwrap().1;
+        app.poll_compile(&ctx, deadline - std::time::Duration::from_millis(1));
+        assert!(app.build.is_none());
+        let (tx, result) = std::sync::mpsc::channel();
+        let control = runner::Control::default();
+        app.build = Some(Build {
+            automatic: true,
+            started: std::time::Instant::now(),
+            steps: Default::default(),
+            path: main.clone(),
+            result,
+            control: control.clone(),
+        });
+        app.queued_compile = None;
+        for _ in 0..5 {
+            assert!(app.save(0));
+        }
+        assert!(control.cancelled());
+        let due = app.queued_compile.as_ref().unwrap().1;
+        app.poll_compile(&ctx, due);
+        assert!(app.build.is_some() && app.queued_compile.is_some());
+        tx.send(runner::Progress::Done(Ok(false))).unwrap();
+        app.check_build();
+        assert!(app.build.is_none());
+        app.config.recipes[0].steps[0].program = "texterm-missing-test-program".into();
+        app.config.active_recipe = app.config.recipes[0].name.clone();
+        app.buffers[0].insert("unsaved", 4);
+        app.poll_compile(&ctx, due);
+        assert!(app.queued_compile.is_none() && app.build.as_ref().unwrap().automatic);
+        let started = std::time::Instant::now();
+        while app.build.is_some() {
+            app.check_build();
+            assert!(started.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(fs::read_to_string(&main).unwrap(), "ç ã é 🙂");
+        assert!(app.buffers[0].dirty);
+        assert!(app.build_log.contains("trigger=auto outcome=failed"));
+        assert_eq!(app.build_log.matches("trigger=auto").count(), 1);
+        assert!(app.build_log.contains("texterm-missing-test-program"));
+        let (_tx, result) = std::sync::mpsc::channel();
+        app.build = Some(Build {
+            automatic: true,
+            started: std::time::Instant::now(),
+            steps: Default::default(),
+            path: main.clone(),
+            result,
+            control: Default::default(),
+        });
+        app.toolbar_action(Action::Compile, &ctx);
+        assert!(app.config.auto_compile_on_save && app.build.as_ref().unwrap().control.cancelled());
+        app.build = None;
+        assert!(app.save(0));
+        assert!(app.queued_compile.is_some());
+        app.collaboration.test_guest(dir.path());
+        app.poll_compile(&ctx, due);
+        app.after_save(0);
+        assert!(app.queued_compile.is_none() && app.build.is_none());
+        runner::clean_build(&main, None).unwrap();
+    }
+
+    #[test]
+    fn auto_build_failure_leaves_focus_and_dialogs_alone() {
+        let ctx = Context::default();
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config::default(),
+            Strings::default(),
+            None,
+            false,
+        );
+        use crate::sync::build_state::{self, Publication, Revision, Sources};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.tex");
+        fs::write(&path, "saved").unwrap();
+        let root = runner::build_directory(&path).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let output = root.join("main.tex");
+        build_state::tests::pair(&output, "saved").unwrap();
+        Publication::prepare(&output, &path, &Sources::default(), false, false)
+            .unwrap()
+            .unwrap()
+            .commit()
+            .unwrap();
+        app.revision = Revision::open(&path);
+        let good = app.revision.as_ref().unwrap().pdf();
+        app.buffers[0].path = Some(path.clone());
+        app.project.main_tex = Some(path.clone());
+        app.config.show_problems_panel = false;
+        app.compiler_tab = false;
+        app.notices = None;
+        app.focus_editor = false;
+        ctx.memory_mut(|m| m.request_focus(app.editor_id()));
+        for automatic in [true, false] {
+            app.build_error(path.clone(), "blocked".into(), automatic);
+            assert_eq!(app.notices.is_some(), !automatic);
+            app.notices = None;
+            app.compiler_issues.clear();
+            let (tx, result) = std::sync::mpsc::channel();
+            app.build = Some(Build {
+                automatic,
+                started: std::time::Instant::now(),
+                steps: Default::default(),
+                path: path.clone(),
+                result,
+                control: Default::default(),
+            });
+            tx.send(runner::Progress::Done(Err(io::Error::other(
+                "missing engine",
+            ))))
+            .unwrap();
+            app.check_build();
+            assert!(app.build_status.is_some() && !app.compiler_issues.is_empty());
+            assert_eq!(app.config.show_problems_panel, !automatic);
+            assert_eq!(app.compiler_tab, !automatic);
+            assert!(app.notices.is_none() && !app.focus_editor);
+            assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
+            assert_eq!(app.revision.as_ref().unwrap().pdf(), good);
+        }
+        app.revision = None;
+        runner::clean_build(&path, None).unwrap();
+    }
+
+    #[test]
+    fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
+        use crate::collab::gui::Collaboration;
+        use std::time::{Duration, Instant};
+        let ctx = Context::default();
+        let root = tempfile::tempdir()?;
+        let root_path = root.path().canonicalize()?;
+        let path = root_path.join("main.tex");
+        fs::write(&path, "ç ã é 🙂")?;
+        let mut app = Texterm::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Config {
+                auto_save: true,
+                auto_save_on_pause: true,
+                auto_save_on_focus_lost: false,
+                auto_compile_on_save: true,
+                auto_save_delay_ms: 100,
+                ..Default::default()
+            },
+            Strings::default(),
+            None,
+            false,
+        );
+        app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex)?;
+        app.collaboration = Collaboration::test_host(&root_path)?;
+        let mut guest = Collaboration::default();
+        let mirror = tempfile::tempdir()?;
+        let mirror_root = mirror.path().canonicalize()?;
+        let mut remote = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+        for (phase, count) in [1, 2, 1].into_iter().enumerate() {
+            let until = Instant::now() + Duration::from_secs(12);
+            loop {
+                app.collaboration.poll(&ctx, Some(&root_path));
+                app.collaboration
+                    .sync_buffers(&mut app.buffers, 0, &mut None);
+                if guest.running() {
+                    guest.poll(&ctx, Some(&mirror_root));
+                    if remote[0].path.is_none() && guest.tree_online() {
+                        remote[0] =
+                            DocumentBuffer::open(mirror_root.join("main.tex"), BufferKind::Tex)?;
+                    }
+                    guest.sync_buffers(&mut remote, 0, &mut None);
+                }
+                if app.collaboration.count() == Some(count) && app.buffers[0].shared_id().is_some()
+                {
+                    break;
+                }
+                assert!(Instant::now() < until, "waiting for {count} peers");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if count == 2 {
+                assert!(
+                    guest
+                        .save_buffer(&mirror_root.join("main.tex"), &remote[0])
+                        .is_err()
+                );
+                guest.stop();
+                continue;
+            }
+            app.notices = None;
+            app.buffers[0].insert("é", 0);
+            app.autosave = Some((
+                app.buffers[0].rope().clone(),
+                Instant::now() - Duration::from_secs(1),
+            ));
+            app.autosave(&ctx);
+            assert!(!app.buffers[0].dirty, "{:?}", app.notices);
+            assert_eq!(
+                fs::read_to_string(&path)?,
+                app.buffers[0].rope().to_string()
+            );
+            let (main, due) = app.queued_compile.take().unwrap();
+            assert_eq!(main, path);
+            assert!(due > Instant::now() && app.build.is_none());
+            if phase == 0 {
+                guest.connect_guest(mirror.path(), app.collaboration.invite().unwrap())?;
+            }
+        }
+        app.collaboration.stop();
+        Ok(())
+    }
+
+    #[test]
     fn autosave_only_commits_current_named_revision() {
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -7238,6 +7535,7 @@ mod tests {
             &creation,
             Config {
                 auto_save: true,
+                auto_compile_on_save: true,
                 ..Default::default()
             },
             Strings::default(),
@@ -7262,14 +7560,15 @@ mod tests {
         app.save_before_switch();
         app.buffers[0].insert("new", 4);
         poll(&mut app);
-        assert!(app.buffers[0].dirty && !path.exists());
+        assert!(app.buffers[0].dirty && !path.exists() && app.queued_compile.is_none());
         app.save_before_switch();
         poll(&mut app);
         assert_eq!(
-            std::fs::read_to_string(path).unwrap(),
+            std::fs::read_to_string(&path).unwrap(),
             app.buffers[0].rope().to_string()
         );
         assert!(!app.buffers[0].dirty);
+        assert_eq!(app.queued_compile.take().unwrap().0, path);
         app.buffers[0].path = Some(root.path().join("missing/test.tex"));
         app.buffers[0].dirty = true;
         app.queue_autosave();
@@ -10336,7 +10635,7 @@ Second page.
         app.buffers[0] = DocumentBuffer::new(Some(chapter), BufferKind::Tex, "content");
         assert!(app.save(0));
         assert!(app.queued_compile.is_none());
-        app.config.compile_on_save = true;
+        app.config.auto_compile_on_save = true;
         assert!(app.save(0));
         let (queued, due) = app.queued_compile.take().unwrap();
         assert_eq!(queued, main);
@@ -10352,7 +10651,7 @@ Second page.
         assert!(app.save(app.buffers.len() - 1));
         assert_eq!(app.queued_compile.take().unwrap().0, main);
         app.buffers.pop();
-        app.config.compile_on_save = false;
+        app.config.auto_compile_on_save = false;
         app.config.inline_preview = false;
         app.config.image_include_label = true;
         app.focus_editor = true;
