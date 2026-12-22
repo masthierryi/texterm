@@ -1,1593 +1,770 @@
-use serde::{Deserialize, Serialize};
-use std::{fs, io::Write};
+//! Interface texts. English lives here; `locales/<language>.toml` overrides it.
+use std::fs;
 
 use crate::config::config_dir;
 
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(default)]
-pub struct Strings {
-    pub settings_search: String,
-    pub project_state: String,
-    pub clear_project_state: String,
-    pub clear_all_states: String,
-    pub settings_file: String,
-    pub export_settings: String,
-    pub import_settings: String,
-    pub cursor_width: String,
-    pub vim_block_note: String,
-    pub font_size: String,
-    pub ui_style: String,
-    pub save_style: String,
-    pub style_name: String,
-    pub style_tui: String,
-    pub style_modern: String,
-    pub style_default_font: String,
-    pub status_standard: String,
-    pub status_vim: String,
-    pub status_normal: String,
-    pub status_insert: String,
-    pub status_visual: String,
-    pub status_replace: String,
-    pub status_command: String,
-    pub status_fast: String,
-    pub status_position: String,
-    pub mode_normal: String,
-    pub mode_insert: String,
-    pub mode_visual: String,
-    pub mode_replace: String,
-    pub mode_command: String,
-    pub mode_standard: String,
-    pub global_appearance: String,
-    pub style_options: String,
-    pub export_style_spec: String,
-    pub style_spec_saved: String,
-    pub padding_border: String,
-    pub pin_window_controls: String,
-    pub match_style: String,
-    pub icon_style_label: String,
-    pub icons_vector: String,
-    pub icons_ascii: String,
-    pub icons_symbols: String,
-    pub icon_markdown: String,
-    pub icon_text: String,
-    pub icon_config: String,
-    pub icon_code: String,
-    pub icon_archive: String,
-    pub icon_vector: String,
-    pub badge_folder_open: String,
-    pub badge_folder_closed: String,
-    pub badge_tex: String,
-    pub badge_package: String,
-    pub badge_bib: String,
-    pub badge_pdf: String,
-    pub badge_image: String,
-    pub badge_vector: String,
-    pub badge_markdown: String,
-    pub badge_text: String,
-    pub badge_config: String,
-    pub badge_code: String,
-    pub badge_archive: String,
-    pub badge_build: String,
-    pub badge_other: String,
-    pub sidebar_width: String,
-    pub panel_elevation: String,
-    pub tool_minimal: String,
-    pub window_card_title: String,
-    pub window_backdrop: String,
-    pub backdrop_solid: String,
-    pub backdrop_acrylic: String,
-    pub backdrop_mica: String,
-    pub backdrop_noise: String,
-    pub tabs_card: String,
-    pub equal_width_ch: String,
-    pub f4_action: String,
-    pub f4_toggle_tabs: String,
-    pub f4_nothing: String,
-    pub toolbar_card: String,
-    pub per_project_images: String,
-    pub appearance_tab: String,
-    pub latex_build_tab: String,
-    pub toggle_tabs: String,
-    pub cheatsheets: String,
-    pub state_cleared: String,
-    pub snippets_tab: String,
-    pub keybindings_tab: String,
-    pub interface_pdf_tab: String,
-    pub recovery_title: String,
-    pub restore_unsaved: String,
-    pub discard_recovery: String,
-    pub recovery_error: String,
-    pub git_enabled: String,
-    pub pdf_viewer_enabled: String,
-    pub fast_mode_enabled: String,
-    pub module_disabled: String,
-    pub restart_required: String,
-    pub restart_now: String,
-    pub later: String,
-    pub restart_error: String,
-    pub tex_distribution: String,
-    pub tex_auto: String,
-    pub tex_miktex: String,
-    pub tex_live: String,
-    pub tex_custom: String,
-    pub tex_bin: String,
-    pub tex_bin_missing: String,
-    pub run_recipe: String,
-    pub installed_packages: String,
-    pub ai_refresh: String,
-    pub ai_quota: String,
-    pub ai_free: String,
-    pub ai_daily: String,
-    pub ai_left: String,
-    pub ai_loading: String,
-    pub ai_custom: String,
-    pub ai_offline: String,
-    pub git_auth_error: String,
-    pub git_remote_error: String,
-    pub git_upstream_error: String,
-    pub git_conflict_error: String,
-    pub git_identity_error: String,
-    pub git_push_error: String,
-    pub git_lock_error: String,
-    pub git_action_error: String,
-    pub ai_privacy: String,
-    pub git_badge: String,
-    pub git_staged: String,
-    pub git_changes: String,
-    pub git_stage: String,
-    pub git_unstage: String,
-    pub git_commit: String,
-    pub git_push: String,
-    pub git_pull: String,
-    pub git_history: String,
-    pub git_message: String,
-    pub git_restore: String,
-    pub git_diff: String,
-    pub git_snapshot: String,
-    pub git_select: String,
-    pub git_none: String,
-    pub git_busy: String,
-    pub git_error: String,
-    pub git_missing: String,
-    pub git_unreadable: String,
-    pub git_minus: String,
-    pub git_file: String,
-    pub git_deleted: String,
-    pub git_clean: String,
-    pub git_no_history: String,
-    pub git_close: String,
-    pub git_detached: String,
-    pub git_stage_file: String,
-    pub git_unstage_file: String,
-    pub integrations: String,
-    pub ai_assistant: String,
-    pub ai_enabled: String,
-    pub ai_inline: String,
-    pub ai_context: String,
-    pub ai_url: String,
-    pub ai_model: String,
-    pub ai_api_key: String,
-    pub ai_reveal: String,
-    pub ai_mask: String,
-    pub ai_env: String,
-    pub ai_openai: String,
-    pub ai_gemini: String,
-    pub ai_router: String,
-    pub ai_local: String,
-    pub ai_chat: String,
-    pub ai_clear: String,
-    pub ai_send: String,
-    pub ai_insert: String,
-    pub ai_prompt: String,
-    pub ai_disabled: String,
-    pub ai_pending: String,
-    pub ai_tokens: String,
-    pub ai_truncated: String,
-    pub ai_file_error: String,
-    pub ai_storage_error: String,
-    pub ai_connection_error: String,
-    pub ai_status_error: String,
-    pub ai_response_error: String,
-    pub ai_no_key: String,
-    pub ai_trigger: String,
-    pub ai_accept: String,
-    pub git_title: String,
-    pub ai_user: String,
-    pub ai_pill: String,
-    pub ai_new: String,
-    pub ai_busy_error: String,
-    pub key_alternative: String,
-    pub window_card: String,
-    pub borderless_card: String,
-    pub function_card: String,
-    pub panel_card: String,
-    pub mode_card: String,
-    pub quick_card: String,
-    pub zoom_card: String,
-    pub sync_card: String,
-    pub hover_top: String,
-    pub show_top: String,
-    pub edit_switch: String,
-    pub preview_switch: String,
-    pub snippet_jump: String,
-    pub pan_drag: String,
-    pub click_right: String,
-    pub pdf_pan: String,
-    pub quick_actions: String,
-    pub scroll_key: String,
-    pub scroll_pages: String,
-    pub select_drag: String,
-    pub select_pdf: String,
-    pub copy_keys: String,
-    pub copy_pdf_text: String,
-    pub double_click: String,
-    pub sync_word: String,
-    pub got_it: String,
-    pub topbar_label: String,
-    pub short_keys: String,
-    pub short_pdf: String,
-    pub short_snippets: String,
-    pub build_or_render: String,
-    pub pdf_viewer_tab: String,
-    pub latex_mode: String,
-    pub snippet_text: String,
-    pub snippet_any: String,
-    pub snippet_both: String,
-    pub snippet_math: String,
-    pub ascii_counts: String,
-    pub previous_buffer: String,
-    pub next_buffer: String,
-    pub delete_images: String,
-    pub tool_style: String,
-    pub tool_filled: String,
-    pub tool_contour: String,
-    pub tool_ascii: String,
-    pub rounding: String,
-    pub build_symbol: String,
-    pub file_symbol: String,
-    pub folder_symbol: String,
-    pub reveal_symbol: String,
-    pub run_ascii: String,
-    pub draft_ascii: String,
-    pub render_ascii: String,
-    pub compiler_mode: String,
-    pub follow_theme: String,
-    pub pdf_strip: String,
-    pub fold_part: String,
-    pub fold_chapter: String,
-    pub fold_section: String,
-    pub fold_subsection: String,
-    pub fold_subsubsection: String,
-    pub fold_subsubsubsection: String,
-    pub fold_subsubsubsubsection: String,
-    pub fold_comments: String,
-    pub standard_editor: String,
-    pub vim_editor: String,
-    pub document_marker: String,
-    pub folding_options: String,
-    pub fold_listings: String,
-    pub fold_tikz: String,
-    pub fold_math: String,
-    pub fold_figures: String,
-    pub caret_settings: String,
-    pub cursor_blink: String,
-    pub cursor_color: String,
-    pub alignment_settings: String,
-    pub alignment_left: String,
-    pub alignment_center: String,
-    pub equation_alignment: String,
-    pub title_alignment: String,
-    pub author_alignment: String,
-    pub date_alignment: String,
-    pub caption_alignment: String,
-    pub pdf_controls: String,
-    pub algo_state: String,
-    pub algo_return: String,
-    pub algo_require: String,
-    pub algo_ensure: String,
-    pub algo_function: String,
-    pub algo_endfunction: String,
-    pub algo_if: String,
-    pub algo_elsif: String,
-    pub algo_else: String,
-    pub algo_endif: String,
-    pub algo_for: String,
-    pub algo_endfor: String,
-    pub algo_while: String,
-    pub algo_endwhile: String,
-    pub algo_repeat: String,
-    pub algo_until: String,
-    pub algo_procedure: String,
-    pub algo_endprocedure: String,
-    pub algo_forall: String,
-    pub fast_comment_opacity: String,
-    pub pdf_selection_color: String,
-    pub set_main: String,
-    pub clear_main: String,
-    pub next_column: String,
-    pub page_break: String,
-    pub adjacent_column: String,
-    pub mini_header: String,
-    pub multi_header: String,
-    pub multi_end: String,
-    pub multi_break: String,
-    pub table_name: String,
-    pub figure_name: String,
-    pub algorithm_name: String,
-    pub numbered_caption: String,
-    pub numbered_name: String,
-    pub block_assumption: String,
-    pub block_hypothesis: String,
-    pub block_notation: String,
-    pub block_example: String,
-    pub block_claim: String,
-    pub block_problem: String,
-    pub block_solution: String,
-    pub references_header: String,
-    pub bib_entry: String,
-    pub footnote_badge: String,
-    pub todo_badge: String,
-    pub eq_short: String,
-    pub eq_upper: String,
-    pub fig_short: String,
-    pub fig_upper: String,
-    pub sec_short: String,
-    pub sec_upper: String,
-    pub alg_short: String,
-    pub ref_separator: String,
-    pub pdf_fit_width: String,
-    pub pdf_fit_page: String,
-    pub pdf_reset_zoom: String,
-    pub pdf_match_menu: String,
-    pub pdf_copy: String,
-    pub pdf_mode_menu: String,
-    pub sync_missing: String,
-    pub editor_tabs: String,
-    pub viewer_tabs: String,
-    pub tree_copy: String,
-    pub tree_paste: String,
-    pub duplicate: String,
-    pub tab_sizing: String,
-    pub fit_text: String,
-    pub equal_width: String,
-    pub vim_showcmd: String,
-    pub pdf_ascii: String,
-    pub invert_colors: String,
-    pub path_exists: String,
-    pub hide_build_files: String,
-    pub image_default_dir: String,
-    pub image_placement: String,
-    pub image_default_width: String,
-    pub image_include_caption: String,
-    pub image_include_label: String,
-    pub finish_image: String,
-    pub figure_caption: String,
-    pub reveal_file: String,
-    pub add_file: String,
-    pub add_dir: String,
-    pub filter_files: String,
-    pub main_badge: String,
-    pub folder_open: String,
-    pub folder_closed: String,
-    pub icon_build: String,
-    pub icon_tex: String,
-    pub icon_bib: String,
-    pub icon_image: String,
-    pub icon_pdf: String,
-    pub icon_style: String,
-    pub icon_other: String,
-    pub step: String,
-    pub add_step: String,
-    pub program: String,
-    pub remember: String,
-    pub menu_hint: String,
-    pub hint_text: String,
-    pub dismiss_hint: String,
-    pub diagnostics: String,
-    pub output: String,
-    pub math_group: String,
-    pub structure_group: String,
-    pub env_group: String,
-    pub operators_group: String,
-    pub edit_group: String,
-    pub vim_group: String,
-    pub nav_group: String,
-    pub build_group: String,
-    pub automatic: String,
-    pub tab_key: String,
-    pub edit_template: String,
-    pub motion_label: String,
-    pub fold_label: String,
-    pub setup_dist: String,
-    pub dist_body: String,
-    pub setup_pdf: String,
-    pub pdf_body: String,
-    pub setup_steps: String,
-    pub step_body: String,
-    pub source_code: String,
-    pub dont_show_again: String,
-    pub repository: String,
-    pub demo_math: String,
-    pub demo_text: String,
-    pub demo_env: String,
-    pub demo_op: String,
-    pub width_error: String,
-    pub recipe_invalid: String,
-    pub example: String,
-    pub move_keys: String,
-    pub fold_keys: String,
-    pub cmd_lua: String,
-    pub cmd_biber: String,
-    pub cmd_tectonic: String,
-    pub key_plus: String,
-    pub math_symbol: String,
-    pub text_symbol: String,
-    pub env_symbol: String,
-    pub op_symbol: String,
-    pub new_step: String,
-    pub gutter_width: String,
-    pub scrollbar: String,
-    pub scroll_width: String,
-    pub opacity: String,
-    pub hide_build: String,
-    pub themes: String,
-    pub themes_error: String,
-    pub themes_help: String,
-    pub tikz_card: String,
-    pub preamble_card: String,
-    pub part_prefix: String,
-    pub section_prefix: String,
-    pub subsection_prefix: String,
-    pub subsubsection_prefix: String,
-    pub block_proposition: String,
-    pub citation_pill: String,
-    pub equation_pill: String,
-    pub subcaption: String,
-    pub ordered_item: String,
-    pub callout_title: String,
-    pub missing_picture: String,
-    pub bullet: String,
-    pub block_abstract: String,
-    pub block_theorem: String,
-    pub block_lemma: String,
-    pub block_definition: String,
-    pub block_corollary: String,
-    pub block_remark: String,
-    pub block_proof: String,
-    pub menu_mode: String,
-    pub unfold_all: String,
-    pub fold_all: String,
-    pub fold: String,
-    pub keys_error: String,
-    pub keys_help: String,
-    pub plus_symbol: String,
-    pub close_symbol: String,
-    pub max_symbol: String,
-    pub min_symbol: String,
-    pub edit_recipes: String,
-    pub last_used: String,
-    pub default_recipe: String,
-    pub recipes_error: String,
-    pub recipes_help: String,
-    pub always_on_top: String,
-    pub always_on_top_indicator: String,
-    pub pin_indicator_glow: String,
-    pub pin_indicator_circle: String,
-    pub project_tree_side: String,
-    pub pdf_viewer_side: String,
-    pub side_left: String,
-    pub side_right: String,
-    pub pin_symbol: String,
-    pub toggle_render: String,
-    pub action_tip: String,
-    pub shortcut_separator: String,
-    pub symbols: String,
-    pub mac: String,
-    pub dots: String,
-    pub controls: String,
-    pub discovery: String,
-    pub compiler_category: String,
-    pub behavior: String,
-    pub typography: String,
-    pub appearance: String,
-    pub compile_mode: String,
-    pub pdf_mode: String,
-    pub fast: String,
-    pub need_path: String,
-    pub image_exists: String,
-    pub new_image_name: String,
-    pub overwrite: String,
-    pub image_cleanup_error: String,
-    pub rename_image: String,
-    pub cancel_image: String,
-    pub no_image: String,
-    pub unsaved: String,
-    pub duplicate_file: String,
-    pub project_error: String,
-    pub no_folder: String,
-    pub apply: String,
-    pub name: String,
-    pub quick: String,
-    pub delete_confirm: String,
-    pub delete: String,
-    pub rename: String,
-    pub new_folder: String,
-    pub new_file: String,
-    pub collapsed: String,
-    pub expanded: String,
-    pub folded: String,
-    pub compiler_tip: String,
-    pub guide_body: String,
-    pub about_body: String,
-    pub about: String,
-    pub guide: String,
-    pub key_ref: String,
-    pub snippet_ref: String,
-    pub help_menu: String,
-    pub latex_menu: String,
-    pub enable_snippets: String,
-    pub project: String,
-    pub tree: String,
-    pub wrap: String,
-    pub show_column_guide: String,
-    pub column_guide_position: String,
-    pub column_guide_width: String,
-    pub vim_choice: String,
-    pub normal_choice: String,
-    pub image: String,
-    pub redo: String,
-    pub undo: String,
-    pub edit_keys: String,
-    pub edit_snippets: String,
-    pub compile_on_save: String,
-    pub auto_prune_build_cache: String,
-    pub draft_show_images: String,
-    pub draft_show_tikz: String,
-    pub draft_show_tables: String,
-    pub draft_show_listings: String,
-    pub draft_resolve_references: String,
-    pub draft_options: String,
-    pub cache_options: String,
-    pub cache_badge: String,
-    pub cache_info: String,
-    pub clear_caches: String,
-    pub cache_usage: String,
-    pub cache_unit: String,
-    pub cache_error: String,
-    pub precompile_preamble: String,
-    pub tikz_externalize: String,
-    pub tikz_active: String,
-    pub skipped_biber: String,
-    pub missing_pdf: String,
-    pub draft_engine: String,
-    pub format_ready: String,
-    pub format_unsupported: String,
-    pub format_rejected: String,
-    pub format_load: String,
-    pub format_load_failed: String,
-    pub format_log_failed: String,
-    pub format_dump: String,
-    pub copy_all: String,
-    pub copy_log: String,
-    pub format_fallback: String,
-    pub auto_save: String,
-    pub save_as: String,
-    pub folder: String,
-    pub clean: String,
-    pub warning: String,
-    pub error: String,
-    pub compiler_source: String,
-    pub lint: String,
-    pub msg: String,
-    pub location: String,
-    pub source: String,
-    pub severity: String,
-    pub panel: String,
-    pub problems: String,
-    pub reload_viewer: String,
-    pub match_theme: String,
-    pub match_canvas: String,
-    pub match_opacity: String,
-    pub pdf_opacity: String,
-    pub draft_help: String,
-    pub theme: String,
-    pub editor_font: String,
-    pub gui_font: String,
-    pub padding: String,
-    pub border: String,
-    pub status: String,
-    pub relative: String,
-    pub bottom: String,
-    pub language: String,
-    pub background: String,
-    pub foreground: String,
-    pub accent: String,
-    pub reset: String,
-    pub indent: String,
-    pub compiler: String,
-    pub args: String,
-    pub general: String,
-    pub editor_tab: String,
-    pub interface: String,
-    pub images: String,
-    pub render: String,
-    pub window_move_keys: String,
-    pub window_resize_keys: String,
-    pub window_move_action: String,
-    pub window_resize_action: String,
-    pub pin_button: String,
-    pub pdf_ref: String,
-    pub pdf_layout: String,
-    pub pdf_single: String,
-    pub pdf_continuous: String,
-    pub pdf_border: String,
-    pub pdf_match: String,
-    pub canvas: String,
-    pub pdf_colors: String,
-    pub recolor: String,
-    pub pdf_first: String,
-    pub pdf_last: String,
-    pub pdf_zoom: String,
-    pub zoom_in: String,
-    pub zoom_out: String,
-    pub fit_width: String,
-    pub fit_page: String,
-    pub reset_zoom: String,
-    pub pdf_switch: String,
-    pub pdf_wheel: String,
-    pub pdf_zoom_label: String,
-    pub pdf_navigation: String,
-    pub pdf_display: String,
-    pub menu: String,
-    pub mode: String,
-    pub hints: String,
-    pub find: String,
-    pub replace: String,
-    pub next_match: String,
-    pub replace_all: String,
-    pub bottom_text: String,
-    pub counts: String,
-    pub unclosed: String,
-    pub orphan: String,
-    pub mismatch: String,
-    pub line_detail: String,
-    pub add: String,
-    pub remove: String,
-    pub hover: String,
-    pub always: String,
-    pub hidden: String,
-    pub comment: String,
-    pub move_up: String,
-    pub move_down: String,
+/// Declares every text once: its name and its English default.
+macro_rules! interface_texts {
+    ($($name:ident = $english:expr;)*) => {
+        #[derive(Clone)]
+        pub struct Strings {
+            $(pub $name: String,)*
+        }
 
-    pub app_title: String,
-    pub untitled: String,
-    pub file_menu: String,
-    pub edit_menu: String,
-    pub view_menu: String,
-    pub open: String,
-    pub save: String,
-    pub draft_run: String,
-    pub clean_build: String,
-    pub cache_cleaned: String,
-    pub cache_busy: String,
-    pub step_skipped: String,
-    pub workflow_help: String,
-    pub compile: String,
-    pub toggle_pdf: String,
-    pub toggle_preview: String,
-    pub open_snippets: String,
-    pub open_keybinds: String,
-    pub open_settings: String,
-    pub toggle_menu: String,
-    pub bold: String,
-    pub italic: String,
-    pub textcolor: String,
-    pub smart_indent: String,
-    pub quit: String,
-    pub back_to_tex: String,
-    pub line_numbers: String,
-    pub standard_mode: String,
-    pub vim_badge: String,
-    pub vim_replace: String,
-    pub snippet_uncategorized: String,
-    pub snippet_context_comment: String,
-    pub snippet_context_env: String,
-    pub vim_normal: String,
-    pub vim_insert: String,
-    pub vim_visual: String,
-    pub vim_command: String,
-    pub command_prompt: String,
-    pub search_prompt: String,
-    pub position: String,
-    pub dirty_marker: String,
-    pub help_button: String,
-    pub help_tooltip: String,
-    pub snippets_help: String,
-    pub hints_title: String,
-    pub keybinds_title: String,
-    pub pdf_title: String,
-    pub pdf_external: String,
-    pub pdf_missing: String,
-    pub pdf_error: String,
-    pub pdf_scroll_up: String,
-    pub pdf_scroll_down: String,
-    pub pdf_previous: String,
-    pub pdf_next: String,
-    pub pdf_page: String,
-    pub close: String,
-    pub error_title: String,
-    pub config_error: String,
-    pub watch_error: String,
-    pub open_error: String,
-    pub save_error: String,
-    pub compiler_error: String,
-    pub compiler_failed: String,
-    pub compiling: String,
-    pub compiled: String,
-    pub save_cancelled: String,
-    pub unknown_command: String,
-    pub search_miss: String,
-    pub unsaved_title: String,
-    pub unsaved_body: String,
-    pub discard: String,
-    pub cancel: String,
-    pub tex_file_type: String,
-    pub snippet_template: String,
+        impl Default for Strings {
+            fn default() -> Self {
+                Self { $($name: $english.into(),)* }
+            }
+        }
+
+        impl Strings {
+            const ENGLISH: &[(&str, &str)] = &[$((stringify!($name), $english),)*];
+
+            fn set(&mut self, name: &str, text: String) {
+                match name {
+                    $(stringify!($name) => self.$name = text,)*
+                    _ => {}
+                }
+            }
+        }
+    };
 }
 
-impl Default for Strings {
-    fn default() -> Self {
-        Self {
-            settings_search: "Search settings".into(),
-            project_state: "Project state".into(),
-            clear_project_state: "[Clear current project state]".into(),
-            clear_all_states: "[Clear all saved states]".into(),
-            settings_file: "Settings file".into(),
-            export_settings: "[Export Settings...]".into(),
-            import_settings: "[Import Settings...]".into(),
-            cursor_width: "Cursor width (px)".into(),
-            vim_block_note: "Applies to Standard mode and Vim Insert mode; Vim Normal and Visual modes keep a block cursor.".into(),
-            font_size: "Font size".into(),
-            ui_style: "Interface style".into(),
-            save_style: "[Save Customization as New Style...]".into(),
-            style_name: "Style name".into(),
-            style_tui: "TUI".into(),
-            style_modern: "Modern GUI".into(),
-            style_default_font: "Style default ({font})".into(),
-            status_standard: "Standard".into(),
-            status_vim: "Vim: {mode}".into(),
-            status_normal: "Normal".into(),
-            status_insert: "Insert".into(),
-            status_visual: "Visual".into(),
-            status_replace: "Replace".into(),
-            status_command: "Command".into(),
-            status_fast: "Fast Mode".into(),
-            status_position: "Ln {line}, Col {column}".into(),
-            mode_normal: "NORMAL".into(),
-            mode_insert: "INSERT".into(),
-            mode_visual: "VISUAL".into(),
-            mode_replace: "REPLACE".into(),
-            mode_command: "COMMAND".into(),
-            mode_standard: "STD".into(),
-            global_appearance: "Global Window & Typography".into(),
-            style_options: "Active Style Options".into(),
-            export_style_spec: "[Export Style Spec for AI]".into(),
-            style_spec_saved: "Style guide written to {path}".into(),
-            padding_border: "Padding border".into(),
-            pin_window_controls: "Always show window controls".into(),
-            match_style: "Match active style".into(),
-            icon_style_label: "Icon style".into(),
-            icons_vector: "Vector glyphs".into(),
-            icons_ascii: "Terminal badges".into(),
-            icons_symbols: "Symbols".into(),
-            icon_markdown: "M".into(),
-            icon_text: "\u{2261}".into(),
-            icon_config: "\u{2254}".into(),
-            icon_code: "\u{03bb}".into(),
-            icon_archive: "\u{25a4}".into(),
-            icon_vector: "\u{25c7}".into(),
-            badge_folder_open: "[-]".into(),
-            badge_folder_closed: "[+]".into(),
-            badge_tex: "tex".into(),
-            badge_package: "sty".into(),
-            badge_bib: "bib".into(),
-            badge_pdf: "pdf".into(),
-            badge_image: "img".into(),
-            badge_vector: "svg".into(),
-            badge_markdown: "md".into(),
-            badge_text: "txt".into(),
-            badge_config: "cfg".into(),
-            badge_code: "src".into(),
-            badge_archive: "zip".into(),
-            badge_build: "obj".into(),
-            badge_other: "---".into(),
-            sidebar_width: "Sidebar width".into(),
-            panel_elevation: "Panel elevation".into(),
-            tool_minimal: "Minimal".into(),
-            window_card_title: "Window".into(),
-            window_backdrop: "Window backdrop".into(),
-            backdrop_solid: "Solid".into(),
-            backdrop_acrylic: "Acrylic".into(),
-            backdrop_mica: "Mica".into(),
-            backdrop_noise: "Backdrop grain".into(),
-            tabs_card: "Tabs".into(),
-            equal_width_ch: "Equal width (ch)".into(),
-            f4_action: "F4 when tabs are disabled".into(),
-            f4_toggle_tabs: "Toggle Tabs".into(),
-            f4_nothing: "Nothing".into(),
-            toolbar_card: "Buttons & scrollbars".into(),
-            per_project_images: "These clipboard image settings are saved per project while a folder is open.".into(),
-            appearance_tab: "Appearance".into(),
-            latex_build_tab: "LaTeX & Build".into(),
-            toggle_tabs: "Toggle Tabs".into(),
-            cheatsheets: "Cheatsheets".into(),
-            state_cleared: "Saved project state cleared".into(),
-            snippets_tab: "Snippets".into(),
-            keybindings_tab: "Keybindings".into(),
-            interface_pdf_tab: "Interface & PDF".into(),
-            recovery_title: "Unsaved work was found after an interrupted session.".into(),
-            restore_unsaved: "Restore Unsaved Buffers".into(),
-            discard_recovery: "Discard".into(),
-            recovery_error: "Could not update recovery snapshots. {error}".into(),
-            git_enabled: "Enable Git integration".into(),
-            pdf_viewer_enabled: "Enable the PDF viewer".into(),
-            fast_mode_enabled: "Enable Fast Mode".into(),
-            module_disabled: "This module is disabled. Enable it in Settings and restart texterm.".into(),
-            restart_required: "Restart required for module loading changes —".into(),
-            restart_now: "Restart Now".into(),
-            later: "Later".into(),
-            restart_error: "Could not restart texterm. {error}".into(),
-            tex_distribution: "TeX distribution".into(),
-            tex_auto: "Auto".into(),
-            tex_miktex: "MiKTeX".into(),
-            tex_live: "TeX Live".into(),
-            tex_custom: "Custom".into(),
-            tex_bin: "TeX binary directory".into(),
-            tex_bin_missing: "Choose a valid custom TeX binary directory in Settings.".into(),
-            run_recipe: "Run a recipe".into(),
-            installed_packages: "[texterm] Auto-installed MiKTeX packages: {packages}".into(),
-            editor_tabs: "Enable editor tabs".into(),
-            viewer_tabs: "Enable viewer tabs".into(),
-            tree_copy: "Copy".into(),
-            tree_paste: "Paste".into(),
-            duplicate: "Duplicate".into(),
-            tab_sizing: "Tab sizing".into(),
-            fit_text: "Fit text".into(),
-            equal_width: "Equal width".into(),
-            vim_showcmd: "Vim pending command".into(),
-            pdf_ascii: "[P]".into(),
-            invert_colors: "Invert Colors".into(),
-            path_exists: "File or Folder Already Exists".into(),
-            hide_build_files: "Hide Build/Temp Files".into(),
-            image_default_dir: "Image folder".into(),
-            image_placement: "Figure placement".into(),
-            image_default_width: "Image width factor".into(),
-            image_include_caption: "Include caption".into(),
-            image_include_label: "Include label".into(),
-            finish_image:"Press Tab to save the image or Esc to cancel before saving the document.".into(),
-            figure_caption: "Caption".into(),
-            fast_comment_opacity: "Fast Mode comment opacity".into(),
-            pdf_selection_color: "Selection highlight".into(),
-            set_main: "Set as Main .tex".into(),
-            clear_main: "Clear Manual Main .tex".into(),
-            next_column: "─── next column ───".into(),
-            page_break: "─── page break ───".into(),
-            adjacent_column: "─── next column (adjacent minipage) ───".into(),
-            mini_header: "[minipage • {width}]".into(),
-            multi_header: "┌── multicols ({count} columns) ──".into(),
-            multi_end: "└── end multicols ──".into(),
-            multi_break: "─── column break (col {column}/{count}) ───".into(),
-            table_name: "Table".into(),
-            figure_name: "Figure".into(),
-            algorithm_name: "Algorithm".into(),
-            numbered_caption: "{name} {number}: {caption}".into(),
-            numbered_name: "{name} {number}".into(),
-            block_assumption: "Assumption".into(),
-            block_hypothesis: "Hypothesis".into(),
-            block_notation: "Notation".into(),
-            block_example: "Example".into(),
-            block_claim: "Claim".into(),
-            block_problem: "Problem".into(),
-            block_solution: "Solution".into(),
-            references_header: "§ References".into(),
-            bib_entry: "[{number}] {author} — {title} ({year})".into(),
-            footnote_badge: "[fn {number}]".into(),
-            todo_badge: "[TODO]".into(),
-            eq_short: "eq.".into(),
-            eq_upper: "Eq.".into(),
-            fig_short: "fig.".into(),
-            fig_upper: "Fig.".into(),
-            sec_short: "sec.".into(),
-            sec_upper: "Section".into(),
-            alg_short: "alg.".into(),
-            ref_separator: ", ".into(),
-            pdf_fit_width: "Fit to Width (F)".into(),
-            pdf_fit_page: "Fit to Page (H)".into(),
-            pdf_reset_zoom: "Reset Zoom (R)".into(),
-            pdf_match_menu: "Toggle Recolor".into(),
-            pdf_copy: "Copy".into(),
-            pdf_mode_menu: "Single / Continuous Mode".into(),
-            sync_missing: "No matching SyncTeX location was found. Compile with SyncTeX enabled.".into(),
-            algo_state: "State".into(),
-            algo_return: "Return".into(),
-            algo_require: "Require".into(),
-            algo_ensure: "Ensure".into(),
-            algo_function: "Function".into(),
-            algo_endfunction: "End function".into(),
-            algo_if: "If".into(),
-            algo_elsif: "Else if".into(),
-            algo_else: "Else".into(),
-            algo_endif: "End if".into(),
-            algo_for: "For".into(),
-            algo_endfor: "End for".into(),
-            algo_while: "While".into(),
-            algo_endwhile: "End while".into(),
-            algo_repeat: "Repeat".into(),
-            algo_until: "Until".into(),
-            algo_procedure: "Procedure".into(),
-            algo_endprocedure: "End procedure".into(),
-            algo_forall: "For all".into(),
-            standard_editor: "Standard".into(),
-            vim_editor: "Vim".into(),
-            document_marker: "●".into(),
-            folding_options: "Code folding".into(),
-            fold_listings: "Code listings".into(),
-            fold_tikz: "TikZ diagrams".into(),
-            fold_math: "Display equations".into(),
-            fold_figures: "Figures and tables".into(),
-            caret_settings: "Text cursor".into(),
-            cursor_blink: "Blink".into(),
-            cursor_color: "Cursor color".into(),
-            alignment_settings: "Default preview alignment".into(),
-            alignment_left: "Left".into(),
-            alignment_center: "Centered".into(),
-            equation_alignment: "Equations".into(),
-            title_alignment: "Title".into(),
-            author_alignment: "Author".into(),
-            date_alignment: "Date".into(),
-            caption_alignment: "Captions".into(),
-            pdf_controls: "Left-drag to select text. Right-drag to pan. Right-click for the PDF menu. Double-click a word to select it and jump to source.".into(),
-            compiler_mode: "Compiler Mode".into(),
-            follow_theme: "Follow theme".into(),
-            pdf_strip: "Status bar color".into(),
-            fold_part: "Part".into(),
-            fold_chapter: "Chapter".into(),
-            fold_section: "Section".into(),
-            fold_subsection: "Subsection".into(),
-            fold_subsubsection: "Subsubsection".into(),
-            fold_subsubsubsection: "Subsubsubsection".into(),
-            fold_subsubsubsubsection: "Subsubsubsubsection".into(),
-            fold_comments: "Comment blocks".into(),
-            delete_images: "Discarding changes will delete {count} unsaved clipboard image(s).".into(),
-            tool_style: "Toolbar buttons".into(),
-            tool_filled: "Filled".into(),
-            tool_contour: "Contour".into(),
-            tool_ascii: "ASCII".into(),
-            rounding: "Corner radius".into(),
-            build_symbol: ".*".into(),
-            file_symbol: "[+f]".into(),
-            folder_symbol: "[+d]".into(),
-            reveal_symbol: "[↗]".into(),
-            run_ascii: "[>]".into(),
-            draft_ascii: "[D]".into(),
-            render_ascii: "[R]".into(),
-            previous_buffer: "Previous buffer".into(),
-            next_buffer: "Next buffer".into(),
-            pdf_viewer_tab: "PDF viewer".into(),
-            latex_mode: "Mode".into(),
-            snippet_text: "Text".into(),
-            snippet_any: "Any context".into(),
-            snippet_both: "Text and math".into(),
-            snippet_math: "Math".into(),
-            ascii_counts: "[x {errors}  ! {warnings}]".into(),
-            integrations: "Integrations".into(),
-            ai_assistant: "AI Assistant".into(),
-            ai_enabled: "Enable AI Assistant".into(),
-            ai_inline: "Enable Inline Completion".into(),
-            ai_context: "Include active file context (±60 lines around cursor)".into(),
-            ai_url: "Base URL".into(),
-            ai_model: "Model".into(),
-            ai_api_key: "API key".into(),
-            ai_reveal: "Show API key".into(),
-            ai_mask: "Hide API key".into(),
-            ai_env: "Leave blank to use the provider’s environment variable. A saved key is stored in plain text in settings.".into(),
-            ai_openai: "OpenAI".into(),
-            ai_gemini: "Gemini".into(),
-            ai_router: "OpenRouter".into(),
-            ai_local: "Local Ollama".into(),
-            ai_chat: "Chat {id}".into(),
-            ai_clear: "Clear History".into(),
-            ai_send: "Send".into(),
-            ai_insert: "Insert at Cursor".into(),
-            ai_prompt: "Ask a question or attach @filename".into(),
-            ai_disabled: "Enable AI Assistant in Settings → Integrations to send messages.".into(),
-            ai_pending: "Waiting for a response…".into(),
-            ai_tokens: "~{n} tok".into(),
-            ai_truncated: "@{file} truncated to 4,000 characters.".into(),
-            ai_file_error: "Cannot attach @{file}. Choose a readable text file within the active project.".into(),
-            ai_storage_error: "Could not read or save chat history.".into(),
-            ai_connection_error: "Cannot reach the AI provider. Check the base URL and connection.".into(),
-            ai_status_error: "AI request failed (HTTP {status}). Check the model, API key and provider limits.".into(),
-            ai_response_error: "The AI provider returned no usable text.".into(),
-            ai_no_key: "Set an API key for this provider in Settings → Integrations.".into(),
-            ai_trigger: "Request inline completion".into(),
-            ai_accept: "Accept inline completion".into(),
-            git_title: "Git Panel".into(),
-            ai_user: "> {prompt}".into(),
-            ai_pill: "[@{file}]".into(),
-            ai_new: "New chat".into(),
-            ai_busy_error: "AI worker stopped unexpectedly.".into(),
-            git_badge: "[{branch} *{n} ↑{ahead}]".into(),
-            git_staged: "Staged Changes".into(),
-            git_changes: "Changes".into(),
-            git_stage: "Stage All".into(),
-            git_unstage: "Unstage All".into(),
-            git_commit: "Commit ({n})".into(),
-            git_push: "Push ↑{n}".into(),
-            git_pull: "Pull".into(),
-            git_history: "Version History".into(),
-            git_message: "Commit message".into(),
-            git_restore: "Restore to Buffer".into(),
-            git_diff: "Diff".into(),
-            git_snapshot: "Snapshot".into(),
-            git_select: "Select a file or commit to inspect its changes.".into(),
-            git_none: "Open a project inside a Git repository to use source control.".into(),
-            git_busy: "Running Git…".into(),
-            git_error: "Git could not complete the operation.".into(),
-            git_missing: "Could not start Git. Check that Git is installed and on PATH.".into(),
-            git_unreadable: "This snapshot is binary or cannot be read as UTF-8.".into(),
-            git_minus: "−".into(),
-            git_file: "[{code}] {path}".into(),
-            git_deleted: "This revision deletes the file.".into(),
-            git_clean: "No changes".into(),
-            git_no_history: "No commits yet".into(),
-            git_close: "×".into(),
-            git_detached: "Detached HEAD".into(),
-            git_stage_file: "Stage file".into(),
-            git_unstage_file: "Unstage file".into(),
-            git_auth_error: "Git authentication failed. Check your credentials and remote access.".into(),
-            git_remote_error: "Git could not reach the remote. Check the remote configuration and network connection.".into(),
-            git_upstream_error: "This branch has no upstream. Configure its tracking branch before pushing or pulling.".into(),
-            git_conflict_error: "Resolve conflicting changes before continuing.".into(),
-            git_identity_error: "Set your Git user name and email before committing.".into(),
-            git_push_error: "The remote rejected the push. Review incoming changes and branch permissions.".into(),
-            git_lock_error: "Git could not lock the index. Check for another Git operation in progress.".into(),
-            git_action_error: "Git {action} failed. Check the repository state and file permissions.".into(),
-            ai_privacy: "With active context off, inline completion runs only when requested. A manual request sends the nearby lines and package declarations.".into(),
-            ai_refresh: "Refresh".into(),
-            ai_quota: "Quota ↗".into(),
-            ai_free: "[Free] ({n} req)".into(),
-            ai_daily: "({n} req · {tokens} tok today)".into(),
-            ai_left: "({remaining}/{limit} req left · {tokens} tok)".into(),
-            ai_loading: "Loading models…".into(),
-            ai_custom: "Custom model".into(),
-            ai_offline: "Model list unavailable. Enter a model ID.".into(),
-            key_alternative: "/".into(),
-            window_card: "Window & Layout".into(),
-            borderless_card: "Borderless Window".into(),
-            function_card: "Function Keys".into(),
-            panel_card: "Panels & Cheatsheets".into(),
-            mode_card: "Editing & Preview Modes".into(),
-            quick_card: "Quick Start & PDF".into(),
-            zoom_card: "PDF Navigation & Zoom".into(),
-            sync_card: "PDF Selection & SyncTeX".into(),
-            hover_top: "Hover Top Edge".into(),
-            show_top: "Reveal the menu bar".into(),
-            edit_switch: "Click to switch between Vim (Normal, Insert, Visual) and Standard editing".into(),
-            preview_switch: "Click to switch between PDF compilation and in-place live preview".into(),
-            snippet_jump: "Expand a snippet or jump to the next field. Visual selections fill ${VISUAL}.".into(),
-            pan_drag: "Right-Drag".into(),
-            click_right: "Right-Click".into(),
-            pdf_pan: "Pan the page".into(),
-            quick_actions: "Open quick actions".into(),
-            scroll_key: "Scroll".into(),
-            scroll_pages: "Navigate pages".into(),
-            select_drag: "Left-Drag".into(),
-            select_pdf: "Highlight PDF text".into(),
-            copy_keys: "Ctrl+C".into(),
-            copy_pdf_text: "Copy selected PDF text".into(),
-            double_click: "Double-Click".into(),
-            sync_word: "Jump to the same word in the PDF or .tex file".into(),
-            got_it: "Got it".into(),
-            topbar_label: "Topbar".into(),
-            short_keys: "Keybindings".into(),
-            short_pdf: "Interface & PDF".into(),
-            short_snippets: "Snippets".into(),
-            build_or_render: "Full Run / Toggle Render".into(),
-            reveal_file: "Reveal in File Explorer".into(),
-            add_file: "+".into(),
-            add_dir: "+ /".into(),
-            filter_files: ".*".into(),
-            main_badge: "\u{2605}".into(),
-            folder_open: "\u{25be}".into(),
-            folder_closed: "\u{25b8}".into(),
-            icon_build: "\u{2699}".into(),
-            icon_tex: "T".into(),
-            icon_bib: "B".into(),
-            icon_image: "\u{25a7}".into(),
-            icon_pdf: "P".into(),
-            icon_style: "{}".into(),
-            icon_other: "\u{25a1}".into(),
-            step: "Step".into(),
-            add_step: "Add step".into(),
-            program: "Program".into(),
-            remember: "Remember project state".into(),
-            menu_hint: "Show menu hint".into(),
-            hint_text: "Press [{menu}] to toggle the menu bar".into(),
-            dismiss_hint: "\u{00d7}".into(),
-            diagnostics: "LaTeX Diagnostics".into(),
-            output: "Compiler Output & Errors".into(),
-            math_group: "Math Mode".into(),
-            structure_group: "Text & Structure".into(),
-            env_group: "Environments".into(),
-            operators_group: "Operators & Accents".into(),
-            edit_group: "Formatting & Editing".into(),
-            vim_group: "Vim Motions & Folding".into(),
-            nav_group: "Navigation & Panels".into(),
-            build_group: "Build & PDF Viewer".into(),
-            automatic: "Auto".into(),
-            tab_key: "Tab".into(),
-            edit_template: "Edit tex.snippets".into(),
-            motion_label: "Move by character or word".into(),
-            fold_label: "Fold or unfold sections".into(),
-            setup_dist: "TeX distribution".into(),
-            dist_body: "Install MiKTeX or TeX Live with LuaLaTeX and Biber. Add the binary directory to PATH and restart texterm. Tectonic is an optional standalone alternative.".into(),
-            setup_pdf: "PDF viewer".into(),
-            pdf_body: "Set TEXTERM_PDFIUM_PATH to a trusted PDFium library matching the application architecture, place it beside the executable, or install it system-wide. Click the PDF to use viewer shortcuts. See Help → Interface & PDF Cheatsheet. Right-click to open the PDF menu.".into(),
-            setup_steps: "Recipe steps".into(),
-            step_body: "Use File → Edit Recipes to define compile steps. Select the default in Settings → LaTeX. %DOC% is the main filename and %DOC_NO_EXT% is its stem. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics.".into(),
-            source_code: "Source code: {url}".into(),
-            dont_show_again: "Don't show again".into(),
-            repository: "https://github.com/masthierryi/texterm".into(),
-            demo_math: "Inline math".into(),
-            demo_text: "Section".into(),
-            demo_env: "Equation".into(),
-            demo_op: "Fraction".into(),
-            width_error:"Enter a positive numeric width factor, such as 0.8.".into(),
-            recipe_invalid: "Give each recipe a unique name other than last_used and at least one step with balanced quotes. Options can contain either optimized or draft.".into(),
-            example: "Example".into(),
-            move_keys: "h|j|k|l|w|b|e".into(),
-            fold_keys: "za|zM|zR".into(),
-            cmd_lua: "lualatex -interaction=nonstopmode -synctex=1 %DOC%".into(),
-            cmd_biber: "biber %DOC_NO_EXT%".into(),
-            cmd_tectonic: "tectonic -X compile %DOC%".into(),
-            key_plus: "+".into(),
-            math_symbol: "\u{222b}".into(),
-            text_symbol: "\u{00a7}".into(),
-            env_symbol: "\u{2211}".into(),
-            op_symbol: "\u{00bd}".into(),
-            new_step: "New step".into(),
-            gutter_width: "Line Number Min Width".into(),
-            scrollbar: "Editor scrollbar".into(),
-            scroll_width: "Scrollbar width".into(),
-            opacity: "Window opacity".into(),
-            hide_build: "Hide Build".into(),
-            themes: "Edit Themes".into(),
-            themes_error: "Could not load themes.toml: {error}".into(),
-            themes_help: "Copy a [[themes]] block and give it a unique name. Use #RRGGBB or #RRGGBBAA strings for bg, fg, surface, border, muted, line, selection, cursor, accent and syntax colors. Save to reload.".into(),
-            tikz_card: "[TikZ Diagram \u{2022} {count} lines]".into(),
-            preamble_card: "[Preamble • {count} lines]".into(),
-            part_prefix: "¶ ".into(),
-            section_prefix: "§ ".into(),
-            subsection_prefix: "§§ ".into(),
-            subsubsection_prefix: "§§§ ".into(),
-            block_proposition: "Proposition".into(),
-            citation_pill: "[{key}]".into(),
-            equation_pill: "({key})".into(),
-            subcaption: "({letter}) {caption}".into(),
-            ordered_item: "{number}.".into(),
-            callout_title: "{kind} ({title})".into(),
-            missing_picture: "Image unavailable: {path}".into(),
-            bullet: "\u{2022}".into(),
-            block_abstract: "Abstract".into(),
-            block_theorem: "Theorem".into(),
-            block_lemma: "Lemma".into(),
-            block_definition: "Definition".into(),
-            block_corollary: "Corollary".into(),
-            block_remark: "Remark".into(),
-            block_proof: "Proof".into(),
-            menu_mode: "Menu Bar Mode".into(),
-            unfold_all: "Unfold All".into(),
-            fold_all: "Fold All".into(),
-            fold: "Fold".into(),
-            keys_error: "Could not load keybindings: {error}".into(),
-            keys_help: "Use [global] for window actions, [latex] for formatting, [editor] for editing shortcuts and [pdf_viewer] for PDF shortcuts. Separate alternatives with a vertical bar. Assign a quoted chord such as save = \"Ctrl+S\". Use Ctrl, Shift or Alt with a key. Save to apply changes.".into(),
-            plus_symbol: "+".into(),
-            close_symbol: "×".into(),
-            max_symbol: "□".into(),
-            min_symbol: "−".into(),
-            edit_recipes: "Edit Recipes".into(),
-            last_used: "Last Used".into(),
-            default_recipe: "Default Compile Recipe".into(),
-            recipes_error: "Could not load recipes.toml: {error}".into(),
-            recipes_help: "Give each recipe its own section, name, and steps. Use optimized or draft in options, or omit options to run every step. Quote arguments containing spaces. %DOC% includes the filename extension and %DOC_NO_EXT% omits it. Save to reload.".into(),
-            always_on_top: "Always on Top".into(),
-            always_on_top_indicator: "Always on Top indicator".into(),
-            pin_indicator_glow: "Contrast glow / shadow".into(),
-            pin_indicator_circle: "Circle".into(),
-            project_tree_side: "Project tree side".into(),
-            pdf_viewer_side: "PDF viewer side".into(),
-            side_left: "Left".into(),
-            side_right: "Right".into(),
-            pin_symbol: "↑".into(),
-            toggle_render: "Toggle Render".into(),
-            action_tip: "{action} ({shortcut})".into(),
-            shortcut_separator: " / ".into(),
-            symbols: "Symbols".into(),
-            mac: "Traffic lights".into(),
-            dots: "Minimal dots".into(),
-            controls: "Window controls".into(),
-            discovery: "Window & Discovery".into(),
-            compiler_category: "LaTeX & Compiler".into(),
-            behavior: "Editor & Behavior".into(),
-            typography: "Typography".into(),
-            appearance: "Appearance & Theme".into(),
-            compile_mode: "[COMPILE]".into(),
-            pdf_mode: "[PDF]".into(),
-            fast: "[FAST]".into(),
-            need_path: "Save a .tex file or open a project first.".into(),
-            image_exists: "Image Already Exists".into(),
-            new_image_name: "Save as New Name".into(),
-            overwrite: "Overwrite".into(),
-            image_cleanup_error: "Could not remove an unused image: {error}".into(),
-            rename_image: "Rename (Enter)".into(),
-            cancel_image: "Cancel (Esc)".into(),
-            no_image: "Could not paste the image: {error}".into(),
-            unsaved: "Save or close the affected document first.".into(),
-            duplicate_file:"This file is already open in another buffer.".into(),
-            project_error: "Project operation failed: {error}".into(),
-            no_folder: "Open a project folder to browse files.".into(),
-            apply: "Apply".into(),
-            name: "Name".into(),
-            quick: "Quick Open".into(),
-            delete_confirm: "Move {path} to the project’s .texterm-trash folder?".into(),
-            delete: "Delete".into(),
-            rename: "Rename".into(),
-            new_folder: "New Folder".into(),
-            new_file: "New File".into(),
-            collapsed: "+".into(),
-            expanded: "−".into(),
-            folded: "[... {count} lines folded]".into(),
-            compiler_tip: "Use tectonic with empty arguments, or pdflatex or lualatex with [\"-interaction=nonstopmode\", \"-synctex=1\"].".into(),
-            guide_body: "Install Tectonic or a TeX distribution such as TeX Live or MiKTeX. Add its executable directory to PATH and restart texterm, or enter the full executable path in Settings.\n\nUse tectonic with no arguments. For pdflatex or lualatex, add each argument separately, for example [\"-interaction=nonstopmode\", \"-synctex=1\"].\n\nSave your document, then choose LaTeX → Full Run. Open Problems to inspect errors.".into(),
-            about_body: "A minimalist LaTeX editor for Windows.\nWrite, compile, and preview PDFs in one window.".into(),
-            about: "About texterm".into(),
-            guide: "Compiler & LaTeX Setup".into(),
-            key_ref: "Keybindings Cheatsheet".into(),
-            snippet_ref: "Snippets Cheatsheet".into(),
-            help_menu: "Help".into(),
-            latex_menu: "LaTeX".into(),
-            enable_snippets: "Snippets".into(),
-            project: "Project".into(),
-            tree: "Project Tree".into(),
-            wrap: "Word Wrap".into(),
-            show_column_guide: "Show Column Guide".into(),
-            column_guide_position: "Guide Column".into(),
-            column_guide_width: "Guide Width (px)".into(),
-            vim_choice: "Editor Mode: Vim".into(),
-            normal_choice: "Editor Mode: Normal".into(),
-            image: "Paste Image from Clipboard".into(),
-            redo: "Redo".into(),
-            undo: "Undo".into(),
-            edit_keys: "Edit Keybindings".into(),
-            edit_snippets: "Edit Snippets".into(),
-            auto_prune_build_cache: "Auto-prune build cache (50 days / 600 MB)".into(),
-            draft_show_images: "Show images".into(),
-            draft_show_tikz: "Show TikZ figures".into(),
-            draft_show_tables: "Show tables".into(),
-            draft_show_listings: "Show code listings".into(),
-            draft_resolve_references: "Resolve references and citations".into(),
-            draft_options: "Draft Run (F6) Options".into(),
-            cache_options: "Build Cache & Optimizations".into(),
-            cache_badge: "[?]".into(),
-            cache_info: "texterm keeps auxiliary files, precompiled .fmt preambles, and externalized TikZ PDFs in texterm/build under your user cache directory so your project folder stays clean.".into(),
-            clear_caches: "Clear All Build Caches".into(),
-            cache_usage: "Total build cache".into(),
-            cache_unit: "MB".into(),
-            cache_error: "Build cache error".into(),
-            precompile_preamble: "Precompile Preamble (.fmt cache)".into(),
-            tikz_externalize: "Externalize TikZ (enables shell escape)".into(),
-            tikz_active: "[texterm] TikZ externalization active (cache: tikz/)".into(),
-            skipped_biber: "[texterm] Skipped biber (bibliography unchanged)".into(),
-            missing_pdf: "The compiler produced no PDF.".into(),
-            draft_engine: "The selected recipe needs a LaTeX engine for Draft Run.".into(),
-            format_ready: "[texterm] Precompiled preamble -> {file}".into(),
-            format_unsupported: "The recipe or document has no supported preamble.".into(),
-            format_rejected: "This preamble previously failed to load or dump.".into(),
-            format_load: "The cached build failed or produced no PDF.".into(),
-            format_load_failed: "[texterm] .fmt load failed ({summary}) — see {file}. Falling back to normal compilation.".into(),
-            format_log_failed: "[texterm] .fmt load failed ({summary}). Could not save {file} ({error}). Falling back to normal compilation.".into(),
-            format_dump: "The engine could not dump this preamble.".into(),
-            copy_all: "Copy All".into(),
-            copy_log: "Copy Log".into(),
-            format_fallback: "[texterm] {reason} Using normal compilation.".into(),
-            compile_on_save:"Auto-compile (on save)".into(),auto_save: "Auto-Save".into(),
-            save_as: "Save As...".into(),
-            folder: "Open Folder (Project)".into(),
-            clean: "No problems found.".into(),
-            warning: "Warning".into(),
-            error: "Error".into(),
-            compiler_source: "[Compiler]".into(),
-            lint: "[Linter]".into(),
-            msg: "Message".into(),
-            location: "Line:Col".into(),
-            source: "Source".into(),
-            severity: "Severity".into(),
-            panel: "Problems".into(),
-            problems: "Problems Panel".into(),
-            reload_viewer: "Reload / Reset Viewer".into(),
-            match_theme: "Match theme".into(),
-            match_canvas: "Match canvas".into(),
-            match_opacity: "Match interface opacity".into(),
-            pdf_opacity: "Page and canvas background opacity".into(),
-            draft_help: "Customize draft content and reference passes in Settings > LaTeX.".into(),
-            theme: "Theme".into(),
-            editor_font: "Editor font".into(),
-            gui_font: "Interface font".into(),
-            padding: "Padding".into(),
-            border: "Border width".into(),
-            status: "Status Bar".into(),
-            relative: "Relative Line Numbers".into(),
-            bottom: "Bottom shortcut hint".into(),
-            language: "Language".into(),
-            background: "Background".into(),
-            foreground: "Foreground".into(),
-            accent: "Accent".into(),
-            reset: "Reset".into(),
-            indent: "Indent width".into(),
-            compiler: "Compiler Command".into(),
-            args: "Compiler Arguments".into(),
-            general: "General".into(),
-            editor_tab: "Editor".into(),
-            interface: "Interface".into(),
-            images: "Paste image from clipboard".into(),
-            render: "Render".into(),
-            window_move_keys: "Alt+Left-Drag".into(),
-            window_resize_keys: "Alt+Right-Drag".into(),
-            window_move_action: "Move window".into(),
-            window_resize_action: "Resize window".into(),
-            pin_button: "Pin button".into(),
-            pdf_ref: "Interface & PDF Cheatsheet".into(),
-            pdf_layout: "Page layout".into(),
-            pdf_single: "Single".into(),
-            pdf_continuous: "Continuous".into(),
-            pdf_border: "Show page border".into(),
-            pdf_match: "Match page background".into(),
-            canvas: "Canvas".into(),
-            pdf_colors: "Page colors".into(),
-            recolor: "Recolor PDF".into(),
-            pdf_scroll_up:"Scroll up / previous page".into(),
-            pdf_scroll_down:"Scroll down / next page".into(),
-            pdf_previous:"Previous page".into(),
-            pdf_next: "Next page".into(),
-            pdf_first: "First page".into(),
-            pdf_last: "Last page".into(),
-            pdf_zoom: "Zoom".into(),
-            zoom_in: "Zoom in".into(),
-            zoom_out: "Zoom out".into(),
-            fit_width: "Fit to width".into(),
-            fit_page: "Fit to page".into(),
-            reset_zoom: "Reset zoom to 100%".into(),
-            pdf_switch: "Switch page layout".into(),
-            pdf_wheel: "Zoom at pointer".into(),
-            pdf_zoom_label: "{zoom}%".into(),
-            pdf_navigation: "Navigation".into(),
-            pdf_display: "Display".into(),
-            menu: "Menu bar".into(),
-            mode: "Editor mode".into(),
-            hints: "Show hints on startup".into(),
-            find: "Find".into(),
-            replace: "Replace".into(),
-            next_match: "Next".into(),
-            replace_all: "Replace all".into(),
-            bottom_text: "[{menu}] Menu Bar  •  [{keys}] Keybinds  •  [{snippets}] Snippets".into(),
-            counts: "⊗ {errors}   ⚠ {warnings}".into(),
-            unclosed: "Unclosed {token}".into(),
-            orphan: "Unexpected {token}".into(),
-            mismatch: "Expected {expected}, found {token}".into(),
-            line_detail: "Line {line} — {message}".into(),
-            add: "Add".into(),
-            remove: "Remove".into(),
-            hover: "Hover".into(),
-            always: "Always".into(),
-            hidden: "Hidden".into(),
-            comment: "Line Comment".into(),
-            move_up: "Move lines up".into(),
-            move_down: "Move lines down".into(),
-            app_title: "texterm".into(),
-            untitled: "Untitled.tex".into(),
-            file_menu: "File".into(),
-            edit_menu: "Edit".into(),
-            view_menu: "View".into(),
-            open: "Open File...".into(),
-            save: "Save".into(),
-            draft_run: "Draft Run".into(),
-            clean_build: "Clear current project cache".into(),
-            cache_cleaned: "Build cache cleared.".into(),
-            cache_busy: "Wait for the current build to finish before clearing the cache.".into(),
-            step_skipped: "Skipped unnecessary pass".into(),
-            workflow_help: "Turn off Fast Mode to use Compile Mode.".into(),
-            compile: "Full Run".into(),
-            toggle_pdf: "PDF Viewer".into(),
-            toggle_preview: "Fast Mode".into(),
-            open_snippets: "Snippets".into(),
-            open_keybinds: "Keyboard shortcuts".into(),
-            open_settings: "Settings".into(),
-            toggle_menu: "menu bar".into(),
-            bold: "Bold".into(),
-            italic: "Italic".into(),
-            textcolor: "Text Color".into(),
-            smart_indent: "Smart Indent".into(),
-            quit: "Quit".into(),
-            back_to_tex: "Back to .tex".into(),
-            line_numbers: "Line Numbers".into(),
-            standard_mode: "[STD]".into(),
-            vim_badge: "[VIM]".into(),
-            vim_replace: "[R]".into(),
-            snippet_uncategorized: "Uncategorized".into(),
-            snippet_context_comment: "Comment".into(),
-            snippet_context_env: "Env: {environment}".into(),
-            vim_normal: "[N]".into(),
-            vim_insert: "[I]".into(),
-            vim_visual: "[V]".into(),
-            vim_command: "[C]".into(),
-            command_prompt: ":".into(),
-            search_prompt: "/".into(),
-            position: "{line}:{column}".into(),
-            dirty_marker: "●".into(),
-            help_button: "[?]".into(),
-            help_tooltip: "syntax help".into(),
-            snippets_help: concat!(
+impl Strings {
+    pub fn load(language: &str) -> Self {
+        let mut strings = Self::default();
+        let directory = config_dir().join("locales");
+        write_template(&directory);
+        let valid_name = !language.is_empty()
+            && language
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if !valid_name || language == "en" {
+            return strings;
+        }
+        let translation = fs::read_to_string(directory.join(format!("{language}.toml")))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .unwrap_or_default();
+        strings.translate(translation);
+        strings
+    }
+
+    fn translate(&mut self, translation: toml::Table) {
+        for (name, text) in translation {
+            // Files written before the rename still call the app termtex.
+            if let toml::Value::String(text) = text
+                && !text.contains("termtex")
+            {
+                self.set(&name, text);
+            }
+        }
+    }
+}
+
+/// Keeps a current list of the English texts for translators to copy.
+fn write_template(directory: &std::path::Path) {
+    let english: toml::Table = Strings::ENGLISH
+        .iter()
+        .map(|&(name, text)| (name.to_owned(), text.into()))
+        .collect();
+    let path = directory.join(TEMPLATE_NAME).with_extension("toml");
+    let text =
+        format!("# Copy to <language>.toml and translate. This file is regenerated.\n{english}");
+    if fs::read_to_string(&path).is_ok_and(|current| current == text) {
+        return;
+    }
+    // Only a convenience: the app works without it.
+    let _ = crate::config::write_data_file(&path, |file| {
+        std::io::Write::write_all(file, text.as_bytes())
+    });
+}
+
+pub const TEMPLATE_NAME: &str = "template";
+
+pub fn message(template: &str, name: &str, value: &str) -> String {
+    template.replace(&format!("{{{name}}}"), value)
+}
+
+interface_texts! {
+    settings_search = "Search settings";
+    project_state = "Project state";
+    clear_project_state = "[Clear current project state]";
+    clear_all_states = "[Clear all saved states]";
+    settings_file = "Settings file";
+    export_settings = "[Export Settings...]";
+    import_settings = "[Import Settings...]";
+    cursor_width = "Cursor width (px)";
+    vim_block_note = "Applies to Standard mode and Vim Insert mode; Vim Normal and Visual modes keep a block cursor.";
+    font_size = "Font size";
+    ui_style = "Interface style";
+    save_style = "[Save Customization as New Style...]";
+    style_name = "Style name";
+    style_tui = "TUI";
+    style_modern = "Modern GUI";
+    style_default_font = "Style default ({font})";
+    status_standard = "Standard";
+    status_vim = "Vim: {mode}";
+    status_normal = "Normal";
+    status_insert = "Insert";
+    status_visual = "Visual";
+    status_replace = "Replace";
+    status_command = "Command";
+    status_position = "Ln {line}, Col {column}";
+    mode_normal = "NORMAL";
+    mode_insert = "INSERT";
+    mode_visual = "VISUAL";
+    mode_replace = "REPLACE";
+    mode_command = "COMMAND";
+    mode_standard = "STD";
+    global_appearance = "Global Window & Typography";
+    style_options = "Active Style Options";
+    export_style_spec = "[Export Style Spec for AI]";
+    style_spec_saved = "Style guide written to {path}";
+    padding_border = "Padding border";
+    pin_window_controls = "Always show window controls";
+    match_style = "Match active style";
+    icon_style_label = "Icon style";
+    icons_vector = "Vector glyphs";
+    icons_ascii = "Terminal badges";
+    icons_symbols = "Symbols";
+    icon_markdown = "M";
+    icon_text = "\u{2261}";
+    icon_config = "\u{2254}";
+    icon_code = "\u{03bb}";
+    icon_archive = "\u{25a4}";
+    icon_vector = "\u{25c7}";
+    badge_folder_open = "[-]";
+    badge_folder_closed = "[+]";
+    badge_tex = "tex";
+    badge_package = "sty";
+    badge_bib = "bib";
+    badge_pdf = "pdf";
+    badge_image = "img";
+    badge_vector = "svg";
+    badge_markdown = "md";
+    badge_text = "txt";
+    badge_config = "cfg";
+    badge_code = "src";
+    badge_archive = "zip";
+    badge_build = "obj";
+    badge_other = "---";
+    sidebar_width = "Sidebar width";
+    panel_elevation = "Panel elevation";
+    tool_minimal = "Minimal";
+    window_card_title = "Window";
+    window_backdrop = "Window backdrop";
+    backdrop_noise = "Backdrop grain";
+    tabs_card = "Tabs";
+    equal_width_ch = "Equal width (ch)";
+    f4_action = "F4 when tabs are disabled";
+    f4_toggle_tabs = "Toggle Tabs";
+    f4_nothing = "Nothing";
+    per_project_images = "These clipboard image settings are saved per project while a folder is open.";
+    appearance_tab = "Appearance";
+    latex_build_tab = "LaTeX & Build";
+    toggle_tabs = "Toggle Tabs";
+    cheatsheets = "Cheatsheets";
+    state_cleared = "Saved project state cleared";
+    snippets_tab = "Snippets";
+    keybindings_tab = "Keybindings";
+    interface_pdf_tab = "Interface & PDF";
+    recovery_title = "Unsaved work was found after an interrupted session.";
+    restore_unsaved = "Restore Unsaved Buffers";
+    discard_recovery = "Discard";
+    recovery_error = "Could not update recovery snapshots. {error}";
+    git_enabled = "Enable Git integration";
+    pdf_viewer_enabled = "Enable the PDF viewer";
+    fast_mode_enabled = "Enable Fast Mode";
+    module_disabled = "This module is disabled. Enable it in Settings and restart texterm.";
+    restart_required = "Restart required for module loading changes —";
+    restart_now = "Restart Now";
+    later = "Later";
+    restart_error = "Could not restart texterm. {error}";
+    tex_distribution = "TeX distribution";
+    tex_auto = "Auto";
+    tex_miktex = "MiKTeX";
+    tex_live = "TeX Live";
+    tex_custom = "Custom";
+    tex_bin = "TeX binary directory";
+    tex_bin_missing = "Choose a valid custom TeX binary directory in Settings.";
+    run_recipe = "Run a recipe";
+    installed_packages = "[texterm] Auto-installed MiKTeX packages: {packages}";
+    editor_tabs = "Enable editor tabs";
+    viewer_tabs = "Enable viewer tabs";
+    tree_copy = "Copy";
+    tree_paste = "Paste";
+    duplicate = "Duplicate";
+    tab_sizing = "Tab sizing";
+    fit_text = "Fit text";
+    equal_width = "Equal width";
+    vim_showcmd = "Vim pending command";
+    pdf_ascii = "[P]";
+    invert_colors = "Invert Colors";
+    path_exists = "File or Folder Already Exists";
+    hide_build_files = "Hide Build/Temp Files";
+    image_default_dir = "Image folder";
+    image_placement = "Figure placement";
+    image_default_width = "Image width factor";
+    image_include_caption = "Include caption";
+    image_include_label = "Include label";
+    finish_image = "Press Tab to save the image or Esc to cancel before saving the document.";
+    figure_caption = "Caption";
+    fast_comment_opacity = "Fast Mode comment opacity";
+    pdf_selection_color = "Selection highlight";
+    set_main = "Set as Main .tex";
+    clear_main = "Clear Manual Main .tex";
+    next_column = "─── next column ───";
+    page_break = "─── page break ───";
+    adjacent_column = "─── next column (adjacent minipage) ───";
+    mini_header = "[minipage • {width}]";
+    multi_header = "┌── multicols ({count} columns) ──";
+    multi_end = "└── end multicols ──";
+    multi_break = "─── column break (col {column}/{count}) ───";
+    table_name = "Table";
+    figure_name = "Figure";
+    algorithm_name = "Algorithm";
+    numbered_caption = "{name} {number}: {caption}";
+    numbered_name = "{name} {number}";
+    block_assumption = "Assumption";
+    block_hypothesis = "Hypothesis";
+    block_notation = "Notation";
+    block_example = "Example";
+    block_claim = "Claim";
+    block_problem = "Problem";
+    block_solution = "Solution";
+    references_header = "§ References";
+    bib_entry = "[{number}] {author} — {title} ({year})";
+    footnote_badge = "[fn {number}]";
+    todo_badge = "[TODO]";
+    eq_short = "eq.";
+    eq_upper = "Eq.";
+    fig_short = "fig.";
+    fig_upper = "Fig.";
+    sec_short = "sec.";
+    sec_upper = "Section";
+    alg_short = "alg.";
+    ref_separator = ", ";
+    pdf_fit_width = "Fit to Width (F)";
+    pdf_fit_page = "Fit to Page (H)";
+    pdf_reset_zoom = "Reset Zoom (R)";
+    pdf_match_menu = "Toggle Recolor";
+    pdf_copy = "Copy";
+    pdf_mode_menu = "Single / Continuous Mode";
+    algo_state = "State";
+    algo_return = "Return";
+    algo_require = "Require";
+    algo_ensure = "Ensure";
+    algo_function = "Function";
+    algo_endfunction = "End function";
+    algo_if = "If";
+    algo_elsif = "Else if";
+    algo_else = "Else";
+    algo_endif = "End if";
+    algo_for = "For";
+    algo_endfor = "End for";
+    algo_while = "While";
+    algo_endwhile = "End while";
+    algo_repeat = "Repeat";
+    algo_until = "Until";
+    algo_procedure = "Procedure";
+    algo_endprocedure = "End procedure";
+    algo_forall = "For all";
+    standard_editor = "Standard";
+    vim_editor = "Vim";
+    document_marker = "●";
+    folding_options = "Code folding";
+    fold_listings = "Code listings";
+    fold_tikz = "TikZ diagrams";
+    fold_math = "Display equations";
+    fold_figures = "Figures and tables";
+    caret_settings = "Text cursor";
+    cursor_blink = "Blink";
+    cursor_color = "Cursor color";
+    alignment_left = "Left";
+    alignment_center = "Centered";
+    equation_alignment = "Equations";
+    title_alignment = "Title";
+    author_alignment = "Author";
+    date_alignment = "Date";
+    caption_alignment = "Captions";
+    compiler_mode = "Compiler Mode";
+    follow_theme = "Follow theme";
+    pdf_strip = "Status bar color";
+    fold_part = "Part";
+    fold_chapter = "Chapter";
+    fold_section = "Section";
+    fold_subsection = "Subsection";
+    fold_subsubsection = "Subsubsection";
+    fold_subsubsubsection = "Subsubsubsection";
+    fold_subsubsubsubsection = "Subsubsubsubsection";
+    fold_comments = "Comment blocks";
+    delete_images = "Discarding changes will delete {count} unsaved clipboard image(s).";
+    tool_style = "Toolbar buttons";
+    tool_ascii = "ASCII";
+    rounding = "Corner radius";
+    file_symbol = "[+f]";
+    folder_symbol = "[+d]";
+    reveal_symbol = "[↗]";
+    run_ascii = "[>]";
+    draft_ascii = "[D]";
+    render_ascii = "[R]";
+    previous_buffer = "Previous buffer";
+    next_buffer = "Next buffer";
+    pdf_viewer_tab = "PDF viewer";
+    latex_mode = "Mode";
+    snippet_text = "Text";
+    snippet_any = "Any context";
+    snippet_both = "Text and math";
+    snippet_math = "Math";
+    ascii_counts = "[x {errors}  ! {warnings}]";
+    integrations = "Integrations";
+    ai_assistant = "AI Assistant";
+    ai_enabled = "Enable AI Assistant";
+    ai_inline = "Enable Inline Completion";
+    ai_context = "Include active file context (±60 lines around cursor)";
+    ai_url = "Base URL";
+    ai_model = "Model";
+    ai_api_key = "API key";
+    ai_reveal = "Show API key";
+    ai_mask = "Hide API key";
+    ai_env = "Leave blank to use the provider’s environment variable. A saved key is stored in plain text in settings.";
+    ai_openai = "OpenAI";
+    ai_gemini = "Gemini";
+    ai_router = "OpenRouter";
+    ai_local = "Local Ollama";
+    ai_chat = "Chat {id}";
+    ai_clear = "Clear History";
+    ai_send = "Send";
+    ai_insert = "Insert at Cursor";
+    ai_prompt = "Ask a question or attach @filename";
+    ai_disabled = "Enable AI Assistant in Settings → Integrations to send messages.";
+    ai_pending = "Waiting for a response…";
+    ai_tokens = "~{n} tok";
+    ai_truncated = "@{file} truncated to 4,000 characters.";
+    ai_file_error = "Cannot attach @{file}. Choose a readable text file within the active project.";
+    ai_storage_error = "Could not read or save chat history.";
+    ai_connection_error = "Cannot reach the AI provider. Check the base URL and connection.";
+    ai_status_error = "AI request failed (HTTP {status}). Check the model, API key and provider limits.";
+    ai_response_error = "The AI provider returned no usable text.";
+    ai_no_key = "Set an API key for this provider in Settings → Integrations.";
+    ai_trigger = "Request inline completion";
+    ai_accept = "Accept inline completion";
+    git_title = "Git Panel";
+    ai_new = "New chat";
+    ai_busy_error = "AI worker stopped unexpectedly.";
+    git_badge = "[{branch} *{n} ↑{ahead}]";
+    git_staged = "Staged Changes";
+    git_changes = "Changes";
+    git_stage = "Stage All";
+    git_unstage = "Unstage All";
+    git_commit = "Commit ({n})";
+    git_push = "Push ↑{n}";
+    git_pull = "Pull";
+    git_restore = "Restore to Buffer";
+    git_diff = "Diff";
+    git_snapshot = "Snapshot";
+    git_none = "Open a project inside a Git repository to use source control.";
+    git_busy = "Running Git…";
+    git_error = "Git could not complete the operation.";
+    git_missing = "Could not start Git. Check that Git is installed and on PATH.";
+    git_unreadable = "This snapshot is binary or cannot be read as UTF-8.";
+    git_minus = "−";
+    git_file = "[{code}] {path}";
+    git_deleted = "This revision deletes the file.";
+    git_clean = "No changes";
+    git_no_history = "No commits yet";
+    git_close = "×";
+    git_detached = "Detached HEAD";
+    git_stage_file = "Stage file";
+    git_unstage_file = "Unstage file";
+    git_auth_error = "Git authentication failed. Check your credentials and remote access.";
+    git_remote_error = "Git could not reach the remote. Check the remote configuration and network connection.";
+    git_upstream_error = "This branch has no upstream. Configure its tracking branch before pushing or pulling.";
+    git_conflict_error = "Resolve conflicting changes before continuing.";
+    git_identity_error = "Set your Git user name and email before committing.";
+    git_push_error = "The remote rejected the push. Review incoming changes and branch permissions.";
+    git_lock_error = "Git could not lock the index. Check for another Git operation in progress.";
+    git_action_error = "Git {action} failed. Check the repository state and file permissions.";
+    ai_privacy = "With active context off, inline completion runs only when requested. A manual request sends the nearby lines and package declarations.";
+    ai_refresh = "Refresh";
+    ai_quota = "Quota ↗";
+    ai_free = "[Free] ({n} req)";
+    ai_daily = "({n} req · {tokens} tok today)";
+    ai_left = "({remaining}/{limit} req left · {tokens} tok)";
+    ai_loading = "Loading models…";
+    ai_custom = "Custom model";
+    ai_offline = "Model list unavailable. Enter a model ID.";
+    key_alternative = "/";
+    window_card = "Window & Layout";
+    borderless_card = "Borderless Window";
+    function_card = "Function Keys";
+    panel_card = "Panels & Cheatsheets";
+    mode_card = "Editing & Preview Modes";
+    quick_card = "Quick Start & PDF";
+    zoom_card = "PDF Navigation & Zoom";
+    sync_card = "PDF Selection & SyncTeX";
+    hover_top = "Hover Top Edge";
+    show_top = "Reveal the menu bar";
+    edit_switch = "Click to switch between Vim (Normal, Insert, Visual) and Standard editing";
+    preview_switch = "Click to switch between PDF compilation and in-place live preview";
+    snippet_jump = "Expand a snippet or jump to the next field. Visual selections fill ${VISUAL}.";
+    pan_drag = "Right-Drag";
+    click_right = "Right-Click";
+    pdf_pan = "Pan the page";
+    quick_actions = "Open quick actions";
+    scroll_key = "Scroll";
+    scroll_pages = "Navigate pages";
+    select_drag = "Left-Drag";
+    select_pdf = "Highlight PDF text";
+    copy_keys = "Ctrl+C";
+    copy_pdf_text = "Copy selected PDF text";
+    double_click = "Double-Click";
+    sync_word = "Jump to the same word in the PDF or .tex file";
+    topbar_label = "Topbar";
+    short_keys = "Keybindings";
+    short_pdf = "Interface & PDF";
+    short_snippets = "Snippets";
+    build_or_render = "Full Run / Toggle Render";
+    reveal_file = "Reveal in File Explorer";
+    main_badge = "\u{2605}";
+    folder_open = "\u{25be}";
+    folder_closed = "\u{25b8}";
+    icon_build = "\u{2699}";
+    icon_tex = "T";
+    icon_bib = "B";
+    icon_image = "\u{25a7}";
+    icon_pdf = "P";
+    icon_style = "{}";
+    icon_other = "\u{25a1}";
+    step = "Step";
+    program = "Program";
+    remember = "Remember project state";
+    menu_hint = "Show menu hint";
+    hint_text = "Press [{menu}] to toggle the menu bar";
+    dismiss_hint = "\u{00d7}";
+    diagnostics = "LaTeX Diagnostics";
+    output = "Compiler Output & Errors";
+    edit_group = "Formatting & Editing";
+    vim_group = "Vim Motions & Folding";
+    nav_group = "Navigation & Panels";
+    build_group = "Build & PDF Viewer";
+    automatic = "Auto";
+    tab_key = "Tab";
+    motion_label = "Move by character or word";
+    fold_label = "Fold or unfold sections";
+    setup_dist = "TeX distribution";
+    dist_body = "Install MiKTeX or TeX Live with LuaLaTeX and Biber. Add the binary directory to PATH and restart texterm. Tectonic is an optional standalone alternative.";
+    setup_pdf = "PDF viewer";
+    pdf_body = "Set TEXTERM_PDFIUM_PATH to a trusted PDFium library matching the application architecture, place it beside the executable, or install it system-wide. Click the PDF to use viewer shortcuts. See Help → Interface & PDF Cheatsheet. Right-click to open the PDF menu.";
+    setup_steps = "Recipe steps";
+    step_body = "Use File → Edit Recipes to define compile steps. Select the default in Settings → LaTeX. %DOC% is the main filename and %DOC_NO_EXT% is its stem. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics.";
+    source_code = "Source code: {url}";
+    repository = "https://github.com/masthierryi/texterm";
+    width_error = "Enter a positive numeric width factor, such as 0.8.";
+    example = "Example";
+    move_keys = "h|j|k|l|w|b|e";
+    fold_keys = "za|zM|zR";
+    cmd_lua = "lualatex -interaction=nonstopmode -synctex=1 %DOC%";
+    cmd_biber = "biber %DOC_NO_EXT%";
+    cmd_tectonic = "tectonic -X compile %DOC%";
+    key_plus = "+";
+    gutter_width = "Line Number Min Width";
+    scrollbar = "Editor scrollbar";
+    scroll_width = "Scrollbar width";
+    themes = "Edit Themes";
+    themes_error = "Could not load themes.toml: {error}";
+    themes_help = "Copy a [[themes]] block and give it a unique name. Use #RRGGBB or #RRGGBBAA strings for bg, fg, surface, border, muted, line, selection, cursor, accent and syntax colors. Save to reload.";
+    preamble_card = "[Preamble • {count} lines]";
+    part_prefix = "¶ ";
+    section_prefix = "§ ";
+    subsection_prefix = "§§ ";
+    subsubsection_prefix = "§§§ ";
+    block_proposition = "Proposition";
+    citation_pill = "[{key}]";
+    equation_pill = "({key})";
+    subcaption = "({letter}) {caption}";
+    ordered_item = "{number}.";
+    callout_title = "{kind} ({title})";
+    missing_picture = "Image unavailable: {path}";
+    bullet = "\u{2022}";
+    block_abstract = "Abstract";
+    block_theorem = "Theorem";
+    block_lemma = "Lemma";
+    block_definition = "Definition";
+    block_corollary = "Corollary";
+    block_remark = "Remark";
+    block_proof = "Proof";
+    menu_mode = "Menu Bar Mode";
+    unfold_all = "Unfold All";
+    fold_all = "Fold All";
+    fold = "Fold";
+    keys_error = "Could not load keybindings: {error}";
+    keys_help = "Use [global] for window actions, [latex] for formatting, [editor] for editing shortcuts and [pdf_viewer] for PDF shortcuts. Separate alternatives with a vertical bar. Assign a quoted chord such as save = \"Ctrl+S\". Use Ctrl, Shift or Alt with a key. Save to apply changes.";
+    plus_symbol = "+";
+    close_symbol = "×";
+    max_symbol = "□";
+    min_symbol = "−";
+    edit_recipes = "Edit Recipes";
+    last_used = "Last Used";
+    default_recipe = "Default Compile Recipe";
+    recipes_error = "Could not load recipes.toml: {error}";
+    recipes_help = "Give each recipe its own section, name, and steps. Use optimized or draft in options, or omit options to run every step. Quote arguments containing spaces. %DOC% includes the filename extension and %DOC_NO_EXT% omits it. Save to reload.";
+    always_on_top = "Always on Top";
+    always_on_top_indicator = "Always on Top indicator";
+    pin_indicator_glow = "Contrast glow / shadow";
+    pin_indicator_circle = "Circle";
+    project_tree_side = "Project tree side";
+    pdf_viewer_side = "PDF viewer side";
+    side_left = "Left";
+    side_right = "Right";
+    pin_symbol = "↑";
+    toggle_render = "Toggle Render";
+    action_tip = "{action} ({shortcut})";
+    symbols = "Symbols";
+    mac = "Traffic lights";
+    dots = "Minimal dots";
+    controls = "Window controls";
+    discovery = "Window & Discovery";
+    behavior = "Editor & Behavior";
+    typography = "Typography";
+    appearance = "Appearance & Theme";
+    compile_mode = "[COMPILE]";
+    fast = "[FAST]";
+    need_path = "Save a .tex file or open a project first.";
+    image_exists = "Image Already Exists";
+    new_image_name = "Save as New Name";
+    overwrite = "Overwrite";
+    image_cleanup_error = "Could not remove an unused image: {error}";
+    rename_image = "Rename (Enter)";
+    cancel_image = "Cancel (Esc)";
+    no_image = "Could not paste the image: {error}";
+    unsaved = "Save or close the affected document first.";
+    duplicate_file = "This file is already open in another buffer.";
+    project_error = "Project operation failed: {error}";
+    no_folder = "Open a project folder to browse files.";
+    apply = "Apply";
+    name = "Name";
+    quick = "Quick Open";
+    delete_confirm = "Move {path} to the project’s .texterm-trash folder?";
+    delete = "Delete";
+    rename = "Rename";
+    new_folder = "New Folder";
+    new_file = "New File";
+    collapsed = "+";
+    expanded = "−";
+    folded = "[... {count} lines folded]";
+    about_body = "A minimalist LaTeX editor for Windows.\nWrite, compile, and preview PDFs in one window.";
+    about = "About texterm";
+    guide = "Compiler & LaTeX Setup";
+    key_ref = "Keybindings Cheatsheet";
+    snippet_ref = "Snippets Cheatsheet";
+    help_menu = "Help";
+    latex_menu = "LaTeX";
+    enable_snippets = "Snippets";
+    project = "Project";
+    tree = "Project Tree";
+    wrap = "Word Wrap";
+    show_column_guide = "Show Column Guide";
+    column_guide_position = "Guide Column";
+    column_guide_width = "Guide Width (px)";
+    vim_choice = "Editor Mode: Vim";
+    normal_choice = "Editor Mode: Normal";
+    image = "Paste Image from Clipboard";
+    redo = "Redo";
+    undo = "Undo";
+    edit_keys = "Edit Keybindings";
+    edit_snippets = "Edit Snippets";
+    auto_prune_build_cache = "Auto-prune build cache (50 days / 600 MB)";
+    draft_show_images = "Show images";
+    draft_show_tikz = "Show TikZ figures";
+    draft_show_tables = "Show tables";
+    draft_show_listings = "Show code listings";
+    draft_resolve_references = "Resolve references and citations";
+    draft_options = "Draft Run (F6) Options";
+    cache_options = "Build Cache & Optimizations";
+    cache_badge = "[?]";
+    cache_info = "texterm keeps auxiliary files, precompiled .fmt preambles, and externalized TikZ PDFs in texterm/build under your user cache directory so your project folder stays clean.";
+    clear_caches = "Clear All Build Caches";
+    cache_usage = "Total build cache";
+    cache_unit = "MB";
+    cache_error = "Build cache error";
+    precompile_preamble = "Precompile Preamble (.fmt cache)";
+    tikz_externalize = "Externalize TikZ (enables shell escape)";
+    tikz_active = "[texterm] TikZ externalization active (cache: tikz/)";
+    skipped_biber = "[texterm] Skipped biber (bibliography unchanged)";
+    missing_pdf = "The compiler produced no PDF.";
+    draft_engine = "The selected recipe needs a LaTeX engine for Draft Run.";
+    format_ready = "[texterm] Precompiled preamble -> {file}";
+    format_unsupported = "The recipe or document has no supported preamble.";
+    format_rejected = "This preamble previously failed to load or dump.";
+    format_load = "The cached build failed or produced no PDF.";
+    format_load_failed = "[texterm] .fmt load failed ({summary}) — see {file}. Falling back to normal compilation.";
+    format_log_failed = "[texterm] .fmt load failed ({summary}). Could not save {file} ({error}). Falling back to normal compilation.";
+    format_dump = "The engine could not dump this preamble.";
+    copy_all = "Copy All";
+    copy_log = "Copy Log";
+    format_fallback = "[texterm] {reason} Using normal compilation.";
+    compile_on_save = "Auto-compile (on save)";
+    auto_save = "Auto-Save";
+    save_as = "Save As...";
+    folder = "Open Folder (Project)";
+    clean = "No problems found.";
+    warning = "Warning";
+    error = "Error";
+    compiler_source = "[Compiler]";
+    lint = "[Linter]";
+    location = "Line:Col";
+    source = "Source";
+    severity = "Severity";
+    problems = "Problems Panel";
+    reload_viewer = "Reload / Reset Viewer";
+    match_theme = "Match theme";
+    match_canvas = "Match canvas";
+    pdf_opacity = "Page and canvas background opacity";
+    draft_help = "Customize draft content and reference passes in Settings > LaTeX.";
+    theme = "Theme";
+    editor_font = "Editor font";
+    gui_font = "Interface font";
+    padding = "Padding";
+    border = "Border width";
+    status = "Status Bar";
+    relative = "Relative Line Numbers";
+    bottom = "Bottom shortcut hint";
+    language = "Language";
+    background = "Background";
+    foreground = "Foreground";
+    accent = "Accent";
+    reset = "Reset";
+    indent = "Indent width";
+    compiler = "Compiler Command";
+    args = "Compiler Arguments";
+    general = "General";
+    editor_tab = "Editor";
+    images = "Paste image from clipboard";
+    render = "Render";
+    window_move_keys = "Alt+Left-Drag";
+    window_resize_keys = "Alt+Right-Drag";
+    window_move_action = "Move window";
+    window_resize_action = "Resize window";
+    pdf_ref = "Interface & PDF Cheatsheet";
+    pdf_layout = "Page layout";
+    pdf_single = "Single";
+    pdf_continuous = "Continuous";
+    pdf_border = "Show page border";
+    pdf_match = "Match page background";
+    canvas = "Canvas";
+    pdf_colors = "Page colors";
+    recolor = "Recolor PDF";
+    pdf_scroll_up = "Scroll up / previous page";
+    pdf_scroll_down = "Scroll down / next page";
+    pdf_previous = "Previous page";
+    pdf_next = "Next page";
+    pdf_first = "First page";
+    pdf_last = "Last page";
+    zoom_in = "Zoom in";
+    zoom_out = "Zoom out";
+    fit_width = "Fit to width";
+    fit_page = "Fit to page";
+    reset_zoom = "Reset zoom to 100%";
+    pdf_switch = "Switch page layout";
+    pdf_wheel = "Zoom at pointer";
+    pdf_display = "Display";
+    menu = "Menu bar";
+    mode = "Editor mode";
+    hints = "Show hints on startup";
+    find = "Find";
+    replace = "Replace";
+    next_match = "Next";
+    replace_all = "Replace all";
+    unclosed = "Unclosed {token}";
+    orphan = "Unexpected {token}";
+    mismatch = "Expected {expected}, found {token}";
+    add = "Add";
+    remove = "Remove";
+    hover = "Hover";
+    always = "Always";
+    hidden = "Hidden";
+    comment = "Line Comment";
+    move_up = "Move lines up";
+    move_down = "Move lines down";
+    app_title = "texterm";
+    untitled = "Untitled.tex";
+    file_menu = "File";
+    edit_menu = "Edit";
+    view_menu = "View";
+    open = "Open File...";
+    save = "Save";
+    draft_run = "Draft Run";
+    clean_build = "Clear current project cache";
+    cache_cleaned = "Build cache cleared.";
+    cache_busy = "Wait for the current build to finish before clearing the cache.";
+    step_skipped = "Skipped unnecessary pass";
+    workflow_help = "Turn off Fast Mode to use Compile Mode.";
+    compile = "Full Run";
+    toggle_pdf = "PDF Viewer";
+    toggle_preview = "Fast Mode";
+    open_settings = "Settings";
+    toggle_menu = "menu bar";
+    bold = "Bold";
+    italic = "Italic";
+    textcolor = "Text Color";
+    smart_indent = "Smart Indent";
+    quit = "Quit";
+    back_to_tex = "Back to .tex";
+    line_numbers = "Line Numbers";
+    standard_mode = "[STD]";
+    vim_badge = "[VIM]";
+    snippet_uncategorized = "Uncategorized";
+    snippet_context_comment = "Comment";
+    snippet_context_env = "Env: {environment}";
+    command_prompt = ":";
+    search_prompt = "/";
+    position = "{line}:{column}";
+    dirty_marker = "●";
+    help_button = "[?]";
+    snippets_help = concat!(
                 "Use snippet trigger \"Description\" flags, then a body and endsnippet. Press Tab to expand a trigger or move to the next stop. ",
                 "Flags include b (line start), i (in-word), w (word boundary), r (regex), and A (automatic).\n",
                 "Combine math(), env('name'), tabular(), and comment() with and, or, not inside a quoted context. ",
                 "Use $1 or ${1:default} for a field. Repeat its number to mirror edits. Shift+Tab goes back, $0 finishes, and ${VISUAL} inserts the selection. In Vim Visual mode, press Tab, type the trigger, then press Tab again. # starts a comment outside a body."
-            ).into(),
-            hints_title: "Getting Started".into(),
-            keybinds_title: "Keyboard shortcuts".into(),
-            pdf_title: "Compiled PDF".into(),
-            pdf_external: "Open PDF in the system viewer".into(),
-            pdf_missing: "File not found on disk".into(),
-            pdf_error: "Could not display the file: {error}".into(),
-            pdf_page: "Page {page} / {pages}".into(),
-            close: "Close".into(),
-            error_title: "texterm message".into(),
-            config_error: "Could not load settings: {error}".into(),
-            watch_error: "Could not watch settings: {error}".into(),
-            open_error: "Could not open the file: {error}".into(),
-            save_error: "Could not save the file: {error}".into(),
-            compiler_error: "Could not run the compiler: {error}".into(),
-            compiler_failed: "Compilation failed: {error}".into(),
-            compiling: "Compiling…".into(),
-            compiled: "Compilation finished".into(),
-            save_cancelled: "Save the document before compiling.".into(),
-            unknown_command: "Unknown Vim command: {command}".into(),
-            search_miss: "No match for {query}".into(),
-            unsaved_title: "Unsaved changes".into(),
-            unsaved_body: "Save changes before continuing?".into(),
-            discard: "Discard changes".into(),
-            cancel: "Cancel".into(),
-            tex_file_type: "LaTeX documents".into(),
-            snippet_template: crate::snippets::store::DEFAULT.into(),
-        }
-    }
+            );
+    hints_title = "Getting Started";
+    pdf_external = "Open PDF in the system viewer";
+    pdf_missing = "File not found on disk";
+    pdf_error = "Could not display the file: {error}";
+    pdf_page = "Page {page} / {pages}";
+    close = "Close";
+    error_title = "texterm message";
+    config_error = "Could not load settings: {error}";
+    watch_error = "Could not watch settings: {error}";
+    open_error = "Could not open the file: {error}";
+    save_error = "Could not save the file: {error}";
+    compiler_error = "Could not run the compiler: {error}";
+    compiler_failed = "Compilation failed: {error}";
+    save_cancelled = "Save the document before compiling.";
+    unknown_command = "Unknown Vim command: {command}";
+    search_miss = "No match for {query}";
+    unsaved_title = "Unsaved changes";
+    unsaved_body = "Save changes before continuing?";
+    discard = "Discard changes";
+    cancel = "Cancel";
+    tex_file_type = "LaTeX documents";
 }
 
-impl Strings {
-    // Preset names are also stable identifiers in existing configuration files.
-    pub const LUA_RECIPE: &str = "LuaLaTeX";
-    pub const BIBER_RECIPE: &str = "LuaLaTeX + Biber";
-    pub const TECTONIC_RECIPE: &str = "Tectonic";
-    pub const OPTIMIZED_RECIPES: [(&str, &str); 3] = [
-        ("LuaLaTeX (optimized)", "lualatex"),
-        ("pdfLaTeX (optimized)", "pdflatex"),
-        ("XeLaTeX (optimized)", "xelatex"),
-    ];
-
-    pub fn load(language: &str) -> Self {
-        let english = Self::default();
-        let directory = config_dir().join("locales");
-        if fs::create_dir_all(&directory).is_ok()
-            && let Ok(template) = toml::to_string_pretty(&english)
-            && let Ok(mut file) = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(directory.join("en.toml"))
-        {
-            let _ = file.write_all(template.as_bytes());
-        }
-
-        if language.is_empty()
-            || !language
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        {
-            return english;
-        }
-
-        let Some(translated) = fs::read_to_string(directory.join(format!("{language}.toml")))
-            .ok()
-            .and_then(|text| text.parse::<toml::Table>().ok())
-        else {
-            return english;
-        };
-        let Ok(mut merged) = toml::Table::try_from(&english) else {
-            return english;
-        };
-        for (key, value) in translated {
-            if value.as_str().is_some_and(|v| v.contains("texterm")) {
-                continue;
-            }
-            if language == "en"
-                && matches!(
-                    key.as_str(),
-                    "compile"
-                        | "cmd_tectonic"
-                        | "pdf_opacity"
-                        | "pdf_missing"
-                        | "pdf_error"
-                        | "pdf_controls"
-                        | "pdf_strip"
-                        | "pdf_match_menu"
-                        | "select_drag"
-                        | "hint_text"
-                        | "hints"
-                        | "hints_title"
-                        | "about_body"
-                        | "edit_keys"
-                        | "edit_snippets"
-                        | "themes"
-                        | "keys_help"
-                        | "toggle_preview"
-                        | "pdf_previous"
-                        | "pdf_next"
-                        | "pdf_ref"
-                        | "pdf_page"
-                        | "recipes_help"
-                        | "recipe_invalid"
-                        | "step_body"
-                        | "pdf_body"
-                        | "snippet_ref"
-                        | "key_ref"
-                        | "fold_keys"
-                        | "move_keys"
-                        | "window_move_keys"
-                        | "window_resize_keys"
-                        | "guide"
-                        | "images"
-                        | "vim_replace"
-                        | "vim_normal"
-                        | "vim_insert"
-                        | "vim_command"
-                        | "vim_visual"
-                        | "standard_mode"
-                        | "fast"
-                        | "compile_mode"
-                        | "hide_build_files"
-                        | "image_default_width"
-                )
-            {
-                continue;
-            }
-            if language == "en"
-                && (value.as_str().is_some_and(|v| {
-                    v.starts_with("Toggle ")
-                        || v.starts_with("[VIM ")
-                        || v.starts_with("Edit Snippets (")
-                        || v.starts_with("Edit Keybindings (")
-                }))
-            {
-                continue;
-            }
-            if merged.contains_key(&key) && value.is_str() {
-                merged.insert(key, value);
-            }
-        }
-        toml::Value::Table(merged).try_into().unwrap_or(english)
-    }
-}
-
-pub fn message(template: &str, name: &str, value: &str) -> String {
-    template.replace(&format!("{{{name}}}"), value)
+#[test]
+fn translations_may_name_the_app_and_unknown_keys_are_ignored() {
+    let mut strings = Strings::default();
+    let english_cancel = strings.cancel.clone();
+    strings.translate(
+        r#"
+        error_title = "Mensagem do texterm"
+        cancel = "termtex antigo"
+        removed_long_ago = "texto"
+        "#
+        .parse()
+        .unwrap(),
+    );
+    assert_eq!(strings.error_title, "Mensagem do texterm");
+    assert_eq!(strings.cancel, english_cancel);
 }

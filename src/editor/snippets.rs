@@ -66,11 +66,10 @@ fn handle_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Strings;
 
     #[test]
     fn expanded_tabstops_follow_edits_in_crlf_documents() {
-        let snippets = SnippetStore::parse(&Strings::default().snippet_template);
+        let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
         let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, "Text\r\n  sec");
         buffer.move_to(buffer.len(), false);
         let mut stops = snippets.expand(&mut buffer, false).unwrap();

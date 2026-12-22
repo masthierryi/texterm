@@ -1,4 +1,3 @@
-use crate::i18n::Strings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -287,12 +286,7 @@ fn command_step(command: &str) -> Option<CompileStep> {
 }
 
 pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            crate::i18n::Strings::default().recipe_invalid,
-        )
-    };
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, RECIPE_INVALID);
     let doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(io::Error::other)?;
@@ -359,13 +353,22 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
                 || r.steps.iter().any(|step| step.program.trim().is_empty())
         })
     {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            crate::i18n::Strings::default().recipe_invalid,
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, RECIPE_INVALID));
     }
     Ok(recipes)
 }
+
+const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used and at least one step with balanced quotes. Options can contain either optimized or draft.";
+
+// Preset names are also stable identifiers in existing configuration files.
+pub const LUA_RECIPE: &str = "LuaLaTeX";
+const BIBER_RECIPE: &str = "LuaLaTeX + Biber";
+const TECTONIC_RECIPE: &str = "Tectonic";
+const OPTIMIZED_RECIPES: [(&str, &str); 3] = [
+    ("LuaLaTeX (optimized)", "lualatex"),
+    ("pdfLaTeX (optimized)", "pdflatex"),
+    ("XeLaTeX (optimized)", "xelatex"),
+];
 
 pub fn recipe_presets() -> Vec<CompileRecipe> {
     let lua = CompileStep {
@@ -376,12 +379,12 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
     };
     let mut recipes = vec![
         CompileRecipe {
-            name: Strings::LUA_RECIPE.into(),
+            name: LUA_RECIPE.into(),
             options: vec![],
             steps: vec![lua.clone()],
         },
         CompileRecipe {
-            name: Strings::BIBER_RECIPE.into(),
+            name: BIBER_RECIPE.into(),
             options: vec![RecipeOption::Optimized],
             steps: vec![
                 lua.clone(),
@@ -394,7 +397,7 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
             ],
         },
     ];
-    for (name, program) in Strings::OPTIMIZED_RECIPES {
+    for (name, program) in OPTIMIZED_RECIPES {
         let step = CompileStep {
             program: program.into(),
             args: lua.args.clone(),
@@ -406,7 +409,7 @@ pub fn recipe_presets() -> Vec<CompileRecipe> {
         });
     }
     recipes.push(CompileRecipe {
-        name: Strings::TECTONIC_RECIPE.into(),
+        name: TECTONIC_RECIPE.into(),
         options: vec![],
         steps: vec![CompileStep {
             program: "tectonic".into(),
@@ -763,8 +766,8 @@ impl Default for Config {
             always_on_top_indicator: PinIndicator::Glow,
             project_tree_side: PaneSide::Left,
             pdf_viewer_side: PaneSide::Right,
-            last_used_recipe: Strings::LUA_RECIPE.into(),
-            active_recipe: Strings::LUA_RECIPE.into(),
+            last_used_recipe: LUA_RECIPE.into(),
+            active_recipe: LUA_RECIPE.into(),
             recipes: recipe_presets(),
             pdf_opacity: 1.0,
             pdf_match_interface_opacity: false,
@@ -1369,7 +1372,7 @@ impl Config {
         self.recipes
             .iter()
             .find(|r| r.name == *name)
-            .or_else(|| self.recipes.iter().find(|r| r.name == Strings::LUA_RECIPE))
+            .or_else(|| self.recipes.iter().find(|r| r.name == LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
     pub fn install_recipes(&mut self, recipes: Vec<CompileRecipe>) {
