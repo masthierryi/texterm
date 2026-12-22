@@ -15,7 +15,7 @@
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
-- [ ] First-run onboarding system: TUI default, "Getting Started" as a learning guide (not only a keybinding sheet), configurable first-run defaults
+- [x] First-run onboarding system: TUI default, "Getting Started" as a learning guide (not only a keybinding sheet), configurable first-run defaults
 
 ## Fast Mode preview
 
@@ -37,7 +37,7 @@
 - [x] TikZ externalization
 - [x] Granular Draft Run (`F6`): exclude images, tables, listings, references
 - [x] TeX Live 2026 local matrix: 16/16 integration tests (Windows)
-- [ ] Incremental continuous LaTeX compilation (build-on-idle / build-on-change, debounced)
+- [x] "Incremental" continuous LaTeX compilation (Compile on save + auto-save; debounced)
 
 ## PDF viewer and SyncTeX
 
