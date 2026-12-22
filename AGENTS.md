@@ -23,7 +23,9 @@ One file adds one thing:
 | --- | --- |
 | A window of the Insert menu | A file in `crates/interface/src/ui/tools/` that implements `Panel`, and a line in `open` |
 | A symbol | A line in `crates/core/data/symbols.txt` |
-| A template | A `.tex` file in `crates/interface/data/templates/`, and its name in `SHIPPED` |
+| A template | A `.tex` file in `crates/interface/data/templates/`, its first page as a small PNG in `covers/`, and its name in `SHIPPED` |
+| A rule of the automatic recipe | A case in `crates/editor/src/compiler/detect.rs`, with a test |
+| An environment that Fast Mode draws | Its name in `BLOCKS` and a case in `environment`, in `preview/parser.rs` |
 | A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
 | An icon | A line in `crates/interface/data/icons.txt` |

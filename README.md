@@ -93,7 +93,7 @@ Fast Mode renders supported math, tables, subfigures, theorem-like environments,
 
 ### Embedded PDF viewer and SyncTeX
 
-PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click jumps between source and PDF, word by word, including across files and after unsaved edits. Each page is read as a whole and paired with its source, so the tenth copy of a word leads to the tenth one. `hyperref` links work, and the PDF can have its own window.
+PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click jumps between source and PDF, word by word, including across files, in Beamer slides and after unsaved edits. Each page is read as a whole and paired with its source, so the tenth copy of a word leads to the tenth one. `hyperref` links work, and the PDF can have its own window.
 
 </td>
 <td valign="top" width="70%">
@@ -158,11 +158,11 @@ Features like AI chat/completion, Git integration, LaTeX assisting tools, and on
 
 ### Writing tools
 
-Symbols found by meaning ("somatório", "not equal"), an equation builder with live preview, a table editor with merged cells that reads existing tables and spreadsheet rows, references from Crossref, arXiv, Zotero and the project, offline spell check in several languages, templates, and figures by drag and drop. The interface is in English and Portuguese; one file in `locales` adds a language.
+Symbols found by meaning ("somatório", "not equal"), an equation builder with live preview, a table editor that works like a spreadsheet and reads existing tables, a matrix builder, references from Crossref, arXiv, Zotero and the project, offline spell check in several languages, a template gallery, and figures by drag and drop. The interface is in English and Portuguese; one file in `locales` adds a language.
 
 ### Out-of-source builds + Optimized compilation
     
-Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a **Draft Run** (`F6`): one pass, without images, TikZ, listings or resolved references.
+By default texterm reads the document and chooses the engine and the bibliography program, without Perl or `latexmk`. Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a **Draft Run** (`F6`): one pass, without images, TikZ, listings or resolved references.
 
 All auxiliary artifacts (`.aux`, `.log`, `.bcf`, `.bbl`, `.toc`, `.synctex.gz`, `.fmt`, TikZ externalized figures) go to `%LOCALAPPDATA%\texterm\build\<project_hash>\`; only `<main>.pdf` is copied back. The main win is a project folder clean enough for OneDrive, iCloud, Git, and other folder synchronization services.
 
