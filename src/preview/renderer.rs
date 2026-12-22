@@ -1,4 +1,3 @@
-#[path = "rich.rs"]
 pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
 use super::{

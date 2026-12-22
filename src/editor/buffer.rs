@@ -3,8 +3,7 @@ use regex::Regex;
 use ropey::Rope;
 use std::{fs, io, ops::Range, path::PathBuf, sync::LazyLock};
 
-#[path = "../collab/mod.rs"]
-pub mod collab;
+pub mod replica;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BufferKind {
@@ -49,7 +48,7 @@ pub struct DocumentBuffer {
     revision: u64,
     line_ending: LineEnding,
     pub(crate) on_mutation: Option<MutationHook>,
-    binding: collab::Binding,
+    binding: replica::Binding,
     pub cursor: usize,
     pub selection: Option<usize>,
     typing: Option<(usize, std::time::Instant)>,

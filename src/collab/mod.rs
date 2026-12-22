@@ -1,497 +1,818 @@
-//! One live text replica per connected buffer. The buffer owns the replica,
-//! so changing its path cannot change identity, undo history or anchors.
-use super::{DocumentBuffer, LineEnding, MutationOrigin, Replacement};
-use crate::line_endings::{OffsetMap, normalize_source_lf};
-use crate::preview::renderer::HeightMap;
-use crate::snippets::engine::Tabstops;
-use ropey::Rope;
-use std::collections::HashSet;
-use std::io;
-use std::ops::Range;
-use std::sync::{Arc, LazyLock, Mutex};
-use yrs::types::Delta;
-use yrs::updates::decoder::Decode;
-use yrs::{
-    Any, ClientID, Doc, Observable, OffsetKind, Options, Out, ReadTxn, StateVector, Text, TextRef,
-    Transact, UndoManager, Update,
+//! Headless collaboration host. The editor's FileDoc lives under buffer::replica.
+mod auth;
+mod awareness;
+pub(crate) use awareness::sanitize as sanitize_display_name;
+mod boundary;
+mod bundle;
+mod guest;
+pub mod gui;
+pub(crate) mod isolation;
+pub mod storage;
+pub mod sync;
+pub mod tailscale;
+pub mod transport;
+mod tree;
+
+use crate::files::writer_lock;
+use auth::{Access, Grant, Role};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    io::{self, BufRead, Write},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
 };
+use storage::Project;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{broadcast, mpsc, oneshot},
+    task::JoinSet,
+    time::timeout,
+};
+use transport::{Frame, FrameKind, Transport, WebSocketTransport};
 
-mod anchors;
-mod reviews;
-pub(crate) use reviews::Thread;
-#[cfg(test)]
-mod tests;
+const HELP: &str = "Usage: texterm serve [OPTIONS]
 
-const LOCAL_TEXT_ORIGIN: &str = "texterm.local.text";
-const REMOTE_ORIGIN: &str = "texterm.remote";
-const BASELINE_ORIGIN: &str = "texterm.baseline";
+  --project <dir>    Project root (default .)
+  --bind <ip>        Local address (default 127.0.0.1)
+  --port <port>      TCP port (default 8420)
+  --data <dir>       Metadata and bundles (default local app data/texterm/collab/<project_hash>)
+  --isolated-session-copy  Confirm a persistent local working copy before hosting
+  --initialize       Share current eligible project files and reconcile on restart
+  --tailscale        Bind to this device's active Tailscale IPv4
+  --host-compile     Enable host compilation requests (off by default)
+  --compile-timeout <seconds>  Host timeout (default 60)
+  --max-bundle-bytes <bytes>  Combined PDF and SyncTeX limit (default 64 MiB)
+  --allow-latexmkrc  Permit project latexmkrc for host compilation (off by default)
+  --stdio-control    Accept ROTATE_TOKEN, GET_INVITE [viewer|editor|host],
+                     CONFIRM_COMPILE <id> <allow|deny> and SHUTDOWN on stdin.
+                     A new editor link is printed at launch. Control replies go to stdout.
+  -h, --help         Print help
 
-/// A random 128-bit UUID, assigned once by the writer.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct FileId(yrs::Uuid);
+Use WebSocket subprotocol texterm.v1 and Authorization: Bearer <token>
+or an initial binary Auth frame containing the token. Stop with Ctrl+C.";
 
-/// Only FileDoc::diff produces updates in this in-memory protocol. Keep the
-/// file key and plain-text payload together when routing between replicas.
-pub struct FileUpdate {
-    file_id: FileId,
-    bytes: Vec<u8>,
+#[derive(Default, Clone, Copy)]
+struct Policy {
+    host_compile: bool,
+    allow_latexmkrc: bool,
+    stdio: bool,
+    timeout_secs: Option<u64>,
+    max_bytes: Option<u64>,
 }
 
-/// Normalization only ever removes scalars (BOM and the CR of CRLF).
-/// Equal lengths therefore imply identical indices, even for non-ASCII text.
-pub(super) struct Positions {
-    map: Option<OffsetMap>,
-    len: usize,
+struct Options {
+    project: PathBuf,
+    data: Option<PathBuf>,
+    bind: IpAddr,
+    port: u16,
+    tailscale: bool,
+    initialize: bool,
+    isolated: bool,
+    policy: Policy,
 }
 
-impl Positions {
-    pub(super) fn source(&self, editor: usize) -> Option<usize> {
-        match &self.map {
-            Some(map) => map.from_editor_char_offset(editor),
-            None => (editor <= self.len).then_some(editor),
-        }
-    }
-
-    fn editor(&self, source: usize) -> Option<usize> {
-        match &self.map {
-            Some(map) => map.to_editor_char_offset(source),
-            None => (source <= self.len).then_some(source),
-        }
-    }
+fn redact(message: &str) -> String {
+    static SECRET: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)authorization[^\r\n]*|#[^\s]*").unwrap());
+    SECRET.replace_all(message, "[REDACTED]").into_owned()
 }
 
-// Reject even a random collision between live replicas in this process.
-static CLIENTS: LazyLock<Mutex<HashSet<ClientID>>> = LazyLock::new(Mutex::default);
-struct LiveClient(ClientID);
-impl LiveClient {
-    fn acquire() -> Self {
-        let mut clients = CLIENTS.lock().unwrap();
-        loop {
-            let id = ClientID::random();
-            if clients.insert(id) {
-                return Self(id);
-            }
-        }
-    }
-}
-impl Drop for LiveClient {
-    fn drop(&mut self) {
-        CLIENTS.lock().unwrap().remove(&self.0);
-    }
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, redact(message))
 }
 
-#[derive(Default)]
-pub(super) struct Binding(pub(super) Option<Box<FileDoc>>);
-
-// Provisional figure edits and rollback snapshots clone the buffer. A
-// snapshot must never have a second route into the live document.
-impl Clone for Binding {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-pub struct FileDoc {
-    file_id: FileId,
-    ending: LineEnding,
-    // LF scalar <-> UTF-8 byte index for the text root.
-    lf: Rope,
-    undo: UndoManager,
-    pending: Arc<Mutex<Vec<Vec<Delta>>>>,
-    text: TextRef,
-    comments: yrs::MapRef,
-    review_revision: u64,
-    doc: Doc,
-    _client: LiveClient,
-}
-
-impl FileDoc {
-    /// Server/writer only. Peers must hydrate from a diff, even if they
-    /// happen to have a copy of the same file on disk.
-    #[cfg(test)]
-    pub fn from_disk_seed(buffer: &DocumentBuffer) -> Self {
-        Self::seed(buffer, FileId(yrs::uuid_v4()))
-    }
-
-    fn seed(buffer: &DocumentBuffer, id: FileId) -> Self {
-        let (lf, _) = normalize_source_lf(&buffer.rope().to_string());
-        let mut file = Self::empty_for_client(id, buffer.line_ending());
-        file.edit(
-            MutationOrigin::ExternalReload,
-            0..0,
-            &lf,
-            buffer.line_ending(),
-        );
-        file
-    }
-
-    pub fn empty_for_client(file_id: FileId, ending: LineEnding) -> Self {
-        let client = LiveClient::acquire();
-        let mut options = Options::with_guid_and_client_id(file_id.0.clone(), client.0);
-        options.offset_kind = OffsetKind::Bytes;
-        let doc = Doc::with_options(options);
-        let text = doc.get_or_insert_text("text");
-        let comments = doc.get_or_insert_map("comments");
-        let mut undo = UndoManager::new();
-        undo.expand_scope(&doc, &text);
-        undo.include_origin(LOCAL_TEXT_ORIGIN);
-
-        let pending = Arc::new(Mutex::new(Vec::new()));
-        let queue = pending.clone();
-        text.observe("texterm.buffer", move |txn, event| {
-            // Never re-enter the doc or touch the editor from an observer.
-            if txn.origin() != Some(&LOCAL_TEXT_ORIGIN.into())
-                && txn.origin() != Some(&BASELINE_ORIGIN.into())
-            {
-                queue.lock().unwrap().push(event.delta(txn).to_vec());
-            }
-        });
-        Self {
-            file_id,
-            ending,
-            lf: Rope::new(),
-            undo,
-            pending,
-            text,
-            comments,
-            review_revision: 0,
-            doc,
-            _client: client,
-        }
-    }
-
-    pub fn file_id(&self) -> &FileId {
-        &self.file_id
-    }
-
-    pub fn line_ending(&self) -> LineEnding {
-        self.ending
-    }
-
-    pub fn attach(self, buffer: &mut DocumentBuffer) -> io::Result<()> {
-        if buffer.binding.0.is_some()
-            || self.lf != normalize_source_lf(&buffer.rope().to_string()).0
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "buffer already bound or text differs",
-            ));
-        }
-        buffer.undo_stack.clear();
-        buffer.redo_stack.clear();
-        buffer.typing = None;
-        buffer.line_ending = self.ending;
-        buffer.binding.0 = Some(Box::new(self));
-        Ok(())
-    }
-
-    pub fn state_vector(&self) -> StateVector {
-        self.doc.transact().state_vector()
-    }
-
-    pub fn diff(&self, state: &StateVector) -> FileUpdate {
-        FileUpdate {
-            file_id: self.file_id.clone(),
-            bytes: self.doc.transact().encode_diff_v1(state),
-        }
-    }
-
-    pub(super) fn checkpoint(&mut self) {
-        self.undo.reset();
-    }
-
-    fn assert_idle(&self) {
-        debug_assert!(self.doc.try_transact().is_ok(), "reentrant FileDoc write");
-    }
-
-    pub(super) fn edit(
-        &mut self,
-        origin: MutationOrigin,
-        range: Range<usize>,
-        text: &str,
-        ending: LineEnding,
-    ) {
-        self.ending = ending;
-        let tag = match origin {
-            MutationOrigin::ExternalReload | MutationOrigin::Recovery => BASELINE_ORIGIN,
-            _ => LOCAL_TEXT_ORIGIN,
+impl Options {
+    fn parse(mut args: impl Iterator<Item = OsString>) -> io::Result<Option<Self>> {
+        let mut opts = Self {
+            project: ".".into(),
+            data: None,
+            bind: Ipv4Addr::LOCALHOST.into(),
+            port: 8420,
+            tailscale: false,
+            initialize: false,
+            isolated: false,
+            policy: Policy::default(),
         };
-        let start = u32::try_from(self.lf.char_to_byte(range.start)).unwrap();
-        let end = u32::try_from(self.lf.char_to_byte(range.end)).unwrap();
-        self.assert_idle();
-        {
-            let mut txn = self
-                .doc
-                .try_transact_mut_with(tag)
-                .expect("exclusive FileDoc write");
-            if end > start {
-                self.text.remove_range(&mut txn, start, end - start);
-            }
-            if !text.is_empty() {
-                self.text.insert(&mut txn, start, text);
-            }
-        }
-        self.lf.remove(range.clone());
-        self.lf.insert(range.start, text);
-    }
-}
-
-/// Coalesce adjacent insert/delete operations into replacements in the
-/// pre-transaction byte space. Apply right to left to preserve coordinates.
-#[derive(Default)]
-struct Splice {
-    bytes: Range<usize>,
-    text: String,
-}
-
-fn splices(delta: &[Delta]) -> Vec<Splice> {
-    let mut edits = Vec::new();
-    let mut edit = Splice::default();
-    for op in delta {
-        match op {
-            Delta::Retain(n, _) => {
-                let at = edit.bytes.end + *n as usize;
-                if !edit.bytes.is_empty() || !edit.text.is_empty() {
-                    edits.push(edit);
+        while let Some(arg) = args.next() {
+            let mut value = || {
+                args.next()
+                    .filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with("--"))
+                    .ok_or_else(|| invalid(&format!("expected a value for {}", arg.display())))
+            };
+            match arg.to_str() {
+                Some("-h" | "--help") => return Ok(None),
+                Some("--project") => opts.project = value()?.into(),
+                Some("--data") => opts.data = Some(value()?.into()),
+                Some("--bind") => {
+                    opts.bind = value()?
+                        .to_string_lossy()
+                        .parse()
+                        .map_err(|_| invalid("expected an IP address for --bind"))?
                 }
-                edit = Splice {
-                    bytes: at..at,
-                    text: String::new(),
-                };
+                Some("--port") => {
+                    opts.port = value()?
+                        .to_string_lossy()
+                        .parse()
+                        .map_err(|_| invalid("expected a TCP port for --port"))?
+                }
+                Some("--initialize") => opts.initialize = true,
+                Some("--isolated-session-copy") => opts.isolated = true,
+                Some("--tailscale") => opts.tailscale = true,
+                Some("--compile-timeout") => {
+                    opts.policy.timeout_secs = Some(
+                        value()?
+                            .to_string_lossy()
+                            .parse()
+                            .ok()
+                            .filter(|n| (1..=3600).contains(n))
+                            .ok_or_else(|| invalid("expected 1..3600 seconds"))?,
+                    )
+                }
+                Some("--max-bundle-bytes") => {
+                    opts.policy.max_bytes = Some(
+                        value()?
+                            .to_string_lossy()
+                            .parse()
+                            .ok()
+                            .filter(|n| (1..=boundary::SNAPSHOT_LIMIT).contains(n))
+                            .ok_or_else(|| invalid("invalid bundle limit"))?,
+                    )
+                }
+                Some("--host-compile") => opts.policy.host_compile = true,
+                Some("--allow-latexmkrc") => opts.policy.allow_latexmkrc = true,
+                Some("--stdio-control") => opts.policy.stdio = true,
+                _ => {
+                    return Err(invalid(&format!(
+                        "unknown argument {} (see --help)",
+                        arg.display()
+                    )));
+                }
             }
-            Delta::Deleted(n) => edit.bytes.end += *n as usize,
-            Delta::Inserted(Out::Any(Any::String(s)), _) => edit.text.push_str(s),
-            Delta::Inserted(..) => unreachable!("text root accepts only plain text"),
         }
-    }
-    if !edit.bytes.is_empty() || !edit.text.is_empty() {
-        edits.push(edit);
-    }
-    edits
-}
-
-impl DocumentBuffer {
-    pub(crate) fn seed_shared_text(&mut self, id: &str) -> io::Result<()> {
-        FileDoc::seed(self, FileId(id.into())).attach(self)
+        Ok(Some(opts))
     }
 
-    pub(crate) fn shared_id(&self) -> Option<&str> {
-        self.file_doc().map(|f| f.file_id.0.as_ref())
-    }
-
-    pub(crate) fn shared_crlf(&self) -> bool {
-        matches!(self.line_ending(), LineEnding::Crlf)
-    }
-
-    pub(crate) fn shared_diff(&self, state: &StateVector) -> Vec<u8> {
-        self.file_doc().unwrap().diff(state).bytes
-    }
-
-    pub(crate) fn merge_shared_text(
-        &mut self,
-        bytes: &[u8],
-        stops: &mut Option<Tabstops>,
-    ) -> io::Result<()> {
-        let file_id = self
-            .file_doc()
-            .ok_or(io::ErrorKind::NotConnected)?
-            .file_id
-            .clone();
-        self.apply_remote(
-            &FileUpdate {
-                file_id,
-                bytes: bytes.to_vec(),
-            },
-            stops,
-            None,
-        )
-    }
-
-    pub(crate) fn detach_shared_text(&mut self) {
-        self.binding.0 = None;
-    }
-
-    // Hydrate an empty replica before binding an already-open editor. Never
-    // seed a second CRDT from the local copy, even in the host process.
-    pub(crate) fn join_shared_text(
-        &mut self,
-        guid: &str,
-        crlf: bool,
-        bytes: &[u8],
-    ) -> io::Result<()> {
-        let mut peer = Self::new(None, super::BufferKind::Tex, "");
-        let ending = if crlf {
-            LineEnding::Crlf
+    fn address(&self) -> io::Result<SocketAddr> {
+        let status = if self.tailscale || (!self.bind.is_loopback() && !self.bind.is_unspecified())
+        {
+            tailscale::detect(&tailscale::SystemRunner)
         } else {
-            LineEnding::Lf
+            tailscale::Status::Stopped
         };
-        FileDoc::empty_for_client(FileId(guid.into()), ending).attach(&mut peer)?;
-        peer.merge_shared_text(bytes, &mut None)?;
-        let local = self
-            .dirty
-            .then(|| normalize_source_lf(&self.rope().to_string()).0);
-        let seed = peer.rope().to_string();
-        let bom = self.rope().get_char(0) == Some('\u{feff}');
-        self.detach_shared_text();
-        self.line_ending = ending;
-        if self.rope().slice(usize::from(bom)..) != seed {
-            self.apply_edit(
-                usize::from(bom)..self.len(),
-                Replacement::Text(&seed),
-                MutationOrigin::Remote,
+        let ip = if self.tailscale {
+            status.bind_address()?
+        } else {
+            self.bind
+        };
+        if tailscale::warn_cleartext(ip, status) {
+            eprintln!(
+                "WARNING: ws:// on {ip} sends tokens and text in clear text. Use --tailscale or a TLS reverse proxy."
             );
         }
-        peer.binding.0.take().unwrap().attach(self)?;
-        self.dirty = false;
-        if let Some(local) = local {
-            let seed = normalize_source_lf(&seed).0;
-            if seed != local {
-                // Preserve shared anchors outside the locally changed span.
-                let start = seed
-                    .chars()
-                    .zip(local.chars())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let tail = seed
-                    .chars()
-                    .rev()
-                    .zip(local.chars().rev())
-                    .take(seed.chars().count().min(local.chars().count()) - start)
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let text: String = local
-                    .chars()
-                    .skip(start)
-                    .take(local.chars().count() - start - tail)
-                    .collect();
-                let map = self.positions();
-                self.replace(
-                    map.editor(start).unwrap()..map.editor(seed.chars().count() - tail).unwrap(),
-                    &text,
+        Ok(SocketAddr::new(ip, self.port))
+    }
+}
+
+pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
+    run_host(args).map_err(|e| io::Error::new(e.kind(), redact(&e.to_string())))
+}
+
+fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
+    let Some(opts) = Options::parse(args)? else {
+        println!("{HELP}");
+        return Ok(());
+    };
+    let address = opts.address()?;
+    if opts.policy.host_compile {
+        eprintln!(
+            "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported. Approved latexmkrc runs Perl."
+        );
+    }
+    let project = writer_lock::canonical_project(&opts.project).map_err(|e| {
+        invalid(&format!(
+            "cannot open project {}: {e}",
+            opts.project.display()
+        ))
+    })?;
+    let sessions = crate::files::folders::collaboration_dir()?.join("sessions");
+    if sessions
+        .canonicalize()
+        .is_ok_and(|s| project.starts_with(s))
+    {
+        return Err(invalid(
+            "Host the original project and select Isolated session copy",
+        ));
+    }
+    let writer = writer_lock::ProjectWriter::acquire(&project)?;
+    let copy = isolation::workspace(&project)?;
+    if copy.try_exists()? {
+        drop(writer);
+        if opts.policy.stdio {
+            reply("RECOVERY")?;
+            return Err(invalid(
+                "Unmerged session. Recover or discard it before hosting.",
+            ));
+        }
+        return resolve_console(&copy, true);
+    }
+    let data = storage::data_dir(&project, opts.data)?;
+    let rc = opts.policy.allow_latexmkrc;
+    let mut copy_writer = None;
+    let (host, root) = if opts.isolated {
+        let activity = isolation::activity(&copy)?;
+        std::fs::create_dir_all(&data)?;
+        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, rc, |report| {
+            if opts.policy.stdio {
+                reply(&format!("PREFLIGHT {}", serde_json::to_string(report)?))?;
+            } else if report.blocked {
+                return Err(invalid(&report.summary()));
+            } else {
+                eprintln!(
+                    "{} Type COPY to continue or press Enter to cancel.",
+                    report.summary()
                 );
             }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn local_offsets(&self) -> (usize, Option<usize>) {
-        let map = self.positions();
+            Ok(console_line()? == "COPY")
+        })?
+        else {
+            return Ok(());
+        };
+        copy_writer = Some((writer_lock::ProjectWriter::acquire(&root)?, activity));
+        (Project::open_at(&project, &root, &data, rc, true)?, root)
+    } else {
         (
-            map.source(self.cursor).unwrap_or_default(),
-            self.selection.and_then(|i| map.source(i)),
+            Project::open(&project, &data, rc, opts.initialize)?,
+            opts.project,
         )
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?
+        .block_on(serve(address, opts.policy, host, root))?;
+    drop(copy_writer);
+    drop(writer);
+    // The owning GUI handles comparison and resolution after child exit.
+    if opts.isolated && !opts.policy.stdio {
+        resolve_console(&copy, false)?;
     }
-    pub(crate) fn remote_offsets(
-        &self,
-        cursor: usize,
-        selection: Option<usize>,
-    ) -> (usize, Option<usize>) {
-        let map = self.positions();
-        let clamp = |i: usize| {
-            if i >= self.len() {
-                self.len()
-            } else {
-                map.editor(i).unwrap_or(self.len()).min(self.len())
-            }
-        };
-        (clamp(cursor), selection.map(clamp))
-    }
-    pub(super) fn positions(&self) -> Positions {
-        let len = self.len();
-        let identity = self
-            .file_doc()
-            .is_some_and(|file| file.lf.len_chars() == len);
-        Positions {
-            map: (!identity).then(|| normalize_source_lf(&self.rope().to_string()).1),
-            len,
+    Ok(())
+}
+
+fn console_line() -> io::Result<String> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+fn resolve_console(copy: &std::path::Path, recovery: bool) -> io::Result<()> {
+    if recovery {
+        eprintln!(
+            "Unmerged session at {}. Type RECOVER or DISCARD, or press Enter to cancel.",
+            copy.display()
+        );
+        match console_line()?.as_str() {
+            "RECOVER" => (),
+            "DISCARD" => return isolation::discard(copy),
+            _ => return Err(invalid("Unmerged session retained")),
         }
     }
-
-    pub fn file_doc(&self) -> Option<&FileDoc> {
-        self.binding.0.as_deref()
-    }
-
-    /// Apply a v1 diff from another FileDoc with the same identity.
-    pub fn apply_remote(
-        &mut self,
-        update: &FileUpdate,
-        stops: &mut Option<Tabstops>,
-        heights: Option<&mut HeightMap>,
-    ) -> io::Result<()> {
-        let Some(file) = self.file_doc().filter(|f| f.file_id == update.file_id) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "wrong file_id"));
-        };
-        let update = Update::decode_v1(&update.bytes).map_err(io::Error::other)?;
-        file.assert_idle();
-        let anchors = anchors::Anchors::capture(self, file, stops.as_ref());
-        let result = {
-            let mut txn = file
-                .doc
-                .try_transact_mut_with(REMOTE_ORIGIN)
-                .expect("exclusive FileDoc write");
-            txn.apply_update(update)
-        };
-        self.drain_changes(MutationOrigin::Remote, heights, Some((anchors, stops)));
-        result.map_err(io::Error::other)
-    }
-
-    pub(super) fn replay_history(&mut self, origin: MutationOrigin) {
-        let file = self.binding.0.as_mut().unwrap();
-        file.assert_idle();
-        if origin == MutationOrigin::Undo {
-            file.undo.undo_blocking();
-        } else {
-            file.undo.redo_blocking();
+    let mut choices = vec![];
+    loop {
+        let pending = isolation::merge(copy, &choices)?;
+        if pending.is_empty() {
+            return Ok(());
         }
-        self.drain_changes(origin, None, None);
-    }
-
-    fn drain_changes(
-        &mut self,
-        origin: MutationOrigin,
-        heights: Option<&mut HeightMap>,
-        mut session: Option<(anchors::Anchors, &mut Option<Tabstops>)>,
-    ) {
-        let file = self.file_doc().unwrap();
-        file.assert_idle();
-        let batches = std::mem::take(&mut *file.pending.lock().unwrap());
-        let mut first = usize::MAX;
-        let folded = !self.collapsed.is_empty();
-        for batch in batches {
-            let edits = splices(&batch);
-            let map = session
-                .as_mut()
-                .and_then(|(a, _)| a.positions.take())
-                .unwrap_or_else(|| self.positions());
-            for edit in edits.into_iter().rev() {
-                if let Some((anchors, _)) = &mut session {
-                    anchors.deleted(&edit.bytes);
+        for item in pending {
+            loop {
+                eprintln!(
+                    "{} · {}. Keep session version (SESSION), Keep original (ORIGINAL), Open comparison (COMPARE), or Enter to defer.",
+                    item.name, item.reason
+                );
+                match console_line()?.as_str() {
+                    "SESSION" => {
+                        choices.push((item, isolation::Resolution::Session));
+                        break;
+                    }
+                    "ORIGINAL" => {
+                        choices.push((item, isolation::Resolution::Original));
+                        break;
+                    }
+                    "COMPARE" => eprintln!("{}", item.comparison()),
+                    _ => return Err(invalid("Unmerged session retained")),
                 }
-                let lf = &self.file_doc().unwrap().lf;
-                let start = lf.byte_to_char(edit.bytes.start);
-                let end = lf.byte_to_char(edit.bytes.end);
-                let range = map.editor(start).unwrap()..map.editor(end).unwrap();
-                first = first.min(self.rope().char_to_line(range.start));
-                self.apply_edit(range, Replacement::Text(&edit.text), origin);
-                let lf = &mut self.binding.0.as_mut().unwrap().lf;
-                lf.remove(start..end);
-                lf.insert(start, &edit.text);
-            }
-        }
-        if first != usize::MAX {
-            self.typing = None;
-            self.fold_cache = None;
-            if let Some((anchors, stops)) = session {
-                anchors.restore(self, stops);
-            }
-            if folded {
-                let folds = self.cached_folds();
-                self.collapsed.retain(|line| folds.contains_key(line));
-                first = 0;
-            }
-            if let Some(map) = heights {
-                map.invalidate_from(first, self.rope().len_lines());
             }
         }
     }
 }
+
+fn reply(line: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{line}")?;
+    out.flush()
+}
+
+fn control_input(enabled: bool) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel(16);
+    if enabled {
+        // A blocking Tokio stdin task would prevent runtime shutdown on Ctrl+C.
+        std::thread::spawn(move || {
+            for line in io::stdin().lock().lines().map_while(Result::ok) {
+                let stop = line.trim() == "SHUTDOWN";
+                if tx.blocking_send(line).is_err() || stop {
+                    break;
+                }
+            }
+        });
+    }
+    rx
+}
+
+#[derive(Default)]
+struct Compiles {
+    next_id: u64,
+    version: u64,
+    approved: Option<Vec<(String, String)>>,
+    latest: Option<bundle::Published>,
+    local_only: Option<u64>,
+    pending: HashMap<u64, oneshot::Sender<bool>>,
+}
+
+struct Server {
+    project: Mutex<Project>,
+    presence: broadcast::Sender<(u64, Frame)>,
+    flight: Arc<tokio::sync::Mutex<()>>,
+    sequence: std::sync::atomic::AtomicU64,
+    project_id: String,
+    access: Access,
+    policy: Policy,
+    compiles: Mutex<Compiles>,
+    events: broadcast::Sender<(u64, Arc<Frame>)>,
+}
+
+impl Server {
+    fn new(project: Project, policy: Policy) -> io::Result<Self> {
+        Ok(Self {
+            project_id: project.id.clone(),
+            presence: broadcast::channel(128).0,
+            sequence: project.meta.seq.into(),
+            flight: Default::default(),
+            project: Mutex::new(project),
+            policy,
+            access: Access::new()?,
+            compiles: Mutex::default(),
+            events: broadcast::channel(256).0,
+        })
+    }
+
+    fn invite(&self, address: SocketAddr, role: Role) -> io::Result<()> {
+        let link = self.access.invite(address, &self.project_id, role)?;
+        reply(&format!("INVITE {link}"))
+    }
+
+    fn rotate(&self) -> io::Result<()> {
+        self.access.rotate()?;
+        self.compiles.lock().unwrap().pending.clear();
+        Ok(())
+    }
+
+    fn confirm(&self, id: u64, allow: bool) -> &'static str {
+        let tx = self.compiles.lock().unwrap().pending.remove(&id);
+        if tx.is_some_and(|tx| tx.send(allow).is_ok()) {
+            "OK CONFIRM_COMPILE"
+        } else {
+            "ERROR unknown compile request"
+        }
+    }
+
+    async fn approve(&self, rc: bool) -> io::Result<bool> {
+        if !self.policy.host_compile || !self.policy.stdio {
+            return Ok(false);
+        }
+        let (tx, wait) = oneshot::channel();
+        let id = {
+            let mut compiles = self.compiles.lock().unwrap();
+            compiles.pending.retain(|_, tx| !tx.is_closed());
+            compiles.next_id += 1;
+            let id = compiles.next_id;
+            compiles.local_only = rc.then_some(id);
+            compiles.pending.insert(id, tx);
+            id
+        };
+        if rc {
+            reply(&format!("ConfirmRequired {id} latexmkrc"))?;
+        } else {
+            reply(&format!("CONFIRM_COMPILE {id}"))?;
+        }
+        let allowed = matches!(timeout(Duration::from_secs(60), wait).await, Ok(Ok(true)));
+        self.compiles.lock().unwrap().pending.remove(&id);
+        Ok(allowed)
+    }
+}
+
+async fn serve(
+    address: SocketAddr,
+    policy: Policy,
+    project: Project,
+    root: PathBuf,
+) -> io::Result<()> {
+    let listener = TcpListener::bind(address).await?;
+    let address = listener.local_addr()?;
+    let server = Arc::new(Server::new(project, policy)?);
+    let mut commands = control_input(policy.stdio);
+    let mut sessions = JoinSet::new();
+    let mut next_id = 0;
+    let interrupt = tokio::signal::ctrl_c();
+    tokio::pin!(interrupt);
+    eprintln!("Listening on ws://{address}");
+    if policy.stdio {
+        reply(&format!("READY ws://{address}"))?;
+    }
+    server.invite(address, Role::Editor)?;
+    let mut tick = tokio::time::interval(Duration::from_millis(75));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if let Err(error) = server.flush_text(false) { eprintln!("Text flush failed: {error}"); }
+            }
+            signal = &mut interrupt => {
+                signal?;
+                break;
+            }
+            command = commands.recv(), if policy.stdio => {
+                let Some(command) = command else { break };
+                // Only the parent process has this pipe. Never accept disk paths from peers.
+                if let Some(data) = command.strip_prefix("OPEN ") {
+                    let path: PathBuf = serde_json::from_str(data)?;
+                    match server.open_text(&root, &path) {
+                        Ok(key) => reply(&format!("OPENED {}", serde_json::to_string(&(path, key))?))?,
+                        Err(_) => reply(&format!("ERROR OPEN {data}"))?,
+                    }
+                    continue;
+                }
+                if let Some(data) = command.strip_prefix("PUBLISH_SAVED ") {
+                    let (main, id): (PathBuf, String) = serde_json::from_str(data)?;
+                    let host = server.clone();
+                    sessions.spawn(async move {
+                        if let Err(error) = host.publish_saved(main, id).await {
+                            eprintln!("Could not share saved build: {error}");
+                        }
+                        Ok(())
+                    });
+                    continue;
+                }
+                if let Some(data) = command.strip_prefix("SAVE ") {
+                    reply(if server.save_project_file(&root, data).is_ok() { "OK SAVE" } else { "ERROR SAVE" })?;
+                    continue;
+                }
+                let fields: Vec<_> = command.split_whitespace().collect();
+                match fields.as_slice() {
+                    ["SHUTDOWN"] => break,
+                    ["ROTATE_TOKEN"] => {
+                        server.rotate()?;
+                        reply("OK ROTATE_TOKEN")?;
+                    }
+                    ["GET_INVITE"] | ["GET_INVITE", "editor"] => server.invite(address, Role::Editor)?,
+                    ["GET_INVITE", "viewer"] => server.invite(address, Role::Viewer)?,
+                    ["GET_INVITE", "host"] => server.invite(address, Role::Host)?,
+                    ["CONFIRM_COMPILE", id, verdict @ ("allow" | "deny")] => {
+                        reply(server.confirm(id.parse().unwrap_or_default(), *verdict == "allow"))?;
+                    }
+                    _ => reply("ERROR invalid control command")?,
+                }
+            }
+            Some(_) = sessions.join_next() => {}
+            connection = listener.accept(), if sessions.len() < 64 => {
+                let (stream, _) = connection?;
+                next_id += 1;
+                sessions.spawn(session(stream, server.clone(), next_id));
+            }
+        }
+    }
+    sessions.shutdown().await;
+    server.flush_text(true)?;
+    if policy.stdio {
+        reply("OK SHUTDOWN")?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Action<'a> {
+    Deny,
+    Ping,
+    ListText,
+    ListTree,
+    Watch,
+    FileOp,
+    Fetch(u64, &'a str),
+    Cursor,
+    Sync,
+    Edit,
+    Compile,
+    Rotate,
+    Confirm(u64, bool),
+}
+
+// Classify once, before touching a document, starting a transfer or publishing.
+// Viewers can initiate a state-vector exchange but never submit diffs.
+fn authorize(role: Role, frame: &Frame) -> Action<'_> {
+    use Action::*;
+    let writer = matches!(role, Role::Editor | Role::Host);
+    match frame.kind {
+        FrameKind::Auth | FrameKind::BundleMeta | FrameKind::BundleChunk => Deny,
+        FrameKind::Awareness if frame.payload.len() <= 1024 => Cursor,
+        FrameKind::Awareness => Deny,
+        FrameKind::SyncText if writer || sync::read_request(frame) => Sync,
+        FrameKind::SyncText => Deny,
+        FrameKind::FileOp if writer => FileOp,
+        FrameKind::FileOp => Deny,
+        FrameKind::Comment => {
+            if writer {
+                Edit
+            } else {
+                Deny
+            }
+        }
+        FrameKind::Control => match std::str::from_utf8(&frame.payload) {
+            Ok("WATCH_BUILD") => Watch,
+            Ok("PING") => Ping,
+            Ok("LIST_TREE") => ListTree,
+            Ok("LIST_TEXT") => ListText,
+            Ok("REQUEST_COMPILE") if writer => Compile,
+            Ok("ROTATE_TOKEN") if role == Role::Host => Rotate,
+            Ok(cmd) => match cmd.split_once(' ') {
+                Some(("GET_TEXT" | "GET_ASSET" | "GET_PDF" | "GET_BUILD" | "GET_SOURCE", id))
+                    if !id.is_empty() =>
+                {
+                    frame
+                        .transfer_id
+                        .map_or(Deny, |transfer| Fetch(transfer, id))
+                }
+                Some(("CONFIRM_COMPILE", args)) if role == Role::Host => {
+                    match args.split_once(' ') {
+                        Some((id, verdict @ ("allow" | "deny"))) => id
+                            .parse()
+                            .map_or(Deny, |id| Confirm(id, verdict == "allow")),
+                        _ => Deny,
+                    }
+                }
+                _ => Deny,
+            },
+            Err(_) => Deny,
+        },
+    }
+}
+
+async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    let (mut socket, grant) =
+        WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
+    let mut revoked = grant.revoked.clone();
+    // Cover the whole session, including slow peers, bundle writes and approvals.
+    let mut visible = false;
+    let result = tokio::select! {
+        biased;
+        _ = revoked.changed() => socket.reject(transport::AUTH_REVOKED).await,
+        result = exchange(&mut socket, &server, id, grant,&mut visible) => result,
+    };
+    if visible {
+        let _ = server.presence.send((id, awareness::departed(id)));
+    }
+    result
+}
+
+#[cfg(test)]
+async fn send_bytes(socket: &mut impl Transport, transfer: u64, bytes: &[u8]) -> io::Result<()> {
+    socket
+        .send(Frame {
+            kind: FrameKind::BundleMeta,
+            transfer_id: Some(transfer),
+            payload: (bytes.len() as u64).to_be_bytes().to_vec(),
+        })
+        .await?;
+    for chunk in transport::chunks(transfer, bytes) {
+        socket.send(chunk).await?;
+    }
+    Ok(())
+}
+
+async fn exchange(
+    socket: &mut WebSocketTransport,
+    server: &Arc<Server>,
+    id: u64,
+    grant: Grant,
+    visible: &mut bool,
+) -> io::Result<()> {
+    let mut events = server.events.subscribe();
+    let mut presence = server.presence.subscribe();
+    let mut transfers = bundle::Transfers::default();
+    let (responses, mut replies) = mpsc::channel::<&'static str>(4);
+    let mut requests = JoinSet::new();
+    let mut watching = false;
+    let mut subscriptions = HashMap::new();
+    let mut bucket = auth::Bucket::full(sync::BURST);
+    loop {
+        let frame = tokio::select! {
+            biased;
+            Some(status)=replies.recv()=>{
+                socket.send(Frame{kind:FrameKind::Control,transfer_id:None,payload:status.as_bytes().to_vec()}).await?;
+                continue
+            }
+            Some(_)=requests.join_next()=>continue,
+            event = events.recv() => {
+                let (source, frame) = event.map_err(|_| io::ErrorKind::ConnectionAborted)?;
+                if source != id && (watching || frame.kind!=FrameKind::Control || frame.payload.starts_with(b"{\"PdfReady\"")) && sync::subscribed(&subscriptions, &frame) {
+                    socket.send((*frame).clone()).await?;
+                }
+                continue;
+            }
+            frame = socket.receive() => match frame? {
+                Some(frame) => frame,
+                None => return Ok(()),
+            },
+            event=presence.recv()=>{
+                if let Ok((peer,frame))=event && peer!=id {socket.send(frame).await?;}
+                continue
+            }
+            _=tokio::task::yield_now(),if transfers.pending()=>{
+                socket.send(transfers.next()).await?;
+                continue
+            }
+        };
+        let action = authorize(grant.role, &frame);
+        if frame.kind == FrameKind::SyncText && action == Action::Deny {
+            return socket.reject(transport::FORBIDDEN_ROLE).await;
+        }
+        if !bucket.take(std::time::Instant::now(), sync::BURST, 32.0) {
+            return socket.reject(transport::RATE_LIMIT).await;
+        }
+        let response = match action {
+            Action::Sync => {
+                if frame.payload.first() != Some(&sync::VERSION) {
+                    return socket.reject(transport::VERSION_MISMATCH).await;
+                }
+                match server.sync_text(id, &mut subscriptions, &frame, grant.role == Role::Viewer) {
+                    Ok(response) => socket.send(response).await?,
+                    Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
+                        return socket.reject(transport::FRAME_TOO_LARGE).await;
+                    }
+                    Err(_) => return socket.reject(transport::INVALID_FRAME).await,
+                }
+                continue;
+            }
+            Action::Deny => "FORBIDDEN",
+            Action::Ping => "PONG",
+            Action::FileOp => {
+                match serde_json::from_slice(&frame.payload)
+                    .map_err(io::Error::from)
+                    .and_then(|op| server.file_op(op))
+                {
+                    Ok(()) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => "FILE_EXISTS",
+                    Err(_) => "FILE_REJECTED",
+                }
+            }
+            Action::ListText | Action::ListTree => {
+                let payload = if action == Action::ListTree {
+                    server.project.lock().unwrap().listing()?
+                } else {
+                    server.list_text()?
+                };
+                if payload.len() <= transport::CHUNK_SIZE {
+                    socket.send(Frame { payload, ..frame }).await?;
+                } else if let Some(transfer) = frame.transfer_id {
+                    transfers.enqueue(transfer, Arc::new(payload))?;
+                } else {
+                    return socket.reject(transport::FRAME_TOO_LARGE).await;
+                }
+                continue;
+            }
+            Action::Watch => {
+                watching = true;
+                let frame = server
+                    .compiles
+                    .lock()
+                    .unwrap()
+                    .latest
+                    .as_ref()
+                    .map(|b| bundle::Notice::PdfReady(b.ready.clone()).frame());
+                if let Some(frame) = frame {
+                    socket.send(frame).await?;
+                }
+                socket
+                    .send(
+                        bundle::Notice::SourceChanged(
+                            server.sequence.load(std::sync::atomic::Ordering::SeqCst),
+                        )
+                        .frame(),
+                    )
+                    .await?;
+                continue;
+            }
+            Action::Compile if requests.len() >= 2 => "COMPILE_BUSY",
+            Action::Compile => {
+                let host = server.clone();
+                let sender = responses.clone();
+                requests.spawn(async move {
+                    if let Err(error) = host.compile(sender.clone()).await {
+                        eprintln!("Host compilation failed: {}", redact(&error.to_string()));
+                        let code = if crate::compiler::runner::host_missing_input(&error) {
+                            "COMPILE_MISSING_INPUT"
+                        } else {
+                            "COMPILE_FAILED"
+                        };
+                        let _ = sender.send(code).await;
+                    }
+                });
+                continue;
+            }
+            Action::Confirm(id, _) if server.compiles.lock().unwrap().local_only == Some(id) => {
+                "FORBIDDEN"
+            }
+            Action::Confirm(id, allow) => server.confirm(id, allow),
+            Action::Rotate => {
+                server.rotate()?;
+                return socket.reject(transport::AUTH_REVOKED).await;
+            }
+            Action::Cursor if !grant.allow_cursor() => "RATE_LIMITED",
+            Action::Cursor => {
+                if let Some(frame) = awareness::relay(id, frame) {
+                    *visible = true;
+                    let _ = server.presence.send((id, frame));
+                }
+                continue;
+            }
+            Action::Edit => {
+                let _ = server.events.send((id, Arc::new(frame)));
+                continue;
+            }
+            Action::Fetch(transfer, key) => {
+                let cmd = std::str::from_utf8(&frame.payload)
+                    .unwrap()
+                    .split_once(' ')
+                    .unwrap()
+                    .0;
+                let bytes = server.fetch_blob(cmd, key);
+                if let Ok(bytes) = bytes {
+                    transfers.enqueue(transfer, bytes)?;
+                    continue;
+                }
+                "NOT_FOUND"
+            }
+        };
+        socket
+            .send(Frame {
+                kind: FrameKind::Control,
+                transfer_id: frame.transfer_id,
+                payload: response.as_bytes().to_vec(),
+            })
+            .await?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_and_cli_options() -> io::Result<()> {
+        let opts = Options::parse(std::iter::empty())?.unwrap();
+        assert_eq!(opts.address()?, "127.0.0.1:8420".parse().unwrap());
+        assert_eq!(opts.project, PathBuf::from("."));
+        assert!(!opts.isolated);
+        assert!(
+            opts.data.is_none()
+                && !opts.policy.host_compile
+                && !opts.policy.allow_latexmkrc
+                && !opts.policy.stdio
+        );
+        let opts = Options::parse(
+            [
+                "--project",
+                "ç ã é 😀",
+                "--data",
+                "other",
+                "--port",
+                "0",
+                "--host-compile",
+                "--isolated-session-copy",
+                "--allow-latexmkrc",
+                "--stdio-control",
+            ]
+            .into_iter()
+            .map(Into::into),
+        )?
+        .unwrap();
+        assert_eq!(opts.project, PathBuf::from("ç ã é 😀"));
+        assert!(opts.policy.host_compile && opts.policy.allow_latexmkrc && opts.policy.stdio);
+        assert!(opts.isolated);
+        assert_eq!(opts.data, Some("other".into()));
+        assert!(Options::parse(["--bind", "bad"].into_iter().map(Into::into)).is_err());
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod security_tests;

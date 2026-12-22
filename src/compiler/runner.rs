@@ -3,9 +3,7 @@ pub use super::diagnostics::Diagnostic;
 use crate::config::{CompileStep, Config, RecipeOption};
 use crate::files::{folders::project_hash, sha256_hex};
 use crate::sync::build_state::{self, Publication, Sidecar};
-#[path = "bibliography.rs"]
 mod bibliography;
-#[path = "distribution.rs"]
 mod distribution;
 use distribution::{Packages, Tools};
 pub use preamble::clear_rejected;
@@ -562,7 +560,6 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
 pub struct Control(std::sync::Arc<std::sync::Mutex<Process>>);
 
 #[cfg(windows)]
-#[path = "process_tree.rs"]
 pub(crate) mod process_tree;
 
 #[derive(Default)]
@@ -1286,9 +1283,7 @@ fn run_steps(
 }
 
 #[cfg(test)]
-#[path = "engine_matrix.rs"]
 mod engine_matrix;
-#[path = "preamble.rs"]
 mod preamble;
 
 #[cfg(test)]

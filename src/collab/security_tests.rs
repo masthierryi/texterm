@@ -113,7 +113,6 @@ async fn disconnected(ws: &mut Client) {
     ));
 }
 
-#[path = "sync_tests.rs"]
 mod sync_tests;
 
 #[test]
@@ -319,5 +318,4 @@ async fn host_confirmation_and_rotation_disconnect_idle_and_waiting_sessions() -
     Ok(())
 }
 
-#[path = "tree_tests.rs"]
 mod tree_tests;

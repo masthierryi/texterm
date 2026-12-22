@@ -1,6 +1,6 @@
 use super::{Collaboration, Config, DocumentBuffer};
 use crate::{
-    editor::buffer::collab::Thread,
+    editor::buffer::replica::Thread,
     theme,
     ui::{dialogs, styles, widgets},
 };

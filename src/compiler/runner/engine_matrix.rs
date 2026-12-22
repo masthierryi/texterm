@@ -199,7 +199,7 @@ fn engine_matrix_thesis_benchmark() {
     // unmodified chapters and refs via TEXINPUTS and BIBINPUTS.
     let mut project = Project::new(
         "main.tex",
-        include_str!("../../examples/thesis_benchmark/main.tex"),
+        include_str!("../../../examples/thesis_benchmark/main.tex"),
     );
     project.cache.root =
         Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/thesis_benchmark"));
