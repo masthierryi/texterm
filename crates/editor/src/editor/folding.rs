@@ -27,55 +27,8 @@ fn literal_ends(text: &str, end: &str) -> bool {
     }
     true
 }
-#[derive(Clone, PartialEq)]
-pub(super) struct FoldOptions {
-    levels: [bool; 7],
-    comments: bool,
-    listings: bool,
-    tikz: bool,
-    math: bool,
-    figures: bool,
-}
-impl Default for FoldOptions {
-    fn default() -> Self {
-        Self::from(&crate::config::Config::default())
-    }
-}
-impl From<&crate::config::Config> for FoldOptions {
-    fn from(c: &crate::config::Config) -> Self {
-        Self {
-            levels: [
-                c.fold_part,
-                c.fold_chapter,
-                c.fold_section,
-                c.fold_subsection,
-                c.fold_subsubsection,
-                c.fold_subsubsubsection,
-                c.fold_subsubsubsubsection,
-            ],
-            comments: c.fold_comments,
-            listings: c.fold_listings,
-            tikz: c.fold_tikz,
-            math: c.fold_math,
-            figures: c.fold_figures,
-        }
-    }
-}
 impl DocumentBuffer {
-    pub fn configure_folds(&mut self, c: &crate::config::Config) {
-        let options = FoldOptions::from(c);
-        if options != self.fold_options {
-            self.fold_options = options;
-            self.fold_cache = None;
-            if !self.collapsed.is_empty() {
-                let folds = self.cached_folds();
-                self.collapsed.retain(|l| folds.contains_key(l));
-            }
-        }
-    }
     pub fn folds(&self) -> BTreeMap<usize, usize> {
-        let options = &self.fold_options;
-        let mut environments: Vec<(String, usize)> = Vec::new();
         let mut ranges = BTreeMap::new();
         if self.kind != BufferKind::Tex {
             return ranges;
@@ -90,7 +43,7 @@ impl DocumentBuffer {
             let text = std::borrow::Cow::from(text);
             let previous = last_content;
             let trimmed = text.trim();
-            if options.comments && literal.is_none() && trimmed.starts_with('%') {
+            if literal.is_none() && trimmed.starts_with('%') {
                 let start = *comments.get_or_insert(line);
                 if line > start {
                     ranges.insert(start, line);
@@ -104,9 +57,8 @@ impl DocumentBuffer {
             last_content = Some(line);
             if let Some((start, end)) = &literal {
                 if literal_ends(&text, end) {
-                    if (end == r"\end{lstlisting}" && options.listings)
-                        || (end == r"\end{tikzpicture}" && options.tikz)
-                        || (end == r"\end{comment}" && options.comments)
+                    if [r"\end{lstlisting}", r"\end{tikzpicture}", r"\end{comment}"]
+                        .contains(&end.as_str())
                     {
                         ranges.insert(*start, line);
                     }
@@ -146,31 +98,8 @@ impl DocumentBuffer {
                 }
                 continue;
             }
-            if let Some((name, rest)) = trimmed
-                .strip_prefix(r"\begin{")
-                .and_then(|s| s.split_once('}'))
-            {
-                if name == "document" && preamble.is_none() {
-                    preamble = Some(line);
-                }
-                let base = name.trim_end_matches('*');
-                if (options.math && crate::latex::display_math(name)
-                    || options.figures
-                        && matches!(
-                            base,
-                            "table" | "figure" | "tabular" | "tabularx" | "longtable"
-                        ))
-                    && !rest.contains(&format!(r"\end{{{name}}}"))
-                {
-                    environments.push((name.into(), line));
-                }
-            } else if let Some((name, _)) = trimmed
-                .strip_prefix(r"\end{")
-                .and_then(|s| s.split_once('}'))
-                && let Some(i) = environments.iter().rposition(|(v, _)| v == name)
-            {
-                ranges.insert(environments[i].1, line);
-                environments.truncate(i);
+            if trimmed.starts_with(r"\begin{document}") && preamble.is_none() {
+                preamble = Some(line);
             }
             let Some(c) = HEADING.captures(&text) else {
                 continue;
@@ -198,7 +127,7 @@ impl DocumentBuffer {
                     ranges.insert(start, end);
                 }
             }
-            if level > 0 && options.levels[level - 1] {
+            if level > 0 {
                 stack.push((line, level));
             }
         }
@@ -471,35 +400,13 @@ fn nested_projection() {
 }
 
 #[test]
-fn changing_fold_categories_invalidates_cached_ranges() {
-    let mut b = DocumentBuffer::new(
-        None,
-        BufferKind::Tex,
-        "\\section{First}\n\\begin{align*}\nx\n\\end{align*}\n\\begin{comment}\ny\n\\end{comment}",
-    );
-    b.fold_all();
-    assert!(b.collapsed.contains(&0));
-    b.configure_folds(&crate::config::Config {
-        fold_section: false,
-        fold_math: true,
-        fold_comments: true,
-        ..Default::default()
-    });
-    assert_eq!(b.collapsed.iter().copied().collect::<Vec<_>>(), [4]);
-    assert_eq!(*b.cached_folds(), BTreeMap::from([(1, 3), (4, 6)]));
-}
-#[test]
 fn independent_deep_headings_and_comment_blocks() {
-    let mut b = DocumentBuffer::new(
+    let b = DocumentBuffer::new(
         None,
         BufferKind::Tex,
         "\\subsubsection{A}\n\\subsubsubsection{B}\n\\subsubsubsubsection{C}\n% one\n% two\nbody",
     );
-    b.configure_folds(&crate::config::Config {
-        fold_subsubsubsection: false,
-        ..Default::default()
-    });
-    assert_eq!(b.folds(), BTreeMap::from([(0, 5), (2, 5), (3, 4)]));
+    assert_eq!(b.folds(), BTreeMap::from([(0, 5), (1, 5), (2, 5), (3, 4)]));
 }
 #[test]
 fn literal_folds_and_preview_offsets() {

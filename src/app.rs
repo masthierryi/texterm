@@ -425,7 +425,7 @@ impl eframe::App for Texterm {
         self.pdf = None;
         self.revision = None;
         crate::compiler::build_state::shutdown();
-        self.history.finish(self.config.history_max_unpinned);
+        self.history.finish(crate::history::MAX_UNPINNED);
         if let Some(recovery) = &self.recovery {
             recovery.clean_exit();
         }

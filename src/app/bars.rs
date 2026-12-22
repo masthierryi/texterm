@@ -291,7 +291,7 @@ impl Texterm {
             if buffer.kind == BufferKind::Tex {
                 style.status_divider(ui, palette);
             }
-            if self.config.git_mode() == config::GitMode::Advanced
+            if self.config.git_mode == config::GitMode::Advanced
                 && let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
                 && (!terminal
                     || ui.available_width()
@@ -316,10 +316,7 @@ impl Texterm {
                 ui.label(RichText::new(position));
             }
             if vim && let Some(command) = self.vim.pending_command() {
-                let color = self.config.vim_showcmd_color.map_or_else(
-                    || crate::theme::palette(&self.config).fg.gamma_multiply(0.55),
-                    |[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a),
-                );
+                let color = crate::theme::palette(&self.config).fg.gamma_multiply(0.55);
                 ui.label(
                     RichText::new(command)
                         .font(ui::help_modals::key_font(self.config.ui_font_size))

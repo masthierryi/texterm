@@ -94,7 +94,7 @@ fn blocks(text: ropey::RopeSlice<'_>) -> impl Iterator<Item = Range<usize>> + '_
 }
 fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
     Style {
-        left: [true; 5],
+        left: true,
         palette: crate::theme::palette(c),
         font: egui::FontId::monospace(c.editor_font_size),
         strings: s,

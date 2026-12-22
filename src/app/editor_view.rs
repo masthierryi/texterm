@@ -2,6 +2,9 @@
 use super::*;
 use crate::{editor::folding::Projection, preview::renderer::Style, theme::Palette};
 
+/// Comments fade in the FAST preview, except on the line being edited.
+const COMMENT_OPACITY: f32 = 0.45;
+
 struct Caret {
     rect: Rect,
     color: egui::Color32,
@@ -56,7 +59,7 @@ impl Texterm {
                 )
                 .size()
                 .x
-                .max(self.config.line_number_min_width)
+                .max(16.)
         } else {
             0.
         };
@@ -100,7 +103,7 @@ impl Texterm {
             };
         let wrap = self.config.word_wrap;
         let cache = &mut self.layout_cache;
-        cache.comment_opacity = Some(self.config.fast_comment_opacity);
+        cache.comment_opacity = Some(COMMENT_OPACITY);
         let mut offset = cache.prepare(
             ui,
             buffer,
@@ -257,7 +260,7 @@ impl Texterm {
                         guide,
                         egui::Shape::line_segment(
                             [pos2(x, clip.top()), pos2(x, clip.bottom())],
-                            (self.config.column_guide_width, palette.border),
+                            (1., palette.border),
                         ),
                     );
                 }
@@ -1052,15 +1055,8 @@ fn preview_style<'a>(
     font: &FontId,
 ) -> Style<'a> {
     Style {
-        left: [
-            &config.equation_alignment,
-            &config.title_alignment,
-            &config.author_alignment,
-            &config.date_alignment,
-            &config.caption_alignment,
-        ]
-        .map(|a| a == "left"),
-        comment_opacity: config.fast_comment_opacity,
+        left: false,
+        comment_opacity: COMMENT_OPACITY,
         project_revision: project.revision,
         files: &project.entries,
         palette: crate::theme::palette(config),

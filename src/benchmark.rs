@@ -135,7 +135,7 @@ pub fn layout(source: &str, report: bool) {
     let config = crate::config::Config::default();
     let strings = crate::i18n::Strings::load(&config.language);
     let style = Style {
-        left: [true; 5],
+        left: true,
         palette: crate::theme::palette(&config),
         font: egui::FontId::proportional(16.),
         strings: &strings,

@@ -180,15 +180,7 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
         shortcut(ui, &s.window_resize_keys, "resize");
         for (name, symbol, label) in [
             ("minimize", &s.min_symbol, "Minimize"),
-            (
-                "maximize",
-                if c.window_controls_style == "mac" {
-                    &s.plus_symbol
-                } else {
-                    &s.max_symbol
-                },
-                "Maximize",
-            ),
+            ("maximize", &s.max_symbol, "Maximize"),
             ("close", &s.close_symbol, "Close"),
             ("pin", &s.pin_symbol, s.always_on_top.as_str()),
         ] {

@@ -437,7 +437,7 @@ fn controls(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access, job: &mut O
         }
         setup_rules(ui, git, c, access, job);
     });
-    if c.git_mode() == GitMode::Simple {
+    if c.git_mode == GitMode::Simple {
         ui.weak("Sync checkpoints the project, commits reviewed files, fetches upstream changes and pushes outgoing commits.");
     }
 }
@@ -493,7 +493,7 @@ pub fn show(
     let modal = help_modals::modal("source_control".into())
         .frame(super::styles::active(c).modal_frame(&ctx.global_style(), p))
         .show(ctx, |ui| {
-            let width = if c.git_mode() == GitMode::Simple {
+            let width = if c.git_mode == GitMode::Simple {
                 680.
             } else {
                 1080.
@@ -509,7 +509,7 @@ pub fn show(
                     badge(
                         ui,
                         c,
-                        if c.git_mode() == GitMode::Simple {
+                        if c.git_mode == GitMode::Simple {
                             "Simple"
                         } else {
                             "Advanced"
@@ -543,7 +543,7 @@ pub fn show(
                 .id_salt((
                     "git_body",
                     git.confirmation.is_some(),
-                    c.git_mode() == GitMode::Simple,
+                    c.git_mode == GitMode::Simple,
                 ))
                 .auto_shrink([false, false])
                 .max_height((ctx.content_rect().height() - 110.).clamp(100., 720.))
@@ -575,7 +575,7 @@ pub fn show(
                         );
                         return;
                     }
-                    let simple = c.git_mode() == GitMode::Simple;
+                    let simple = c.git_mode == GitMode::Simple;
                     let merging = git
                         .repo
                         .as_ref()
@@ -674,7 +674,7 @@ pub fn show(
                                 });
                                 return;
                             }
-                            if c.git_mode() == GitMode::Advanced {
+                            if c.git_mode == GitMode::Advanced {
                                 controls(ui, git, c, &access, &mut job);
                                 let mut worktree =
                                     |ui: &mut Ui, git: &mut Git, job: &mut Option<Job>| {

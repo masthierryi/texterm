@@ -261,8 +261,6 @@ pub enum IconStyle {
     Vector,
     /// Short terminal badges (`tex`, `bib`, `[+]`).
     Ascii,
-    /// Single Unicode symbols.
-    Symbols,
 }
 
 /// Rounded containers around the Project Tree, Editor, PDF Viewer, AI chat
@@ -364,7 +362,7 @@ pub trait UiStyle: Send + Sync {
     fn icon_padding(&self) -> f32 {
         0.
     }
-    /// Project tree icons when `icon_style = "match"`.
+    /// Project tree icons.
     fn icon_style(&self) -> IconStyle;
     /// Whether the window controls stay visible instead of fading in on hover.
     fn pinned_window_controls(&self, _c: &Config) -> bool {

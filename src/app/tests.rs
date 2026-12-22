@@ -591,8 +591,6 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
         &eframe::CreationContext::_new_kittest(ctx.clone()),
         Config {
             auto_save: true,
-            auto_save_on_pause: true,
-            auto_save_on_focus_lost: false,
             auto_compile_on_save: true,
             auto_save_delay_ms: 100,
             ..Default::default()
@@ -714,7 +712,7 @@ fn disabled_modules_stay_unloaded_until_restart() {
     let mut app = Texterm::new(
         &creation,
         Config {
-            git_enabled: false,
+            git_mode: config::GitMode::Disabled,
             ai_enabled: false,
             pdf_viewer_enabled: false,
             fast_mode_enabled: false,
@@ -3858,8 +3856,6 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
             window_opacity: 0.35,
             show_status_bar: true,
             enable_viewer_tabs: true,
-            pdf_match_interface_opacity: true,
-            pdf_canvas_match_theme: true,
             ..Default::default()
         };
         let mut app = Texterm::new(
