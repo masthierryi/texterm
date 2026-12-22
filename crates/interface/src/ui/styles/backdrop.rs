@@ -53,8 +53,8 @@ fn floating_fill_keeps_labels_opaque() {
     }
 }
 pub fn pane_base(c: &Config) -> egui::Color32 {
-    crate::theme::palette(c)
-        .bg
+    super::active(c)
+        .window_fill(crate::theme::palette(c))
         .to_opaque()
         .gamma_multiply(c.window_opacity.clamp(0., 1.))
 }

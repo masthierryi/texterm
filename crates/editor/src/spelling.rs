@@ -314,6 +314,8 @@ impl Dictionary {
 #[derive(Default)]
 pub struct Speller {
     dictionaries: Vec<Dictionary>,
+    /// A chosen language has no dictionary yet.
+    lacks_language: bool,
     personal: Mutex<HashSet<String>>,
     checked: Mutex<HashMap<String, bool>>,
 }
@@ -325,6 +327,8 @@ impl Speller {
         for language in languages {
             if let Some(path) = installed(language) {
                 speller.dictionaries.push(Dictionary::load(&path)?);
+            } else {
+                speller.lacks_language = true;
             }
         }
         if let Ok(words) = std::fs::read_to_string(personal_file()) {
@@ -469,6 +473,25 @@ impl Speller {
 
     /// The misspelled words of a LaTeX document, in characters.
     pub fn check(&self, text: &str) -> Vec<Range<usize>> {
+        let mut wrong = self.unknown_words(text);
+        if self.lacks_language {
+            // A line where a third of the words is unknown is not misspelled:
+            // it is in the language whose dictionary is missing.
+            let mut start = 0;
+            for line in text.split_inclusive('\n') {
+                let end = start + line.chars().count();
+                let is_here = |range: &Range<usize>| range.start >= start && range.start < end;
+                let unknown = wrong.iter().filter(|range| is_here(range)).count();
+                if unknown * 3 >= source_words(line).len() {
+                    wrong.retain(|range| !is_here(range));
+                }
+                start = end;
+            }
+        }
+        wrong
+    }
+
+    fn unknown_words(&self, text: &str) -> Vec<Range<usize>> {
         let chars: Vec<char> = text.chars().collect();
         let skipped = unchecked_ranges(&chars);
         let is_quote = |i: usize| matches!(chars.get(i), Some('\'' | '’'));
@@ -682,6 +705,18 @@ mod tests {
             .map(|r| chars[r].iter().collect())
             .collect();
         assert_eq!(wrong, ["eror", "casaz"]);
+    }
+
+    #[test]
+    fn text_in_a_language_without_dictionary_is_left_alone() {
+        let mut speller = speller();
+        speller.lacks_language = true;
+        let text = "casas cores ação lido casa eror\nThis line is not Portuguese 😀 ç\n";
+        let found = speller.check(text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0], 27..31);
+        speller.lacks_language = false;
+        assert!(speller.check(text).len() > 4);
     }
 
     /// `TEXTERM_DICTIONARIES` is a folder with `pt.dic` and `en.dic`.

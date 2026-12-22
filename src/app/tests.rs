@@ -1576,7 +1576,12 @@ fn problems_splitter_stays_above_live_strip_and_status() {
         assert!(strip.height() > 20.);
         assert!(app.editor_rect.bottom() <= problems.top() + 1.);
         assert!(problems.bottom() <= strip.top() + 1.);
-        assert!(strip.bottom() <= panel("statusline").top() + 1.);
+        let status = if style == "tui" {
+            "statusline"
+        } else {
+            "status_bar"
+        };
+        assert!(strip.bottom() <= panel(status).top() + 1.);
         app.buffers[0].move_to(3, false);
         run(&mut app);
         assert!(panel("problems").bottom() > strip.top() + 10.);
@@ -1681,11 +1686,14 @@ fn all_dividers_commit_on_release_at_800x600() {
         app.project.restore(&mut app.config).unwrap();
         app.show_pdf = true;
         app.chat.as_mut().unwrap().open = true;
+        // The side bars of the graphical style take their own room.
+        let bars = if style == "tui" { 0. } else { 100. };
+        let size = vec2(800. + bars, 600.);
         let mut frame = eframe::Frame::_new_kittest();
         let mut run = |app: &mut Texterm, events| {
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                     events,
                     ..Default::default()
                 },
@@ -3925,8 +3933,8 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
                 .any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.text() == "main.pdf" && t.pos.y < canvas.top()))
         );
-        // Compare pixels below the active tab and the recessed track.
-        // Neither the canvas nor the status strip should inherit its veil.
+        // Every pane is one translucent layer: the canvas, the status strip
+        // and the editor let the same light through.
         for y in [canvas.top() + 10., canvas.center().y, canvas.bottom() + 8.] {
             let left = sample(&output, pos2(canvas.left() + 12., y));
             let right = sample(&output, pos2(canvas.right() - 12., y));
@@ -4042,7 +4050,7 @@ fn swapped_tree_and_pdf_same_side_keep_editor_at_narrow_width() {
             assert!(app.editor_rect.width() > 100. && pdf.width() > 100.);
             match side {
                 config::PaneSide::Left => assert!(
-                    app.pdf_bounds.left() > 280.
+                    app.pdf_bounds.left() > 240.
                         && pdf.left() >= app.pdf_bounds.left() - 1.
                         && pdf.right() <= app.editor_rect.left() + 1.,
                     "{style} {pdf:?} {:?} {:?}",
@@ -4050,7 +4058,7 @@ fn swapped_tree_and_pdf_same_side_keep_editor_at_narrow_width() {
                     app.pdf_bounds
                 ),
                 config::PaneSide::Right => assert!(
-                    app.pdf_bounds.right() < 360.
+                    app.pdf_bounds.right() < 400.
                         && pdf.right() <= app.pdf_bounds.right() + 1.
                         && pdf.left() >= app.editor_rect.right() - 1.,
                     "{style} {pdf:?} {:?} {:?}",

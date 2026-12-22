@@ -9,7 +9,8 @@
 - [x] VIM modes (NORMAL, INSERT, VISUAL, COMMAND) and Standard editing
 - [x] Context-aware UltiSnips snippets with nested tabstops and visual wrapping
 - [x] Code folding
-- [x] 16+ color themes; per-style TOML; layout side toggles
+- [x] 27 color themes, Zed theme files, live selector, light and dark by the system; per-style TOML; layout side toggles
+- [x] Graphical style with main toolbar, tool window bars and rounded panes
 - [x] Windows 10/11 Acrylic/Mica backdrops
 - [x] TUI-style and Modern GUI rendered through egui
 - [x] Modular Rust UI/styles (disable unused modules)

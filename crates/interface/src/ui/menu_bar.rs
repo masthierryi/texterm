@@ -24,6 +24,13 @@ pub enum ToolAction {
     Context,
 }
 
+const OPEN_FIRST: &str = "open_first_menu";
+
+/// The next frame that shows the menu opens its first group.
+pub fn open_first(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(OPEN_FIRST.into(), true));
+}
+
 fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAction)] {
     if guest {
         &[
@@ -153,6 +160,12 @@ pub fn show(
                     ui.add(button)
                 })
                 .collect();
+            if ui
+                .data_mut(|d| d.remove_temp::<bool>(OPEN_FIRST.into()))
+                .is_some()
+            {
+                egui::Popup::open_id(ui.ctx(), ids[0]);
+            }
             let hovered = buttons.iter().position(|r| r.hovered());
             if let Some(next) = hover_switch(current, hovered)
                 && !buttons[next].clicked()
@@ -354,7 +367,10 @@ pub fn show(
                     .is_some();
             }
             let mut empty = ui.available_rect_before_wrap();
-            empty.max.x = empty.right().min(ui.ctx().viewport_rect().right() - 92.);
+            let controls = super::window_controls::width(c);
+            empty.max.x = empty
+                .right()
+                .min(ui.ctx().viewport_rect().right() - controls);
             if empty.is_positive() && !open {
                 let drag = ui.interact(empty, ui.id().with("menu_drag"), egui::Sense::drag());
                 if drag.drag_started_by(egui::PointerButton::Primary) {

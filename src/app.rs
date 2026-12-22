@@ -13,6 +13,7 @@ mod project_actions;
 mod rows;
 mod session;
 mod settings;
+mod shell;
 mod spelling;
 #[cfg(test)]
 mod tests;
@@ -155,6 +156,7 @@ pub struct Texterm {
     diffs: ui::diff_view::Tabs,
     tree: Tree,
     finder: Option<ui::finder::Finder>,
+    themes: Option<ui::themes::Selector>,
     tools: tools::Tools,
     session_chat: ui::collaboration::Chat,
     rows: Option<rows::Rows>,
@@ -187,6 +189,7 @@ pub struct Texterm {
     resize_commit: Option<(egui::Vec2, std::time::Instant)>,
     menu_hover: bool,
     menu_open: bool,
+    menu_expanded: bool,
     pending: Option<Pending>,
     permit_close: bool,
     after_merge: Option<Pending>,
@@ -356,6 +359,7 @@ impl Texterm {
             diffs: Default::default(),
             tree: Default::default(),
             finder: None,
+            themes: None,
             tools: Default::default(),
             session_chat: Default::default(),
             rows: None,
@@ -387,6 +391,7 @@ impl Texterm {
             resize_commit: None,
             menu_hover: false,
             menu_open: false,
+            menu_expanded: false,
             pending: None,
             permit_close: false,
             after_merge: None,
@@ -453,8 +458,7 @@ impl eframe::App for Texterm {
         if active.needs_alpha() {
             [0.0, 0.0, 0.0, 0.0]
         } else {
-            crate::theme::palette(active)
-                .bg
+            ui::styles::backdrop::pane_base(active)
                 .to_opaque()
                 .to_normalized_gamma_f32()
         }
@@ -560,7 +564,7 @@ impl eframe::App for Texterm {
             } else if let Some((direction, _)) = resize_zone(rect, *pos) {
                 Some(ViewportCommand::BeginResize(direction))
             } else {
-                let hit = ui::window_controls::hit(rect, *pos);
+                let hit = ui::window_controls::hit(rect, *pos, &self.config);
                 if let Some(index) = hit
                     && !ui::window_controls::click_ready(ctx, index)
                 {
@@ -600,6 +604,7 @@ impl eframe::App for Texterm {
         }
         self.poll_files(&ctx);
         self.check_build();
+        crate::theme::set_system_light(ctx.system_theme() == Some(egui::Theme::Light));
         crate::ui::styles::apply(
             &ctx,
             self.settings.as_ref().unwrap_or(&self.config),
@@ -611,6 +616,14 @@ impl eframe::App for Texterm {
         ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         self.poll_services(&ctx);
+        // The editor takes Escape for itself, so menus are closed first.
+        if self.menu_expanded || egui::Popup::is_any_open(&ctx) {
+            let is_escape = ctx.input_mut(|i| i.consume_key(Default::default(), Key::Escape));
+            if is_escape {
+                egui::Popup::close_all(&ctx);
+                self.menu_expanded = false;
+            }
+        }
         self.handle_input(&ctx);
         self.track_edits(&ctx);
         self.analyze(&ctx);

@@ -25,10 +25,15 @@ One file adds one thing:
 | A symbol | A line in `crates/core/data/symbols.txt` |
 | A template | A `.tex` file in `crates/interface/data/templates/`, and its name in `SHIPPED` |
 | A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
+| A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
+| An icon | A line in `crates/interface/data/icons.txt` |
+| A tool window button | A `Tool` in `left_bar` or `right_bar` of `src/app/shell.rs` |
 | An interface style | A file in `crates/interface/src/ui/styles/`, or a `.toml` in the user's `styles` folder |
 
 Texts: write English and show it through `tr("…")`; a test fails when Portuguese lacks it.
 Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX. Run it before and after touching either.
+
+The graphical style (`has_shell`) draws what is around the panes in `ui/shell.rs` and `src/app/shell.rs`. Colors: `frame` is behind the panes, `panel` is a tool window, `bg` is the editor, and `soft` is secondary text.
 
 Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing"))]`.
 

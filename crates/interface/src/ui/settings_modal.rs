@@ -1289,8 +1289,10 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ui.data_mut(|d| d.insert_temp(id, name));
         }
     });
-    card(ui, &p, &s.appearance, |ui| {
-        theme_picker(ui, c, s);
+    card(ui, &p, &s.theme, |ui| {
+        if visible(ui, &s.theme) {
+            super::themes::gallery(ui, c);
+        }
         if !advanced(ui, &p) {
             return;
         }
@@ -1879,7 +1881,8 @@ pub fn show(
             let width =
                 (available_rect.width() - 32. - frame.total_margin().sum().x).clamp(0., 760.);
             ui.set_width(width);
-            ui.visuals_mut().weak_text_color = Some(p.muted);
+            let has_shell = super::styles::active(c).has_shell();
+            ui.visuals_mut().weak_text_color = Some(if has_shell { p.soft } else { p.muted });
             if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
                 // Search box, text inputs, number fields and dropdowns.
                 let w = &mut ui.visuals_mut().widgets;
@@ -1921,7 +1924,8 @@ pub fn show(
                         });
                     });
             }
-            let footer = super::widgets::row_height(ui).ceil() + ui.spacing().item_spacing.y;
+            let row = super::styles::active(c).row_height(c);
+            let footer = row.ceil() + ui.spacing().item_spacing.y;
             let body_height = (ui.available_height() - footer).max(0.);
             let labels = [
                 s.general.as_str(),
@@ -2437,17 +2441,21 @@ fn settings_tabs_fit_short_windows() {
 
 pub const COLLABORATION_TAB: usize = 6;
 pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
-    let names = theme::names();
+    let names: Vec<_> = theme::all().into_iter().map(|(name, _)| name).collect();
     let default = Config::default().theme;
+    let mut chosen = theme::current(c).to_owned();
     let items: Vec<_> = names.iter().map(|n| (n.clone(), n.as_str())).collect();
     picker(
         ui,
         &s.theme,
-        &mut c.theme,
+        &mut chosen,
         &items,
         names.iter().position(|v| v == &default),
         |i| format!("Apply the {} color palette.", names[i]),
     );
+    if chosen != theme::current(c) {
+        theme::choose(c, &chosen);
+    }
 }
 pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
     let mut mode = c.git_mode;

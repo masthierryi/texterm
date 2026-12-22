@@ -88,7 +88,7 @@ impl Finder {
             .map(|path| Entry::new(None, name(path), String::new(), Goal::File(path.clone())))
             .collect();
         entries.extend(COMMANDS.iter().map(|&action| {
-            let label = action.label(s).to_owned();
+            let label = crate::i18n::tr(action.label(s)).to_owned();
             let chord = keys.chord(action).to_owned();
             Entry::new(Some('>'), label, chord, Goal::Command(action))
         }));
@@ -207,11 +207,15 @@ impl Finder {
                         let background = ui.painter().add(egui::Shape::Noop);
                         let response = super::widgets::row(ui, &label, &entry.detail, None);
                         if row == self.selected {
-                            let accent = crate::theme::palette(c).accent;
-                            let fill = accent.gamma_multiply(0.2);
+                            let fill = crate::theme::palette(c).accent.gamma_multiply(0.2);
+                            let is_square = super::styles::active(c).terminal_labels();
                             ui.painter().set(
                                 background,
-                                egui::Shape::rect_filled(response.rect, 0., fill),
+                                egui::Shape::rect_filled(
+                                    response.rect,
+                                    if is_square { 0 } else { 5 },
+                                    fill,
+                                ),
                             );
                             if up || down {
                                 response.scroll_to_me(None);
@@ -235,7 +239,7 @@ impl Finder {
 }
 
 /// `Introdução` becomes `introducao`, so it is found with or without accents.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
         .flat_map(char::to_lowercase)
@@ -244,7 +248,7 @@ fn plain(text: &str) -> String {
 
 /// Higher is better. Whole pieces beat scattered letters, and matches at the
 /// start of a word beat those inside one.
-fn score(text: &str, word: &str) -> Option<i32> {
+pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     let shorter_is_better = |base: i32| base - text.len().min(200) as i32;
     if let Some(at) = text.find(word) {
         let starts_word = !text[..at].ends_with(char::is_alphanumeric);

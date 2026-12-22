@@ -5,13 +5,12 @@ use ui::styles::PaneFrame;
 
 /// What the panes of one frame share while they are laid out.
 struct Panes {
-    /// The frame that some styles draw around each pane.
+    /// How the graphical style frames each pane.
     frame: Option<PaneFrame>,
     /// Half of the space between two panes.
     gap: f32,
     row_height: f32,
-    rects: Vec<Rect>,
-    raised: Vec<Rect>,
+    rects: Vec<(Rect, Color32)>,
     dividers: Vec<Divider>,
     /// The PDF pages, which paint their own background.
     canvas: Rect,
@@ -19,80 +18,51 @@ struct Panes {
 
 impl Panes {
     fn margin(&self) -> Margin {
-        let gap = self.gap as i8;
-        Margin {
-            left: gap,
-            right: gap,
-            top: gap,
-            bottom: 0,
+        Margin::same(self.gap as i8)
+    }
+
+    /// A framed pane that fills `rect` up to its margin. Tool windows have a
+    /// fill of their own.
+    fn add(&mut self, rect: Rect, is_tool: bool) {
+        if let Some(frame) = self.frame {
+            let fill = if is_tool { frame.panel } else { frame.fill };
+            self.rects.push((rect.shrink(self.gap), fill));
         }
     }
 
-    /// `rect` without its outer margin and without a bottom row of `bottom`.
-    fn inset(&self, rect: Rect, bottom: f32) -> Rect {
-        Rect::from_min_max(
-            rect.min + vec2(self.gap, self.gap),
-            rect.max - vec2(self.gap, bottom),
-        )
-    }
-
-    fn add(&mut self, rect: Rect, bottom: f32) {
-        if self.frame.is_some() {
-            self.rects.push(self.inset(rect, bottom));
-        }
-    }
-
-    fn surfaces(&self, raised_fill: Option<Color32>) -> Vec<egui::Shape> {
-        let mut lifted = Vec::new();
-        let radius = self.frame.map_or(0., |f| f.radius);
-        if let Some(f) = self.frame {
-            for rect in &self.rects {
-                lifted.push(if rect.intersects(self.canvas) {
-                    // Only the tab row remains above the viewer's own fill.
-                    let mut tabs = *rect;
-                    tabs.max.y = self.canvas.top();
-                    if !tabs.is_positive() {
-                        continue;
-                    }
-                    egui::Shape::rect_filled(
-                        tabs,
-                        egui::CornerRadius {
-                            nw: radius as u8,
-                            ne: radius as u8,
-                            ..Default::default()
-                        },
-                        f.fill,
-                    )
-                } else {
-                    egui::Shape::rect_filled(*rect, radius, f.fill)
-                });
+    /// The rounded panes. The window behind them is cut away in rectangles, so
+    /// that a translucent pane is not twice as opaque: each corner gets back
+    /// the part outside the curve.
+    fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
+        let Some(frame) = self.frame else {
+            return vec![];
+        };
+        let radius = frame.radius as u8;
+        let mut shapes = vec![];
+        for &(mut rect, fill) in &self.rects {
+            let is_viewer = rect.intersects(self.canvas);
+            if is_viewer {
+                // The viewer paints the rest: only its tabs are left.
+                rect.max.y = self.canvas.top();
             }
+            if !rect.is_positive() {
+                continue;
+            }
+            let mut corners = egui::CornerRadius::same(radius);
+            if is_viewer {
+                (corners.sw, corners.se) = (0, 0);
+            }
+            let cut = [true, true, !is_viewer, !is_viewer];
+            shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
+            shapes.push(egui::Shape::rect_filled(rect, corners, fill));
         }
-        if let Some(fill) = raised_fill {
-            lifted.extend(self.raised.iter().map(|&rect| {
-                let r = if self.rects.contains(&rect) {
-                    radius
-                } else {
-                    0.
-                };
-                egui::Shape::rect_filled(rect, r, fill)
-            }));
-        }
-        lifted
+        shapes
     }
 }
 
 impl Texterm {
     fn problems_open(&self) -> bool {
         self.config.show_problems_panel && self.problems_before_status_hide.is_none()
-    }
-
-    fn status_height(&self) -> f32 {
-        if self.config.show_status_bar {
-            ui::styles::active(&self.config).row_height(&self.config)
-        } else {
-            0.
-        }
     }
 
     /// Lays out and paints every pane.
@@ -108,20 +78,14 @@ impl Texterm {
         .round()
         .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
-        let raised = ui.painter().add(egui::Shape::Noop);
+        let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
-        // Modern GUI frames each pane.
-        let frame = style.pane_frame(
-            &self.config,
-            crate::theme::palette(&self.config),
-            background,
-        );
+        let frame = style.pane_frame(&self.config, crate::theme::palette(&self.config));
         let mut panes = Panes {
             frame,
             gap: frame.map_or(0., |f| (f.gap / 2.).round()),
             row_height: style.row_height(&self.config),
             rects: vec![],
-            raised: vec![],
             dividers: vec![],
             canvas: Rect::NOTHING,
         };
@@ -134,10 +98,14 @@ impl Texterm {
             .show(ui, |ui| {
                 let size = ui.available_size();
                 ui.set_min_size(size);
+                let has_shell = style.has_shell();
+                if has_shell {
+                    self.shell(ui, show_menu);
+                }
                 if self.config.show_project_tree {
                     self.tree_panel(ui, ctx, &mut panes);
                 }
-                if show_menu {
+                if show_menu && !has_shell {
                     egui::Panel::top("menu")
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
@@ -157,16 +125,26 @@ impl Texterm {
                     || self.config.enable_editor_tabs
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
+                // Rounded corners need some air.
+                let inside = if has_shell { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
                         .show_separator_line(!cards)
-                        .frame(UiFrame::new().outer_margin(panes.margin()))
+                        .frame(
+                            UiFrame::new()
+                                .inner_margin(Margin::symmetric(inside, 0))
+                                .outer_margin(Margin {
+                                    bottom: 0,
+                                    ..panes.margin()
+                                }),
+                        )
                         .show(ui, |ui| self.editor_tabs(ui));
-                    tabs = panes.inset(bar.response.rect, 0.);
+                    tabs = bar.response.rect;
                 }
                 let mut dropup_open = false;
-                if self.config.show_status_bar || self.vim.mode == VimMode::Command {
+                if !has_shell && (self.config.show_status_bar || self.vim.mode == VimMode::Command)
+                {
                     egui::Panel::bottom("statusline")
                         .show_separator_line(!cards)
                         .exact_size(panes.row_height)
@@ -183,24 +161,30 @@ impl Texterm {
                     && !dropup_open
                     && self.buffers[self.active].kind == BufferKind::Tex
                 {
-                    self.live_strip.show(
+                    let strip = self.live_strip.show(
                         ui,
                         &self.buffers[self.active],
                         &self.config,
                         &self.strings,
+                        panes.margin(),
                     );
+                    if let Some(rect) = strip {
+                        panes.add(rect, true);
+                    }
                 }
                 if self.problems_open() {
                     self.problems_panel(ui, ctx, &mut panes);
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);
             });
+        let holes = panes.rects.iter().map(|(rect, _)| *rect);
+        let holes: Vec<_> = holes.chain([panes.canvas]).collect();
         ui.painter().set(
             backdrop,
-            ui::widgets::background_around(frame.response.rect, [panes.canvas], background),
+            ui::widgets::background_around(frame.response.rect, holes, background),
         );
-        let lifted = panes.surfaces(style.raised_fill(&self.config, background));
-        ui.painter().set(raised, egui::Shape::Vec(lifted));
+        ui.painter()
+            .set(surfaces, egui::Shape::Vec(panes.surfaces(background)));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -228,9 +212,7 @@ impl Texterm {
             );
         }
         if let Some(f) = panes.frame {
-            // Each surface rounds its own fill. A second translucent mask
-            // over the workbench would darken all four corners.
-            for rect in &panes.rects {
+            for (rect, _) in &panes.rects {
                 ui.painter()
                     .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
             }
@@ -247,7 +229,7 @@ impl Texterm {
     }
 
     fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
-        let old = self.config.hide_build_files;
+        let old = (self.config.hide_build_files, self.config.show_project_tree);
         let area = ui.available_rect_before_wrap();
         let split = Divider::tree(
             area,
@@ -275,21 +257,11 @@ impl Texterm {
                     self.git.as_ref().and_then(|g| g.repo.as_ref()),
                 )
             });
-        if panes.frame.is_some() {
-            // The tree toolbar stays outside, level with the status bar.
-            let tools = if self.project.project_root.is_some() {
-                panes.row_height
-            } else {
-                0.
-            };
-            panes.add(tree_panel.response.rect, tools);
-            panes.raised.extend(panes.rects.last());
-        } else {
-            panes.raised.push(tree_panel.response.rect);
-        }
+        panes.add(tree_panel.response.rect, true);
         let request = tree_panel.inner;
-        if old != self.config.hide_build_files
-            && (!self.config.remember_project_state || self.project.project_root.is_none())
+        let is_global = !self.config.remember_project_state || self.project.project_root.is_none();
+        if old.1 != self.config.show_project_tree
+            || old.0 != self.config.hide_build_files && is_global
         {
             self.persist(self.config.clone(), ctx);
         }
@@ -304,7 +276,7 @@ impl Texterm {
     }
 
     fn chat_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
-        let status_height = self.status_height();
+        let has_shell = panes.frame.is_some();
         let Some(chat) = &mut self.chat else { return };
         let bounds = ui.available_rect_before_wrap();
         let split = Divider::chat(
@@ -323,7 +295,7 @@ impl Texterm {
                     .outer_margin(panes.margin()),
             )
             .show(ui, |ui| {
-                if self.config.show_status_bar {
+                if self.config.show_status_bar && !has_shell {
                     ui.set_max_height((ui.available_height() - panes.row_height).max(0.));
                 }
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
@@ -339,7 +311,7 @@ impl Texterm {
             self.focus_editor = true;
             ctx.request_repaint();
         }
-        panes.add(panel.response.rect, status_height);
+        panes.add(panel.response.rect, true);
         if let Some(config) = chat.config_change(&self.config) {
             self.persist(config, ctx);
         }
@@ -396,8 +368,7 @@ impl Texterm {
             .show(ui, |ui| self.pdf_pane(ui, panes.row_height));
         panes.canvas = panel.inner;
         let pdf_rect = panel.response.rect;
-        // The viewer's own bottom row lines up with the status bar.
-        panes.add(pdf_rect, self.status_height());
+        panes.add(pdf_rect, false);
     }
 
     fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
@@ -418,6 +389,7 @@ impl Texterm {
             .frame(
                 UiFrame::new()
                     .inner_margin(Margin {
+                        left: if panes.frame.is_some() { 8 } else { 0 },
                         top: 4,
                         ..Default::default()
                     })
@@ -435,7 +407,7 @@ impl Texterm {
                     main.as_deref().and_then(Path::parent),
                 )
             });
-        panes.add(panel.response.rect.intersect(bounds), 0.);
+        panes.add(panel.response.rect.intersect(bounds), true);
         let (close, jump) = panel.inner;
         if close {
             self.action(Action::Problems, ctx)
@@ -465,7 +437,7 @@ impl Texterm {
                         right: gap,
                         // The tab bar above already holds the top gap.
                         top: if topbar { 0 } else { gap },
-                        bottom: if self.problems_open() { gap } else { 0 },
+                        bottom: gap,
                     }),
             )
             .show(ui, |ui| {
@@ -476,15 +448,10 @@ impl Texterm {
                     self.editor(ui);
                 }
             });
-        if panes.frame.is_some() {
-            let r = central.response.rect;
-            let top = if topbar { 0. } else { panes.gap };
-            let bottom = if self.problems_open() { panes.gap } else { 0. };
-            let body = Rect::from_min_max(
-                r.min + vec2(panes.gap, top),
-                r.max - vec2(panes.gap, bottom),
-            );
-            panes.rects.push(tabs.union(body));
+        let mut whole = central.response.rect;
+        if topbar {
+            whole = whole.union(tabs);
         }
+        panes.add(whole, false);
     }
 }

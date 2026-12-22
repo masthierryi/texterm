@@ -1,4 +1,27 @@
-use egui::{Context, FontFamily};
+use egui::{Context, FontFamily, FontId};
+
+/// Fonts that come with the program, so it looks the same everywhere. Both
+/// are under the SIL Open Font License; the licenses are beside the files.
+pub const INTER: &str = "Inter";
+const SHIPPED: [(&str, &[u8]); 2] = [
+    (INTER, include_bytes!("../../data/fonts/Inter-Regular.ttf")),
+    (
+        "JetBrains Mono",
+        include_bytes!("../../data/fonts/JetBrainsMono-Regular.ttf"),
+    ),
+];
+const SEMI_BOLD: &[u8] = include_bytes!("../../data/fonts/Inter-SemiBold.ttf");
+const STRONG: &str = "ui_strong";
+
+/// The interface font in semi bold, for titles.
+pub fn strong(ctx: &Context, size: f32) -> FontId {
+    if ctx.data(|d| d.get_temp::<bool>(STRONG.into())).is_some() {
+        FontId::new(size, FontFamily::Name(STRONG.into()))
+    } else {
+        FontId::proportional(size)
+    }
+}
+
 fn family(
     definitions: &mut egui::FontDefinitions,
     database: &fontdb::Database,
@@ -22,13 +45,18 @@ fn family_or(
                 families: &[fontdb::Family::Name(family)],
                 ..Default::default()
             };
-            if let Some(font) = database.query(&query).and_then(|id| {
-                database.with_face_data(id, |bytes, index| {
+            let shipped = SHIPPED
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(family))
+                .map(|(_, bytes)| egui::FontData::from_static(bytes));
+            let installed = || {
+                database.with_face_data(database.query(&query)?, |bytes, index| {
                     let mut data = egui::FontData::from_owned(bytes.to_vec());
                     data.index = index;
                     data
                 })
-            }) {
+            };
+            if let Some(font) = shipped.or_else(installed) {
                 let named = FontFamily::Name(family.into());
                 definitions.font_data.insert(family.into(), font.into());
                 let mut chain = definitions.families[&fallback].clone();
@@ -79,6 +107,7 @@ pub fn families() -> Vec<String> {
         .faces()
         .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
         .collect();
+    names.extend(SHIPPED.map(|(name, _)| name.to_owned()));
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names
@@ -97,13 +126,16 @@ pub fn preview(ctx: &Context, name: &str) -> Option<FontFamily> {
         ..Default::default()
     };
     let db = database();
-    if let Some(data) = db.query(&query).and_then(|id| {
+    let shipped = SHIPPED.iter().find(|(shipped, _)| *shipped == name);
+    let shipped = shipped.map(|(_, bytes)| egui::FontData::from_static(bytes));
+    let installed = db.query(&query).and_then(|id| {
         db.with_face_data(id, |bytes, index| {
             let mut data = egui::FontData::from_owned(bytes.to_vec());
             data.index = index;
             data
         })
-    }) {
+    });
+    if let Some(data) = shipped.or(installed) {
         ctx.add_font(egui::epaint::text::FontInsert::new(
             &key,
             data,
@@ -126,7 +158,39 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     } else {
         family(&mut defs, db, &c.interface_font)
     };
+    let mut titles = defs.families.get(&gui).cloned().unwrap_or_default();
+    if gui == FontFamily::Name(INTER.into()) {
+        let bold = egui::FontData::from_static(SEMI_BOLD);
+        defs.font_data.insert(STRONG.into(), bold.into());
+        titles.insert(0, STRONG.into());
+    }
+    defs.families
+        .insert(FontFamily::Name(STRONG.into()), titles);
+    ctx.data_mut(|d| d.insert_temp(STRONG.into(), true));
     register_cheatsheet(&mut defs);
     ctx.set_fonts(defs);
     (editor, gui)
+}
+
+#[test]
+fn shipped_fonts_need_no_installation() {
+    let ctx = Context::default();
+    let config = crate::config::Config {
+        ui_style: crate::ui::styles::MODERN.into(),
+        editor_font_family: "JetBrains Mono".into(),
+        ..Default::default()
+    };
+    let (editor, gui) = load(&ctx, &config);
+    assert_eq!(gui, FontFamily::Name(INTER.into()));
+    assert_eq!(editor, FontFamily::Name("JetBrains Mono".into()));
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        let title = strong(ui.ctx(), 14.);
+        assert_eq!(title.family, FontFamily::Name(STRONG.into()));
+        ui.fonts_mut(|f| {
+            for family in [editor.clone(), gui.clone(), title.family.clone()] {
+                assert!(f.has_glyphs(&FontId::new(14., family), "Ação ç ã é Ω ≤"));
+            }
+        });
+    });
+    out.textures_delta.clear();
 }

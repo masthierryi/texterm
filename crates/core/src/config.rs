@@ -28,11 +28,15 @@ ai_base_url = "http://localhost:11434/v1"
 ai_model = "llama3.2"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
-theme = "Gruvbox Material Dark"
+theme = "One Dark"
+# single: always `theme`. system: `theme_light` or `theme_dark`, as the system asks
+theme_mode = "single"
+theme_light = "One Light"
+theme_dark = "One Dark"
 relative_line_numbers = false
 tab_sizing = "fit_text"
 tab_width_ch = 18
-ui_style = "tui"
+ui_style = "modern_gui" # modern_gui, tui, or a style of the styles folder
 window_backdrop = "solid"
 backdrop_noise = 0.0
 fast_blocks_inherit = true
@@ -41,7 +45,7 @@ pdf_transparency = true
 undo_grouping = "smart"
 cursor_width = 2.0
 f4_action = "default"
-enable_editor_tabs = false
+enable_editor_tabs = true
 enable_viewer_tabs = false
 hide_build_files = false
 image_default_dir = "images"
@@ -72,21 +76,21 @@ word_wrap = false
 show_column_guide = true
 column_guide_position = 80
 column_guide_width = 1.0
-show_project_tree = false
+show_project_tree = true
 line_number_min_width = 16.0
-scrollbar_mode = "hidden" # always, hover (overlay), or hidden
-scrollbar_width = 6.0
+scrollbar_mode = "hover" # always, hover (overlay), or hidden
+scrollbar_width = 8.0
 window_opacity = 1.0
 problems_panel_height = 150.0
-project_tree_width = 220.0
+project_tree_width = 250.0
 remember_project_state = true
 window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
 icon_style = "match" # project tree icons: match (the interface style's), vector, ascii, or symbols
-show_status_bar = false
+show_status_bar = true
 show_menu_hint = false
 border_width = 1.0
-interface_font = "" # empty: TUI uses Iosevka, Modern GUI uses Segoe UI on Windows or proportional elsewhere
-ui_font_size = 14.0
+interface_font = "" # empty: the font of the interface style, Iosevka in TUI and Inter in Modern GUI
+ui_font_size = 13.0
 language = "auto"
 # List every option in Settings, not only the common ones
 advanced_settings = false
@@ -102,20 +106,21 @@ spell_languages = ["pt", "en"]
 zotero_user = ""
 zotero_key = ""
 editor_font_size = 14.0
-editor_font_family = "Iosevka" # monospace, proportional, or an installed font family
+editor_font_family = "JetBrains Mono" # comes with the program; or monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
 # fg_color = [223, 227, 233, 255]
 # accent_color = [133, 185, 241, 255]
 line_numbers = true
-padding = 10.0
+padding = 0.0
 
 # Menus and discovery.
 menu_bar_mode = "hidden" # hover, always, or hidden
 show_hints_on_startup = true
 
 # Editing and LaTeX.
-toolbar_style = "contour"
-corner_radius = 4
+toolbar_style = "filled"
+corner_radius = 10
+pin_window_controls = true
 editor_mode = "standard" # standard or vim
 live_preview_strip = true
 inline_preview = false
@@ -531,6 +536,10 @@ pub struct Config {
     pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
+    /// `single`, or `system` to follow its light and dark modes.
+    pub theme_mode: String,
+    pub theme_light: String,
+    pub theme_dark: String,
     pub relative_line_numbers: bool,
     pub ui_style: String,
     /// Per-style options (saved in `styles/<id>.toml`, mirrored here at runtime).
@@ -698,6 +707,9 @@ impl Default for Config {
             ai_api_key: String::new(),
             ai_model: "llama3.2".into(),
             theme: "Gruvbox Material Dark".into(),
+            theme_mode: "single".into(),
+            theme_light: "One Light".into(),
+            theme_dark: "One Dark".into(),
             relative_line_numbers: false,
             ui_style: "tui".into(),
             padding_border: true,
@@ -1692,7 +1704,11 @@ fn startup_hints_and_first_launch_layout() {
     let fresh = Config::parse(DEFAULT_CONFIG).unwrap();
     assert!(fresh.show_hints_on_startup);
     assert_eq!(fresh.menu_bar_mode, "hidden");
-    assert!(!fresh.show_status_bar && !fresh.show_project_tree && !fresh.show_problems_panel);
+    assert!(fresh.show_status_bar && fresh.show_project_tree && !fresh.show_problems_panel);
+    assert_eq!(
+        (fresh.ui_style.as_str(), fresh.theme.as_str()),
+        ("modern_gui", "One Dark")
+    );
     assert!(!fresh.show_menu_hint);
 
     let legacy = "show_hint_popup = false";
@@ -1764,7 +1780,7 @@ steps = ["lualatex", "lualatex"]
 #[test]
 fn appearance_defaults_and_bounds() {
     let c = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert!(!c.enable_editor_tabs && !c.enable_viewer_tabs);
+    assert!(c.enable_editor_tabs && !c.enable_viewer_tabs);
     assert_eq!(c.image_default_width, "0.5");
     let c = Config::parse("border_width=8\nbackdrop_noise=nan\nwindow_backdrop='Mica'\ncursor_width=0\ntab_width_ch=99").unwrap();
     assert_eq!(

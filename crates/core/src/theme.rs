@@ -1,5 +1,18 @@
+//! Color themes: the ones built in, `themes.toml`, and Zed theme files.
 use crate::config::Config;
 use egui::Color32 as C;
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+mod zed;
+
 pub const NAMES: [&str; 16] = [
     "Gruvbox Material Dark",
     "Gruvbox Material Light",
@@ -36,32 +49,73 @@ const COLORS: [[u32; 6]; 16] = [
     [0xfdf6e3, 0x586e75, 0x2175aa, 0x605bb0, 0x607600, 0x926900],
     [0x1f1f28, 0xdcd7ba, 0x7e9cd8, 0x957fb8, 0x98bb6c, 0xe6c384],
 ];
-#[derive(Clone, Copy, PartialEq)]
-pub struct Palette {
-    pub bg: C,
-    pub fg: C,
-    pub accent: C,
-    pub surface: C,
-    pub border: C,
-    pub muted: C,
-    pub line: C,
-    pub selection: C,
-    pub cursor: C,
-    pub keyword: C,
-    pub command: C,
-    pub environment: C,
-    pub brace: C,
-    pub math: C,
-    pub comment: C,
-    pub string: C,
-    pub number: C,
-    pub error: C,
-    pub warning: C,
+/// The colors of a theme, and how `themes.toml` writes them. A file may leave
+/// out the ones after `;`: they are then derived from the others.
+macro_rules! palette {
+    ($($name:ident)*; $($extra:ident)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct Palette {
+            $(pub $name: C,)*
+            $(pub $extra: C,)*
+        }
+
+        #[derive(Serialize, Deserialize)]
+        struct Entry {
+            name: String,
+            $($name: String,)*
+            $(#[serde(default, skip_serializing_if = "Option::is_none")]
+            $extra: Option<String>,)*
+        }
+
+        impl Entry {
+            fn new(name: &str, p: Palette) -> Self {
+                Self {
+                    name: name.to_owned(),
+                    $($name: hex(p.$name),)*
+                    $($extra: None,)*
+                }
+            }
+
+            fn palette(&self) -> io::Result<Palette> {
+                let mut p = Palette {
+                    $($name: color(&self.$name)?,)*
+                    $($extra: C::TRANSPARENT,)*
+                };
+                p.derive();
+                $(if let Some(value) = &self.$extra {
+                    p.$extra = color(value)?;
+                })*
+                Ok(p)
+            }
+        }
+    };
 }
+palette! {
+    bg fg accent surface border muted line selection cursor
+    keyword command environment brace math comment string number error warning;
+    // Behind the panes, tool windows, secondary text, and "it worked".
+    frame panel soft success
+}
+
+impl Palette {
+    pub fn is_dark(&self) -> bool {
+        let [r, g, b, _] = self.bg.to_array();
+        0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.
+    }
+
+    fn derive(&mut self) {
+        let (bg, fg) = (self.bg, self.fg);
+        self.frame = bg.lerp_to_gamma(fg, if self.is_dark() { 0.11 } else { 0.13 });
+        self.panel = bg.lerp_to_gamma(fg, if self.is_dark() { 0.035 } else { 0.045 });
+        self.soft = fg.lerp_to_gamma(bg, 0.35);
+        self.success = self.environment;
+    }
+}
+
 fn builtin(index: usize) -> Palette {
     let [bg, fg, accent, purple, green, orange] =
         COLORS[index].map(|v| C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
-    Palette {
+    let mut palette = Palette {
         bg,
         fg,
         accent,
@@ -81,77 +135,45 @@ fn builtin(index: usize) -> Palette {
         number: orange,
         error: C::from_rgb(210, 83, 86),
         warning: orange,
-    }
+        frame: bg,
+        panel: bg,
+        soft: fg,
+        success: green,
+    };
+    palette.derive();
+    palette
 }
-use serde::{Deserialize, Serialize};
-use std::{io, path::PathBuf, sync::RwLock};
+
 static LOADED: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
+/// Whether the system asks for light windows.
+static SYSTEM_IS_LIGHT: AtomicBool = AtomicBool::new(false);
+
 #[derive(Serialize, Deserialize)]
 struct File {
     themes: Vec<Entry>,
 }
-#[derive(Serialize, Deserialize)]
-struct Entry {
-    name: String,
-    bg: String,
-    fg: String,
-    accent: String,
-    surface: String,
-    border: String,
-    muted: String,
-    line: String,
-    selection: String,
-    cursor: String,
-    keyword: String,
-    command: String,
-    environment: String,
-    brace: String,
-    math: String,
-    comment: String,
-    string: String,
-    number: String,
-    error: String,
-    warning: String,
+
+fn hex(c: C) -> String {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
+
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("themes.toml")
 }
+/// Zed themes put here are listed with the others.
+pub fn folder() -> PathBuf {
+    crate::files::folders::config_dir().join("themes")
+}
+
 pub fn template() -> String {
-    let hex = |c: C| {
-        let [r, g, b, _] = c.to_srgba_unmultiplied();
-        format!("#{r:02X}{g:02X}{b:02X}")
-    };
     let themes = NAMES
         .iter()
         .enumerate()
-        .map(|(i, name)| {
-            let p = builtin(i);
-            Entry {
-                name: name.to_string(),
-                bg: hex(p.bg),
-                fg: hex(p.fg),
-                accent: hex(p.accent),
-                surface: hex(p.surface),
-                border: hex(p.border),
-                muted: hex(p.muted),
-                line: hex(p.line),
-                selection: hex(p.selection),
-                cursor: hex(p.cursor),
-                keyword: hex(p.keyword),
-                command: hex(p.command),
-                environment: hex(p.environment),
-                brace: hex(p.brace),
-                math: hex(p.math),
-                comment: hex(p.comment),
-                string: hex(p.string),
-                number: hex(p.number),
-                error: hex(p.error),
-                warning: hex(p.warning),
-            }
-        })
+        .map(|(i, name)| Entry::new(name, builtin(i)))
         .collect();
     format!(
-        "# texterm color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors panels.\n\n{}",
+        "# texterm color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors popups.\n# Optional: frame (behind the panes), panel (tool windows), soft (secondary text), success.\n# Zed themes need no conversion: put their .json files in the themes folder beside this file.\n\n{}",
         toml::to_string_pretty(&File { themes }).unwrap()
     )
 }
@@ -166,76 +188,125 @@ fn color(value: &str) -> io::Result<C> {
     Ok(C::from_rgba_unmultiplied(r, g, b, a))
 }
 pub struct Catalog(Vec<(String, Palette)>);
+
 impl Catalog {
     pub fn parse(text: &str) -> io::Result<Self> {
         let file: File = toml::from_str(text).map_err(io::Error::other)?;
-        let mut themes = Vec::new();
+        let mut themes: Vec<(String, Palette)> = Vec::new();
         for e in file.themes {
             if e.name.trim().is_empty() || themes.iter().any(|(name, _)| name == &e.name) {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            themes.push((
-                e.name,
-                Palette {
-                    bg: color(&e.bg)?,
-                    fg: color(&e.fg)?,
-                    accent: color(&e.accent)?,
-                    surface: color(&e.surface)?,
-                    border: color(&e.border)?,
-                    muted: color(&e.muted)?,
-                    line: color(&e.line)?,
-                    selection: color(&e.selection)?,
-                    cursor: color(&e.cursor)?,
-                    keyword: color(&e.keyword)?,
-                    command: color(&e.command)?,
-                    environment: color(&e.environment)?,
-                    brace: color(&e.brace)?,
-                    math: color(&e.math)?,
-                    comment: color(&e.comment)?,
-                    string: color(&e.string)?,
-                    number: color(&e.number)?,
-                    error: color(&e.error)?,
-                    warning: color(&e.warning)?,
-                },
-            ));
+            let palette = e.palette()?;
+            themes.push((e.name, palette));
         }
         if themes.is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(Self(themes))
     }
+
+    /// Lists these themes, then the user's Zed themes, then the shipped ones.
+    /// The first of a name wins.
     pub fn install(self) {
-        *LOADED.write().unwrap() = self.0;
+        let mut all = self.0;
+        for (name, palette) in zed::installed(&folder()).into_iter().chain(zed::shipped()) {
+            if !all.iter().any(|(known, _)| *known == name) {
+                all.push((name, palette));
+            }
+        }
+        *LOADED.write().unwrap() = all;
     }
 }
+
 pub fn reload() -> io::Result<String> {
     let text = std::fs::read_to_string(path())?;
     Catalog::parse(&text)?.install();
     Ok(text)
 }
-pub fn names() -> Vec<String> {
-    let list = LOADED.read().unwrap();
-    if list.is_empty() {
-        return NAMES.map(String::from).into();
+
+/// Every theme, dark ones first, by name.
+pub fn all() -> Vec<(String, Palette)> {
+    let mut all = LOADED.read().unwrap().clone();
+    if all.is_empty() {
+        let names = NAMES.iter().enumerate();
+        all = names
+            .map(|(i, n)| (n.to_string(), self::builtin(i)))
+            .collect();
+        all.extend(zed::shipped());
     }
-    list.iter().map(|(n, _)| n.clone()).collect()
+    all.sort_by_key(|(name, p)| (!p.is_dark(), name.to_lowercase()));
+    all
 }
+
+pub fn set_system_light(is_light: bool) {
+    SYSTEM_IS_LIGHT.store(is_light, Ordering::Relaxed);
+}
+
+/// The name of the theme in use now.
+pub fn current(c: &Config) -> &str {
+    if c.theme_mode != "system" {
+        &c.theme
+    } else if SYSTEM_IS_LIGHT.load(Ordering::Relaxed) {
+        &c.theme_light
+    } else {
+        &c.theme_dark
+    }
+}
+
+/// Uses a theme, and remembers it as the light or the dark one.
+pub fn choose(c: &mut Config, name: &str) {
+    let is_dark = find(name).is_none_or(|p| p.is_dark());
+    let slot = if is_dark {
+        &mut c.theme_dark
+    } else {
+        &mut c.theme_light
+    };
+    *slot = name.to_owned();
+    if current(c) != name {
+        // A light theme on a dark system, or the other way around.
+        c.theme_mode = "single".into();
+    }
+    c.theme = name.to_owned();
+}
+
+/// Goes from the dark theme to the light one, or back.
+pub fn toggle_light(c: &mut Config) {
+    let next = if find(current(c)).is_none_or(|p| p.is_dark()) {
+        c.theme_light.clone()
+    } else {
+        c.theme_dark.clone()
+    };
+    c.theme_mode = "single".into();
+    c.theme = next;
+}
+
+fn find(name: &str) -> Option<Palette> {
+    let loaded = LOADED.read().unwrap();
+    let known = loaded.iter().find(|(n, _)| n == name).map(|(_, p)| *p);
+    drop(loaded);
+    known
+        .or_else(|| NAMES.iter().position(|n| *n == name).map(builtin))
+        .or_else(|| {
+            let mut shipped = zed::shipped().into_iter();
+            shipped.find(|(n, _)| n == name).map(|(_, p)| p)
+        })
+}
+
 pub fn palette(c: &Config) -> Palette {
-    let list = LOADED.read().unwrap();
-    let mut palette = list
-        .iter()
-        .find(|(n, _)| n == &c.theme)
-        .or_else(|| list.first())
-        .map(|(_, p)| *p)
-        .unwrap_or_else(|| builtin(NAMES.iter().position(|n| *n == c.theme).unwrap_or(0)));
-    for (target, value) in [
+    let mut palette = find(current(c)).unwrap_or_else(|| builtin(0));
+    let custom = [
         (&mut palette.bg, c.bg_color),
         (&mut palette.fg, c.fg_color),
         (&mut palette.accent, c.accent_color),
-    ] {
+    ];
+    for (target, value) in custom {
         if let Some([r, g, b, a]) = value {
             *target = C::from_rgba_unmultiplied(r, g, b, a);
         }
+    }
+    if c.bg_color.is_some() || c.fg_color.is_some() {
+        palette.derive();
     }
     palette
 }
@@ -256,4 +327,40 @@ fn editable_catalog() {
         .is_err()
     );
     assert_eq!(color("#11223380").unwrap().a(), 128);
+}
+
+#[test]
+fn themes_follow_the_system_only_when_asked() {
+    let mut c = Config::default();
+    choose(&mut c, "One Light");
+    assert_eq!(
+        (current(&c), c.theme_light.as_str()),
+        ("One Light", "One Light")
+    );
+    assert!(!palette(&c).is_dark());
+    toggle_light(&mut c);
+    assert_eq!(current(&c), c.theme_dark);
+    assert!(palette(&c).is_dark());
+    toggle_light(&mut c);
+    assert_eq!(current(&c), "One Light");
+
+    c.theme_mode = "system".into();
+    assert_eq!(current(&c), c.theme_dark);
+    choose(&mut c, "Ayu Dark");
+    assert_eq!((current(&c), c.theme_mode.as_str()), ("Ayu Dark", "system"));
+    // The system is dark: a light theme can only show by itself.
+    choose(&mut c, "Ayu Light");
+    assert_eq!(
+        (current(&c), c.theme_mode.as_str()),
+        ("Ayu Light", "single")
+    );
+}
+
+#[test]
+fn optional_colors_are_derived() {
+    let line = "bg = \"#282828\"";
+    let text = template().replacen(line, &format!("{line}\npanel = \"#112233\""), 1);
+    let list = Catalog::parse(&text).unwrap();
+    assert_eq!(list.0[0].1.panel, C::from_rgb(0x11, 0x22, 0x33));
+    assert_eq!(list.0[0].1.soft, builtin(0).soft);
 }

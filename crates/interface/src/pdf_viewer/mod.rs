@@ -241,34 +241,22 @@ fn original_page_ignores_theme() {
     };
     assert_eq!(page_paper(&c, Color32::BLACK), [255; 4]);
 }
-// PDFium already clears to transparent. Only the paper and canvas get
-// window opacity, followed by the same pane overlay as the editor.
-fn surface(c: &Config, color: Color32) -> (Color32, Option<Color32>) {
+/// PDFium already clears to transparent. Only the paper and the canvas get
+/// the opacity of the window.
+fn surface(c: &Config, color: Color32) -> Color32 {
     if !c.pdf_transparency {
-        return (color.to_opaque(), None);
+        color.to_opaque()
+    } else if !c.pdf_match_interface_opacity {
+        color.gamma_multiply(c.pdf_opacity)
+    } else {
+        color.gamma_multiply(c.window_opacity)
     }
-    if !c.pdf_match_interface_opacity {
-        return (color.gamma_multiply(c.pdf_opacity), None);
-    }
-    let p = crate::theme::palette(c);
-    let base = crate::ui::styles::backdrop::pane_base(c);
-    let lift = crate::ui::styles::active(c)
-        .pane_frame(c, p, base)
-        .map(|frame| frame.fill);
-    (
-        if color == p.bg {
-            base
-        } else {
-            color.gamma_multiply(c.window_opacity)
-        },
-        lift,
-    )
 }
 const INK_TINT: Color32 = Color32::WHITE;
 
 fn paper_surface(c: &Config, page: Color32) -> Color32 {
     if c.pdf_recolor_enabled || c.pdf_invert_colors {
-        surface(c, page).0
+        surface(c, page)
     } else {
         Color32::WHITE
     }
@@ -313,18 +301,14 @@ fn matched_pane_layers_preserve_ink() {
             ..Default::default()
         };
         let p = crate::theme::palette(&c);
-        let bg = p.bg.gamma_multiply(c.window_opacity);
-        let expected = crate::ui::styles::active(&c)
-            .pane_frame(&c, p, bg)
-            .map(|f| f.fill);
-        assert_eq!(surface(&c, p.bg), (bg, expected));
+        assert_eq!(surface(&c, p.bg), p.bg.gamma_multiply(c.window_opacity));
         assert_eq!(INK_TINT.a(), 255);
         let mut custom = c.clone();
         custom.pdf_match_interface_opacity = false;
         custom.pdf_opacity = 0.2;
-        assert_eq!(surface(&custom, Color32::WHITE).0.a(), 51);
+        assert_eq!(surface(&custom, Color32::WHITE).a(), 51);
         custom.pdf_transparency = false;
-        assert_eq!(surface(&custom, Color32::WHITE).0.a(), 255);
+        assert_eq!(surface(&custom, Color32::WHITE).a(), 255);
         assert_eq!(
             duotone(&[0, 0, 0, 255, 0, 0, 0, 127], [12, 45, 60, 255], [255; 4])
                 .iter()
@@ -1072,18 +1056,21 @@ impl PdfView {
                 }
             }
         }
-        let (canvas_fill, lift) = surface(c, bg);
+        let canvas_fill = surface(c, bg);
         let paper_fill = paper_surface(c, page_bg);
         let base = crate::ui::styles::backdrop::pane_base(c);
         let radius = crate::ui::styles::active(c)
-            .pane_frame(c, theme, base)
+            .pane_frame(c, theme)
             .map_or(0, |f| f.radius as u8);
         let top = if below_tabs { 0 } else { radius };
+        // Below it comes the viewer's own status row, inside the same pane.
+        let above_status = c.show_status_bar && crate::ui::styles::active(c).has_shell();
+        let bottom = if above_status { 0 } else { radius };
         let corners = egui::CornerRadius {
             nw: top,
             ne: top,
-            sw: radius,
-            se: radius,
+            sw: bottom,
+            se: bottom,
         };
         if radius > 0 {
             // The workbench excludes this whole rectangle. Restore only
@@ -1092,7 +1079,7 @@ impl PdfView {
                 area,
                 radius.into(),
                 base,
-                [!below_tabs, !below_tabs, true, true],
+                [!below_tabs, !below_tabs, !above_status, !above_status],
             ));
         }
         let paint_region = |rect: Rect, color: Color32| {
@@ -1115,9 +1102,6 @@ impl PdfView {
             for (rect, _, _) in &self.displayed {
                 paint_region(*rect, paper_fill);
             }
-        }
-        if let Some(fill) = lift {
-            painter.rect_filled(area, corners, fill);
         }
         if canvas_fill.a() < 255 {
             painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), area, c));
@@ -1199,6 +1183,7 @@ impl PdfView {
             let background = match c.pdf_status_mode.as_str() {
                 "canvas" => canvas_fill,
                 "page" => paper_fill,
+                _ if above_status => surface(c, theme.panel),
                 _ => crate::ui::styles::backdrop::pane_base(c),
             };
             let ink = if c.pdf_status_mode == "theme" {
@@ -1208,15 +1193,16 @@ impl PdfView {
             } else {
                 Color32::WHITE
             };
-            painter.rect_filled(strip, 0., background);
-            let overlay = match c.pdf_status_mode.as_str() {
-                "theme" => None,
-                "page" if original => None,
-                _ => lift,
-            };
-            if let Some(fill) = overlay {
-                painter.rect_filled(strip, 0., fill);
+            let mut rounding = egui::CornerRadius::ZERO;
+            if above_status {
+                (rounding.sw, rounding.se) = (radius, radius);
+                let cutouts = [false, false, true, true];
+                let radius = radius.into();
+                painter.add(crate::ui::widgets::corner_masks(
+                    strip, radius, base, cutouts,
+                ));
             }
+            painter.rect_filled(strip, rounding, background);
             if background.a() < 255 {
                 painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), strip, c));
             }

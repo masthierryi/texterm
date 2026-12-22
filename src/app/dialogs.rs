@@ -269,6 +269,18 @@ impl Texterm {
                 self.tool_dialog(ctx);
                 return;
             }
+            if let Some(themes) = &mut self.themes {
+                let done = themes.show(ctx, &mut self.config);
+                if let Some(is_kept) = done {
+                    self.themes = None;
+                    self.focus_editor = true;
+                    if is_kept {
+                        self.persist(self.config.clone(), ctx);
+                        ui::styles::backdrop::apply(&self.config);
+                    }
+                }
+                return;
+            }
             if let Some(finder) = &mut self.finder {
                 let has_folder = self.project.project_root.is_some();
                 if let Some(goal) = finder.show(ctx, &self.config, &self.strings, has_folder) {
@@ -1041,6 +1053,7 @@ impl Texterm {
             || self.diffs.discard.is_some()
             || self.collaboration.dialog.is_some()
             || self.finder.is_some()
+            || self.themes.is_some()
             || self.tools.panel.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()

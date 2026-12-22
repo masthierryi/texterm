@@ -18,6 +18,8 @@ toggle_word_wrap = "Alt+Z"
 open_snippets = ""
 open_keybinds = ""
 open_settings = "Ctrl+,"
+choose_theme = "Ctrl+Alt+T"
+toggle_light = "Ctrl+Alt+L"
 toggle_pdf = "F8"
 toggle_problems = "Ctrl+Shift+M | F7"
 toggle_project_tree = "Ctrl+Shift+E | F1"
@@ -151,6 +153,8 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("global", "open_snippets", Action::SnippetRef),
     ("global", "open_keybinds", Action::KeyRef),
     ("global", "open_settings", Action::Settings),
+    ("global", "choose_theme", Action::ChooseTheme),
+    ("global", "toggle_light", Action::ToggleLight),
     ("global", "toggle_pdf", Action::TogglePdf),
     ("global", "toggle_problems", Action::Problems),
     ("global", "toggle_project_tree", Action::Tree),

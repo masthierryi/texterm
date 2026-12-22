@@ -1061,29 +1061,55 @@ pub fn corner_masks(
     Shape::mesh(mesh)
 }
 
+/// Paints `area` in rectangles that leave the holes out.
 pub fn background_regions(
-    mut area: egui::Rect,
+    area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
-    mut paint: impl FnMut(egui::Rect),
+    paint: impl FnMut(egui::Rect),
 ) {
-    let mut fill = |rect: egui::Rect| {
-        if rect.is_positive() {
-            paint(rect);
-        }
-    };
+    let mut parts = vec![area];
     for hole in holes {
-        let hole = area.intersect(hole);
-        if !hole.is_positive() {
-            continue;
-        }
-        let (top, rest) = area.split_top_bottom_at_y(hole.top());
-        let (row, bottom) = rest.split_top_bottom_at_y(hole.bottom());
-        fill(top);
-        fill(row.split_left_right_at_x(hole.left()).0);
-        fill(row.split_left_right_at_x(hole.right()).1);
-        area = bottom;
+        parts = parts
+            .into_iter()
+            .flat_map(|part| {
+                let cut = part.intersect(hole);
+                if !cut.is_positive() {
+                    return [Some(part), None, None, None];
+                }
+                let (top, rest) = part.split_top_bottom_at_y(cut.top());
+                let (row, bottom) = rest.split_top_bottom_at_y(cut.bottom());
+                let left = row.split_left_right_at_x(cut.left()).0;
+                let right = row.split_left_right_at_x(cut.right()).1;
+                [top, left, right, bottom].map(|r| r.is_positive().then_some(r))
+            })
+            .flatten()
+            .collect();
     }
-    fill(area);
+    parts
+        .into_iter()
+        .filter(|r| r.is_positive())
+        .for_each(paint);
+}
+
+#[test]
+fn backgrounds_leave_out_holes_in_any_order() {
+    let rect =
+        |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(egui::pos2(x, y), vec2(w, h));
+    let holes = [
+        rect(60., 10., 30., 80.),
+        rect(10., 20., 40., 30.),
+        rect(10., 55., 40., 60.),
+    ];
+    let mut painted = 0.;
+    background_regions(rect(0., 0., 100., 100.), holes, |part| {
+        assert!(
+            holes
+                .iter()
+                .all(|hole| !part.intersect(*hole).is_positive())
+        );
+        painted += part.area();
+    });
+    assert_eq!(painted, 10000. - 2400. - 1200. - 1800.);
 }
 
 pub fn background_around(
