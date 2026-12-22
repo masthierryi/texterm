@@ -1,4 +1,5 @@
 use super::{styles, widgets};
+use crate::i18n::tr;
 use crate::{config::Config, theme};
 use egui::{Context, Id, Ui};
 
@@ -23,7 +24,7 @@ pub fn invite_field(
         let field = ui.add(
             input
                 .id_salt("join_invite")
-                .hint_text("Paste texterm:// invite...")
+                .hint_text(tr("Paste texterm:// invite..."))
                 .char_limit(512)
                 .desired_width(width.max(1.)),
         );
@@ -98,7 +99,7 @@ pub fn modal_shell<R>(
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing.y =
                 style.row_height(c) * if style.terminal_labels() { 0.2 } else { 0.4 };
-            ui.heading(title);
+            ui.heading(tr(title));
             widgets::divider(ui);
             body(ui)
         })
@@ -188,7 +189,7 @@ pub fn confirm_discard(
 ) -> Option<bool> {
     let modal = modal_shell(ctx, c, id, title, |ui| {
         modal_callout(ui, c, true, |ui| {
-            ui.label(detail);
+            ui.label(tr(detail));
         });
         Footer {
             danger,

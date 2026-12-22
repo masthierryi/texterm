@@ -89,6 +89,7 @@ struct Position {
 }
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
+use crate::i18n::tr;
 use std::sync::Arc;
 pub enum ViewerEvent {
     Action(PdfAction),
@@ -396,22 +397,22 @@ fn status_notice<'a>(
 ) -> Option<&'a str> {
     if let Some(message) = sync_message {
         Some(if message.contains("match") && message.starts_with("No ") {
-            "no match"
+            tr("no match")
         } else if message.contains("stale") {
-            "stale"
+            tr("stale")
         } else {
-            message
+            tr(message)
         })
     } else if error {
-        Some("warning")
+        Some(tr("warning"))
     } else {
         host.map(|text| {
             if text.contains("stale") {
-                "stale"
+                tr("stale")
             } else if text.contains("Host-compiled") {
-                "host compiled"
+                tr("host compiled")
             } else {
-                text
+                tr(text)
             }
         })
     }

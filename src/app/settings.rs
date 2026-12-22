@@ -20,6 +20,7 @@ impl Texterm {
             self.analyzer = Default::default();
             self.live = Default::default();
             self.strings = Strings::load(&config.language);
+            self.strings.activate();
             ctx.send_viewport_cmd(ViewportCommand::Title(self.strings.app_title.clone()));
         }
         if config.editor_font_family != self.config.editor_font_family

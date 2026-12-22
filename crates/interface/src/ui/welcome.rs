@@ -1,4 +1,5 @@
 use super::{dialogs::tag, help_modals::key_chips, settings_modal, styles, widgets};
+use crate::i18n::tr;
 use crate::{config::Config, editor::keymap::Action::*, i18n::Strings, keybinds::Bindings, theme};
 use egui::Ui;
 
@@ -42,11 +43,11 @@ pub fn set_compact(ctx: &egui::Context, compact: bool) {
 fn preference(ui: &mut Ui, c: &mut Config) -> egui::Response {
     ui.checkbox(
         &mut c.show_hints_on_startup,
-        "Show compact welcome when no project is open",
+        tr("Show compact welcome when no project is open"),
     )
 }
 fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
-    ui.colored_label(theme::palette(c).accent, "SETUP");
+    ui.colored_label(theme::palette(c).accent, tr("SETUP"));
     ui.strong(&s.ui_style);
     ui.horizontal_wrapped(|ui| {
         for (id, label) in [(styles::TUI, "TUI"), (styles::MODERN, "Modern GUI")] {
@@ -57,11 +58,11 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
             }
         }
     });
-    ui.weak(
+    ui.weak(tr(
         "Neovim-inspired character-cell style or framed Modern GUI. Switch anytime in Settings.",
-    );
+    ));
     ui.add_space(widgets::row_height(ui) * 0.4);
-    ui.strong("Editing mode");
+    ui.strong(tr("Editing mode"));
     ui.horizontal_wrapped(|ui| {
         for (id, label) in [("vim", "VIM"), ("standard", "STD")] {
             if widgets::choice_button(ui, c, label, c.editor_mode == id).clicked() {
@@ -72,13 +73,13 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
     widgets::divider(ui);
     ui.strong(&s.appearance);
     let mut transparent = c.needs_alpha();
-    if ui.checkbox(&mut transparent, "Transparency").changed() {
+    if ui.checkbox(&mut transparent, tr("Transparency")).changed() {
         styles::backdrop::set_transparency(c, transparent);
     }
-    ui.checkbox(&mut c.pdf_recolor_enabled, "PDF recolor");
+    ui.checkbox(&mut c.pdf_recolor_enabled, tr("PDF recolor"));
     settings_modal::theme_picker(ui, c, s);
     ui.add_space(widgets::row_height(ui));
-    ui.strong("TeX toolchain");
+    ui.strong(tr("TeX toolchain"));
     let id = egui::Id::new(("tex_probe", &c.tex_distribution, &c.tex_custom_bin_dir));
     let now = ui.input(|i| i.time);
     let status = ui
@@ -99,7 +100,7 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
         .selectable(true),
     );
     ui.add_space(widgets::row_height(ui));
-    ui.strong("Modules");
+    ui.strong(tr("Modules"));
     widgets::toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
     widgets::toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
     widgets::toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
@@ -112,7 +113,7 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     let chord = |a| keys.active_chord(a, false);
     let shortcut = |ui: &mut Ui, key: &str, label: &str| {
         key_chips(ui, s, key);
-        ui.label(label);
+        ui.label(tr(label));
     };
     let row = |ui: &mut Ui, render: &mut dyn FnMut(&mut Ui)| {
         ui.horizontal_wrapped(|ui| {
@@ -128,50 +129,56 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
             );
             ui.painter()
                 .rect_filled(mark, ui.visuals().widgets.inactive.corner_radius, p.accent);
-            ui.strong(title);
+            ui.strong(tr(title));
         });
     };
-    ui.colored_label(p.accent, "HOW IT WORKS");
+    ui.colored_label(p.accent, tr("HOW IT WORKS"));
     section(ui, "Fast Mode vs Compile");
     row(ui, &mut |ui| {
-        tag(ui, c, "FAST", p.accent, false);
-        ui.label("Renders math, tables, figures and structure in place — no TeX.");
+        tag(ui, c, tr("FAST"), p.accent, false);
+        ui.label(tr(
+            "Renders math, tables, figures and structure in place — no TeX.",
+        ));
     });
     row(ui, &mut |ui| {
-        tag(ui, c, "COMPILE", p.accent, false);
-        ui.label("Standard LaTeX compilation");
+        tag(ui, c, tr("COMPILE"), p.accent, false);
+        ui.label(tr("Standard LaTeX compilation"));
     });
     row(ui, &mut |ui| shortcut(ui, &chord(Compile), &s.compile));
     row(ui, &mut |ui| {
         shortcut(
             ui,
             &chord(DraftRun),
-            "Draft Run (one pass, no images, TikZ, listings or references).",
+            tr("Draft Run (one pass, no images, TikZ, listings or references)."),
         )
     });
     widgets::divider(ui);
     section(ui, "SyncTeX");
-    ui.label("Double-click jumps between source and PDF, word by word and across files.");
+    ui.label(tr(
+        "Double-click jumps between source and PDF, word by word and across files.",
+    ));
     widgets::divider(ui);
     section(ui, "Local version history");
     row(ui, &mut |ui| {
         shortcut(
             ui,
             &chord(SaveVersion),
-            "saves a version. Browse and restore in File → Version History. Git is a separate module.",
+            tr(
+                "saves a version. Browse and restore in File → Version History. Git is a separate module.",
+            ),
         );
         key_chips(ui, s, &chord(Git));
     });
     widgets::divider(ui);
     section(ui, "Out-of-source builds");
-    ui.label(format!("Aux files go to {}. Only the main PDF returns, keeping your folder clean for OneDrive, iCloud and Git.",crate::files::folders::cache_dir().join("build").join("<hash>").display()));
+    ui.label(crate::i18n::tr_message(&format!("Aux files go to {}. Only the main PDF returns, keeping your folder clean for OneDrive, iCloud and Git.",crate::files::folders::cache_dir().join("build").join("<hash>").display())));
     widgets::divider(ui);
     section(ui, "Modular & hackable");
-    ui.add(egui::Label::new(format!("TUI and Modern GUI share the egui renderer. Themes, per-style TOML, keybindings, recipes and snippets live in {}.",crate::files::folders::config_dir().display())).wrap().halign(egui::Align::Min));
+    ui.add(egui::Label::new(crate::i18n::tr_message(&format!("TUI and Modern GUI share the egui renderer. Themes, per-style TOML, keybindings, recipes and snippets live in {}.",crate::files::folders::config_dir().display()))).wrap().halign(egui::Align::Min));
     widgets::divider(ui);
     row(ui, &mut |ui| {
         ui.colored_label(p.accent, "ESSENTIAL SHORTCUTS");
-        ui.weak("all shortcuts →");
+        ui.weak(tr("all shortcuts →"));
         key_chips(ui, s, &chord(Cheatsheets));
     });
     ui.weak("WINDOW");
@@ -221,16 +228,16 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     row(ui, &mut |ui| {
         shortcut(ui, &chord(Compile), "compile");
         shortcut(ui, &chord(DraftRun), "draft run");
-        ui.label("double-click → SyncTeX · right-drag → pan");
+        ui.label(tr("double-click → SyncTeX · right-drag → pan"));
     });
 }
 fn footer(ui: &mut Ui, c: &mut Config, s: &Strings, compact: bool) -> (bool, bool) {
     widgets::divider(ui);
     if !compact {
-        ui.small(format!(
+        ui.small(crate::i18n::tr_message(&format!(
             "Zero telemetry · AI off by default · local Ollama · no API key · Config in {}",
             crate::files::folders::config_dir().display()
-        ));
+        )));
     }
     let narrow = ui.available_width() < c.ui_font_size * 50.;
     if narrow {

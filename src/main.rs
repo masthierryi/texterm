@@ -118,6 +118,7 @@ fn main() -> eframe::Result {
         }
     });
     let strings = i18n::Strings::load(&config.language);
+    strings.activate();
     let title = strings.app_title.clone();
     eframe::run_native(
         &title,

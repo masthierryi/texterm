@@ -1,5 +1,6 @@
 //! The text editor pane.
 use super::*;
+use crate::i18n::tr;
 use crate::{editor::folding::Projection, preview::renderer::Style, theme::Palette};
 
 struct Caret {
@@ -663,7 +664,7 @@ impl Texterm {
                         } else if response.hovered() && marks.contains_key(&displayed) {
                             preview_review = Some((index, hit.right_top()));
                         } else if !marks.contains_key(&displayed) {
-                            response.on_hover_text("Review selection or line");
+                            response.on_hover_text(tr("Review selection or line"));
                         }
                     }
                     if let Some(end) = view.folds.get(&index) {

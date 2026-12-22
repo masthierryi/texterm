@@ -1,5 +1,6 @@
 //! Questions and dialogs that wait for an answer.
 use super::*;
+use crate::i18n::tr;
 
 impl Texterm {
     pub(super) fn dirty_for(&self, pending: Pending) -> Option<usize> {
@@ -318,7 +319,7 @@ impl Texterm {
             "Stop hosting before switching projects?",
             |ui| {
                 modal_callout(ui, &self.config, true, |ui| {
-                    ui.label("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push.");
+                    ui.label(tr("Stop & Switch keeps your edits saved locally on disk. It only skips the Git commit and push."));
                 });
                 Footer {
                     danger: "Stop & Switch",
@@ -403,12 +404,17 @@ impl Texterm {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
                 if c.joining() {
-                    ui.label("Connecting and downloading project…");
+                    ui.label(tr("Connecting and downloading project…"));
                 } else {
-                    ui.label(format!("Display name · {}", c.name));
+                    ui.label(crate::i18n::tr_message(&format!(
+                        "Display name · {}",
+                        c.name
+                    )));
                     modal_callout(ui, &self.config, true, |ui| {
-                        ui.label("Paste a private texterm:// invite. Use a trusted network.");
-                        ui.label("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged.");
+                        ui.label(tr(
+                            "Paste a private texterm:// invite. Use a trusted network.",
+                        ));
+                        ui.label(tr("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged."));
                     });
                     ui::dialogs::invite_field(
                         ui,
@@ -762,7 +768,7 @@ impl Texterm {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            ui.label(notice);
+                            ui.label(crate::i18n::tr_message(notice));
                         });
                 });
                 Footer {
@@ -905,12 +911,12 @@ impl Texterm {
 
         let modal = modal_shell(ctx, &self.config, "save_version", "Save Version", |ui| {
             modal_callout(ui, &self.config, false, |ui| {
-                ui.label("Pin a checkpoint of the project files saved on disk.");
+                ui.label(tr("Pin a checkpoint of the project files saved on disk."));
             });
             let input = ui.add(
                 egui::TextEdit::singleline(label)
                     .id(Id::new("version_label"))
-                    .hint_text("Optional label"),
+                    .hint_text(tr("Optional label")),
             );
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             Footer {
