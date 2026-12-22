@@ -175,13 +175,14 @@ fn strict_portable_names_and_limits() -> io::Result<()> {
         "a.log",
         "a.aux",
         "secret.exe",
-        "output.pdf",
         "C:/main.tex",
         "recipes/project.cfg",
     ] {
         assert!(!boundary::allowed(name, true), "{name}");
         assert!(s.file_op(create(name)).is_err(), "{name}");
     }
+    // A PDF that no document includes is nobody's figure.
+    assert!(s.file_op(create("output.pdf")).is_err());
     for name in ["latexmkrc", ".latexmkrc"] {
         assert!(!boundary::allowed(name, false));
         s.file_op(create(name))?;

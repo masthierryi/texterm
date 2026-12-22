@@ -85,6 +85,8 @@ fn directory(name: &str) -> bool {
         )
 }
 
+/// Names that may be shared. For a PDF the folder also has a say: see
+/// `Boundary::file`.
 pub fn allowed(relative: &str, rc: bool) -> bool {
     let lower = relative.to_lowercase();
     let mut parts = lower.split('/');
@@ -97,15 +99,10 @@ pub fn allowed(relative: &str, rc: bool) -> bool {
     }
     match name.rsplit_once('.') {
         Some(("", _)) | None => false,
-        Some((_, "pdf")) => parts.any(|d| {
-            matches!(
-                d,
-                "fig" | "figs" | "figure" | "figures" | "images" | "graphics" | "assets"
-            )
-        }),
         Some((_, ext)) => matches!(
             ext,
             "tex"
+                | "pdf"
                 | "bib"
                 | "sty"
                 | "cls"
@@ -128,10 +125,31 @@ pub fn allowed(relative: &str, rc: bool) -> bool {
     }
 }
 
+/// Folders whose PDFs are figures, whoever uses them.
+fn is_figure_folder(name: &str) -> bool {
+    matches!(
+        name,
+        "fig"
+            | "figs"
+            | "figure"
+            | "figures"
+            | "figura"
+            | "figuras"
+            | "images"
+            | "imagens"
+            | "graphics"
+            | "assets"
+    )
+}
+
+/// The PDFs that the documents of a folder include, and when they were read.
+type Figures = Option<(std::time::Instant, std::collections::HashSet<String>)>;
+
 pub struct Boundary {
     pub root: PathBuf,
     pub rc: bool,
     excluded: Vec<PathBuf>,
+    figures: std::sync::Mutex<Figures>,
 }
 
 impl Boundary {
@@ -158,7 +176,92 @@ impl Boundary {
                 excluded.push(path);
             }
         }
-        Self { root, rc, excluded }
+        Self {
+            root,
+            rc,
+            excluded,
+            figures: Default::default(),
+        }
+    }
+
+    /// A PDF is shared when it is a figure of the work: it is in a folder of
+    /// figures, or some document includes it. Others stay private.
+    fn is_figure(&self, relative: &Path) -> io::Result<bool> {
+        let mut folders = relative.parent().into_iter().flatten();
+        if folders.any(|name| is_figure_folder(&name.to_string_lossy().to_lowercase())) {
+            return Ok(true);
+        }
+        let wanted = key(relative)?;
+        let mut figures = self.figures.lock().unwrap();
+        let limit = std::time::Duration::from_secs(2);
+        if let Some((read_at, names)) = &*figures
+            && (names.contains(&wanted) || read_at.elapsed() < limit)
+        {
+            return Ok(names.contains(&wanted));
+        }
+        let names = self.included_pdfs();
+        let is_known = names.contains(&wanted);
+        *figures = Some((std::time::Instant::now(), names));
+        Ok(is_known)
+    }
+
+    /// What `\\includegraphics` and `\\includepdf` name in every document.
+    fn included_pdfs(&self) -> std::collections::HashSet<String> {
+        static INCLUDED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(concat!(
+                r"\\include(?:graphics|pdf)\*?\s*(?:<[^>]*>)?\s*(?:\[[^\]]*\]\s*)*\{([^{}]+)\}",
+                r"|\\graphicspath\s*\{((?:\s*\{[^{}]*\}\s*)+)\}"
+            ))
+            .unwrap()
+        });
+        let mut texts = Vec::new();
+        let mut folders = vec![PathBuf::new()];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = self.resolve(&folder).and_then(fs::read_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = folder.join(entry.file_name());
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if kind.is_dir() && directory(&name) {
+                    folders.push(path);
+                } else if kind.is_file()
+                    && crate::project::tex(&path)
+                    && let Ok(bytes) = read(&self.root.join(&path), 0)
+                {
+                    let text = crate::latex::strip_comments(&String::from_utf8_lossy(&bytes));
+                    texts.push((folder.clone(), text));
+                }
+            }
+        }
+        let mut places = vec![PathBuf::new()];
+        let mut names = Vec::new();
+        for (folder, text) in &texts {
+            places.push(folder.clone());
+            for found in INCLUDED.captures_iter(text) {
+                if let Some(paths) = found.get(2) {
+                    let paths = paths.as_str().split(['{', '}']).map(str::trim);
+                    places.extend(paths.filter(|p| !p.is_empty()).map(PathBuf::from));
+                } else {
+                    names.push(found[1].trim().trim_matches('"').to_owned());
+                }
+            }
+        }
+        places.sort();
+        places.dedup();
+        let mut included = std::collections::HashSet::new();
+        for name in &names {
+            for place in &places {
+                for ending in ["", ".pdf"] {
+                    let path = paths::normalize(&place.join(format!("{name}{ending}")));
+                    included.extend(key(&path));
+                }
+            }
+        }
+        included
     }
 
     fn resolve(&self, relative: &Path) -> io::Result<PathBuf> {
@@ -184,6 +287,9 @@ impl Boundary {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
         {
+            if !self.is_figure(relative)? {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let stem = key(&path.with_extension(""))?;
             for entry in fs::read_dir(path.parent().unwrap())? {
                 let sibling = entry?.path();
@@ -267,4 +373,45 @@ impl Boundary {
         }
         Ok(files)
     }
+}
+
+#[test]
+fn only_pdfs_that_are_figures_are_shared() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("caps")).unwrap();
+    fs::create_dir_all(root.join("Figuras")).unwrap();
+    fs::create_dir_all(root.join("dados")).unwrap();
+    for name in [
+        "main.pdf",
+        "mapa ção.pdf",
+        "caps/curva.pdf",
+        "dados/gráfico.pdf",
+        "Figuras/solta.pdf",
+        "artigo-lido.pdf",
+        "comentado.pdf",
+    ] {
+        fs::write(root.join(name), "%PDF").unwrap();
+    }
+    fs::write(
+        root.join("main.tex"),
+        "\\graphicspath{{dados/}{./outra/}}\\includegraphics[width=1cm]{mapa ção}\\includepdf[pages=-]{gráfico.pdf}\n% \\includegraphics{comentado}",
+    )
+    .unwrap();
+    fs::write(
+        root.join("caps/um.tex"),
+        "\\includegraphics<2>[scale=2]{curva.pdf}",
+    )
+    .unwrap();
+    let boundary = Boundary::new(root.clone(), &root.join(".texterm"), false);
+    let mut shared: Vec<_> = boundary.scan().unwrap();
+    shared.retain(|p| p.extension().is_some_and(|e| e == "pdf"));
+    shared.sort();
+    let expected = [
+        "Figuras/solta.pdf",
+        "caps/curva.pdf",
+        "dados/gráfico.pdf",
+        "mapa ção.pdf",
+    ];
+    assert_eq!(shared, expected.map(PathBuf::from));
 }

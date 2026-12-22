@@ -565,7 +565,7 @@ impl Publication {
         };
         let selected = state.join(&pointers.active().id);
         if selected == dir {
-            serde_json::to_writer(fs::File::create(dir.join("sources.json"))?, sources)?;
+            fs::write(dir.join("sources.json"), serde_json::to_vec(sources)?)?;
         }
         let viewed = selected.join("document.pdf");
         let aliases = vec![

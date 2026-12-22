@@ -178,11 +178,11 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     ui.add(egui::Label::new(crate::i18n::tr_message(&format!("TUI and Modern GUI share the egui renderer. Themes, per-style TOML, keybindings, recipes and snippets live in {}.",crate::files::folders::config_dir().display()))).wrap().halign(egui::Align::Min));
     widgets::divider(ui);
     row(ui, &mut |ui| {
-        ui.colored_label(p.accent, "ESSENTIAL SHORTCUTS");
+        ui.colored_label(p.accent, tr("ESSENTIAL SHORTCUTS"));
         ui.weak(tr("all shortcuts →"));
         key_chips(ui, s, &chord(Cheatsheets));
     });
-    ui.weak("WINDOW");
+    ui.weak(tr("WINDOW"));
     row(ui, &mut |ui| {
         shortcut(ui, &s.window_move_keys, "move");
         shortcut(ui, &s.window_resize_keys, "resize");
@@ -197,7 +197,7 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
         }
         ui.colored_label(p.accent, &s.always_on_top);
     });
-    ui.weak("PANELS");
+    ui.weak(tr("PANELS"));
     row(ui, &mut |ui| {
         for (action, label) in [
             (Tree, "tree"),
@@ -208,7 +208,7 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
             shortcut(ui, &chord(action), label);
         }
     });
-    ui.weak("BUILD & PDF");
+    ui.weak(tr("BUILD & PDF"));
     row(ui, &mut |ui| {
         shortcut(ui, &chord(Compile), "compile");
         shortcut(ui, &chord(DraftRun), "draft run");

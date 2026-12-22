@@ -108,18 +108,26 @@ pub struct Preflight {
     skipped: Vec<(u64, String)>,
 }
 
-fn top_three(files: &mut Vec<(u64, String)>, bytes: u64, name: String) {
+/// Keeps the largest ones.
+fn keep(files: &mut Vec<(u64, String)>, limit: usize, bytes: u64, name: String) {
     files.push((bytes, name));
     files.sort_unstable_by(|a, b| b.cmp(a));
-    files.truncate(3);
+    files.truncate(limit);
 }
 
 impl Preflight {
+    /// One line for each thing to know, with the files as a list.
     pub fn summary(&self) -> String {
+        let item = |text: &str| format!("  • {text}");
+        let files = |files: &[(u64, String)]| {
+            let lines = files.iter();
+            let lines = lines.map(|(bytes, path)| item(&format!("{path} · {}", size(*bytes))));
+            lines.collect::<Vec<_>>()
+        };
         let mut lines = vec![format!("Eligible files · {}", size(self.bytes))];
         if !self.external.is_empty() {
             lines.push("External references may break in the copy".into());
-            lines.extend(self.external.iter().cloned());
+            lines.extend(self.external.iter().map(|text| item(text)));
         }
         if self.bytes > WARN_BYTES {
             lines.push("Large copy · over 256 MiB".into());
@@ -136,15 +144,11 @@ impl Preflight {
                 lines.push("Move or reduce files over 16 MiB before hosting.".into());
             }
             lines.push("Largest eligible files".into());
-            for (bytes, path) in &self.largest {
-                lines.push(format!("{path} · {}", size(*bytes)));
-            }
+            lines.extend(files(&self.largest));
         }
         if !self.skipped.is_empty() {
             lines.push("Skipped by the sharing rules (excluded from total)".into());
-            for (bytes, path) in &self.skipped {
-                lines.push(format!("{path} · {}", size(*bytes)));
-            }
+            lines.extend(files(&self.skipped));
         }
         lines.join("\n")
     }
@@ -206,6 +210,27 @@ fn scan(boundary: &Boundary) -> io::Result<Files> {
     Ok(files)
 }
 
+/// Writes the files and waits until the disk has them, several at a time: one
+/// by one, a folder with thousands of files takes as many disk flushes.
+fn write_all(root: &Path, files: &Files) -> io::Result<()> {
+    let files: Vec<_> = files.iter().collect();
+    let write = |(name, bytes): &(&String, &Vec<u8>)| {
+        let path = root.join(Path::new(name).components().collect::<PathBuf>());
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut file = fs::File::create_new(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    };
+    std::thread::scope(|scope| {
+        let part = files.len().div_ceil(16).max(1);
+        let work = |files| scope.spawn(move || <[_]>::iter(files).try_for_each(write));
+        let workers: Vec<_> = files.chunks(part).map(work).collect();
+        workers
+            .into_iter()
+            .try_for_each(|worker| worker.join().expect("a copy worker panicked"))
+    })
+}
+
 /// The caller owns the original lease through approval, publication and serve.
 pub fn prepare(
     original: &Path,
@@ -227,12 +252,12 @@ pub fn prepare(
     let source = Boundary::new(original.to_owned(), data, rc);
     let mut report = Preflight::default();
     let paths = source.scan_with_exclusions(|path, bytes| {
-        top_three(&mut report.skipped, bytes, path.display().to_string());
+        keep(&mut report.skipped, 30, bytes, path.display().to_string());
     })?;
     for path in &paths {
         let len = source.file(path)?.metadata()?.len();
         report.bytes = report.bytes.saturating_add(len);
-        top_three(&mut report.largest, len, boundary::portable(path)?);
+        keep(&mut report.largest, 3, len, boundary::portable(path)?);
         report.blocked |= len > boundary::FILE_LIMIT || report.bytes > boundary::SNAPSHOT_LIMIT;
     }
     let mut files = Files::new();
@@ -274,14 +299,8 @@ pub fn prepare(
         files: BTreeMap::new(),
         resolved: BTreeMap::new(),
     };
+    write_all(stage.path(), &files)?;
     for (name, bytes) in files {
-        let path = stage
-            .path()
-            .join(Path::new(&name).components().collect::<PathBuf>());
-        fs::create_dir_all(path.parent().unwrap())?;
-        let mut file = fs::File::create_new(&path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
         manifest.files.insert(
             name.clone(),
             Baseline {
@@ -294,8 +313,7 @@ pub fn prepare(
         );
     }
     crate::files::write_file(&stage.path().join(MANIFEST), |f| {
-        serde_json::to_writer(f, &manifest)?;
-        Ok(())
+        f.write_all(&serde_json::to_vec(&manifest)?)
     })?;
     fs::rename(stage.path(), &target)?;
     Ok(Some(target))
@@ -310,7 +328,8 @@ fn load(dir: &Path) -> io::Result<Manifest> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let m: Manifest =
-        serde_json::from_reader(fs::File::open(confined_path(dir, Path::new(MANIFEST))?)?)?;
+        // In one read: byte by byte, a large project took half a minute.
+        serde_json::from_slice(&fs::read(confined_path(dir, Path::new(MANIFEST))?)?)?;
     if !m.original.is_absolute()
         || workspace(&m.original)? != dir
         || m.files.keys().any(|n| !boundary::allowed(n, m.rc))
@@ -575,8 +594,6 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
     let mut backup = Files::new();
     let mut size = 0;
     for name in names {
-        let baseline = m.files.get(name).map(|b| &b.sha256);
-        let edited = session.get(name).map(|b| sha256_hex(b));
         let disk = match root
             .file(Path::new(name))
             .and_then(|p| boundary::read(&p, size))
@@ -585,6 +602,12 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
+        // Most files did not change: telling so needs no digest.
+        if disk.is_some() && session.get(name) == disk.as_ref() {
+            continue;
+        }
+        let baseline = m.files.get(name).map(|b| &b.sha256);
+        let edited = session.get(name).map(|b| sha256_hex(b));
         let old = disk.as_deref().map(sha256_hex);
         if m.resolved
             .get(name)
@@ -692,8 +715,7 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
         retire(dir, false)?;
     } else if !choices.is_empty() {
         crate::files::write_file(&confined_path(dir, Path::new(MANIFEST))?, |file| {
-            serde_json::to_writer(file, &m)?;
-            Ok(())
+            file.write_all(&serde_json::to_vec(&m)?)
         })?;
     }
     Ok(MergeReport {

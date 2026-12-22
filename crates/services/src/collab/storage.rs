@@ -250,7 +250,7 @@ pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBu
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(destination),
         Err(e) => return Err(e),
     };
-    let meta: Metadata = serde_json::from_reader(fs::File::open(&legacy)?)?;
+    let meta: Metadata = serde_json::from_slice(&fs::read(&legacy)?)?;
     meta.validate()?;
     let id = project_id(original)?;
     if meta.project_id.as_ref().is_some_and(|old| old != &id) {
@@ -301,12 +301,12 @@ impl Storage {
     pub fn open(dir: &Path) -> io::Result<(Self, Metadata)> {
         fs::create_dir_all(dir)?;
         let store = Self(crate::files::writer_lock::canonical_project(dir)?);
-        let meta = match fs::File::open(crate::files::paths::confined_path(
+        let meta = match fs::read(crate::files::paths::confined_path(
             &store.0,
             Path::new("collab_meta.json"),
         )?) {
-            Ok(file) => {
-                let meta: Metadata = serde_json::from_reader(file)?;
+            Ok(bytes) => {
+                let meta: Metadata = serde_json::from_slice(&bytes)?;
                 meta.validate()?;
                 meta
             }
