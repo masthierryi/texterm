@@ -1,31 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use texterm_interface::*;
+
 mod app;
 mod benchmark;
-mod calendar;
-pub mod collab;
-mod compiler;
-mod config;
-mod desktop;
-mod diff;
-mod editor;
-mod files;
-pub mod history;
-mod i18n;
-mod integrations;
-mod keybinds;
-mod latex;
-mod line_endings;
-mod migration;
 mod pdf_sync;
-mod pdf_viewer;
-mod preview;
-mod project;
-mod recovery;
-mod snippets;
-mod tex_paths;
-mod theme;
-mod ui;
 
 fn window_icon() -> egui::IconData {
     let image = image::load_from_memory(include_bytes!("../assets/logo/logo.ico"))

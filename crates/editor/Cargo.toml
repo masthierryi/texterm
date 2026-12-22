@@ -1,0 +1,35 @@
+[package]
+name = "texterm-editor"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers and temporary folders for the tests of the crates above.
+testing = ["texterm-core/testing"]
+
+[dependencies]
+texterm-core = { path = "../core" }
+arboard.workspace = true
+egui.workspace = true
+flate2.workspace = true
+image.workspace = true
+notify.workspace = true
+regex.workspace = true
+ropey.workspace = true
+yrs.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+similar.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+texterm-core = { path = "../core", features = ["testing"] }
