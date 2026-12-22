@@ -1,0 +1,306 @@
+//! Opening and changing project folders.
+use super::*;
+
+impl Texterm {
+    pub(super) fn choose_folder(&mut self) {
+        if let Some(root) = crate::desktop::file_dialog()
+            .set_title(&self.strings.folder)
+            .pick_folder()
+        {
+            self.open_folder(root, false);
+        }
+    }
+
+    pub(super) fn open_folder(&mut self, root: PathBuf, guest: bool) {
+        let isolated = self.collaboration.is_copy(&root);
+        match Project::open(root) {
+            Ok(project) => {
+                for i in 0..self.buffers.len() {
+                    if !self.discard_images(i) {
+                        return;
+                    }
+                }
+                if guest || isolated {
+                    if guest {
+                        self.collaboration.activate_guest();
+                    }
+                    self.revision = None;
+                    self.sync_index = None;
+                    self.queued_compile = None;
+                } else {
+                    self.collaboration.stop();
+                }
+                self.buffers = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+                self.switch(0);
+                self.tree = Default::default();
+                self.viewer = Default::default();
+                self.project.global(&mut self.config);
+                self.project = project;
+                if guest || isolated {
+                    self.config.collab_enabled = true;
+                }
+                self.history.reset_project();
+                self.version_label = None;
+                self.versions = None;
+                self.diffs = Default::default();
+                if let Err(e) = self.project.restore(&mut self.config) {
+                    self.notices = Some(message(
+                        &self.strings.project_error,
+                        "error",
+                        &e.to_string(),
+                    ));
+                }
+                if self.config.inline_preview {
+                    self.show_pdf = false;
+                }
+                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.compiler_issues.clear();
+                if let Some(main) = self.project.main_tex.clone().or_else(|| {
+                    self.project
+                        .entries
+                        .iter()
+                        .find(|p| crate::project::tex(p))
+                        .cloned()
+                }) {
+                    self.open_project_file(main);
+                } else {
+                    let old = std::mem::replace(
+                        &mut self.buffers[0],
+                        DocumentBuffer::new(None, BufferKind::Tex, ""),
+                    );
+                    if old.dirty || old.path.is_some() || !old.session_created_images.is_empty() {
+                        self.buffers.push(old)
+                    }
+                    self.switch(0);
+                }
+            }
+            Err(e) => {
+                self.notices = Some(message(
+                    &self.strings.project_error,
+                    "error",
+                    &e.to_string(),
+                ))
+            }
+        }
+    }
+
+    pub(super) fn project_request(&mut self, request: Request) {
+        if !matches!(
+            request,
+            Request::Reveal(_) | Request::Main(_) | Request::CopyInto(..)
+        ) {
+            self.cancel_figure();
+        }
+        if self.collaboration.running() {
+            match &request {
+                Request::CopyInto(..) => return,
+                Request::Edit(op, path, name, dest) => {
+                    if *op == Operation::Delete && self.unsaved_under(path) {
+                        self.notices = Some(self.strings.unsaved.clone());
+                        return;
+                    }
+                    if let Err(e) =
+                        self.collaboration
+                            .edit_tree(*op, path, name, dest.as_deref(), false)
+                    {
+                        if e.kind() == io::ErrorKind::AlreadyExists
+                            && *op == Operation::File
+                            && let Ok(conflict) = crate::editor::clipboard_image::Conflict::suggest(
+                                path,
+                                name.clone(),
+                                false,
+                            )
+                        {
+                            self.tree.overwrite = Some((*op, path.clone(), conflict));
+                        } else {
+                            self.report(&self.strings.project_error.clone(), &e.to_string());
+                        }
+                    }
+                    return;
+                }
+                Request::Overwrite(op, base, name) => {
+                    if self.unsaved_under(&base.join(name)) {
+                        self.notices = Some(self.strings.unsaved.clone());
+                    } else if let Err(e) = self.collaboration.edit_tree(*op, base, name, None, true)
+                    {
+                        self.report(&self.strings.project_error.clone(), &e.to_string());
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match request {
+            Request::Initialize => {
+                self.collaboration_settings();
+            }
+            Request::Main(path) => {
+                self.project.manual_main_tex = path;
+                self.resolve_document();
+                if let Err(e) = self.project.remember(&self.config) {
+                    self.notices = Some(message(
+                        &self.strings.project_error,
+                        "error",
+                        &e.to_string(),
+                    ));
+                }
+            }
+            Request::Folder => {
+                if self.dirty_for(Pending::Folder).is_some() {
+                    self.pending = Some(Pending::Folder);
+                } else if self.session_git_root().is_some() {
+                    self.switch_prompt = Some(Pending::Folder);
+                } else if self.collaboration.isolated() {
+                    self.after_merge = Some(Pending::Folder);
+                    self.collaboration.stop();
+                } else {
+                    self.choose_folder();
+                }
+            }
+            Request::Open(path) => {
+                self.collaboration.request_asset(&path);
+                if ui::tabs::supported(&path) && !self.loaded.pdf {
+                    self.notices = Some(self.strings.module_disabled.clone());
+                } else if ui::tabs::supported(&path) {
+                    let compiled = self.compiled_tab();
+                    self.viewer
+                        .open(path, self.config.enable_viewer_tabs, compiled.as_deref());
+                    self.show_pdf = true;
+                    if let Some(pdf) = &mut self.pdf {
+                        pdf.reload();
+                    }
+                } else {
+                    self.open_project_file(path);
+                }
+            }
+            Request::CopyInto(source, directory) => {
+                if let Err(error) = self
+                    .project
+                    .copy_into(&source, &directory)
+                    .and_then(|_| self.project.refresh())
+                {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
+                }
+            }
+            Request::Overwrite(op, base, name) => {
+                let path = base.join(&name);
+                if self.unsaved_under(&path) {
+                    self.notices = Some(self.strings.unsaved.clone());
+                    return;
+                }
+                if !self.project.entries.contains(&path)
+                    && let Err(error) = self.project.refresh()
+                {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
+                    return;
+                }
+                if let Err(error) = self.project.overwrite(op, &base, &name) {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
+                    return;
+                }
+                self.viewer.change(&path, None);
+                self.close_buffers_under(&path);
+                self.switch(0);
+                if let Err(error) = self.project.refresh() {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
+                }
+                if op == Operation::File && !ui::tabs::supported(&path) {
+                    self.open_project_file(path);
+                }
+            }
+            Request::Reveal(path) => {
+                if let Err(error) = crate::desktop::reveal(&path) {
+                    self.report(&self.strings.project_error.clone(), &error.to_string());
+                }
+            }
+            Request::Edit(op, path, name, dest) => {
+                if op == Operation::Delete && self.unsaved_under(&path) {
+                    self.notices = Some(self.strings.unsaved.clone());
+                    return;
+                }
+                match self.project.change_into(op, &path, &name, dest.as_deref()) {
+                    Ok(target) => {
+                        if matches!(op, Operation::Rename | Operation::Delete) {
+                            self.viewer.change(
+                                &path,
+                                (op == Operation::Rename).then_some(target.as_path()),
+                            );
+                            if op == Operation::Delete {
+                                self.close_buffers_under(&path);
+                            }
+                            for b in &mut self.buffers {
+                                if let Some(relative) =
+                                    b.path.as_ref().and_then(|p| p.strip_prefix(&path).ok())
+                                {
+                                    b.path = Some(if relative.as_os_str().is_empty() {
+                                        target.clone()
+                                    } else {
+                                        target.join(relative)
+                                    });
+                                }
+                            }
+                            self.compiler_issues.clear();
+                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.switch(0);
+                        }
+                        if let Err(e) = self.project.refresh() {
+                            self.notices = Some(message(
+                                &self.strings.project_error,
+                                "error",
+                                &e.to_string(),
+                            ))
+                        }
+                        if op == Operation::File {
+                            self.open_project_file(target);
+                        }
+                    }
+                    Err(e)
+                        if matches!(op, Operation::File | Operation::Folder)
+                            && e.kind() == io::ErrorKind::AlreadyExists =>
+                    {
+                        match crate::editor::clipboard_image::Conflict::suggest(
+                            &path,
+                            name,
+                            op == Operation::Folder,
+                        ) {
+                            Ok(conflict) => self.tree.overwrite = Some((op, path, conflict)),
+                            Err(error) => {
+                                self.report(&self.strings.project_error.clone(), &error.to_string())
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.notices = Some(message(
+                            &self.strings.project_error,
+                            "error",
+                            &e.to_string(),
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn can_save_version(&self) -> bool {
+        self.config.history_enabled
+            && self.project.project_root.is_some()
+            && !self.collaboration.running()
+    }
+
+    pub(super) fn sync_history(&mut self, ctx: &Context) {
+        if self.collaboration.running() {
+            self.history.reset_project();
+            return;
+        }
+        self.history
+            .poll(ctx, self.project.project_root.as_deref(), &self.config);
+        if self.notices.is_none() {
+            self.notices = self.history.take_error();
+        }
+    }
+}
+
+pub(super) fn bibliography(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
+}

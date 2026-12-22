@@ -1,0 +1,1018 @@
+//! The text editor pane.
+use super::*;
+
+impl Texterm {
+    pub(super) fn editor(&mut self, ui: &mut Ui) {
+        let interactive = !self.collaboration.merging() && !self.modal_open();
+        let id = self.editor_id();
+        let mut sync_click = None;
+        let buffer = &mut self.buffers[self.active];
+        let kind = buffer.kind;
+        if let Some(find) = &mut self.find
+            && find.show(
+                ui,
+                buffer,
+                &self.strings,
+                &mut self.reveal_cursor,
+                &self.config,
+            )
+        {
+            self.find = None;
+            self.focus_editor = true;
+        }
+        if kind != BufferKind::Tex {
+            let help = if kind == BufferKind::Recipes {
+                &self.strings.recipes_help
+            } else if kind == BufferKind::Themes {
+                &self.strings.themes_help
+            } else if kind == BufferKind::Keybinds {
+                &self.strings.keys_help
+            } else {
+                &self.strings.snippets_help
+            };
+            self.help_banner_expanded =
+                ui::widgets::info_badge(ui, &self.config, &self.strings.help_button, help);
+            if self.help_banner_expanded {
+                ui.label(RichText::new(help).small());
+            }
+        }
+        self.editor_rect = ui.available_rect_before_wrap();
+        let palette = crate::theme::palette(&self.config);
+        let foreground = crate::theme::palette(&self.config).fg;
+        let font = FontId::new(self.config.editor_font_size, self.font.clone());
+        let mut view = crate::editor::folding::Projection::new(buffer);
+        let show_numbers = self.config.line_numbers;
+        let gutter = if show_numbers {
+            ui.painter()
+                .layout_no_wrap(
+                    "0".repeat(buffer.rope().len_lines().to_string().len().max(3)),
+                    font.clone(),
+                    foreground,
+                )
+                .size()
+                .x
+                .max(self.config.line_number_min_width)
+        } else {
+            0.
+        };
+        let number_width = if show_numbers { gutter + 6. } else { 0. };
+        // Keep the text column fixed when the first fold becomes available.
+        let review_width = if buffer.shared_id().is_some() {
+            17.
+        } else {
+            0.
+        };
+        let gutter = number_width + review_width + if kind == BufferKind::Tex { 13. } else { 0. };
+        // Hover scrollbars cover content when expanded. Reserve their full
+        // width too, and leave room for the snapped right-hand stroke.
+        let bar = if matches!(self.config.scrollbar_mode.as_str(), "always" | "hover") {
+            self.config.scrollbar_width + 8.
+        } else {
+            0.
+        };
+        let pixel = 1. / ui.ctx().pixels_per_point();
+        let content = self.editor_rect.intersect(ui.clip_rect());
+        let width = ((content.width() - gutter - bar - 10. - pixel) / pixel)
+            .floor()
+            .max(1.)
+            * pixel;
+        let style = crate::preview::renderer::Style {
+            left: [
+                &self.config.equation_alignment,
+                &self.config.title_alignment,
+                &self.config.author_alignment,
+                &self.config.date_alignment,
+                &self.config.caption_alignment,
+            ]
+            .map(|a| a == "left"),
+            comment_opacity: self.config.fast_comment_opacity,
+            project_revision: self.project.revision,
+            files: &self.project.entries,
+            palette,
+            font: font.clone(),
+            wrap: self.config.word_wrap,
+            strings: &self.strings,
+            root: self
+                .project
+                .main_tex
+                .as_deref()
+                .and_then(Path::parent)
+                .or(self.project.project_root.as_deref()),
+            parent: buffer
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(Path::to_owned),
+        };
+        let cards =
+            if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
+                self.fast_preview.get_or_insert_default().project_cards(
+                    buffer,
+                    &mut view,
+                    self.project.revision,
+                )
+            } else {
+                Default::default()
+            };
+        let wrap = self.config.word_wrap;
+        let cache = &mut self.layout_cache;
+        cache.comment_opacity = Some(self.config.fast_comment_opacity);
+        let mut offset = cache.prepare(
+            ui,
+            buffer,
+            &view,
+            if wrap { width } else { f32::INFINITY },
+            &font,
+            palette,
+        );
+        let show_numbers = self.config.line_numbers;
+        let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
+        // ScrollArea owns the offset. Apply key repeats once, after prepare has
+        // restored the HeightMap anchor and before selecting the visible rows.
+        let rows = std::mem::take(&mut self.scroll_rows);
+        if rows != 0 && !reveal_cursor {
+            offset = Some(scroll_editor_viewport(
+                offset.unwrap_or(cache.scroll),
+                rows as f32 * cache.base_height(),
+                cache.height(),
+                content.height(),
+            ));
+        }
+        let now = ui.input(|i| i.time);
+        if reveal_cursor {
+            self.caret_steady_until = now + 0.55;
+        }
+        let hover_scroll = self.config.scrollbar_mode == "hover";
+        if hover_scroll {
+            ui::widgets::hover_scrollbar(ui, self.config.scrollbar_width);
+        } else {
+            ui.spacing_mut().scroll.floating = false;
+            ui.spacing_mut().scroll.bar_width = self.config.scrollbar_width;
+        }
+        if reveal_cursor {
+            let cursor_line = view.display_line(buffer.line());
+            let cursor_y = cache.top(cursor_line);
+            let bottom = cache.top(cursor_line + 1);
+            let height = content.height();
+            if bottom <= cache.scroll || cursor_y >= cache.scroll + height {
+                offset = Some(
+                    if cursor_y >= cache.scroll + height
+                        && cursor_y <= cache.scroll + height + cache.base_height()
+                    {
+                        (bottom - height).max(0.)
+                    } else {
+                        (cursor_y - height * 0.4).max(0.)
+                    },
+                );
+            } else if bottom - cursor_y <= cache.base_height() + pixel
+                && bottom > cache.scroll + height
+            {
+                offset = Some((bottom - height).max(0.));
+            }
+        }
+        let mut scroll_area = egui::ScrollArea::new([!wrap, true])
+            .id_salt(id)
+            .animated(false)
+            .wheel_scroll_multiplier(vec2(1., 1.75))
+            .scroll_bar_visibility(if self.config.scrollbar_mode == "always" {
+                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+            } else if hover_scroll {
+                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+            } else {
+                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+            })
+            .auto_shrink([false, false]);
+        if reveal_cursor && self.sync_highlight.is_some() {
+            let line = view.display_line(buffer.line());
+            offset = Some(
+                ((cache.top(line) + cache.top(line + 1) - self.editor_rect.height()) * 0.5).max(0.),
+            );
+        }
+        if let Some(y) = offset {
+            scroll_area = scroll_area.vertical_scroll_offset(
+                y.min((cache.height() - self.editor_rect.height()).max(0.)),
+            );
+        }
+        let scroll_result = scroll_area.show_viewport(ui, |ui, viewport| {
+            let origin = ui.max_rect().min;
+            let clip = ui
+                .clip_rect()
+                .intersect(viewport.translate(origin.to_vec2()))
+                .intersect(content);
+            // The scroll area's content can be wider than the pane. Measure
+            // bounded blocks against the visible column even with wrap off.
+            let width = width.min(
+                ((clip.right() - origin.x - gutter - 10. - pixel) / pixel)
+                    .floor()
+                    .max(1.)
+                    * pixel,
+            );
+            let range = cache.range(viewport);
+            let first = view.source_line(range.start);
+            let end = view.source_line(range.end);
+            let from = cards.partition_point(|c| c.end < first);
+            let to = cards.partition_point(|c| c.start < end);
+            let mut visible_cards = cards[from..to].to_vec();
+            if !visible_cards.is_empty()
+                && let Some(preview) = &mut self.fast_preview
+            {
+                preview.measure(ui, &mut visible_cards, &style, width, cache.base_height());
+            }
+            let anchor = cache.at(viewport.top());
+            let anchor_top = cache.top(anchor);
+            let covered: Vec<_> = visible_cards
+                .iter()
+                .map(crate::preview::renderer::Card::covered_lines)
+                .collect();
+            let galley = cache.layout(ui, buffer, &view, range.clone(), &font, &covered);
+            // Correct newly measured rows above the viewport without moving the visible anchor.
+            let correction = cache.top(anchor) - anchor_top;
+            if correction.abs() > 0.01 {
+                ui.scroll_with_delta_animation(
+                    vec2(0., -correction),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+            let mut text = std::borrow::Cow::Borrowed(galley.text());
+            view.window(buffer.rope().line_to_char(first), text.chars().count());
+            let selection = CCursorRange {
+                primary: CCursor::new(view.visible(buffer.cursor)),
+                secondary: CCursor::new(view.visible(buffer.selection.unwrap_or(buffer.cursor))),
+                h_pos: None,
+            };
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(selection));
+            egui::TextEdit::store_state(ui.ctx(), id, state);
+            let mut layouter = |_: &Ui, _: &dyn egui::TextBuffer, _: f32| galley.clone();
+            ui.set_height(cache.height());
+            if !wrap {
+                ui.set_min_width(gutter + cache.extent + self.config.cursor_width.max(pixel) + 4.);
+            }
+            let mut rect = ui.max_rect();
+            rect.min.y = origin.y + cache.top(range.start) - correction;
+            rect.max.y = rect.min.y + galley.size().y;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(clip);
+                let left = ui.cursor().left();
+                let line_shape = ui.painter().add(egui::Shape::Noop);
+                let guide = self
+                    .config
+                    .show_column_guide
+                    .then(|| ui.painter().add(egui::Shape::Noop));
+                let output = ui
+                    .horizontal_top(|ui| {
+                        ui.visuals_mut().text_cursor.stroke = egui::Stroke::NONE;
+                        ui.visuals_mut().text_cursor.blink = false;
+                        ui.add_space(gutter);
+                        let width = ui.available_width();
+                        egui::TextEdit::multiline(&mut text)
+                            .id(id)
+                            .font(font.clone())
+                            .frame(UiFrame::new())
+                            .interactive(interactive)
+                            .event_filter(egui::EventFilter {
+                                tab: true,
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                escape: true,
+                            })
+                            .margin(Margin::ZERO)
+                            .desired_width(width)
+                            .desired_rows(1)
+                            .layouter(&mut layouter)
+                            .show(ui)
+                    })
+                    .inner;
+                if let Some(guide) = guide {
+                    let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+                    let x = output.galley_pos.x + self.config.column_guide_position as f32 * cell;
+                    ui.painter().set(
+                        guide,
+                        egui::Shape::line_segment(
+                            [pos2(x, clip.top()), pos2(x, clip.bottom())],
+                            (self.config.column_guide_width, palette.border),
+                        ),
+                    );
+                }
+                let mut blank = clip;
+                blank.min.y = blank
+                    .top()
+                    .max(output.galley_pos.y + output.galley.size().y);
+                let (pressed, down, released, pointer, moving) = ui.input(|i| {
+                    (
+                        i.pointer.primary_pressed(),
+                        i.pointer.primary_down(),
+                        i.pointer.primary_released(),
+                        i.pointer.interact_pos(),
+                        i.pointer.is_decidedly_dragging(),
+                    )
+                });
+                if pressed || !interactive || !(down || released) {
+                    self.selection_drag = None;
+                }
+                let canvas_top = output.galley_pos.y - cache.top(range.start);
+                let card_at = |point: Pos2| {
+                    let line = view.source_line(cache.at(point.y - canvas_top));
+                    let card = visible_cards
+                        .get(visible_cards.partition_point(|c| c.end < line))
+                        .filter(|c| c.start <= line)?;
+                    let top = cache.top(view.display_line(card.start));
+                    let height = cache.top(view.display_line(card.end) + 1) - top;
+                    Some((
+                        card,
+                        point - pos2(output.galley_pos.x, canvas_top + top),
+                        height,
+                    ))
+                };
+                if let Some((owner, anchor, captured)) = self.selection_drag
+                    && owner == id
+                    && (captured || moving)
+                    && let Some(pos) = pointer
+                    && clip.is_positive()
+                {
+                    self.selection_drag = Some((id, anchor, true));
+                    let (point, speed) = crate::editor::buffer::drag_target(clip, pos);
+                    let cursor = output.galley.cursor_from_pos(point - output.galley_pos);
+                    let position = card_at(point)
+                        .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
+                        .unwrap_or_else(|| view.source(usize::from(cursor.index)));
+                    buffer.drag_to(anchor, position);
+                    if speed != 0. && down {
+                        ui.scroll_with_delta_animation(
+                            vec2(
+                                0.,
+                                speed * ui.input(|i| (i.stable_dt * 60.).clamp(0.25, 2.)),
+                            ),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                        ui.ctx().request_repaint();
+                    }
+                } else if interactive
+                    && end == buffer.rope().len_lines()
+                    && blank.is_positive()
+                    && ui
+                        .interact(blank, id.with("after_text"), egui::Sense::click())
+                        .clicked()
+                {
+                    buffer.move_to(buffer.line_end(end - 1), false);
+                    output.response.request_focus();
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
+                } else if (output.response.dragged()
+                    || output.response.is_pointer_button_down_on()
+                    || (output.response.clicked()
+                        && (!view.preview || ui.input(|i| i.pointer.primary_pressed()))))
+                    && let Some(range) = output.state.cursor.char_range()
+                {
+                    buffer.cursor = view
+                        .source(usize::from(range.primary.index))
+                        .min(buffer.len());
+                    buffer.cursor = buffer.cursor.min(buffer.line_end(buffer.line()));
+                    buffer.selection = (!range.is_empty()).then_some(
+                        buffer
+                            .selection
+                            .filter(|i| !view.contains(*i) && output.response.dragged())
+                            .unwrap_or_else(|| {
+                                view.source(usize::from(range.secondary.index))
+                                    .min(buffer.len())
+                            }),
+                    );
+                }
+                if pressed && interactive && output.response.is_pointer_button_down_on() {
+                    self.selection_drag =
+                        Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
+                    output.response.request_focus();
+                }
+                if released {
+                    self.selection_drag = None;
+                }
+                if interactive
+                    && kind == BufferKind::Tex
+                    && (output.response.double_clicked()
+                        || output.response.clicked() && ui.input(|i| i.modifiers.ctrl))
+                    && let Some(pos) = output.response.interact_pointer_pos()
+                {
+                    let cursor = output.galley.cursor_from_pos(pos - output.galley_pos);
+                    let index = card_at(pos)
+                        .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
+                        .unwrap_or_else(|| view.source(usize::from(cursor.index)))
+                        .min(buffer.len());
+                    if let Some(path) = buffer.path.clone() {
+                        sync_click = Some((path, index));
+                    }
+                }
+                if let Some((span, time)) = &self.sync_highlight {
+                    let alpha = (1. - (now - *time) / 1.4) as f32;
+                    if alpha <= 0. || span.end > buffer.len() {
+                        self.sync_highlight = None;
+                    } else if view.contains(span.start) {
+                        let fill = palette.accent.gamma_multiply(0.42 * alpha);
+                        let start = view.visible(span.start);
+                        if span.is_empty() {
+                            let caret = output.galley.pos_from_cursor(CCursor::new(start));
+                            ui.painter().rect_filled(
+                                caret.translate(output.galley_pos.to_vec2()).expand(1.),
+                                2.,
+                                fill,
+                            );
+                        } else {
+                            paint_editor_span(
+                                ui.painter(),
+                                &output,
+                                start..view.visible(span.end),
+                                2,
+                                fill,
+                            );
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                }
+                for card in &visible_cards {
+                    let top = canvas_top + cache.top(view.display_line(card.start));
+                    let bottom = canvas_top + cache.top(view.display_line(card.end) + 1);
+                    let rect = Rect::from_min_size(
+                        pos2(output.galley_pos.x, top),
+                        vec2(
+                            if card.bounded() {
+                                width
+                            } else {
+                                width.max(card.width())
+                            },
+                            bottom - top,
+                        ),
+                    );
+                    card.paint(ui, rect, &self.config);
+                }
+                if interactive
+                    && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
+                    && ui.rect_contains_pointer(clip)
+                    && pointer.x >= output.galley_pos.x
+                    && pointer.y >= canvas_top
+                    && pointer.y < canvas_top + cache.height()
+                    && pressed
+                    && let Some((card, local, height)) = card_at(pointer)
+                {
+                    let jump = card.source_target(local.y, height);
+                    let target = jump.unwrap_or(card.start);
+                    let cell = ui
+                        .painter()
+                        .layout_no_wrap("0".into(), font.clone(), palette.fg)
+                        .size()
+                        .x
+                        .max(1.);
+                    let column = ((pointer.x - output.galley_pos.x) / cell).floor() as usize;
+                    let column = if jump.is_some() { 0 } else { column };
+                    let target = target.min(buffer.rope().len_lines() - 1);
+                    let position = card
+                        .accent_target(buffer, local, height)
+                        .unwrap_or_else(|| {
+                            (buffer.rope().line_to_char(target) + column)
+                                .min(buffer.line_end(target))
+                        });
+                    if ui.input(|i| i.modifiers.ctrl)
+                        && let Some(path) = buffer.path.clone()
+                    {
+                        sync_click = Some((path, position));
+                    }
+                    buffer.move_to(position, ui.input(|i| i.modifiers.shift));
+                    self.selection_drag =
+                        Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
+                    self.focus_editor = true;
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
+                }
+                if interactive && self.config.editor_mode == "vim" {
+                    let dragging = output.response.dragged_by(egui::PointerButton::Primary)
+                        || output
+                            .response
+                            .drag_stopped_by(egui::PointerButton::Primary);
+                    let click = ui.input(|i| {
+                        i.pointer.primary_pressed()
+                            && !i.modifiers.shift
+                            && i.pointer
+                                .interact_pos()
+                                .is_some_and(|p| clip.contains(p) && p.x >= output.galley_pos.x)
+                    }) && ui.rect_contains_pointer(clip);
+                    if dragging || click {
+                        self.vim.pointer_selection(buffer, dragging);
+                        self.tabstops = None;
+                    }
+                }
+                let caret = output
+                    .galley
+                    .pos_from_cursor(CCursor::new(view.visible(buffer.cursor)))
+                    .translate(output.galley_pos.to_vec2());
+                let mut row = ui.clip_rect();
+                let mut caret_paint = None;
+                row.min.y = caret.top();
+                row.max.y = caret.bottom();
+                if view.contains(buffer.cursor) {
+                    ui.painter()
+                        .set(line_shape, egui::Shape::rect_filled(row, 0., palette.line));
+                    // Use the same focus owner as handle_input. Response::has_focus
+                    // also requires native window activation, which can lag egui focus.
+                    if interactive && ui.memory(|m| m.has_focus(id)) && !view.hidden(buffer.cursor)
+                    {
+                        if output.response.gained_focus() || pressed || output.response.dragged() {
+                            self.caret_steady_until = now + 0.55;
+                        }
+                        if buffer.selected().is_empty()
+                            && let Some(copilot) = &self.copilot
+                        {
+                            copilot.paint(ui, buffer, caret, &font, palette);
+                        }
+                        let phase = (now - self.caret_steady_until).max(0.) % 1.;
+                        let blink = self.config.cursor_blink && ui.input(|i| i.focused);
+                        if blink {
+                            let delay = (self.caret_steady_until - now).max(0.)
+                                + if phase < 0.5 { 0.5 - phase } else { 1. - phase };
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_secs_f64(delay));
+                        }
+                        if !blink || phase < 0.5 {
+                            let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+                            let pixel = 1. / ui.ctx().pixels_per_point();
+                            let mode = if self.config.editor_mode == "vim" {
+                                self.vim.mode
+                            } else if self.standard.overwrite {
+                                VimMode::Replace
+                            } else {
+                                VimMode::Insert
+                            };
+                            let block = matches!(mode, VimMode::Normal | VimMode::Visual);
+                            let underline = mode == VimMode::Replace;
+                            let next = output
+                                .galley
+                                .pos_from_cursor(CCursor::new(view.visible(buffer.cursor) + 1))
+                                .translate(output.galley_pos.to_vec2());
+                            let glyph_width = next.left() - caret.left();
+                            let cell = if next.top() == caret.top() && glyph_width > 0. {
+                                glyph_width
+                            } else {
+                                cell
+                            };
+                            let width = if block || underline {
+                                cell
+                            } else {
+                                (self.config.cursor_width / pixel).round().max(1.) * pixel
+                            };
+                            let color = self
+                                .config
+                                .cursor_color
+                                .map(|[r, g, b, a]| {
+                                    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+                                })
+                                .filter(|c| c.a() > 0)
+                                .unwrap_or(palette.cursor);
+                            let color = if color.a() == 0
+                                || color.to_opaque() == palette.line.to_opaque()
+                                || color.to_opaque() == palette.bg.to_opaque()
+                            {
+                                palette.fg.to_opaque()
+                            } else {
+                                color.to_opaque()
+                            };
+                            let height = if underline {
+                                2. * pixel
+                            } else {
+                                caret.height().max(pixel)
+                            };
+                            let top = if underline {
+                                caret.bottom() - height
+                            } else {
+                                caret.top()
+                            };
+                            let rect = Rect::from_min_size(
+                                pos2(
+                                    if caret.left() <= clip.right() {
+                                        ((caret.left() / pixel).round() * pixel)
+                                            .min(clip.right() - width)
+                                    } else {
+                                        caret.left()
+                                    },
+                                    top,
+                                ),
+                                vec2(width, height),
+                            );
+                            caret_paint = Some((
+                                rect,
+                                color,
+                                block && glyph_width > 0. && next.top() == caret.top(),
+                            ));
+                        }
+                    }
+                }
+                self.analyzer
+                    .paint(ui, &output, buffer.cursor, &view, palette);
+                ui::problems_panel::paint(
+                    ui,
+                    &output,
+                    &view,
+                    buffer,
+                    &self.issues,
+                    &self.strings,
+                    palette,
+                );
+                if let Some(menu) = &self.completion
+                    && view.contains(buffer.cursor)
+                    && interactive
+                    && output.response.has_focus()
+                    && let Some(index) = menu.show(ui.ctx(), caret.left_bottom(), palette)
+                {
+                    menu.accept(buffer, self.config.indent_width, index, &mut self.tabstops);
+                    self.completion = crate::editor::autocomplete::Completion::environment(buffer);
+                    self.focus_editor = true;
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
+                }
+                if self.find.is_some()
+                    && (view.contains(buffer.cursor)
+                        || buffer.selection.is_some_and(|i| view.contains(i)))
+                    && !output.response.has_focus()
+                    && !buffer.selected().is_empty()
+                {
+                    let range = buffer.selected();
+                    paint_editor_span(
+                        ui.painter(),
+                        &output,
+                        view.visible(range.start)..view.visible(range.end),
+                        1,
+                        palette.accent.gamma_multiply(0.35),
+                    );
+                }
+                let painter = ui.painter().with_clip_rect(clip);
+                for peer in self.collaboration.cursors(buffer) {
+                    let [r, g, b] = peer.accent;
+                    let color = egui::Color32::from_rgb(r, g, b);
+                    if let Some(anchor) = peer.selection {
+                        let range = view.visible(anchor.min(peer.cursor))
+                            ..view.visible(anchor.max(peer.cursor));
+                        paint_editor_span(&painter, &output, range, 1, color.gamma_multiply(0.24));
+                    }
+                    if !view.contains(peer.cursor) || view.hidden(peer.cursor) {
+                        continue;
+                    }
+                    let caret = output
+                        .galley
+                        .pos_from_cursor(CCursor::new(view.visible(peer.cursor)))
+                        .translate(output.galley_pos.to_vec2());
+                    if !clip.intersects(caret.expand(1.)) {
+                        continue;
+                    }
+                    painter.line_segment([caret.left_top(), caret.left_bottom()], (2., color));
+                    let ink = if u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1400 {
+                        egui::Color32::BLACK
+                    } else {
+                        egui::Color32::WHITE
+                    };
+                    let name =
+                        painter.layout_no_wrap(peer.display_name, FontId::proportional(10.), ink);
+                    let size = name.size() + vec2(6., 2.);
+                    if size.x > clip.width() || size.y > clip.height() {
+                        continue;
+                    }
+                    let end = buffer.line_end(buffer.rope().char_to_line(peer.cursor));
+                    let line_end = output
+                        .galley
+                        .pos_from_cursor(CCursor::new(view.visible(end)))
+                        .translate(output.galley_pos.to_vec2());
+                    let after = line_end.right().max(caret.right()) + 6.;
+                    let pos = if after + size.x <= clip.right()
+                        && (line_end.top() - caret.top()).abs() < 1.
+                    {
+                        pos2(after, caret.center().y - size.y / 2.)
+                    } else {
+                        pos2(
+                            caret.left(),
+                            if caret.top() - size.y >= clip.top() {
+                                caret.top() - size.y
+                            } else {
+                                caret.bottom()
+                            },
+                        )
+                    };
+                    let pos = pos.clamp(clip.min, clip.max - size);
+                    painter.rect_filled(Rect::from_min_size(pos, size), 2., color);
+                    painter.galley(pos + vec2(3., 1.), name, ink);
+                }
+                if reveal_cursor
+                    && view.contains(buffer.cursor)
+                    && correction.abs() <= 0.01
+                    && !clip.contains_rect(caret.expand2(vec2(pixel, 0.)))
+                {
+                    ui.scroll_to_rect_animation(
+                        caret.expand(3.0),
+                        None,
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
+                if reveal_cursor && correction.abs() > 0.01 {
+                    self.reveal_cursor = true;
+                    ui.ctx().request_repaint();
+                }
+                let mut toggle = None;
+                let painter = ui.painter();
+                let clip = painter.clip_rect();
+                let cursor_line = buffer.line();
+                let mut marks = std::collections::BTreeMap::new();
+                let writable = self.collaboration.review_writable(buffer);
+                for thread in buffer.reviews() {
+                    let line = thread
+                        .span
+                        .as_ref()
+                        .map_or(0, |span| buffer.rope().char_to_line(span.start));
+                    let row = view.display_line(line);
+                    let mark = marks.entry(row).or_insert(0_u8);
+                    *mark = (*mark).max(if thread.span.is_none() {
+                        3
+                    } else if thread.resolved {
+                        1
+                    } else {
+                        2
+                    });
+                    if let Some(span) = thread.span
+                        && !thread.resolved
+                        && !view.hidden(span.start)
+                    {
+                        paint_editor_span(
+                            painter,
+                            &output,
+                            view.visible(span.start)..view.visible(span.end),
+                            1,
+                            palette.fg.gamma_multiply(0.13),
+                        );
+                    }
+                }
+                let mut preview_review = None;
+                let review_style = ui::styles::active(&self.config);
+                for displayed in range.clone() {
+                    let index = view.source_line(displayed);
+                    let y = canvas_top + cache.top(displayed);
+                    if y > clip.bottom() {
+                        break;
+                    }
+                    if y + cache.base_height() < clip.top() {
+                        continue;
+                    }
+                    if show_numbers {
+                        let number = if self.config.relative_line_numbers && index != cursor_line {
+                            index.abs_diff(cursor_line)
+                        } else {
+                            index + 1
+                        };
+                        painter.text(
+                            pos2(left + number_width - 6., y),
+                            egui::Align2::RIGHT_TOP,
+                            number.to_string(),
+                            font.clone(),
+                            if index == cursor_line {
+                                palette.muted.lerp_to_gamma(palette.fg, 0.32)
+                            } else {
+                                palette.muted
+                            },
+                        );
+                    }
+                    if let Some(file) = buffer.shared_id()
+                        && (writable || marks.contains_key(&displayed))
+                    {
+                        let hit = Rect::from_min_size(
+                            pos2(left + number_width + 13., y),
+                            vec2(review_width, cache.base_height()),
+                        );
+                        let response =
+                            ui.interact(hit, id.with(("review", index)), egui::Sense::click());
+                        let glyph = match marks.get(&displayed) {
+                            Some(3) => "!",
+                            Some(2) => review_style.symbol("●", "*"),
+                            Some(1) => review_style.symbol("○", "o"),
+                            _ if response.hovered() || index == cursor_line => "+",
+                            _ => "",
+                        };
+                        painter.text(
+                            hit.center(),
+                            egui::Align2::CENTER_CENTER,
+                            glyph,
+                            font.clone(),
+                            palette.fg,
+                        );
+                        if response.clicked() {
+                            self.collaboration.open_review(file, index, hit.right_top());
+                        } else if response.hovered() && marks.contains_key(&displayed) {
+                            preview_review = Some((index, hit.right_top()));
+                        } else if !marks.contains_key(&displayed) {
+                            response.on_hover_text("Review selection or line");
+                        }
+                    }
+                    if let Some(end) = view.folds.get(&index) {
+                        let collapsed = buffer.collapsed.contains(&index);
+                        let hit = Rect::from_min_size(
+                            pos2(left + number_width, y),
+                            vec2(13., cache.base_height()),
+                        );
+                        let control = ui
+                            .interact(hit, id.with(("fold", index)), egui::Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        let marker = Rect::from_center_size(hit.center(), egui::Vec2::splat(11.));
+                        if control.hovered() && !collapsed {
+                            let bottom = canvas_top + cache.top(view.display_line(*end) + 1);
+                            painter.vline(
+                                marker.center().x,
+                                marker.bottom()..=bottom.min(clip.bottom()),
+                                (1., palette.accent.gamma_multiply(0.55)),
+                            );
+                        }
+                        use ui::widgets::Marker;
+                        ui::widgets::marker(
+                            painter,
+                            &control,
+                            &self.config,
+                            if collapsed {
+                                Marker::Plus
+                            } else {
+                                Marker::Minus
+                            },
+                        );
+                        if control.clicked() {
+                            toggle = Some(index)
+                        }
+                        if collapsed {
+                            let label = self
+                                .strings
+                                .folded
+                                .replace("{count}", &(end - index).to_string());
+                            let galley = painter.layout_no_wrap(
+                                label,
+                                FontId::proportional(
+                                    self.config.ui_font_size.min(cache.base_height() * 0.8),
+                                ),
+                                palette.accent,
+                            );
+                            let anchor = output
+                                .galley
+                                .pos_from_cursor(CCursor::new(view.visible(buffer.line_end(index))))
+                                .translate(output.galley_pos.to_vec2());
+                            let pos = pos2(
+                                (anchor.right() + 10.).min(clip.right() - galley.size().x - 5.),
+                                anchor.top(),
+                            );
+                            let pill =
+                                Rect::from_min_size(pos, galley.size()).expand2(vec2(4., 1.));
+                            painter.rect_filled(pill, 4., palette.surface);
+                            painter.galley(pos, galley, palette.accent);
+                            if ui
+                                .interact(pill, id.with(("pill", index)), egui::Sense::click())
+                                .clicked()
+                            {
+                                toggle = Some(index)
+                            }
+                        }
+                    }
+                }
+                self.collaboration.review_overlay(
+                    ui.ctx(),
+                    &self.config,
+                    buffer,
+                    preview_review,
+                    |line| view.display_line(line),
+                );
+                // A right-aligned fold label and diagnostic overlays can cover
+                // the insertion point. Keep it last on the editor layer.
+                if let Some((rect, color, redraw_glyph)) = caret_paint {
+                    painter.rect_filled(rect, 0., color);
+                    if redraw_glyph {
+                        let foreground = if egui::Rgba::from(color).intensity() > 0.18 {
+                            egui::Color32::BLACK
+                        } else {
+                            egui::Color32::WHITE
+                        };
+                        painter
+                            .with_clip_rect(rect)
+                            .galley_with_override_text_color(
+                                output.galley_pos,
+                                output.galley.clone(),
+                                foreground,
+                            );
+                    }
+                }
+                if let Some(line) = toggle {
+                    buffer.move_to(buffer.line_end(line), false);
+                    buffer.toggle_fold();
+                    self.focus_editor = true;
+                    ui.ctx().request_repaint();
+                }
+            });
+        });
+        cache.scroll = scroll_result.state.offset.y;
+        // The editor is drawn after the PDF. egui can surrender focus
+        // during TextEdit::show because the click was outside its rect.
+        if let Some(target) = self.jumps.focus.take() {
+            ui.memory_mut(|m| m.request_focus(target));
+        }
+        if self.loaded.pdf
+            && let Some((path, index)) = sync_click
+        {
+            self.sync_forward(path, index);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn editor_tabs(&mut self, ui: &mut Ui) {
+        use ui::tabs::{Action, Tab};
+        let mut tabs: Vec<_> = self
+            .buffers
+            .iter()
+            .enumerate()
+            .map(|(index, b)| Tab {
+                index,
+                path: b.path.as_deref(),
+                caption: None,
+                dirty: b.dirty,
+                closable: true,
+            })
+            .collect();
+        tabs.sort_by_key(|tab| tab.path);
+        let base = self.buffers.len();
+        tabs.extend(self.diffs.views.iter().enumerate().map(|(i, v)| Tab {
+            index: base + i,
+            path: Some(Path::new(&v.document.relative_path)),
+            caption: Some(v.caption()),
+            dirty: false,
+            closable: true,
+        }));
+        let Some(action) = ui::tabs::strip(
+            ui,
+            "editor_tabs",
+            &tabs,
+            self.project.project_root.as_deref(),
+            self.diffs.active.map_or(self.active, |i| base + i),
+            &self.config,
+            &self.strings,
+        ) else {
+            return;
+        };
+        let (index, close) = match action {
+            Action::Select(i) => (i, false),
+            Action::Close(i) => (i, true),
+        };
+        if index >= base {
+            if close {
+                self.close_diff(index - base);
+            } else {
+                self.diffs.active = Some(index - base);
+            }
+            return;
+        }
+        self.diffs.active = None;
+        self.focus_editor = true;
+        if index != self.active {
+            self.cancel_figure();
+            if self.buffers[index].kind == BufferKind::Tex {
+                self.save_before_switch();
+                self.buffers.swap(0, index);
+                self.switch(0);
+            } else {
+                self.switch(index);
+            }
+        }
+        if close {
+            self.request(Pending::CloseBuffer, ui.ctx());
+        }
+    }
+}
+
+// A soft wrap has two caret positions at one character index. Intersect
+// the projected half-open span with each row before converting to pixels.
+pub(super) fn paint_editor_span(
+    painter: &egui::Painter,
+    output: &egui::text_edit::TextEditOutput,
+    span: std::ops::Range<usize>,
+    radius: u8,
+    fill: egui::Color32,
+) {
+    let mut base = 0;
+    for row in &output.galley.rows {
+        if base >= span.end {
+            break;
+        }
+        let start = span.start.saturating_sub(base);
+        let end = (span.end - base).min(row.glyphs.len());
+        if start < end {
+            let mut rect = row.rect().translate(output.galley_pos.to_vec2());
+            rect.max.x = rect.min.x + row.x_offset(end.into());
+            rect.min.x += row.x_offset(start.into());
+            painter.rect_filled(rect, radius, fill);
+        }
+        base += usize::from(row.char_count_including_newline());
+    }
+}
+
+pub(super) fn scroll_editor_viewport(scroll: f32, delta: f32, height: f32, viewport: f32) -> f32 {
+    (scroll + delta).clamp(0., (height - viewport).max(0.))
+}
+
+#[test]
+fn editor_scroll_clamps_without_cursor_input() {
+    assert_eq!(scroll_editor_viewport(0., -20., 200., 100.), 0.);
+    assert_eq!(scroll_editor_viewport(0., 20., 200., 100.), 20.);
+    assert_eq!(scroll_editor_viewport(100., 20., 200., 100.), 100.);
+}
