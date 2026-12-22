@@ -43,7 +43,10 @@ impl Texterm {
         if let Some(action) = left.inner.or(right.inner) {
             match action {
                 // Not a command: the session chat has no shortcut of its own.
-                Action::Cheatsheets => self.session_chat.open = !self.session_chat.open,
+                Action::Cheatsheets => {
+                    self.session_chat.open = !self.session_chat.open;
+                    self.session_chat.focus = self.session_chat.open;
+                }
                 action => self.toolbar_action(action, ui.ctx()),
             }
         }
@@ -324,6 +327,7 @@ impl Texterm {
         let is_vim = c.editor_mode == "vim";
         let mut chosen = None;
         let mut show_problems = false;
+        let mut open_chat = false;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = style.status_gap();
             ui.add_space(8.);
@@ -359,7 +363,8 @@ impl Texterm {
                     .on_hover_text(&s.problems)
                     .clicked();
             }
-            ui::status_bar::collaborators(ui, self.collaboration.count(), c);
+            let news = self.collaboration.unread() + self.session_chat.unread_news;
+            open_chat = ui::status_bar::collaborators(ui, self.collaboration.count(), news, c);
             if is_vim && let Some(command) = self.vim.pending_command() {
                 ui.label(RichText::new(command).monospace().weak());
             }
@@ -394,6 +399,10 @@ impl Texterm {
         }
         if show_problems {
             self.show_problems(ui.ctx());
+        }
+        if open_chat {
+            self.session_chat.open = !self.session_chat.open;
+            self.session_chat.focus = self.session_chat.open;
         }
     }
 }

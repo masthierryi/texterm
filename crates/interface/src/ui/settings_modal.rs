@@ -811,7 +811,7 @@ fn collaboration(
         });
         if visible(ui, "Start Server invite security and host compile") {
             super::dialogs::modal_callout(ui, c, true, |ui| {
-                ui.label(super::dialogs::HOST_WARNING);
+                ui.label(tr(super::dialogs::HOST_WARNING));
                 ui.label(tr(
                     "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
                 ));

@@ -371,8 +371,23 @@ impl Texterm {
         if let Some((_, me)) = self.collaboration.conversation() {
             self.session_chat.watch(&self.buffers, &me);
         }
-        self.session_chat
-            .show(ctx, &self.config, &mut self.collaboration);
+        let file =
+            self.session_chat
+                .show(ctx, &self.config, &mut self.collaboration, &self.project);
+        if let Some(path) = file {
+            self.project_request(Request::Open(path));
+        }
+        // The server is up: the settings are done, and the conversation holds
+        // the invite.
+        self.server_starting &= self.collaboration.running();
+        if self.server_starting && self.collaboration.invite().is_some() {
+            self.server_starting = false;
+            if let Some(draft) = self.settings.take() {
+                self.persist(draft, ctx);
+            }
+            self.session_chat.open = true;
+            self.session_chat.focus = true;
+        }
         self.poll_session_copy(ctx);
         if let Some(error) = self.collaboration.error
             && previous_error != Some(error)

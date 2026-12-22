@@ -317,17 +317,22 @@ impl Collaboration {
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     let current = Some(&t.id) == panel.reply.as_ref();
-                                    if ui
-                                        .add_enabled_ui(current || panel.draft.is_empty(), |ui| {
-                                            widgets::choice_button(
-                                                ui,
-                                                c,
-                                                submit_label(c, true),
-                                                current && threads.len() > 1,
+                                    // With one thread, the button below replies to it.
+                                    if threads.len() > 1
+                                        && ui
+                                            .add_enabled_ui(
+                                                current || panel.draft.is_empty(),
+                                                |ui| {
+                                                    widgets::choice_button(
+                                                        ui,
+                                                        c,
+                                                        submit_label(c, true),
+                                                        current,
+                                                    )
+                                                },
                                             )
-                                        })
-                                        .inner
-                                        .clicked()
+                                            .inner
+                                            .clicked()
                                     {
                                         panel.reply = Some(t.id.clone());
                                         panel.focus = true;

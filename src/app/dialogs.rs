@@ -384,7 +384,7 @@ impl Texterm {
             "Host compile approval",
             |ui| {
                 modal_callout(ui, &self.config, true, |ui| {
-                    ui.label(HOST_WARNING);
+                    ui.label(crate::i18n::tr(HOST_WARNING));
                     if self.collaboration.approving_rc() {
                         ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
                     }
@@ -558,7 +558,7 @@ impl Texterm {
                 .anchor(egui::Align2::CENTER_TOP, vec2(0., 6.))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, HOST_WARNING);
+                        ui.colored_label(ui.visuals().warn_fg_color, crate::i18n::tr(HOST_WARNING));
                     });
                 });
         }
@@ -582,6 +582,7 @@ impl Texterm {
 
                     if self.collaboration.running() {
                         self.config.collab_enabled = true;
+                        self.server_starting = true;
                     }
                     ctx.request_repaint();
                     return;

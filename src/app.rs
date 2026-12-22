@@ -161,6 +161,8 @@ pub struct Texterm {
     themes: Option<ui::themes::Selector>,
     tools: tools::Tools,
     session_chat: ui::collaboration::Chat,
+    /// Asked in the settings, which close when the server is ready.
+    server_starting: bool,
     rows: Option<rows::Rows>,
     row_goal: Option<f32>,
     spelling: spelling::Spelling,
@@ -369,6 +371,7 @@ impl Texterm {
             themes: None,
             tools: Default::default(),
             session_chat: Default::default(),
+            server_starting: false,
             rows: None,
             row_goal: None,
             spelling: Default::default(),
