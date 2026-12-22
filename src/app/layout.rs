@@ -416,12 +416,7 @@ impl Texterm {
                 self.project.main_tex = Some(main);
             }
             let pos = d.position(self.active());
-            self.buffers[self.active].reveal_position(pos);
-            self.reveal_cursor = true;
-            self.focus_editor = true;
-            self.selection_drag = None;
-            ctx.memory_mut(|m| m.request_focus(self.editor_id()));
-            ctx.request_repaint();
+            self.jump_to(pos, ctx);
         }
     }
 

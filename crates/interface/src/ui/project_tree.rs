@@ -24,7 +24,6 @@ pub struct Tree {
     focus: bool,
     clipboard: Option<PathBuf>,
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
-    pub query: Option<String>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
 fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool) -> bool {
@@ -605,7 +604,6 @@ impl Tree {
         &mut self,
         ctx: &egui::Context,
         s: &Strings,
-        p: &Project,
         c: &crate::config::Config,
     ) -> Option<Request> {
         let mut request = None;
@@ -618,46 +616,6 @@ impl Tree {
                 Decision::Rename(name) => Some(Request::Edit(op, base, name, None)),
                 Decision::Cancel => None,
             };
-        }
-        if let Some(query) = &mut self.query {
-            use super::dialogs::*;
-            let modal = modal_shell(ctx, c, "quick", &s.quick, |ui| {
-                let field =
-                    ui.add(egui::TextEdit::singleline(query).id(egui::Id::new("quick_query")));
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if p.project_root.is_none() {
-                    ui.label(&s.no_folder);
-                    if super::widgets::tool_text(ui, c, &s.folder).clicked() {
-                        request = Some(Request::Folder)
-                    }
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(310.)
-                    .show(ui, |ui| {
-                        for path in p.entries.iter().filter(|file| !p.dirs.contains(*file)) {
-                            let label = path
-                                .strip_prefix(p.project_root.as_ref().unwrap())
-                                .unwrap()
-                                .to_string_lossy();
-                            if label.to_lowercase().contains(&query.to_lowercase())
-                                && (super::widgets::item(ui, &label).clicked() || enter)
-                            {
-                                request = Some(Request::Open(path.clone()));
-                                break;
-                            }
-                        }
-                    });
-                Footer {
-                    cancel: &s.cancel,
-                    esc: true,
-                    ..Default::default()
-                }
-                .modal_footer(ui, c)
-                .is_some()
-            });
-            if request.is_some() || modal.inner || modal.should_close() {
-                self.query = None;
-            }
         }
         if let Some((Operation::Delete, path, _)) = &self.edit {
             use super::dialogs::*;
@@ -827,7 +785,7 @@ fn creation_and_rename_keyboard() {
             |ui| {
                 request = tree
                     .show(ui, &strings, &p, &mut config, None)
-                    .or_else(|| tree.modal(ui.ctx(), &strings, &p, &config));
+                    .or_else(|| tree.modal(ui.ctx(), &strings, &config));
             },
         )
         .textures_delta
