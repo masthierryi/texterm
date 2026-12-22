@@ -146,7 +146,7 @@ mod tests {
         for (target, name) in [(&inside, "ok"), (&outside, "escape")] {
             fs::create_dir(target)?;
             fs::write(target.join("file.tex"), "")?;
-            symlink(target, root.join(name))?;
+            symlink(target, root.join(name).as_path())?;
         }
         assert_eq!(
             canonical_source(&root, Path::new("ok/file.tex"))?,

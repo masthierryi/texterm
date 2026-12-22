@@ -177,7 +177,7 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
 static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 #[cfg(windows)]
-pub fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
+fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
