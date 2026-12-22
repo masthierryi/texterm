@@ -21,6 +21,7 @@ It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming
 ## Getting started
 
 - **`F11`** — cheatsheets (snippets, keybindings, interface & PDF)
+- **`Ctrl+P`** — go to anything: files, commands, sections and `\label`s of the whole project
 - **`F1`–`F4`** — UI and panes (project tree, menu bar, status bar, editor/PDF tabs)
 - **`F5`–`F7`** — LaTeX build (compile, Draft Run, problems)
 - **`F8`** — toggle PDF viewer
@@ -148,7 +149,7 @@ Features like AI chat/completion, Git integration, LaTeX assisting tools, and on
 
 ### Out-of-source builds + Optimized compilation
     
-Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a granular **Draft Run** (`F6`) that can exclude images, tables, listings, and references.
+Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a **Draft Run** (`F6`): one pass, without images, TikZ, listings or resolved references.
 
 All auxiliary artifacts (`.aux`, `.log`, `.bcf`, `.bbl`, `.toc`, `.synctex.gz`, `.fmt`, TikZ externalized figures) go to `%LOCALAPPDATA%\texterm\build\<project_hash>\`; only `<main>.pdf` is copied back. The main win is a project folder clean enough for OneDrive, iCloud, Git, and other folder synchronization services.
 

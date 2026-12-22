@@ -178,6 +178,10 @@ pub fn resolve_source(
                                 .to_string_lossy()
                                 .eq_ignore_ascii_case(&active.to_string_lossy())
                 });
+                // Outside a project, folders above may hold unrelated documents.
+                if !includes && project_root.is_none() && dir != parent {
+                    continue;
+                }
                 let name = entry.file_name().to_string_lossy().to_lowercase();
                 candidates.push((!includes, name != "main.tex", name, path));
             }
@@ -828,4 +832,19 @@ fn image_preferences_and_state_removal_are_project_scoped() {
     assert_eq!(states(&path).unwrap().len(), 1);
     project.clear_from(true, &c, &path).unwrap();
     assert!(states(&path).unwrap().is_empty());
+}
+
+#[test]
+fn unrelated_documents_above_are_not_the_main_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::create_dir(root.join("capítulos")).unwrap();
+    let part = root.join("capítulos/um.tex");
+    fs::write(&part, "texto").unwrap();
+    let other = root.join("outro.tex");
+    fs::write(&other, r"\documentclass{article}").unwrap();
+    assert_eq!(resolve_main_tex(&part, None, None), part);
+    assert_eq!(resolve_main_tex(&part, Some(root), None), other);
+    fs::write(&other, r"\documentclass{article}\input{capítulos/um}").unwrap();
+    assert_eq!(resolve_main_tex(&part, None, None), other);
 }

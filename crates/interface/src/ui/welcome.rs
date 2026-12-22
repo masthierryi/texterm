@@ -146,7 +146,7 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
         shortcut(
             ui,
             &chord(DraftRun),
-            "Draft Run (skip images, tables, listings, references).",
+            "Draft Run (one pass, no images, TikZ, listings or references).",
         )
     });
     widgets::divider(ui);

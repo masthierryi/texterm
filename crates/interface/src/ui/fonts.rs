@@ -68,6 +68,11 @@ fn database() -> &'static fontdb::Database {
     })
 }
 
+/// Starts the scan early, so it is over by the time the window needs a font.
+pub fn scan_in_background() {
+    std::thread::spawn(database);
+}
+
 /// Installed family names, sorted and deduplicated.
 pub fn families() -> Vec<String> {
     let mut names: Vec<String> = database()

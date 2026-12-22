@@ -88,6 +88,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
+    ui::fonts::scan_in_background();
     let options = window_options();
     let migration_error = migration::run().err().map(|error| error.to_string());
     let (mut config, first_launch, config_error) = config::Config::start();

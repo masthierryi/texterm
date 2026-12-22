@@ -557,6 +557,11 @@ fn paint_row_text(
         );
     }
     let x = left + measure(look.column);
+    // The theme forces one text color, which vanishes on a highlighted row.
+    let label = match label {
+        egui::WidgetText::Text(text) => egui::RichText::new(text).color(look.text).into(),
+        colored => colored,
+    };
     let galley = label.into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
