@@ -21,6 +21,9 @@ pub struct PrintedWord {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceWord {
     pub line: usize,
+    /// The line TeX records for it: the end of the slide it is in, because a
+    /// slide is read whole before any of it is typeset.
+    pub boxes_at: usize,
     pub chars: Range<usize>,
     pub text: String,
     /// Titles are printed again in the table of contents and page headers.
@@ -107,6 +110,8 @@ const TITLES: &[&str] = &[
     "author",
     "date",
     "caption",
+    "subtitle",
+    "institute",
     "titulo",
     "autor",
     "orientador",
@@ -129,6 +134,8 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
     let mut depth = 0usize;
     let mut title_depth: Option<usize> = None;
     let mut verbatim = false;
+    // The first word of the open slide.
+    let mut slide: Option<usize> = None;
     // The text, then each footnote or float: where it opened and its number.
     let mut streams: Vec<(usize, usize)> = vec![(usize::MAX, 0)];
     let mut stream_count = 1;
@@ -185,6 +192,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
         if i > start {
             words.push(SourceWord {
                 line,
+                boxes_at: line,
                 chars: start..i,
                 text: symbols::fold(&word),
                 is_title: title_depth.is_some(),
@@ -246,12 +254,22 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                         streams.pop();
                     }
                 }
+                if starts_with(i, "{frame}") {
+                    if name == "begin" {
+                        slide = Some(words.len());
+                    } else if let Some(first) = slide.take().filter(|_| name == "end") {
+                        for word in &mut words[first..] {
+                            word.boxes_at = line;
+                        }
+                    }
+                }
                 if name == "begin" {
                     verbatim = VERBATIM.iter().any(|v| starts_with(i, &format!("{{{v}}}")));
                 }
                 if let Some(sign) = symbols::character(&format!("\\{name}")) {
                     words.push(SourceWord {
                         line,
+                        boxes_at: line,
                         chars: start..i,
                         text: symbols::fold(&sign.to_string()),
                         is_title: false,
@@ -288,6 +306,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                         "array",
                         "longtable",
                         "minipage",
+                        "column",
                         "multicols",
                         "wrapfigure",
                     ];
@@ -305,6 +324,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
             }
             c if is_sign(c) => words.push(SourceWord {
                 line,
+                boxes_at: line,
                 chars: start..i,
                 text: symbols::fold(&c.to_string()),
                 is_title: false,
@@ -347,7 +367,7 @@ pub fn align(
     let mut titles: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     for (d, words) in documents.iter().enumerate() {
         for (w, word) in words.iter().enumerate() {
-            if is_on_page(d, word.line) {
+            if is_on_page(d, word.boxes_at) {
                 nearby.entry(&word.text).or_default().push((d, w));
             }
             if word.is_title {
@@ -392,7 +412,7 @@ pub fn align(
                     .any(|from| from.0 == id.0 && (from.1..from.1 + 40).contains(&id.1))
         };
         let options = copies.filter(continues).map(|&id| {
-            let line = documents[id.0][id.1].line;
+            let line = documents[id.0][id.1].boxes_at;
             // A line's last word may be recorded on the line below or above.
             let near = distance(id.0, line, bounds)
                 .into_iter()
@@ -405,9 +425,9 @@ pub fn align(
                 .fold(FAR, f32::min);
             (id, weight - near / 20.)
         });
-        let titles = titles.get(text.as_str()).into_iter().flatten();
+        let copies = titles.get(text.as_str()).into_iter().flatten();
         // Contents and page headers repeat a title far from its boxes.
-        let options = options.chain(titles.map(|&id| (id, weight - 1.5)));
+        let options = options.chain(copies.map(|&id| (id, weight - 1.5)));
         let mut next: Vec<Reading> = Vec::new();
         for (id, gain) in options {
             let (score, step) = beam
@@ -454,6 +474,22 @@ pub fn align(
         })
         .collect();
     fill_gaps(&folded, documents, &chosen, &mut places);
+    // The names of the sections in the header of a slide, far from the text:
+    // leaving the reading for one word never pays off.
+    for i in 0..printed.len() {
+        let Some(&[(document, w)]) = titles.get(folded[i].as_str()).map(Vec::as_slice) else {
+            continue;
+        };
+        let middle = printed[i].bounds.center().y;
+        let is_apart = printed
+            .iter()
+            .zip(&places)
+            .all(|(other, place)| place.is_none() || !other.bounds.y_range().contains(middle));
+        if places[i].is_none() && is_apart {
+            let chars = documents[document][w].chars.clone();
+            places[i] = Some(Place { document, chars });
+        }
+    }
     places
 }
 
@@ -599,6 +635,23 @@ mod tests {
             words,
             [(0, "introducao"), (1, "coracao"), (1, "compila")].map(|(l, t)| (l, t.to_owned()))
         );
+    }
+
+    #[test]
+    fn slides_are_recorded_at_their_end() {
+        let text = "\\section{Um}\n\\begin{frame}{Ação}\n\\begin{verbatim}\nx\n\\end{verbatim}\nfim 🙂\n\\end{frame}\ndepois";
+        let words: Vec<_> = source_words(text)
+            .into_iter()
+            .map(|w| (w.text, w.line, w.boxes_at))
+            .collect();
+        let expected = [
+            ("um", 0, 0),
+            ("acao", 1, 6),
+            ("x", 3, 6),
+            ("fim", 5, 6),
+            ("depois", 7, 7),
+        ];
+        assert_eq!(words, expected.map(|(text, a, b)| (text.to_owned(), a, b)));
     }
 
     #[test]

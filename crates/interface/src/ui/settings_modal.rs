@@ -1762,6 +1762,16 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
         );
         toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
+        choice(
+            ui,
+            "PDF scrollbar",
+            &mut c.pdf_scrollbar,
+            &[
+                ("hover", tr("On hover")),
+                ("always", tr("Always")),
+                ("hidden", tr("Hidden")),
+            ],
+        );
         if !advanced(ui, &p) {
             return;
         }
@@ -1776,15 +1786,29 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ],
         );
     });
+    card(ui, &p, "Jumps between text and PDF", |ui| {
+        toggles(
+            ui,
+            vec![
+                (
+                    "Double click on the PDF: type right away in the editor",
+                    &mut c.synctex_focus_editor,
+                ),
+                (
+                    "Double click on the text: move the keyboard to the PDF",
+                    &mut c.synctex_focus_pdf,
+                ),
+            ],
+        );
+        row(ui, "Color that marks the word", |ui| {
+            ui.color_edit_button_srgba_unmultiplied(&mut c.synctex_color);
+        });
+    });
     card(ui, &p, &s.pdf_colors, |ui| {
         toggles(
             ui,
             vec![
                 (&s.recolor, &mut c.pdf_recolor_enabled),
-                (
-                    "Focus editor and select word on SyncTeX jump",
-                    &mut c.synctex_focus_editor,
-                ),
                 (&s.invert_colors, &mut c.pdf_invert_colors),
             ],
         );

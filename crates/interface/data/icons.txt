@@ -33,6 +33,8 @@ minimize    <path d="M3.5 8.5h9"/>
 maximize    <rect x="3.5" y="3.5" width="9" height="9" rx="1"/>
 restore     <rect x="2.9" y="5.3" width="7.8" height="7.8" rx="1"/><path d="M5.6 5.3v-1.4c0-.6.4-1 1-1h5.5c.6 0 1 .4 1 1v5.5c0 .6-.4 1-1 1h-1.4"/>
 close       <path d="M4 4l8 8M12 4l-8 8"/>
+window      <rect x="2" y="5" width="9" height="9" rx="1.3"/><path d="M8.6 2h5.4v5.4M13.8 2.2 7.6 8.4"/>
+dock        <rect x="2" y="2.5" width="12" height="11" rx="1.4"/><path d="M8.6 2.5v11"/>
 check       <path d="M3.3 8.4 6.6 11.6 12.8 4.8"/>
 sun         <circle cx="8" cy="8" r="2.9"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>
 moon        <path d="M13.5 9.6A5.9 5.9 0 0 1 6.4 2.5a5.9 5.9 0 1 0 7.1 7.1z"/>

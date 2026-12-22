@@ -372,11 +372,13 @@ impl Texterm {
                     }
                 }
                 if let Some((span, time)) = &self.sync_highlight {
-                    let alpha = (1. - (now - *time) / 1.4) as f32;
-                    if alpha <= 0. || span.end > buffer.len() {
+                    let glow = ui::widgets::jump_glow(now - *time);
+                    if glow.is_none() || span.end > buffer.len() {
                         self.sync_highlight = None;
                     } else if view.contains(span.start) {
-                        let fill = palette.accent.gamma_multiply(0.42 * alpha);
+                        let [r, g, b, a] = self.config.synctex_color;
+                        let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+                            .gamma_multiply(glow.unwrap());
                         let start = view.visible(span.start);
                         if span.is_empty() {
                             let caret = output.galley.pos_from_cursor(CCursor::new(start));

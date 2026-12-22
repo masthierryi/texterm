@@ -15,7 +15,7 @@ fn paintable(text: &str) -> Vec<Range<usize>> {
     let begin = text
         .find("\\begin{document}")
         .map(|b| text[..b].chars().count());
-    let (Some(begin), true) = (begin, !text.contains("\\begin{frame}")) else {
+    let Some(begin) = begin else {
         return Vec::new();
     };
     let mut in_math = vec![false; chars.len() + 1];

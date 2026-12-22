@@ -86,6 +86,9 @@ struct Position {
     pan: f32,
     zoom: f32,
     fit: Fit,
+    /// Scrolled by hand or by a jump. Until then the page stays in the middle
+    /// of the pane, also while the pane changes size.
+    free: bool,
 }
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
@@ -96,6 +99,8 @@ pub enum ViewerEvent {
     Reload,
     External,
     Inverse(Destination),
+    /// Into a window of its own, or back beside the text.
+    Window,
 }
 type FileVersion = (std::time::SystemTime, u64);
 
@@ -117,7 +122,6 @@ pub struct PdfView {
     inverse: Option<Destination>,
     jump: Option<Destination>,
     pub sync_message: Option<String>,
-    pub subtle: bool,
     pulse: Option<(usize, Rect, f64)>,
     source: Option<PathBuf>,
     document: Option<RasterWorker>,
@@ -143,6 +147,11 @@ pub struct PdfView {
     error: Option<String>,
     pub host_status: Option<String>,
     motion: f32,
+    /// Room of the scrollbar, and where its handle was grabbed.
+    bar: Option<Rect>,
+    grab: f32,
+    /// The number being typed in place of the page counter.
+    page_field: Option<String>,
     raster_due: Option<std::time::Instant>,
     pub sequence: Option<f64>,
 }
@@ -538,6 +547,15 @@ impl PdfView {
         self.document = Some(RasterWorker::new(doc, ctx.clone()));
         Ok(())
     }
+    /// Shows a page from its top, or in the middle when it is short.
+    pub fn go_to(&mut self, page: usize) {
+        self.motion = 0.;
+        self.jump = None;
+        self.position.page = page.min(self.sizes.len().saturating_sub(1));
+        self.position.ratio = 0.;
+        self.position.free = false;
+        self.raster_due = None;
+    }
     pub fn action(&mut self, a: PdfAction, c: &mut Config) {
         use PdfAction::*;
         let p = &mut self.position;
@@ -548,14 +566,13 @@ impl PdfView {
             }
             Previous | Next | First | Last | ScrollUp | ScrollDown => {
                 self.motion = 0.;
-                p.page = match a {
+                let page = match a {
                     First => 0,
                     Last => last,
                     Previous | ScrollUp => p.page.saturating_sub(1),
-                    _ => (p.page + 1).min(last),
+                    _ => p.page + 1,
                 };
-                p.ratio = 0.;
-                self.raster_due = None;
+                self.go_to(page);
             }
             Width | Page | Reset => {
                 self.motion = 0.;
@@ -567,6 +584,7 @@ impl PdfView {
                 p.zoom = 1.;
                 p.pan = 0.;
                 p.ratio = 0.;
+                p.free = false;
                 self.raster_due = None;
             }
             ZoomIn | ZoomOut => {
@@ -585,10 +603,39 @@ impl PdfView {
                 }
                 .into();
                 p.ratio = p.ratio.max(0.);
+                p.free &= p.ratio > 0.;
                 self.raster_due = None;
             }
             Help | Wheel => {}
         }
+    }
+
+    /// Where a page starts on the canvas. A page on its own starts at zero.
+    fn page_top(&self, index: usize, zoom: f32, continuous: bool) -> f32 {
+        if continuous {
+            self.offsets[index] * zoom + index as f32 * GAP
+        } else {
+            0.
+        }
+    }
+
+    /// The room above a page that is shorter than the pane.
+    fn margin(&self, index: usize, zoom: f32, height: f32) -> f32 {
+        ((height - self.sizes[index].y * zoom) * 0.5).max(0.)
+    }
+
+    /// The first and last positions of the pane on the canvas. The pages at
+    /// both ends can still reach the middle.
+    fn scroll_range(&self, index: usize, zoom: f32, height: f32, continuous: bool) -> (f32, f32) {
+        let (first, last) = if continuous {
+            (0, self.sizes.len() - 1)
+        } else {
+            (index, index)
+        };
+        let low = self.page_top(first, zoom, continuous) - self.margin(first, zoom, height);
+        let high = self.page_top(last, zoom, continuous) + self.sizes[last].y * zoom - height
+            + self.margin(last, zoom, height);
+        (low, high.max(low))
     }
 
     fn layout(
@@ -619,59 +666,41 @@ impl PdfView {
         };
         let scale = zoom / old;
         self.position.zoom = zoom;
+        self.position.free |= scroll != Vec2::ZERO || zoom_delta != 0.;
         let max_pan = ((width * zoom - r.width()) * 0.5).max(0.);
         let pan = (self.position.pan * scale + (anchor.x - r.center().x) * (scale - 1.) + scroll.x)
             .clamp(-max_pan, max_pan);
         self.position.pan = pan;
+        let height = r.height();
+        let (low, high) = self.scroll_range(index, zoom, height, continuous);
+        let top = self.page_top(index, zoom, continuous);
+        let y = if self.position.free {
+            top + self.position.ratio * size.y * zoom
+                + scroll.y
+                + (anchor.y - r.top()) * (scale - 1.)
+        } else {
+            top - self.margin(index, zoom, height)
+        }
+        .clamp(low, high);
         let last = if continuous {
             self.sizes.len() - 1
         } else {
             index
         };
-        let offsets = &self.offsets;
-        let start = |i: usize| {
-            if continuous {
-                offsets[i] * zoom + i as f32 * GAP
-            } else {
-                0.
-            }
-        };
-
-        // Leave enough trailing canvas for even a short last page to align at the top.
-        let limit = start(last) + (self.sizes[last].y * zoom - r.height()).max(0.);
-        let inset = if continuous {
-            0.
-        } else {
-            ((r.height() - size.y * zoom) * 0.5).max(0.)
-        };
-        let old_inset = if continuous {
-            0.
-        } else {
-            ((r.height() - size.y * old) * 0.5).max(0.)
-        };
-        let y = (start(index)
-            + self.position.ratio * size.y * zoom
-            + scroll.y
-            + (anchor.y - r.top()) * (scale - 1.)
-            + inset
-            - old_inset * scale)
-            .clamp(0., limit);
-        let first = if continuous {
-            let mut first = index;
-            while first > 0 && start(first) > y {
+        let end = |i: usize| self.page_top(i, zoom, continuous) + self.sizes[i].y * zoom;
+        let mut first = index;
+        if continuous {
+            while first > 0 && self.page_top(first, zoom, continuous) > y {
                 first -= 1;
             }
-            while first < last && start(first) + self.sizes[first].y * zoom <= y {
+            while first < last && end(first) <= y {
                 first += 1;
             }
-            first
-        } else {
-            index
-        };
+        }
         let mut visible = Vec::new();
         for (i, page) in self.sizes.iter().enumerate().take(last + 1).skip(first) {
             let size = *page * zoom;
-            let top = r.top() + inset + (start(i) - y);
+            let top = r.top() + self.page_top(i, zoom, continuous) - y;
             if top >= r.bottom() {
                 break;
             }
@@ -680,9 +709,89 @@ impl PdfView {
                 Rect::from_min_size(pos2(r.center().x - pan - size.x / 2., top), size),
             ));
         }
-        self.position.ratio = (y - start(first)) / (self.sizes[first].y * zoom);
-        self.position.page = first;
+        // The current page is the one in the middle of the pane.
+        let mut current = first;
+        while current < last && end(current) + GAP * 0.5 <= y + height * 0.5 {
+            current += 1;
+        }
+        self.position.ratio =
+            (y - self.page_top(current, zoom, continuous)) / (self.sizes[current].y * zoom);
+        self.position.page = current;
         visible
+    }
+
+    /// The bar at the right edge, dragged or clicked to go elsewhere. With one
+    /// page at a time it measures pages instead of points. Returns the handle
+    /// and how visible it is.
+    fn scrollbar(
+        &mut self,
+        ui: &Ui,
+        area: Rect,
+        continuous: bool,
+        c: &Config,
+    ) -> Option<(Rect, f32)> {
+        self.bar = None;
+        let Position { page, zoom, .. } = self.position;
+        if c.pdf_scrollbar == "hidden" || page >= self.sizes.len() || zoom <= 0. {
+            return None;
+        }
+        let paper = self.sizes[page].y * zoom;
+        let (low, high, view, now) = if continuous {
+            let (low, high) = self.scroll_range(page, zoom, area.height(), true);
+            let now = self.page_top(page, zoom, true) + self.position.ratio * paper;
+            (low, high, area.height(), now)
+        } else {
+            let view = (area.height() / paper).min(1.);
+            let now = page as f32 + self.position.ratio.max(0.);
+            (0., self.sizes.len() as f32 - view, view, now)
+        };
+        if high - low < view * 0.01 {
+            return None;
+        }
+        let width = c.scrollbar_width.max(4.);
+        let track = Rect::from_min_max(pos2(area.right() - width - 4., area.top()), area.max);
+        self.bar = Some(track);
+        let length = (track.height() * view / (high - low + view)).max(28.);
+        let travel = (track.height() - length).max(1.);
+        let handle = |value: f32| {
+            let top = track.top() + travel * ((value - low) / (high - low)).clamp(0., 1.);
+            Rect::from_min_size(pos2(track.left() + 2., top), vec2(width, length))
+        };
+        let response = ui.interact(track, Self::id().with("bar"), Sense::click_and_drag());
+        let mut shown = handle(now);
+        if let Some(pointer) = response.interact_pointer_pos()
+            && response.is_pointer_button_down_on()
+        {
+            if ui.input(|i| i.pointer.any_pressed()) {
+                self.grab = if shown.contains(pos2(shown.center().x, pointer.y)) {
+                    pointer.y - shown.top()
+                } else {
+                    length * 0.5
+                };
+            }
+            let place = (pointer.y - self.grab - track.top()) / travel;
+            let value = low + place.clamp(0., 1.) * (high - low);
+            self.motion = 0.;
+            self.jump = None;
+            if continuous {
+                self.position.ratio = (value - self.page_top(page, zoom, true)) / paper;
+                self.position.free = true;
+            } else {
+                let page = (value as usize).min(self.sizes.len() - 1);
+                self.position.page = page;
+                self.position.ratio = (value - page as f32).min(1. - view);
+                self.position.free = view < 1.;
+            }
+            shown = handle(value);
+        }
+        let strength = if response.is_pointer_button_down_on() || response.hovered() {
+            0.75
+        } else if c.pdf_scrollbar == "always" || ui.rect_contains_pointer(area) {
+            0.4
+        } else {
+            0.
+        };
+        Some((shown, strength))
     }
 
     // Keep full resolution on either side and cheaper previews one jump further out.
@@ -855,6 +964,7 @@ impl PdfView {
             });
         }
         let continuous = self.image.is_none() && c.pdf_view_mode == "continuous";
+        let bar = self.scrollbar(ui, area, continuous, c);
         let painter = ui.painter_at(area);
         let (mut scroll, panning) = if resizing {
             self.press = None;
@@ -1128,7 +1238,13 @@ impl PdfView {
         }
         if !resizing && self.document.is_some() {
             self.select_text(ui, &response, &painter, c);
-            self.paint_pulse(ui, &painter);
+            self.paint_pulse(ui, &painter, c.synctex_color);
+        }
+        if let Some((handle, strength)) = bar
+            && strength > 0.
+        {
+            let round = (handle.width() * 0.5).min(f32::from(c.corner_radius));
+            painter.rect_filled(handle, round, theme.soft.gamma_multiply(strength));
         }
         let font = egui::TextStyle::Button.resolve(ui.style());
         let mut reload = false;
@@ -1177,6 +1293,7 @@ impl PdfView {
             "pages",
             &count.to_string(),
         );
+        let mut is_window_asked = false;
         if c.show_status_bar {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
@@ -1206,13 +1323,27 @@ impl PdfView {
             if background.a() < 255 {
                 painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), strip, c));
             }
-            let counter = painter.text(
-                strip.right_center() - vec2(8., 0.),
-                egui::Align2::RIGHT_CENTER,
-                label,
-                font.clone(),
-                ink,
-            );
+            let mut right = strip.right() - 8.;
+            if self.document.is_some() {
+                let side = strip.height().min(20.);
+                let center = pos2(right - side * 0.5, strip.center().y);
+                let place = Rect::from_center_size(center, vec2(side, strip.height()));
+                let tip = if c.pdf_window {
+                    "Put the PDF back beside the text"
+                } else {
+                    "Open the PDF in its own window"
+                };
+                let button = ui
+                    .interact(place, Self::id().with("window"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tr(tip));
+                let icon = if c.pdf_window { "dock" } else { "window" };
+                let color = ink.gamma_multiply(if button.hovered() { 1. } else { 0.7 });
+                crate::ui::icons::paint(&painter, place, icon, 14., color);
+                is_window_asked = button.clicked();
+                right = place.left() - 8.;
+            }
+            let counter = self.page_counter(ui, &painter, strip, right, &label, ink, &response);
             let zoom = format!("{:.0}%", self.position.zoom.max(0.05) * 100.);
             let zoom_rect = painter.text(
                 counter.left_center() - vec2(10., 0.),
@@ -1244,6 +1375,8 @@ impl PdfView {
         }
         let event = if reload {
             Some(ViewerEvent::Reload)
+        } else if is_window_asked {
+            Some(ViewerEvent::Window)
         } else if resizing {
             None
         } else {
@@ -1251,6 +1384,65 @@ impl PdfView {
         };
         // The strip paints its own background too. Exclude both from the window fill.
         (bounds, event)
+    }
+
+    /// `3 / 12` in the status row. A click turns it into a field to type a page.
+    #[expect(clippy::too_many_arguments, reason = "One row of the viewer")]
+    fn page_counter(
+        &mut self,
+        ui: &mut Ui,
+        painter: &egui::Painter,
+        strip: Rect,
+        right: f32,
+        label: &str,
+        ink: Color32,
+        viewer: &egui::Response,
+    ) -> Rect {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text = painter.layout_no_wrap(label.to_owned(), font.clone(), ink);
+        let place = Rect::from_min_size(
+            pos2(right - text.size().x, strip.center().y - text.size().y / 2.),
+            text.size(),
+        );
+        let Some(typed) = &mut self.page_field else {
+            painter.galley(place.min, text, ink);
+            if self.sizes.len() > 1 {
+                let counter = ui
+                    .interact(place.expand(3.), Self::id().with("page"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::Text)
+                    .on_hover_text(tr("Type a page number"));
+                if counter.clicked() {
+                    self.page_field = Some(String::new());
+                }
+            }
+            return place;
+        };
+        let place = Rect::from_min_max(
+            pos2(place.left().min(right - font.size * 4.), strip.top() + 2.),
+            pos2(right, strip.bottom() - 2.),
+        );
+        let id = Self::id().with("page_field");
+        let is_new = ui.ctx().read_response(id).is_none();
+        let field = egui::TextEdit::singleline(typed)
+            .id(id)
+            .font(font)
+            .hint_text((self.position.page + 1).to_string())
+            .horizontal_align(egui::Align::Center)
+            .margin(egui::Margin::symmetric(4, 0));
+        let field = ui.put(place, field);
+        if is_new {
+            field.request_focus();
+        }
+        typed.retain(|digit| digit.is_ascii_digit());
+        if field.lost_focus() {
+            let page = typed.parse::<usize>().unwrap_or(0);
+            self.page_field = None;
+            if page > 0 && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.go_to(page - 1);
+                viewer.request_focus();
+            }
+        }
+        place
     }
 }
 
@@ -1407,7 +1599,7 @@ fn continuous_zoom_keeps_anchor_and_reload_preserves_position() {
 }
 
 #[test]
-fn jumps_align_even_short_last_pages_and_clamp_at_both_ends() {
+fn pages_open_in_the_middle_and_clamp_at_both_ends() {
     for mode in ["continuous", "single"] {
         let mut c = Config {
             pdf_view_mode: mode.into(),
@@ -1430,14 +1622,15 @@ fn jumps_align_even_short_last_pages_and_clamp_at_both_ends() {
             view.position.ratio = 0.5;
             view.action(action, &mut c);
             let visible = view.layout(area, mode == "continuous", Vec2::ZERO, 0., area.center());
-            assert_eq!(visible[0].0, index);
-            if mode == "single" {
-                assert_eq!(visible[0].1.center(), area.center());
-            } else {
-                assert_eq!(visible[0].1.top(), area.top());
-            }
-            assert_eq!(view.position.ratio, 0.);
+            assert_eq!(view.position.page, index);
+            let page = visible.iter().find(|(i, _)| *i == index).unwrap().1;
+            assert!((page.center() - area.center()).length() < 0.01, "{mode}");
         }
+        // Still in the middle when the pane changes size.
+        let taller = Rect::from_min_size(area.min, vec2(200., 640.));
+        let visible = view.layout(taller, mode == "continuous", Vec2::ZERO, 0., area.center());
+        let page = visible.iter().find(|(i, _)| *i == 1).unwrap().1;
+        assert!((page.center() - taller.center()).length() < 0.01, "{mode}");
         let zoom = view.position.zoom;
         view.action(PdfAction::ZoomIn, &mut c);
         assert!(view.position.zoom > zoom && view.raster_due.is_some());
@@ -1520,4 +1713,53 @@ fn raster_requests_use_device_pixels_and_limit_both_axes() {
     let width = |scale, limit| view.requests(&[(0, rect)], rect, false, scale, limit)[0].width;
     assert_eq!(width(1.5, 4096), 1800);
     assert_eq!(width(3., 1024), 768);
+}
+
+/// Slides are short: several fit in the pane. Centering one used to swing
+/// between two positions forever.
+#[test]
+fn jumps_to_short_pages_arrive_and_stay() {
+    let count = 24;
+    let height = 90.;
+    for (mode, pane) in [
+        ("continuous", vec2(420., 900.)),
+        ("continuous", vec2(900., 500.)),
+        ("single", vec2(420., 900.)),
+    ] {
+        for page in [0, 1, 7, 22, 23] {
+            let mut view = PdfView {
+                sizes: vec![vec2(160., height); count],
+                offsets: (0..count).map(|i| height * i as f32).collect(),
+                page_extent: vec2(160., height),
+                ..Default::default()
+            };
+            let continuous = mode == "continuous";
+            let area = Rect::from_min_size(pos2(10., 30.), pane);
+            let ctx = Context::default();
+            let bounds = Rect::from_min_size(pos2(20., 60.), vec2(30., 8.));
+            view.navigate(
+                None,
+                Destination {
+                    page,
+                    point: bounds.center(),
+                    bounds: Some(bounds),
+                },
+            );
+            let mut visible = Vec::new();
+            let mut frames = 0;
+            while view.jump.is_some() || frames < 2 {
+                frames += 1;
+                assert!(frames < 90, "{mode} {pane:?} page {page} never stops");
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    let scroll = view.center_word(ui, area, continuous);
+                    visible = view.layout(area, continuous, scroll, 0., area.center());
+                });
+                output.textures_delta.clear();
+            }
+            let shown = visible.iter().find(|(i, _)| *i == page).unwrap().1;
+            let word = shown.top() + bounds.center().y / height * shown.height();
+            assert!(area.y_range().contains(word), "{mode} {pane:?} page {page}");
+            assert_eq!(view.position.page, page, "{mode} {pane:?}");
+        }
+    }
 }

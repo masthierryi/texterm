@@ -1,0 +1,104 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{Madrid}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\title{Difusão de calor em barras metálicas}
+\subtitle{Seminário do grupo de pesquisa}
+\author{Maria Conceição}
+\institute{Universidade Federal}
+\date{março de 2026}
+\begin{document}
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Sumário}
+  \tableofcontents
+\end{frame}
+
+\section{Introdução}
+\begin{frame}{Motivação}
+  \begin{itemize}
+    \item O calor se espalha pela barra até o equilíbrio.
+    \item A barra perde calor pelas pontas.
+    \item O modelo usa a temperatura em cada ponto da barra.
+  \end{itemize}
+  \pause
+  Depois da pausa aparece um parágrafo sobre a barra e o calor.
+\end{frame}
+
+\begin{frame}
+  \frametitle{Hipóteses do modelo}
+  \framesubtitle{O que foi desprezado}
+  \begin{columns}
+    \begin{column}{0.5\textwidth}
+      \begin{block}{Primeira hipótese}
+        A condutividade do material não depende da temperatura.
+      \end{block}
+      \begin{block}{Segunda hipótese}
+        A barra é homogênea e tem seção constante.
+      \end{block}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \begin{alertblock}{Atenção}
+        Perto das pontas a hipótese deixa de valer.
+      \end{alertblock}
+      Texto solto ao lado dos blocos, na segunda coluna.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\section{Método}
+\subsection{Discretização}
+\begin{frame}{Discretização da barra}
+  A barra é dividida em trechos iguais e a temperatura de cada trecho é calculada a cada passo.
+  \begin{enumerate}
+    \item<1-> Dividir a barra em trechos.
+    \item<2-> Calcular a temperatura de cada trecho.
+    \item<3-> Repetir até o equilíbrio.
+  \end{enumerate}
+  \only<2>{Este texto só existe no segundo passo.}
+  \uncover<3>{Este texto aparece no terceiro passo.}
+\end{frame}
+
+\begin{frame}{Equação}
+  A temperatura obedece à equação
+  \begin{equation}
+    \frac{\partial u}{\partial t} = \alpha \frac{\partial^2 u}{\partial x^2}
+  \end{equation}
+  em que $u$ é a temperatura e $\alpha$ a difusividade do material.
+  \begin{figure}
+    \rule{3cm}{1cm}
+    \caption{Barra dividida em trechos iguais.}
+  \end{figure}
+\end{frame}
+
+\begin{frame}[fragile]{Código}
+  O programa abaixo calcula um passo.
+\begin{verbatim}
+for i in 1..n { next[i] = u[i] + a * (u[i-1] - 2.0*u[i] + u[i+1]); }
+\end{verbatim}
+  O laço percorre os trechos da barra.
+\end{frame}
+
+\section{Resultados}
+\begin{frame}{Resultados}
+  \begin{table}
+    \begin{tabular}{ll}
+      Trecho & Temperatura \\
+      primeiro & alta \\
+      segundo & média \\
+    \end{tabular}
+    \caption{Temperatura em cada trecho da barra.}
+  \end{table}
+  \textbf{Conclusão:} a barra chega ao \emph{equilíbrio} depois de muitos passos.
+\end{frame}
+
+\begin{frame}{Obrigada}
+  \centering
+  \Large Obrigada pela atenção!
+
+  \normalsize Dúvidas sobre a barra?
+\end{frame}
+\end{document}

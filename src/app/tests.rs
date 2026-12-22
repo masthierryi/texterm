@@ -1220,9 +1220,8 @@ fn sync_highlight_paints_only_selected_glyphs_across_wraps() {
         );
         app.notices = None;
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
-        let fill = crate::theme::palette(&app.config)
-            .accent
-            .gamma_multiply(0.42);
+        let [r, g, b, a] = app.config.synctex_color;
+        let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         for (prefix, word, width) in [
             ("antes descaracterização ", "incompreensibilidade", 300.),
             ("antes ", "descaracterização", 300.),
@@ -2277,7 +2276,8 @@ fn cheatsheets_toggle_and_restore_pdf_focus() {
         false,
     );
     app.notices = None;
-    app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+    let keys = keybinds::TEMPLATE.replace("cheatsheet = \"\"", "cheatsheet = \"?\"");
+    app.bindings = Bindings::parse(&keys).unwrap();
     app.show_pdf = true;
     let mut frame = eframe::Frame::_new_kittest();
     let mut run = |app: &mut Texterm, events| {
