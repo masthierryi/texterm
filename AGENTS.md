@@ -6,8 +6,21 @@
 - Batch all edits, then verify once at the end.
 - New features get their own module. Never grow `src/app.rs`.
 
+## Where Things Live
+Each crate uses only the ones above it, and re-exports them, so `crate::` paths work everywhere.
+
+| Crate | Contents |
+| --- | --- |
+| `crates/core` | Files, settings, texts (`i18n`), themes, history, project, LaTeX rules. |
+| `crates/editor` | Buffers, editing, Vim, snippets, keybinds, the LaTeX compiler, SyncTeX. |
+| `crates/services` | Collaboration, Git and AI. Everything that talks to other programs. |
+| `crates/interface` | Panels, dialogs, styles, the FAST preview, the PDF viewer. |
+| `src` | The program. `app.rs` runs each frame; `src/app/` holds one file per subject. |
+
+Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing"))]`.
+
 ## Definition of Done
-- Every prompt: `cargo fmt --check` and `cargo check` pass.
+- Every prompt: `cargo fmt --all --check` and `cargo check` pass.
 - End of a stage, before pushing: `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
 - No new dependency unless the prompt names it. List every added crate and why.
 - Never index or slice strings by byte offset from UI/char positions; use char-safe helpers and test with `ç ã é` and an emoji.
