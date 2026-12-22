@@ -105,6 +105,18 @@ impl Texterm {
         }
     }
 
+    /// Opens the file or folder given on the command line.
+    pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
+        self.hints = false;
+        self.focus_editor = true;
+        if path.is_dir() {
+            self.open_folder(path, false);
+        } else {
+            self.switch_file = Some(path);
+            self.finish(Pending::Open, ctx);
+        }
+    }
+
     pub(super) fn open_tool(&mut self, tool: Tool, ctx: &Context) {
         self.completion = None;
         let around: &[&str] = match tool {

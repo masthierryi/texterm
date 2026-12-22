@@ -91,6 +91,9 @@ language = "auto"
 # List every option in Settings, not only the common ones
 advanced_settings = false
 
+# Show the PDF in a window of its own
+pdf_window = false
+
 # Spell check with the dictionaries chosen in Settings
 spell_check = true
 spell_languages = ["pt", "en"]
@@ -598,6 +601,7 @@ pub struct Config {
     pub ui_font_size: f32,
     pub language: String,
     pub advanced_settings: bool,
+    pub pdf_window: bool,
     pub spell_check: bool,
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
@@ -757,6 +761,7 @@ impl Default for Config {
             ui_font_size: 14.0,
             language: "auto".into(),
             advanced_settings: false,
+            pdf_window: false,
             spell_check: true,
             spell_languages: vec!["pt".into(), "en".into()],
             zotero_user: String::new(),

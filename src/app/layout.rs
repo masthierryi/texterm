@@ -148,7 +148,9 @@ impl Texterm {
                 if self.chat.as_ref().is_some_and(|chat| chat.open) {
                     self.chat_panel(ui, ctx, &mut panes);
                 }
-                if self.show_pdf {
+                if self.show_pdf && self.config.pdf_window {
+                    self.pdf_window(ctx, panes.row_height);
+                } else if self.show_pdf {
                     self.pdf_panel(ui, &mut panes);
                 }
                 let topbar = !self.diffs.views.is_empty()
@@ -305,7 +307,11 @@ impl Texterm {
         let status_height = self.status_height();
         let Some(chat) = &mut self.chat else { return };
         let bounds = ui.available_rect_before_wrap();
-        let split = Divider::chat(bounds, self.project.splits, self.show_pdf);
+        let split = Divider::chat(
+            bounds,
+            self.project.splits,
+            self.show_pdf && !self.config.pdf_window,
+        );
         panes.dividers.push(split);
         let panel = egui::Panel::right("ai_dock")
             .resizable(false)
@@ -344,6 +350,33 @@ impl Texterm {
             edit.apply(&mut self.buffers[self.active]);
             self.focus_editor = true;
             self.reveal_cursor = true;
+        }
+    }
+
+    /// The viewer in a window of its own, for a second monitor. Closing it
+    /// brings the PDF back beside the text.
+    fn pdf_window(&mut self, ctx: &Context, row_height: f32) {
+        let main = self.build_path();
+        let name = main
+            .as_deref()
+            .and_then(Path::file_stem)
+            .unwrap_or_default();
+        let window = egui::ViewportBuilder::default()
+            .with_title(format!("{} — PDF", name.to_string_lossy()))
+            .with_inner_size([720., 900.])
+            .with_min_inner_size([320., 240.]);
+        let id = egui::ViewportId::from_hash_of("pdf_window");
+        let is_closed = ctx.show_viewport_immediate(id, window, |ui, _| {
+            let palette = crate::theme::palette(&self.config);
+            let area = ui.max_rect();
+            ui.painter().rect_filled(area, 0., palette.bg.to_opaque());
+            self.pdf_pane(ui, row_height);
+            ui.input(|i| i.viewport().close_requested())
+        });
+        if is_closed {
+            let mut config = self.config.clone();
+            config.pdf_window = false;
+            self.persist(config, ctx);
         }
     }
 
@@ -402,7 +435,7 @@ impl Texterm {
                     main.as_deref().and_then(Path::parent),
                 )
             });
-        panes.add(panel.response.rect, 0.);
+        panes.add(panel.response.rect.intersect(bounds), 0.);
         let (close, jump) = panel.inner;
         if close {
             self.action(Action::Problems, ctx)
