@@ -32,15 +32,68 @@ pub fn write_file(
         .map_err(|error| error.error)?;
     Ok(())
 }
+
+/// Writes a temporary sibling of `path`, ready to replace it. Keeps the
+/// permissions of the file it replaces; new files are private to the user.
 pub fn stage_file(
     path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<tempfile::NamedTempFile> {
+    stage(path, 0o600, write)
+}
+
+/// A save of the user's own document, staged next to the real file.
+pub struct StagedDocument {
+    temporary: tempfile::NamedTempFile,
+    target: PathBuf,
+}
+
+impl StagedDocument {
+    pub fn publish(self) -> io::Result<()> {
+        self.temporary
+            .persist(self.target)
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+}
+
+/// Saves through a symlink instead of replacing it, and gives new files the
+/// usual permissions.
+pub fn stage_document(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<StagedDocument> {
+    let target = if path.is_symlink() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    let temporary = stage(&target, 0o666, write)?;
+    Ok(StagedDocument { temporary, target })
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn stage(
+    path: &Path,
+    new_file_mode: u32,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<tempfile::NamedTempFile> {
     let directory = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let new_file = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(new_file_mode);
+    #[cfg(unix)]
+    builder.permissions(new_file);
+    let mut temporary = builder.tempfile_in(directory)?;
+    #[cfg(unix)]
+    if let Ok(replaced) = fs::metadata(path) {
+        temporary
+            .as_file()
+            .set_permissions(replaced.permissions())?;
+    }
     write(temporary.as_file_mut())?;
     temporary.as_file().sync_all()?;
     Ok(temporary)
@@ -178,4 +231,21 @@ fn data_files_create_missing_parents_but_documents_do_not() {
     assert!(write_file(&path, |f| io::Write::write_all(f, b"x")).is_err());
     write_data_file(&path, |f| io::Write::write_all(f, b"border_width = 1.0")).unwrap();
     assert_eq!(fs::read_to_string(path).unwrap(), "border_width = 1.0");
+}
+
+#[cfg(unix)]
+#[test]
+fn document_saves_keep_symlinks_and_permissions() -> io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let folder = tempfile::tempdir()?;
+    let shared = folder.path().join("compartilhado.tex");
+    let link = folder.path().join("tese.tex");
+    fs::write(&shared, "antigo")?;
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o664))?;
+    symlink(&shared, &link)?;
+    stage_document(&link, |file| io::Write::write_all(file, b"novo"))?.publish()?;
+    assert!(link.is_symlink());
+    assert_eq!(fs::read_to_string(&shared)?, "novo");
+    assert_eq!(fs::metadata(&shared)?.permissions().mode() & 0o777, 0o664);
+    Ok(())
 }

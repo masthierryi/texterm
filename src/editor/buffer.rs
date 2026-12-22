@@ -182,13 +182,43 @@ impl DocumentBuffer {
     }
     pub fn save_to(&mut self, path: PathBuf) -> io::Result<()> {
         let _writer = crate::files::writer_lock::ProjectWriter::local(&path)?;
-        crate::files::write_file(&path, |file| {
+        crate::files::stage_document(&path, |file| {
             let mut file = io::BufWriter::new(file);
             self.rope.write_to(&mut file)?;
             io::Write::flush(&mut file)
-        })?;
+        })?
+        .publish()?;
         self.finish_save(path)
     }
+
+    /// The file holds text that this buffer neither read nor wrote.
+    pub fn changed_on_disk(&self) -> bool {
+        let Some(path) = &self.path else { return false };
+        // A deleted file has nothing to lose. Saving reports any other error.
+        fs::read(path).is_ok_and(|bytes| {
+            std::str::from_utf8(&bytes).map_or(true, |on_disk| self.saved != on_disk)
+        })
+    }
+
+    /// Drop the unsaved edits in favor of the file. Undo brings them back.
+    pub fn use_disk_version(&mut self) -> io::Result<()> {
+        let path = self.path.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let text = fs::read_to_string(path)?;
+        self.checkpoint();
+        self.line_ending = LineEnding::detect(&text).unwrap_or(self.line_ending);
+        self.apply_edit(
+            0..self.len(),
+            Replacement::Snapshot(Rope::from_str(&text)),
+            MutationOrigin::ExternalReload,
+        );
+        self.saved = self.rope.clone();
+        self.dirty = false;
+        self.review_snapshot = false;
+        self.collapsed.clear();
+        self.move_to(self.cursor.min(self.len()), false);
+        Ok(())
+    }
+
     pub fn finish_save(&mut self, path: PathBuf) -> io::Result<()> {
         self.path = Some(path);
         self.typing = None;

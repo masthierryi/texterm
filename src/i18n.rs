@@ -745,6 +745,11 @@ interface_texts! {
     save_cancelled = "Save the document before compiling.";
     unknown_command = "Unknown Vim command: {command}";
     search_miss = "No match for {query}";
+    disk_changed = "File changed on disk";
+    disk_conflict_title = "File changed on disk";
+    disk_conflict_body = "Another program changed {file} after you opened it. Saving now would erase that version.";
+    disk_overwrite = "Overwrite the file";
+    disk_use_file = "Load the file (undo restores mine)";
     unsaved_title = "Unsaved changes";
     unsaved_body = "Save changes before continuing?";
     discard = "Discard changes";
