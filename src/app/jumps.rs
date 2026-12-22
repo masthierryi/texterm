@@ -60,10 +60,14 @@ impl Texterm {
             let buffer = self.buffers.iter().find(is_open)?;
             (root == &main).then(|| prepare_print(map, buffer, index))?
         });
-        let Some((position, pages)) = place else {
+        let Some((position, mut pages)) = place else {
             self.sync_warning("No PDF match");
             return;
         };
+        if pages.is_empty() {
+            // No map, as in Markdown and Typst: the words of any page may answer.
+            pages = (0..self.pdf.as_ref().map_or(0, PdfView::page_count)).collect();
+        }
         self.jumps.forward = Some(Forward {
             main,
             path,

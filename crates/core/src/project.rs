@@ -109,6 +109,25 @@ pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
+/// Documents compiled by programs other than TeX.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Markup {
+    Markdown,
+    Typst,
+}
+pub fn markup(p: &Path) -> Option<Markup> {
+    let extension = p.extension()?.to_ascii_lowercase();
+    match extension.to_str()? {
+        "md" | "markdown" => Some(Markup::Markdown),
+        "typ" => Some(Markup::Typst),
+        _ => None,
+    }
+}
+/// Anything that compiles to a PDF.
+pub fn compiles(p: &Path) -> bool {
+    tex(p) || markup(p).is_some()
+}
+
 fn source(path: &Path) -> String {
     strip_comments(&fs::read_to_string(path).unwrap_or_default())
 }

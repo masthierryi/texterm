@@ -275,7 +275,7 @@ impl Texterm {
         self.sync_index = None;
         self.revision = None;
         self.queued_compile = None;
-        if let Some(main) = self.build_path().filter(|p| crate::project::tex(p)) {
+        if let Some(main) = self.build_path().filter(|p| crate::project::compiles(p)) {
             runner::clean_build(&main, self.project.project_root.as_deref())?;
         }
         Ok(())
@@ -308,8 +308,11 @@ impl Texterm {
         self.project.main_tex = document
             .path
             .as_deref()
-            .filter(|p| crate::project::tex(p) || bibliography(p))
+            .filter(|p| crate::project::compiles(p) || bibliography(p))
             .map(|p| {
+                if crate::project::markup(p).is_some() {
+                    return p.to_owned();
+                }
                 crate::project::resolve_source(
                     p,
                     self.project.project_root.as_deref(),
