@@ -1071,74 +1071,14 @@ impl Config {
         {
             config.interface_font = old.to_owned();
         }
-        // `dots_9x9` was the old written default; explicit dots are `dots` now.
-        if !matches!(
-            config.window_controls_style.as_str(),
-            "dots" | "mac" | "symbols"
-        ) {
-            config.window_controls_style = "auto".into();
-        }
-        if !matches!(config.icon_style.as_str(), "vector" | "ascii" | "symbols") {
-            config.icon_style = "match".into();
-        }
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.auto_save_delay_ms = config.auto_save_delay_ms.clamp(100, 60000);
-        let value = config.fast_blocks_opacity;
-        config.fast_blocks_opacity = if value.is_finite() {
-            value.clamp(0., 1.)
-        } else {
-            1.
-        };
-        config.backdrop_noise = if config.backdrop_noise.is_finite() {
-            config.backdrop_noise.clamp(0., 1.)
-        } else {
-            0.
-        };
-        config.cursor_width = if config.cursor_width.is_finite() {
-            config.cursor_width.clamp(1., 8.)
-        } else {
-            2.
-        };
         config.corner_radius = config.corner_radius.min(12);
-        if config.editor_mode != "vim" {
-            config.editor_mode = "standard".into();
-        }
         if !table.contains_key("scrollbar_mode")
             && table.get("show_scrollbar").and_then(|v| v.as_bool()) == Some(true)
         {
             config.scrollbar_mode = "always".into();
         }
-        if !matches!(
-            config.scrollbar_mode.as_str(),
-            "always" | "hover" | "hidden"
-        ) {
-            config.scrollbar_mode = "hidden".into();
-        }
-        config.line_number_min_width = if config.line_number_min_width.is_finite() {
-            config.line_number_min_width.clamp(0.0, 160.0)
-        } else {
-            16.0
-        };
-        config.scrollbar_width = if config.scrollbar_width.is_finite() {
-            config.scrollbar_width.clamp(2.0, 24.0)
-        } else {
-            6.0
-        };
-        config.window_opacity = if config.window_opacity.is_finite() {
-            config.window_opacity.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        config.problems_panel_height = if config.problems_panel_height.is_finite() {
-            config.problems_panel_height.clamp(90.0, 450.0)
-        } else {
-            150.0
-        };
-        config.project_tree_width = if config.project_tree_width.is_finite() {
-            config.project_tree_width.clamp(160., 560.)
-        } else {
-            220.
-        };
         config.image_default_width = config
             .image_default_width
             .trim_end_matches(r"\linewidth")
@@ -1149,36 +1089,10 @@ impl Config {
         if !config.valid_width() {
             config.image_default_width = "0.5".into();
         }
-        for alignment in [
-            &mut config.equation_alignment,
-            &mut config.title_alignment,
-            &mut config.author_alignment,
-            &mut config.date_alignment,
-            &mut config.caption_alignment,
-        ] {
-            if alignment != "left" {
-                *alignment = "center".into();
-            }
-        }
-        config.fast_comment_opacity = if config.fast_comment_opacity.is_finite() {
-            config.fast_comment_opacity.clamp(0.15, 1.)
-        } else {
-            0.45
-        };
-        config.pdf_opacity = if config.pdf_opacity.is_finite() {
-            config.pdf_opacity.clamp(0., 1.)
-        } else {
-            1.
-        };
         if !table.contains_key("pdf_status_mode")
             && table.get("pdf_status_match_bg").and_then(|v| v.as_bool()) == Some(true)
         {
             config.pdf_status_mode = "page".into();
-        } else if !matches!(config.pdf_status_mode.as_str(), "canvas" | "page") {
-            config.pdf_status_mode = "theme".into();
-        }
-        if config.pdf_view_mode != "continuous" {
-            config.pdf_view_mode = "single".into();
         }
         if !table.contains_key("pdf_recolor_enabled")
             && let Some(old) = table.get("pdf_dark_invert").and_then(|v| v.as_bool())
@@ -1226,31 +1140,57 @@ impl Config {
                 config.accent_color = None;
             }
         }
-        config.editor_font_size = config.editor_font_size.clamp(8.0, 36.0);
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
-        config.column_guide_width = if config.column_guide_width.is_finite() {
-            config.column_guide_width.clamp(0.5, 8.0)
-        } else {
-            1.0
-        };
-        config.ui_font_size = if config.ui_font_size.is_finite() {
-            config.ui_font_size.clamp(8., 96.)
-        } else {
-            14.
-        };
-        config.border_width = if config.border_width.is_finite() {
-            config.border_width.clamp(0.5, 2.5)
-        } else {
-            1.
-        };
-        config.padding = config.padding.clamp(0.0, 48.0);
-        if !config.editor_font_size.is_finite() {
-            config.editor_font_size = 14.0;
-        }
-        if !config.padding.is_finite() {
-            config.padding = 10.0;
-        }
         config.indent_width = config.indent_width.clamp(1, 32);
+        // An unknown choice becomes the first one.
+        for (value, choices) in [
+            // `dots_9x9` was the old written default; explicit dots are `dots` now.
+            (
+                &mut config.window_controls_style,
+                &["auto", "dots", "mac", "symbols"][..],
+            ),
+            (
+                &mut config.icon_style,
+                &["match", "vector", "ascii", "symbols"],
+            ),
+            (&mut config.editor_mode, &["standard", "vim"]),
+            (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
+            (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
+            (&mut config.pdf_view_mode, &["single", "continuous"]),
+            (&mut config.equation_alignment, &["center", "left"]),
+            (&mut config.title_alignment, &["center", "left"]),
+            (&mut config.author_alignment, &["center", "left"]),
+            (&mut config.date_alignment, &["center", "left"]),
+            (&mut config.caption_alignment, &["center", "left"]),
+        ] {
+            if !choices.contains(&value.as_str()) {
+                *value = choices[0].into();
+            }
+        }
+        // A value that is not a number falls back to the last column.
+        for (value, range, fallback) in [
+            (&mut config.backdrop_noise, 0.0..=1., 0.),
+            (&mut config.cursor_width, 1.0..=8., 2.),
+            (&mut config.line_number_min_width, 0.0..=160., 16.),
+            (&mut config.scrollbar_width, 2.0..=24., 6.),
+            (&mut config.window_opacity, 0.0..=1., 1.),
+            (&mut config.problems_panel_height, 90.0..=450., 150.),
+            (&mut config.project_tree_width, 160.0..=560., 220.),
+            (&mut config.fast_comment_opacity, 0.15..=1., 0.45),
+            (&mut config.pdf_opacity, 0.0..=1., 1.),
+            (&mut config.column_guide_width, 0.5..=8., 1.),
+            (&mut config.ui_font_size, 8.0..=96., 14.),
+            (&mut config.border_width, 0.5..=2.5, 1.),
+            (&mut config.fast_blocks_opacity, 0.0..=1., 1.),
+            (&mut config.editor_font_size, 8.0..=36., 14.),
+            (&mut config.padding, 0.0..=48., 10.),
+        ] {
+            *value = if value.is_finite() {
+                value.clamp(*range.start(), *range.end())
+            } else {
+                fallback
+            };
+        }
         Ok(config)
     }
 

@@ -19,22 +19,6 @@ fn badge(version: &Snapshot) -> &'static str {
 }
 
 // Gregorian calendar, splitting Unix days into 400-year cycles starting in March.
-fn day(days: u64) -> String {
-    format!("{} UTC", calendar_date(days))
-}
-pub(crate) fn calendar_date(days: u64) -> String {
-    let z = days + 719468;
-    let era = z / 146097;
-    let d = z % 146097;
-    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
-    let ordinal = d - (365 * y + y / 4 - y / 100);
-    let m = (5 * ordinal + 2) / 153;
-    let date = ordinal - (153 * m + 2) / 5 + 1;
-    let month = (m + 2) % 12 + 1;
-    let year = era * 400 + y + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{date:02}")
-}
-
 fn line_stats(old: &[u8], current: &[u8]) -> Option<String> {
     if old == current {
         return None;
@@ -308,7 +292,7 @@ impl Timeline {
             let seconds = v.timestamp / 1000;
             let date = seconds / 86400;
             if last != Some(date) {
-                ui.strong(day(date));
+                ui.strong(format!("{} UTC", crate::calendar::date(date)));
                 last = Some(date);
             }
             let pin = if v.pinned { " · Pinned" } else { "" };
@@ -631,11 +615,6 @@ mod tests {
                 );
             }
         }
-    }
-    #[test]
-    fn calendar_dates() {
-        assert_eq!(day(0), "1970-01-01 UTC");
-        assert_eq!(day(11016), "2000-02-29 UTC");
     }
     #[test]
     fn working_buffer_is_compared_saved_and_reloaded() {
