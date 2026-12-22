@@ -182,13 +182,14 @@ fn finds_in_both_directions_whatever_the_case() {
     };
     find.search(&buffer);
     assert_eq!(find.matches, [0..4, 7..11, 12..16]);
-    assert_eq!(find.matches_in(5..12), [7..11]);
+    let near = find.matches_in(5..12);
+    assert_eq!((near.len(), near.first()), (1, Some(&(7..11))));
     assert!(find.go(&mut buffer, 4, false));
     assert_eq!(buffer.selected(), 7..11);
     assert!(find.go(&mut buffer, 0, true));
     assert_eq!(buffer.selected(), 12..16);
     find.query = "Ação".into();
     find.search(&buffer);
-    assert_eq!(find.matches, [0..4]);
+    assert_eq!((find.matches.len(), find.matches[0].clone()), (1, 0..4));
     assert_eq!(Find::open(&buffer).query, "AÇÃO");
 }

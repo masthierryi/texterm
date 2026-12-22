@@ -406,8 +406,7 @@ impl Texterm {
                     &self.issues,
                     &self.strings,
                     &self.config,
-                    &mut self.compiler_tab,
-                    &mut hide_user,
+                    (&mut self.compiler_tab, &mut hide_user),
                     (&self.build_log, &self.build_summary),
                     main.as_deref().and_then(Path::parent),
                 )
