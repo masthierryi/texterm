@@ -240,7 +240,10 @@ impl Texterm {
         let snippets = if cfg!(test) {
             Ok(Snippets::parse(crate::snippets::store::DEFAULT))
         } else {
-            Snippets::open(&config::config_dir().join("snippets"), ctx.clone())
+            Snippets::open(
+                &crate::files::folders::config_dir().join("snippets"),
+                ctx.clone(),
+            )
         };
         let notices = notices.or_else(|| {
             snippets
@@ -788,8 +791,8 @@ impl Texterm {
             None
         };
         if ask && buffer.kind != BufferKind::Tex {
-            if let Err(e) = crate::collab::writer::ProjectWriter::local(&path)
-                .and_then(|_writer| config::write_file(&path, |f| buffer.rope().write_to(f)))
+            if let Err(e) = crate::files::writer_lock::ProjectWriter::local(&path)
+                .and_then(|_writer| crate::files::write_file(&path, |f| buffer.rope().write_to(f)))
             {
                 self.notices = Some(message(&self.strings.save_error, "error", &e.to_string()));
                 return false;
@@ -2562,7 +2565,7 @@ impl Texterm {
             b.kind == BufferKind::Tex
                 && b.path
                     .as_deref()
-                    .is_some_and(|p| crate::sync::paths::same_source(p, path))
+                    .is_some_and(|p| crate::files::paths::same_source(p, path))
         })
     }
     fn open_project_file(&mut self, path: PathBuf) -> bool {
@@ -2673,7 +2676,7 @@ impl Texterm {
     }
 
     fn save_session_files(&mut self) -> io::Result<()> {
-        use crate::sync::paths::{confined_path, publish_checked, raw_hash};
+        use crate::files::{paths::confined_path, publish_checked, sha256_hex};
         let git = self.git.as_ref().ok_or(io::ErrorKind::NotConnected)?;
         let repo = git.repo.as_ref().ok_or(io::ErrorKind::NotConnected)?;
         if !self.saving.is_empty() || self.session_files() != git.session_files {
@@ -2709,7 +2712,7 @@ impl Texterm {
                     "Cannot safely save {name}. Review this tab before syncing."
                 )));
             }
-            let temp = config::stage_file(&path, |f| {
+            let temp = crate::files::stage_file(&path, |f| {
                 f.set_permissions(path.metadata()?.permissions())?;
                 b.rope().write_to(f)
             })?;
@@ -2717,7 +2720,7 @@ impl Texterm {
                 i,
                 path,
                 temp,
-                raw_hash(b.saved_text().to_string().as_bytes()),
+                sha256_hex(b.saved_text().to_string().as_bytes()),
             ));
         }
         for (i, path, temp, expected) in staged {
@@ -2888,7 +2891,7 @@ impl Texterm {
             .project
             .project_root
             .clone()
-            .filter(|p| crate::sync::paths::same_source(p, &recovered.root))
+            .filter(|p| crate::files::paths::same_source(p, &recovered.root))
         else {
             return;
         };
@@ -2900,7 +2903,7 @@ impl Texterm {
         ));
         for relative in recovered.sources {
             // Revalidate after any unsaved-buffer prompt. Never follow a replacement link.
-            if let Ok(path) = crate::sync::paths::confined_path(&root, &relative)
+            if let Ok(path) = crate::files::paths::confined_path(&root, &relative)
                 && path.is_file()
                 && self.tex_buffer_index(&path).is_none()
             {
@@ -2916,7 +2919,7 @@ impl Texterm {
     }
     fn recovered(&mut self, recovered: crate::collab::isolation::Recovered, ctx: &Context) {
         if let Some(current) = self.project.project_root.as_ref()
-            && crate::sync::paths::same_source(current, &recovered.root)
+            && crate::files::paths::same_source(current, &recovered.root)
         {
             let paths = self
                 .buffers
@@ -3290,13 +3293,14 @@ impl Texterm {
             result,
         };
         std::thread::spawn(move || {
-            let staged = crate::collab::writer::ProjectWriter::local(&path).and_then(|_writer| {
-                config::stage_file(&path, |file| {
-                    let mut writer = std::io::BufWriter::new(file);
-                    rope.write_to(&mut writer)?;
-                    std::io::Write::flush(&mut writer)
-                })
-            });
+            let staged =
+                crate::files::writer_lock::ProjectWriter::local(&path).and_then(|_writer| {
+                    crate::files::stage_file(&path, |file| {
+                        let mut writer = std::io::BufWriter::new(file);
+                        rope.write_to(&mut writer)?;
+                        std::io::Write::flush(&mut writer)
+                    })
+                });
             let _ = tx.send(staged);
         });
         self.saving.push(job);
@@ -3326,7 +3330,7 @@ impl Texterm {
             };
             let result = staged
                 .and_then(|file| {
-                    let _writer = crate::collab::writer::ProjectWriter::local(&job.path)?;
+                    let _writer = crate::files::writer_lock::ProjectWriter::local(&job.path)?;
                     file.persist(&job.path).map_err(|e| e.error)
                 })
                 .and_then(|_| self.buffers[index].finish_save(job.path));
@@ -9343,7 +9347,7 @@ Second page.
     }
     #[test]
     fn session_sync_requires_host_and_released_writer() -> io::Result<()> {
-        use crate::collab::{gui::Collaboration, writer::ProjectWriter};
+        use crate::{collab::gui::Collaboration, files::writer_lock::ProjectWriter};
         let ctx = Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = Texterm::new(
@@ -9708,7 +9712,7 @@ Second page.
                     fs::read_to_string(&main)?,
                     format!("{seed}SESSION ç ã é 😀\n")
                 );
-                drop(crate::collab::writer::ProjectWriter::local(&main)?);
+                drop(crate::files::writer_lock::ProjectWriter::local(&main)?);
                 continue;
             }
             let (session, external) = app.collaboration.test_view()?;

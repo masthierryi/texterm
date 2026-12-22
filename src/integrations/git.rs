@@ -1,7 +1,8 @@
 use super::background;
 use crate::diff::{DiffDocument, Resolution};
 use crate::{
-    collab::{isolation, writer::ProjectWriter},
+    collab::isolation,
+    files::writer_lock::ProjectWriter,
     history::History,
     i18n::{Strings, message},
 };
@@ -199,8 +200,8 @@ pub struct Revision {
     stages: [Option<Vec<u8>>; 3],
 }
 impl Revision {
-    pub(crate) fn disk(&self) -> crate::sync::paths::DiskRevision {
-        crate::sync::paths::DiskRevision::new(&self.root, self.work.as_deref())
+    pub(crate) fn disk(&self) -> crate::files::DiskRevision {
+        crate::files::DiskRevision::new(&self.root, self.work.as_deref())
     }
 }
 #[derive(Clone)]
@@ -247,7 +248,7 @@ fn check_access(project: &Path) -> Result<(), String> {
 }
 
 fn check_workspace(project: &Path) -> Result<(), String> {
-    let local = crate::config::collaboration_dir().map_err(|e| e.to_string())?;
+    let local = crate::files::folders::collaboration_dir().map_err(|e| e.to_string())?;
     let project = project.canonicalize().map_err(|e| e.to_string())?;
     for dir in ["sessions", "session-archive"] {
         let base = local.join(dir);
@@ -963,7 +964,7 @@ impl Runner<'_> {
     }
 
     fn revision(&self, path: &str) -> Result<Revision, String> {
-        let file = crate::sync::paths::confined_path(&self.root, Path::new(path))
+        let file = crate::files::paths::confined_path(&self.root, Path::new(path))
             .map_err(|e| e.to_string())?;
         let work = match fs::read(file) {
             Ok(b) => Some(b),
@@ -1040,7 +1041,7 @@ impl Runner<'_> {
                 "The working file or index changed. Close and reopen the comparison.".into(),
             );
         }
-        let file = crate::sync::paths::confined_path(&self.root, Path::new(path))
+        let file = crate::files::paths::confined_path(&self.root, Path::new(path))
             .map_err(|e| e.to_string())?;
         let result = if doc.non_textual_reason.is_some() {
             let index = match doc.whole {
@@ -1068,7 +1069,7 @@ impl Runner<'_> {
                 return Err("Cannot stage unresolved conflict markers.".into());
             }
             Some(
-                crate::config::stage_file(&file, |f| {
+                crate::files::stage_file(&file, |f| {
                     if let Ok(meta) = file.metadata() {
                         f.set_permissions(meta.permissions())?;
                     }
@@ -1079,12 +1080,8 @@ impl Runner<'_> {
         } else {
             None
         };
-        let expected = plan
-            .revision
-            .work
-            .as_deref()
-            .map(crate::sync::paths::raw_hash);
-        crate::sync::paths::publish_checked(&file, temp, expected.as_deref())
+        let expected = plan.revision.work.as_deref().map(crate::files::sha256_hex);
+        crate::files::publish_checked(&file, temp, expected.as_deref())
             .map_err(|e| e.to_string())?;
         self.run(&["add", "-A", "--", path])?;
         Ok(())
@@ -1108,7 +1105,7 @@ impl Runner<'_> {
         } else if staged {
             self.bytes(&["cat-file", "blob", &format!(":{path}")])?
         } else {
-            let target = crate::sync::paths::confined_path(&self.root, Path::new(path))
+            let target = crate::files::paths::confined_path(&self.root, Path::new(path))
                 .map_err(|e| e.to_string())?;
             fs::read(target).map_err(|e| e.to_string())?
         };
@@ -1250,7 +1247,7 @@ impl Rules {
             ),
             (".gitattributes", attrs.to_vec()),
         ] {
-            let path = crate::sync::paths::confined_path(&root, Path::new(file))
+            let path = crate::files::paths::confined_path(&root, Path::new(file))
                 .map_err(|e| e.to_string())?;
             let text = match fs::read_to_string(&path) {
                 Ok(text) => text,

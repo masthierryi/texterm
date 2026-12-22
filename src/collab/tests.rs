@@ -15,7 +15,7 @@ fn gui_save_refuses_server_owned_project() -> std::io::Result<()> {
     let path = dir.path().join("ç ã é 😀.tex");
     std::fs::write(&path, "original")?;
     let mut buffer = writer("new");
-    let server = crate::collab::writer::ProjectWriter::acquire(dir.path())?;
+    let server = crate::files::writer_lock::ProjectWriter::acquire(dir.path())?;
     assert_eq!(
         buffer.save_to(path.clone()).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock

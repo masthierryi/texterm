@@ -130,7 +130,7 @@ pub(super) fn fingerprint(cache: &Cache) -> io::Result<Option<String>> {
         return Ok(None);
     };
     let control = read(&output.with_extension("bcf"))?;
-    key.push_str(&super::digest(control.as_bytes()));
+    key.push_str(&crate::files::sha256_hex(control.as_bytes()));
     let mut count = 0;
     for data in SOURCE.captures_iter(&control) {
         let Some(path) = cache
@@ -151,7 +151,7 @@ pub(super) fn fingerprint(cache: &Cache) -> io::Result<Option<String>> {
     }
     Ok(
         (count > 0 && count == control.matches("<bcf:datasource ").count())
-            .then(|| super::digest(key.as_bytes())),
+            .then(|| crate::files::sha256_hex(key.as_bytes())),
     )
 }
 

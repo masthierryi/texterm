@@ -81,7 +81,7 @@ fn isolated_identity_lock_and_pdf_publication() -> io::Result<()> {
     let copy = prepare(&root, &data, false, |_| Ok(true))?.unwrap();
     assert_eq!(
         copy,
-        config::local_dir()
+        crate::files::folders::local_dir()
             .join("sessions")
             .join(project_hash(&root)?)
     );
@@ -132,7 +132,7 @@ fn crash_recovery_snapshot_and_three_way_write_back() -> io::Result<()> {
     let manifest = load(&copy)?;
     assert_eq!(manifest.original, root);
     let base = &manifest.files["main.tex"];
-    assert_eq!(base.sha256, hash(source.as_bytes()));
+    assert_eq!(base.sha256, sha256_hex(source.as_bytes()));
     assert_eq!(base.size, source.len() as u64);
     assert_eq!(base.ending, Ending::Crlf);
     fs::write(copy.join("main.tex"), "ç ã é 😀\nnew\n")?;

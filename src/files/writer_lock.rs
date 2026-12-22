@@ -1,8 +1,10 @@
 //! Shared GUI leases exclude the server, including during the first-ever
 //! server startup. Keep lock files in place: unlinking a locked file would
 //! allow a second writer to acquire a different inode.
-use crate::compiler::runner::canonical_project_hash;
-use crate::sync::paths;
+use super::{
+    folders::{canonical_project_hash, collaboration_dir},
+    paths,
+};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
@@ -10,15 +12,7 @@ use std::{
 };
 
 fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
-    move |e| {
-        io::Error::new(
-            e.kind(),
-            format!(
-                "writer lock {}: {e}",
-                super::redact(&path.to_string_lossy())
-            ),
-        )
-    }
+    move |e| io::Error::new(e.kind(), format!("writer lock {}: {e}", path.display()))
 }
 
 struct Lease(File);
@@ -86,7 +80,7 @@ impl ProjectWriter {
 
     /// Read-only UI hint. Mutations must still acquire the actual writer lease.
     pub(crate) fn server_active(project: &Path) -> io::Result<bool> {
-        let base = crate::config::collaboration_dir()?.join("collab");
+        let base = collaboration_dir()?.join("collab");
         for dir in canonical_project(project)?.ancestors() {
             let key = canonical_project_hash(dir)?;
             let file = match File::open(base.join(format!("{key}.lock"))) {
@@ -105,7 +99,7 @@ impl ProjectWriter {
 
     fn leases(dir: &Path, server: bool) -> io::Result<Self> {
         // A sibling lock doesn't create a metadata directory before migration.
-        let base = crate::config::collaboration_dir()?.join("collab");
+        let base = collaboration_dir()?.join("collab");
         fs::create_dir_all(&base).map_err(at(&base))?;
         let mut locks = Vec::new();
         for ancestor in dir.ancestors() {
@@ -130,7 +124,7 @@ mod tests {
         let _server = ProjectWriter::acquire(root.path())?;
         #[cfg(windows)]
         {
-            use crate::compiler::runner::project_hash;
+            use crate::files::folders::project_hash;
             let canonical = root.path().canonicalize()?;
             let alias = PathBuf::from(root.path().to_string_lossy().to_uppercase());
             assert_eq!(project_hash(&canonical)?, project_hash(&alias)?);

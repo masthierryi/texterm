@@ -181,7 +181,7 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("editor", "move_down", Action::MoveDown),
 ];
 pub fn path() -> PathBuf {
-    config::config_dir().join("keybinds.toml")
+    crate::files::folders::config_dir().join("keybinds.toml")
 }
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
@@ -553,7 +553,7 @@ pub fn initialize() -> io::Result<()> {
         let existing = fs::read_to_string(path())?;
         let updated = upgrade(&existing)?;
         if updated != existing {
-            config::write_data_file(&path(), |file| {
+            crate::files::write_data_file(&path(), |file| {
                 std::io::Write::write_all(file, updated.as_bytes())
             })?;
         }
@@ -582,7 +582,7 @@ pub fn initialize() -> io::Result<()> {
         }
         template = doc.to_string();
     }
-    config::write_data_file(&path(), |f| {
+    crate::files::write_data_file(&path(), |f| {
         std::io::Write::write_all(f, template.as_bytes())
     })
 }
@@ -606,7 +606,10 @@ impl Watch {
                     ctx.request_repaint();
                 }
             })?;
-        watch.watch(&config::config_dir(), notify::RecursiveMode::NonRecursive)?;
+        watch.watch(
+            &crate::files::folders::config_dir(),
+            notify::RecursiveMode::NonRecursive,
+        )?;
         Ok(Self { _watch: watch, rx })
     }
     pub fn changed(&self) -> bool {

@@ -12,8 +12,8 @@ pub mod sync;
 pub mod tailscale;
 pub mod transport;
 mod tree;
-pub mod writer;
 
+use crate::files::writer_lock;
 use auth::{Access, Grant, Role};
 use std::{
     collections::HashMap,
@@ -191,13 +191,13 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported. Approved latexmkrc runs Perl."
         );
     }
-    let project = writer::canonical_project(&opts.project).map_err(|e| {
+    let project = writer_lock::canonical_project(&opts.project).map_err(|e| {
         invalid(&format!(
             "cannot open project {}: {e}",
             opts.project.display()
         ))
     })?;
-    let sessions = crate::config::collaboration_dir()?.join("sessions");
+    let sessions = crate::files::folders::collaboration_dir()?.join("sessions");
     if sessions
         .canonicalize()
         .is_ok_and(|s| project.starts_with(s))
@@ -206,7 +206,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             "Host the original project and select Isolated session copy",
         ));
     }
-    let writer = writer::ProjectWriter::acquire(&project)?;
+    let writer = writer_lock::ProjectWriter::acquire(&project)?;
     let copy = isolation::workspace(&project)?;
     if copy.try_exists()? {
         drop(writer);
@@ -240,7 +240,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         else {
             return Ok(());
         };
-        copy_writer = Some((writer::ProjectWriter::acquire(&root)?, activity));
+        copy_writer = Some((writer_lock::ProjectWriter::acquire(&root)?, activity));
         (Project::open_at(&project, &root, &data, rc, true)?, root)
     } else {
         (

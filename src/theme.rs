@@ -187,7 +187,7 @@ struct Entry {
     warning: String,
 }
 pub fn path() -> PathBuf {
-    crate::config::config_dir().join("themes.toml")
+    crate::files::folders::config_dir().join("themes.toml")
 }
 pub fn template() -> String {
     let hex = |c: C| {

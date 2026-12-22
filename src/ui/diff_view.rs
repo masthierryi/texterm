@@ -3,8 +3,8 @@ use super::{history_modal, widgets};
 use crate::{
     config::Config,
     diff::{DiffDocument, DiffHunk, Resolution},
+    files::DiskRevision,
     integrations::git,
-    sync::paths::DiskRevision,
     theme::{self, Palette},
 };
 use egui::{Align, Align2, Color32, FontId, RichText, Ui, vec2};
@@ -56,8 +56,7 @@ fn thumbnail(path: &str, bytes: &[u8]) -> Option<egui::ColorImage> {
 
 impl BinaryPreview {
     fn new(ctx: &egui::Context, path: &str, bytes: &[u8]) -> Self {
-        use sha2::{Digest, Sha256};
-        let hash = format!("{:x}", Sha256::digest(bytes));
+        let hash = crate::files::sha256_hex(bytes);
         Self {
             details: format!("{} bytes · SHA-256 {:.12}", bytes.len(), hash),
             texture: thumbnail(path, bytes)

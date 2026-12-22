@@ -104,7 +104,7 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<Inp
                 .chain(cache.root.as_deref())
                 .chain(path.parent())
             {
-                let mut file = crate::project::normalize(&dir.join(name));
+                let mut file = crate::files::paths::normalize(&dir.join(name));
                 if file.extension().is_none() && !file.is_file() {
                     file.set_extension("tex");
                 }
@@ -246,7 +246,7 @@ pub(super) fn prepare(
         let input = dump_input(head, &engine);
         let executable = cache.tools.command(&step.program);
         let seed = format!("v5\0{:?}\0{input}", executable.get_program());
-        let hash = digest(seed.as_bytes());
+        let hash = sha256_hex(seed.as_bytes());
         let job = format!("preamble_{}", &hash[..24]);
         let path = cache.directory.join(format!("{job}.fmt"));
         if REJECTED.lock().unwrap().contains(&path) {

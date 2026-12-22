@@ -164,10 +164,10 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     });
     widgets::divider(ui);
     section(ui, "Out-of-source builds");
-    ui.label(format!("Aux files go to {}. Only the main PDF returns, keeping your folder clean for OneDrive, iCloud and Git.",crate::config::cache_dir().join("build").join("<hash>").display()));
+    ui.label(format!("Aux files go to {}. Only the main PDF returns, keeping your folder clean for OneDrive, iCloud and Git.",crate::files::folders::cache_dir().join("build").join("<hash>").display()));
     widgets::divider(ui);
     section(ui, "Modular & hackable");
-    ui.add(egui::Label::new(format!("TUI and Modern GUI share the egui renderer. Themes, per-style TOML, keybindings, recipes and snippets live in {}.",crate::config::config_dir().display())).wrap().halign(egui::Align::Min));
+    ui.add(egui::Label::new(format!("TUI and Modern GUI share the egui renderer. Themes, per-style TOML, keybindings, recipes and snippets live in {}.",crate::files::folders::config_dir().display())).wrap().halign(egui::Align::Min));
     widgets::divider(ui);
     row(ui, &mut |ui| {
         ui.colored_label(p.accent, "ESSENTIAL SHORTCUTS");
@@ -229,7 +229,7 @@ fn footer(ui: &mut Ui, c: &mut Config, s: &Strings, compact: bool) -> (bool, boo
     if !compact {
         ui.small(format!(
             "Zero telemetry · AI off by default · local Ollama · no API key · Config in {}",
-            crate::config::config_dir().display()
+            crate::files::folders::config_dir().display()
         ));
     }
     let narrow = ui.available_width() < c.ui_font_size * 50.;

@@ -1,5 +1,6 @@
-use crate::config::{Config, SplitSizes, config_dir, write_data_file};
-use regex::Regex;
+use crate::config::{Config, SplitSizes};
+use crate::files::{folders::config_dir, paths::normalize, write_data_file};
+use crate::latex::{included_files, root_directive, standalone, strip_comments};
 use std::collections::{BTreeMap, HashSet};
 use std::{
     fs, io,
@@ -104,44 +105,8 @@ pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
-pub(crate) fn normalize(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir if result.file_name().is_some() => {
-                result.pop();
-            }
-            _ => result.push(part),
-        }
-    }
-    result
-}
 fn source(path: &Path) -> String {
     strip_comments(&fs::read_to_string(path).unwrap_or_default())
-}
-pub(crate) fn strip_comments(text: &str) -> String {
-    let mut code = String::new();
-    for line in text.lines() {
-        let mut escaped = false;
-        for ch in line.chars() {
-            if ch == '%' && !escaped {
-                break;
-            }
-            escaped = ch == '\\' && !escaped;
-            code.push(ch);
-        }
-        code.push('\n');
-    }
-    code
-}
-pub(crate) fn standalone(text: &str) -> bool {
-    static CLASS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap()
-    });
-    CLASS
-        .captures(text)
-        .is_some_and(|c| c[1].trim() != "subfiles")
 }
 pub fn resolve_main_tex(
     active_tex: &Path,
@@ -161,24 +126,13 @@ pub fn resolve_source(
     manual_main_tex: Option<&Path>,
     source_text: Option<&str>,
 ) -> PathBuf {
-    static ROOT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"(?i)^%\s*!\s*tex\s+root\s*=\s*(.+?)\s*$").unwrap()
-    });
-    static INCLUDE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"\\(?:input|include)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap()
-    });
     let Some(parent) = active_tex.parent() else {
         return active_tex.to_owned();
     };
     let pinned = manual_main_tex.filter(|p| tex(p) && p.is_file());
     if let Some(text) = source_text {
-        for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if !line.is_empty() && !line.starts_with('%') {
-                break;
-            }
-            if let Some(c) = ROOT.captures(line) {
-                return normalize(&parent.join(c[1].trim_matches(['"', '\''])));
-            }
+        if let Some(root) = root_directive(text) {
+            return normalize(&parent.join(root.trim_matches(['"', '\''])));
         }
         if standalone(&strip_comments(text)) {
             return pinned
@@ -209,14 +163,7 @@ pub fn resolve_source(
                 if !standalone(&code) {
                     continue;
                 }
-                let includes = INCLUDE.captures_iter(&code).any(|cap| {
-                    let name = cap
-                        .get(1)
-                        .or_else(|| cap.get(2))
-                        .unwrap()
-                        .as_str()
-                        .trim()
-                        .trim_matches('"');
+                let includes = included_files(&code).any(|name| {
                     let mut target = normalize(&dir.join(name));
                     if !tex(&target) {
                         target.as_mut_os_string().push(".tex");
@@ -445,7 +392,7 @@ impl Project {
         self.change_into(op, path, name, None)
     }
     pub fn overwrite(&mut self, op: Operation, base: &Path, name: &str) -> io::Result<PathBuf> {
-        let _writer = crate::collab::writer::ProjectWriter::local(base)?;
+        let _writer = crate::files::writer_lock::ProjectWriter::local(base)?;
         let target = base.join(name);
         if !matches!(op, Operation::File | Operation::Folder)
             || !self.entries.contains(&target)
@@ -506,7 +453,7 @@ impl Project {
             }
             target = directory.join(copy);
         }
-        let _writer = crate::collab::writer::ProjectWriter::local(directory)?;
+        let _writer = crate::files::writer_lock::ProjectWriter::local(directory)?;
         copy_entry(source, &target)?;
         Ok(target)
     }
@@ -534,9 +481,9 @@ impl Project {
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let _writer = crate::collab::writer::ProjectWriter::local(path)?;
+        let _writer = crate::files::writer_lock::ProjectWriter::local(path)?;
         let _destination = destination
-            .map(crate::collab::writer::ProjectWriter::local)
+            .map(crate::files::writer_lock::ProjectWriter::local)
             .transpose()?;
         let target = match op {
             Operation::File | Operation::Folder => {

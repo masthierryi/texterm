@@ -1,10 +1,14 @@
 //! Persistent, host-only working trees. No peer can select an original path.
-use super::{
-    boundary::{self, Boundary},
-    bundle::hash,
-    writer::{ProjectWriter, canonical_project},
+use super::boundary::{self, Boundary};
+use crate::{
+    files::{
+        folders::project_hash,
+        paths::confined_path,
+        sha256_hex,
+        writer_lock::{ProjectWriter, canonical_project},
+    },
+    history::History,
 };
-use crate::{compiler::runner::project_hash, config, history::History, sync::paths::confined_path};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,7 +23,7 @@ const WARN_BYTES: u64 = 256 * 1024 * 1024;
 type Files = BTreeMap<String, Vec<u8>>;
 
 pub(crate) fn workspace(original: &Path) -> io::Result<PathBuf> {
-    Ok(config::collaboration_dir()?
+    Ok(crate::files::folders::collaboration_dir()?
         .join("sessions")
         .join(project_hash(original)?))
 }
@@ -59,7 +63,7 @@ fn external_paths(file: &str, text: &str) -> Vec<String> {
     });
     static GROUP: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\{([^{}]*)\}").unwrap());
-    let code = crate::project::strip_comments(text);
+    let code = crate::latex::strip_comments(text);
     let depth = file.matches('/').count();
     let mut lines = code.match_indices('\n').peekable();
     let mut line = 1;
@@ -283,13 +287,13 @@ pub(super) fn prepare(
             Baseline {
                 text: (!super::guest::binary(&name) && crate::diff::textual(&bytes))
                     .then(|| String::from_utf8(bytes.clone()).unwrap()),
-                sha256: hash(&bytes),
+                sha256: sha256_hex(&bytes),
                 size: bytes.len() as u64,
                 ending: ending(&name, &bytes),
             },
         );
     }
-    config::write_file(&stage.path().join(MANIFEST), |f| {
+    crate::files::write_file(&stage.path().join(MANIFEST), |f| {
         serde_json::to_writer(f, &manifest)?;
         Ok(())
     })?;
@@ -298,7 +302,7 @@ pub(super) fn prepare(
 }
 
 fn load(dir: &Path) -> io::Result<Manifest> {
-    let base = config::collaboration_dir()?.join("sessions");
+    let base = crate::files::folders::collaboration_dir()?.join("sessions");
     let name = dir.file_name().ok_or(io::ErrorKind::InvalidData)?;
     if dir.parent() != Some(&base)
         || confined_path(&base, Path::new(name))? != dir.canonicalize()?
@@ -320,7 +324,7 @@ fn load(dir: &Path) -> io::Result<Manifest> {
 // This separate handle lives only as long as the host, including on a crash.
 fn activity_path(dir: &Path) -> io::Result<PathBuf> {
     let name = dir.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(config::collaboration_dir()?
+    Ok(crate::files::folders::collaboration_dir()?
         .join("collab")
         .join(name)
         .with_extension("active"))
@@ -338,7 +342,7 @@ pub(super) fn activity(dir: &Path) -> io::Result<fs::File> {
 }
 
 pub(super) fn pending() -> io::Result<Vec<PathBuf>> {
-    let base = config::collaboration_dir()?.join("sessions");
+    let base = crate::files::folders::collaboration_dir()?.join("sessions");
     let mut dirs = vec![];
     if base.try_exists()? {
         for entry in fs::read_dir(base)? {
@@ -387,8 +391,8 @@ pub(super) struct Conflict {
     session: Option<Arc<[u8]>>,
 }
 impl Conflict {
-    pub fn revisions(&self, root: &Path, dir: &Path) -> Vec<crate::sync::paths::DiskRevision> {
-        use crate::sync::paths::DiskRevision;
+    pub fn revisions(&self, root: &Path, dir: &Path) -> Vec<crate::files::DiskRevision> {
+        use crate::files::DiskRevision;
         vec![
             DiskRevision::new(root, self.original.as_deref()),
             DiskRevision::new(dir, self.session.as_deref()),
@@ -485,7 +489,7 @@ fn current(root: &Boundary, name: &str) -> io::Result<Option<String>> {
         .file(Path::new(name))
         .and_then(|p| boundary::read(&p, 0))
     {
-        Ok(bytes) => Ok(Some(hash(&bytes))),
+        Ok(bytes) => Ok(Some(sha256_hex(&bytes))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -519,19 +523,21 @@ fn install(
     }
     let path = root.destination(relative)?;
     let temp = bytes
-        .map(|bytes| config::stage_file(&path, |file| file.write_all(&formatted(bytes, prior))))
+        .map(|bytes| {
+            crate::files::stage_file(&path, |file| file.write_all(&formatted(bytes, prior)))
+        })
         .transpose()?;
     if current(root, name)? != *expected {
         return Err(super::invalid(
             "Original changed during write-back. Review again.",
         ));
     }
-    crate::sync::paths::publish_checked_by(&path, temp, expected.as_deref(), |parked| {
+    crate::files::publish_checked_by(&path, temp, expected.as_deref(), |parked| {
         let moved = confined_path(
             &root.root,
             parked.strip_prefix(&root.root).map_err(io::Error::other)?,
         )?;
-        Ok(hash(&boundary::read(&moved, 0)?))
+        Ok(sha256_hex(&boundary::read(&moved, 0)?))
     })
 }
 
@@ -570,7 +576,7 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
     let mut size = 0;
     for name in names {
         let baseline = m.files.get(name).map(|b| &b.sha256);
-        let edited = session.get(name).map(|b| hash(b));
+        let edited = session.get(name).map(|b| sha256_hex(b));
         let disk = match root
             .file(Path::new(name))
             .and_then(|p| boundary::read(&p, size))
@@ -579,7 +585,7 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        let old = disk.as_deref().map(hash);
+        let old = disk.as_deref().map(sha256_hex);
         if m.resolved
             .get(name)
             .is_some_and(|(disk, copy)| *disk == old && *copy == edited)
@@ -611,7 +617,11 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
                 base: m
                     .files
                     .get(name)
-                    .and_then(|b| b.text.as_deref().filter(|s| hash(s.as_bytes()) == b.sha256))
+                    .and_then(|b| {
+                        b.text
+                            .as_deref()
+                            .filter(|s| sha256_hex(s.as_bytes()) == b.sha256)
+                    })
                     .map(Arc::from),
                 original: disk.as_deref().map(Arc::from),
                 session: session.get(name).map(|v| Arc::from(v.as_slice())),
@@ -658,13 +668,15 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
                 &expected,
             )?;
             if choices.iter().any(|(c, _)| c.name == *name) {
-                let applied = manual.as_ref().map(|v| hash(v)).or_else(|| {
+                let applied = manual.as_ref().map(|v| sha256_hex(v)).or_else(|| {
                     session
                         .get(name)
-                        .map(|v| hash(&formatted(v, m.files.get(name))))
+                        .map(|v| sha256_hex(&formatted(v, m.files.get(name))))
                 });
-                m.resolved
-                    .insert(name.clone(), (applied, session.get(name).map(|v| hash(v))));
+                m.resolved.insert(
+                    name.clone(),
+                    (applied, session.get(name).map(|v| sha256_hex(v))),
+                );
             }
             if !super::guest::binary(name) && (manual.is_some() || session.contains_key(name)) {
                 sources.push(PathBuf::from(name));
@@ -679,7 +691,7 @@ pub(super) fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeR
         }
         retire(dir, false)?;
     } else if !choices.is_empty() {
-        config::write_file(&confined_path(dir, Path::new(MANIFEST))?, |file| {
+        crate::files::write_file(&confined_path(dir, Path::new(MANIFEST))?, |file| {
             serde_json::to_writer(file, &m)?;
             Ok(())
         })?;
@@ -697,7 +709,7 @@ pub(super) fn discard(dir: &Path) -> io::Result<()> {
 }
 
 fn retire(dir: &Path, discard: bool) -> io::Result<()> {
-    let local = config::collaboration_dir()?;
+    let local = crate::files::folders::collaboration_dir()?;
     let base = local.join("sessions");
     let name = dir.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     if dir.parent() != Some(&base)

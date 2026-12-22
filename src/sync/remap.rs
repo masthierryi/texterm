@@ -1,8 +1,8 @@
 //! Both revisions use zero-based lines and document-wide LF scalar offsets.
+use crate::files::sha256_hex;
 use crate::line_endings::normalize_source_lf;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 use std::ops::Range;
 
@@ -25,25 +25,21 @@ impl GuestRevision {
     }
 }
 
-fn hash(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-
 impl Snapshot {
     pub fn new(raw: &str) -> Self {
         let text = normalize_source_lf(raw).0;
         Self {
-            sha256: hash(&text),
+            sha256: sha256_hex(text.as_bytes()),
             text,
         }
     }
 
     pub(crate) fn differs(&self, live: &Rope) -> bool {
-        self.sha256 != hash(&normalize_source_lf(&live.to_string()).0)
+        self.sha256 != sha256_hex(normalize_source_lf(&live.to_string()).0.as_bytes())
     }
     pub fn compare(&self, live: &Rope) -> Remap {
         let text = normalize_source_lf(&live.to_string()).0;
-        let is_stale = self.sha256 != hash(&text);
+        let is_stale = self.sha256 != sha256_hex(text.as_bytes());
         let mut edits = Vec::new();
         if is_stale {
             let old: Vec<_> = self.text.split_inclusive('\n').collect();

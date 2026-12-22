@@ -1,7 +1,7 @@
 //! Interface texts. English lives here; `locales/<language>.toml` overrides it.
 use std::fs;
 
-use crate::config::config_dir;
+use crate::files::folders::config_dir;
 
 /// Declares every text once: its name and its English default.
 macro_rules! interface_texts {
@@ -75,7 +75,7 @@ fn write_template(directory: &std::path::Path) {
         return;
     }
     // Only a convenience: the app works without it.
-    let _ = crate::config::write_data_file(&path, |file| {
+    let _ = crate::files::write_data_file(&path, |file| {
         std::io::Write::write_all(file, text.as_bytes())
     });
 }

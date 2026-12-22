@@ -33,7 +33,7 @@ pub struct Snapshot {
     pub files: BTreeMap<String, String>,
 }
 
-use crate::sync::paths::raw_hash as sha256;
+use crate::files::sha256_hex;
 
 impl Snapshot {
     // BTreeMap order, length-prefixed UTF-8 paths and fixed-width hashes of raw bytes.
@@ -187,12 +187,12 @@ impl Sessions {
 
 impl History {
     pub fn new(project: &Path) -> io::Result<Self> {
-        Self::in_cache(project, &crate::config::cache_dir())
+        Self::in_cache(project, &crate::files::folders::cache_dir())
     }
 
     fn in_cache(project: &Path, cache: &Path) -> io::Result<Self> {
         let root = project.canonicalize()?;
-        let id = sha256(utf8(&root)?.as_bytes());
+        let id = sha256_hex(utf8(&root)?.as_bytes());
         let dir = cache.join("history").join(id);
         Ok(Self { root, dir })
     }
@@ -218,7 +218,7 @@ impl History {
             let _lock = current.writer_lock()?;
             let mut versions = current.snapshots()?;
             let incoming = legacy.snapshots()?;
-            crate::config::copy_missing(&legacy.dir.join("blobs"), &current.dir.join("blobs"))?;
+            crate::files::copy_missing(&legacy.dir.join("blobs"), &current.dir.join("blobs"))?;
             if versions.is_empty() {
                 current.publish(&incoming)?;
                 continue;
@@ -299,7 +299,7 @@ impl History {
         )?;
         let extra = self.dir.join("session-backups").join(saved.id.to_string());
         for (name, bytes) in originals {
-            if saved.files.get(name) == Some(&sha256(bytes)) {
+            if saved.files.get(name) == Some(&sha256_hex(bytes)) {
                 if self.contents(&saved, name)?.as_bytes() != bytes {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
@@ -308,11 +308,11 @@ impl History {
                 // A repeated text snapshot may still have different excluded assets.
                 let mut path = extra.join(name);
                 if path.try_exists()? && fs::read(&path)? != *bytes {
-                    path = extra.join(sha256(bytes)).join(name);
+                    path = extra.join(sha256_hex(bytes)).join(name);
                 }
                 fs::create_dir_all(path.parent().unwrap())?;
                 if !path.try_exists()? {
-                    crate::config::stage_file(&path, |f| f.write_all(bytes))?
+                    crate::files::stage_file(&path, |f| f.write_all(bytes))?
                         .persist_noclobber(&path)?;
                 }
                 if fs::read(path)? != *bytes {
@@ -434,7 +434,7 @@ impl History {
         flate2::read::ZlibDecoder::new(file)
             .take(MAX_BYTES + 1)
             .read_to_end(&mut text)?;
-        if text.len() as u64 > MAX_BYTES || sha256(&text) != *hash {
+        if text.len() as u64 > MAX_BYTES || sha256_hex(&text) != *hash {
             return Err(io::Error::other("Damaged snapshot file"));
         }
         Ok(text)
@@ -456,7 +456,7 @@ impl History {
         only: Option<&str>,
         edits: &BTreeMap<String, String>,
         replacement: Option<String>,
-        reviewed: Option<&crate::sync::paths::DiskRevision>,
+        reviewed: Option<&crate::files::DiskRevision>,
         mut reload: impl FnMut(&str, &str),
     ) -> io::Result<()> {
         let _lock = self.writer_lock()?;
@@ -472,7 +472,7 @@ impl History {
             if !writers.contains_key(parent) {
                 writers.insert(
                     parent.to_owned(),
-                    crate::collab::writer::ProjectWriter::local(parent)?,
+                    crate::files::writer_lock::ProjectWriter::local(parent)?,
                 );
             }
             let text = self.contents(version, name)?;
@@ -536,7 +536,7 @@ impl History {
                 tmp.as_file()
                     .set_permissions(path.metadata()?.permissions())?;
             }
-            crate::sync::paths::publish_checked(
+            crate::files::publish_checked(
                 &path,
                 Some(tmp),
                 manifest[disk_index].files.get(name).map(String::as_str),
@@ -600,7 +600,7 @@ impl History {
 }
 
 fn store_blob(blobs: &Path, bytes: &[u8]) -> io::Result<String> {
-    let hash = sha256(bytes);
+    let hash = sha256_hex(bytes);
     let blob = blobs.join(format!("{hash}.zlib"));
     if !blob.try_exists()? {
         let temp = NamedTempFile::new_in(blobs)?;
@@ -718,16 +718,16 @@ mod tests {
     fn paths_have_one_app_directory() {
         let (_tmp, h) = fixture();
         for dir in [
-            crate::config::config_dir(),
-            crate::config::local_dir(),
-            crate::config::cache_dir(),
+            crate::files::folders::config_dir(),
+            crate::files::folders::local_dir(),
+            crate::files::folders::cache_dir(),
         ] {
             assert!(dir.ends_with("texterm"));
             assert!(!dir.ends_with("texterm/texterm"));
         }
         assert_eq!(
             History::new(&h.root).unwrap().dir.parent().unwrap(),
-            crate::config::cache_dir().join("history")
+            crate::files::folders::cache_dir().join("history")
         );
     }
 
@@ -834,7 +834,7 @@ mod tests {
         let old = h.snapshot(Trigger::Session, None, false).unwrap();
         fs::write(h.root.join("a.tex"), "current A").unwrap();
         fs::write(h.root.join("b.tex"), "current B").unwrap();
-        let hash = sha256(b"current B");
+        let hash = sha256_hex(b"current B");
         fs::write(h.dir.join("blobs").join(format!("{hash}.zlib")), "broken").unwrap();
         for only in [None, Some("b.tex")] {
             h.restore(&old, only, &BTreeMap::new(), |_, _| panic!("reloaded"))
@@ -953,7 +953,7 @@ mod tests {
             history
                 .dir
                 .join("blobs")
-                .join(format!("{}.zlib", sha256(bytes)))
+                .join(format!("{}.zlib", sha256_hex(bytes)))
         };
         fs::write(&path, "shared").unwrap();
         history.capture(Capture::Checkpoint(None), 1).unwrap();
@@ -1022,7 +1022,7 @@ mod tests {
         let snapshots = history.snapshots().unwrap();
         assert_eq!(
             snapshots[0].files["seção/ç ã é 🦀.tex"],
-            sha256("olá".as_bytes())
+            sha256_hex("olá".as_bytes())
         );
     }
 

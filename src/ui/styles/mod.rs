@@ -659,7 +659,7 @@ type Registry = Vec<Arc<dyn UiStyle>>;
 static STYLES: RwLock<Option<Registry>> = RwLock::new(None);
 
 pub fn dir() -> PathBuf {
-    crate::config::config_dir().join("styles")
+    crate::files::folders::config_dir().join("styles")
 }
 
 fn builtin() -> Registry {
@@ -821,7 +821,7 @@ fn commit_in(root: &Path, c: &mut Config) -> io::Result<()> {
 
 fn write_style(root: &Path, id: &str, file: &StyleFile) -> io::Result<()> {
     let text = toml::to_string_pretty(file).map_err(io::Error::other)?;
-    crate::config::write_data_file(&root.join(format!("{id}.toml")), |f| {
+    crate::files::write_data_file(&root.join(format!("{id}.toml")), |f| {
         io::Write::write_all(f, text.as_bytes())
     })
 }
@@ -925,7 +925,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(root)?;
     let guide = root.join("STYLE_SPEC.md");
     for (path, text) in [(&guide, md), (&root.join("_template.toml"), template)] {
-        crate::config::write_data_file(path, |f| io::Write::write_all(f, text.as_bytes()))?;
+        crate::files::write_data_file(path, |f| io::Write::write_all(f, text.as_bytes()))?;
     }
     Ok(guide)
 }

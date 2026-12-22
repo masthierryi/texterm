@@ -1,8 +1,12 @@
+use crate::files::{
+    folders::{config_dir, local_dir, project_hash},
+    write_data_file,
+};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::mpsc::{self, Receiver},
 };
 
@@ -813,47 +817,6 @@ impl Default for Config {
     }
 }
 
-#[cfg(test)]
-fn test_data() -> PathBuf {
-    static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
-        std::env::temp_dir().join(format!("texterm-tests-{}", std::process::id()))
-    });
-    DIR.clone()
-}
-
-pub fn config_dir() -> PathBuf {
-    #[cfg(test)]
-    {
-        test_data().join("config").join("texterm")
-    }
-    #[cfg(not(test))]
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("texterm")
-}
-
-pub fn cache_dir() -> PathBuf {
-    #[cfg(test)]
-    {
-        test_data().join("cache").join("texterm")
-    }
-    #[cfg(not(test))]
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("texterm")
-}
-
-pub fn local_dir() -> PathBuf {
-    #[cfg(test)]
-    {
-        test_data().join("local").join("texterm")
-    }
-    #[cfg(not(test))]
-    dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("texterm")
-}
-
 /// Only explicit divider changes override the configured workspace defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -877,7 +840,7 @@ impl Default for SplitSizes {
 
 impl SplitSizes {
     fn path(root: &std::path::Path) -> io::Result<PathBuf> {
-        let key = crate::compiler::runner::project_hash(root)?;
+        let key = project_hash(root)?;
         Ok(local_dir().join("splits").join(format!("{key}.toml")))
     }
 
@@ -978,75 +941,6 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     assert_eq!(SplitSizes::load(&b)?, second);
     Ok(())
-}
-
-/// A missing profile must never turn a persistent session into temporary data.
-pub(crate) fn collaboration_dir() -> io::Result<PathBuf> {
-    #[cfg(test)]
-    {
-        Ok(std::env::var_os("TEXTERM_TEST_COLLAB_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(local_dir))
-    }
-    #[cfg(not(test))]
-    dirs::data_local_dir()
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join("texterm"))
-        .ok_or_else(|| io::Error::other("Local application data directory unavailable"))
-}
-
-pub(crate) fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(source) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if meta.is_dir() {
-        fs::create_dir_all(target)?;
-        for child in fs::read_dir(source)? {
-            let child = child?;
-            copy_missing(&child.path(), &target.join(child.file_name()))?;
-        }
-    } else if meta.is_file() && !target.try_exists()? {
-        fs::create_dir_all(target.parent().unwrap())?;
-        write_file(target, |out| {
-            io::copy(&mut fs::File::open(source)?, out).map(|_| ())
-        })?;
-    }
-    Ok(())
-}
-
-fn migrate(config: &Path, local: &Path, cache: &Path, home: Option<PathBuf>) -> io::Result<()> {
-    let marker = config.join(".migration-v2");
-    if marker.try_exists()? {
-        return Ok(());
-    }
-    fs::create_dir_all(config)?;
-    copy_missing(&config.with_file_name("termtex"), config)?;
-    if let Some(home) = home {
-        for name in ["termtex", "texterm"] {
-            let source = home.join(".config").join(name);
-            if source != config {
-                copy_missing(&source, config)?;
-            }
-        }
-    }
-    for name in ["chats", "ai_usage.json", "usage.json"] {
-        let destination = local.join(name);
-        copy_missing(&local.with_file_name("termtex").join(name), &destination)?;
-        if local != config {
-            copy_missing(&config.join(name), &destination)?;
-        }
-    }
-    let legacy = cache.with_file_name("termtex");
-    for source in [
-        legacy.join("texterm/history"),
-        legacy.join("history"),
-        cache.join("texterm/history"),
-    ] {
-        crate::history::History::migrate_from(&source, &cache.join("history"))?;
-    }
-    fs::write(marker, [])
 }
 
 pub fn config_path() -> PathBuf {
@@ -1402,7 +1296,6 @@ impl Config {
 
     fn load() -> io::Result<(Self, bool)> {
         use std::io::Write;
-        migrate(&config_dir(), &local_dir(), &cache_dir(), dirs::home_dir())?;
         let created = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1487,42 +1380,6 @@ impl Config {
         }
         Ok(document.to_string())
     }
-}
-
-/// `write_file` for app data under the config, cache or recovery folders:
-/// creates missing parents first, since a fresh install has none of them yet
-/// (`os error 3`). User documents keep `write_file`, which never creates folders.
-pub fn write_data_file(
-    path: &std::path::Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> io::Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    write_file(path, write)
-}
-
-pub fn write_file(
-    path: &std::path::Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> io::Result<()> {
-    stage_file(path, write)?
-        .persist(path)
-        .map_err(|error| error.error)?;
-    Ok(())
-}
-pub fn stage_file(
-    path: &std::path::Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> io::Result<tempfile::NamedTempFile> {
-    let directory = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    write(temporary.as_file_mut())?;
-    temporary.as_file().sync_all()?;
-    Ok(temporary)
 }
 
 fn update_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
@@ -1906,58 +1763,6 @@ fn legacy_draft_image_setting_migrates_on_save() {
 }
 
 #[test]
-fn migration_merges_legacy_locations_once() {
-    let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("roaming/texterm");
-    let local = root.path().join("local/texterm");
-    let home = root.path().join("home");
-    for (file, text) in [
-        ("roaming/termtex/config.toml", "settings"),
-        ("roaming/termtex/existing", "old"),
-        ("roaming/termtex/themes.toml", "palette"),
-        ("local/termtex/texterm/history/id/manifest.json", "[]"),
-        ("home/.config/texterm/recipes.toml", "recipes"),
-        ("local/termtex/chats/a/chat_1.json", "chat"),
-        ("local/termtex/ai_usage.json", "usage"),
-    ] {
-        let path = root.path().join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("existing"), "keep").unwrap();
-    migrate(&config, &local, &local, Some(home)).unwrap();
-    assert_eq!(
-        fs::read_to_string(config.join("config.toml")).unwrap(),
-        "settings"
-    );
-    assert_eq!(
-        fs::read_to_string(config.join("recipes.toml")).unwrap(),
-        "recipes"
-    );
-    assert_eq!(
-        fs::read_to_string(local.join("chats/a/chat_1.json")).unwrap(),
-        "chat"
-    );
-    assert_eq!(
-        fs::read_to_string(local.join("ai_usage.json")).unwrap(),
-        "usage"
-    );
-    assert_eq!(fs::read_to_string(config.join("existing")).unwrap(), "keep");
-    assert_eq!(
-        fs::read_to_string(config.join("themes.toml")).unwrap(),
-        "palette"
-    );
-    assert!(local.join("history/id/manifest.json").exists());
-    fs::write(config.join("config.toml"), "updated").unwrap();
-    migrate(&config, &local, &local, None).unwrap();
-    assert_eq!(
-        fs::read_to_string(config.join("config.toml")).unwrap(),
-        "updated"
-    );
-}
-
-#[test]
 fn structured_recipes_validate_modes_and_preserve_order() {
     let recipes = parse_recipes(
         r#"
@@ -2006,15 +1811,6 @@ fn appearance_defaults_and_bounds() {
     );
     assert_eq!(c.window_backdrop, WindowBackdrop::Mica);
     assert_eq!(Config::parse("border_width=0").unwrap().border_width, 0.5);
-}
-
-#[test]
-fn data_files_create_missing_parents_but_documents_do_not() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("styles").join("nested").join("tui.toml");
-    assert!(write_file(&path, |f| io::Write::write_all(f, b"x")).is_err());
-    write_data_file(&path, |f| io::Write::write_all(f, b"border_width = 1.0")).unwrap();
-    assert_eq!(fs::read_to_string(path).unwrap(), "border_width = 1.0");
 }
 
 #[test]

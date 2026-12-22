@@ -26,11 +26,11 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 fn resolve(main: &Path, root: Option<&Path>, name: &str) -> PathBuf {
     let name = name.trim_matches('"').replace('\\', "/");
     let name = name.trim_start_matches("./");
-    let local = crate::project::normalize(&main.parent().unwrap_or(Path::new(".")).join(name));
+    let local = crate::files::paths::normalize(&main.parent().unwrap_or(Path::new(".")).join(name));
     if !local.is_file()
         && let Some(other) = root.map(|r| r.join(name)).filter(|p| p.is_file())
     {
-        return crate::project::normalize(&other);
+        return crate::files::paths::normalize(&other);
     }
     local
 }

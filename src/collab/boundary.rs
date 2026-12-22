@@ -1,5 +1,5 @@
 //! Portable project names are UTF-8, slash separated, and relative to one root.
-use crate::sync::paths;
+use crate::files::paths;
 use std::{
     fs,
     io::{self, Read},

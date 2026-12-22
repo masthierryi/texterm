@@ -1,5 +1,6 @@
 //! Sidecars live in the existing per-document cache. TeX never writes into them.
-use super::{paths::lookup_key, remap::Snapshot};
+use super::remap::Snapshot;
+use crate::files::paths::lookup_key;
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -608,11 +609,11 @@ impl Publication {
         // An external reader may deny replacement. Stage on the project
         // volume, but never put this export in the cache transaction.
         let project_pdf = source.with_extension("pdf");
-        let copy = crate::config::stage_file(&project_pdf, |file| {
+        let copy = crate::files::stage_file(&project_pdf, |file| {
             io::copy(&mut fs::File::open(viewed)?, file)?;
             Ok(())
         });
-        let metadata = crate::config::stage_file(&state.join("pointers.json"), |file| {
+        let metadata = crate::files::stage_file(&state.join("pointers.json"), |file| {
             serde_json::to_writer(file, &pointers)?;
             Ok(())
         })?;

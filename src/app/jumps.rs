@@ -1,6 +1,8 @@
 use super::*;
 use crate::compiler::synctex::{self, Destination};
-use crate::sync::{SourceHit, find_in_pdf, find_source, paths};
+use crate::files::paths;
+use crate::sync::{SourceHit, find_in_pdf, find_source};
+use crate::tex_paths::input_path;
 use std::ops::Range;
 
 #[derive(Default)]
@@ -128,7 +130,7 @@ impl Texterm {
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let root = self.project.project_root.as_deref().unwrap_or(dir);
-        let path = paths::input_path(dir, file)?;
+        let path = input_path(dir, file)?;
         paths::canonical_source(root, &path)?;
         Ok(path)
     }

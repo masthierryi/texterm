@@ -507,7 +507,7 @@ fn buttons(ui: &mut Ui, c: &Config, labels: &[&str]) -> Option<usize> {
 
 fn languages() -> Vec<String> {
     let mut names = vec!["en".to_owned()];
-    if let Ok(entries) = std::fs::read_dir(crate::config::config_dir().join("locales")) {
+    if let Ok(entries) = std::fs::read_dir(crate::files::folders::config_dir().join("locales")) {
         names.extend(entries.flatten().filter_map(|e| {
             let path = e.path();
             let name = path.file_stem()?.to_str()?;

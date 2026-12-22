@@ -1,7 +1,4 @@
-use crate::{
-    config,
-    editor::buffer::{BufferKind, DocumentBuffer, LineEnding},
-};
+use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -52,7 +49,7 @@ impl Session {
         if entries.is_empty() {
             return self.remove();
         }
-        config::write_data_file(&self.path, |out| {
+        crate::files::write_data_file(&self.path, |out| {
             use serde::ser::{SerializeSeq, Serializer};
             let mut serializer = serde_json::Serializer::new(out);
             let mut seq = serializer.serialize_seq(Some(entries.len()))?;

@@ -153,7 +153,7 @@ impl DocumentBuffer {
             });
             if !retained {
                 let remove = || -> io::Result<()> {
-                    let _writer = crate::collab::writer::ProjectWriter::local(path)?;
+                    let _writer = crate::files::writer_lock::ProjectWriter::local(path)?;
                     let metadata = fs::symlink_metadata(path)?;
                     if !metadata.is_file() || path.canonicalize()? != *path {
                         return Ok(());
@@ -181,8 +181,8 @@ impl DocumentBuffer {
         &self.saved
     }
     pub fn save_to(&mut self, path: PathBuf) -> io::Result<()> {
-        let _writer = crate::collab::writer::ProjectWriter::local(&path)?;
-        crate::config::write_file(&path, |file| {
+        let _writer = crate::files::writer_lock::ProjectWriter::local(&path)?;
+        crate::files::write_file(&path, |file| {
             let mut file = io::BufWriter::new(file);
             self.rope.write_to(&mut file)?;
             io::Write::flush(&mut file)
