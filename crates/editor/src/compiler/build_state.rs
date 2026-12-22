@@ -424,55 +424,22 @@ pub fn install_guest(main: &Path, sources: &Sources, pdf: &[u8], map: &[u8]) -> 
     Ok(())
 }
 
+/// A complete map: gzip checks the contents, and TeX writes the last record
+/// only when it finishes. Engines disagree on the records in between.
 fn valid_map(path: &Path) -> io::Result<bool> {
     let mut reader = BufReader::new(GzDecoder::new(fs::File::open(path)?));
     let mut line = Vec::new();
-    let mut records = 0usize;
-    let mut sheet = None;
-    let mut pages = 0;
-    let mut phase = 0;
-    let number = |s: &[u8]| std::str::from_utf8(s).ok()?.parse::<usize>().ok();
+    reader.by_ref().take(64).read_until(b'\n', &mut line)?;
+    if !line.starts_with(b"SyncTeX Version:") {
+        return Ok(false);
+    }
+    let mut finished = false;
     loop {
         line.clear();
-        let len = reader.by_ref().take(65537).read_until(b'\n', &mut line)?;
-        if len == 0 {
-            return Ok(phase == 5);
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(finished);
         }
-        if len > 65536 {
-            return Ok(false);
-        }
-        let s = line.trim_ascii_end();
-        if s.is_empty() {
-            continue;
-        }
-        match phase {
-            0 if s == b"SyncTeX Version:1" => phase = 1,
-            1 if s == b"Content:" => phase = 2,
-            1 => {}
-            2 if s == b"Postamble:" && pages > 0 && sheet.is_none() => phase = 3,
-            2 if s.starts_with(b"Input:") => {}
-            2 => {
-                if let Some(id) = s.strip_prefix(b"{") {
-                    if sheet.is_some() {
-                        return Ok(false);
-                    }
-                    sheet = number(id);
-                    if sheet.is_none_or(|n| n == 0) {
-                        return Ok(false);
-                    }
-                } else if let Some(id) = s.strip_prefix(b"}") {
-                    if sheet.is_none() || sheet.take() != number(id) {
-                        return Ok(false);
-                    }
-                    pages += 1;
-                }
-                records += usize::from(!s.starts_with(b"x"));
-            }
-            3 if s.strip_prefix(b"Count:").and_then(number) == Some(records) => phase = 4,
-            4 if s.strip_prefix(b"!").and_then(number).is_some() => {}
-            4 if s == b"Post scriptum:" => phase = 5,
-            _ => return Ok(false),
-        }
+        finished |= line.starts_with(b"Post scriptum:");
     }
 }
 
@@ -547,6 +514,7 @@ pub struct Publication {
     copy: io::Result<tempfile::NamedTempFile>,
     pointers: Pointers,
     metadata: tempfile::NamedTempFile,
+    pub has_no_map: bool,
 }
 
 impl Publication {
@@ -559,13 +527,10 @@ impl Publication {
     ) -> io::Result<Option<Self>> {
         let pdf = output.with_extension("pdf");
         let map = output.with_extension("synctex.gz");
-        if unchanged_locked(&pdf)
-            || !pdf.is_file()
-            || !valid_pdf(&pdf)?
-            || !valid_map(&map).unwrap_or(false)
-        {
+        if unchanged_locked(&pdf) || !pdf.is_file() || !valid_pdf(&pdf)? {
             return Ok(None);
         }
+        let has_no_map = !valid_map(&map).unwrap_or(false);
         let state = output.parent().unwrap().join(STATE);
         fs::create_dir_all(&state)?;
         let generation = tempfile::Builder::new()
@@ -573,7 +538,13 @@ impl Publication {
             .tempdir_in(&state)?;
         let dir = generation.path();
         fs::copy(pdf, dir.join("document.pdf"))?;
-        fs::copy(map, dir.join("synctex.gz"))?;
+        if has_no_map {
+            // The PDF is worth showing anyway.
+            let file = fs::File::create(dir.join("synctex.gz"))?;
+            flate2::write::GzEncoder::new(file, flate2::Compression::fast()).finish()?;
+        } else {
+            fs::copy(map, dir.join("synctex.gz"))?;
+        }
         let current = Build {
             id: dir.file_name().unwrap().to_string_lossy().into_owned(),
             has_errors: errors,
@@ -619,6 +590,7 @@ impl Publication {
             copy,
             pointers,
             metadata,
+            has_no_map,
         }))
     }
     pub fn commit(self) -> io::Result<Option<String>> {

@@ -78,6 +78,20 @@ pub(super) fn prepare(output: &Path, inputs: &Inputs, direct_tex: bool) -> io::R
     Ok(())
 }
 
+/// The first pass of a new cache would read a `.bbl` left in the project by
+/// another program, maybe years ago. An empty one in the cache hides it until
+/// the bibliography step writes the real one.
+pub(super) fn hide_project_copy(output: &Path, inputs: &Inputs, source: &Path) -> io::Result<()> {
+    let bbl = output.with_extension("bbl");
+    if (inputs.biblatex || inputs.bibliography)
+        && source.with_extension("bbl").is_file()
+        && !bbl.try_exists()?
+    {
+        fs::write(bbl, "")?;
+    }
+    Ok(())
+}
+
 pub(super) fn preflight(output: &Path, tool: &str, optional: bool) -> io::Result<bool> {
     let bcf = output.with_extension("bcf");
     let aux = output.with_extension("aux");

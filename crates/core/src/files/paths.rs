@@ -84,6 +84,23 @@ pub fn same_source(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
+/// The `C:/Users/JOHNDO~1` form of an existing folder, when Windows keeps one.
+#[cfg(windows)]
+pub fn short_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let long: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0u16; 1024];
+    let length = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+            long.as_ptr(),
+            short.as_mut_ptr(),
+            short.len() as u32,
+        )
+    } as usize;
+    let short = std::ffi::OsString::from_wide(short.get(..length).filter(|s| !s.is_empty())?);
+    (!short.to_string_lossy().contains(' ')).then(|| short.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

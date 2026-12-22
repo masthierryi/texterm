@@ -205,8 +205,7 @@ pub fn recipe_template(recipes: &[CompileRecipe]) -> String {
 # options = ["optimized"] # Optional: "optimized", "draft", or omit for literal step execution
 # steps = ["lualatex", "biber", "lualatex"]
 #
-# Optimized builds cache preambles, skip settled passes and externalize TikZ.
-# TikZ externalization enables shell escape. Use it only with trusted documents.
+# Optimized builds cache preambles and skip settled passes.
 # Commands run without a shell. Quote paths with spaces using single quotes.
 # %DOC% includes the extension. %DOC_NO_EXT% omits it.
 # Save to reload, then select a default recipe in Settings under LaTeX.

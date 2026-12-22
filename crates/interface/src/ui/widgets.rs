@@ -217,6 +217,7 @@ fn button_shape(
     (rect, r)
 }
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
+    let text = tr(text);
     let button = ui.add_sized(
         [width, ui.spacing().interact_size.y],
         egui::Button::new("").fill(ui.visuals().extreme_bg_color.to_opaque()),

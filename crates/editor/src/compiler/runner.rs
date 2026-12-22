@@ -505,6 +505,30 @@ fn tex_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// TeX reads the first line up to a space, so a user folder such as
+/// `C:/Users/John Doe` needs quotes there.
+fn first_line_path(path: &Path) -> String {
+    let path = tex_path(path);
+    if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path
+    }
+}
+
+/// MiKTeX puts `-fmt` in that first line too, where quotes do not help.
+fn format_path(path: &Path) -> String {
+    let path = path.with_extension("");
+    #[cfg(windows)]
+    if path.to_string_lossy().contains(' ')
+        && let Some(folder) = path.parent().and_then(crate::files::paths::short_path)
+        && let Some(name) = path.file_name()
+    {
+        return tex_path(&folder.join(name));
+    }
+    tex_path(&path)
+}
+
 fn document_arg(arg: &str, source: &Path) -> bool {
     matches!(arg, "%DOC%" | "%DOC_NO_EXT%")
         || Path::new(arg) == source
@@ -532,6 +556,8 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
             .map(PathBuf::as_path)
             .chain([parent])
             .chain(cache.root.as_deref())
+            // LuaTeX does not look for pictures in the output directory.
+            .chain(tikz.then_some(cache.directory.as_path()))
         {
             paths.push(tex_path(dir));
             paths.push(if cfg!(windows) { ";" } else { ":" });
@@ -552,7 +578,7 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
         .arg(format!("-jobname={job}"))
         // INITEX needs the base LaTeX format immediately before its input.
         .arg(format!("&{}", program(step)))
-        .arg(tex_path(input));
+        .arg(first_line_path(input));
     cmd
 }
 
@@ -762,7 +788,7 @@ fn arguments(
             if let Some(fmt) = format {
                 // MiKTeX may ignore a %& directive. An explicit path also works
                 // when the TikZ hook precedes the input on the command line.
-                cmd.arg(format!("-fmt={}", tex_path(&fmt.with_extension(""))));
+                cmd.arg(format!("-fmt={}", format_path(fmt)));
             }
         }
     } else if tool == "biber" {
@@ -979,9 +1005,14 @@ fn publish(
     let publication = pending.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            "Incomplete PDF or SyncTeX output",
+            "The compiler left an incomplete PDF",
         )
     })?;
+    if publication.has_no_map {
+        emit(Progress::Line(
+            "[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone.".into(),
+        ));
+    }
     if let Some(warning) = publication.commit()? {
         emit(Progress::Line(warning));
     }
@@ -1101,7 +1132,7 @@ fn run_steps(
         .iter()
         .any(|step| engine(step) || matches!(program(step).as_str(), "latexmk" | "tectonic"))
     {
-        preamble::prepare_inputs(cache, full && (optimized || config.tikz_externalize))?
+        preamble::prepare_inputs(cache, full && config.tikz_externalize)?
     } else {
         preamble::Inputs::default()
     };
@@ -1112,6 +1143,12 @@ fn run_steps(
         let tool = program(step);
         if first && (tex || tool == "latexmk") {
             bibliography::prepare(&output, &inputs, tex)?;
+            let has_backend = steps
+                .iter()
+                .any(|step| matches!(program(step).as_str(), "biber" | "bibtex"));
+            if tex && has_backend {
+                bibliography::hide_project_copy(&output, &inputs, &cache.source)?;
+            }
         }
         let biber = tool == "biber" && !step.args.iter().any(|arg| arg == "--tool");
         if biber || tool == "bibtex" {
@@ -2062,4 +2099,61 @@ fn tectonic_and_biber_shorthands_use_the_isolated_directory() {
     assert_eq!(cmd.get_args().last().unwrap(), "My File.tex");
     assert!(cmd.get_args().any(|a| a == "-synctex=1"));
     assert!(!cmd.get_args().any(|a| a == "-pdf" || a == "outside"));
+}
+
+#[test]
+#[ignore = "Requires LuaLaTeX, abntex2, BibTeX and TikZ"]
+fn thesis_compiles_under_a_user_folder_with_a_space() {
+    let home = tempfile::Builder::new()
+        .prefix("John Doe ")
+        .tempdir()
+        .unwrap();
+    let main = home.path().join("ação/main.tex");
+    fs::create_dir_all(main.parent().unwrap()).unwrap();
+    fs::write(
+        &main,
+        r"\documentclass{abntex2}
+\usepackage{tikz}
+\usepackage[alf]{abntex2cite}
+\begin{document}
+\chapter{Um} Texto \cite{knuth}. \begin{tikzpicture}\draw (0,0) circle (1);\end{tikzpicture}
+\bibliography{refs}
+\end{document}",
+    )
+    .unwrap();
+    let book = "@book{knuth,title={The TeXbook},author={Donald Knuth},year={1984},publisher={AW},address={X}}";
+    fs::write(main.with_file_name("refs.bib"), book).unwrap();
+    // Left by another program, for another version of the document.
+    fs::write(main.with_extension("bbl"), "\\OLDBIBLIOGRAPHY").unwrap();
+    let mut cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
+    cache.directory = home.path().join("cache");
+    fs::create_dir_all(&cache.directory).unwrap();
+    let mut config = Config::default();
+    let step = |program: &str| CompileStep {
+        program: program.into(),
+        args: Vec::new(),
+    };
+    config.precompile_preamble = true;
+    config.recipes[0].steps = ["lualatex", "bibtex", "lualatex", "lualatex"]
+        .map(step)
+        .into();
+    let lines = std::sync::Mutex::new(Vec::new());
+    let done = pipeline(&cache, &config, &|event| {
+        if let Progress::Line(line) = event {
+            lines.lock().unwrap().push(line);
+        }
+    });
+    let log = lines.into_inner().unwrap().join("\n");
+    assert!(done.unwrap(), "{log}");
+    let trouble = [
+        "OLDBIBLIOGRAPHY",
+        "can't find file",
+        "Using normal",
+        "shell-escape",
+    ];
+    assert!(!trouble.iter().any(|t| log.contains(t)), "{log}");
+    let text = fs::read_to_string(cache.output().with_extension("log")).unwrap();
+    assert!(text.contains("preamble_"), "{log}");
+    assert!(!text.contains("\n system commands enabled"));
+    assert!(main.with_extension("pdf").is_file());
 }
