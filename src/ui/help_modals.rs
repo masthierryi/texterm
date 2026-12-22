@@ -108,7 +108,6 @@ pub fn modal(id: egui::Id) -> egui::Modal {
 
 pub fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
     let image = image::load_from_memory(include_bytes!("../../assets/logo/logo-small.jpeg"))
-        .or_else(|_| image::load_from_memory(include_bytes!("../../assets/logo/logo.jpeg")))
         .expect("Invalid embedded logo")
         .into_rgba8();
     let size = [image.width() as usize, image.height() as usize];

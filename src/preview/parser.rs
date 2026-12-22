@@ -325,12 +325,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
             let cmd = &rest[..n];
             let tail = &rest[n..];
             if cmd == "today" {
-                let days = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs()
-                    / 86400;
-                spans.push(Text(crate::ui::history_modal::calendar_date(days)));
+                spans.push(Text(crate::calendar::today()));
                 s = tail;
                 continue;
             }

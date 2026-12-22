@@ -90,30 +90,11 @@ static STATS: LazyLock<Mutex<Ledger>> = LazyLock::new(|| {
 });
 static PRICES: Mutex<BTreeMap<(String, String), bool>> = Mutex::new(BTreeMap::new());
 
-fn today() -> String {
-    // Gregorian date from days since the Unix epoch (UTC).
-    let z = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / 86400
-        + 719468;
-    let era = z / 146097;
-    let day = z % 146097;
-    let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
-    let ordinal = day - (365 * year + year / 4 - year / 100);
-    let march = (5 * ordinal + 2) / 153;
-    let d = ordinal - (153 * march + 2) / 5 + 1;
-    let m = (march + 2) % 12 + 1;
-    let y = year + era * 400 + u64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 pub fn usage(model: &str) -> Usage {
     STATS
         .lock()
         .unwrap()
-        .get(&today())
+        .get(&crate::calendar::today())
         .and_then(|day| day.get(model))
         .cloned()
         .unwrap_or_default()
@@ -307,7 +288,7 @@ impl Client {
     fn record(&self, delta: Usage) {
         let mut stats = STATS.lock().unwrap();
         let item = stats
-            .entry(today())
+            .entry(crate::calendar::today())
             .or_default()
             .entry(self.model.clone())
             .or_default();

@@ -2,6 +2,7 @@
 
 mod app;
 mod benchmark;
+mod calendar;
 #[path = "collab/host.rs"]
 pub mod collab;
 mod compiler;
