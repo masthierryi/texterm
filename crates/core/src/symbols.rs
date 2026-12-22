@@ -66,7 +66,10 @@ pub fn search(query: &str) -> Vec<&'static Symbol> {
                 0
             } else if name.starts_with(term) {
                 1
-            } else if symbol.words.iter().any(|w| w == term) {
+            } else if symbol.words.iter().any(|w| w == term)
+                // `inte` is on the way from `\int` to "integral".
+                || name.len() > 2 && term.starts_with(&name)
+            {
                 2
             } else if symbol.words.iter().any(|w| w.starts_with(term)) {
                 3

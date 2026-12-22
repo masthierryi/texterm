@@ -39,10 +39,10 @@ previous_buffer = "Ctrl+Shift+Tab"
 paste_image = "Ctrl+Alt+V"
 
 [latex]
-insert_symbol = "Ctrl+Shift+M"
-insert_equation = "Ctrl+Shift+E"
-insert_table = "Ctrl+Shift+T"
-insert_reference = "Ctrl+Shift+R"
+insert_symbol = "Alt+S"
+insert_equation = "Alt+E"
+insert_table = "Alt+T"
+insert_reference = "Alt+R"
 toggle_bold = "Ctrl+B"
 toggle_italic = "Ctrl+I"
 apply_text_color = "Ctrl+Shift+C"
@@ -832,4 +832,23 @@ fn word_wrap_alt_z_is_unique_and_editable_round_trip() {
             .chord(Action::Wrap),
         ""
     );
+}
+
+#[test]
+fn default_shortcuts_do_not_share_keys() {
+    let keys = Bindings::parse(TEMPLATE).unwrap();
+    let mut chords: Vec<_> = keys
+        .entries
+        .iter()
+        // F5 compiles or renders, depending on the mode.
+        .filter(|(action, _)| *action != Action::ToggleRender)
+        .flat_map(|(_, chords)| chords.split('|').map(str::trim))
+        .filter(|chord| !chord.is_empty())
+        .collect();
+    chords.sort_unstable();
+    let shared: Vec<_> = chords
+        .windows(2)
+        .filter(|pair| pair[0] == pair[1])
+        .collect();
+    assert!(shared.is_empty(), "{shared:?}");
 }
