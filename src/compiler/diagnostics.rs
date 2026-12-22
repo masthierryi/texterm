@@ -267,11 +267,16 @@ impl Live {
             }
         }
         let Some(folder) = folder else { return };
-        if let Some(rx) = &self.pending
-            && let Ok(items) = rx.try_recv()
-        {
-            self.disk = items;
-            self.pending = None;
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(items) => {
+                    self.disk = items;
+                    self.pending = None;
+                }
+                // The scan died. Allow the next change to start another one.
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
         }
         if changed
             || self.pending.is_none()

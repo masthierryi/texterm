@@ -958,7 +958,7 @@ fn controlled(
     config: &Config,
     emit: &(impl Fn(Progress) + Sync),
 ) -> io::Result<bool> {
-    let strings = crate::i18n::Strings::default();
+    let strings = crate::i18n::Strings::load(&config.language);
     let mut packages = Packages::default();
     let result = build(cache, config, emit, &strings, &mut packages, control);
     if let Some(summary) = packages.summary(&strings) {

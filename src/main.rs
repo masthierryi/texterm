@@ -6,6 +6,7 @@ mod benchmark;
 pub mod collab;
 mod compiler;
 mod config;
+mod desktop;
 mod diff;
 mod editor;
 mod files;

@@ -1,5 +1,8 @@
 use super::buffer::{BufferKind, DocumentBuffer};
-use crate::i18n::Strings;
+use crate::{
+    i18n::Strings,
+    latex::{LITERAL_ENVIRONMENTS, url_length},
+};
 use regex::Regex;
 use std::{
     ops::Range,
@@ -61,6 +64,10 @@ impl Analyzer {
             let m = cap.get(0).unwrap();
             cursor = m.end();
             let token = m.as_str();
+            if let Some(length) = url_length(&text[m.start()..]) {
+                cursor = m.start() + length;
+                continue;
+            }
             if token == r"\v"
                 && let Some(rest) = text[m.end()..].strip_prefix("erb")
             {
@@ -86,16 +93,7 @@ impl Analyzer {
                     span.end - 1..span.end,
                 ));
                 if &cap[1] == "begin" {
-                    if matches!(
-                        name,
-                        "lstlisting"
-                            | "lstlisting*"
-                            | "verbatim"
-                            | "verbatim*"
-                            | "Verbatim"
-                            | "minted"
-                            | "comment"
-                    ) {
+                    if LITERAL_ENVIRONMENTS.contains(&name) {
                         let close = format!(r"\end{{{name}}}");
                         cursor = text[cursor..]
                             .find(&close)
@@ -206,6 +204,24 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_inside_an_address_is_not_a_comment() {
+        let mut analyzer = Analyzer::default();
+        for code in [
+            r"\url{https://a.b/x%20y}",
+            r"\href[pdfnewwindow]{https://a.b/ação%2Fé}{texto {aninhado}}",
+            r"\path{C:\%TEMP%\x} \nolinkurl{a%b}",
+        ] {
+            let buffer = DocumentBuffer::new(None, BufferKind::Tex, code);
+            analyzer.scan(&buffer, &Strings::default());
+            assert!(analyzer.diagnostics(&buffer).is_empty(), "{code}");
+        }
+        let broken = DocumentBuffer::new(None, BufferKind::Tex, r"\url{https://a.b/x%20y");
+        analyzer.scan(&broken, &Strings::default());
+        assert_eq!(analyzer.diagnostics(&broken).len(), 1);
+    }
+
     #[test]
     fn literal_percent_and_escaped_braces_do_not_shift_the_unclosed_group() {
         let mut analyzer = Analyzer::default();

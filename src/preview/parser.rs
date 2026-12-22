@@ -1355,7 +1355,7 @@ impl Outline {
             }
             let text = clean(raw).trim();
             if let Some((name, rest)) = text.strip_prefix(r"\begin").and_then(arg)
-                && matches!(name, "lstlisting" | "verbatim" | "minted" | "comment")
+                && crate::latex::LITERAL_ENVIRONMENTS.contains(&name)
             {
                 let close = format!(r"\end{{{name}}}");
                 if !rest.contains(&close) {

@@ -61,12 +61,11 @@ pub(super) fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir()
-                && entry.file_name() != ".git"
-                && entry.file_name() != ".texterm-trash"
-                && entry.file_name() != ".texterm-trash"
-            {
-                dirs.push(entry.path());
+            if kind.is_dir() {
+                let ignored = crate::project::IGNORED_FOLDERS;
+                if ignored.iter().all(|name| entry.file_name() != *name) {
+                    dirs.push(entry.path());
+                }
             } else if kind.is_file() && crate::project::tex(&entry.path()) {
                 files.push(entry.path());
             }
