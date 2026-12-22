@@ -2,6 +2,49 @@
 use super::*;
 
 impl Texterm {
+    /// Whether the menu shows now: always, while open, or under the pointer.
+    pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
+        let pointer = ctx.input(|input| input.pointer.hover_pos());
+        self.menu_hover = self.config.menu_bar_mode == "hover"
+            && pointer.is_some_and(|p| {
+                p.y <= if self.menu_hover || self.menu_open {
+                    36. + self.config.padding
+                } else {
+                    7.
+                }
+            });
+        self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
+    }
+
+    /// Tells how to bring the hidden menu back.
+    pub(super) fn menu_hint(&mut self, ctx: &Context, show_menu: bool) {
+        if let Some(end) = self.menu_tip_until {
+            let remaining = end - ctx.input(|i| i.time);
+            if show_menu || remaining <= 0. {
+                self.menu_tip_until = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+            }
+        }
+        if !show_menu
+            && !self.hints
+            && (self.config.show_menu_hint || self.menu_tip_until.is_some())
+            && ui::menu_bar::hint(
+                ctx,
+                &self.strings,
+                self.bindings.chord(Action::ToggleMenu),
+                &self.config,
+            )
+        {
+            self.menu_tip_until = None;
+            if self.config.show_menu_hint {
+                let mut c = self.config.clone();
+                c.show_menu_hint = false;
+                self.persist(c, ctx);
+            }
+        }
+    }
+
     pub(super) fn menu(&mut self, ui: &mut Ui) {
         let access = self.git_access();
         let (open, chosen, session) = ui::menu_bar::show(

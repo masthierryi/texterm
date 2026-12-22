@@ -356,4 +356,69 @@ impl Texterm {
         }
         ctx.request_repaint();
     }
+
+    /// Applies what the collaboration session sent.
+    pub(super) fn poll_session(&mut self, ctx: &Context) {
+        if !self.config.collab_enabled {
+            self.collaboration.stop();
+        }
+        if std::mem::take(&mut self.collaboration.end_requested) {
+            self.end_host(true, ctx);
+        }
+        let previous_error = self.collaboration.error;
+        self.collaboration
+            .poll(ctx, self.project.project_root.as_deref());
+        self.poll_session_copy(ctx);
+        if let Some(error) = self.collaboration.error
+            && previous_error != Some(error)
+        {
+            self.notices = Some(error.to_owned());
+        }
+        self.tree.collaboration(
+            self.collaboration.running(),
+            self.collaboration.tree_online(),
+        );
+        if let Some(changes) = self.collaboration.take_changes() {
+            for change in changes {
+                self.viewer.change(&change.old, change.new.as_deref());
+                if self.project.manual_main_tex.as_ref() == Some(&change.old) {
+                    self.project.manual_main_tex = change.new.clone();
+                }
+                for b in &mut self.buffers {
+                    if b.path.as_ref() == Some(&change.old) {
+                        b.path = change.new.clone();
+                        if b.path.is_none() {
+                            b.detach_shared_text();
+                            b.dirty = true;
+                        }
+                    }
+                }
+            }
+            if let Err(e) = self.project.refresh() {
+                self.report(&self.strings.project_error.clone(), &e.to_string());
+            }
+            self.resolve_document();
+        }
+        if let Some(main) = self.collaboration.take_pdf() {
+            if let Some(warning) = self.collaboration.sync_warning.take() {
+                self.notices = Some(warning);
+            }
+            self.project.main_tex = Some(main.clone());
+            self.revision = crate::compiler::build_state::Revision::open(&main);
+            self.sync_index = None;
+            self.viewer.selected = None;
+            self.show_pdf = self.loaded.pdf;
+            if let Some(pdf) = &mut self.pdf {
+                pdf.reload();
+            }
+        }
+        if std::mem::take(&mut self.collaboration.asset_reload)
+            && let Some(pdf) = &mut self.pdf
+        {
+            pdf.reload();
+        }
+        if self.collaboration.join_ready(ctx) {
+            self.request(Pending::Join, ctx);
+        }
+    }
 }

@@ -130,3 +130,187 @@ impl WindowResize {
         target
     }
 }
+
+impl Texterm {
+    /// Answers requests to move, close or restyle the window.
+    pub(super) fn window_requests(&mut self, ctx: &Context) {
+        if ctx.input(|input| !input.focused) {
+            self.split_drag = None;
+            self.secondary_resize = None;
+            self.suppress_pointer_release = false;
+        }
+        if self.permit_close
+            && let Some(deadline) = self.quit_notice
+        {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            } else {
+                egui::Area::new(Id::new("session-sync-notice")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_TOP,vec2(0.,12.)).show(ctx,|ui|{
+egui::Frame::popup(ui.style()).show(ui,|ui|ui.label("Server stopped. Git Sync pending. Reopen the project to review changes."));
+});
+                ctx.request_repaint_after(remaining);
+            }
+        }
+        if let Some(command) = self.native_gesture.take() {
+            if command == ViewportCommand::Close {
+                self.request(Pending::Quit, ctx)
+            } else {
+                ctx.send_viewport_cmd(command);
+            }
+        }
+        if ctx.input(|input| input.viewport().close_requested())
+            && !self.permit_close
+            && (self.collaboration.running()
+                || self.collaboration.copy_busy()
+                || self.dirty_for(Pending::Quit).is_some()
+                || self
+                    .buffers
+                    .iter()
+                    .any(|b| !b.session_created_images.is_empty()))
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.cancel_figure();
+            self.request(Pending::Quit, ctx);
+        }
+        if let Some((editor, gui)) = self.next_fonts.take() {
+            self.font = editor;
+            self.ui_font = gui;
+            self.layout_cache.fonts_reloaded();
+        }
+    }
+
+    /// Follows a window resize. Returns true when a picture of the last frame
+    /// was painted instead of laying everything out again.
+    pub(super) fn follow_window_resize(&mut self, ui: &mut Ui, ctx: &Context) -> bool {
+        let viewport = ctx.viewport_rect().size();
+        let changing = self.last_viewport != viewport
+            && self.last_viewport.is_finite()
+            && self.last_viewport != egui::Vec2::ZERO;
+        self.last_viewport = viewport;
+        let now = std::time::Instant::now();
+        if self
+            .secondary_resize
+            .as_ref()
+            .is_some_and(|drag| drag.captured)
+        {
+            self.resize_cache.paint(ui, ui.max_rect());
+            return true;
+        }
+        // Wait for the native viewport to acknowledge the final command.
+        // A constrained window manager may choose a different size.
+        let committing = self.resize_commit.is_some();
+        if let Some((size, deadline)) = self.resize_commit {
+            if (viewport - size).abs().max_elem() > 1. && now < deadline {
+                ctx.request_repaint_after(deadline - now);
+                self.resize_cache.paint(ui, ui.max_rect());
+                return true;
+            }
+            self.resize_commit = None;
+        }
+        let cached_resize = self.resize_until.is_some();
+        if changing && !committing && self.secondary_resize.is_none() && self.split_drag.is_none() {
+            self.resize_until = Some(now + std::time::Duration::from_millis(90));
+        }
+        if let Some(wait) = self
+            .resize_until
+            .and_then(|t| t.checked_duration_since(now))
+        {
+            ctx.request_repaint_after(wait);
+            if cached_resize
+                && (changing
+                    || ctx.input(|i| {
+                        i.events.iter().all(|event| {
+                            matches!(
+                                event,
+                                Event::PointerMoved(_) | Event::MouseMoved(_) | Event::PointerGone
+                            )
+                        })
+                    }))
+            {
+                self.resize_cache.paint(ui, ui.max_rect());
+                return true;
+            }
+        } else {
+            self.resize_until = None;
+        }
+        false
+    }
+
+    /// Follows the drag of a divider between panes, like `follow_window_resize`.
+    pub(super) fn follow_divider(&mut self, ui: &mut Ui, ctx: &Context) -> bool {
+        if let Some(drag) = self.split_drag {
+            let (pointer, down, released) = ctx.input(|i| {
+                (
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_down(),
+                    i.pointer.primary_released(),
+                )
+            });
+            if down {
+                // Replay the press frame while dragging. Only the guide moves;
+                // the editor, PDF and other panes lay out again on release.
+                self.resize_cache.paint(ui, ui.max_rect());
+                if let Some(pos) = pointer {
+                    drag.preview(ui, pos, crate::theme::palette(&self.config));
+                }
+                return true;
+            }
+            self.split_drag = None;
+            if released
+                && let Some(pos) = pointer
+                && drag.finish(pos, &mut self.project.splits)
+            {
+                if let Some(root) = &self.project.project_root {
+                    if self.config.remember_project_state
+                        && let Err(e) = self.project.splits.save(root)
+                    {
+                        self.notices = Some(message(
+                            &self.strings.project_error,
+                            "error",
+                            &e.to_string(),
+                        ));
+                    }
+                } else {
+                    // Preserve the defaults for standalone documents.
+                    let mut c = self.config.clone();
+                    match drag.initial.pane {
+                        Pane::Tree => {
+                            c.project_tree_width = self.project.splits.tree_width.take().unwrap()
+                        }
+                        Pane::Problems => {
+                            c.problems_panel_height =
+                                self.project.splits.problems_height.take().unwrap()
+                        }
+                        _ => {}
+                    }
+                    if c != self.config {
+                        self.persist(c, ctx);
+                    }
+                }
+            }
+            ctx.request_repaint();
+        }
+        false
+    }
+
+    /// Takes the picture that the next frames of a resize will paint.
+    pub(super) fn capture_resize(&mut self, ui: &mut Ui, ctx: &Context) {
+        let palette = crate::theme::palette(&self.config);
+        if self.split_drag.is_some()
+            || self.resize_until.is_some()
+            || self.secondary_resize.is_some()
+        {
+            self.resize_cache.capture(ui);
+            // Keep the moving line out of the cached pane contents.
+            if let Some(drag) = self.split_drag
+                && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+            {
+                drag.preview(ui, pos, palette);
+            }
+            if let Some(drag) = &mut self.secondary_resize {
+                drag.captured = true;
+            }
+        }
+    }
+}
