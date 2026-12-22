@@ -16,6 +16,7 @@ pub enum ToolAction {
     Open(Dialog),
     CollaborationSettings,
     CopyInvite,
+    Chat,
     Stop,
     Exit,
     Sync,
@@ -25,7 +26,10 @@ pub enum ToolAction {
 
 fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAction)] {
     if guest {
-        &[("Exit Session", ToolAction::Exit)]
+        &[
+            ("Session chat", ToolAction::Chat),
+            ("Exit Session", ToolAction::Exit),
+        ]
     } else if running {
         &[
             (
@@ -33,6 +37,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
                 ToolAction::CollaborationSettings,
             ),
             ("Copy Invite Link", ToolAction::CopyInvite),
+            ("Session chat", ToolAction::Chat),
             ("Stop Server", ToolAction::Stop),
         ]
     } else {
@@ -377,10 +382,11 @@ fn collab_menu_order_and_session_items() {
         [
             "Host / Collaboration Settings",
             "Copy Invite Link",
+            "Session chat",
             "Stop Server"
         ]
     );
-    assert_eq!(labels(true, true), ["Exit Session"]);
+    assert_eq!(labels(true, true), ["Session chat", "Exit Session"]);
     for style in ["tui", "modern_gui"] {
         let ctx = egui::Context::default();
         let c = Config {

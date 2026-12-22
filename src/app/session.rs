@@ -368,6 +368,11 @@ impl Texterm {
         let previous_error = self.collaboration.error;
         self.collaboration
             .poll(ctx, self.project.project_root.as_deref());
+        if let Some((_, me)) = self.collaboration.conversation() {
+            self.session_chat.watch(&self.buffers, &me);
+        }
+        self.session_chat
+            .show(ctx, &self.config, &mut self.collaboration);
         self.poll_session_copy(ctx);
         if let Some(error) = self.collaboration.error
             && previous_error != Some(error)

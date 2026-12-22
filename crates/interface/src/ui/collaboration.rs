@@ -27,8 +27,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc as channel;
+mod chat;
 mod copies;
 mod review;
+pub use chat::Chat;
 use review::ReviewPanel;
 
 pub struct TreeChange {
@@ -790,6 +792,23 @@ impl Collaboration {
             .filter(|_| self.tree_online())
             .map(|s| s.presence.count())
     }
+    /// The conversation of the session, when there is one.
+    pub fn conversation(&mut self) -> Option<(&mut awareness::Presence, String)> {
+        let server = self.server.as_mut().filter(|s| s.link.is_some())?;
+        Some((&mut server.presence, server.profile.0.clone()))
+    }
+    pub fn unread(&self) -> usize {
+        self.server.as_ref().map_or(0, |s| s.presence.unread)
+    }
+    pub fn say(&mut self, text: &str) {
+        if let Some(server) = &mut self.server
+            && let Some(link) = &server.link
+            && let Some(frame) = server.presence.say(text, &server.profile)
+        {
+            let _ = link.send(Outgoing::Send(frame, None));
+        }
+    }
+
     pub fn cursors(&self, b: &DocumentBuffer) -> Vec<awareness::Cursor> {
         let Some(s) = &self.server else {
             return Vec::new();
@@ -983,7 +1002,7 @@ impl Collaboration {
                 }
                 Ok(Event::Presence(frame)) => server.presence.receive(Instant::now(), frame),
                 Ok(Event::Connected(link, sender, listing)) => {
-                    server.presence = Default::default();
+                    server.presence.forget_peers();
                     if !server.guest && server.invite.as_ref() != Some(&link) {
                         ctx.copy_text(link.clone());
                     }
@@ -998,7 +1017,7 @@ impl Collaboration {
                 }
                 Ok(Event::Offline) => {
                     server.link = None;
-                    server.presence = Default::default();
+                    server.presence.forget_peers();
                     self.error = Some(
                         "Reconnecting. Offline edits are in memory only and will be lost on exit.",
                     );
@@ -1052,7 +1071,7 @@ impl Collaboration {
                     // Keep an established session offline until the user stops it.
                     // Never silently fall back to local tree edits after a crash.
                     server.link = None;
-                    server.presence = Default::default();
+                    server.presence.forget_peers();
                     if !server.guest && server.invite.is_none() {
                         self.server = None;
                         self.copies.preflight = None;

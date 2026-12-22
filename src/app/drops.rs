@@ -163,7 +163,7 @@ fn dropped_files_become_latex() {
         text[..text.find("início").unwrap()].chars().count() + 6
     };
     let at = end(&app);
-    app.drop_files(&[picture.clone()], at, &ctx);
+    app.drop_files(std::slice::from_ref(&picture), at, &ctx);
     let text = app.active().rope().to_string();
     let copied = format!("{}/mapa ção.png", app.config.image_default_dir);
     assert!(

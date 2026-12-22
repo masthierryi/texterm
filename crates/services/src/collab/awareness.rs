@@ -72,7 +72,63 @@ impl Cursor {
     }
 }
 
+/// A line of the session chat. It travels as presence does: never saved, not
+/// part of any document, and skipped by versions that do not know it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChatLine {
+    pub chat: String,
+    pub display_name: String,
+    pub accent: [u8; 3],
+    /// Written here, or by another person.
+    #[serde(skip)]
+    pub is_mine: bool,
+}
+
+/// Characters of one line, and lines kept.
+pub const CHAT_LENGTH: usize = 220;
+const CHAT_LINES: usize = 300;
+
+impl ChatLine {
+    fn clean(mut self) -> Option<Self> {
+        let text = self.chat.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.chat = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(CHAT_LENGTH)
+            .collect();
+        self.display_name = author_name(&self.display_name);
+        (!self.chat.is_empty()).then_some(self)
+    }
+}
+
+/// Whether a text calls someone: `@Ana` or `@ana.souza` for Ana Souza.
+pub fn mentions(text: &str, name: &str) -> bool {
+    use crate::symbols::fold;
+    let name = fold(name);
+    let first = name
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let joined: Vec<String> = ["", ".", "_", "-"]
+        .iter()
+        .map(|mark| name.split_whitespace().collect::<Vec<_>>().join(mark))
+        .collect();
+    fold(text).split('@').skip(1).any(|call| {
+        let is_word = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-');
+        let called: String = call.chars().take_while(|c| is_word(*c)).collect();
+        let called = called.trim_end_matches(['.', '-']);
+        !called.is_empty()
+            && (called == first || called == "all" || joined.iter().any(|n| n == called))
+    })
+}
+
 pub fn relay(id: u64, mut frame: Frame) -> Option<Frame> {
+    if let Ok(line) = serde_json::from_slice::<ChatLine>(&frame.payload) {
+        frame.payload = serde_json::to_vec(&line.clean()?).ok()?;
+        frame.transfer_id = Some(id);
+        return Some(frame);
+    }
     let mut cursor: Cursor = serde_json::from_slice(&frame.payload).ok()?;
     cursor.display_name = author_name(&cursor.display_name);
     if cursor.file_id.as_ref().is_some_and(|k| k.len() > 128) {
@@ -94,6 +150,9 @@ pub fn departed(id: u64) -> Frame {
 pub struct Presence {
     last: Option<(Instant, Cursor)>,
     peers: HashMap<u64, (Instant, Cursor)>,
+    pub chat: Vec<ChatLine>,
+    /// Lines of other people since the chat was last on screen.
+    pub unread: usize,
 }
 impl Presence {
     pub fn update(
@@ -123,10 +182,54 @@ impl Presence {
         let Some(id) = frame.transfer_id else { return };
         if frame.payload.is_empty() {
             self.peers.remove(&id);
+        } else if let Ok(line) = serde_json::from_slice::<ChatLine>(&frame.payload) {
+            if let Some(line) = line.clean() {
+                self.unread += 1;
+                self.keep(line);
+            }
         } else if let Ok(mut c) = serde_json::from_slice::<Cursor>(&frame.payload) {
             c.display_name = author_name(&c.display_name);
             self.peers.insert(id, (now, c));
         }
+    }
+    /// The frame that sends a line to everyone else.
+    pub fn say(&mut self, text: &str, profile: &(String, [u8; 3])) -> Option<Frame> {
+        let line = ChatLine {
+            chat: text.to_owned(),
+            display_name: profile.0.clone(),
+            accent: profile.1,
+            is_mine: true,
+        }
+        .clean()?;
+        let payload = serde_json::to_vec(&line).ok()?;
+        self.keep(line);
+        Some(Frame {
+            kind: FrameKind::Awareness,
+            transfer_id: None,
+            payload,
+        })
+    }
+    fn keep(&mut self, line: ChatLine) {
+        if self.chat.len() >= CHAT_LINES {
+            self.chat.remove(0);
+        }
+        self.chat.push(line);
+    }
+    /// After a reconnection the people return, and the conversation stays.
+    pub fn forget_peers(&mut self) {
+        self.peers.clear();
+        self.last = None;
+    }
+    /// The names to call with `@`.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .peers
+            .values()
+            .map(|(_, c)| c.display_name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
     }
     pub fn expire(&mut self, now: Instant) {
         self.peers
@@ -234,4 +337,23 @@ fn throttled_presence_clamps_out_of_order_offsets_and_expires() {
     p.receive(now, frame);
     p.receive(now, departed(9));
     assert_eq!(p.count(), 1);
+}
+
+#[test]
+fn chat_lines_are_cleaned_relayed_and_not_confused_with_cursors() {
+    let profile = ("Ana Souza".to_owned(), [1, 2, 3]);
+    let mut ana = Presence::default();
+    assert!(ana.say(" \n ", &profile).is_none());
+    let long = format!("olá\n@José 😀 {}", "ã".repeat(900));
+    let frame = ana.say(&long, &profile).unwrap();
+    // The host accepts presence frames up to 1 KiB.
+    assert!(frame.payload.len() <= 1024, "{}", frame.payload.len());
+    let mut jose = Presence::default();
+    jose.receive(Instant::now(), relay(7, frame).unwrap());
+    assert_eq!((jose.chat.len(), jose.unread, jose.count()), (1, 1, 1));
+    assert!(jose.chat[0].chat.starts_with("olá @José 😀 ã") && !jose.chat[0].is_mine);
+    assert!(ana.chat[0].is_mine);
+    assert!(mentions(&jose.chat[0].chat, "José Lima") && !mentions(&jose.chat[0].chat, "Joana"));
+    assert!(mentions("veja, @ana.souza.", "Ana Souza") && mentions("@all", "Ana"));
+    assert!(!mentions("ana@site.org", "Ana"));
 }
