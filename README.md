@@ -16,12 +16,16 @@ texterm is a native Rust LaTeX editor for daily writing — from a full thesis t
 
 It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
 
+> **The core is going through a large change.** The development version splits the program into five crates and replaces the SyncTeX engine, the settings screen and the translations. History and contributors are kept. See the [changelog](CHANGELOG.md).
+
 **Alpha release: `0.2.0-alpha.3`.** Collaboration (`texterm serve`) is in development for `0.3.0` and is not in a tagged release yet. Interfaces, shortcuts, and configuration formats may change.
 
 ## Getting started
 
 - **`F11`** — cheatsheets (snippets, keybindings, interface & PDF)
 - **`Ctrl+P`** — go to anything: files, commands, sections and `\label`s of the whole project
+- **`Alt+S` `Alt+E` `Alt+T` `Alt+R`** — insert a symbol, an equation, a table or a reference
+- **Right-click** — spelling corrections, and *Show in the PDF*
 - **`F1`–`F4`** — UI and panes (project tree, menu bar, status bar, editor/PDF tabs)
 - **`F5`–`F7`** — LaTeX build (compile, Draft Run, problems)
 - **`F8`** — toggle PDF viewer
@@ -88,7 +92,7 @@ Fast Mode renders supported math, tables, subfigures, theorem-like environments,
 
 ### Embedded PDF viewer and SyncTeX
 
-PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click bidirectional word-level SyncTeX jumps between source and PDF, including across files and after unsaved edits.
+PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click jumps between source and PDF, word by word, including across files and after unsaved edits. Each page is read as a whole and paired with its source, so the tenth copy of a word leads to the tenth one. `hyperref` links work, and the PDF can have its own window.
 
 </td>
 <td valign="top" width="70%">
@@ -146,6 +150,10 @@ Features like AI chat/completion, Git integration, LaTeX assisting tools, and on
 <table>
 <tr>
   <td>
+
+### Writing tools
+
+Symbols found by meaning ("somatório", "not equal"), an equation builder with live preview, a table editor with merged cells that reads existing tables and spreadsheet rows, references from Crossref, arXiv, Zotero and the project, offline spell check in several languages, templates, and figures by drag and drop. The interface is in English and Portuguese; one file in `locales` adds a language.
 
 ### Out-of-source builds + Optimized compilation
     
@@ -267,13 +275,14 @@ Headless RAM is not GUI RAM: the 16.402 MiB figure excludes a `wgpu` window, GPU
 
 ## How this was built
 
-Development is AI-assisted, using GPT, Claude, and Gemini. The author reviews and tests the work; AI assistance is part of the development process, not a substitute for that review. You can also tell bugs and suggestion in Discussion github tab. I will see them all before first release.
+masthierryi created the program and leads it; the refactoring into crates and the tools above were written with Claude. Development is AI-assisted, using GPT, Claude, and Gemini. The author reviews and tests the work; AI assistance is part of the development process, not a substitute for that review. You can also tell bugs and suggestion in Discussion github tab. I will see them all before first release.
 
 ## Known Limitations (Alpha)
 
 - Linux and macOS are experimental; the reported integration and benchmark results are local Windows results.
 - Fast Mode previews supported constructs and does not replace a full TeX build for final output.
 - PDF viewing requires the PDFium runtime; source builds need a Rust toolchain and compilation needs external TeX tools.
+- The Zotero connection was tested against a mock server, and the Linux build only on Ubuntu 24.04 with TeX Live 2023.
 - AI and inline completion remain under development and testing. UI styles, keybindings, and TOML schemas may change.
 - Benchmarks describe the recorded `0.1.0` environment; extension versions and Copilot state were not recorded, limiting reproducibility.
 

@@ -17,6 +17,19 @@ Each crate uses only the ones above it, and re-exports them, so `crate::` paths 
 | `crates/interface` | Panels, dialogs, styles, the FAST preview, the PDF viewer. |
 | `src` | The program. `app.rs` runs each frame; `src/app/` holds one file per subject. |
 
+One file adds one thing:
+
+| To add | Create |
+| --- | --- |
+| A window of the Insert menu | A file in `crates/interface/src/ui/tools/` that implements `Panel`, and a line in `open` |
+| A symbol | A line in `crates/core/data/symbols.txt` |
+| A template | A `.tex` file in `crates/interface/data/templates/`, and its name in `SHIPPED` |
+| A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
+| An interface style | A file in `crates/interface/src/ui/styles/`, or a `.toml` in the user's `styles` folder |
+
+Texts: write English and show it through `tr("…")`; a test fails when Portuguese lacks it.
+Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX. Run it before and after touching either.
+
 Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing"))]`.
 
 ## Definition of Done

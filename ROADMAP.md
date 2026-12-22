@@ -25,7 +25,8 @@
 - [x] Bibliography rendering
 - [x] Equation numbering from `\label`
 - [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
-- [ ] Fast Mode rendered symbol preview in autocomplete (symbol + snippet preview + search by name/synonym)
+- [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
+- [ ] Snippet preview in autocomplete
 
 ## Build pipeline
 
@@ -47,38 +48,45 @@
 - [x] Theme-synced duotone recoloring and transparency
 - [x] Double-click bidirectional word-level SyncTeX
 - [x] Background page prefetching
-- [ ] PDF viewer in a separate window (multi-monitor)
+- [x] PDF viewer in a separate window (multi-monitor)
+- [x] One word-alignment engine for both SyncTeX directions, measured against real TeX
+- [x] Clickable `hyperref` links (`Alt+Left` goes back)
 
 ## Project tools
 
 - [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
 - [x] Version History modal (`File -> Version History...`)
-- [ ] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
-- [ ] Table generator (including merged cells)
-- [ ] Equation generator / visual equation builder
-- [ ] Offline spell and grammar check (lazy-loaded dictionaries, multi-language)
-- [ ] Symbol palette (view over the same symbol/snippet database as autocomplete)
+- [x] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
+- [x] Table generator (including merged cells; reads an existing table and spreadsheet rows)
+- [x] Equation generator / visual equation builder
+- [x] Offline spell check (lazy-loaded dictionaries, multi-language)
+- [ ] Offline grammar check
+- [x] Symbol palette (view over the same symbol/snippet database as autocomplete)
 
 ## Modules
 
 - [x] AI Chat (`F9`): opt-in, off by default, local Ollama, zero telemetry
-- [ ] AI inline completion: using the same API from AI chat.
+- [ ] AI inline completion: the same API as the chat is in place; needs testing with real models
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
 - [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
-- [ ] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
-- [ ] At-mention in comments (collaborator notification)
+- [x] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
+- [x] At-mention in comments and chat; new comments and replies are announced
 - [ ] SQLite persistence for collaboration sessions
-- [ ] Zotero integration (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3 sync)
-- [ ] Literature / BibTeX tools (arXiv, Crossref, Semantic Scholar search; automated BibTeX formatting)
-- [ ] Templates gallery
-- [ ] Typst FAST mode and PDF compiler
-- [ ] Markdown FAST mode and PDF compiler (with simplified CSS formatting)
+- [x] Zotero search (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3). Tested against a mock server only
+- [ ] Zotero library sync
+- [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
+- [ ] Semantic Scholar search
+- [x] Templates gallery (11 templates; a file or folder in `templates` adds one)
+- [x] Typst PDF compiler (external `typst`), with word jumps
+- [ ] Typst FAST mode
+- [x] Markdown PDF compiler (external `pandoc`), with word jumps
+- [ ] Markdown FAST mode (with simplified CSS formatting)
 
 ## Platform and distribution
 
 - [x] Windows x64 tested
-- [ ] Linux verified matrix
+- [ ] Linux verified matrix (all TeX tests but one passed on Ubuntu 24.04 with TeX Live 2023; no manual test on a real desktop)
 - [ ] macOS verified matrix
 - [ ] Code signing (SmartScreen)
 
