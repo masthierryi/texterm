@@ -679,6 +679,9 @@ impl DocumentBuffer {
                 return;
             }
         }
+        if self.kind == BufferKind::Tex && !self.selected().is_empty() && self.surround(text) {
+            return;
+        }
         let word = config.undo_grouping == crate::config::UndoGrouping::Smart
             && text.chars().count() == 1
             && text.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -695,6 +698,37 @@ impl DocumentBuffer {
         self.insert_edit(text, width, join);
         self.typing = (word && (config.editor_mode != "vim" || replacing || join))
             .then_some((self.cursor, now));
+    }
+
+    /// Typing a bracket or `$` over a selection wraps it. The closing brackets
+    /// grow with the contents in math: `\\left( … \\right)`.
+    fn surround(&mut self, typed: &str) -> bool {
+        let (open, close) = match typed {
+            "(" => ("(", ")"),
+            "[" => ("[", "]"),
+            "{" => ("{", "}"),
+            "$" => ("$", "$"),
+            ")" | "]" | "}" => {
+                let start = self.selected().start;
+                let is_math = crate::snippets::context::eval_context("math()", &self.rope, start);
+                match (typed, is_math) {
+                    (")", true) => ("\\left(", "\\right)"),
+                    ("]", true) => ("\\left[", "\\right]"),
+                    ("}", true) => ("\\left\\{", "\\right\\}"),
+                    (")", false) => ("(", ")"),
+                    ("]", false) => ("[", "]"),
+                    _ => ("{", "}"),
+                }
+            }
+            _ => return false,
+        };
+        let range = self.selected();
+        let inside = self.rope.slice(range.clone()).to_string();
+        self.replace(range.clone(), &format!("{open}{inside}{close}"));
+        let start = range.start + open.chars().count();
+        self.move_to(start, false);
+        self.move_to(start + range.len(), true);
+        true
     }
 
     fn selected_lines(&self) -> (usize, usize) {
@@ -1168,4 +1202,28 @@ fn reverse_selection_indent_move_comment_and_undo() {
     assert_eq!(b.rope.to_string(), "c\r\nα\r\n  b");
     b.undo();
     assert_eq!(b.rope.to_string(), "α\r\n  b\r\nc");
+}
+
+#[test]
+fn typed_brackets_wrap_the_selection() {
+    let config = crate::config::Config::default();
+    for (text, typed, expected) in [
+        ("ação 😀 fim", "(", "ação (😀) fim"),
+        ("ação 😀 fim", "$", "ação $😀$ fim"),
+        ("ação 😀 fim", "}", "ação {😀} fim"),
+        ("$xaç 😀 y$", ")", "$xaç \\left(😀\\right) y$"),
+        ("$xaç 😀 y$", "}", "$xaç \\left\\{😀\\right\\} y$"),
+        ("ação 😀 fim", "x", "ação x fim"),
+    ] {
+        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        b.move_to(5, false);
+        b.move_to(6, true);
+        b.type_text(typed, &config);
+        assert_eq!(b.rope().to_string(), expected);
+        if typed != "x" {
+            assert_eq!(b.rope().slice(b.selected()).to_string(), "😀");
+            b.undo();
+            assert_eq!(b.rope().to_string(), text);
+        }
+    }
 }

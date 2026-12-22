@@ -1058,6 +1058,9 @@ impl Texterm {
             self.reveal_cursor = true;
             return Continue(consumed);
         }
+        if inserting && self.move_on_screen(event) {
+            return Continue(true);
+        }
         let handler: &mut dyn KeyHandler = if vim {
             &mut self.vim
         } else {

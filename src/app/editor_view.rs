@@ -518,6 +518,11 @@ impl Texterm {
                         }
                     }
                 }
+                self.rows = self.config.word_wrap.then(|| rows::Rows {
+                    text: buffer.rope().clone(),
+                    galley: output.galley.clone(),
+                    view: view.clone(),
+                });
                 spelling::paint_wrong(
                     ui.painter(),
                     &output,
