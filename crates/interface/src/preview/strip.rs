@@ -168,6 +168,7 @@ impl Strip {
         c: &Config,
         s: &Strings,
         margin: egui::Margin,
+        chosen: Option<f32>,
     ) -> Option<egui::Rect> {
         let now = Instant::now();
         let visible = self.update(b, now);
@@ -180,13 +181,13 @@ impl Strip {
         }
         let (_, card) = self.current.as_mut()?;
         let width = (ui.available_width() - 32.).max(1.);
-        self.preview.measure(
-            ui,
-            std::slice::from_mut(card),
-            &style(c, s),
-            width,
-            c.editor_font_size * 1.35,
-        );
+        // A higher strip is there to read better: the text grows with it.
+        let row = c.editor_font_size * 1.35;
+        let zoom = chosen.map_or(1., |height| (height / (row * 3.)).clamp(1., 1.8));
+        let mut style = style(c, s);
+        style.font.size *= zoom;
+        self.preview
+            .measure(ui, std::slice::from_mut(card), &style, width, row * zoom);
         let height = (card.height + 6.).clamp(22., 132.);
         let height = height.min(ui.available_height() * 0.3);
         if height < 20. {
@@ -195,6 +196,11 @@ impl Strip {
         // A framed pane needs air inside its rounded corners.
         let air = if margin == egui::Margin::ZERO { 0 } else { 6 };
         let height = height + margin.sum().y + 2. * f32::from(air);
+        // The height that the person dragged it to comes first.
+        let height = chosen.map_or(height, |chosen| {
+            let most = (ui.available_height() - 160.).max(height);
+            chosen.min(most)
+        });
         let panel = egui::Panel::bottom("live_preview_strip")
             .exact_size(height)
             .resizable(false)

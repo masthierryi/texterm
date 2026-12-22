@@ -161,14 +161,17 @@ impl Texterm {
                     && !dropup_open
                     && self.buffers[self.active].kind == BufferKind::Tex
                 {
+                    let bounds = ui.available_rect_before_wrap();
                     let strip = self.live_strip.show(
                         ui,
                         &self.buffers[self.active],
                         &self.config,
                         &self.strings,
                         panes.margin(),
+                        self.project.splits.strip_height,
                     );
                     if let Some(rect) = strip {
+                        panes.dividers.push(Divider::strip(bounds, rect.height()));
                         panes.add(rect, true);
                     }
                 }
