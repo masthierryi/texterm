@@ -20,12 +20,32 @@ impl Texterm {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
         }
+        if !self.save_all() {
+            return;
+        }
         self.resolve_document();
         let Some(path) = self.build_path() else {
             return;
         };
         self.queued_compile = None;
         self.run_recipe(ctx, path, mode, recipe, false);
+    }
+
+    /// Writes every edited file of the project before compiling it. `false`
+    /// when one of them needs an answer first.
+    fn save_all(&mut self) -> bool {
+        for index in 0..self.buffers.len() {
+            let buffer = &self.buffers[index];
+            // The host of a session writes the shared files by itself.
+            let is_mine = buffer
+                .path
+                .as_deref()
+                .is_some_and(|path| !self.collaboration.owns(path));
+            if buffer.dirty && is_mine && !buffer.review_snapshot && !self.save(index) {
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
@@ -120,11 +140,18 @@ impl Texterm {
                 .push_str("Compiling saved files. Unsaved edits are excluded.\n");
         }
         self.build_summary.clear();
-        let mut job = self.config.clone();
-        let one_shot = recipe.is_some();
         if let Some(name) = recipe {
-            job.active_recipe = name;
+            // Picking a recipe also makes it the one of the next runs.
+            let mut config = self.config.clone();
+            config.choose_recipe(&name);
+            if let Some(draft) = &mut self.settings {
+                draft.choose_recipe(&name);
+            }
+            self.persist(config, ctx);
         }
+        let mut job = self.config.clone();
+        let is_auto = job.active_recipe == config::AUTO_RECIPE;
+        crate::compiler::detect::settle(&mut job, &path);
         let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
         if automatic && self.collaboration.running() {
@@ -133,7 +160,7 @@ impl Texterm {
         let control = runner::Control::default();
         let started = std::time::Instant::now();
         let result = runner::start(ctx, &job, cache, control.clone(), automatic);
-        if !automatic && !one_shot && selected != self.config.last_used_recipe {
+        if !automatic && !is_auto && selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
             if let Some(draft) = &mut self.settings {
                 draft.last_used_recipe = selected.clone();

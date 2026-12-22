@@ -92,45 +92,14 @@ pub(super) fn hide_project_copy(output: &Path, inputs: &Inputs, source: &Path) -
     Ok(())
 }
 
-pub(super) fn preflight(output: &Path, tool: &str, optional: bool) -> io::Result<bool> {
-    let bcf = output.with_extension("bcf");
-    let aux = output.with_extension("aux");
-    let has_control = bcf.is_file();
-    if tool == "biber" && has_control {
-        return Ok(true);
+/// The program this document needs, whatever the recipe says. `None` when it
+/// has no bibliography.
+pub(super) fn backend(output: &Path) -> io::Result<Option<&'static str>> {
+    if output.with_extension("bcf").is_file() {
+        return Ok(Some("biber"));
     }
-    let has_data = has_bibdata(&aux)?;
-    let reason = match tool {
-        "biber" if has_data => {
-            format!(
-                "Missing {}. Found \\bibdata in {} or an included auxiliary file. Use a BibTeX recipe instead of Biber.",
-                bcf.display(),
-                aux.display()
-            )
-        }
-        "biber" if optional => return Ok(false),
-        "biber" => {
-            format!(
-                "Missing {}. Run LaTeX with biblatex (backend=biber) before Biber.",
-                bcf.display()
-            )
-        }
-        "bibtex" if !has_data && has_control => {
-            format!(
-                "Found {} but no \\bibdata in {}. Use a Biber recipe instead of BibTeX.",
-                bcf.display(),
-                aux.display()
-            )
-        }
-        "bibtex" if !has_data => {
-            format!(
-                "Missing \\bibdata in {}. Run LaTeX with \\bibliography and \\bibliographystyle before BibTeX.",
-                aux.display()
-            )
-        }
-        _ => return Ok(true),
-    };
-    Err(io::Error::new(io::ErrorKind::InvalidData, reason))
+    let has_data = has_bibdata(&output.with_extension("aux"))?;
+    Ok(has_data.then_some("bibtex"))
 }
 
 // A .bcf records the names of databases, not their contents. Reuse only a
@@ -170,37 +139,14 @@ pub(super) fn fingerprint(cache: &Cache) -> io::Result<Option<String>> {
 }
 
 #[test]
-fn check_control_files_before_skipping_or_launching_a_backend() {
+fn the_control_files_name_the_program() {
     let temp = tempfile::tempdir().unwrap();
     let job = temp.path().join("ç ã é 🧪.tex");
-    assert!(!preflight(&job, "biber", true).unwrap());
-    assert!(
-        preflight(&job, "biber", false)
-            .unwrap_err()
-            .to_string()
-            .contains("backend=biber")
-    );
-    assert!(
-        preflight(&job, "bibtex", false)
-            .unwrap_err()
-            .to_string()
-            .contains(r"\bibliography")
-    );
-    fs::write(job.with_extension("aux"), "\\relax\n\\bibdata{refs}\n").unwrap();
-    assert!(preflight(&job, "bibtex", false).unwrap());
-    assert!(
-        preflight(&job, "biber", true)
-            .unwrap_err()
-            .to_string()
-            .contains("BibTeX recipe")
-    );
+    assert_eq!(backend(&job).unwrap(), None);
     fs::write(job.with_extension("aux"), "\\relax\n").unwrap();
+    assert_eq!(backend(&job).unwrap(), None);
+    fs::write(job.with_extension("aux"), "\\relax\n\\bibdata{refs}\n").unwrap();
+    assert_eq!(backend(&job).unwrap(), Some("bibtex"));
     fs::write(job.with_extension("bcf"), "control").unwrap();
-    assert!(
-        preflight(&job, "bibtex", false)
-            .unwrap_err()
-            .to_string()
-            .contains("Biber recipe")
-    );
-    assert!(preflight(&job, "biber", true).unwrap());
+    assert_eq!(backend(&job).unwrap(), Some("biber"));
 }

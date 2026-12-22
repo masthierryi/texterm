@@ -382,6 +382,7 @@ impl Texterm {
         let split = Divider::problems(bounds, &self.config, self.project.splits);
         panes.dividers.push(split);
         let main = self.build_path();
+        let mut hide_user = self.config.log_hide_user;
         let panel = egui::Panel::bottom("problems")
             .resizable(false)
             .show_separator_line(false)
@@ -403,12 +404,18 @@ impl Texterm {
                     &self.strings,
                     &self.config,
                     &mut self.compiler_tab,
+                    &mut hide_user,
                     (&self.build_log, &self.build_summary),
                     main.as_deref().and_then(Path::parent),
                 )
             });
         panes.add(panel.response.rect.intersect(bounds), true);
         let (close, jump) = panel.inner;
+        if hide_user != self.config.log_hide_user {
+            let mut config = self.config.clone();
+            config.log_hide_user = hide_user;
+            self.persist(config, ctx);
+        }
         if close {
             self.action(Action::Problems, ctx)
         }

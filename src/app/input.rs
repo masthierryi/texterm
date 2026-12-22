@@ -863,6 +863,20 @@ impl Texterm {
         pdf_focused: bool,
     ) -> ControlFlow<bool, bool> {
         let mut consumed = false;
+        // Text selected in the log or in a message: egui copies it by itself.
+        // Going back to typing forgets that selection.
+        let labels = ctx.plugin::<egui::text_selection::LabelSelectionState>();
+        let mut labels = labels.lock();
+        if labels.has_selection() {
+            match event {
+                Event::Copy => return Continue(false),
+                Event::Key { pressed: true, .. } | Event::Text(_) if focused => {
+                    labels.clear_selection();
+                }
+                _ => {}
+            }
+        }
+        drop(labels);
         if focused
             && let Event::Key {
                 key: Key::ArrowUp | Key::ArrowDown,

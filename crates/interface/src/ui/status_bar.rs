@@ -175,9 +175,24 @@ pub fn recipe_menu(
                         chosen = Some(CompileOnSave);
                     }
                     super::widgets::divider(ui);
-                    let current = &c.selected_recipe().name;
+                    let is_auto = c.active_recipe == crate::config::AUTO_RECIPE;
+                    let automatic = super::widgets::option_row(
+                        ui,
+                        "Automatic",
+                        is_auto,
+                        None,
+                        None,
+                    )
+                    .on_hover_text(crate::i18n::tr(
+                        "Reads the document to choose the engine and the bibliography program.",
+                    ));
+                    if automatic.clicked() {
+                        recipe = Some(crate::config::AUTO_RECIPE.into());
+                        ui.close();
+                    }
+                    let current = c.recipe_label();
                     for entry in &c.recipes {
-                        let is_current = entry.name == *current;
+                        let is_current = !is_auto && entry.name == current;
                         let row =
                             super::widgets::option_row(ui, &entry.name, is_current, None, None);
                         if row.clicked() {
@@ -378,7 +393,7 @@ pub fn actions(
                     format!(
                         "{}\n{}{}",
                         tip(action, action.label(s)),
-                        c.selected_recipe().name,
+                        c.recipe_label(),
                         if c.auto_compile_on_save {
                             format!("\n✓ {}", s.compile_on_save)
                         } else {
