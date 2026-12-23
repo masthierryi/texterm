@@ -113,6 +113,7 @@ impl Tab {
         messages.push(user.clone());
         let client = ai::Client::new(c, &self.history.model);
         let strings = s.clone();
+        let format = b.format();
         let (tx, deltas) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
@@ -122,7 +123,8 @@ impl Tab {
             let last = messages.last_mut().unwrap();
             ai::attach(root.as_deref(), last, &strings)?;
             if let Some((rope, range)) = context {
-                last.content.push_str("\n\nActive LaTeX file:\n");
+                last.content
+                    .push_str(&format!("\n\nOpen file, in {}:\n", format.name()));
                 last.content.push_str(&rope.slice(range).to_string());
             }
             let truncated = std::mem::take(&mut last.truncated);

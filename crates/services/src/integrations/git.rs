@@ -865,7 +865,7 @@ impl Runner<'_> {
                     .split('/')
                     .any(|part| part.eq_ignore_ascii_case(".texterm"))
         }) {
-            return Err("Exclude legacy .texterm/ metadata before syncing. Use the LaTeX file rules or review tracked files in Advanced mode.".into());
+            return Err("Exclude legacy .texterm/ metadata before syncing. Use the project rules or review tracked files in Advanced mode.".into());
         }
         if repo.warnings != approved.warnings {
             return Err("Review generated or large files before syncing.".into());
@@ -1409,7 +1409,7 @@ fn execute(root: PathBuf, job: Job, s: Strings, access: Access) -> Result<Update
             let notice = match job {
                 Job::Commit(_) => Some("Committed staged changes locally."),
                 Job::AddRemote(_) => Some("Added origin."),
-                Job::Setup(_) => Some("LaTeX rules checked. Review the files before committing."),
+                Job::Setup(_) => Some("Project rules checked. Review the files before committing."),
                 Job::Init => Some("Initialized main."),
                 _ => outcome.map(SyncOutcome::label),
             };

@@ -294,7 +294,7 @@ struct MissingInput;
 
 impl std::fmt::Display for MissingInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LaTeX input file not found")
+        f.write_str("A file of the document was not found")
     }
 }
 impl std::error::Error for MissingInput {}

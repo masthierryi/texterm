@@ -638,7 +638,9 @@ impl Composer<'_> {
                                 widgets::choice_button(ui, c, context, span.is_some())
                             })
                             .inner
-                            .on_hover_text(tr("Include selection or nearby LaTeX lines"))
+                            .on_hover_text(tr(
+                                "Include the selection or the lines around the cursor",
+                            ))
                             .clicked()
                         {
                             tab.draft.include_context = Some(span.is_none());
@@ -973,7 +975,7 @@ fn conversation(
         let height = styles::active(c).row_height(c);
         ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
         ui.vertical_centered(|ui| {
-            ui.strong(tr("Ask about your LaTeX project"));
+            ui.strong(tr("Ask about your project"));
             ui.weak(tr("Chat runs against your configured server. Attach files with @ or reference a selection."));
         });
         return (None, None);
