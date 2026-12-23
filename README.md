@@ -14,13 +14,11 @@
 
 
 > [!WARNING] 
-> The program is undergoing a major change to its core code locally; please refrain from submitting PR or commits until this notice is removed. Thx.
+> **The core is going through a large change.** The development version splits the program into five crates and replaces the SyncTeX engine, the settings screen and the translations. History and contributors are kept. See the [changelog](CHANGELOG.md).
 
 texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level improved (V2) **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
 
 It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
-
-> **The core is going through a large change.** The development version splits the program into five crates and replaces the SyncTeX engine, the settings screen and the translations. History and contributors are kept. See the [changelog](CHANGELOG.md).
 
 **Alpha release: `0.2.0-alpha.3`.** Collaboration (`texterm serve`) is in development for `0.3.0` and is not in a tagged release yet. Interfaces, shortcuts, and configuration formats may change.
 
