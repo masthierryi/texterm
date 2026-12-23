@@ -79,7 +79,7 @@ fn inline_pill_changes_real_setting_in_both_styles() {
         for label in [
             "@ Attach file",
             "context",
-            "Ask about your LaTeX project",
+            "Ask about your project",
             "Shift",
         ] {
             draw(&ctx, &mut panel, &c, 202., vec![], label);

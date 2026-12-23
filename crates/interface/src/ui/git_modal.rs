@@ -410,9 +410,9 @@ fn setup_rules(ui: &mut Ui, git: &Git, c: &Config, access: &Access, job: &mut Op
                     ui,
                     c,
                     if narrow {
-                        "Add LaTeX rules"
+                        "Add project rules"
                     } else {
-                        "Add LaTeX .gitignore / .gitattributes"
+                        "Add .gitignore / .gitattributes"
                     },
                 )
             })

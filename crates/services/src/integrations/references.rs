@@ -96,11 +96,7 @@ fn get(url: &str, query: &[(&str, &str)], zotero_key: Option<&str>) -> Result<St
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(20))
-            .user_agent(concat!(
-                "texterm/",
-                env!("CARGO_PKG_VERSION"),
-                " (LaTeX editor)"
-            ))
+            .user_agent(concat!("texterm/", env!("CARGO_PKG_VERSION")))
             .build()
     });
     let mut request = AGENT.get(url).query_pairs(query.iter().copied());

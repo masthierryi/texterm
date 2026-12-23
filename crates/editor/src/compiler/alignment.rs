@@ -134,9 +134,15 @@ pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
     let chars: Vec<char> = text.chars().collect();
     let mut is_hidden = vec![false; chars.len()];
     for range in crate::editor::syntax::not_prose(&chars, format) {
-        // Quoted code and formulas do go to the paper.
-        if !matches!(chars[range.start], '`' | '~' | '$') {
-            is_hidden[range].fill(true);
+        // Quoted code and formulas do go to the paper, and so does what is in
+        // the header of Markdown and between the quotes of Typst: the title.
+        let is_header = range.start == 0 && chars[0] == '-';
+        if !matches!(chars[range.start], '`' | '~' | '$') && !is_header {
+            is_hidden[range.clone()].fill(true);
+        }
+        let mut quotes = range.filter(|i| chars[*i] == '"' && format == Format::Typst);
+        while let (Some(open), Some(close)) = (quotes.next(), quotes.next()) {
+            is_hidden[open..close].fill(false);
         }
     }
     let mut words = Vec::new();
@@ -156,7 +162,7 @@ pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
                 text: symbols::fold(&word),
                 is_title,
                 stream: 0,
-                order: 0,
+                order: words.len(),
             });
             line_start = false;
             continue;
@@ -676,7 +682,9 @@ mod tests {
     #[test]
     fn words_of_typst_and_markdown() {
         let words = |text, format| -> Vec<(String, usize, bool)> {
-            let words = words_of(text, format).into_iter();
+            let words = words_of(text, format);
+            assert!(words.is_sorted_by(|a, b| a.order < b.order));
+            let words = words.into_iter();
             words.map(|w| (w.text, w.line, w.is_title)).collect()
         };
         let text = "#set page(width: 5cm)\n= Ação já\n100% certo `raw` // não\n";

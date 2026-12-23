@@ -835,7 +835,7 @@ interface_texts! {
     move_up = "Move lines up";
     move_down = "Move lines down";
     app_title = "texterm";
-    untitled = "Untitled.tex";
+    untitled = "Untitled";
     file_menu = "File";
     edit_menu = "Edit";
     view_menu = "View";

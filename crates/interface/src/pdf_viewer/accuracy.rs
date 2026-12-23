@@ -1,17 +1,31 @@
-//! Measures the jumps against real TeX. Each document is compiled twice: as it
+//! Measures the jumps against real programs. `.typ` and `.md` have no map: there
+//! only the text of the pages tells where a word came from. Each document is compiled twice: as it
 //! is, and with every source word painted in a color of its own. The colors in
 //! the second PDF tell which source word is behind each word of the first one.
 use super::{pdfium, selection::read_words};
 use crate::compiler::{
-    alignment::{PrintedWord, source_words},
+    alignment::{PrintedWord, source_words, words_of},
     synctex::Index,
 };
+use crate::format::Format;
 use pdfium_render::prelude::*;
 use std::{collections::HashMap, ops::Range, path::Path, process::Command, sync::Arc};
 
 /// Words that can be wrapped in a color command without changing the page.
-fn paintable(text: &str) -> Vec<Range<usize>> {
+fn paintable(text: &str, format: Format) -> Vec<Range<usize>> {
     let chars: Vec<char> = text.chars().collect();
+    if format != Format::Latex {
+        let code = crate::editor::syntax::not_prose(&chars, format);
+        let is_prose = |r: &Range<usize>| {
+            let is_glued = |c: Option<&char>| c.is_some_and(|c| "@:/=_^#<-.".contains(*c));
+            !code
+                .iter()
+                .any(|code| code.start < r.end && r.start < code.end)
+                && !is_glued(r.start.checked_sub(1).and_then(|i| chars.get(i)))
+        };
+        let words = words_of(text, format).into_iter().map(|word| word.chars);
+        return words.filter(is_prose).collect();
+    }
     let begin = text
         .find("\\begin{document}")
         .map(|b| text[..b].chars().count());
@@ -78,6 +92,35 @@ fn paintable(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+fn paint(word: &str, [r, g, b]: [usize; 3], format: Format) -> String {
+    match format {
+        Format::Typst => format!("#text(fill: rgb({r}, {g}, {b}))[{word}];"),
+        Format::Markdown => format!("\\textcolor[RGB]{{{r},{g},{b}}}{{{word}}}"),
+        _ => format!("{{\\paint{{{r}}}{{{g}}}{{{b}}}{word}}}"),
+    }
+}
+
+fn compile_as(dir: &Path, file: &Path) -> bool {
+    let name = file.file_stem().unwrap().to_str().unwrap();
+    let mut command = match Format::of(file) {
+        Format::Typst => {
+            let mut typst = Command::new("typst");
+            typst.arg("compile").arg(file);
+            typst
+        }
+        Format::Markdown => {
+            let mut pandoc = Command::new("pandoc");
+            pandoc.arg(file).args(["--pdf-engine=lualatex", "-o"]);
+            pandoc.arg(format!("{name}.pdf")).env("LC_ALL", "C.UTF-8");
+            pandoc.args(["-V", "header-includes=\\usepackage{xcolor}"]);
+            pandoc
+        }
+        _ => return compile(dir, name),
+    };
+    let done = command.current_dir(dir).output();
+    done.is_ok_and(|done| done.status.success())
+}
+
 fn compile(dir: &Path, name: &str) -> bool {
     for _ in 0..2 {
         let _ = Command::new("pdflatex")
@@ -106,7 +149,7 @@ impl Score {
 }
 
 #[test]
-#[ignore = "Requires pdfLaTeX with babel and abntex2, and Pdfium"]
+#[ignore = "Requires pdfLaTeX with babel and abntex2, Typst, Pandoc and Pdfium"]
 fn jumps_find_the_exact_word() {
     let corpus = std::env::var_os("SYNC_CORPUS").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sync"),
@@ -123,7 +166,8 @@ fn jumps_find_the_exact_word() {
         let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
         let raw = std::fs::read_to_string(&path).unwrap();
         let text = crate::line_endings::normalize_source_lf(&raw).0;
-        let words = paintable(&text);
+        let format = Format::of(&path);
+        let words = paintable(&text, format);
         if words.is_empty() {
             continue;
         }
@@ -138,10 +182,10 @@ fn jumps_find_the_exact_word() {
         let mut at = 0;
         for (id, word) in words.iter().enumerate() {
             let n = id + 1;
-            let [r, g, b] = [n % 50, n / 50 % 50, n / 2500 % 50].map(|v| v * 5);
+            let color = [n % 50, n / 50 % 50, n / 2500 % 50].map(|v| v * 5);
             colored.extend(&chars[at..word.start]);
             let body: String = chars[word.clone()].iter().collect();
-            colored += &format!("{{\\paint{{{r}}}{{{g}}}{{{b}}}{body}}}");
+            colored += &paint(&body, color, format);
             at = word.end;
         }
         colored.extend(&chars[at..]);
@@ -150,16 +194,22 @@ fn jumps_find_the_exact_word() {
             "\\usepackage{xcolor}\\protected\\def\\paint#1#2#3{\\color[RGB]{#1,#2,#3}}\n\\begin{document}",
             1,
         );
-        std::fs::write(painted.path().join(format!("{name}.tex")), colored).unwrap();
-        if !compile(plain.path(), &name) || !compile(painted.path(), &name) {
+        let file = path.file_name().unwrap();
+        std::fs::write(painted.path().join(file), colored).unwrap();
+        let [is_plain, is_painted] =
+            [&plain, &painted].map(|dir| compile_as(dir.path(), Path::new(file)));
+        if !is_plain || !is_painted {
             println!("{name:12} did not compile");
             if std::env::var_os("SYNC_KEEP").is_some() {
                 println!("  kept in {:?} {:?}", plain.keep(), painted.keep());
             }
             continue;
         }
-        let main = plain.path().join(format!("{name}.tex"));
-        let index = Index::load(&main, None, None).unwrap();
+        let main = plain.path().join(file);
+        let index = match format {
+            Format::Latex => Index::load(&main, None, None).unwrap(),
+            _ => Index::without_map([(main.clone(), text.clone())]),
+        };
         let pdf = |dir: &Path| {
             let file = dir.join(format!("{name}.pdf"));
             pdfium().unwrap().load_pdf_from_file(&file, None).unwrap()
@@ -256,7 +306,8 @@ fn jumps_find_the_exact_word() {
             let wanted = index.pages_for(&main, line_of(word.start));
             let read: Vec<_> = pages
                 .iter()
-                .filter(|p| wanted.contains(&p.0))
+                // Without a map, any page may have it.
+                .filter(|p| wanted.is_empty() || wanted.contains(&p.0))
                 .cloned()
                 .collect();
             if let Some(found) = index.print_of(&main, word.start + 1, &read) {
@@ -269,6 +320,10 @@ fn jumps_find_the_exact_word() {
                     .iter()
                     .map(bounds)
                     .any(|(p, r)| p == found.page && (r.center().y - found.point.y).abs() < 6.);
+                if !hit && std::env::var_os("SYNC_MISSES").is_some() {
+                    let body: String = chars[word.clone()].iter().collect();
+                    println!("  lost {body:?} p{} {:?}", found.page, found.point);
+                }
                 score[1].exact += usize::from(hit);
                 score[1].line += usize::from(near);
             }
@@ -341,7 +396,7 @@ fn words_are_paired_without_any_map() {
         .load_pdf_from_file(&source.with_extension("pdf"), None)
         .unwrap();
     let index = Index::without_map([(source.clone(), text.clone())]);
-    let words = source_words(&text);
+    let words = words_of(&text, Format::Typst);
     let mut next = 0;
     let (mut right, mut all) = (0, 0);
     for page in 0..pdf.pages().len() as usize {
@@ -355,5 +410,5 @@ fn words_are_paired_without_any_map() {
         }
     }
     println!("{right} of {all} words without a map");
-    assert_eq!(all, words.len());
+    assert_eq!((all, right), (words.len(), words.len()));
 }

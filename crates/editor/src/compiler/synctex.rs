@@ -514,7 +514,7 @@ impl Index {
         let mut best: Option<((bool, usize, f32), Destination)> = None;
         for (page, printed) in pages {
             let paired = self.pair(*page, printed);
-            for (word, place) in printed.iter().zip(&paired.places) {
+            for (i, (word, place)) in printed.iter().zip(&paired.places).enumerate() {
                 let Some(place) = place.as_ref().filter(|p| p.document == document) else {
                     continue;
                 };
@@ -525,7 +525,15 @@ impl Index {
                     .iter()
                     .filter(|n| n.page == *page && n.line == line);
                 // On a slide shown in steps, the first one with the word.
-                let distance = if is_hit && !is_slide {
+                let distance = if is_hit && self.nodes.is_empty() {
+                    // Without a map, the copy among the words around it.
+                    let around = i.saturating_sub(4)..(i + 5).min(printed.len());
+                    let around = paired.places[around].iter().flatten();
+                    let is_near = |p: &&alignment::Place| {
+                        p.document == document && p.chars.start.abs_diff(position) < 100
+                    };
+                    -(around.filter(is_near).count() as f32)
+                } else if is_hit && !is_slide {
                     boxes
                         .map(|n| (n.point - word.bounds.left_bottom()).length())
                         .fold(f32::MAX, f32::min)

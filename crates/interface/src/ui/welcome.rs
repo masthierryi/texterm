@@ -145,12 +145,12 @@ fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     row(ui, &mut |ui| {
         tag(ui, c, tr("FAST"), p.accent, false);
         ui.label(tr(
-            "Renders math, tables, figures and structure in place — no TeX.",
+            "Shows formulas, tables, figures and structure in the text itself, without compiling.",
         ));
     });
     row(ui, &mut |ui| {
         tag(ui, c, tr("COMPILE"), p.accent, false);
-        ui.label(tr("Standard LaTeX compilation"));
+        ui.label(tr("Makes the PDF of the document"));
     });
     row(ui, &mut |ui| shortcut(ui, &chord(Compile), &s.compile));
     row(ui, &mut |ui| {
