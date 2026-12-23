@@ -1,5 +1,6 @@
 //! The PDF pane.
 use super::*;
+use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
 
 impl Texterm {
     pub(super) fn viewed_revision(
@@ -58,66 +59,118 @@ impl Texterm {
             .map(|p| p.with_extension("pdf"))
     }
 
-    pub(super) fn pdf_pane(&mut self, ui: &mut Ui, status_height: f32) -> Rect {
+    pub(super) fn pdf_scene(&mut self, row_height: f32) -> Scene {
+        let main = self.build_path();
+        Scene {
+            built: main.as_deref().map(|main| {
+                self.viewed_revision(main)
+                    .map_or_else(|| main.with_extension("pdf"), |revision| revision.pdf())
+            }),
+            compiled: self.compiled_tab(),
+            overlay: self.collaboration.overlay(&self.buffers).map(str::to_owned),
+            main,
+            row_height,
+        }
+    }
+
+    /// The viewer beside the text.
+    pub(super) fn pdf_pane(&mut self, ui: &mut Ui, row_height: f32) -> Rect {
         let resizing = self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some();
-        if self.config.enable_viewer_tabs
-            && !self.viewer.tabs(
-                ui,
-                self.compiled_tab().as_deref(),
-                &self.config,
-                &self.strings,
-            )
-        {
-            self.show_pdf = false;
-            return Rect::NOTHING;
-        }
-        let source = self.viewer.selected.clone().or_else(|| self.build_path());
-        let path = self.viewer.selected.clone().or_else(|| {
-            source.as_deref().map(|source| {
-                self.viewed_revision(source)
-                    .map(|rev| rev.pdf())
-                    .unwrap_or_else(|| source.with_extension("pdf"))
-            })
-        });
         self.finish_forward();
+        let scene = self.pdf_scene(row_height);
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
         };
-        pdf.host_status = if self.viewer.selected.is_none() {
-            self.collaboration.overlay(&self.buffers).map(str::to_owned)
-        } else {
-            None
-        };
-        let (canvas, toggle) = pdf.show(
+        let config = self.settings.as_ref().unwrap_or(&self.config);
+        let (canvas, event) = scene.draw(
             ui,
-            source,
-            path.as_deref(),
-            self.project.project_root.as_deref(),
-            status_height,
-            self.settings.as_ref().unwrap_or(&self.config),
+            pdf,
+            &mut self.viewer,
+            config,
             &self.strings,
             &self.bindings,
             resizing,
         );
-        use crate::pdf_viewer::ViewerEvent;
-        if let Some(event) = toggle {
-            match event {
-                ViewerEvent::Action(action) => self.pdf_action(action, ui.ctx()),
-                ViewerEvent::Reload => self.reset_viewer(),
-                ViewerEvent::Inverse(target) => self.sync_inverse(target, ui.ctx()),
-                ViewerEvent::Window => self.action(Action::PdfWindow, ui.ctx()),
-                ViewerEvent::External => {
-                    if let Some(path) = path.filter(|path| path.is_file()) {
-                        let result = crate::desktop::open(&path);
-                        if let Err(error) = result {
-                            self.report(&self.strings.pdf_error.clone(), &error.to_string());
-                        }
-                    }
+        self.show_pdf &= canvas.is_some();
+        if let Some(event) = event {
+            self.viewer_event(event, ui.ctx());
+        }
+        canvas.unwrap_or(Rect::NOTHING)
+    }
+
+    pub(super) fn viewer_event(&mut self, event: ViewerEvent, ctx: &Context) {
+        match event {
+            ViewerEvent::Action(action) => self.pdf_action(action, ctx),
+            ViewerEvent::Reload => self.reset_viewer(),
+            ViewerEvent::Inverse(target) => self.sync_inverse(target, ctx),
+            ViewerEvent::Window => self.action(Action::PdfWindow, ctx),
+            ViewerEvent::External => {
+                let built = self.pdf_scene(0.).built;
+                let path = self.viewer.selected.clone().or(built);
+                if let Some(path) = path.filter(|path| path.is_file())
+                    && let Err(error) = crate::desktop::open(&path)
+                {
+                    self.report(&self.strings.pdf_error.clone(), &error.to_string());
                 }
             }
         }
-        canvas
+    }
+}
+
+/// What the viewer shows, wherever it is.
+#[derive(Clone, PartialEq)]
+pub(super) struct Scene {
+    main: Option<PathBuf>,
+    /// The PDF of `main` on screen: of the last build, or beside it.
+    built: Option<PathBuf>,
+    /// The PDF of the first tab.
+    compiled: Option<PathBuf>,
+    /// What the session says about the compiled PDF.
+    overlay: Option<String>,
+    row_height: f32,
+}
+impl Scene {
+    pub(super) fn name(&self, tabs: &ui::tabs::Viewer) -> String {
+        let path = tabs.selected.as_ref().or(self.compiled.as_ref());
+        let name = path.and_then(|path| path.file_name()).unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    /// Where the pages are, or `None` when the last tab was closed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Drawn by two windows that keep them apart"
+    )]
+    pub(super) fn draw(
+        &self,
+        ui: &mut Ui,
+        view: &mut PdfView,
+        tabs: &mut ui::tabs::Viewer,
+        config: &Config,
+        strings: &Strings,
+        keys: &Bindings,
+        resizing: bool,
+    ) -> (Option<Rect>, Option<ViewerEvent>) {
+        if config.enable_viewer_tabs && !tabs.tabs(ui, self.compiled.as_deref(), config, strings) {
+            return (None, None);
+        }
+        let selected = tabs.selected.clone();
+        view.host_status = self.overlay.clone().filter(|_| selected.is_none());
+        let path = selected.clone().or_else(|| self.built.clone());
+        let source = selected.or_else(|| self.main.clone());
+        let row = self.row_height;
+        let (canvas, event) = view.show(
+            ui,
+            source,
+            path.as_deref(),
+            row,
+            config,
+            strings,
+            keys,
+            resizing,
+        );
+        (Some(canvas), event)
     }
 }

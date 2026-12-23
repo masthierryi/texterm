@@ -85,7 +85,7 @@ impl ResizeDrag {
             && let Some(wait) = (last + INTERVAL).checked_duration_since(now)
             && !wait.is_zero()
         {
-            ctx.request_repaint_after(wait);
+            ctx.request_repaint_after_for(wait, self.geometry.viewport);
             return;
         }
         self.geometry.update(ctx, pointer);
@@ -94,6 +94,8 @@ impl ResizeDrag {
     }
 }
 pub(super) struct WindowResize {
+    /// The window that is being resized.
+    pub(super) viewport: egui::ViewportId,
     pub(super) outer: Rect,
     pub(super) inner_size: egui::Vec2,
     pub(super) pointer: Pos2,
@@ -125,9 +127,10 @@ impl WindowResize {
     }
     pub(super) fn update(&self, ctx: &Context, pointer: Pos2) -> Rect {
         let target = self.target(pointer);
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(target.min));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(target.size()));
-        ctx.request_repaint();
+        let id = self.viewport;
+        ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(target.min));
+        ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(target.size()));
+        ctx.request_repaint_of(id);
         target
     }
 }

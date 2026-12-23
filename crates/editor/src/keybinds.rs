@@ -212,6 +212,7 @@ struct Tables {
     editor: HashMap<String, String>,
     pdf_viewer: HashMap<String, String>,
 }
+#[derive(Clone, PartialEq)]
 pub struct Bindings {
     pdf: HashMap<String, String>,
     entries: Vec<(Action, String)>,

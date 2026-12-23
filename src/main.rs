@@ -17,6 +17,9 @@ fn window_icon() -> egui::IconData {
     }
 }
 
+static WINDOW_ICON: std::sync::LazyLock<std::sync::Arc<egui::IconData>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(window_icon()));
+
 const TRANSPARENT_VIEWPORT: bool = true;
 // Match the original transparent viewport. Let eframe choose the native
 // presentation backend and configure its surface at window creation.
@@ -24,7 +27,7 @@ fn window_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(window_icon())
+            .with_icon(WINDOW_ICON.clone())
             .with_decorations(false)
             .with_transparent(TRANSPARENT_VIEWPORT)
             .with_inner_size([900.0, 640.0])

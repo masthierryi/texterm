@@ -21,6 +21,11 @@ pub fn width(c: &Config) -> f32 {
     4. * size(c).x
 }
 
+/// The height of the top row.
+pub fn height(c: &Config) -> f32 {
+    size(c).y
+}
+
 fn zone(rect: Rect, c: &Config) -> Rect {
     let size = vec2(width(c), size(c).y);
     Rect::from_min_size(rect.right_top() - vec2(size.x, 0.), size)
@@ -108,10 +113,12 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
         response.on_hover_text(name);
     }
+    // Each window has its own controls.
+    let id = |name: &str| egui::Id::new((name, ctx.viewport_id()));
     let ui_style = super::styles::active(c);
     let pinned = ui_style.pinned_window_controls(c);
     let reveal_t =
-        ctx.animate_bool_with_time("controls_hover".into(), pinned || active.is_some(), 0.15);
+        ctx.animate_bool_with_time(id("controls_hover"), pinned || active.is_some(), 0.15);
     // Hit testing already identifies the control. Hover animations must not
     // delay an intentional click.
     let ready = [true; 4];
@@ -137,8 +144,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
             continue;
         }
         let center = pos2(x, area.center().y);
-        let hover =
-            ctx.animate_bool_with_time(egui::Id::new(("window_hover", i)), active == Some(i), 0.15);
+        let hover = ctx.animate_bool_with_time(id("window_hover").with(i), active == Some(i), 0.15);
         if i == 0 && c.always_on_top {
             paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
         }
