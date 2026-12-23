@@ -17,7 +17,10 @@ pub struct Strip {
 
 // All delimiters are ASCII. Scan character offsets directly, without a
 // document-sized String or any per-environment allocations.
-fn blocks(text: ropey::RopeSlice<'_>) -> impl Iterator<Item = Range<usize>> + '_ {
+fn blocks(
+    text: ropey::RopeSlice<'_>,
+    has_comments: bool,
+) -> impl Iterator<Item = Range<usize>> + '_ {
     const PAIRS: [(&str, &str); 11] = [
         (r"\[", r"\]"),
         (r"\begin{equation}", r"\end{equation}"),
@@ -35,7 +38,7 @@ fn blocks(text: ropey::RopeSlice<'_>) -> impl Iterator<Item = Range<usize>> + '_
     std::iter::from_fn(move || {
         let mut open: Option<(usize, &str)> = None;
         while let Some((at, ch)) = chars.next() {
-            if ch == '%' {
+            if ch == '%' && has_comments {
                 chars.find(|(_, c)| matches!(c, '\n' | '\r'));
                 continue;
             }
@@ -108,6 +111,10 @@ fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
 }
 impl Strip {
     fn update(&mut self, b: &DocumentBuffer, now: Instant) -> bool {
+        if !b.format().has_fast_mode() {
+            return false;
+        }
+        let has_comments = b.is_latex();
         if self.source.as_ref().is_none_or(|old| !b.same_revision(old)) {
             // Retain the old drawing while typing only if the same block
             // still encloses the cursor, even when its length changes.
@@ -121,7 +128,7 @@ impl Strip {
                     && b.cursor < end
                     && b.rope()
                         .get_slice(range.start..end)
-                        .is_some_and(|s| blocks(s).next() == Some(0..s.len_chars()))
+                        .is_some_and(|s| blocks(s, has_comments).next() == Some(0..s.len_chars()))
                 {
                     range.end = end;
                 } else {
@@ -139,7 +146,7 @@ impl Strip {
                 });
             }
             self.ranges.clear();
-            self.ranges.extend(blocks(b.rope().slice(..)));
+            self.ranges.extend(blocks(b.rope().slice(..), has_comments));
             self.current = None;
             self.due = None;
         }
@@ -229,7 +236,7 @@ impl Strip {
 #[test]
 fn broken_iteration_does_not_consume_the_next_display() {
     let text = Rope::from_str("ç ã é 🙂 \\foreach \\k in {1,2} { $x_{\r\n\\[broken{\r\n\\[a+b\\]");
-    let range = blocks(text.slice(..)).next().unwrap();
+    let range = blocks(text.slice(..), true).next().unwrap();
     assert_eq!(text.slice(range), r"\[a+b\]");
 }
 
@@ -237,7 +244,7 @@ fn broken_iteration_does_not_consume_the_next_display() {
 fn live_blocks_are_character_ranges() {
     let text = "ç ã é 🙂 \\$ % $skip$\r\n$x$ $$y$$ \\[a\\]\r\n\\begin{align*}a&=2\\end{align*}\\begin{table}\\begin{tabular}{l}x\\end{tabular}\\end{table}";
     let rope = Rope::from_str(text);
-    let ranges: Vec<_> = blocks(rope.slice(..)).collect();
+    let ranges: Vec<_> = blocks(rope.slice(..), true).collect();
     assert_eq!(ranges.len(), 5);
     assert_eq!(rope.slice(ranges[0].clone()).to_string(), "$x$");
     assert!(
@@ -275,7 +282,7 @@ fn live_environments_ignore_escaped_dollars_and_commented_ends() {
             format!("\\$ % $ignore$\r\n\\begin{{{name}}}ç % \\end{{{name}}}\r\n🙂\\end{{{name}}}");
         let rope = Rope::from_str(&text);
         let start = rope.line_to_char(1);
-        let mut ranges = blocks(rope.slice(..));
+        let mut ranges = blocks(rope.slice(..), true);
         assert_eq!(ranges.next(), Some(start..rope.len_chars()));
         assert_eq!(ranges.next(), None);
     }
