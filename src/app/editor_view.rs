@@ -175,6 +175,9 @@ impl Texterm {
         }
         let scroll_result = scroll_area.show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
+            let layer = ui.layer_id();
+            let first_shape = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx());
+            let mut ghost = None;
             let clip = ui
                 .clip_rect()
                 .intersect(viewport.translate(origin.to_vec2()))
@@ -585,7 +588,28 @@ impl Texterm {
                         if buffer.selected().is_empty()
                             && let Some(copilot) = &self.copilot
                         {
-                            copilot.paint(ui, buffer, caret, output.galley_pos.x, &font, palette);
+                            ghost = copilot.ghost(buffer).map(|text| {
+                                let end = view.visible(buffer.line_end(buffer.line()));
+                                let end = output.galley.pos_from_cursor(CCursor::new(end));
+                                let end = end.translate(output.galley_pos.to_vec2());
+                                // A line that wraps goes on below the cursor.
+                                let is_same_row = (end.top() - caret.top()).abs() < 1.;
+                                let page = ghost::Page {
+                                    first: first_shape,
+                                    clip,
+                                    left: output.galley_pos.x,
+                                    width: wrap.then_some(width),
+                                    caret,
+                                    row_end: if is_same_row {
+                                        end.left()
+                                    } else {
+                                        f32::INFINITY
+                                    },
+                                    font: &font,
+                                    palette,
+                                };
+                                (page, text.to_owned())
+                            });
                         }
                         let phase = (now - self.caret_steady_until).max(0.) % 1.;
                         let blink = self.config.cursor_blink && ui.input(|i| i.focused);
@@ -907,8 +931,16 @@ impl Texterm {
                 );
                 // A right-aligned fold label and diagnostic overlays can cover
                 // the insertion point. Keep it last on the editor layer.
+                let up = ghost.map_or(0., |(page, text)| ghost::paint(ui, &page, &text));
                 if let Some(caret) = caret_paint {
+                    let list = |g: &mut egui::layers::GraphicLayers| g.entry(layer).next_idx();
+                    let start = ui.ctx().graphics_mut(list);
                     paint_caret(painter, &output, &caret);
+                    let up = egui::emath::TSTransform::from_translation(vec2(0., -up));
+                    ui.ctx().graphics_mut(|g| {
+                        let end = g.entry(layer).next_idx();
+                        g.entry(layer).transform_range(start, end, up);
+                    });
                 }
                 if let Some(line) = toggle {
                     buffer.move_to(buffer.line_end(line), false);

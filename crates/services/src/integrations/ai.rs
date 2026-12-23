@@ -165,6 +165,8 @@ pub fn fetch_available_models(base_url: &str, api_key: &str) -> Option<BTreeMap<
     Some(models)
 }
 
+const CHAT: &str = "/chat/completions";
+
 pub struct Client {
     url: String,
     key: String,
@@ -187,7 +189,35 @@ impl Client {
         messages: &[Message],
         inline: bool,
     ) -> Result<String, String> {
-        self.request(s, messages, inline, None)
+        self.request(s, CHAT, self.payload(messages, inline), None)
+    }
+
+    /// Fills the hole between two texts, with a model made for it. `None` when
+    /// it is not one of them.
+    pub fn fill(&self, s: &Strings, before: &str, after: &str) -> Option<Result<String, String>> {
+        const MODELS: [&str; 8] = [
+            "coder",
+            "codestral",
+            "codellama",
+            "codegemma",
+            "starcoder",
+            "stable-code",
+            "granite-code",
+            "-fim",
+        ];
+        let model = self.model.to_lowercase();
+        if !MODELS.iter().any(|name| model.contains(name)) {
+            return None;
+        }
+        // Ollama, DeepSeek and others follow OpenAI; Mistral has its own path.
+        let path = if self.url.contains("mistral.ai") {
+            "/fim/completions"
+        } else {
+            "/completions"
+        };
+        let payload = json!({"model": self.model, "prompt": before, "suffix": after,
+            "max_tokens": 200, "temperature": 0.2});
+        Some(self.request(s, path, payload, None))
     }
 
     pub fn stream(
@@ -196,14 +226,14 @@ impl Client {
         messages: &[Message],
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<String, String> {
-        self.request(s, messages, false, Some(&mut emit))
+        self.request(s, CHAT, self.payload(messages, false), Some(&mut emit))
     }
 
     fn request(
         &self,
         s: &Strings,
-        messages: &[Message],
-        inline: bool,
+        path: &str,
+        mut payload: Value,
         emit: Option<&mut StreamHandler<'_>>,
     ) -> Result<String, String> {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
@@ -214,11 +244,10 @@ impl Client {
                 .timeout_read(Duration::from_secs(90))
                 .build()
         });
-        let mut payload = self.payload(messages, inline);
         if emit.is_some() {
             payload["stream"] = json!(true);
         }
-        let mut req = AGENT.post(&format!("{}/chat/completions", self.url));
+        let mut req = AGENT.post(&format!("{}{path}", self.url));
         if !self.key.is_empty() {
             req = req.set("Authorization", &format!("Bearer {}", self.key));
         } else if PROVIDERS[..3].iter().any(|p| p.0 == self.url) {
@@ -242,15 +271,14 @@ impl Client {
         } else {
             response.into_json().unwrap_or_default()
         };
-        let content = data["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or_default();
-        let input = payload["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v["content"].as_str().unwrap_or_default().chars().count())
-            .sum::<usize>();
+        let answer = &data["choices"][0];
+        let content = answer["message"]["content"].as_str();
+        let content = content.or(answer["text"].as_str()).unwrap_or_default();
+        let count = |value: &Value| value.as_str().map_or(0, |text| text.chars().count());
+        let messages = payload["messages"].as_array().into_iter().flatten();
+        let input = messages.map(|m| count(&m["content"])).sum::<usize>()
+            + count(&payload["prompt"])
+            + count(&payload["suffix"]);
         let estimate = |n: usize| {
             if status < 300 {
                 n.div_ceil(4) as u64
@@ -278,11 +306,10 @@ impl Client {
             }
             return Err(error);
         }
-        data["choices"][0]["message"]["content"]
-            .as_str()
-            .filter(|v| !v.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| s.ai_response_error.clone())
+        match content.trim() {
+            "" => Err(s.ai_response_error.clone()),
+            _ => Ok(content.to_owned()),
+        }
     }
 
     fn record(&self, delta: Usage) {
@@ -314,7 +341,12 @@ impl Client {
     }
 
     fn payload(&self, messages: &[Message], inline: bool) -> Value {
-        let messages: Vec<_> = messages[messages.len().saturating_sub(MAX_HISTORY_TURNS)..]
+        // The examples of an inline suggestion are not a conversation.
+        let first = match inline {
+            true => 0,
+            false => messages.len().saturating_sub(MAX_HISTORY_TURNS),
+        };
+        let messages: Vec<_> = messages[first..]
             .iter()
             .map(|m| json!({"role":m.role,"content":m.content}))
             .collect();

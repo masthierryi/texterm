@@ -5,6 +5,7 @@ mod diffs;
 mod documents;
 mod drops;
 mod editor_view;
+mod ghost;
 mod input;
 mod jumps;
 mod layout;

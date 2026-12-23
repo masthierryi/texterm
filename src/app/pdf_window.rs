@@ -490,7 +490,7 @@ mod tests {
         let (ctx, mut app) = open();
         frame(&ctx, &mut app);
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(700., 900.));
-        let mut send = |app: &mut Texterm, events: Vec<Event>| -> (Vec<ViewportCommand>, usize) {
+        let send = |app: &mut Texterm, events: Vec<Event>| -> (Vec<ViewportCommand>, usize) {
             let mut input = egui::RawInput {
                 viewport_id: id(),
                 screen_rect: Some(rect),
