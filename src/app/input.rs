@@ -605,6 +605,20 @@ impl Texterm {
             || self.notices.is_some()
     }
 
+    /// The system sends Alt+T as a key and also as the text "t", which would be
+    /// typed into the window that the shortcut opens. On macOS the Option key
+    /// does write (`ã`, `†`), so there only the shortcuts lose their text.
+    pub(super) fn drop_shortcut_letters(&self, events: &mut Vec<Event>) {
+        let mut is_shortcut = false;
+        events.retain(|event| {
+            let is_letter = is_shortcut && matches!(event, Event::Text(_));
+            is_shortcut = matches!(event, Event::Key { pressed: true, modifiers, .. }
+                if modifiers.alt && !modifiers.ctrl
+                    && (!cfg!(target_os = "macos") || self.shortcut(event).is_some()));
+            !is_letter
+        });
+    }
+
     /// The command bound to a key. Undo and redo also answer while held down.
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
@@ -834,15 +848,7 @@ impl Texterm {
             (self.editor_rect.height() / self.layout_cache.base_height().max(1.)) as usize;
         let pdf_focused = self.show_pdf && PdfView::focused(ctx);
         let mut consumed = vec![false; events.len()];
-        let wrap_key = focused
-            && events.iter().any(|event| {
-                self.bindings.mode_shortcut(event, false, self.is_fast()) == Some(Action::Wrap)
-            });
         for (index, event) in events.iter().enumerate() {
-            if wrap_key && matches!(event, Event::Text(text) if text.eq_ignore_ascii_case("z")) {
-                consumed[index] = true;
-                continue;
-            }
             let flow = self.handle_event(event, ctx, focused, pdf_focused);
             let (Continue(used) | Break(used)) = flow;
             consumed[index] = used;

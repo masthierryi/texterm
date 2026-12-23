@@ -2549,20 +2549,33 @@ fn alt_z_consumes_matching_text_without_inserting() {
         repeat: false,
         modifiers: Modifiers::ALT,
     };
-    ctx.run_ui(
-        egui::RawInput {
-            events: vec![Event::Text("z".into()), key],
+    let press = |app: &mut Texterm, events| {
+        let mut input = egui::RawInput {
+            events,
             ..Default::default()
-        },
-        |ui| {
+        };
+        eframe::App::raw_input_hook(app, &ctx, &mut input);
+        ctx.run_ui(input, |ui| {
             ui.memory_mut(|m| m.request_focus(app.editor_id()));
             app.handle_input(ui.ctx());
-        },
-    )
-    .textures_delta
-    .clear();
+        })
+        .textures_delta
+        .clear();
+    };
+    press(&mut app, vec![key, Event::Text("z".into())]);
     assert!(app.config.word_wrap);
     assert_eq!(app.active().rope().to_string(), before);
+    // A letter that comes by itself, or with another key, is still text.
+    let common = Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    press(&mut app, vec![common, Event::Text("z".into())]);
+    press(&mut app, vec![Event::Text("ã".into())]);
+    assert!(app.active().rope().to_string().starts_with("zã"));
 }
 
 #[test]
