@@ -2,6 +2,47 @@
 use super::*;
 
 impl Texterm {
+    /// The format of the document on the screen. A file of settings has none,
+    /// so there the open document counts.
+    pub(super) fn format(&self) -> Format {
+        let active = self.active();
+        if active.kind == BufferKind::Document {
+            active.format()
+        } else {
+            self.buffers[0].format()
+        }
+    }
+
+    /// Whether the text is drawn by the fast mode now.
+    pub(super) fn is_fast(&self) -> bool {
+        self.config.inline_preview && self.format().has_fast_mode()
+    }
+
+    /// The settings as the bars show them: no fast mode where there is none.
+    pub(super) fn shown_config(&self) -> Config {
+        Config {
+            inline_preview: self.is_fast(),
+            ..self.config.clone()
+        }
+    }
+
+    /// Compiles in the way chosen in the menu, which stays for the next time.
+    pub(super) fn build_as(&mut self, ctx: &Context, way: ui::status_bar::Way) {
+        use ui::status_bar::Way;
+        let mut config = self.config.clone();
+        match way {
+            Way::Recipe(name) => return self.build(ctx, runner::BuildMode::Full, Some(name)),
+            Way::Engine(name) => config.markdown_engine = name,
+            Way::MarkdownStyle(name) => config.markdown_style = name,
+        }
+        if let Some(draft) = &mut self.settings {
+            draft.markdown_engine.clone_from(&config.markdown_engine);
+            draft.markdown_style.clone_from(&config.markdown_style);
+        }
+        self.persist(config, ctx);
+        self.build(ctx, runner::BuildMode::Full, None);
+    }
+
     pub(super) fn build(&mut self, ctx: &Context, mode: runner::BuildMode, recipe: Option<String>) {
         if self.build.is_some() || self.collaboration.copy_busy() {
             return;
@@ -264,7 +305,7 @@ impl Texterm {
                         self.sync_index = None;
                         if !finished.automatic {
                             self.show_pdf = self.loaded.pdf
-                                && (!self.config.inline_preview
+                                && (!self.is_fast()
                                     || (!self.config.enable_viewer_tabs && self.show_pdf));
                         }
                     } else {

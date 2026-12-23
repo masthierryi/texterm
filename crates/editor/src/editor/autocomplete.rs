@@ -1,6 +1,9 @@
-use super::buffer::{BufferKind, DocumentBuffer};
+#[cfg(test)]
+use super::buffer::BufferKind;
+use super::buffer::DocumentBuffer;
 use super::snippets::Tabstops;
 use crate::{
+    format::Format,
     names::{Name, Names},
     symbols,
 };
@@ -18,6 +21,7 @@ const FILES: &[&str] = &[
     "bibliography",
     "addbibresource",
 ];
+const TYPST: &str = "set show let import include figure image table grid align text heading par page enum list terms cite bibliography link footnote quote raw strong emph underline strike highlight super sub smallcaps lorem outline pagebreak colbreak columns block box rect circle ellipse line polygon place pad stack rotate scale counter context measure numbering datetime rgb luma cmyk math.equation figure.caption table.header table.cell table.hline sys calc";
 const ENVS: &str = "equation equation* align align* gather gather* itemize tabular figure cases pmatrix bmatrix document table matrix array center alignat alignat* flalign flalign* eqnarray eqnarray* multline multline* subequations tikzpicture lstlisting algorithm algorithmic theorem proof minipage tabularx longtable enumerate description";
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -44,13 +48,24 @@ pub struct Completion {
 }
 impl Completion {
     pub fn detect(b: &DocumentBuffer, names: &Names) -> Option<Self> {
-        if b.kind != BufferKind::Document || !b.selected().is_empty() {
+        let format = b.format();
+        if format == Format::Plain || !b.selected().is_empty() {
             return None;
         }
         let line = b
             .rope()
             .slice(b.line_range(b.line()).start..b.cursor)
             .to_string();
+        if format != Format::Latex {
+            let found = Self::markup(b, &line, names, format);
+            let is_latex = || {
+                format.has_latex_math()
+                    && super::syntax::place(b, b.cursor) == super::syntax::Place::Math
+            };
+            if found.is_some() || !is_latex() {
+                return found;
+            }
+        }
         let (before, suffix) = line.rsplit_once('\\')?;
         if before.ends_with('\\') || before.replace("\\%", "").contains('%') {
             return None;
@@ -135,12 +150,59 @@ impl Completion {
             return None;
         }
         let typed = typed.rsplit(',').next()?.trim_start();
+        Self::among(b, typed, list.iter().collect())
+    }
+
+    /// `@key`, files between quotes and the functions of Typst.
+    fn markup(b: &DocumentBuffer, line: &str, names: &Names, format: Format) -> Option<Self> {
+        let is_name = |c: char| c.is_alphanumeric() || "_-:.".contains(c);
+        let before = line.trim_end_matches(is_name);
+        let typed = &line[before.len()..];
+        let is_word = |text: &str| text.ends_with(char::is_alphanumeric);
+        if let Some(before) = before.strip_suffix('@')
+            && !is_word(before)
+        {
+            let labels = names.labels.iter().filter(|_| format == Format::Typst);
+            return Self::among(b, typed, labels.chain(&names.citations).collect());
+        }
+        let opening = match format {
+            Format::Markdown => line.rfind("](").map(|at| at + 2),
+            _ => [
+                "image(\"",
+                "include \"",
+                "import \"",
+                "bibliography(\"",
+                "read(\"",
+            ]
+            .iter()
+            .find_map(|call| Some(line.rfind(call)? + call.len())),
+        };
+        if let Some(typed) = opening.map(|at| &line[at..])
+            && !typed.contains(['"', ')'])
+        {
+            return Self::among(b, typed, names.files.iter().collect());
+        }
+        if format == Format::Typst && before.ends_with('#') && !typed.is_empty() {
+            let known: Vec<Name> = TYPST
+                .split_whitespace()
+                .filter(|name| name.starts_with(typed))
+                .map(|name| Name {
+                    text: name.into(),
+                    detail: String::new(),
+                })
+                .collect();
+            return Self::among(b, typed, known.iter().collect());
+        }
+        None
+    }
+
+    fn among(b: &DocumentBuffer, typed: &str, list: Vec<&Name>) -> Option<Self> {
         let wanted = symbols::fold(typed);
         let is_match = |name: &&Name| {
             symbols::fold(&name.text).contains(&wanted)
                 || symbols::fold(&name.detail).contains(&wanted)
         };
-        let mut found: Vec<&Name> = list.iter().filter(is_match).collect();
+        let mut found: Vec<&Name> = list.into_iter().filter(is_match).collect();
         found.sort_by_key(|name| !symbols::fold(&name.text).starts_with(&wanted));
         if found.is_empty() || found.len() == 1 && found[0].text == typed {
             return None;
@@ -168,6 +230,9 @@ impl Completion {
             .rope()
             .slice(b.line_range(b.line()).start..b.cursor)
             .to_string();
+        if !b.is_latex() && line.contains(['@', '(', '"']) {
+            return true;
+        }
         line.rsplit_once('\\').is_some_and(|(_, suffix)| {
             let command = suffix.split(['{', '[']).next().unwrap_or_default();
             command.contains("cite")
@@ -435,4 +500,33 @@ fn names_and_synonyms_are_completed() {
     let mut b = DocumentBuffer::new(None, BufferKind::Document, "\\cite{souza");
     b.move_to(b.len(), false);
     assert!(Completion::wants_names(&b) && Completion::detect(&b, &names).is_none());
+}
+
+#[test]
+fn names_and_files_of_markdown_and_typst() {
+    let mut names = Names::default();
+    names.read("r.bib".as_ref(), "@book{silva2020, title={Ação}}");
+    names.read("a.typ".as_ref(), "= Método <sec:metodo>");
+    names.add_file("img/maré 🙂.png");
+    let ask = |name: &str, text: &str| {
+        let mut b = DocumentBuffer::new(Some(name.into()), BufferKind::Document, text);
+        b.cursor = b.len();
+        let found = Completion::detect(&b, &names)?;
+        let mut stops = None;
+        found.accept(&mut b, 4, 0, &mut stops);
+        Some(b.rope().to_string())
+    };
+    let own = |text: &str| Some(text.to_owned());
+    assert_eq!(ask("a.md", "ç [@sil"), own("ç [@silva2020"));
+    assert_eq!(ask("a.md", "e-mail a@sil"), None);
+    assert_eq!(ask("a.md", "![x](img"), own("![x](img/maré 🙂.png"));
+    assert_eq!(ask("a.md", "texto \\sec"), None);
+    assert_eq!(ask("a.md", "$\\alph"), own("$\\alpha"));
+    assert_eq!(ask("a.typ", "ver @metodo"), own("ver @sec:metodo"));
+    assert_eq!(
+        ask("a.typ", "#image(\"img"),
+        own("#image(\"img/maré 🙂.png")
+    );
+    assert_eq!(ask("a.typ", "#pageb"), own("#pagebreak"));
+    assert_eq!(ask("a.txt", "\\sec"), None);
 }

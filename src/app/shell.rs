@@ -10,9 +10,7 @@ const ROOM_FOR_EXTRAS: f32 = 440.;
 impl Texterm {
     fn tip(&self, action: Action, label: &str) -> String {
         let label = tr(label).trim_end_matches("...");
-        let chord = self
-            .bindings
-            .active_chord(action, self.config.inline_preview);
+        let chord = self.bindings.active_chord(action, self.is_fast());
         match chord.split('|').next().map(str::trim) {
             Some(chord) if !chord.is_empty() => format!("{label}  ({chord})"),
             _ => label.to_owned(),
@@ -56,9 +54,11 @@ impl Texterm {
         let c = &self.config;
         let s = &self.strings;
         let palette = crate::theme::palette(c);
+        let format = self.format();
         let insert = |icon, tool: keymap::Tool| {
             let action = Action::Tool(tool);
-            Some(Tool::new(icon, action.label(s), action, false))
+            let button = Tool::new(icon, action.label(s), action, false);
+            Some(button.disabled((!action.fits(format)).then(|| action.misfit(format))))
         };
         let mut top = vec![Some(Tool::new(
             "folder",
@@ -156,7 +156,9 @@ impl Texterm {
         }
         let chosen = std::cell::Cell::new(None);
         let mut recipe = None;
-        let is_tex = self.active().kind == BufferKind::Document;
+        let format = self.format();
+        let is_document = self.active().kind == BufferKind::Document;
+        let is_fast = self.is_fast();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             ui.add_space(ui::window_controls::width(c) + 6.);
@@ -171,17 +173,28 @@ impl Texterm {
                 button(ui, "palette", Action::ChooseTheme, false);
             }
             button(ui, "search", Action::Quick, self.finder.is_some());
-            if is_tex && self.loaded.fast && bar.width() > ROOM_FOR_EXTRAS {
-                button(ui, "eye", Action::TogglePreview, c.inline_preview);
+            if is_document && self.loaded.fast && bar.width() > ROOM_FOR_EXTRAS {
+                let action = Action::TogglePreview;
+                ui.add_enabled_ui(action.fits(format), |ui| {
+                    button(ui, "eye", action, is_fast);
+                })
+                .response
+                .on_disabled_hover_text(action.misfit(format));
             }
             ui.add_space(8.);
-            ui.add_enabled_ui(is_tex, |ui| {
+            ui.add_enabled_ui(is_document && format.compiles(), |ui| {
                 let is_running = self.build.is_some();
-                if !c.inline_preview && bar.width() > ROOM_FOR_EXTRAS {
+                if !is_fast && bar.width() > ROOM_FOR_EXTRAS {
                     // It stays while running, so Stop is where Run was.
-                    ui.add_enabled_ui(!is_running, |ui| {
+                    let is_draft = Action::DraftRun.fits(format);
+                    let draft = ui.add_enabled_ui(!is_running && is_draft, |ui| {
                         button(ui, "draft", Action::DraftRun, false);
                     });
+                    if !is_draft {
+                        draft
+                            .response
+                            .on_disabled_hover_text(Action::DraftRun.misfit(format));
+                    }
                 }
                 let tip = if is_running {
                     "Stop".to_owned()
@@ -192,11 +205,11 @@ impl Texterm {
                     chosen.set(Some(Action::Compile));
                 }
                 if bar.width() > ROOM_FOR_RECIPE {
-                    let name = c.recipe_label();
-                    let names = shell::name_button(ui, c, None, name, false, 190.)
+                    let name = ui::status_bar::way_label(c, format);
+                    let names = shell::name_button(ui, c, None, &name, false, 190.)
                         .on_hover_text(&self.strings.run_recipe);
                     let (action, picked, _) =
-                        ui::status_bar::recipe_menu(&names, &self.strings, c, false);
+                        ui::status_bar::recipe_menu(&names, &self.strings, c, false, format);
                     chosen.set(chosen.get().or(action));
                     recipe = picked;
                 }
@@ -229,8 +242,8 @@ impl Texterm {
         if let Some(action) = chosen.get() {
             self.toolbar_action(action, ui.ctx());
         }
-        if recipe.is_some() {
-            self.build(ui.ctx(), runner::BuildMode::Full, recipe);
+        if let Some(way) = recipe {
+            self.build_as(ui.ctx(), way);
         }
     }
 
@@ -351,12 +364,14 @@ impl Texterm {
             }
             item(ui, &self.mode_name(), Some(Action::SetVim(!is_vim)));
             if buffer.kind == BufferKind::Document {
-                let workflow = if c.inline_preview {
+                let workflow = if self.is_fast() {
                     &s.toggle_preview
                 } else {
                     &s.compiler_mode
                 };
-                item(ui, workflow, Some(Action::TogglePreview));
+                let toggle = Action::TogglePreview;
+                item(ui, workflow, Some(toggle).filter(|a| a.fits(self.format())));
+                item(ui, tr(self.format().name()), None);
                 let warnings = self.issues.iter().filter(|d| d.warning).count();
                 let errors = self.issues.len() - warnings;
                 show_problems = shell::problem_counts(ui, c, errors, warnings)

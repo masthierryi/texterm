@@ -1,9 +1,9 @@
 use super::{
-    buffer::{BufferKind, DocumentBuffer},
+    buffer::DocumentBuffer,
     keymap::{KeyHandler, Outcome},
 };
 pub use crate::snippets::engine::Tabstops;
-use crate::{config::Config, snippets::store::SnippetStore};
+use crate::{config::Config, format::Format, snippets::store::SnippetStore};
 use egui::Event;
 
 // A platform text event can contain several keystrokes, including a Vim
@@ -16,7 +16,7 @@ pub fn handle(
     store: &SnippetStore,
     session: &mut Option<Tabstops>,
 ) -> Outcome {
-    if b.kind != BufferKind::Document || (!c.snippets_enabled && session.is_none()) {
+    if b.format() == Format::Plain || (!c.snippets_enabled && session.is_none()) {
         return handler.handle(event, b, c);
     }
     if let Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) = event
@@ -66,6 +66,7 @@ fn handle_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::buffer::BufferKind;
 
     #[test]
     fn a_command_being_typed_is_not_a_snippet() {

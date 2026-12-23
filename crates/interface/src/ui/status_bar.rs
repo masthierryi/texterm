@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use crate::{
     config::Config,
     editor::keymap::Action::{self, *},
+    format::Format,
     i18n::Strings,
     keybinds::Bindings,
 };
@@ -147,13 +148,93 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
+/// How to compile, chosen beside the run button.
+pub enum Way {
+    Recipe(String),
+    /// What writes the PDF for Pandoc.
+    Engine(String),
+    MarkdownStyle(String),
+}
+/// What the run button is going to use.
+pub fn way_label(c: &Config, format: Format) -> String {
+    match format {
+        Format::Typst => "Typst".into(),
+        Format::Markdown if c.markdown_engine == "auto" => "Pandoc".into(),
+        Format::Markdown => format!("Pandoc · {}", c.markdown_engine),
+        _ => c.recipe_label().into(),
+    }
+}
+pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
+    ("github", "GitHub"),
+    ("academic", "Academic"),
+    ("plain", "Pandoc's own"),
+];
+
+/// The engines and styles of Markdown.
+fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
+    use crate::compiler::runner::markup;
+    let mut way = None;
+    // Looking for programs reads many folders: once each time it opens.
+    let id = egui::Id::new("markdown_engines");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let known = ui.data(|d| d.get_temp::<(u64, Vec<&'static str>)>(id));
+    let found = match known.filter(|(last, _)| frame <= last + 1) {
+        Some((_, found)) => found,
+        None => {
+            let mut c = c.clone();
+            let has = |engine: &&str| {
+                c.markdown_engine = (*engine).into();
+                markup::pdf_engine(&c).is_some()
+            };
+            markup::ENGINES.into_iter().filter(has).collect()
+        }
+    };
+    ui.data_mut(|d| d.insert_temp(id, (frame, found.clone())));
+    ui.weak(tr("What writes the PDF"));
+    for engine in ["auto"].into_iter().chain(markup::ENGINES) {
+        let is_here = if engine == "auto" {
+            !found.is_empty()
+        } else {
+            found.contains(&engine)
+        };
+        let name = if engine == "auto" {
+            "Automatic"
+        } else {
+            engine
+        };
+        let is_current = c.markdown_engine == engine;
+        let row = ui
+            .add_enabled_ui(is_here, |ui| {
+                super::widgets::option_row(ui, name, is_current, None, None)
+            })
+            .inner
+            .on_disabled_hover_text(tr("Not found on this computer"));
+        if row.clicked() {
+            way = Some(Way::Engine(engine.into()));
+        }
+    }
+    super::widgets::divider(ui);
+    ui.weak(tr("Style of the document"));
+    for (style, name) in MARKDOWN_STYLES {
+        let is_current = c.markdown_style == style;
+        if super::widgets::option_row(ui, name, is_current, None, None).clicked() {
+            way = Some(Way::MarkdownStyle(style.into()));
+        }
+    }
+    if way.is_some() {
+        ui.close();
+    }
+    way
+}
+
 /// The recipes, and compiling on save. Returns also whether it is open.
 pub fn recipe_menu(
     button: &egui::Response,
     s: &Strings,
     c: &Config,
     is_upwards: bool,
-) -> (Option<Action>, Option<String>, bool) {
+    format: Format,
+) -> (Option<Action>, Option<Way>, bool) {
     let (mut chosen, mut recipe) = (None, None);
     let screen = button.ctx.content_rect();
     let room = if is_upwards {
@@ -185,6 +266,17 @@ pub fn recipe_menu(
                         chosen = Some(CompileOnSave);
                     }
                     super::widgets::divider(ui);
+                    match format {
+                        Format::Latex => {}
+                        Format::Markdown => {
+                            recipe = markdown_rows(ui, c);
+                            return;
+                        }
+                        _ => {
+                            ui.weak(tr("Typst needs no recipe: `typst compile` does it all."));
+                            return;
+                        }
+                    }
                     let is_auto = c.active_recipe == crate::config::AUTO_RECIPE;
                     let automatic = super::widgets::option_row(
                         ui,
@@ -197,7 +289,7 @@ pub fn recipe_menu(
                         "Reads the document to choose the engine and the bibliography program.",
                     ));
                     if automatic.clicked() {
-                        recipe = Some(crate::config::AUTO_RECIPE.into());
+                        recipe = Some(Way::Recipe(crate::config::AUTO_RECIPE.into()));
                         ui.close();
                     }
                     let current = c.recipe_label();
@@ -206,7 +298,7 @@ pub fn recipe_menu(
                         let row =
                             super::widgets::option_row(ui, &entry.name, is_current, None, None);
                         if row.clicked() {
-                            recipe = Some(entry.name.clone());
+                            recipe = Some(Way::Recipe(entry.name.clone()));
                             ui.close();
                         }
                     }
@@ -222,7 +314,8 @@ pub fn actions(
     c: &Config,
     keys: &Bindings,
     running: bool,
-) -> (Option<Action>, Option<String>, bool) {
+    format: Format,
+) -> (Option<Action>, Option<Way>, bool) {
     let mut dropup_open = false;
     let mut recipe = None;
     let mut chosen = None;
@@ -337,10 +430,17 @@ pub fn actions(
                     true,
                 );
                 let button = arrow.1.on_hover_text(&s.run_recipe);
-                (chosen, recipe, dropup_open) = recipe_menu(&button, s, c, true);
+                (chosen, recipe, dropup_open) = recipe_menu(&button, s, c, true, format);
                 run
             } else {
-                outline(ui, size * 2.35)
+                let is_enabled = action.fits(format);
+                ui.add_enabled_ui(is_enabled, |ui| outline(ui, size * 2.35))
+                    .inner
+            };
+            let accent = if action.fits(format) {
+                accent
+            } else {
+                accent.gamma_multiply(0.35)
             };
             let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
             let filled = c.toolbar_style == "filled";
@@ -395,6 +495,7 @@ pub fn actions(
                 glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
             }
             if response
+                .on_disabled_hover_text(action.misfit(format))
                 .on_hover_text(if action == DraftRun {
                     format!("{}\n{}", tip(action, action.label(s)), s.draft_help)
                 } else if action == Compile && running {
@@ -403,7 +504,7 @@ pub fn actions(
                     format!(
                         "{}\n{}{}",
                         tip(action, action.label(s)),
-                        c.recipe_label(),
+                        way_label(c, format),
                         if c.auto_compile_on_save {
                             format!("\n✓ {}", s.compile_on_save)
                         } else {
@@ -448,7 +549,7 @@ fn stop_matches_armed_compile_and_arrow_at_800() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = super::styles::active(&c).status_gap();
                         let before = ui.cursor().left();
-                        actions(ui, &Strings::default(), &c, &keys, running);
+                        actions(ui, &Strings::default(), &c, &keys, running, Format::Latex);
                         widths[i] = ui.cursor().left() - before;
                     });
                 }
@@ -479,7 +580,7 @@ fn dropup_runs_once_above_the_status_bar() {
                     .exact_size(24.)
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            selected = actions(ui, &s, &c, &keys, false).1;
+                            selected = actions(ui, &s, &c, &keys, false, Format::Latex).1;
                         });
                     });
             },
@@ -524,7 +625,7 @@ fn dropup_runs_once_above_the_status_bar() {
             .expect("Missing recipe");
         assert!(label.y < arrow.y);
         if recipe.name == "Tectonic" {
-            assert_eq!(click(label).as_deref(), Some("Tectonic"));
+            assert!(matches!(click(label), Some(Way::Recipe(name)) if name == "Tectonic"));
         }
     }
     assert_eq!(c.selected_recipe().name, "LuaLaTeX");

@@ -14,7 +14,11 @@ use super::{
     context::eval_context,
     parser::{Definition, Expansion},
 };
-use crate::editor::buffer::BufferKind;
+use crate::{
+    editor::syntax::{Place, place},
+    format::Format,
+};
+use ropey::Rope;
 
 // Occurrences stay in document order, even when adjacent empty fields share
 // the same position. Navigation uses the numeric index instead.
@@ -268,7 +272,8 @@ pub(super) fn expand(
     limit: usize,
 ) -> Option<Tabstops> {
     let selected = b.selected();
-    if b.kind != BufferKind::Document
+    let format = b.format();
+    if format == Format::Plain
         || auto && (!selected.is_empty() || b.snippet_session.stashed_visual.is_some())
     {
         return None;
@@ -279,10 +284,19 @@ pub(super) fn expand(
         return None;
     }
     let prefix = b.rope().slice(first..selected.start).to_string();
-    let balanced = if auto
-        && prefix.ends_with(")/")
-        && eval_context("math() and not comment()", b.rope(), selected.start - 1)
-    {
+    // Markdown has LaTeX only in its math, and Typst has none.
+    let around = (format != Format::Latex).then(|| place(b, selected.start));
+    if matches!(around, Some(Place::Code | Place::Comment)) {
+        return None;
+    }
+    let is_math = around == Some(Place::Math);
+    let other = Rope::from_str(if is_math { "$" } else { "" });
+    let is_latex_math = || {
+        format == Format::Latex
+            && eval_context("math() and not comment()", b.rope(), selected.start - 1)
+            || format == Format::Markdown && is_math
+    };
+    let balanced = if auto && prefix.ends_with(")/") && is_latex_math() {
         fraction(&prefix, first)
     } else {
         None
@@ -300,8 +314,13 @@ pub(super) fn expand(
             .iter()
             .rev()
             .filter(|d| !auto || d.automatic)
+            .filter(|d| {
+                d.format == format
+                    || d.format == Format::Latex && format == Format::Markdown && is_math
+            })
             .filter_map(|d| {
-                let (start, groups) = d.matches(&prefix, b.rope(), first)?;
+                let around = (format != Format::Latex).then_some(&other);
+                let (start, groups) = d.matches(&prefix, b.rope(), first, around)?;
                 if is_command && start >= name {
                     return None;
                 }

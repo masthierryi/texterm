@@ -104,7 +104,11 @@ impl Texterm {
                 if let Some(path) = self.switch_file.take().or_else(|| {
                     crate::desktop::file_dialog()
                         .set_title(&self.strings.open)
-                        .add_filter(&self.strings.tex_file_type, &["tex"])
+                        .add_filter(
+                            &self.strings.document_file_type,
+                            &["tex", "typ", "md", "markdown", "bib", "sty", "cls"],
+                        )
+                        .add_filter(tr("All files"), &["*"])
                         .pick_file()
                 }) {
                     let outside = self

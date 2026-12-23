@@ -7,6 +7,7 @@ use crate::{
         Action::{self, *},
         Tool,
     },
+    format::Format,
     i18n::Strings,
     keybinds::Bindings,
 };
@@ -70,6 +71,7 @@ pub fn show(
     pdf: bool,
     main: (bool, bool),
     collab: &crate::ui::collaboration::Collaboration,
+    format: Format,
 ) -> (bool, Option<Action>, Option<ToolAction>) {
     let mut session = None;
     let mut chosen = None;
@@ -117,7 +119,7 @@ pub fn show(
             ],
         ),
         (
-            &s.latex_menu,
+            &s.compiler_menu,
             &[
                 &[TogglePreview],
                 &[DraftRun, Compile],
@@ -340,16 +342,24 @@ pub fn show(
                                     chosen = Some(a);
                                 }
                                 let chord = keys.active_chord(a, c.inline_preview);
-                                let item = row(
-                                    ui,
-                                    if running && a == Compile {
-                                        "■ Stop"
-                                    } else {
-                                        a.label(s)
-                                    },
-                                    if running && a == Compile { "" } else { &chord },
-                                    state.map(Some),
-                                );
+                                let item = ui
+                                    .add_enabled_ui(a.fits(format), |ui| {
+                                        row(
+                                            ui,
+                                            if running && a == Compile {
+                                                "■ Stop"
+                                            } else {
+                                                a.label(s)
+                                            },
+                                            if running && a == Compile { "" } else { &chord },
+                                            state.map(Some),
+                                        )
+                                    })
+                                    .inner;
+                                if !a.fits(format) {
+                                    item.on_disabled_hover_text(a.misfit(format));
+                                    continue;
+                                }
                                 if a == TogglePreview {
                                     item.clone().on_hover_text(&s.workflow_help);
                                 } else if a == DraftRun {
@@ -432,6 +442,7 @@ fn collab_menu_order_and_session_items() {
                     false,
                     (false, false),
                     &Default::default(),
+                    Format::Latex,
                 );
             },
         );
@@ -454,7 +465,7 @@ fn collab_menu_order_and_session_items() {
                 &s.edit_menu,
                 "Insert",
                 &s.view_menu,
-                &s.latex_menu,
+                &s.compiler_menu,
                 "Tools",
                 &s.help_menu
             ]
@@ -488,10 +499,13 @@ fn view_stays_open_across_mode_changes() {
                     false,
                     (false, false),
                     &Default::default(),
+                    Format::Latex,
                 );
                 result = (open, chosen);
                 ui.horizontal(|ui| {
-                    if let Some(a) = super::status_bar::actions(ui, &s, c, &keys, false).0 {
+                    if let Some(a) =
+                        super::status_bar::actions(ui, &s, c, &keys, false, Format::Latex).0
+                    {
                         result.1 = Some(a);
                     }
                 });
@@ -579,7 +593,7 @@ fn view_stays_open_across_mode_changes() {
     assert!(!out.shapes.iter().any(
         |shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==s.toggle_preview)
     ));
-    let latex = locate(&out, &s.latex_menu);
+    let latex = locate(&out, &s.compiler_menu);
     assert!(frame(vec![Event::PointerMoved(latex)], &c).0.0);
     locate(&frame(vec![], &c).1, &s.draft_run);
     click(egui::pos2(700., 500.), &c);

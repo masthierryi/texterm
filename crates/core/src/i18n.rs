@@ -305,7 +305,7 @@ interface_texts! {
     f4_nothing = "Nothing";
     per_project_images = "These clipboard image settings are saved per project while a folder is open.";
     appearance_tab = "Appearance";
-    latex_build_tab = "LaTeX & Build";
+    compile_tab = "Compilation";
     toggle_tabs = "Toggle Tabs";
     cheatsheets = "Cheatsheets";
     state_cleared = "Saved project state cleared";
@@ -355,8 +355,8 @@ interface_texts! {
     figure_caption = "Caption";
     fast_comment_opacity = "Fast Mode comment opacity";
     pdf_selection_color = "Selection highlight";
-    set_main = "Set as Main .tex";
-    clear_main = "Clear Manual Main .tex";
+    set_main = "Set as main document";
+    clear_main = "Clear the chosen main document";
     next_column = "─── next column ───";
     page_break = "─── page break ───";
     adjacent_column = "─── next column (adjacent minipage) ───";
@@ -546,7 +546,7 @@ interface_texts! {
     mode_card = "Editing & Preview Modes";
     quick_card = "Quick Start & PDF";
     zoom_card = "PDF Navigation & Zoom";
-    sync_card = "PDF Selection & SyncTeX";
+    sync_card = "PDF selection and jumps (SyncTeX)";
     hover_top = "Hover Top Edge";
     show_top = "Reveal the menu bar";
     edit_switch = "Click to switch between Vim (Normal, Insert, Visual) and Standard editing";
@@ -563,7 +563,7 @@ interface_texts! {
     copy_keys = "Ctrl+C";
     copy_pdf_text = "Copy selected PDF text";
     double_click = "Double-Click";
-    sync_word = "Jump to the same word in the PDF or .tex file";
+    sync_word = "Jump to the same word in the PDF or in the text";
     topbar_label = "Topbar";
     short_keys = "Keybindings";
     short_pdf = "Interface & PDF";
@@ -586,8 +586,8 @@ interface_texts! {
     menu_hint = "Show menu hint";
     hint_text = "Press [{menu}] to toggle the menu bar";
     dismiss_hint = "\u{00d7}";
-    diagnostics = "LaTeX Diagnostics";
-    output = "Compiler Output & Errors";
+    diagnostics = "Diagnostics";
+    output = "Compiler Output";
     edit_group = "Formatting & Editing";
     vim_group = "Vim Motions & Folding";
     nav_group = "Navigation & Panels";
@@ -596,12 +596,12 @@ interface_texts! {
     tab_key = "Tab";
     motion_label = "Move by character or word";
     fold_label = "Fold or unfold sections";
-    setup_dist = "TeX distribution";
-    dist_body = "Install MiKTeX or TeX Live with LuaLaTeX and Biber. Add the binary directory to PATH and restart texterm. Tectonic is an optional standalone alternative.";
+    setup_dist = "Programs";
+    dist_body = "LaTeX: install MiKTeX or TeX Live with LuaLaTeX and Biber; Tectonic is an optional standalone alternative. Typst: install it from typst.app/open-source. Markdown: install Pandoc from pandoc.org, plus a program that writes the PDF, which can be Typst or a TeX distribution. texterm looks on PATH and in the usual folders.";
     setup_pdf = "PDF viewer";
     pdf_body = "Set TEXTERM_PDFIUM_PATH to a trusted PDFium library matching the application architecture, place it beside the executable, or install it system-wide. Click the PDF to use viewer shortcuts. See Help → Interface & PDF Cheatsheet. Right-click to open the PDF menu.";
     setup_steps = "Recipe steps";
-    step_body = "Use File → Edit Recipes to define compile steps. Select the default in Settings → LaTeX. %DOC% is the main filename and %DOC_NO_EXT% is its stem. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics.";
+    step_body = "LaTeX: File → Edit Recipes defines the steps, and the default is chosen in Settings → Compilation. %DOC% is the main file and %DOC_NO_EXT% is its name without extension. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics. Typst and Markdown need no recipe: each one has its program, set in Settings → Typst and Markdown.";
     source_code = "Source code: {url}";
     repository = "https://github.com/masthierryi/texterm";
     width_error = "Enter a positive numeric width factor, such as 0.8.";
@@ -643,7 +643,7 @@ interface_texts! {
     fold_all = "Fold All";
     fold = "Fold";
     keys_error = "Could not load keybindings: {error}";
-    keys_help = "Use [global] for window actions, [latex] for formatting, [editor] for editing shortcuts and [pdf_viewer] for PDF shortcuts. Separate alternatives with a vertical bar. Assign a quoted chord such as save = \"Ctrl+S\". Use Ctrl, Shift or Alt with a key. Save to apply changes.";
+    keys_help = "Use [global] for window actions, [format] for formatting (LaTeX, Typst or Markdown, as the file), [editor] for editing shortcuts and [pdf_viewer] for PDF shortcuts. Separate alternatives with a vertical bar. Assign a quoted chord such as save = \"Ctrl+S\". Use Ctrl, Shift or Alt with a key. Save to apply changes.";
     plus_symbol = "+";
     close_symbol = "×";
     max_symbol = "□";
@@ -674,7 +674,7 @@ interface_texts! {
     appearance = "Appearance & Theme";
     compile_mode = "[COMPILE]";
     fast = "[FAST]";
-    need_path = "Save a .tex file or open a project first.";
+    need_path = "Save the document or open a project first.";
     image_exists = "Image Already Exists";
     new_image_name = "Save as New Name";
     overwrite = "Overwrite";
@@ -700,13 +700,13 @@ interface_texts! {
     collapsed = "+";
     expanded = "−";
     folded = "[... {count} lines folded]";
-    about_body = "A minimalist LaTeX editor for Windows.\nWrite, compile, and preview PDFs in one window.";
+    about_body = "A minimalist editor for LaTeX, Typst and Markdown.\nWrite, compile, and preview PDFs in one window.";
     about = "About texterm";
-    guide = "Compiler & LaTeX Setup";
+    guide = "Compilers and installation";
     key_ref = "Keybindings Cheatsheet";
     snippet_ref = "Snippets Cheatsheet";
     help_menu = "Help";
-    latex_menu = "LaTeX";
+    compiler_menu = "Compiler";
     enable_snippets = "Snippets";
     project = "Project";
     tree = "Project Tree";
@@ -730,7 +730,7 @@ interface_texts! {
     draft_options = "Draft Run (F6) Options";
     cache_options = "Build Cache & Optimizations";
     cache_badge = "[?]";
-    cache_info = "texterm keeps auxiliary files, precompiled .fmt preambles, and externalized TikZ PDFs in texterm/build under your user cache directory so your project folder stays clean.";
+    cache_info = "texterm keeps what compilers leave behind (auxiliary files, .fmt preambles, TikZ PDFs and versions of the PDF) in texterm/build under your user cache directory, so your project folder stays clean.";
     clear_caches = "Clear All Build Caches";
     cache_usage = "Total build cache";
     cache_unit = "MB";
@@ -768,7 +768,7 @@ interface_texts! {
     match_theme = "Match theme";
     match_canvas = "Match canvas";
     pdf_opacity = "Page and canvas background opacity";
-    draft_help = "Customize draft content and reference passes in Settings > LaTeX.";
+    draft_help = "Customize draft content and reference passes in Settings > Compilation.";
     theme = "Theme";
     editor_font = "Editor font";
     gui_font = "Interface font";
@@ -857,7 +857,7 @@ interface_texts! {
     textcolor = "Text Color";
     smart_indent = "Smart Indent";
     quit = "Quit";
-    back_to_tex = "Back to .tex";
+    back_to_document = "Back to the document";
     line_numbers = "Line Numbers";
     standard_mode = "[STD]";
     vim_badge = "[VIM]";
@@ -900,7 +900,7 @@ interface_texts! {
     unsaved_body = "Save changes before continuing?";
     discard = "Discard changes";
     cancel = "Cancel";
-    tex_file_type = "LaTeX documents";
+    document_file_type = "Documents (LaTeX, Typst, Markdown)";
 }
 
 #[test]

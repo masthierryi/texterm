@@ -51,10 +51,11 @@ impl Texterm {
 
     pub(super) fn menu(&mut self, ui: &mut Ui) {
         let access = self.git_access();
+        let config = self.shown_config();
         let (open, chosen, session) = ui::menu_bar::show(
             ui,
             &self.strings,
-            &self.config,
+            &config,
             &self.bindings,
             self.loaded,
             self.git.as_ref().and_then(|git| git.sync_reason(&access)),
@@ -62,7 +63,7 @@ impl Texterm {
             self.show_pdf,
             (
                 self.buffers[0].path.as_ref().is_some_and(|p| {
-                    crate::project::tex(p)
+                    crate::project::compiles(p)
                         && self
                             .project
                             .project_root
@@ -72,6 +73,7 @@ impl Texterm {
                 self.project.manual_main_tex.is_some(),
             ),
             &self.collaboration,
+            self.format(),
         );
         use ui::menu_bar::ToolAction;
         match session {
@@ -188,11 +190,7 @@ impl Texterm {
         let style = ui::styles::active(&self.config);
         let terminal = style.terminal_labels();
         let modes = self.mode_name();
-        let workflow = if self.config.inline_preview {
-            "FAST"
-        } else {
-            "COMPILER"
-        };
+        let workflow = if self.is_fast() { "FAST" } else { "COMPILER" };
         let workflow = if terminal {
             format!("[{workflow}]")
         } else {
@@ -268,8 +266,8 @@ impl Texterm {
         };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.active > 0 && !self.config.enable_editor_tabs {
-                go_back =
-                    ui::widgets::tool_text(ui, &self.config, &self.strings.back_to_tex).clicked();
+                go_back = ui::widgets::tool_text(ui, &self.config, &self.strings.back_to_document)
+                    .clicked();
             }
             if self.config.editor_mode == "vim" && self.vim.mode == VimMode::Command {
                 let prompt = if self.vim.searching {
@@ -294,9 +292,10 @@ impl Texterm {
                 (chosen, recipe, dropup_open) = ui::status_bar::actions(
                     ui,
                     &self.strings,
-                    &self.config,
+                    &self.shown_config(),
                     &self.bindings,
                     self.build.is_some(),
+                    self.format(),
                 );
                 let warnings = self.issues.iter().filter(|d| d.warning).count();
                 if !terminal || ui.available_width() >= reserve + 8. * self.config.ui_font_size {
@@ -376,8 +375,8 @@ impl Texterm {
         if let Some(action) = chosen {
             self.toolbar_action(action, ui.ctx());
         }
-        if recipe.is_some() {
-            self.build(ui.ctx(), runner::BuildMode::Full, recipe);
+        if let Some(way) = recipe {
+            self.build_as(ui.ctx(), way);
         }
         if problems {
             self.show_problems(ui.ctx());

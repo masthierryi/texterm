@@ -40,7 +40,8 @@ next_buffer = "Ctrl+Tab"
 previous_buffer = "Ctrl+Shift+Tab"
 paste_image = "Ctrl+Alt+V"
 
-[latex]
+[format]
+# In .tex, .typ and .md files, each one with its own marks.
 insert_symbol = "Alt+S"
 insert_equation = "Alt+E"
 insert_table = "Alt+T"
@@ -176,14 +177,14 @@ const ACTIONS: &[(&str, &str, Action)] = &[
     ("global", "next_buffer", Action::CycleBuffer(false)),
     ("global", "previous_buffer", Action::CycleBuffer(true)),
     ("global", "paste_image", Action::PasteImage),
-    ("latex", "insert_symbol", Action::Tool(Tool::Symbols)),
-    ("latex", "insert_equation", Action::Tool(Tool::Equation)),
-    ("latex", "insert_table", Action::Tool(Tool::Table)),
-    ("latex", "insert_reference", Action::Tool(Tool::References)),
-    ("latex", "toggle_bold", Action::Bold),
-    ("latex", "toggle_italic", Action::Italic),
-    ("latex", "apply_text_color", Action::TextColor),
-    ("latex", "toggle_line_comment", Action::Comment),
+    ("format", "insert_symbol", Action::Tool(Tool::Symbols)),
+    ("format", "insert_equation", Action::Tool(Tool::Equation)),
+    ("format", "insert_table", Action::Tool(Tool::Table)),
+    ("format", "insert_reference", Action::Tool(Tool::References)),
+    ("format", "toggle_bold", Action::Bold),
+    ("format", "toggle_italic", Action::Italic),
+    ("format", "apply_text_color", Action::TextColor),
+    ("format", "toggle_line_comment", Action::Comment),
     ("editor", "smart_indent", Action::SmartIndent),
     ("editor", "toggle_fold", Action::ToggleFold),
     ("editor", "fold_all", Action::FoldAll),
@@ -204,6 +205,8 @@ pub fn path() -> PathBuf {
 #[serde(default)]
 struct Tables {
     global: HashMap<String, String>,
+    format: HashMap<String, String>,
+    /// The name of `format` before Typst and Markdown.
     latex: HashMap<String, String>,
     ui: HashMap<String, String>,
     editor: HashMap<String, String>,
@@ -225,14 +228,15 @@ impl Bindings {
             ("toggle_comment", "toggle_line_comment"),
         ] {
             if let Some(v) = custom.editor.get(old) {
-                defaults.latex.insert(new.into(), v.clone());
+                defaults.format.insert(new.into(), v.clone());
             }
         }
         if let Some(v) = custom.editor.get("paste_image") {
             defaults.global.insert("paste_image".into(), v.clone());
         }
         defaults.global.extend(custom.global);
-        defaults.latex.extend(custom.latex);
+        defaults.format.extend(custom.latex);
+        defaults.format.extend(custom.format);
         defaults.editor.extend(custom.editor);
         defaults.pdf_viewer.extend(custom.pdf_viewer);
         Ok(Self {
@@ -242,8 +246,8 @@ impl Bindings {
                 .map(|&(group, key, action)| {
                     let table = if group == "global" {
                         &defaults.global
-                    } else if group == "latex" {
-                        &defaults.latex
+                    } else if group == "format" {
+                        &defaults.format
                     } else {
                         &defaults.editor
                     };
@@ -420,8 +424,14 @@ fn upgrade(existing: &str) -> io::Result<String> {
     {
         doc["global"] = old;
     }
-    if !doc.contains_key("latex") {
-        doc["latex"] = defaults["latex"].clone();
+    // The table had the name of LaTeX before the other formats.
+    if !doc.contains_key("format")
+        && let Some(old) = doc.remove("latex")
+    {
+        doc["format"] = old;
+    }
+    if !doc.contains_key("format") {
+        doc["format"] = defaults["format"].clone();
         if let Some(editor) = doc.get("editor").cloned() {
             for (old, new) in [
                 ("bold", "toggle_bold"),
@@ -430,7 +440,7 @@ fn upgrade(existing: &str) -> io::Result<String> {
                 ("toggle_comment", "toggle_line_comment"),
             ] {
                 if let Some(value) = editor.get(old).cloned() {
-                    doc["latex"][new] = value;
+                    doc["format"][new] = value;
                 }
             }
         }

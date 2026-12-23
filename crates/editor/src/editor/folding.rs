@@ -1,4 +1,7 @@
-use super::buffer::{BufferKind, DocumentBuffer};
+#[cfg(test)]
+use super::buffer::BufferKind;
+use super::buffer::DocumentBuffer;
+use crate::format::Format;
 use regex::Regex;
 use std::{
     collections::BTreeMap,
@@ -77,8 +80,8 @@ impl DocumentBuffer {
         let options = &self.fold_options;
         let mut environments: Vec<(String, usize)> = Vec::new();
         let mut ranges = BTreeMap::new();
-        if self.kind != BufferKind::Document {
-            return ranges;
+        if self.format() != Format::Latex {
+            return self.heading_folds();
         }
         let mut preamble = None;
         let mut last_content = None;
@@ -213,12 +216,56 @@ impl DocumentBuffer {
         }
         ranges
     }
+    /// Headings of Markdown and Typst, down to the next one as high, and
+    /// blocks of code.
+    fn heading_folds(&self) -> BTreeMap<usize, usize> {
+        let format = self.format();
+        let mut ranges = BTreeMap::new();
+        if !matches!(format, Format::Markdown | Format::Typst) {
+            return ranges;
+        }
+        let code = super::syntax::code_lines(self.rope(), format);
+        if self.fold_options.listings {
+            ranges.extend(code.iter().map(|lines| (lines.start, lines.end - 1)));
+        }
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        let mut last = 0;
+        for (line, text) in self.rope().lines().enumerate() {
+            let text = std::borrow::Cow::from(text);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let is_code = code.iter().any(|lines| lines.contains(&line));
+            if let Some(depth) = crate::format::heading(&text, format).filter(|_| !is_code) {
+                while let Some((start, _)) = stack.pop_if(|(_, other)| *other >= depth) {
+                    if last > start {
+                        ranges.insert(start, last);
+                    }
+                }
+                // `#` is a section, as in the levels of LaTeX.
+                let level = (depth + 1).min(6);
+                if self.fold_options.levels[level] {
+                    stack.push((line, depth));
+                }
+            }
+            last = line;
+        }
+        for (start, _) in stack {
+            if last > start {
+                ranges.insert(start, last);
+            }
+        }
+        ranges
+    }
     // Ordinary prose edits cannot change the fold stack or separator placement.
     // Be conservative with blank lines, banners and literal environment closers.
     pub(super) fn ordinary_line(&self, line: usize) -> bool {
         let text = std::borrow::Cow::from(self.rope().line(line));
         let body = text.trim_start();
-        !body.is_empty() && !body.starts_with(['%', '\\']) && !body.contains(r"\end{")
+        !body.is_empty()
+            && !body.starts_with(['%', '\\'])
+            && !body.contains(r"\end{")
+            && (self.is_latex() || !body.starts_with(['#', '=', '`', '~', '-']))
     }
     pub(super) fn cached_folds(&mut self) -> Arc<BTreeMap<usize, usize>> {
         if let Some((source, map)) = &self.fold_cache
@@ -586,4 +633,17 @@ fn decorative_banners_survive_nested_folds() {
         let b = DocumentBuffer::new(None, BufferKind::Document, &text);
         assert_eq!(b.folds(), BTreeMap::from([(0, 3), (1, 3), (5, 7)]));
     }
+}
+
+#[test]
+fn headings_of_markdown_and_typst_fold() {
+    let text = "# Ação\n\ntexto\n## B\n```\n# não\n```\n\n# 🙂\nfim\n";
+    let b = DocumentBuffer::new(Some("a.md".into()), BufferKind::Document, text);
+    assert_eq!(b.folds(), BTreeMap::from([(0, 6), (3, 6), (4, 6), (8, 9)]));
+    let b = DocumentBuffer::new(
+        Some("a.typ".into()),
+        BufferKind::Document,
+        "= A\nx\n== B\ny",
+    );
+    assert_eq!(b.folds(), BTreeMap::from([(0, 3), (2, 3)]));
 }

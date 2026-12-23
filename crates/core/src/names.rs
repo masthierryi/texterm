@@ -1,7 +1,8 @@
 //! What a project defines: labels, citations, files, commands, environments.
 use crate::{
     bibtex,
-    latex::{Landmark, landmarks},
+    format::{Format, landmarks},
+    latex::Landmark,
 };
 use regex::Regex;
 use std::{path::Path, sync::LazyLock};
@@ -23,7 +24,7 @@ pub struct Names {
 }
 
 impl Names {
-    /// Reads the text of one `.tex` or `.bib` file.
+    /// Reads the text of one document or `.bib` file.
     pub fn read(&mut self, path: &Path, text: &str) {
         static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\\(?:re|provide)?(newcommand|newenvironment|command|DeclareMathOperator|NewDocumentCommand|NewDocumentEnvironment|newtheorem)\*?\s*\{?\\?([A-Za-z@]+)\}?(?:\[(\d)\])?").unwrap()
@@ -40,8 +41,9 @@ impl Names {
                 }));
             return;
         }
+        let format = Format::of(path);
         let mut section = String::new();
-        for (_, kind, text) in landmarks(text) {
+        for (_, kind, text) in landmarks(format, text) {
             match kind {
                 Landmark::Section => section = text,
                 Landmark::Label => self.labels.push(Name {
@@ -53,6 +55,9 @@ impl Names {
                     },
                 }),
             }
+        }
+        if format != Format::Latex {
+            return;
         }
         let code = crate::latex::strip_comments(text);
         for found in DEFINITION.captures_iter(&code) {

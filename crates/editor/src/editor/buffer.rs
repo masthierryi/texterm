@@ -648,10 +648,7 @@ impl DocumentBuffer {
             self.checkpoint();
         }
         self.edit(self.selected(), text);
-        if self.kind == BufferKind::Document
-            && !text.contains('\n')
-            && self.cursor == self.line_end(self.line())
-        {
+        if self.is_latex() && !text.contains('\n') && self.cursor == self.line_end(self.line()) {
             let start = self.rope.line_to_char(self.line());
             let line = self.rope.slice(start..self.cursor).to_string();
             let body = line.trim_start_matches([' ', '\t']);
@@ -673,7 +670,8 @@ impl DocumentBuffer {
 
     pub fn type_text(&mut self, text: &str, config: &crate::config::Config) {
         let width = config.indent_width;
-        if self.kind == BufferKind::Document && text.len() == 1 && self.selected().is_empty() {
+        let has_pairs = self.format() != Format::Plain;
+        if has_pairs && text.len() == 1 && self.selected().is_empty() {
             let c = text.chars().next().unwrap();
             let escaped = self
                 .rope
@@ -685,7 +683,7 @@ impl DocumentBuffer {
                 % 2
                 == 1;
             if !escaped && "})]$".contains(c) && self.rope.get_char(self.cursor) == Some(c) {
-                if c == '}' && self.cursor + 1 == self.line_end(self.line()) {
+                if c == '}' && self.is_latex() && self.cursor + 1 == self.line_end(self.line()) {
                     let start = self.line_range(self.line()).start;
                     let text = self.rope.slice(start..=self.cursor).to_string();
                     if END.is_match(text.trim_start()) {
@@ -713,7 +711,7 @@ impl DocumentBuffer {
                 return;
             }
         }
-        if self.kind == BufferKind::Document && !self.selected().is_empty() && self.surround(text) {
+        if has_pairs && !self.selected().is_empty() && self.surround(text) {
             return;
         }
         let word = config.undo_grouping == crate::config::UndoGrouping::Smart
@@ -742,9 +740,12 @@ impl DocumentBuffer {
             "[" => ("[", "]"),
             "{" => ("{", "}"),
             "$" => ("$", "$"),
+            // Over a selection these are marks, not letters.
+            "*" | "_" | "`" if !self.is_latex() => (typed, typed),
             ")" | "]" | "}" => {
                 let start = self.selected().start;
-                let is_math = crate::snippets::context::eval_context("math()", &self.rope, start);
+                let is_math = self.format().has_latex_math()
+                    && super::syntax::place(self, start) == super::syntax::Place::Math;
                 match (typed, is_math) {
                     (")", true) => ("\\left(", "\\right)"),
                     ("]", true) => ("\\left[", "\\right]"),
@@ -789,20 +790,40 @@ impl DocumentBuffer {
         });
     }
     pub fn comment(&mut self) {
+        let Some((open, close)) = self.format().comment() else {
+            return;
+        };
         let (a, b) = self.selected_lines();
-        let remove = (a..=b).all(|i| self.rope.line(i).to_string().trim_start().starts_with('%'));
-        self.edit_prefixes(|line| {
+        let is_blank = |i| self.rope.line(i).chars().all(char::is_whitespace);
+        // Blank lines stay blank, unless there is nothing else.
+        let lines: Vec<usize> = (a..=b).filter(|&i| a == b || !is_blank(i)).collect();
+        let remove = lines
+            .iter()
+            .all(|&i| self.rope.line(i).to_string().trim_start().starts_with(open));
+        self.checkpoint();
+        for &i in lines.iter().rev() {
+            let line = self.rope.line(i).to_string();
+            let line = line.trim_end_matches(['\r', '\n']);
+            let start = self.rope.line_to_char(i);
+            let end = start + line.chars().count();
             let indent = line.chars().take_while(|c| matches!(c, ' ' | '\t')).count();
-            let body = &line[indent..];
             if remove {
-                (
-                    indent + if body.starts_with("% ") { 2 } else { 1 },
-                    line[..indent].into(),
-                )
+                let body = line.trim_start();
+                if !close.is_empty() && body.trim_end().ends_with(close) {
+                    let spaces = body.len() - body.trim_end().len();
+                    let has_space = body.trim_end().ends_with(&format!(" {close}"));
+                    let size = close.len() + usize::from(has_space);
+                    self.edit_prefix(end - spaces - size, size, "");
+                }
+                let size = open.len() + usize::from(body[open.len()..].starts_with(' '));
+                self.edit_prefix(start + indent, size, "");
             } else {
-                (indent, format!("{}% ", &line[..indent]))
+                if !close.is_empty() {
+                    self.edit_prefix(end, 0, &format!(" {close}"));
+                }
+                self.edit_prefix(start + indent, 0, &format!("{open} "));
             }
-        });
+        }
     }
     fn edit_prefixes(&mut self, edit: impl Fn(&str) -> (usize, String)) {
         let (a, b) = self.selected_lines();
@@ -884,7 +905,7 @@ impl DocumentBuffer {
         self.replace(range, "");
     }
     pub fn empty_pair(&self) -> bool {
-        self.kind == BufferKind::Document
+        self.format() != Format::Plain
             && self.selected().is_empty()
             && self.cursor > 0
             && matches!(
@@ -913,7 +934,20 @@ impl DocumentBuffer {
             .chars()
             .take_while(|c| matches!(c, ' ' | '\t'))
             .collect();
-        if self.kind == BufferKind::Document {
+        let code = || super::syntax::code_lines(&self.rope, self.format());
+        if list_item
+            && let Some(item) = super::syntax::next_item(&prefix, self.format())
+            && !code().iter().any(|lines| lines.contains(&line))
+        {
+            if item.is_empty() {
+                // Enter on an item without text ends the list.
+                let start = self.rope.line_to_char(line);
+                self.replace(start..range.end, "");
+                return;
+            }
+            indent = item;
+        }
+        if self.is_latex() {
             let mut state = Indentation::default();
             for previous in self.rope.lines().take(line) {
                 state.advance(&previous.to_string());
@@ -934,7 +968,7 @@ impl DocumentBuffer {
     }
 
     pub fn smart_reindent(&mut self, range: Range<usize>, width: usize) {
-        if self.kind != BufferKind::Document {
+        if !self.is_latex() {
             return;
         }
         let first = self.rope.char_to_line(range.start.min(self.len()));
@@ -1281,4 +1315,40 @@ fn typed_brackets_wrap_the_selection() {
             assert_eq!(b.rope().to_string(), text);
         }
     }
+}
+
+#[test]
+fn lists_comments_and_pairs_follow_the_format() {
+    let config = crate::config::Config::default();
+    let open = |name: &str, text: &str| {
+        let mut b = DocumentBuffer::new(Some(name.into()), BufferKind::Document, text);
+        b.cursor = b.len();
+        b
+    };
+    let mut b = open("a.md", "- ação 🙂");
+    b.enter_line(4, true);
+    b.type_text("é", &config);
+    b.enter_line(4, true);
+    b.enter_line(4, true);
+    assert_eq!(b.rope.to_string(), "- ação 🙂\n- é\n");
+    let mut b = open("a.md", "linha ç\n\n  outra 🙂");
+    b.selection = Some(0);
+    b.comment();
+    assert_eq!(
+        b.rope.to_string(),
+        "<!-- linha ç -->\n\n  <!-- outra 🙂 -->"
+    );
+    b.comment();
+    assert_eq!(b.rope.to_string(), "linha ç\n\n  outra 🙂");
+    let mut b = open("a.typ", "é");
+    b.comment();
+    assert_eq!(b.rope.to_string(), "// é");
+    let mut b = open("a.md", "100% de");
+    b.selection = Some(0);
+    b.type_text("*", &config);
+    assert_eq!(b.rope.to_string(), "*100% de*");
+    let mut b = open("a.txt", "ç");
+    b.type_text("(", &config);
+    b.comment();
+    assert_eq!(b.rope.to_string(), "ç(");
 }
