@@ -39,7 +39,7 @@ fn draw(
                 c,
                 &Strings::default(),
                 &Project::default(),
-                &DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂"),
+                &DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂"),
             );
         },
     );
@@ -180,7 +180,7 @@ fn stop_stream_restores_draft_and_rejects_late_answer() {
 fn insert_normalizes_both_line_endings_as_one_undo_step() {
     for eol in ["\r\n", "\n"] {
         let original = format!("ç ã é 🙂{eol}fim");
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &original);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &original);
         b.move_to(7, false);
         Edit::Insert("é\r\n🙂\n".into()).apply(&mut b);
         assert_eq!(
@@ -262,7 +262,7 @@ fn context_selection_and_clamped_lines() {
             .map(|i| format!("ç ã é 🙂 {i}"))
             .collect::<Vec<_>>()
             .join(eol);
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &source);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &source);
         for (cursor, first, last) in [(0, 0, 20), (52, 12, 72), (99, 59, 99)] {
             b.move_to(b.rope().line_to_char(cursor) + 2, false);
             let range = context_span(&b, true).unwrap();

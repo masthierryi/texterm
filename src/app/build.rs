@@ -140,7 +140,8 @@ impl Texterm {
                 .push_str("Compiling saved files. Unsaved edits are excluded.\n");
         }
         self.build_summary.clear();
-        if let Some(name) = recipe {
+        let is_latex = Format::of(&path) == Format::Latex;
+        if let Some(name) = recipe.filter(|_| is_latex) {
             // Picking a recipe also makes it the one of the next runs.
             let mut config = self.config.clone();
             config.choose_recipe(&name);
@@ -151,7 +152,9 @@ impl Texterm {
         }
         let mut job = self.config.clone();
         let is_auto = job.active_recipe == config::AUTO_RECIPE;
-        crate::compiler::detect::settle(&mut job, &path);
+        if is_latex {
+            crate::compiler::detect::settle(&mut job, &path);
+        }
         let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
         if automatic && self.collaboration.running() {
@@ -160,7 +163,7 @@ impl Texterm {
         let control = runner::Control::default();
         let started = std::time::Instant::now();
         let result = runner::start(ctx, &job, cache, control.clone(), automatic);
-        if !automatic && !is_auto && selected != self.config.last_used_recipe {
+        if is_latex && !automatic && !is_auto && selected != self.config.last_used_recipe {
             let mut config = self.config.clone();
             if let Some(draft) = &mut self.settings {
                 draft.last_used_recipe = selected.clone();
@@ -168,7 +171,12 @@ impl Texterm {
             config.last_used_recipe = selected;
             self.persist(config, ctx);
         }
-        self.build_status = Some(format!("● 0/{}", job.selected_recipe().steps.len()));
+        let count = if is_latex {
+            job.selected_recipe().steps.len()
+        } else {
+            1
+        };
+        self.build_status = Some(format!("● 0/{count}"));
         self.build = Some(Build {
             steps: Default::default(),
             started,
@@ -337,8 +345,11 @@ impl Texterm {
             .as_deref()
             .filter(|p| crate::project::compiles(p) || bibliography(p))
             .map(|p| {
-                if crate::project::markup(p).is_some() {
-                    return p.to_owned();
+                if Format::of(p) != Format::Latex {
+                    return crate::project::main_document(
+                        p,
+                        self.project.manual_main_tex.as_deref(),
+                    );
                 }
                 crate::project::resolve_source(
                     p,

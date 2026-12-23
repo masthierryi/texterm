@@ -31,7 +31,7 @@ impl Texterm {
             self.find = None;
             self.focus_editor = true;
         }
-        if kind != BufferKind::Tex {
+        if kind != BufferKind::Document {
             let help = match kind {
                 BufferKind::Recipes => &self.strings.recipes_help,
                 BufferKind::Themes => &self.strings.themes_help,
@@ -70,7 +70,13 @@ impl Texterm {
         } else {
             0.
         };
-        let gutter = number_width + review_width + if kind == BufferKind::Tex { 13. } else { 0. };
+        let gutter = number_width
+            + review_width
+            + if kind == BufferKind::Document {
+                13.
+            } else {
+                0.
+            };
         // Hover scrollbars cover content when expanded. Reserve their full
         // width too, and leave room for the snapped right-hand stroke.
         let bar = if matches!(self.config.scrollbar_mode.as_str(), "always" | "hover") {
@@ -440,7 +446,7 @@ impl Texterm {
                     self.selection_drag = None;
                 }
                 if interactive
-                    && kind == BufferKind::Tex
+                    && kind == BufferKind::Document
                     && (output.response.double_clicked()
                         || output.response.clicked() && ui.input(|i| i.modifiers.ctrl))
                     && let Some(pos) = output.response.interact_pointer_pos()
@@ -982,7 +988,7 @@ impl Texterm {
         self.focus_editor = true;
         if index != self.active {
             self.cancel_figure();
-            if self.buffers[index].kind == BufferKind::Tex {
+            if self.buffers[index].kind == BufferKind::Document {
                 self.save_before_switch();
                 self.buffers.swap(0, index);
                 self.switch(0);

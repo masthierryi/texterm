@@ -62,7 +62,11 @@ impl Fixture {
         let mut peer = Peer {
             socket: self.socket(role).await,
             file: ClientFile::new("main".into()),
-            tab: DocumentBuffer::new(Some(self.dir.path().join("main.tex")), BufferKind::Tex, ""),
+            tab: DocumentBuffer::new(
+                Some(self.dir.path().join("main.tex")),
+                BufferKind::Document,
+                "",
+            ),
         };
         assert!(!peer.begin().await);
         peer
@@ -250,7 +254,7 @@ async fn crlf_debounce_and_file_isolation() -> io::Result<()> {
     let key = f.server.open_text(&f.dir.path().canonicalize()?, &path)?;
     let (mut a, mut b) = tokio::join!(f.peer(Role::Editor), f.peer(Role::Host));
     a.file = ClientFile::new(key);
-    a.tab = DocumentBuffer::new(Some(path.clone()), BufferKind::Tex, raw);
+    a.tab = DocumentBuffer::new(Some(path.clone()), BufferKind::Document, raw);
     assert!(!a.begin().await);
     assert_eq!(a.text(), raw);
     a.tab.replace(0..0, "hello\n");

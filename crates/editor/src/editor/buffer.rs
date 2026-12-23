@@ -1,3 +1,4 @@
+use crate::format::Format;
 use crate::line_endings::fragment_lf;
 use regex::Regex;
 use ropey::Rope;
@@ -7,7 +8,9 @@ pub mod replica;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BufferKind {
-    Tex,
+    /// A file of the project, in any `Format`.
+    #[serde(alias = "Tex")]
+    Document,
     Snippets,
     Keybinds,
     Themes,
@@ -81,7 +84,7 @@ pub fn drag_target(clip: egui::Rect, pos: egui::Pos2) -> (egui::Pos2, f32) {
 }
 #[test]
 fn drag_outside_across_blank_lines() {
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "çã\r\n\r\né🙂");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "çã\r\n\r\né🙂");
     let rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(80., 60.));
     for (y, target, expected) in [(90., 100, 8), (30., 5, 4), (-20., 0, 0)] {
         let (p, speed) = drag_target(rect, egui::pos2(110., y));
@@ -264,6 +267,17 @@ impl DocumentBuffer {
     }
 
     #[expect(clippy::len_without_is_empty, reason = "nothing asks for it")]
+    /// The language it is written in. Configuration files have none.
+    pub fn format(&self) -> Format {
+        match (&self.kind, &self.path) {
+            (BufferKind::Document, Some(path)) => Format::of(path),
+            (BufferKind::Document, None) => Format::Latex,
+            _ => Format::Plain,
+        }
+    }
+    pub fn is_latex(&self) -> bool {
+        self.format() == Format::Latex
+    }
     pub fn len(&self) -> usize {
         self.rope.len_chars()
     }
@@ -634,7 +648,7 @@ impl DocumentBuffer {
             self.checkpoint();
         }
         self.edit(self.selected(), text);
-        if self.kind == BufferKind::Tex
+        if self.kind == BufferKind::Document
             && !text.contains('\n')
             && self.cursor == self.line_end(self.line())
         {
@@ -659,7 +673,7 @@ impl DocumentBuffer {
 
     pub fn type_text(&mut self, text: &str, config: &crate::config::Config) {
         let width = config.indent_width;
-        if self.kind == BufferKind::Tex && text.len() == 1 && self.selected().is_empty() {
+        if self.kind == BufferKind::Document && text.len() == 1 && self.selected().is_empty() {
             let c = text.chars().next().unwrap();
             let escaped = self
                 .rope
@@ -699,7 +713,7 @@ impl DocumentBuffer {
                 return;
             }
         }
-        if self.kind == BufferKind::Tex && !self.selected().is_empty() && self.surround(text) {
+        if self.kind == BufferKind::Document && !self.selected().is_empty() && self.surround(text) {
             return;
         }
         let word = config.undo_grouping == crate::config::UndoGrouping::Smart
@@ -870,7 +884,7 @@ impl DocumentBuffer {
         self.replace(range, "");
     }
     pub fn empty_pair(&self) -> bool {
-        self.kind == BufferKind::Tex
+        self.kind == BufferKind::Document
             && self.selected().is_empty()
             && self.cursor > 0
             && matches!(
@@ -899,7 +913,7 @@ impl DocumentBuffer {
             .chars()
             .take_while(|c| matches!(c, ' ' | '\t'))
             .collect();
-        if self.kind == BufferKind::Tex {
+        if self.kind == BufferKind::Document {
             let mut state = Indentation::default();
             for previous in self.rope.lines().take(line) {
                 state.advance(&previous.to_string());
@@ -920,7 +934,7 @@ impl DocumentBuffer {
     }
 
     pub fn smart_reindent(&mut self, range: Range<usize>, width: usize) {
-        if self.kind != BufferKind::Tex {
+        if self.kind != BufferKind::Document {
             return;
         }
         let first = self.rope.char_to_line(range.start.min(self.len()));
@@ -1063,7 +1077,7 @@ fn typing_transactions() {
             },
             ..Default::default()
         };
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         for s in ["🙂", " ", "ç", "ã", "é"] {
             b.type_text(s, &config);
         }
@@ -1102,7 +1116,7 @@ mod tests {
     fn canonical_mutations_replay_across_edits_and_snapshots() {
         use MutationOrigin::*;
         let raw = "\u{feff}ç ã é 🙂\r\nfim";
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, raw);
         let changes = b.trace_mutations();
         let mut source = normalize_source_lf(raw).0.chars().collect::<Vec<_>>();
         let mut revision = 0;
@@ -1141,7 +1155,7 @@ mod tests {
         let path = dir.path().join("ação.tex");
         let raw = "ç ã é 🙂\r\nfim\r\n";
         fs::write(&path, raw).unwrap();
-        let mut b = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+        let mut b = DocumentBuffer::open(path.clone(), BufferKind::Document).unwrap();
         let changes = b.trace_mutations();
         b.replace(0..b.len(), "");
         b.insert("ç ã é 🙂\nfim\r\n", 4);
@@ -1159,7 +1173,7 @@ mod tests {
 
     #[test]
     fn prefixes_move_and_reindent_emit_ordered_edits() {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç\r\nã\r\né🙂");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç\r\nã\r\né🙂");
         let changes = b.trace_mutations();
         b.move_to(4, true);
         b.indent(2, false);
@@ -1188,7 +1202,7 @@ mod tests {
     fn indentation_preserves_crlf_and_aligns_list_items() {
         let original = "\\begin{document}\r\n\\begin{itemize}\r\n\\item First\r\n{continuation\r\n}\r\n\\item Second\r\n\\end{itemize}\r\n\\end{document}\r\n";
         let expected = "\\begin{document}\r\n\\begin{itemize}\r\n  \\item First\r\n    {continuation\r\n    }\r\n  \\item Second\r\n\\end{itemize}\r\n\\end{document}\r\n";
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, original);
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, original);
         buffer.smart_reindent(0..buffer.len(), 2);
         assert_eq!(buffer.rope.to_string(), expected);
         buffer.smart_reindent(0..buffer.len(), 2);
@@ -1201,7 +1215,7 @@ mod tests {
 
     #[test]
     fn typing_a_closer_dedents_in_the_same_undo_step() {
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, "\\begin{align}");
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, "\\begin{align}");
         buffer.move_to(buffer.len(), false);
         buffer.enter(2);
         assert_eq!(buffer.rope.to_string(), "\\begin{align}\n  ");
@@ -1214,7 +1228,7 @@ mod tests {
 
 #[test]
 fn restoring_a_snapshot_is_undoable_and_needs_explicit_save() {
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "saved");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "saved");
     b.replace(0..5, "working");
     b.restore_snapshot("past");
     assert!(b.dirty && b.review_snapshot);
@@ -1229,7 +1243,7 @@ fn restoring_a_snapshot_is_undoable_and_needs_explicit_save() {
 
 #[test]
 fn reverse_selection_indent_move_comment_and_undo() {
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "α\r\n  b\r\nc");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "α\r\n  b\r\nc");
     b.move_to(7, false);
     b.move_to(0, true);
     b.indent(2, false);
@@ -1256,7 +1270,7 @@ fn typed_brackets_wrap_the_selection() {
         ("$xaç 😀 y$", "}", "$xaç \\left\\{😀\\right\\} y$"),
         ("ação 😀 fim", "x", "ação x fim"),
     ] {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
         b.move_to(5, false);
         b.move_to(6, true);
         b.type_text(typed, &config);

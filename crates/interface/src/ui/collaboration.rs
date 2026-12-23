@@ -277,7 +277,7 @@ impl Server {
                 continue;
             };
             if !path.starts_with(&self.root)
-                || b.kind != BufferKind::Tex
+                || b.kind != BufferKind::Document
                 || b.review_snapshot
                 || !crate::project::tex(path)
             {
@@ -1497,7 +1497,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file)?, "ç ã é 😀");
         let mut tabs = vec![DocumentBuffer::new(
             Some(file.clone()),
-            BufferKind::Tex,
+            BufferKind::Document,
             "ç ã é 😀",
         )];
         let until = Instant::now() + Duration::from_secs(5);
@@ -1543,7 +1543,7 @@ mod tests {
         );
         let mut local = vec![DocumentBuffer::open(
             mirror.join("main.tex"),
-            BufferKind::Tex,
+            BufferKind::Document,
         )?];
         while guest.count() != Some(2)
             || state.count() != Some(2)
@@ -1561,11 +1561,11 @@ mod tests {
         let mut project = crate::project::Project::open(mirror.clone())?;
         local.push(DocumentBuffer::open(
             mirror.join("sec_crlf.tex"),
-            BufferKind::Tex,
+            BufferKind::Document,
         )?);
         tabs.push(DocumentBuffer::open(
             root.join("sec_crlf.tex"),
-            BufferKind::Tex,
+            BufferKind::Document,
         )?);
         while state.cursors(&tabs[1]).is_empty() || local[1].shared_id().is_none() {
             state.poll(&ctx, Some(&root));

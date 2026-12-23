@@ -27,7 +27,7 @@ fn pattern(source: &str) -> Regex {
 pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Palette) -> LayoutJob {
     let pattern = match kind {
         BufferKind::Recipes | BufferKind::Themes | BufferKind::Keybinds => &*KEYS,
-        BufferKind::Tex => &*TEX,
+        BufferKind::Document => &*TEX,
         BufferKind::Snippets => &*SNIPPETS,
     };
     let mut job = LayoutJob::default();
@@ -37,7 +37,7 @@ pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Pale
         ..Default::default()
     };
     for line in text.split_inclusive('\n') {
-        if kind == BufferKind::Tex
+        if kind == BufferKind::Document
             && !line.as_bytes().iter().any(|c| {
                 matches!(
                     c,
@@ -95,7 +95,7 @@ fn closed_environment_keeps_distinct_spans() {
     let p = crate::theme::palette(&Default::default());
     let job = layout(
         r"\begin{equation}",
-        BufferKind::Tex,
+        BufferKind::Document,
         &FontId::monospace(14.),
         p,
     );
@@ -423,7 +423,7 @@ fn comments_start_at_any_unescaped_percent() {
         r#""a%foo""#,
         r"\begin{a%foo}",
     ] {
-        let job = layout(line, BufferKind::Tex, &FontId::monospace(14.), p);
+        let job = layout(line, BufferKind::Document, &FontId::monospace(14.), p);
         let comment = job
             .sections
             .iter()
@@ -442,7 +442,7 @@ fn typing_and_small_scroll_steps_reuse_wrapped_rows() {
     let ctx = egui::Context::default();
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         &"alpha beta gamma delta epsilon\n".repeat(90),
     );
     let mut cache = Viewport::default();
@@ -482,7 +482,7 @@ fn large_document_shapes_only_the_window_and_reuses_lines() {
     let ctx = egui::Context::default();
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         &"Test \\textbf{word} Ω\n".repeat(50000),
     );
     let mut view = Projection::new(&mut b);

@@ -652,7 +652,7 @@ fn compressed_records_work_without_page_text() {
     assert_eq!((target.page, target.point), (1, point));
     let b = DocumentBuffer::new(
         None,
-        crate::editor::buffer::BufferKind::Tex,
+        crate::editor::buffer::BufferKind::Document,
         "α beta\nalpha alphabet\n\n",
     );
     assert_eq!(word_at(&b, 9).unwrap().3, "alpha");

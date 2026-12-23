@@ -19,7 +19,7 @@ impl Texterm {
             self.diffs.recheck();
         }
         for (index, b) in self.buffers.iter_mut().enumerate() {
-            if b.kind != BufferKind::Tex || b.shared_id().is_some() {
+            if b.kind != BufferKind::Document || b.shared_id().is_some() {
                 continue;
             }
             let Some(path) = b.path.as_ref().filter(|path| changed.contains(*path)) else {
@@ -237,7 +237,7 @@ impl Texterm {
         } else {
             None
         };
-        if ask && buffer.kind != BufferKind::Tex {
+        if ask && buffer.kind != BufferKind::Document {
             if let Err(e) = crate::files::writer_lock::ProjectWriter::local(&path)
                 .and_then(|_writer| crate::files::write_file(&path, |f| buffer.rope().write_to(f)))
             {
@@ -295,7 +295,7 @@ impl Texterm {
             }
             self.tabstops = None;
         }
-        if buffer.kind == BufferKind::Tex {
+        if buffer.kind == BufferKind::Document {
             self.resolve_document();
         }
         true
@@ -353,7 +353,7 @@ impl Texterm {
 
     pub(super) fn tex_buffer_index(&self, path: &Path) -> Option<usize> {
         self.buffers.iter().position(|b| {
-            b.kind == BufferKind::Tex
+            b.kind == BufferKind::Document
                 && b.path
                     .as_deref()
                     .is_some_and(|p| crate::files::paths::same_source(p, path))
@@ -367,7 +367,7 @@ impl Texterm {
             if let Some(i) = existing {
                 self.buffers.swap(0, i);
             } else {
-                match DocumentBuffer::open(path, BufferKind::Tex) {
+                match DocumentBuffer::open(path, BufferKind::Document) {
                     Ok(buffer) => {
                         let previous = std::mem::replace(&mut self.buffers[0], buffer);
                         if previous.dirty
@@ -399,11 +399,15 @@ impl Texterm {
     pub(super) fn close_buffers_under(&mut self, path: &Path) {
         self.buffers
             .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
-        match self.buffers.iter().position(|b| b.kind == BufferKind::Tex) {
+        match self
+            .buffers
+            .iter()
+            .position(|b| b.kind == BufferKind::Document)
+        {
             Some(index) => self.buffers.swap(0, index),
             None => self
                 .buffers
-                .insert(0, DocumentBuffer::new(None, BufferKind::Tex, "")),
+                .insert(0, DocumentBuffer::new(None, BufferKind::Document, "")),
         }
     }
 
@@ -428,7 +432,7 @@ impl Texterm {
             || self.figure.is_some()
             || !b.dirty
             || b.review_snapshot
-            || b.kind != BufferKind::Tex
+            || b.kind != BufferKind::Document
             || self
                 .unsaved
                 .as_ref()
@@ -553,7 +557,7 @@ impl Texterm {
             || b.review_snapshot
             || !b.dirty
             || b.path.is_none()
-            || b.kind != BufferKind::Tex
+            || b.kind != BufferKind::Document
         {
             self.autosave = None;
             return;

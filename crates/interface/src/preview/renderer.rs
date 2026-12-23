@@ -103,7 +103,7 @@ impl Preview {
         self.cards(b, view)
     }
     pub fn cards(&mut self, b: &DocumentBuffer, view: &mut Projection) -> Arc<[Card]> {
-        if b.kind != BufferKind::Tex {
+        if b.kind != BufferKind::Document {
             return Arc::default();
         }
         view.preview = true;
@@ -827,7 +827,7 @@ impl Builder<'_> {
             for chunk in text.split_inclusive(|c: char| width.is_finite() && c.is_whitespace()) {
                 let mut job = LayoutJob::default();
                 if matches!(span, InlineSpan::Source(_)) {
-                    job = highlight::layout(chunk, BufferKind::Tex, &f.font_id, p);
+                    job = highlight::layout(chunk, BufferKind::Document, &f.font_id, p);
                 } else {
                     job.append(chunk, 0., f.clone());
                 }
@@ -1290,7 +1290,7 @@ impl Builder<'_> {
     }
 }
 fn math_fallback(raw: &str, font: &FontId, palette: Palette) -> LayoutJob {
-    let mut job = highlight::layout(raw, BufferKind::Tex, font, palette);
+    let mut job = highlight::layout(raw, BufferKind::Document, font, palette);
     for section in &mut job.sections {
         section.format.color = section.format.color.to_opaque();
         section.format.underline = Stroke::NONE;
@@ -1402,7 +1402,7 @@ mod tests {
     fn fast_sync_unfolds_and_roundtrips_accent_boundaries() {
         use crate::line_endings::normalize_source_lf;
         let raw = "\u{feff}ç ã é 🙂\r\n\\section{Start}\r\nantes \\c{c}\\~ao depois\r\n\r\nend";
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, raw);
         let (lf, map) = normalize_source_lf(raw);
         let word = r"\c{c}\~ao";
         let word_start = lf[..lf.find(word).unwrap()].chars().count();
@@ -1508,7 +1508,7 @@ let raw = r"$\frac{1}{";
             "\\begin{itemize}\n\\item\n",
             "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ncontinued \\item two\r\n\\end{itemize}",
         ] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
             // With row 0 active the former loop emitted 1..=2 then 3..=2.
             for pos in 0..=b.len() {
                 b.move_to(pos, false);
@@ -1532,7 +1532,7 @@ let raw = r"$\frac{1}{";
     #[test]
     fn same_row_items_switch_at_unicode_character_boundaries() {
         let text = "\\begin{enumerate}\r\n\\item ç ã é 🙂 \\item two\r\n\\end{enumerate}";
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
         let mut preview = Preview::default();
         for (pos, visible) in [
             (b.rope().line_to_char(1) + 6, r"\item ç"),
@@ -1562,7 +1562,7 @@ after child
 \item three
 \end{itemize}"
             .replace('\n', "\r\n");
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &text);
         b.move_to(b.rope().line_to_char(4), false);
         let mut projection = Projection::new(&mut b);
         let cards = Preview::default().cards(&b, &mut projection);
@@ -1603,7 +1603,7 @@ after child
     fn measured_equations_listings_tikz_and_outline() {
         let mut b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             include_str!("../../../../tests/fixtures/preview_regressions.tex"),
         );
         let mut preview = Preview::default();
@@ -1672,7 +1672,7 @@ after child
         ctx.set_pixels_per_point(1.5);
         let mut b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             r"edit
 \section{One $x$}
 Before $\frac{\frac{a}{b}}{\frac{c}{d}}$ after
@@ -1759,7 +1759,7 @@ next",
             source.push_str(&format!("\\begin{{subfigure}}{{.3\\linewidth}}\\includegraphics{{{i}.png}}\\caption{{{i}}}\\end{{subfigure}}\n"));
         }
         source.push_str("\\caption{Overview}\n\\end{figure}\n$\\frac{$");
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &source);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &source);
         let mut preview = Preview::default();
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
@@ -1808,7 +1808,7 @@ next",
         .unwrap();
         let mut b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             "edit\n\\begin{align}\na&=b\\\\ c&=d\\label{second}\\\\ e&=f\\\\g&=h\n\\end{align}\n\\bibliography{refs}\nnext",
         );
         let mut preview = Preview::default();
@@ -1865,7 +1865,7 @@ next",
     fn preamble_is_the_only_replacement_that_removes_rows() {
         let mut b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             "\\documentclass{book}\r\n\\usepackage{a}\r\n\\begin{document}\r\nα\r\nβ",
         );
         b.move_to(b.len(), false);
@@ -1916,7 +1916,7 @@ fn pictures_are_decoded_in_the_background() {
 fn literal_folds_respect_comments_and_preserve_preview_rows() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "a\n\\begin{tikzpicture}\n% \\end{tikzpicture}\n\\draw (0,0);\n\\end{tikzpicture}\n\\begin{lstlisting}\n% input\n\\end{lstlisting}\nlast",
     );
     assert_eq!(

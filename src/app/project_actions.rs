@@ -59,7 +59,7 @@ impl Texterm {
                 } else {
                     self.collaboration.stop();
                 }
-                self.buffers = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+                self.buffers = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
                 self.switch(0);
                 self.tree = Default::default();
                 self.viewer = Default::default();
@@ -95,7 +95,7 @@ impl Texterm {
                 } else {
                     let old = std::mem::replace(
                         &mut self.buffers[0],
-                        DocumentBuffer::new(None, BufferKind::Tex, ""),
+                        DocumentBuffer::new(None, BufferKind::Document, ""),
                     );
                     if old.dirty || old.path.is_some() || !old.session_created_images.is_empty() {
                         self.buffers.push(old)

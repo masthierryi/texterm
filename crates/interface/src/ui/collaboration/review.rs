@@ -443,7 +443,7 @@ mod tests {
             let mut collab = Collaboration::default();
             let mut b = DocumentBuffer::new(
                 None,
-                crate::editor::buffer::BufferKind::Tex,
+                crate::editor::buffer::BufferKind::Document,
                 "ç ã é 🙂\nfim",
             );
             b.seed_shared_text("main").unwrap();

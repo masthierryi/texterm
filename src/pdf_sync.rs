@@ -32,7 +32,7 @@ fn open_buffer<'a>(buffers: &'a [DocumentBuffer], path: &Path) -> Option<&'a Doc
     buffers.iter().find(|buffer| {
         // A buffer never saved is known by an empty path.
         let open = buffer.path.as_deref().unwrap_or(Path::new(""));
-        buffer.kind == BufferKind::Tex && same_source(open, path)
+        buffer.kind == BufferKind::Document && same_source(open, path)
     })
 }
 
@@ -72,7 +72,7 @@ pub fn find_source(
     let buffer = match open_buffer(buffers, &document.path) {
         Some(buffer) => buffer,
         None => {
-            from_disk = DocumentBuffer::open(document.path.clone(), BufferKind::Tex)?;
+            from_disk = DocumentBuffer::open(document.path.clone(), BufferKind::Document)?;
             &from_disk
         }
     };
@@ -158,7 +158,7 @@ fn jumps_follow_edits_made_after_the_build() {
     let start = first_line.chars().count();
     assert_eq!(hit.file, path);
     assert_eq!(hit.chars, start..start + 5);
-    let mut buffer = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+    let mut buffer = DocumentBuffer::open(path.clone(), BufferKind::Document).unwrap();
     buffer.replace(1..1, &"alpha beta\r\n".repeat(8));
     let open = std::slice::from_ref(&buffer);
     let moved = find_source(Some(&index), &target, &printed, open, None)

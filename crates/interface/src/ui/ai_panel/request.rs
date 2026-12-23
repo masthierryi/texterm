@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) fn context_span(b: &DocumentBuffer, include: bool) -> Option<Range<usize>> {
-    if !include || b.kind != BufferKind::Tex || b.len() == 0 {
+    if !include || b.kind != BufferKind::Document || b.len() == 0 {
         return None;
     }
     let selected = b.selected();

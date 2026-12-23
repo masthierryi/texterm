@@ -701,7 +701,7 @@ impl VimKeyHandler {
                 self.clear_pending();
                 if self.mode == VimMode::Visual
                     && config.snippets_enabled
-                    && buffer.kind == super::buffer::BufferKind::Tex
+                    && buffer.kind == super::buffer::BufferKind::Document
                     && !modifiers.shift
                 {
                     let mut range = buffer.selected();
@@ -961,7 +961,7 @@ mod tests {
     /// Types `keys`, where `<` stands for Escape, and marks the cursor with `|`.
     fn after(text: &str, keys: &str) -> String {
         let config = Config::default();
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
         let mut vim = VimKeyHandler::default();
         for key in keys.chars() {
             let event = match key {

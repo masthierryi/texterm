@@ -1,4 +1,6 @@
-use super::buffer::{BufferKind, DocumentBuffer};
+#[cfg(test)]
+use super::buffer::BufferKind;
+use super::buffer::DocumentBuffer;
 use crate::{
     i18n::Strings,
     latex::{LITERAL_ENVIRONMENTS, url_length},
@@ -102,11 +104,7 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 });
 impl Analyzer {
     pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
-        let is_markup = b
-            .path
-            .as_deref()
-            .is_some_and(|p| crate::project::markup(p).is_some());
-        if b.kind != BufferKind::Tex || is_markup {
+        if !b.is_latex() {
             if self.source.is_some() {
                 *self = Self {
                     revision: self.revision + 1,
@@ -303,11 +301,11 @@ mod tests {
             r"\href[pdfnewwindow]{https://a.b/ação%2Fé}{texto {aninhado}}",
             r"\path{C:\%TEMP%\x} \nolinkurl{a%b}",
         ] {
-            let buffer = DocumentBuffer::new(None, BufferKind::Tex, code);
+            let buffer = DocumentBuffer::new(None, BufferKind::Document, code);
             analyzer.scan(&buffer, &Strings::default());
             assert!(analyzer.diagnostics(&buffer).is_empty(), "{code}");
         }
-        let broken = DocumentBuffer::new(None, BufferKind::Tex, r"\url{https://a.b/x%20y");
+        let broken = DocumentBuffer::new(None, BufferKind::Document, r"\url{https://a.b/x%20y");
         analyzer.scan(&broken, &Strings::default());
         assert_eq!(analyzer.diagnostics(&broken).len(), 1);
     }
@@ -323,7 +321,7 @@ mod tests {
             r"\\{balanced} \verb*🙂%{🙂",
         ] {
             let text = format!("{code}\r\nç ã é 🙂 {{outer {{inner}}\r\n% }}");
-            let b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+            let b = DocumentBuffer::new(None, BufferKind::Document, &text);
             analyzer.scan(&b, &Strings::default());
             let diagnostics = analyzer.diagnostics(&b);
             assert_eq!(diagnostics.len(), 1, "{code}");
@@ -336,7 +334,7 @@ mod tests {
     fn environment_math_and_escaped_delimiters() {
         let b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             "α \\begin{align}\n\\end{cases} % $ {\n\\end{extra}\n\\begin{figure}\n\\{ \\$ { \\(",
         );
         let mut analyzer = Analyzer::default();
@@ -349,7 +347,7 @@ mod tests {
         );
         let b = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             r"\begin{align} $$x$$ \[y\] \(z\) $w$ {a} \end{align}",
         );
         let mut analyzer = Analyzer::default();

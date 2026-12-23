@@ -27,6 +27,7 @@ use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
     compiler::runner,
     editor::linter::Diagnostic,
+    format::Format,
     keybinds::{self, Bindings},
     project::{Operation, Project},
     ui::{
@@ -317,7 +318,7 @@ impl Texterm {
             config,
             strings,
             watch: watch.ok(),
-            buffers: vec![DocumentBuffer::new(None, BufferKind::Tex, "")],
+            buffers: vec![DocumentBuffer::new(None, BufferKind::Document, "")],
             active: 0,
             standard: StandardKeyHandler::default(),
             completion: None,

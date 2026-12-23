@@ -77,7 +77,7 @@ impl DocumentBuffer {
         let options = &self.fold_options;
         let mut environments: Vec<(String, usize)> = Vec::new();
         let mut ranges = BTreeMap::new();
-        if self.kind != BufferKind::Tex {
+        if self.kind != BufferKind::Document {
             return ranges;
         }
         let mut preamble = None;
@@ -443,7 +443,7 @@ impl Projection {
 fn preamble_ends_before_document() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "% \\begin{document}\n\\documentclass{article}\n\n\\begin{document}\nbody",
     );
     assert_eq!(b.folds().get(&0), Some(&2));
@@ -457,7 +457,7 @@ fn preamble_ends_before_document() {
 fn nested_projection() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "\\section*{A}\r\nα\r\n\\subsection{B}\r\ntext\r\n\\section{C}\r\nmore\r\n\\end{document}",
     );
     b.fold_all();
@@ -475,7 +475,7 @@ fn nested_projection() {
 fn changing_fold_categories_invalidates_cached_ranges() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "\\section{First}\n\\begin{align*}\nx\n\\end{align*}\n\\begin{comment}\ny\n\\end{comment}",
     );
     b.fold_all();
@@ -493,7 +493,7 @@ fn changing_fold_categories_invalidates_cached_ranges() {
 fn independent_deep_headings_and_comment_blocks() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "\\subsubsection{A}\n\\subsubsubsection{B}\n\\subsubsubsubsection{C}\n% one\n% two\nbody",
     );
     b.configure_folds(&crate::config::Config {
@@ -506,7 +506,7 @@ fn independent_deep_headings_and_comment_blocks() {
 fn literal_folds_and_preview_offsets() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "a\n\\begin{lstlisting}\n\\section{ignored}\n\\end{lstlisting}\n\\begin{tikzpicture}\nx\n\\end{tikzpicture}\nafter",
     );
     assert_eq!(b.folds(), BTreeMap::from([(1, 3), (4, 6)]));
@@ -522,7 +522,7 @@ fn literal_folds_and_preview_offsets() {
 fn separator_lines_remain_outside_nested_folds() {
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         "\\section{A}\r\n\\subsection{B}\r\nbody\r\n  \r\n\r\n\\section*{C}",
     );
     assert_eq!(b.folds(), BTreeMap::from([(0, 2), (1, 2)]));
@@ -536,7 +536,7 @@ fn separator_lines_remain_outside_nested_folds() {
 #[test]
 fn crlf_section_banner_and_separator_stay_visible() {
     let text = "\\section{First}\r\nBody\r\n\r\n \t\r\n% ====\r\n\\section{Next}\r\nMore\r\n\r\n\\end{document}";
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
     assert_eq!(b.folds(), BTreeMap::from([(0, 1), (5, 6)]));
     b.toggle_fold();
     let view = Projection::new(&mut b);
@@ -554,7 +554,7 @@ fn crlf_section_banner_and_separator_stay_visible() {
 fn banner_and_fold_follow_blank_line_edits() {
     for nl in ["\n", "\r\n"] {
         let text = [r"\section{A}", "body", "%=====", r"\section{B}", "second"].join(nl);
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &text);
         b.fold_all();
         let before = [r"\section{A}", "%=====", r"\section{B}"].join(nl);
         assert_eq!(Projection::new(&mut b).text(&b), before);
@@ -583,7 +583,7 @@ fn decorative_banners_survive_nested_folds() {
         let text = format!(
             "\\chapter{{A}}\n\\section{{A}}\nBody\n% trailing note\n\n{border}\n% Next chapter\n{border}\n\\chapter*{{B}}"
         );
-        let b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+        let b = DocumentBuffer::new(None, BufferKind::Document, &text);
         assert_eq!(b.folds(), BTreeMap::from([(0, 3), (1, 3), (5, 7)]));
     }
 }

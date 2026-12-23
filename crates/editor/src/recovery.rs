@@ -144,7 +144,7 @@ impl Recovery {
                         .unwrap_or_default();
                     let mut buffer = DocumentBuffer::new(path, entry.kind, &saved);
                     buffer.recover(&entry.text, entry.cursor, entry.line_ending);
-                    if buffer.kind == BufferKind::Tex
+                    if buffer.kind == BufferKind::Document
                         && !buffers[0].dirty
                         && buffers[0].path.is_none()
                     {
@@ -222,8 +222,8 @@ fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = Recovery::open(dir.path()).unwrap();
     let mut buffers = vec![
-        DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\n"),
-        DocumentBuffer::new(None, BufferKind::Tex, ""),
+        DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\n"),
+        DocumentBuffer::new(None, BufferKind::Document, ""),
     ];
     buffers[0].replace(0..9, "");
     buffers[1].replace(0..0, "λ");
@@ -235,7 +235,7 @@ fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
     drop(session);
     let mut next = Recovery::open(dir.path()).unwrap();
     assert!(next.pending());
-    let mut tabs = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+    let mut tabs = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
     next.resolve(&mut tabs, true).unwrap();
     assert_eq!(tabs.len(), 2);
     assert!(tabs.iter().all(|b| b.dirty && b.review_snapshot));

@@ -286,7 +286,7 @@ mod tests {
             "\\usepackage{{x}}\n\\begin{{document}}\n{}",
             (0..100).map(|n| format!("l{n}\n")).collect::<String>()
         );
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, &text);
         b.cursor = b.rope().line_to_char(62);
         let mut cp = Copilot::default();
         cp.schedule(&b, false);
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn typing_or_taking_a_word_keeps_the_rest() {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "A ");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "A ");
         b.cursor = 2;
         let mut cp = Copilot::default();
         cp.schedule(&b, false);

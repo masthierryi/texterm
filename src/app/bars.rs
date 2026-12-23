@@ -288,7 +288,7 @@ impl Texterm {
                 });
                 return;
             }
-            if buffer.kind == BufferKind::Tex
+            if buffer.kind == BufferKind::Document
                 && (!terminal || ui.available_width() >= reserve + 9. * self.config.ui_font_size)
             {
                 (chosen, recipe, dropup_open) = ui::status_bar::actions(
@@ -316,7 +316,7 @@ impl Texterm {
                     .clicked();
                 }
             }
-            if buffer.kind == BufferKind::Tex {
+            if buffer.kind == BufferKind::Document {
                 style.status_divider(ui, palette);
             }
             if self.config.git_mode == config::GitMode::Advanced

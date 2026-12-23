@@ -258,11 +258,11 @@ fn two_guests_keep_independent_cursors_across_interleaved_text_and_presence() {
     use crate::editor::buffer::BufferKind;
     use std::time::{Duration, Instant};
 
-    let mut host = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nabc");
+    let mut host = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\nabc");
     host.seed_shared_text("main").unwrap();
     let full = |b: &DocumentBuffer| b.shared_diff(&yrs::StateVector::default());
     let peer = |b: &DocumentBuffer| {
-        let mut copy = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut copy = DocumentBuffer::new(None, BufferKind::Document, "");
         copy.join_shared_text("main", true, &full(b)).unwrap();
         copy
     };
@@ -324,7 +324,7 @@ fn throttled_presence_clamps_out_of_order_offsets_and_expires() {
         selection: Some(usize::MAX),
         relative: None,
     };
-    let b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂");
+    let b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂");
     let frame = relay(9, p.update(now, c.clone(), &b).unwrap()).unwrap();
     c.cursor = 1;
     assert!(p.update(now + PERIOD / 2, c.clone(), &b).is_none());

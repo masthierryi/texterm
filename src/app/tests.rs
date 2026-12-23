@@ -34,7 +34,8 @@ fn ctrl_arrows_scroll_real_viewport_until_cursor_moves() {
             false,
         );
         app.notices = None;
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"ç ã é 🙂\r\n".repeat(200));
+        app.buffers[0] =
+            DocumentBuffer::new(None, BufferKind::Document, &"ç ã é 🙂\r\n".repeat(200));
         app.buffers[0].move_to(1, false);
         app.buffers[0].move_to(4, true);
         let mut frame = eframe::Frame::_new_kittest();
@@ -250,7 +251,7 @@ fn narrow_tui_status_keeps_workflow_clear_of_position() {
         app.show_pdf = true;
         app.buffers[0] = DocumentBuffer::new(
             None,
-            BufferKind::Tex,
+            BufferKind::Document,
             &format!("{}{}", "\r\n".repeat(84), "é".repeat(307)),
         );
         let end = app.active().len();
@@ -315,7 +316,7 @@ fn status_modes_use_names_and_omit_history_in_both_styles() {
         );
         app.buffers[0] = DocumentBuffer::new(
             Some(PathBuf::from("status.tex")),
-            BufferKind::Tex,
+            BufferKind::Document,
             "ç ã é 🙂",
         );
         app.config.history_enabled = true;
@@ -372,7 +373,7 @@ fn notify_reload_only_updates_clean_changed_sources() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("ação.tex");
     fs::write(&path, "original").unwrap();
-    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Document).unwrap();
     app.buffers[0].move_to(8, false);
     let changes = app.buffers[0].trace_mutations();
     fs::write(&path, "ç ã é 🙂\r\nfim").unwrap();
@@ -422,7 +423,7 @@ fn save_never_overwrites_an_external_change_silently() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("ação.tex");
     fs::write(&path, "original").unwrap();
-    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Document).unwrap();
     app.buffers[0].insert("meu ", 4);
     fs::write(&path, "de outro programa").unwrap();
     assert!(!app.save(0));
@@ -454,7 +455,7 @@ fn comparing_with_the_disk_joins_both_sides_and_saves() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("ação.tex");
     fs::write(&path, "um\ndois\ntrês\nquatro\n").unwrap();
-    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex).unwrap();
+    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Document).unwrap();
     let end = app.active().len();
     app.buffers[0].move_to(end, false);
     app.buffers[0].insert("meu ç ã é 🙂\n", 11);
@@ -489,7 +490,7 @@ fn a_file_that_cannot_be_saved_does_not_ask_forever() {
     let root = tempfile::tempdir().unwrap();
     // The folder is gone, so every save fails, for any user.
     let path = root.path().join("sumiu").join("ç ã é 🙂.tex");
-    app.buffers[0] = DocumentBuffer::new(Some(path), BufferKind::Tex, "");
+    app.buffers[0] = DocumentBuffer::new(Some(path), BufferKind::Document, "");
     app.buffers[0].insert("texto ç", 7);
     let wait = |app: &mut Texterm| {
         for _ in 0..40 {
@@ -524,7 +525,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
         None,
         false,
     );
-    app.buffers[0] = DocumentBuffer::new(Some(main.clone()), BufferKind::Tex, "ç ã é 🙂");
+    app.buffers[0] = DocumentBuffer::new(Some(main.clone()), BufferKind::Document, "ç ã é 🙂");
     app.buffers[0].dirty = true;
     app.poll_compile(&ctx, std::time::Instant::now());
     assert!(app.queued_compile.is_none() && app.build.is_none() && !main.exists());
@@ -677,12 +678,12 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
         None,
         false,
     );
-    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Tex)?;
+    app.buffers[0] = DocumentBuffer::open(path.clone(), BufferKind::Document)?;
     app.collaboration = Collaboration::test_host(&root_path)?;
     let mut guest = Collaboration::default();
     let mirror = tempfile::tempdir()?;
     let mirror_root = mirror.path().canonicalize()?;
-    let mut remote = vec![DocumentBuffer::new(None, BufferKind::Tex, "")];
+    let mut remote = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
     for (phase, count) in [1, 2, 1].into_iter().enumerate() {
         let until = Instant::now() + Duration::from_secs(12);
         loop {
@@ -693,7 +694,7 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
                 guest.poll(&ctx, Some(&mirror_root));
                 if remote[0].path.is_none() && guest.tree_online() {
                     remote[0] =
-                        DocumentBuffer::open(mirror_root.join("main.tex"), BufferKind::Tex)?;
+                        DocumentBuffer::open(mirror_root.join("main.tex"), BufferKind::Document)?;
                 }
                 guest.sync_buffers(&mut remote, 0, &mut None);
             }
@@ -783,7 +784,7 @@ fn autosave_only_commits_current_named_revision() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🦀\r\n");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🦀\r\n");
     app.buffers[0].dirty = true;
     app.queue_autosave();
     assert!(app.saving.is_empty());
@@ -876,7 +877,11 @@ fn recovered_source_starts_without_preview() {
     app.config.inline_preview = true;
     app.config.live_preview_strip = true;
     let source = "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ntext \\item x\r\n\\end{itemize}";
-    app.restore_buffers(vec![DocumentBuffer::new(None, BufferKind::Tex, source)]);
+    app.restore_buffers(vec![DocumentBuffer::new(
+        None,
+        BufferKind::Document,
+        source,
+    )]);
     assert_eq!(*app.active().rope(), source);
     assert!(
         !app.config.inline_preview && !app.config.live_preview_strip && app.fast_preview.is_none()
@@ -902,7 +907,7 @@ fn live_style_switch_preserves_visible_text() {
     );
     app.notices = None;
     let source = "anchor ç ã é 😀";
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, source);
     let mut frame = eframe::Frame::_new_kittest();
     let mut prior = None;
     for style in ["modern_gui", "tui", "modern_gui", "tui", "modern_gui"] {
@@ -986,7 +991,7 @@ fn list_edits_keep_scroll_origin_and_paint_the_caret_in_full_frames() {
                 "anchor\r\n".repeat(60)
             );
             let source = format!("{prefix}\r\n\\end{{{env}}}\r\n{}", "tail\r\n".repeat(50));
-            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &source);
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, &source);
             let mut frame = eframe::Frame::_new_kittest();
             let mut run = |app: &mut Texterm, events, focused| {
                 ctx.run_ui(
@@ -1131,7 +1136,7 @@ g
 \end{itemize}
 tr\^es"
                 .replace('\n', "\r\n");
-            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &source);
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, &source);
             let mut frame = eframe::Frame::_new_kittest();
             let mut run = |app: &mut Texterm, events| {
                 ctx.run_ui(
@@ -1242,7 +1247,7 @@ fn sync_highlight_paints_only_selected_glyphs_across_wraps() {
             false,
         );
         app.notices = None;
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, source);
         let [r, g, b, a] = app.config.synctex_color;
         let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         for (prefix, word, width) in [
@@ -1345,7 +1350,7 @@ fn focused_editor_paints_visible_caret_after_selection() {
         app.notices = None;
         for fast in [false, true] {
             app.config.inline_preview = fast;
-            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nnext");
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\nnext");
             for span in [0..0, 2..5] {
                 crate::compiler::synctex::apply_jump(&mut app.buffers[0], span, true);
                 app.reveal_cursor = true;
@@ -1391,7 +1396,7 @@ fn fast_preview_needs_both_flags_and_clicking_a_tall_block_reveals_source() {
     );
     app.notices = None;
     let source = "edit\n\\begin{figure}\n\\includegraphics{missing.png}\n\\caption{Example}\n\\end{figure}\nnext";
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, source);
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, source);
     let run = |app: &mut Texterm, events| {
         ctx.run_ui(
             egui::RawInput {
@@ -1438,7 +1443,7 @@ fn fast_preview_needs_both_flags_and_clicking_a_tall_block_reveals_source() {
         "first\n\\begin{{lstlisting}}\n{}\\end{{lstlisting}}\nlast",
         "let n = 0;\n".repeat(120)
     );
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &source);
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, &source);
     app.buffers[0].move_to(source.len(), false);
     app.reveal_cursor = true;
     run(&mut app, vec![]);
@@ -1492,7 +1497,7 @@ fn separator_and_blank_line_keep_distinct_fold_controls() {
             app.config.inline_preview = preview;
             app.config.word_wrap = true;
             let text = [r"\section{A}", "body", "%=====", "", r"\section{B}", "next"].join(nl);
-            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &text);
+            app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, &text);
             app.buffers[0].fold_all();
             let mut run = |app: &mut Texterm, events| {
                 let mut output = ctx.run_ui(
@@ -1593,7 +1598,7 @@ fn alt_resize_keeps_editor_frozen_until_final_size_arrives() {
         false,
     );
     app.notices = None;
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"word ".repeat(120));
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, &"word ".repeat(120));
     let mut frame = eframe::Frame::_new_kittest();
     let mut draw = |app: &mut Texterm, width, events| {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 600.));
@@ -1647,7 +1652,7 @@ fn problems_splitter_stays_above_live_strip_and_status() {
             false,
         );
         app.notices = None;
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$x$");
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "$x$");
         app.buffers[0].move_to(2, false);
         let mut frame = eframe::Frame::_new_kittest();
         let mut run = |app: &mut Texterm| {
@@ -1711,7 +1716,7 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
     );
     app.notices = None;
     app.show_pdf = false;
-    app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Tex).unwrap();
+    app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Document).unwrap();
     app.project.main_tex = Some(main.clone());
     app.compiler_tab = false;
     app.compiler_issues.push(Diagnostic {
@@ -1780,7 +1785,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         app.notices = None;
         app.watch = None;
         let text = "um dois três 🙂 fim\nação aqui\núltima linha";
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, text);
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, text);
         let mut frame = eframe::Frame::_new_kittest();
         let mut time = 1.;
         let mut run = |app: &mut Texterm, events| {
@@ -1877,7 +1882,8 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         run(&mut app, vec![press(number, primary, false)]);
         assert_eq!(selected(&app), "ação aqui\n", "{style}");
 
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, &"ç linha 🙂\n".repeat(300));
+        app.buffers[0] =
+            DocumentBuffer::new(None, BufferKind::Document, &"ç linha 🙂\n".repeat(300));
         ctx.memory_mut(|m| m.request_focus(app.editor_id()));
         run(&mut app, vec![]);
         let key = |key| Event::Key {
@@ -2532,7 +2538,7 @@ fn alt_z_consumes_matching_text_without_inserting() {
         false,
     );
     app.notices = None;
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂");
     let before = app.active().rope().to_string();
     let key = Event::Key {
         key: Key::Z,
@@ -2679,7 +2685,7 @@ fn join_waits_for_all_unsaved_buffers() {
         None,
         false,
     );
-    let mut second = DocumentBuffer::new(None, BufferKind::Tex, "");
+    let mut second = DocumentBuffer::new(None, BufferKind::Document, "");
     second.insert("ç ã é 🙂", 4);
     app.buffers.push(second);
     app.request(Pending::Join, &ctx);
@@ -2763,7 +2769,7 @@ fn session_sync_requires_host_and_released_writer() -> io::Result<()> {
     assert!(matches!(app.switch_prompt.take(), Some(Pending::Folder)));
     let extra = root.join("ç ã é 🦀.bib");
     fs::write(&extra, "before\r\n")?;
-    let mut draft = DocumentBuffer::open(extra.clone(), BufferKind::Tex)?;
+    let mut draft = DocumentBuffer::open(extra.clone(), BufferKind::Document)?;
     draft.edit(0..0, "draft\n");
     app.buffers.push(draft);
     app.end_host(true, &ctx);
@@ -3432,12 +3438,12 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     assert_eq!(app.active().rope().to_string(), r"\textcolor{blue}{XYZ}");
     assert_eq!(app.active().cursor, app.active().len());
     assert!(app.tabstops.is_none());
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "$");
     app.buffers[0].move_to(1, false);
     run(&mut app, vec![Event::Text("a_".into()), tab()]);
     assert_eq!(app.active().rope().to_string(), "$a_{}");
     assert_eq!(app.active().cursor, 5);
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "");
     run(
         &mut app,
         vec![
@@ -3458,7 +3464,7 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     assert_eq!(app.active().rope().to_string(), r"$\frac{x^2}{y}$ mk");
     assert!(app.tabstops.is_none());
     app.config.editor_mode = "vim".into();
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "$words$");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "$words$");
     app.buffers[0].move_to(1, false);
     app.buffers[0].move_to(6, true);
     app.vim.mode = VimMode::Visual;
@@ -3472,7 +3478,7 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     assert_eq!(app.vim.mode, VimMode::Normal);
     assert!(app.tabstops.is_none());
     for mode in [VimMode::Normal, VimMode::Insert] {
-        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "words");
+        app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "words");
         app.vim.mode = mode;
         // Not the second click of the round before.
         app.clicks = (f64::NEG_INFINITY, Pos2::ZERO, 0);
@@ -3833,7 +3839,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     run(&mut app, vec![pointer(false)]);
     run(&mut app, vec![Event::Text("X".into())]);
     assert_eq!(app.active().rope().to_string(), "Xalpha be\\textbf{ta}");
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "a\r\nβcd");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "a\r\nβcd");
     app.buffers[0].move_to(5, false);
     run(&mut app, vec![Event::Text("X".into())]);
     assert_eq!(app.active().rope().to_string(), "a\r\nβcXd");
@@ -3862,7 +3868,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     assert_eq!(app.active().rope().to_string(), "a\r\nβd");
     app.buffers[0] = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         &format!("çãé🙂\r\n\r\n{}", "word ".repeat(55)),
     );
     run(&mut app, vec![]);
@@ -3888,7 +3894,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     assert_eq!(app.active().selection, Some(anchor));
     run(&mut app, vec![Event::PointerMoved(end), button(end, false)]);
     assert!(app.selection_drag.is_none());
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "");
     run(
         &mut app,
         vec![
@@ -3921,7 +3927,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     app.config.show_problems_panel = true;
     app.buffers[0] = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         &format!(
             "\\section{{Title}}\n{}\n\\section{{Next}}\nbody",
             "word ".repeat(80)
@@ -3955,7 +3961,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     app.config.snippets_enabled = false;
     app.config.image_include_caption = false;
     app.config.image_include_label = false;
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "");
     app.figure = Some(crate::snippets::engine::Figure::insert(
         &mut app.buffers[0],
         root.path(),
@@ -3978,7 +3984,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     app.config.inline_preview = true;
     app.config.show_problems_panel = false;
     let doc = "edit\n\n\\section*{Preview}\n\\begin{theorem}[Title]\nBody \\cite{x}.\n\\end{theorem}\n\\begin{tabular}{lc}\nA & B \\\\\n\\end{tabular}\n\\begin{lstlisting}[language=Rust]\nlet x = 1;\n\\end{lstlisting}\n\\begin{tikzpicture}\n\\end{tikzpicture}\n";
-    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, doc);
+    app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, doc);
     app.focus_editor = true;
     run(&mut app, vec![]);
     assert_eq!(*app.active().rope(), doc);
@@ -4004,7 +4010,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     let main = root.path().join("main.tex");
     let chapter = root.path().join("chapter.tex");
     fs::write(&main, r"\documentclass{book}\input{chapter}").unwrap();
-    app.buffers[0] = DocumentBuffer::new(Some(chapter), BufferKind::Tex, "content");
+    app.buffers[0] = DocumentBuffer::new(Some(chapter), BufferKind::Document, "content");
     assert!(app.save(0));
     assert!(app.queued_compile.is_none());
     app.config.auto_compile_on_save = true;
@@ -4017,7 +4023,7 @@ fn keyboard_and_pointer_edit_the_same_document() {
     let bib = root.path().join("refs.bib");
     app.buffers.push(DocumentBuffer::new(
         Some(bib),
-        BufferKind::Tex,
+        BufferKind::Document,
         "@book{example}",
     ));
     assert!(app.save(app.buffers.len() - 1));
@@ -4074,8 +4080,11 @@ fn missing_index_finds_macro_argument_and_selects_it() {
         None,
         false,
     );
-    app.buffers[0] =
-        DocumentBuffer::new(None, BufferKind::Tex, "ç 🙂\r\nantes~\\emph{ação} depois");
+    app.buffers[0] = DocumentBuffer::new(
+        None,
+        BufferKind::Document,
+        "ç 🙂\r\nantes~\\emph{ação} depois",
+    );
     let bounds = |i: usize| Rect::from_min_size(pos2(i as f32 * 40., 0.), vec2(35., 10.));
     let words = ["antes", "ação", "depois"].into_iter().enumerate();
     let words = words.map(|(i, text)| crate::compiler::alignment::PrintedWord {

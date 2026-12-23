@@ -268,7 +268,7 @@ pub(super) fn expand(
     limit: usize,
 ) -> Option<Tabstops> {
     let selected = b.selected();
-    if b.kind != BufferKind::Tex
+    if b.kind != BufferKind::Document
         || auto && (!selected.is_empty() || b.snippet_session.stashed_visual.is_some())
     {
         return None;
@@ -567,7 +567,7 @@ mod tests {
     use crate::snippets::store::{DEFAULT, SnippetStore};
 
     fn buffer(text: &str) -> DocumentBuffer {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
         b.move_to(b.len(), false);
         b
     }
@@ -775,7 +775,7 @@ endsnippet"#,
     #[test]
     fn deferred_image_and_mirrored_fields() {
         let root = tempfile::tempdir().unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "a\r\nb");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "a\r\nb");
         let mut f = Figure::insert(
             &mut b,
             root.path(),
@@ -814,7 +814,7 @@ endsnippet"#,
     #[test]
     fn cancel_restores_selection_and_writes_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "original");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "original");
         let changes = b.trace_mutations();
         b.move_to(4, true);
         let f = Figure::insert(
@@ -849,7 +849,7 @@ endsnippet"#,
         for name in ["a.png", "a_1.png"] {
             std::fs::write(root.join("images").join(name), "original").unwrap();
         }
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         let mut f = pending(&mut b, root);
         assert_eq!(
             f.commit(&mut b).err().unwrap().kind(),
@@ -882,7 +882,7 @@ endsnippet"#,
         std::fs::create_dir(root.join("images")).unwrap();
         let path = root.join("images/a.png");
         std::fs::write(&path, "original").unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         let mut f = pending(&mut b, root);
         f.resolve(&mut b, None, true).unwrap();
         assert_eq!(b.rope().slice(b.selected()), "0.5");
@@ -898,7 +898,7 @@ endsnippet"#,
         for keep in [true, false] {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path();
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
             pending(&mut b, root).commit(&mut b).unwrap();
             if !keep {
                 b.undo();

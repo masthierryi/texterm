@@ -249,7 +249,7 @@ fn live_blocks_are_character_ranges() {
 #[test]
 fn debounce_keeps_live_math_and_hides_immediately_on_exit() {
     use crate::editor::buffer::BufferKind;
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\n$x$");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\n$x$");
     let mut strip = Strip::default();
     let t = Instant::now();
     let ms = Duration::from_millis;
@@ -286,7 +286,7 @@ fn wave_b_layout_and_plain_outline() {
     use crate::editor::{buffer::BufferKind, folding::Projection};
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Tex,
+        BufferKind::Document,
         include_str!("../../../../tests/fixtures/wave_b.tex"),
     );
     b.move_to(b.len(), false);

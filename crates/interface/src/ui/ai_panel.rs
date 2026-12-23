@@ -255,7 +255,7 @@ pub enum Edit {
 
 impl Edit {
     pub fn apply(self, buffer: &mut DocumentBuffer) {
-        if buffer.kind != BufferKind::Tex {
+        if buffer.kind != BufferKind::Document {
             return;
         }
         match self {
@@ -634,7 +634,7 @@ impl Composer<'_> {
                     ui.add_enabled_ui(enabled, |ui| {
                         candidates.attach(ui, c, p, &mut tab.draft, focus);
                         if ui
-                            .add_enabled_ui(b.kind == BufferKind::Tex && b.len() > 0, |ui| {
+                            .add_enabled_ui(b.kind == BufferKind::Document && b.len() > 0, |ui| {
                                 widgets::choice_button(ui, c, context, span.is_some())
                             })
                             .inner
@@ -916,15 +916,18 @@ fn answer_body(
                     ui.horizontal_wrapped(|ui| {
                         ui.weak(lang);
                         if ui
-                            .add_enabled_ui(b.kind == BufferKind::Tex && !code.is_empty(), |ui| {
-                                widgets::tinted_choice_button(
-                                    ui,
-                                    c,
-                                    &s.ai_insert,
-                                    false,
-                                    Some(palette.accent),
-                                )
-                            })
+                            .add_enabled_ui(
+                                b.kind == BufferKind::Document && !code.is_empty(),
+                                |ui| {
+                                    widgets::tinted_choice_button(
+                                        ui,
+                                        c,
+                                        &s.ai_insert,
+                                        false,
+                                        Some(palette.accent),
+                                    )
+                                },
+                            )
                             .inner
                             .clicked()
                         {
@@ -933,7 +936,7 @@ fn answer_body(
                         if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
                             ui.ctx().copy_text(code.into());
                         }
-                        if b.kind == BufferKind::Tex
+                        if b.kind == BufferKind::Document
                             && !b.selected().is_empty()
                             && widgets::tool_text(ui, c, &s.replace).clicked()
                         {
@@ -1143,7 +1146,7 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
                         ui,
                         &c,
                         &s,
-                        &DocumentBuffer::new(None, BufferKind::Tex, ""),
+                        &DocumentBuffer::new(None, BufferKind::Document, ""),
                         &messages[0].content,
                     );
                 },
@@ -1174,7 +1177,7 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
         ])
         .0
         .unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "🙂é\r\nfim");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "🙂é\r\nfim");
         b.move_to(1, true);
         let changes = b.trace_mutations();
         edit.apply(&mut b);

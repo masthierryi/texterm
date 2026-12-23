@@ -496,7 +496,11 @@ fn names_and_files_are_called_and_long_texts_cut_between_words() {
 #[test]
 fn only_new_comments_of_other_people_are_news() {
     use crate::editor::buffer::BufferKind;
-    let mut buffer = DocumentBuffer::new(Some("capítulo.tex".into()), BufferKind::Tex, "uma frase");
+    let mut buffer = DocumentBuffer::new(
+        Some("capítulo.tex".into()),
+        BufferKind::Document,
+        "uma frase",
+    );
     buffer.seed_shared_text("main").unwrap();
     let id = buffer.create_review_as(0..3, "antigo", "José").unwrap();
     let mut chat = Chat::default();

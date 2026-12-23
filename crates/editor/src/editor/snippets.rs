@@ -16,7 +16,7 @@ pub fn handle(
     store: &SnippetStore,
     session: &mut Option<Tabstops>,
 ) -> Outcome {
-    if b.kind != BufferKind::Tex || (!c.snippets_enabled && session.is_none()) {
+    if b.kind != BufferKind::Document || (!c.snippets_enabled && session.is_none()) {
         return handler.handle(event, b, c);
     }
     if let Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) = event
@@ -71,7 +71,7 @@ mod tests {
     fn a_command_being_typed_is_not_a_snippet() {
         let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
         for (text, expands) in [("ç\nsec", true), ("ç\n\\sec", false), ("$a\\sq", false)] {
-            let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
+            let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
             buffer.move_to(buffer.len(), false);
             assert_eq!(
                 snippets.expand(&mut buffer, false).is_some(),
@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn expanded_tabstops_follow_edits_in_crlf_documents() {
         let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, "Text\r\n  sec");
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, "Text\r\n  sec");
         buffer.move_to(buffer.len(), false);
         let mut stops = snippets.expand(&mut buffer, false).unwrap();
         assert_eq!(buffer.rope().slice(buffer.selected()).to_string(), "Title");

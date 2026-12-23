@@ -406,7 +406,7 @@ impl Texterm {
             Action::UnfoldAll => self.buffers[self.active].collapsed.clear(),
             Action::PasteImage => {
                 let root = crate::editor::clipboard_image::image_root(self.active(), &self.project);
-                if let (BufferKind::Tex, Some(root)) = (&self.active().kind, root) {
+                if let (BufferKind::Document, Some(root)) = (&self.active().kind, root) {
                     match crate::editor::clipboard_image::paste(
                         &mut self.buffers[self.active],
                         &root,
@@ -447,7 +447,7 @@ impl Texterm {
                 } else {
                     (self.active + 1) % n
                 };
-                if self.buffers[index].kind == BufferKind::Tex {
+                if self.buffers[index].kind == BufferKind::Document {
                     if index != 0 {
                         self.save_before_switch();
                         let b = self.buffers.remove(index);
@@ -492,7 +492,7 @@ impl Texterm {
             && self.loaded.ai
             && self.config.ai_enabled
             && self.config.ghost_text_enabled
-            && self.active().kind == BufferKind::Tex
+            && self.active().kind == BufferKind::Document
             && (if self.config.editor_mode == "vim" {
                 self.vim.mode == VimMode::Insert
             } else {
@@ -1109,7 +1109,7 @@ impl Texterm {
         let inserting = !vim || self.vim.mode == VimMode::Insert;
         if inserting
             && (self.config.snippets_enabled || self.tabstops.is_some())
-            && self.active().kind == BufferKind::Tex
+            && self.active().kind == BufferKind::Document
             && let Event::Key {
                 key: Key::Tab,
                 pressed: true,

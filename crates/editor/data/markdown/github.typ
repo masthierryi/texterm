@@ -1,0 +1,6 @@
+#show heading.where(level: 1): it => block(width: 100%, inset: (bottom: 0.35em), stroke: (bottom: 0.7pt + rgb("#d1d9e0")), it.body)
+#show heading.where(level: 2): it => block(width: 100%, inset: (bottom: 0.35em), stroke: (bottom: 0.7pt + rgb("#d1d9e0")), it.body)
+#show raw.where(block: true): it => block(width: 100%, fill: rgb("#f6f8fa"), inset: 10pt, radius: 4pt, it)
+#show raw.where(block: false): it => box(fill: rgb("#eff1f3"), inset: (x: 3pt), outset: (y: 3pt), radius: 3pt, it)
+#show link: set text(fill: rgb("#0969da"))
+#set table(stroke: 0.7pt + rgb("#d1d9e0"), inset: 7pt)
