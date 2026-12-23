@@ -484,6 +484,7 @@ impl eframe::App for Texterm {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        self.drop_shortcut_letters(&mut input.events);
         if self.pdf_window.input(ctx, input) {
             return;
         }

@@ -273,7 +273,10 @@ pub fn recipe_menu(
                             return;
                         }
                         _ => {
-                            ui.weak(tr("Typst needs no recipe: `typst compile` does it all."));
+                            // Out of the menu's justified layout, which spreads the words.
+                            ui.vertical(|ui| {
+                                ui.weak(tr("Typst needs no recipe: `typst compile` does it all."))
+                            });
                             return;
                         }
                     }
