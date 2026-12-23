@@ -12,7 +12,7 @@
   <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
 </p>
 
-texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
+texterm is a native Rust editor for LaTeX, Typst and Markdown, made for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
 
 It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
 
@@ -28,7 +28,7 @@ It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming
 - **`Alt+S` `Alt+E` `Alt+T` `Alt+R`** — insert a symbol, an equation, a table or a reference
 - **Right-click** — spelling corrections, and *Show in the PDF*
 - **`F1`–`F4`** — UI and panes (project tree, menu bar, status bar, editor/PDF tabs)
-- **`F5`–`F7`** — LaTeX build (compile, Draft Run, problems)
+- **`F5`–`F7`** — build (compile, Draft Run, diagnostics)
 - **`F8`** — toggle PDF viewer
 - **`F9`–`F10`** — modules (AI assistant, Git)
 - **`Alt+Left-Drag` / `Alt+Right-Drag`** — move / resize the borderless window
@@ -37,7 +37,7 @@ It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming
 
 ## Installation
 
-**Windows x64 (tested).** Extract the [latest ZIP](https://github.com/masthierryi/texterm/releases) into a folder, install a TeX distribution on `PATH` (tested with TeX Live 2026), and run `texterm.exe`. SmartScreen may warn once because the binary is unsigned. 
+**Windows x64 (tested).** Extract the [latest ZIP](https://github.com/masthierryi/texterm/releases) into a folder, install the program of the format you write (a TeX distribution, tested with TeX Live 2026; [Typst](https://typst.app/open-source/); or [Pandoc](https://pandoc.org) for Markdown), and run `texterm.exe`. They are looked for on `PATH` and in the folders where their installers put them. SmartScreen may warn once because the binary is unsigned. 
 
 <details>
 <summary>Details</summary>
@@ -74,7 +74,7 @@ Place pdfium.dll in the same folder as texterm.exe.
 
 ### Fast Mode: instant in-place preview
 
-Fast Mode renders supported math, tables, subfigures, theorem-like environments, and document structure inline as you type — no TeX invocation, no KaTeX, no external runtime. It is meant to make LaTeX feel closer to a notepad when you do not need a full build yet, and it stays out of the way of the real build. An Always-on-top option is available.
+Fast Mode renders supported math, tables, subfigures, theorem-like environments, and document structure inline as you type — no TeX invocation, no KaTeX, no external runtime. It draws Markdown too: headings, lists, tasks, quotes, tables, code, formulas, notes and citations. It is meant to make writing feel closer to a notepad when you do not need a full build yet, and it stays out of the way of the real build. An Always-on-top option is available.
 
 </td>
 <td valign="top" width="70%">
@@ -93,7 +93,7 @@ Fast Mode renders supported math, tables, subfigures, theorem-like environments,
 
 ### Embedded PDF viewer and SyncTeX
 
-PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click jumps between source and PDF, word by word, including across files, in Beamer slides and after unsaved edits. Each page is read as a whole and paired with its source, so the tenth copy of a word leads to the tenth one. `hyperref` links work, and the PDF can have its own window.
+PDFium-based viewer with theme-synced duotone recoloring and transparency. Double-click jumps between source and PDF, word by word, including across files, in Beamer slides and after unsaved edits. Each page is read as a whole and paired with its source, so the tenth copy of a word leads to the tenth one. `hyperref` links work, and the PDF can have its own window, which draws by itself and has the same buttons, gestures and transparency as the main one.
 
 </td>
 <td valign="top" width="70%">
@@ -132,7 +132,7 @@ Local snapshot-based history: **`File -> Save Version...`** (`Ctrl+Alt+S`) saves
 
 ### Modal editing and UltiSnips
 
-VIM or Standard editing; **Context-aware** UltiSnips snippets with nested tabstops or auto-trigger (see [castel.dev](https://castel.dev/post/lecture-notes-1/) or UltiSnips docs); MATLAB like code folding and auto-identing; Tex keyword suggestions.
+VIM or Standard editing; **Context-aware** UltiSnips snippets with nested tabstops or auto-trigger (see [castel.dev](https://castel.dev/post/lecture-notes-1/) or UltiSnips docs); MATLAB like code folding and auto-identing; suggestions of commands, symbols, citations and labels.
 
 </td>
 <td valign="top" width="50%">
@@ -145,7 +145,7 @@ Two looks: **Modern GUI**, arranged like IntelliJ, with a main toolbar, tool win
 
 TUI-style and Modern GUI render through egui by default, with per-style TOML. Appearance is customizable at several levels: color themes, per-style TOML or layout toggles, and Rust modular style files (built for ricers). Borderless window ergonomics, animated Always on Top controls, and Windows 10/11 Acrylic/Mica backdrops.
 
-Features like AI chat/completion, Git integration, LaTeX assisting tools, and online collaboration are modular and disableable. The fewer features you use, the faster texterm runs.
+Features like AI chat/completion, Git integration, Typst, Markdown, writing tools, and online collaboration are modular and disableable. The fewer features you use, the faster texterm runs.
 
 </td>
 </tr>
@@ -156,13 +156,27 @@ Features like AI chat/completion, Git integration, LaTeX assisting tools, and on
 <tr>
   <td>
 
+### LaTeX, Typst and Markdown
+
+Menus, shortcuts, snippets, insert windows, colors and the build follow the open file: `Ctrl+B` writes `\textbf{…}`, `*…*` or `**…**`, and what a format does not have is dimmed. Typst and Markdown are modules that can be turned off in **Settings > Typst and Markdown**.
+
+| | LaTeX | Typst | Markdown |
+| --- | --- | --- | --- |
+| PDF | recipes, or automatic | `typst compile` | Pandoc with LaTeX, Typst, WeasyPrint or wkhtmltopdf |
+| Compile on save | yes | yes | yes |
+| Fast Mode | yes | no: its PDF is the preview | yes |
+| Draft Run, `.fmt`, TikZ cache | yes | no | no |
+| Word jumps | by SyncTeX | best effort | best effort |
+
+Markdown PDFs come in a GitHub or an academic style, or in yours: a `.css` for the HTML engines, a `.tex` or `.typ` for the others. Neither Typst nor Pandoc writes a SyncTeX map, so those jumps only pair the words of the PDF with the words of the source: they work well on common text and can miss on text that the document generates.
+
 ### Writing tools
 
-Symbols found by meaning ("somatório", "not equal"), an equation builder with live preview, a table editor that works like a spreadsheet and reads existing tables, a matrix builder, references from Crossref, arXiv, Zotero and the project, offline spell check in several languages, a template gallery, and figures by drag and drop. The interface is in English and Portuguese; one file in `locales` adds a language.
+Symbols found by meaning ("somatório", "not equal"), an equation builder with live preview, a table editor that works like a spreadsheet, reads tables from the three formats, CSV and spreadsheets and writes any of them, a matrix builder, references from Crossref, arXiv, Zotero and the project, **offline spell check** in several languages at once, a gallery of 18 templates, and figures by drag and drop. The interface is in English and Portuguese; one file in `locales` adds a language.
 
 ### Out-of-source builds + Optimized compilation
     
-By default texterm reads the document and chooses the engine and the bibliography program, without Perl or `latexmk`. Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a **Draft Run** (`F6`): one pass, without images, TikZ, listings or resolved references.
+For LaTeX, texterm by default reads the document and chooses the engine and the bibliography program, without Perl or `latexmk`. Configurable `recipes.toml` builds with an optimized path (conditional `biber`/rerun skipping, precompiled `.fmt` preamble, TikZ externalization) plus a **Draft Run** (`F6`): one pass, without images, TikZ, listings or resolved references.
 
 All auxiliary artifacts (`.aux`, `.log`, `.bcf`, `.bbl`, `.toc`, `.synctex.gz`, `.fmt`, TikZ externalized figures) go to `%LOCALAPPDATA%\texterm\build\<project_hash>\`; only `<main>.pdf` is copied back. The main win is a project folder clean enough for OneDrive, iCloud, Git, and other folder synchronization services.
 
@@ -240,7 +254,7 @@ Short-term milestones (details in [ROADMAP.md](ROADMAP.md)):
 
 1. **`0.4.0`** — assincronous (Git or synced folder) collab support + improved UI.
 2. **Next** — Ubuntu testing; incremental compilation; FAST mode; page preview; TeX Helper Tools.
-3. **Later** — Typst and Markdown support, signed Windows installer/MSIX, code signing.
+3. **Later** — signed Windows installer/MSIX, code signing.
 
 
 
@@ -286,9 +300,10 @@ masthierryi created the program and leads it; the refactoring into crates and th
 
 - Linux and macOS are experimental; the reported integration and benchmark results are local Windows results.
 - Fast Mode previews supported constructs and does not replace a full TeX build for final output.
-- PDF viewing requires the PDFium runtime; source builds need a Rust toolchain and compilation needs external TeX tools.
+- PDF viewing requires the PDFium runtime; source builds need a Rust toolchain and compilation needs external programs: TeX, Typst or Pandoc.
 - The Zotero connection was tested against a mock server, and the Linux build only on Ubuntu 24.04 with TeX Live 2023.
-- AI and inline completion remain under development and testing. UI styles, keybindings, and TOML schemas may change.
+- Jumps in Typst and Markdown are best effort. In 36 documents, most of them converted from LaTeX by Pandoc, about 96 % of 23,354 words led to the exact place.
+- AI and inline completion remain under development and testing; suggestions were tested against a mock server, not with real models. UI styles, keybindings, and TOML schemas may change.
 - Benchmarks describe the recorded `0.1.0` environment; extension versions and Copilot state were not recorded, limiting reproducibility.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Licensed under your choice of the [MIT License](LICENSE) or the [Apache License 2.0](LICENSE-APACHE).

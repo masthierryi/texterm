@@ -118,7 +118,7 @@ padding = 0.0
 menu_bar_mode = "hidden" # hover, always, or hidden
 show_hints_on_startup = true
 
-# Editing and LaTeX.
+# Editing.
 toolbar_style = "filled"
 corner_radius = 10
 pin_window_controls = true
@@ -128,7 +128,7 @@ inline_preview = false
 snippets_enabled = true
 indent_width = 4
 
-# Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
+# LaTeX. Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
 tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
 tex_custom_bin_dir = ""
 log_hide_user = true # changed in the log itself
@@ -145,7 +145,7 @@ typst_root = "" # --root; empty: the folder of the project
 typst_font_path = "" # --font-path
 typst_pdf_standard = "" # --pdf-standard, such as a-2b
 typst_features = "" # --features
-pandoc_program = ""
+pandoc_program = "" # as typst_program
 # What writes the PDF for Pandoc: auto, lualatex, xelatex, pdflatex, typst, weasyprint or wkhtmltopdf
 markdown_engine = "auto"
 markdown_style = "github" # github, academic, or plain (Pandoc's own)
