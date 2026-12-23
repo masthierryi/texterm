@@ -107,6 +107,9 @@ impl Preview {
         if !b.format().has_fast_mode() {
             return Arc::default();
         }
+        if self.parser.set_format(b.format()) {
+            self.projection = None;
+        }
         view.preview = true;
         let selection = b.selected();
         let first = b.rope().char_to_line(selection.start);
@@ -1400,6 +1403,25 @@ use crate::editor::buffer::BufferKind;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_has_cards_and_typst_has_none() {
+        let text = "# Ação 🙂\n\n- um\n- dois\n\n$$\nx\n$$\nfim";
+        let mut preview = Preview::default();
+        let mut cards = |name: &str| -> Vec<(usize, usize)> {
+            let path = Some(PathBuf::from(name));
+            let mut b = DocumentBuffer::new(path, BufferKind::Document, text);
+            b.move_to(b.len(), false);
+            let mut view = Projection::new(&mut b);
+            let cards = preview.cards(&b, &mut view);
+            cards.iter().map(|card| (card.start, card.end)).collect()
+        };
+        assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
+        assert_eq!(cards("a.typ"), []);
+        // The same text as LaTeX has other blocks.
+        assert_eq!(cards("a.tex"), [(0, 0), (2, 2), (3, 3), (5, 7)]);
+        assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
+    }
 
     #[test]
     fn fast_sync_unfolds_and_roundtrips_accent_boundaries() {

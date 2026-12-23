@@ -1,4 +1,4 @@
-use crate::latex::display_math;
+use crate::{format::Format, latex::display_math};
 use ropey::Rope;
 use std::path::{Path, PathBuf};
 use std::{
@@ -185,6 +185,7 @@ pub struct Block {
 }
 #[derive(Default)]
 pub struct Parser {
+    format: Option<Format>,
     document: Option<PathBuf>,
     root: Option<PathBuf>,
     revision: u64,
@@ -1295,6 +1296,11 @@ fn preamble(lines: &[&str]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// A block of LaTeX inside of another format.
+pub(super) fn latex_kind(text: &str, count: usize) -> Option<Kind> {
+    parse_kind(text, count)
+}
+
 fn parse_kind(key: &str, count: usize) -> Option<Kind> {
     let s = key.trim();
     if count == 1 && !s.starts_with(r"\begin") && clean(key) != key {
@@ -1965,6 +1971,63 @@ impl Parser {
         true
     }
 
+    /// Returns whether the blocks must be read again.
+    pub(super) fn set_format(&mut self, format: Format) -> bool {
+        if self.format.replace(format).unwrap_or(Format::Latex) == format {
+            return false;
+        }
+        self.previous = None;
+        self.cache.clear();
+        true
+    }
+
+    /// Markdown has the same blocks as LaTeX, with other marks.
+    fn read_markdown(&mut self, lines: &[&str]) {
+        use super::markdown;
+        let notes = markdown::notes(lines);
+        let mut cache = HashMap::new();
+        for range in markdown::blocks(lines) {
+            let mut key = lines[range.clone()].join("\n");
+            if range.start == 0 {
+                key.insert(0, '\u{feff}');
+            }
+            // The text of a note is drawn where it is called.
+            for (name, body) in &notes {
+                if key.contains(&format!("[^{name}]")) {
+                    key.push_str(body);
+                }
+            }
+            let known = self.cache.get(&key).or_else(|| cache.get(&key)).cloned();
+            let kind = known.unwrap_or_else(|| {
+                let kind = markdown::kind(&lines[range.clone()], range.start, &notes);
+                Arc::new(kind)
+            });
+            cache.insert(key, kind.clone());
+            self.blocks.push(Block {
+                start_line: range.start,
+                end_line: range.end - 1,
+                kind,
+                meta: Arc::default(),
+            });
+        }
+        let labels = index_labels(&mut self.blocks, lines, lines);
+        let mut note = 1;
+        for block in &mut self.blocks {
+            Arc::make_mut(&mut block.meta).first_note = note;
+            let text = &lines[block.start_line..=block.end_line];
+            note += text
+                .iter()
+                .filter(|line| !line.starts_with("[^"))
+                .map(|line| line.matches("[^").count() + line.matches("^[").count())
+                .sum::<usize>();
+        }
+        if labels != self.labels {
+            self.labels = labels;
+            self.label_revision += 1;
+        }
+        self.cache = cache;
+    }
+
     // Rope clones retain the revision identity. Only changed block bodies need new spans.
     pub fn parse(&mut self, rope: &Rope) -> &[Block] {
         if self
@@ -1995,6 +2058,11 @@ impl Parser {
                 ])
             })
             .collect();
+        if self.format == Some(Format::Markdown) {
+            self.read_markdown(&lines);
+            self.previous = Some(rope.clone());
+            return &self.blocks;
+        }
         let cleaned: Vec<_> = lines.iter().map(|s| clean(s)).collect();
         let hidden = preamble(&cleaned);
         let mut two = false;
