@@ -115,6 +115,10 @@ impl Texterm {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
+        if !action.fits(self.format()) {
+            self.build_status = Some(action.misfit(self.format()));
+            return;
+        }
         if let Some(i) = self.diffs.active {
             if action == Action::CloseBuffer {
                 self.close_diff(i);
@@ -605,11 +609,7 @@ impl Texterm {
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
         self.bindings
-            .mode_shortcut(
-                event,
-                vim && !self.vim.allows_formatting(),
-                self.config.inline_preview,
-            )
+            .mode_shortcut(event, vim && !self.vim.allows_formatting(), self.is_fast())
             .or_else(|| {
                 if let Event::Key {
                     repeat: true,
@@ -626,7 +626,7 @@ impl Texterm {
                         .mode_shortcut(
                             &initial,
                             vim && !self.vim.allows_formatting(),
-                            self.config.inline_preview,
+                            self.is_fast(),
                         )
                         .filter(|a| matches!(a, Action::Undo | Action::Redo))
                 } else {
@@ -836,9 +836,7 @@ impl Texterm {
         let mut consumed = vec![false; events.len()];
         let wrap_key = focused
             && events.iter().any(|event| {
-                self.bindings
-                    .mode_shortcut(event, false, self.config.inline_preview)
-                    == Some(Action::Wrap)
+                self.bindings.mode_shortcut(event, false, self.is_fast()) == Some(Action::Wrap)
             });
         for (index, event) in events.iter().enumerate() {
             if wrap_key && matches!(event, Event::Text(text) if text.eq_ignore_ascii_case("z")) {

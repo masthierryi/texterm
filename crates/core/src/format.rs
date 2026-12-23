@@ -1,8 +1,15 @@
 //! The language of a document, told by the name of its file. Menus, shortcuts,
 //! colors and the compiler ask here before they assume LaTeX.
+use crate::latex::Landmark;
+use regex::Regex;
 use std::{
+    borrow::Cow,
+    ops::Range,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -102,6 +109,130 @@ impl Format {
     pub fn has_latex_math(self) -> bool {
         matches!(self, Self::Latex | Self::Markdown)
     }
+}
+
+/// The lines between ``` marks, marks included, and a YAML header.
+pub fn code_lines<'a>(
+    lines: impl Iterator<Item = Cow<'a, str>>,
+    format: Format,
+) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    if !matches!(format, Format::Markdown | Format::Typst) {
+        return found;
+    }
+    let mut open: Option<(usize, String)> = None;
+    let mut count = 0;
+    for (line, text) in lines.enumerate() {
+        count = line + 1;
+        let starts = |mark: char| text.chars().find(|c| !c.is_whitespace()) == Some(mark);
+        let is_header = line == 0 && format == Format::Markdown && starts('-');
+        let in_header = open.as_ref().is_some_and(|(_, mark)| mark == "---");
+        if !(starts('`') || starts('~') || is_header || in_header) {
+            continue;
+        }
+        let text = text.trim();
+        if let Some((start, mark)) = &open {
+            let is_end = text.starts_with(mark.as_str())
+                && text.trim_start_matches(&mark[..1]).is_empty()
+                || in_header && text == "...";
+            if is_end {
+                found.push(*start..line + 1);
+                open = None;
+            }
+            continue;
+        }
+        let mark: String = text
+            .chars()
+            .take_while(|c| Some(*c) == text.chars().next())
+            .collect();
+        // ```one line``` closes itself.
+        let is_open = mark.len() > 2 && !text[mark.len()..].contains(&mark);
+        if is_open && (mark.starts_with(['`', '~']) || is_header && text == "---") {
+            open = Some((line, mark));
+        }
+    }
+    if let Some((start, mark)) = open
+        && mark != "---"
+    {
+        found.push(start..count);
+    }
+    found
+}
+
+/// `= Title` and `# Title`: how deep a heading is.
+pub fn heading(line: &str, format: Format) -> Option<usize> {
+    let sign = match format {
+        Format::Markdown => '#',
+        Format::Typst => '=',
+        _ => return None,
+    };
+    let line = line.trim_start();
+    let depth = line.chars().take_while(|c| *c == sign).count();
+    let has_text = line[depth..].starts_with([' ', '\t']);
+    (depth > 0 && (format == Format::Typst || depth < 7) && has_text).then_some(depth)
+}
+
+/// Titles and labels of a file, with their lines.
+pub fn landmarks(format: Format, text: &str) -> Vec<(usize, Landmark, String)> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([\w:.-]+)>").unwrap());
+    if format == Format::Latex {
+        return crate::latex::landmarks(text);
+    }
+    let code = code_lines(text.lines().map(Cow::from), format);
+    let mut found = Vec::new();
+    for (line, text) in text.lines().enumerate() {
+        if code.iter().any(|lines| lines.contains(&line)) {
+            continue;
+        }
+        if heading(text, format).is_some() {
+            let title = text.trim_start().trim_start_matches(['#', '=']);
+            let title = match format {
+                Format::Typst => LABEL.replace_all(title, "").trim().to_owned(),
+                _ => title.trim().trim_end_matches('#').trim().to_owned(),
+            };
+            found.push((line, Landmark::Section, title));
+        }
+        if format == Format::Typst && !text.trim_start().starts_with("//") {
+            for label in LABEL.captures_iter(text) {
+                found.push((line, Landmark::Label, label[1].to_owned()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn titles_and_labels_of_every_format() {
+    let list = |format, text| {
+        let found = landmarks(format, text);
+        found
+            .into_iter()
+            .map(|(line, _, text)| (line, text))
+            .collect::<Vec<_>>()
+    };
+    let own = |line: usize, text: &str| (line, text.to_owned());
+    assert_eq!(
+        list(Format::Markdown, "# Ação #\n```\n# não\n```\n### 🙂"),
+        [own(0, "Ação"), own(4, "🙂")]
+    );
+    assert_eq!(
+        list(Format::Typst, "= Título <sec:é>\n== B <sec:b>\n// <c>"),
+        [
+            own(0, "Título"),
+            own(0, "sec:é"),
+            own(1, "B"),
+            own(1, "sec:b")
+        ]
+    );
+    assert_eq!(list(Format::Latex, "\\section{X}"), [own(0, "X")]);
+}
+
+#[test]
+fn headings_have_depth() {
+    assert_eq!(heading("## Ação", Format::Markdown), Some(2));
+    assert_eq!(heading("#tag", Format::Markdown), None);
+    assert_eq!(heading("=== 🙂", Format::Typst), Some(3));
+    assert_eq!(heading("# x", Format::Typst), None);
 }
 
 #[test]

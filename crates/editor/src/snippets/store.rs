@@ -2,7 +2,7 @@ use super::{
     engine::{self, Tabstops},
     parser::{self, Definition},
 };
-use crate::{editor::buffer::DocumentBuffer, files::watch::FileWatch};
+use crate::{editor::buffer::DocumentBuffer, files::watch::FileWatch, format::Format};
 use std::{
     fs,
     io::{self, Write},
@@ -11,6 +11,7 @@ use std::{
 
 /// A snippet as the cheatsheet explains it.
 pub struct Reference<'a> {
+    pub format: Format,
     pub typed: String,
     pub result: String,
     pub description: &'a str,
@@ -19,6 +20,20 @@ pub struct Reference<'a> {
     pub category: &'a str,
 }
 pub const DEFAULT: &str = include_str!("../../../../assets/default_tex.snippets");
+/// The name of a file starts with the format of its snippets. The others,
+/// such as `personal.snippets`, are of LaTeX.
+const OTHERS: [(Format, &str, &str); 2] = [
+    (
+        Format::Typst,
+        "typst",
+        include_str!("../../../../assets/default_typst.snippets"),
+    ),
+    (
+        Format::Markdown,
+        "markdown",
+        include_str!("../../../../assets/default_markdown.snippets"),
+    ),
+];
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("snippets/tex.snippets")
 }
@@ -43,6 +58,12 @@ impl SnippetStore {
             Ok(mut file) => file.write_all(DEFAULT.as_bytes())?,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
+        }
+        for (_, name, text) in OTHERS {
+            let target = directory.join(format!("{name}.snippets"));
+            if let Ok(mut file) = fs::File::create_new(target) {
+                file.write_all(text.as_bytes())?;
+            }
         }
         let mut store = Self::parse("");
         let watch = FileWatch::folder(
@@ -80,7 +101,14 @@ impl SnippetStore {
             if path.file_name().is_some_and(|n| n == "tex.snippets") {
                 definitions.extend(upgrade_wrappers(&source));
             } else {
-                definitions.extend(parser::parse(&source));
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let format = OTHERS
+                    .iter()
+                    .find(|(_, start, _)| name.to_ascii_lowercase().starts_with(start))
+                    .map_or(Format::Latex, |(format, ..)| *format);
+                let mut read = parser::parse(&source);
+                read.iter_mut().for_each(|found| found.format = format);
+                definitions.extend(read);
             }
         }
         self.definitions = definitions;
@@ -90,6 +118,7 @@ impl SnippetStore {
         self.definitions.iter().map(|d| {
             let (typed, result) = d.sample();
             Reference {
+                format: d.format,
                 typed,
                 result,
                 description: &d.description,
@@ -201,5 +230,6 @@ fn directory_loads_overrides_and_reloads_on_change() {
     )
     .unwrap();
     let reopened = SnippetStore::open(root.path(), Default::default()).unwrap();
-    assert_eq!(reopened.reference().count(), 2);
+    let of_latex = |d: &Reference| d.format == Format::Latex;
+    assert_eq!(reopened.reference().filter(of_latex).count(), 2);
 }

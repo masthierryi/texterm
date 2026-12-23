@@ -170,19 +170,33 @@ impl Texterm {
         }
         let buffer = &self.buffers[index];
         let old_path = buffer.path.clone();
+        let format = match buffer.format() {
+            Format::Plain => Format::Latex,
+            format => format,
+        };
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            crate::desktop::file_dialog()
+            // The format of the document comes first in the list.
+            let mut formats = [Format::Latex, Format::Typst, Format::Markdown];
+            formats.sort_by_key(|other| *other != format);
+            let dialog = crate::desktop::file_dialog();
+            let dialog = formats.iter().fold(dialog, |dialog, format| {
+                dialog.add_filter(format.name(), &[format.extension()])
+            });
+            let name = old_path.as_deref().and_then(Path::file_name);
+            let name = name.map_or(self.strings.untitled.clone(), |name| {
+                name.to_string_lossy().into_owned()
+            });
+            dialog
                 .set_title(if ask {
                     &self.strings.save_as
                 } else {
                     &self.strings.save
                 })
-                .add_filter(&self.strings.tex_file_type, &["tex"])
-                .set_file_name(&self.strings.untitled)
+                .set_file_name(name)
                 .save_file()
                 .map(|path| {
                     if path.extension().is_none() {
-                        path.with_extension("tex")
+                        path.with_extension(format.extension())
                     } else {
                         path
                     }

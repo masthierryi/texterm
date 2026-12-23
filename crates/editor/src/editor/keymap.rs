@@ -1,9 +1,11 @@
 use egui::{Event, ImeEvent, Key, Modifiers};
 use std::ops::Range;
 
-use super::buffer::{BufferKind, DocumentBuffer};
+#[cfg(test)]
+use super::buffer::BufferKind;
 pub use super::vim::{VimKeyHandler, VimMode};
-use crate::{config::Config, i18n::Strings};
+use super::{buffer::DocumentBuffer, syntax::Style};
+use crate::{config::Config, format::Format, i18n::Strings};
 
 /// The windows of the Insert menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,7 +238,7 @@ impl Action {
                     &strings.next_buffer
                 }
             }
-            Self::CloseBuffer | Self::BackToTex => &strings.back_to_tex,
+            Self::CloseBuffer | Self::BackToTex => &strings.back_to_document,
             Self::Status(_) => &strings.status,
             Self::Relative(_) => &strings.relative,
             Self::ForceQuit | Self::Quit => &strings.quit,
@@ -247,6 +249,41 @@ impl Action {
             Self::ToggleTabs => &strings.toggle_tabs,
             Self::Cheatsheets => &strings.cheatsheets,
         }
+    }
+
+    /// Whether it does anything in a document of this format. Menus and
+    /// buttons show the others disabled.
+    pub fn fits(self, format: Format) -> bool {
+        match self {
+            Self::Compile
+            | Self::CleanBuild
+            | Self::CleanAuxRebuild
+            | Self::SetMain
+            | Self::ClearMain => format.compiles(),
+            Self::DraftRun | Self::SmartIndent => format == Format::Latex,
+            Self::TogglePreview | Self::ToggleRender | Self::LiveStrip => format.has_fast_mode(),
+            Self::Tool(Tool::Equation) => format.has_latex_math(),
+            Self::TextColor => matches!(format, Format::Latex | Format::Typst),
+            Self::Bold
+            | Self::Italic
+            | Self::Comment
+            | Self::PasteImage
+            | Self::EnableSnippets
+            | Self::Tool(Tool::Symbols | Tool::Table | Tool::References) => format != Format::Plain,
+            _ => true,
+        }
+    }
+
+    /// Why it is disabled.
+    pub fn misfit(self, format: Format) -> String {
+        use crate::i18n::tr;
+        if format == Format::Typst && self == Self::TogglePreview {
+            return tr(
+                "Typst compiles so fast that its PDF is the preview. Turn on compiling on save.",
+            )
+            .into();
+        }
+        tr("Not used in {format} files").replace("{format}", tr(format.name()))
     }
 
     pub fn formatting(self) -> bool {
@@ -630,31 +667,29 @@ pub fn format(
         buffer.smart_reindent(range, config.indent_width);
         return None;
     }
-    if buffer.kind != BufferKind::Document {
-        return None;
-    }
     let has_selection = !selected.is_empty();
     let range = if !has_selection && action != Action::TextColor {
         word_at_cursor(buffer)
     } else {
         selected
     };
-    let math = crate::snippets::context::eval_context(
-        "math() and not comment()",
-        buffer.rope(),
-        range.start,
-    );
-    let (before, after) = match action {
-        Action::Bold if math => (r"\mathbf{", "}"),
-        Action::Italic if math => (r"\mathit{", "}"),
-        Action::TextColor if math && has_selection => (r"{\color{red}", "}"),
-        Action::Bold => (r"\textbf{", "}"),
-        Action::Italic => (r"\textit{", "}"),
-        Action::TextColor => (r"\textcolor{red}{", "}"),
+    let is_math = super::syntax::place(buffer, range.start) == super::syntax::Place::Math;
+    let style = match action {
+        Action::Bold => Style::Bold,
+        Action::Italic => Style::Italic,
+        Action::TextColor => Style::Color,
         _ => return None,
     };
+    if style == Style::Color && is_math && !has_selection {
+        return None;
+    }
+    let (before, after) = super::syntax::marks(buffer.format(), style, is_math)?;
     if action != Action::TextColor
-        && let Some((outer, inner)) = enclosing(buffer, &range, before, after)
+        && let Some((outer, inner)) = if before == after {
+            super::syntax::between(buffer, &range, before)
+        } else {
+            enclosing(buffer, &range, before, after)
+        }
     {
         let content = buffer.rope().slice(inner.clone()).to_string();
         let translate =
@@ -677,7 +712,7 @@ pub fn format(
         return Some(super::snippets::Tabstops::start(
             buffer,
             start..start + "red".len(),
-            vec![body..end - 1, end..end],
+            vec![body..end - after.chars().count(), end..end],
         ));
     } else {
         let start = range.start + before.chars().count();
@@ -751,7 +786,10 @@ fn enclosing(
             continue;
         }
         let inner_start = opening + before.len();
-        let closing = if after == "}" {
+        let pair = [('{', '}'), ('(', ')'), ('[', ']')]
+            .into_iter()
+            .find(|(_, close)| after.starts_with(*close) && after.len() == 1);
+        let closing = if let Some((open, close)) = pair {
             let mut depth = 1;
             text[inner_start..]
                 .char_indices()
@@ -760,10 +798,10 @@ fn enclosing(
                     if escaped(&text, index) {
                         return None;
                     }
-                    match character {
-                        '{' => depth += 1,
-                        '}' => depth -= 1,
-                        _ => {}
+                    if character == open {
+                        depth += 1;
+                    } else if character == close {
+                        depth -= 1;
                     }
                     (depth == 0).then_some(index)
                 })
@@ -1283,4 +1321,32 @@ fn smart_indent_tidies_a_bibliography() {
     format(&mut buffer, Action::SmartIndent, &Config::default());
     let tidy = "@book{a,\r\n  author = {Ação},\r\n  year   = 1984,\r\n}\r\n";
     assert_eq!(buffer.rope().to_string(), tidy);
+}
+
+#[test]
+fn bold_and_italic_use_the_marks_of_the_format() {
+    let press = |name: &str, text: &str, word: &str, action: Action| {
+        let mut b = DocumentBuffer::new(Some(name.into()), BufferKind::Document, text);
+        let start = text[..text.find(word).unwrap()].chars().count();
+        b.selection = Some(start);
+        b.cursor = start + word.chars().count();
+        format(&mut b, action, &Config::default());
+        let once = b.rope().to_string();
+        format(&mut b, action, &Config::default());
+        assert_eq!(b.rope().to_string(), text, "{name} {action:?} twice");
+        once
+    };
+    use Action::{Bold, Italic};
+    for (name, text, word, action, expected) in [
+        ("a.md", "a ação 🙂", "ação", Bold, "a **ação** 🙂"),
+        ("a.md", "a **ação** é", "ação", Italic, "a **_ação_** é"),
+        ("a.md", "$x é$", "x", Bold, r"$\mathbf{x} é$"),
+        ("a.typ", "a ação 🙂", "ação", Bold, "a *ação* 🙂"),
+        ("a.typ", "a ação 🙂", "ação", Italic, "a _ação_ 🙂"),
+        ("a.typ", "$x é$", "x", Bold, "$bold(x) é$"),
+        ("a.tex", "a ação 🙂", "ação", Bold, r"a \textbf{ação} 🙂"),
+        ("a.txt", "a ação 🙂", "ação", Bold, "a ação 🙂"),
+    ] {
+        assert_eq!(press(name, text, word, action), expected);
+    }
 }

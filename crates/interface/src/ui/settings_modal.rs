@@ -1956,7 +1956,7 @@ pub fn show(
                 s.general.as_str(),
                 &s.editor_tab,
                 &s.appearance_tab,
-                &s.latex_build_tab,
+                &s.compile_tab,
                 &s.pdf_viewer_tab,
                 &s.integrations,
                 "Collaboration",

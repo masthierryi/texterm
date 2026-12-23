@@ -61,7 +61,7 @@ impl Texterm {
             }
             for path in &entries {
                 let is_open = open.iter().any(|(p, _)| p == path);
-                let has_names = crate::project::tex(path) || bibliography(path);
+                let has_names = crate::project::compiles(path) || bibliography(path);
                 if has_names
                     && !is_open
                     && let Ok(text) = fs::read_to_string(path)

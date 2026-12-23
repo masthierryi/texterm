@@ -1,9 +1,11 @@
 use super::context::eval_context;
+use crate::format::Format;
 use regex::{Captures, Regex};
 use ropey::Rope;
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
 
 pub(super) struct Definition {
+    pub format: Format,
     pub trigger: String,
     pub description: String,
     pub category: String,
@@ -179,6 +181,7 @@ pub(super) fn parse(source: &str) -> Vec<Definition> {
         };
         let body = body.join("\n");
         definitions.push(Definition {
+            format: Format::Latex,
             trigger,
             category: category.clone(),
             description: header[4].replace("\\\"", "\""),
@@ -237,6 +240,8 @@ impl Definition {
         prefix: &'a str,
         rope: &Rope,
         line_start: usize,
+        // What the context reads when the document is not LaTeX.
+        other: Option<&Rope>,
     ) -> Option<(usize, Option<Captures<'a>>)> {
         let (before, groups) = if let Some(pattern) = &self.pattern {
             let c = pattern.captures(prefix)?;
@@ -262,7 +267,8 @@ impl Definition {
                 return None;
             }
         }
-        eval_context(&self.context, rope, start).then_some((start, groups))
+        let (rope, place) = other.map_or((rope, start), |other| (other, other.len_chars()));
+        eval_context(&self.context, rope, place).then_some((start, groups))
     }
     pub fn render(
         &self,
@@ -358,7 +364,9 @@ endsnippet"#,
     assert_eq!(definitions.len(), 1);
     let d = &definitions[0];
     let rope = Rope::from_str("\\begin{align}\n$2go");
-    let (start, captures) = d.matches("$2go", &rope, rope.line_to_char(1)).unwrap();
+    let (start, captures) = d
+        .matches("$2go", &rope, rope.line_to_char(1), None)
+        .unwrap();
     let expanded = d.render(captures.as_ref(), "", "\n", start);
     assert_eq!(expanded.text, r"$2 ^{2} \mathbf{A}/\mathbf{A}");
     assert_eq!(expanded.fields.len(), 2);

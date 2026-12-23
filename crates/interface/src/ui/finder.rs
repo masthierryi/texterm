@@ -5,10 +5,11 @@ use crate::{
         buffer::DocumentBuffer,
         keymap::{Action, COMMANDS},
     },
+    format::{Format, landmarks},
     i18n::{Strings, tr},
     integrations::background,
     keybinds::Bindings,
-    latex::{Landmark, landmarks},
+    latex::Landmark,
     project::Project,
 };
 use egui::{Key, Modifiers};
@@ -101,7 +102,7 @@ impl Finder {
             .map(|(_, b)| (b.path.clone(), b.rope().clone()))
             .collect();
         let closed: Vec<_> = files
-            .filter(|path| crate::project::tex(path))
+            .filter(|path| crate::project::compiles(path))
             .filter(|path| !open.iter().any(|(p, _)| p.as_ref() == Some(path)))
             .cloned()
             .collect();
@@ -115,7 +116,8 @@ impl Finder {
             });
             let mut places = Vec::new();
             for (path, text) in open.chain(closed) {
-                for (line, kind, title) in landmarks(&text) {
+                let format = path.as_deref().map_or(Format::Latex, Format::of);
+                for (line, kind, title) in landmarks(format, &text) {
                     let filter = match kind {
                         Landmark::Section => '#',
                         Landmark::Label => '@',

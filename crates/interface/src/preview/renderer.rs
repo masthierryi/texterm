@@ -6,10 +6,11 @@ use super::{
 };
 use crate::{
     editor::{
-        buffer::{BufferKind, DocumentBuffer},
+        buffer::DocumentBuffer,
         folding::{Gap, Projection},
         heights::CoveredLines,
         highlight,
+        syntax::Syntax,
     },
     i18n::Strings,
     theme::Palette,
@@ -103,7 +104,7 @@ impl Preview {
         self.cards(b, view)
     }
     pub fn cards(&mut self, b: &DocumentBuffer, view: &mut Projection) -> Arc<[Card]> {
-        if b.kind != BufferKind::Document {
+        if !b.format().has_fast_mode() {
             return Arc::default();
         }
         view.preview = true;
@@ -827,7 +828,7 @@ impl Builder<'_> {
             for chunk in text.split_inclusive(|c: char| width.is_finite() && c.is_whitespace()) {
                 let mut job = LayoutJob::default();
                 if matches!(span, InlineSpan::Source(_)) {
-                    job = highlight::layout(chunk, BufferKind::Document, &f.font_id, p);
+                    job = highlight::layout(chunk, Syntax::Latex, &f.font_id, p);
                 } else {
                     job.append(chunk, 0., f.clone());
                 }
@@ -1290,7 +1291,7 @@ impl Builder<'_> {
     }
 }
 fn math_fallback(raw: &str, font: &FontId, palette: Palette) -> LayoutJob {
-    let mut job = highlight::layout(raw, BufferKind::Document, font, palette);
+    let mut job = highlight::layout(raw, Syntax::Latex, font, palette);
     for section in &mut job.sections {
         section.format.color = section.format.color.to_opaque();
         section.format.underline = Stroke::NONE;
@@ -1394,6 +1395,8 @@ fn find_image(style: &Style, file: &str) -> Option<(PathBuf, (u32, u32))> {
         .find_map(|path| image::image_dimensions(&path).ok().map(|size| (path, size)))
 }
 
+#[cfg(test)]
+use crate::editor::buffer::BufferKind;
 #[cfg(test)]
 mod tests {
     use super::*;

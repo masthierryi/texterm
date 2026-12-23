@@ -154,6 +154,8 @@ pub struct Tool<'a> {
     pub is_open: bool,
     /// Something to look at there, such as an error.
     pub alert: Option<Color32>,
+    /// Why it does nothing here.
+    pub misfit: Option<String>,
 }
 
 impl<'a> Tool<'a> {
@@ -164,7 +166,13 @@ impl<'a> Tool<'a> {
             action,
             is_open,
             alert: None,
+            misfit: None,
         }
+    }
+
+    pub fn disabled(mut self, why: Option<String>) -> Self {
+        self.misfit = why;
+        self
     }
 }
 
@@ -194,7 +202,16 @@ pub fn side_bar(
                 continue;
             };
             let tip = tip(tool.action, tool.label);
-            let button = icon_button(ui, c, tool.icon, &tip, tool.is_open);
+            let is_enabled = tool.misfit.is_none();
+            let button = ui
+                .add_enabled_ui(is_enabled, |ui| {
+                    icon_button(ui, c, tool.icon, &tip, tool.is_open)
+                })
+                .inner;
+            if let Some(why) = &tool.misfit {
+                button.on_disabled_hover_text(why);
+                continue;
+            }
             if let Some(color) = tool.alert {
                 let at = button.rect.right_top() + vec2(-7., 7.);
                 ui.painter().circle_filled(at, 4.5, p.frame);

@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use egui::{FontId, TextFormat, text::LayoutJob};
 use regex::Regex;
 
-use super::buffer::BufferKind;
+use super::syntax::Syntax;
 
 static TEX: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -20,15 +20,38 @@ static KEYS: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?P<comment>#[^\r\n]*)|(?P<environment>\[\[?[\w.]+\]\]?)|(?P<literal>"(?:\\.|[^"\\])*"|'[^']*')|(?P<keyword>\w+\s*=)"#,
     )
 });
+static TYPST: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?P<command>^\s*=+\s[^\r\n]*)|(?P<link>https?://[^\s\])]+)|(?P<comment>//[^\r\n]*|/\*.*?\*/)|(?P<literal>`[^`\r\n]*`)|(?P<keyword>#(?:let|set|show|import|include|if|else|for|while|context|return|break|continue)\b|^\s*(?:[-+]|\d+\.)\s|\b(?:none|auto|true|false)\b)|(?P<function>#?[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*[(\[]|#[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*)|(?P<environment><[\w:.-]+>|@[\w:.-]*\w)|(?P<math>\$)|(?P<strong>\*[^*\r\n]+\*)|(?P<emphasis>\b_[^_\r\n]+_\b)|(?P<brace>[{}\[\]()])|(?P<number>\b\d+(?:\.\d+)?(?:pt|cm|mm|em|fr|in|deg|%)?)|(?P<text>"[^"\r\n]*")"#,
+    )
+});
+static MARKDOWN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?P<command>^\s{0,3}#{1,6}\s[^\r\n]*)|(?P<comment><!--.*?-->|^\s*(?:-{3,}|\*{3,}|_{3,})\s*$|^\s*(?:>\s?)+)|(?P<literal>`+[^`\r\n]*`+)|(?P<keyword>^\s*(?:[-*+]|\d+[.)])\s(?:\[[ xX]\]\s)?)|(?P<link>!?\[[^\]\r\n]*\]\([^)\r\n]*\)|https?://[^\s)>]+)|(?P<environment>\[?-?@[\w:.-]*\w\]?|\[\^[^\]\r\n]+\])|(?P<strong>\*\*[^*\r\n]+\*\*|__[^_\r\n]+__)|(?P<emphasis>\*[^*\s][^*\r\n]*\*|\b_[^_\r\n]+_\b)|(?P<math>\${1,2})|(?P<function>\\(?:[A-Za-z]+|[^\r\n]))|(?P<brace>\||</?[A-Za-z][^>\r\n]*>)"#,
+    )
+});
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("Valid syntax pattern")
 }
 
-pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Palette) -> LayoutJob {
-    let pattern = match kind {
-        BufferKind::Recipes | BufferKind::Themes | BufferKind::Keybinds => &*KEYS,
-        BufferKind::Document => &*TEX,
-        BufferKind::Snippets => &*SNIPPETS,
+pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palette) -> LayoutJob {
+    let pattern = match syntax {
+        Syntax::Settings => &*KEYS,
+        Syntax::Latex => &*TEX,
+        Syntax::Typst => &*TYPST,
+        Syntax::Markdown => &*MARKDOWN,
+        Syntax::Snippets => &*SNIPPETS,
+        Syntax::Code | Syntax::Plain => {
+            let is_mark = syntax == Syntax::Code
+                && text.trim_start().starts_with(['`', '~', '-'])
+                && text.trim_start().chars().take(3).all(|c| "`~-".contains(c));
+            let color = match syntax {
+                Syntax::Code if is_mark => p.comment,
+                Syntax::Code => p.string,
+                _ => p.fg,
+            };
+            return LayoutJob::simple(text.to_owned(), font.clone(), color, f32::INFINITY);
+        }
     };
     let mut job = LayoutJob::default();
     let format = |color| TextFormat {
@@ -37,7 +60,7 @@ pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Pale
         ..Default::default()
     };
     for line in text.split_inclusive('\n') {
-        if kind == BufferKind::Document
+        if syntax == Syntax::Latex
             && !line.as_bytes().iter().any(|c| {
                 matches!(
                     c,
@@ -68,8 +91,18 @@ pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Pale
                 tail = matched.end();
                 continue;
             }
+            if token.name("text").is_some() && !line.contains(['#', '(', ':']) {
+                // Quotes in prose are quotes, not a text of code.
+                tail = matched.start();
+                continue;
+            }
             let color = [
                 ("command", p.command),
+                ("function", p.command),
+                ("link", p.string),
+                ("strong", p.fg),
+                ("emphasis", p.fg),
+                ("text", p.string),
                 ("brace", p.brace),
                 ("math", p.math),
                 ("number", p.number),
@@ -82,7 +115,13 @@ pub fn layout(text: &str, kind: BufferKind, font: &FontId, p: crate::theme::Pale
             .into_iter()
             .find(|(key, _)| token.name(key).is_some())
             .map_or(p.keyword, |(_, color)| color);
-            job.append(matched.as_str(), 0.0, format(color));
+            let mut format = format(color);
+            format.italics = token.name("emphasis").is_some();
+            if token.name("strong").is_some() {
+                // egui has no bold: strong text takes a color.
+                format.color = p.environment;
+            }
+            job.append(matched.as_str(), 0.0, format);
             tail = matched.end();
         }
         job.append(&line[tail..], 0.0, format(p.fg));
@@ -95,7 +134,7 @@ fn closed_environment_keeps_distinct_spans() {
     let p = crate::theme::palette(&Default::default());
     let job = layout(
         r"\begin{equation}",
-        BufferKind::Document,
+        Syntax::Latex,
         &FontId::monospace(14.),
         p,
     );
@@ -134,7 +173,7 @@ struct LayoutKey {
     family: egui::FontFamily,
     scale: f32,
     palette: crate::theme::Palette,
-    kind: BufferKind,
+    syntax: Syntax,
 }
 
 use super::heights::{CoveredLines, HeightMap};
@@ -152,6 +191,8 @@ pub struct Viewport {
     row: f32,
     map: HeightMap,
     layouts: HashMap<usize, Arc<Galley>>,
+    /// Lines between ``` marks: a mark above changes the lines below.
+    code: Vec<Range<usize>>,
     window: Option<(Range<usize>, Arc<Galley>)>,
     pub extent: f32,
     pub scroll: f32,
@@ -186,6 +227,14 @@ impl Viewport {
             self.layouts.remove(&view.display_line(b.line()));
             self.window = None;
         }
+        if !self.source.as_ref().is_some_and(|s| b.same_revision(s)) {
+            let code = super::syntax::code_lines(b.rope(), b.format());
+            if code != self.code {
+                self.code = code;
+                self.layouts.clear();
+                self.window = None;
+            }
+        }
         let previous_line = std::mem::replace(&mut self.active_line, b.line());
         let key = LayoutKey {
             comment_opacity,
@@ -195,7 +244,7 @@ impl Viewport {
             family: font.family.clone(),
             scale,
             palette,
-            kind: b.kind,
+            syntax: b.syntax(),
         };
         let same_style = self.key.as_ref() == Some(&key);
         let lines = view.display_line(b.rope().len_lines());
@@ -254,6 +303,7 @@ impl Viewport {
             row,
             map: HeightMap::new(lines, row),
             layouts,
+            code: std::mem::take(&mut self.code),
             scroll: (anchor as f32 + offset) * row,
             ..Default::default()
         };
@@ -328,6 +378,7 @@ impl Viewport {
         let key = self.key.as_ref().unwrap();
         let scale = key.scale;
         let palette = key.palette;
+        let code = &self.code;
         let width = if key.width_px == u32::MAX {
             f32::INFINITY
         } else {
@@ -370,11 +421,13 @@ impl Viewport {
                 .entry(line)
                 .or_insert_with(|| {
                     let text = text.unwrap_or_else(|| view.line_text(b, source));
+                    let is_code = code.iter().any(|lines| lines.contains(&source));
+                    let syntax = if is_code { Syntax::Code } else { key.syntax };
                     let mut colors = palette;
                     if source != self.active_line && key.preview {
                         colors.comment = colors.comment.gamma_multiply(key.comment_opacity);
                     }
-                    let mut job = layout(&text, b.kind, font, colors);
+                    let mut job = layout(&text, syntax, font, colors);
                     job.keep_trailing_whitespace = true;
                     if text.is_empty() {
                         job.append("", 0., TextFormat::simple(font.clone(), palette.fg));
@@ -423,7 +476,7 @@ fn comments_start_at_any_unescaped_percent() {
         r#""a%foo""#,
         r"\begin{a%foo}",
     ] {
-        let job = layout(line, BufferKind::Document, &FontId::monospace(14.), p);
+        let job = layout(line, Syntax::Latex, &FontId::monospace(14.), p);
         let comment = job
             .sections
             .iter()
@@ -442,7 +495,7 @@ fn typing_and_small_scroll_steps_reuse_wrapped_rows() {
     let ctx = egui::Context::default();
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Document,
+        super::buffer::BufferKind::Document,
         &"alpha beta gamma delta epsilon\n".repeat(90),
     );
     let mut cache = Viewport::default();
@@ -482,7 +535,7 @@ fn large_document_shapes_only_the_window_and_reuses_lines() {
     let ctx = egui::Context::default();
     let mut b = DocumentBuffer::new(
         None,
-        BufferKind::Document,
+        super::buffer::BufferKind::Document,
         &"Test \\textbf{word} Ω\n".repeat(50000),
     );
     let mut view = Projection::new(&mut b);
@@ -512,4 +565,36 @@ fn large_document_shapes_only_the_window_and_reuses_lines() {
     })
     .textures_delta
     .clear();
+}
+
+#[test]
+fn every_format_has_its_colors_and_keeps_the_text() {
+    let p = crate::theme::palette(&Default::default());
+    let color = |line: &str, syntax, piece: &str| {
+        let job = layout(line, syntax, &FontId::monospace(14.), p);
+        assert_eq!(job.text, line);
+        let at = line.find(piece).unwrap();
+        let section = job.sections.iter().find(|s| {
+            (usize::from(s.byte_range.start)..usize::from(s.byte_range.end)).contains(&at)
+        });
+        section.unwrap().format.color
+    };
+    use Syntax::*;
+    for (line, syntax, piece, expected) in [
+        ("# Ação 🙂", Markdown, "Ação", p.command),
+        ("- item `código` $x$", Markdown, "- ", p.keyword),
+        ("- item `código` $x$", Markdown, "`código`", p.string),
+        ("100% de 5 é texto", Markdown, "% de", p.fg),
+        ("\\alpha não é comentário % aqui", Markdown, "% aqui", p.fg),
+        ("= Título", Typst, "Título", p.command),
+        ("#set text(lang: \"pt\")", Typst, "#set", p.keyword),
+        ("#set text(lang: \"pt\")", Typst, "\"pt\"", p.string),
+        ("disse \"não\" // ç", Typst, "\"não\"", p.fg),
+        ("disse \"não\" // ç", Typst, "// ç", p.comment),
+        ("https://a.br é 🙂", Typst, "//", p.string),
+        ("50% \\section", Plain, "% ", p.fg),
+        ("let x = 1;", Code, "x", p.string),
+    ] {
+        assert_eq!(color(line, syntax, piece), expected, "{line}: {piece}");
+    }
 }
