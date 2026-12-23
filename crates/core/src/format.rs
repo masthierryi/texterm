@@ -76,6 +76,11 @@ impl Format {
         self == Self::Latex || self == Self::Markdown && MARKDOWN_FAST.load(Relaxed)
     }
 
+    /// Text for people, even where it does not compile.
+    pub fn is_prose(self) -> bool {
+        matches!(self, Self::Typst | Self::Markdown)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Latex => "LaTeX",

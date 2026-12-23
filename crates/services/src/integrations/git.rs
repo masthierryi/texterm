@@ -1191,8 +1191,8 @@ impl Rules {
         let root = project.canonicalize().map_err(|e| e.to_string())?;
         let main = main
             .and_then(|p| p.canonicalize().ok())
-            .filter(|p| p.starts_with(&root) && crate::project::tex(p))
-            .ok_or("Select the project's main TeX file first.")?;
+            .filter(|p| p.starts_with(&root) && crate::project::compiles(p))
+            .ok_or("Choose the main document of the project first.")?;
         let pdf = main.with_extension("pdf");
         let name = pdf
             .strip_prefix(&root)
@@ -1219,8 +1219,8 @@ impl Rules {
         } else {
             "lf"
         };
-        let attrs =
-            ["tex", "bib", "sty", "cls", "md"].map(|ext| format!("*.{ext} text=auto eol={eol}"));
+        let attrs = ["tex", "typ", "md", "bib", "sty", "cls"]
+            .map(|ext| format!("*.{ext} text=auto eol={eol}"));
         let mut files = Vec::new();
         for (file, entries) in [
             (

@@ -1,16 +1,28 @@
-//! Edits a table or a matrix as a grid, merged cells included, and writes its
-//! LaTeX. `grid.rs` draws the cells and follows the keyboard and the pointer.
-use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula, tool_button};
+//! Edits a table or a matrix as a grid, merged cells included. `grid.rs`
+//! draws the cells and follows the keyboard and the pointer; `table_code.rs`
+//! reads and writes the code.
+use super::{Answer, Desk, Panel, formula_area, formula_button, tool_button};
 use crate::{
-    i18n::tr,
+    config::Config,
+    format::Format,
+    i18n::{message, tr},
     ui::{dialogs::*, widgets},
 };
-use egui::Event;
-use std::ops::RangeInclusive;
+use egui::{Event, vec2};
+use std::ops::{Range, RangeInclusive};
+
+pub(super) use super::table_code::{COLORS, plain};
+
+/// Bold, italic and underlined.
+pub(super) const STYLES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Cell {
+    /// In the language of the document.
     pub text: String,
+    pub styles: [bool; STYLES],
+    /// One of `COLORS`.
+    pub fill: Option<usize>,
     pub columns: usize,
     pub rows: usize,
 }
@@ -18,6 +30,8 @@ impl Default for Cell {
     fn default() -> Self {
         Self {
             text: String::new(),
+            styles: [false; STYLES],
+            fill: None,
             columns: 1,
             rows: 1,
         }
@@ -31,7 +45,7 @@ pub(super) enum Mode {
     Matrix(usize),
 }
 /// The environments of `amsmath`, by what is around the numbers.
-const MATRICES: [&str; 7] = [
+pub(super) const MATRICES: [&str; 7] = [
     "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "matrix", "cases",
 ];
 
@@ -40,21 +54,36 @@ pub(super) enum Lines {
     /// `booktabs`: a rule above, below and under the header.
     Books,
     All,
+    /// Between the rows only.
+    Rows,
     None,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Width {
+    /// As wide as the text of the cells.
+    Natural,
+    /// The whole line, with cells that wrap.
+    Line,
+    /// Goes on in the next page.
+    Pages,
 }
 
 type Sheet = (Vec<Vec<Cell>>, Vec<char>);
 
 pub struct Table {
+    pub(super) format: Format,
     pub(super) mode: Mode,
     pub(super) cells: Vec<Vec<Cell>>,
     /// `l`, `c` or `r`.
     pub(super) columns: Vec<char>,
     pub(super) lines: Lines,
+    pub(super) width: Width,
     pub(super) has_header: bool,
-    is_float: bool,
-    caption: String,
-    label: String,
+    pub(super) is_float: bool,
+    pub(super) is_caption_below: bool,
+    pub(super) caption: String,
+    pub(super) label: String,
     /// Where the selection started and where it is now: row, column.
     pub(super) selected: [(usize, usize); 2],
     pub(super) typing: Option<super::grid::Typing>,
@@ -75,14 +104,17 @@ pub struct Table {
 pub(super) const LIMIT: usize = 60;
 
 impl Table {
-    fn new(rows: usize, columns: usize) -> Self {
+    pub(super) fn new(rows: usize, columns: usize, format: Format) -> Self {
         Self {
+            format,
             mode: Mode::Table,
             cells: vec![vec![Cell::default(); columns]; rows],
             columns: vec!['c'; columns],
             lines: Lines::Books,
+            width: Width::Natural,
             has_header: true,
             is_float: true,
+            is_caption_below: false,
             caption: String::new(),
             label: String::new(),
             selected: [(0, 0); 2],
@@ -98,14 +130,10 @@ impl Table {
     }
 
     /// Opens the table selected in the editor, or pasted rows, or an empty one.
-    pub fn open(selection: &str) -> Self {
-        Self::parse(selection)
-            .or_else(|| Self::parse_matrix(selection))
-            .or_else(|| {
-                let mut table = Self::new(1, 1);
-                table.paste(selection).then_some(table)
-            })
-            .unwrap_or_else(|| Self::new(3, 3))
+    pub fn open(selection: &str, format: Format) -> Self {
+        Self::read(selection, format)
+            .or_else(|| Self::from_rows(selection, format))
+            .unwrap_or_else(|| Self::new(3, 3, format))
     }
 
     pub(super) fn area(&self) -> (RangeInclusive<usize>, RangeInclusive<usize>) {
@@ -140,29 +168,38 @@ impl Table {
         }
     }
 
+    /// Markdown has no merged cells.
+    pub(super) fn split_all(&mut self) {
+        for cell in self.cells.iter_mut().flatten() {
+            (cell.rows, cell.columns) = (1, 1);
+        }
+    }
+
     fn merge(&mut self) {
         self.split();
         let (rows, columns) = self.area();
+        let corner = (*rows.start(), *columns.start());
+        let first = self.cells[corner.0][corner.1].clone();
         let mut words = Vec::new();
         for r in rows.clone() {
             for c in columns.clone() {
-                let text = std::mem::take(&mut self.cells[r][c].text);
+                let text = std::mem::take(&mut self.cells[r][c]).text;
                 if !text.trim().is_empty() {
                     words.push(text.trim().to_owned());
                 }
             }
         }
-        let corner = (*rows.start(), *columns.start());
         self.cells[corner.0][corner.1] = Cell {
             text: words.join(" "),
             rows: rows.count(),
             columns: columns.count(),
+            ..first
         };
         self.selected = [corner; 2];
     }
 
     /// Splits what the change would cut, then changes the size.
-    fn resize(&mut self, rows: usize, columns: usize) {
+    pub(super) fn resize(&mut self, rows: usize, columns: usize) {
         let (rows, columns) = (rows.clamp(1, LIMIT), columns.clamp(1, LIMIT));
         for (r, row) in self.cells.iter_mut().enumerate() {
             for (c, cell) in row.iter_mut().enumerate() {
@@ -204,30 +241,41 @@ impl Table {
         self.columns.insert(at, align);
     }
 
-    pub(super) fn remove(&mut self, is_row: bool) {
-        self.split();
+    /// Splits the merged cells that cross the edges of these rows or columns.
+    fn cut(&mut self, range: &Range<usize>, is_row: bool) {
+        for (r, row) in self.cells.iter_mut().enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                let (start, end) = if is_row {
+                    (r, r + cell.rows)
+                } else {
+                    (c, c + cell.columns)
+                };
+                let is_apart = end <= range.start || start >= range.end;
+                let is_inside = start >= range.start && end <= range.end;
+                if !is_apart && !is_inside {
+                    (cell.rows, cell.columns) = (1, 1);
+                }
+            }
+        }
+    }
+
+    /// The selected rows or columns, and how many there are.
+    fn chosen(&self, is_row: bool) -> (Range<usize>, usize) {
         let (rows, columns) = self.area();
         let (range, count) = if is_row {
             (rows, self.cells.len())
         } else {
             (columns, self.columns.len())
         };
-        if range.clone().count() >= count {
+        (*range.start()..range.end() + 1, count)
+    }
+
+    pub(super) fn remove(&mut self, is_row: bool) {
+        let (range, count) = self.chosen(is_row);
+        if range.len() >= count {
             return;
         }
-        // A merged cell that crosses the removed part loses its shape.
-        for (r, row) in self.cells.iter_mut().enumerate() {
-            for (c, cell) in row.iter_mut().enumerate() {
-                let (start, length) = if is_row {
-                    (r, cell.rows)
-                } else {
-                    (c, cell.columns)
-                };
-                if start <= *range.end() && start + length > *range.start() {
-                    (cell.rows, cell.columns) = (1, 1);
-                }
-            }
-        }
+        self.cut(&range, is_row);
         if is_row {
             self.cells.drain(range);
         } else {
@@ -239,412 +287,244 @@ impl Table {
         self.resize(self.cells.len(), self.columns.len());
     }
 
-    /// Puts what was copied from anywhere at the selected cell.
-    pub(super) fn paste_over(&mut self, text: &str) {
-        let place = self.area();
-        let place = (*place.0.start(), *place.1.start());
-        self.selected = [place; 2];
-        let lines: Vec<&str> = text.trim_end().lines().collect();
-        let marks = |mark: char| lines.iter().map(move |line| line.matches(mark).count());
-        let is_number = |line: &&str| {
-            let digits = line.trim().trim_start_matches('-').replacen(',', "", 1);
-            !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
-        };
-        // Commas make columns only when every line has as many of them.
-        let has_columns = text.contains('\t')
-            || lines.len() > 1
-                && !lines.iter().all(is_number)
-                && ['|', ';', ','].into_iter().any(|mark| {
-                    let first = marks(mark).next().unwrap_or(0);
-                    first > 0 && marks(mark).all(|count| count == first)
-                });
-        if has_columns && self.paste(text) {
-            let size = self.pasted_size(text);
-            self.selected[1] = (
-                (place.0 + size.0).min(self.cells.len()) - 1,
-                (place.1 + size.1).min(self.columns.len()) - 1,
-            );
+    /// Changes places with the row or column before or after.
+    pub(super) fn shift(&mut self, is_row: bool, is_forward: bool) {
+        let (range, count) = self.chosen(is_row);
+        if if is_forward {
+            range.end == count
+        } else {
+            range.start == 0
+        } {
             return;
         }
-        let rows = place.0 + lines.len();
-        self.resize(self.cells.len().max(rows), self.columns.len());
-        for (row, line) in self.cells[place.0..].iter_mut().zip(&lines) {
-            row[place.1].text = escape(line.trim());
-        }
-        self.selected[1] = (rows.min(self.cells.len()) - 1, place.1);
-    }
-
-    fn pasted_size(&self, text: &str) -> (usize, usize) {
-        let mut sheet = Self::new(1, 1);
-        sheet.paste(text);
-        (sheet.cells.len(), sheet.columns.len())
-    }
-
-    /// Fills the grid from a spreadsheet, CSV or `|` rows. The selected cell
-    /// receives the first value.
-    fn paste(&mut self, text: &str) -> bool {
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        let Some(first) = lines.first() else {
-            return false;
-        };
-        let Some(mark) = ['\t', '|', ';', ',']
-            .into_iter()
-            .find(|m| first.contains(*m))
-        else {
-            return false;
-        };
-        let rows: Vec<Vec<String>> = lines
-            .iter()
-            .map(|line| line.trim_matches(|c| c == '|' || c == ' ').split(mark))
-            // The `|---|---|` line of Markdown.
-            .filter(|cells| {
-                !cells
-                    .clone()
-                    .all(|c| !c.is_empty() && c.trim().chars().all(|c| "-:".contains(c)))
-            })
-            .map(|cells| cells.map(|c| escape(c.trim().trim_matches('"'))).collect())
-            .collect();
-        let (top, left) = self.selected[0];
-        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        self.resize(
-            self.cells.len().max(top + rows.len()),
-            self.columns.len().max(left + width),
-        );
-        for (r, row) in rows.into_iter().enumerate() {
-            for (c, text) in row.into_iter().enumerate() {
-                if let Some(cell) = self
-                    .cells
-                    .get_mut(top + r)
-                    .and_then(|row| row.get_mut(left + c))
-                {
-                    cell.text = text;
-                }
-            }
-        }
-        true
-    }
-
-    /// Reads a `tabular`, with or without the `table` around it.
-    fn parse(text: &str) -> Option<Self> {
-        let body_start = text.find("\\begin{tabular}")? + "\\begin{tabular}".len();
-        let end = text.find("\\end{tabular}")?;
-        let mut rest = text.get(body_start..end)?.trim_start();
-        if rest.starts_with('[') {
-            rest = rest.split_once(']')?.1;
-        }
-        let (specification, body) = argument(rest)?;
-        let columns: Vec<char> = plain_columns(specification);
-        if columns.is_empty() || columns.len() > LIMIT {
-            return None;
-        }
-        let mut table = Self::new(1, columns.len());
-        table.lines = if body.contains("rule") {
-            Lines::Books
-        } else if specification.contains('|') || body.contains("\\hline") {
-            Lines::All
+        let all = if is_forward {
+            range.start..range.end + 1
         } else {
-            Lines::None
+            range.start - 1..range.end
         };
-        table.columns = columns;
-        table.is_float = text.contains("\\begin{table}");
-        let command = |name: &str| {
-            let at = text.find(name)? + name.len();
-            Some(argument(&text[at..])?.0.to_owned())
-        };
-        table.caption = command("\\caption").unwrap_or_default();
-        table.label = command("\\label").unwrap_or_default();
-        table.has_header = body.contains("\\midrule") || body.contains("\\textbf");
-        table.cells.clear();
-        for line in split_top(body, "\\\\") {
-            let line = remove_rules(line);
-            if line.trim().is_empty() {
-                continue;
+        self.cut(&range, is_row);
+        self.cut(&all, is_row);
+        let turn = if is_forward { 1 } else { range.len() };
+        if is_row {
+            self.cells[all].rotate_right(turn);
+        } else {
+            for row in &mut self.cells {
+                row[all.clone()].rotate_right(turn);
             }
-            let mut row = vec![Cell::default(); table.columns.len()];
-            let mut column = 0;
-            for text in split_top(&line, "&") {
-                let mut cell = Cell {
-                    text: text.trim().to_owned(),
-                    ..Default::default()
-                };
-                if let Some(rest) = cell.text.strip_prefix("\\multicolumn") {
-                    let (count, rest) = argument(rest)?;
-                    let (_, rest) = argument(rest)?;
-                    cell.columns = count.trim().parse().ok()?;
-                    cell.text = argument(rest)?.0.trim().to_owned();
-                }
-                if let Some(rest) = cell.text.strip_prefix("\\multirow") {
-                    let (count, rest) = argument(rest)?;
-                    let (_, rest) = argument(rest)?;
-                    cell.rows = count.trim().parse().ok()?;
-                    cell.text = argument(rest)?.0.trim().to_owned();
-                }
-                if let Some(bold) = cell.text.strip_prefix("\\textbf")
-                    && table.cells.is_empty()
-                    && let Some((inner, "")) = argument(bold)
-                {
-                    cell.text = inner.to_owned();
-                }
-                let width = cell.columns;
-                *row.get_mut(column)? = cell;
-                column += width;
-            }
-            table.cells.push(row);
+            self.columns[all].rotate_right(turn);
         }
-        let rows = table.cells.len();
-        if rows == 0 || rows > LIMIT {
-            return None;
+        for place in &mut self.selected {
+            let index = if is_row { &mut place.0 } else { &mut place.1 };
+            *index = if is_forward { *index + 1 } else { *index - 1 };
         }
-        table.resize(rows, table.columns.len());
-        Some(table)
     }
 
-    /// Reads a matrix, alone or between `$`.
-    fn parse_matrix(text: &str) -> Option<Self> {
-        let (kind, body) = MATRICES.iter().enumerate().find_map(|(i, name)| {
-            let (_, rest) = text.split_once(&format!("\\begin{{{name}}}"))?;
-            Some((i, rest.split_once(&format!("\\end{{{name}}}"))?.0))
-        })?;
-        let rows: Vec<Vec<String>> = split_top(body, "\\\\")
-            .into_iter()
-            .map(remove_rules)
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| {
-                let cells = split_top(&line, "&");
-                cells.iter().map(|cell| cell.trim().to_owned()).collect()
+    /// Repeats the selected rows or columns after them.
+    pub(super) fn duplicate(&mut self, is_row: bool) {
+        let (range, count) = self.chosen(is_row);
+        if count + range.len() > LIMIT {
+            return;
+        }
+        self.cut(&range, is_row);
+        if is_row {
+            let copy = self.cells[range.clone()].to_vec();
+            self.cells.splice(range.end..range.end, copy);
+        } else {
+            for row in &mut self.cells {
+                let copy = row[range.clone()].to_vec();
+                row.splice(range.end..range.end, copy);
+            }
+            let copy = self.columns[range.clone()].to_vec();
+            self.columns.splice(range.end..range.end, copy);
+        }
+    }
+
+    pub(super) fn transpose(&mut self) {
+        let cells = std::mem::take(&mut self.cells);
+        self.cells = (0..self.columns.len())
+            .map(|c| {
+                let turned = cells.iter().map(|row| {
+                    let mut cell = row[c].clone();
+                    std::mem::swap(&mut cell.rows, &mut cell.columns);
+                    cell
+                });
+                turned.collect()
             })
             .collect();
-        let columns = rows.iter().map(Vec::len).max()?;
-        if rows.len() > LIMIT || columns > LIMIT {
-            return None;
+        self.columns = vec!['c'; cells.len()];
+        self.selected = self.selected.map(|(r, c)| (c, r));
+    }
+
+    /// Sorts the rows by the selected column. The header stays. Numbers go by
+    /// their value, before the words.
+    pub(super) fn sort(&mut self, is_reversed: bool) {
+        let column = self.selected[0].1;
+        let first = usize::from(self.has_header && self.mode == Mode::Table);
+        self.cut(&(0..first), true);
+        for row in self.cells.iter_mut().skip(first) {
+            for cell in row.iter_mut() {
+                cell.rows = 1;
+            }
         }
-        let mut table = Self::new(rows.len(), columns);
-        table.mode = Mode::Matrix(kind);
-        for (cells, texts) in table.cells.iter_mut().zip(rows) {
-            for (cell, text) in cells.iter_mut().zip(texts) {
+        let format = self.format;
+        let key = |row: &Vec<Cell>| {
+            let text = plain(format, &row[column].text).trim().to_lowercase();
+            let digits: String = text.chars().filter(|c| !" %$€R".contains(*c)).collect();
+            let number = match digits.contains(',') {
+                true => digits.replace('.', "").replace(',', "."),
+                false => digits,
+            };
+            (number.parse::<f64>().ok(), text)
+        };
+        self.cells[first..].sort_by(|a, b| {
+            let (a, b) = (key(a), key(b));
+            let order = match (a.0, b.0) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (x, y) => y.is_some().cmp(&x.is_some()).then(a.1.cmp(&b.1)),
+            };
+            if is_reversed { order.reverse() } else { order }
+        });
+    }
+
+    /// Puts what was copied from anywhere at the selected cell. The code of a
+    /// table takes the place of all cells.
+    pub(super) fn paste_over(&mut self, text: &str) {
+        if let Some(table) = Self::read(text, self.format) {
+            let (undo, redo) = (
+                std::mem::take(&mut self.undo),
+                std::mem::take(&mut self.redo),
+            );
+            *self = Self {
+                undo,
+                redo,
+                ..table
+            };
+            return;
+        }
+        let place = self.area();
+        let place = (*place.0.start(), *place.1.start());
+        let rows = split_rows(text, self.format);
+        let width = rows.iter().map(Vec::len).max().unwrap_or(1);
+        self.resize(
+            self.cells.len().max(place.0 + rows.len()),
+            self.columns.len().max(place.1 + width),
+        );
+        let last = (
+            (place.0 + rows.len().max(1)).min(self.cells.len()) - 1,
+            (place.1 + width).min(self.columns.len()) - 1,
+        );
+        for (row, texts) in self.cells[place.0..].iter_mut().zip(rows) {
+            for (cell, text) in row[place.1..].iter_mut().zip(texts) {
                 cell.text = text;
             }
         }
+        self.selected = [place, last];
+    }
+
+    /// A table from a spreadsheet or CSV; `None` for a common text.
+    fn from_rows(text: &str, format: Format) -> Option<Self> {
+        let rows = split_rows(text, format);
+        let width = rows.iter().map(Vec::len).max()?;
+        if width < 2 {
+            return None;
+        }
+        let mut table = Self::new(rows.len().min(LIMIT), width.min(LIMIT), format);
+        table.paste_over(text);
+        table.selected = [(0, 0); 2];
         Some(table)
     }
 
-    /// The matrix as one formula. `empty` fills the cells without text.
-    fn matrix(&self, kind: usize, empty: &str) -> String {
-        let name = MATRICES[kind];
-        let rows = self.cells.iter().map(|row| {
-            let cells = row.iter().map(|cell| match cell.text.trim() {
-                "" => empty,
-                text => text,
-            });
-            format!("  {}", cells.collect::<Vec<_>>().join(" & "))
-        });
-        let rows = rows.collect::<Vec<_>>().join(" \\\\\n");
-        format!("\\begin{{{name}}}\n{rows}\n\\end{{{name}}}")
-    }
-
-    fn insertion(&self) -> Insertion {
-        if let Mode::Matrix(kind) = self.mode {
-            return Insertion {
-                text: self.matrix(kind, ""),
-                packages: vec!["amsmath"],
-                is_math: true,
-                ..Default::default()
-            };
-        }
-        let mut packages = Vec::new();
-        let bar = if self.lines == Lines::All { "|" } else { "" };
-        let columns: Vec<String> = self.columns.iter().map(char::to_string).collect();
-        let columns = format!("{bar}{}{bar}", columns.join(bar));
-        let count = self.columns.len();
-        let mut body = String::new();
-        let rule = |name: &str| match self.lines {
-            Lines::Books => format!("\\{name}rule\n"),
-            Lines::All => "\\hline\n".into(),
-            Lines::None => String::new(),
-        };
-        body += &rule("top");
-        for r in 0..self.cells.len() {
-            let mut line: Vec<String> = Vec::new();
-            let mut c = 0;
-            while c < count {
-                let (top, left) = self.owner(r, c);
-                let cell = &self.cells[top][left];
-                let mut text = if top == r {
-                    cell.text.trim().to_owned()
-                } else {
-                    String::new()
-                };
-                let is_bold = wrapped(&text, "\\textbf").is_some();
-                if r == 0 && self.has_header && !text.is_empty() && !is_bold {
-                    text = format!("\\textbf{{{text}}}");
-                }
-                if cell.rows > 1 && top == r {
-                    text = format!("\\multirow{{{}}}{{*}}{{{text}}}", cell.rows);
-                    packages.push("multirow");
-                }
-                if cell.columns > 1 {
-                    let left_bar = if left == 0 { bar } else { "" };
-                    text = format!(
-                        "\\multicolumn{{{}}}{{{left_bar}c{bar}}}{{{text}}}",
-                        cell.columns
-                    );
-                }
-                line.push(text);
-                c = left + cell.columns.max(1);
-            }
-            body += &format!("{} \\\\\n", line.join(" & "));
-            if r + 1 == self.cells.len() {
-                body += &rule("bottom");
-            } else if self.lines == Lines::All {
-                body += &self.partial_rule(r + 1);
-            } else if r == 0 && self.has_header {
-                body += &rule("mid");
-            }
-        }
-        if self.lines == Lines::Books {
-            packages.push("booktabs");
-        }
-        packages.sort_unstable();
-        packages.dedup();
-        let mut text = format!("\\begin{{tabular}}{{{columns}}}\n{body}\\end{{tabular}}");
-        if self.is_float {
-            let caption = format!("  \\caption{{{}}}\n", self.caption.trim());
-            let label = match self.label.trim() {
-                "" => String::new(),
-                label => format!("  \\label{{{label}}}\n"),
-            };
-            let text_in = text.replace('\n', "\n  ");
-            text = format!(
-                "\\begin{{table}}[htbp]\n  \\centering\n{caption}{label}  {text_in}\n\\end{{table}}"
-            );
-        }
-        Insertion {
-            text,
-            packages,
-            ..Default::default()
-        }
-    }
-
-    /// `\hline`, or `\cline` pieces around the cells merged downwards.
-    fn partial_rule(&self, row: usize) -> String {
-        let is_open = |c: usize| self.owner(row, c).0 == row;
-        let count = self.columns.len();
-        if (0..count).all(is_open) {
-            return "\\hline\n".into();
-        }
-        let mut text = String::new();
-        let mut c = 0;
-        while c < count {
-            let start = c;
-            while c < count && is_open(c) {
-                c += 1;
-            }
-            if c > start {
-                text += &format!("\\cline{{{}-{c}}}", start + 1);
-            }
-            c += 1;
-        }
-        text + "\n"
+    /// Reads a file of a spreadsheet, or a document with a table.
+    fn import(&mut self) -> std::io::Result<()> {
+        let file = crate::desktop::file_dialog()
+            .add_filter(
+                "CSV, TSV, LaTeX, Typst, Markdown",
+                &["csv", "tsv", "txt", "tex", "typ", "md"],
+            )
+            .pick_file();
+        let Some(file) = file else { return Ok(()) };
+        let bytes = std::fs::read(file)?;
+        let text = String::from_utf8_lossy(&bytes);
+        self.keep();
+        self.selected = [(0, 0); 2];
+        self.paste_over(text.trim_start_matches('\u{feff}'));
+        Ok(())
     }
 }
 
-/// What is inside when the whole text is one `\textbf{…}`.
-pub(super) fn wrapped<'a>(text: &'a str, command: &str) -> Option<&'a str> {
-    let (inside, rest) = argument(text.trim().strip_prefix(command)?)?;
-    rest.is_empty().then_some(inside)
-}
-
-/// `{inside} rest`, minding inner braces.
-fn argument(text: &str) -> Option<(&str, &str)> {
-    let text = text.trim_start();
-    let mut depth = 0;
-    let mut escaped = false;
-    for (i, c) in text.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&text[1..i], &text[i + 1..]));
-                }
-            }
-            _ if depth == 0 => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// `|l|p{3cm}|` has the columns `l` and `l`.
-fn plain_columns(specification: &str) -> Vec<char> {
-    let mut columns = Vec::new();
-    let mut depth = 0;
-    for c in specification.chars() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            'l' | 'c' | 'r' if depth == 0 => columns.push(c),
-            'p' | 'm' | 'b' | 'X' | 'S' if depth == 0 => columns.push('l'),
-            _ => {}
-        }
-    }
-    columns
-}
-
-/// Splits outside of braces. `\&` is a character, not a mark.
-fn split_top<'a>(text: &'a str, mark: &str) -> Vec<&'a str> {
-    let mut parts = Vec::new();
-    let (mut depth, mut start, mut i) = (0, 0, 0);
-    while i < text.len() {
-        let rest = &text[i..];
-        if depth == 0 && rest.starts_with(mark) {
-            parts.push(&text[start..i]);
-            i += mark.len();
-            start = i;
-            continue;
-        }
-        let mut length = rest.chars().next().map_or(1, char::len_utf8);
-        match rest.as_bytes()[0] {
-            b'{' => depth += 1,
-            b'}' => depth -= 1,
-            b'\\' => length += rest[1..].chars().next().map_or(0, char::len_utf8),
-            _ => {}
-        }
-        i += length;
-    }
-    parts.push(&text[start..]);
-    parts
-}
-
-fn remove_rules(line: &str) -> String {
-    static RULE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]*\}|cmidrule(?:\([^)]*\))?\{[^}]*\})|^\s*\[[^\]]*\]").unwrap()
+/// The rows and cells of copied text: a spreadsheet, CSV or lines with `|`.
+/// Commas make columns only when every line has as many of them.
+fn split_rows(text: &str, format: Format) -> Vec<Vec<String>> {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let count = |mark: char| lines.iter().map(move |line| fields(line, mark).len());
+    let is_number = |line: &&str| {
+        let digits = line.trim().trim_start_matches('-').replacen(',', "", 1);
+        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    let has_columns = |mark: char| {
+        let first = count(mark).next().unwrap_or(1);
+        first > 1 && count(mark).all(|count| count == first)
+    };
+    let mark = if text.contains('\t') {
+        Some('\t')
+    } else if lines.iter().all(is_number) {
+        None
+    } else {
+        ['|', ';', ','].into_iter().find(|mark| has_columns(*mark))
+    };
+    let clean = |text: &str| super::table_code::escape(format, text.trim());
+    let rows = lines.iter().map(|line| match mark {
+        Some(mark) => fields(line, mark).iter().map(|cell| clean(cell)).collect(),
+        None => vec![clean(line)],
     });
-    RULE.replace_all(line, "").into_owned()
+    // The `|---|---|` line of Markdown.
+    let is_rule = |row: &Vec<String>| {
+        row.len() > 1
+            && row
+                .iter()
+                .all(|c| !c.is_empty() && c.chars().all(|c| "-:".contains(c)))
+    };
+    rows.filter(|row| !is_rule(row)).collect()
 }
 
-/// Text from a spreadsheet, made safe for LaTeX.
-fn escape(text: &str) -> String {
-    let mut result = String::new();
-    for c in text.chars() {
-        if matches!(c, '&' | '%' | '#' | '_' | '$') {
-            result.push('\\');
+/// The parts of a line of CSV. A mark between quotes is text.
+fn fields(line: &str, mark: char) -> Vec<String> {
+    let line = match mark {
+        '|' => line.trim().trim_matches('|'),
+        _ => line,
+    };
+    let mut fields = vec![String::new()];
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        let field = fields.last_mut().unwrap();
+        match c {
+            '"' if in_quotes && chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            '"' if in_quotes => in_quotes = false,
+            '"' if field.trim().is_empty() => {
+                field.clear();
+                in_quotes = true;
+            }
+            c if c == mark && !in_quotes => fields.push(String::new()),
+            c => field.push(c),
         }
-        result.push(c);
     }
-    result
+    fields
 }
 
 impl Table {
     /// Buttons that change the selected cells.
-    fn tools(&mut self, ui: &mut egui::Ui, config: &crate::config::Config) {
+    fn tools(&mut self, ui: &mut egui::Ui, config: &Config) {
         let (rows, columns) = self.area();
         let many = rows.clone().count() * columns.clone().count() > 1;
         let (r, c) = self.selected[0];
-        let is_merged = self.cells[r][c].rows * self.cells[r][c].columns > 1;
+        let cell = &self.cells[r][c];
+        let (is_merged, styles) = (cell.rows * cell.columns > 1, cell.styles);
         let is_table = self.mode == Mode::Table;
+        let is_markdown = self.format == Format::Markdown;
         let mut chosen = "";
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
@@ -660,26 +540,18 @@ impl Table {
                     chosen = icon;
                 }
             };
-            button(
-                ui,
-                "undo",
-                "Undo",
-                "Undo (Ctrl+Z)",
-                !self.undo.is_empty(),
-                false,
-            );
-            button(
-                ui,
-                "redo",
-                "Redo",
-                "Redo (Ctrl+Y)",
-                !self.redo.is_empty(),
-                false,
-            );
+            let (can_undo, can_redo) = (!self.undo.is_empty(), !self.redo.is_empty());
+            button(ui, "undo", "Undo", "Undo (Ctrl+Z)", can_undo, false);
+            button(ui, "redo", "Redo", "Redo (Ctrl+Y)", can_redo, false);
             if is_table {
                 ui.separator();
-                button(ui, "bold", "B", "Bold (Ctrl+B)", true, false);
-                button(ui, "italic", "I", "Italic (Ctrl+I)", true, false);
+                for (icon, name, tip, is_on) in [
+                    ("bold", "B", "Bold (Ctrl+B)", styles[0]),
+                    ("italic", "I", "Italic (Ctrl+I)", styles[1]),
+                    ("underline", "U", "Underline (Ctrl+U)", styles[2]),
+                ] {
+                    button(ui, icon, name, tip, true, is_on);
+                }
                 ui.separator();
                 for (align, icon, name, tip) in [
                     ('l', "align_left", "Left", "Align the columns to the left"),
@@ -695,22 +567,15 @@ impl Table {
                     button(ui, icon, name, tip, true, is_on);
                 }
                 ui.separator();
-                button(
-                    ui,
-                    "merge",
-                    "Merge",
-                    "Merge the selected cells",
-                    many,
-                    false,
-                );
-                button(
-                    ui,
-                    "split",
-                    "Split",
-                    "Split the merged cell",
-                    is_merged,
-                    false,
-                );
+                let (merge, split) = if is_markdown {
+                    let tip = "Markdown tables have no merged cells";
+                    (tip, tip)
+                } else {
+                    ("Merge the selected cells", "Split the merged cell")
+                };
+                let can_merge = many && !is_markdown;
+                button(ui, "merge", "Merge", merge, can_merge, false);
+                button(ui, "split", "Split", split, is_merged, false);
             }
             ui.separator();
             let has_room = (self.cells.len() < LIMIT, self.columns.len() < LIMIT);
@@ -719,17 +584,26 @@ impl Table {
             let (tip, name) = ("Insert column to the right", "+ Column");
             button(ui, "add_column", name, tip, has_room.1, false);
             let (tip, name) = ("Delete the selected rows", "− Row");
-            button(
-                ui,
-                "delete_row",
-                name,
-                tip,
-                rows.clone().count() < self.cells.len(),
-                false,
-            );
+            let is_part = rows.clone().count() < self.cells.len();
+            button(ui, "delete_row", name, tip, is_part, false);
             let (tip, name) = ("Delete the selected columns", "− Column");
             let is_part = columns.clone().count() < self.columns.len();
             button(ui, "delete_column", name, tip, is_part, false);
+            ui.separator();
+            if is_table && !is_markdown {
+                let color =
+                    tool_button(ui, config, "palette", "Color", "Color of the cells", false);
+                widgets::dropdown(&color).show(|ui| self.colors(ui));
+            }
+            let more = tool_button(
+                ui,
+                config,
+                "more",
+                "More",
+                "Rows, columns and sorting",
+                false,
+            );
+            widgets::dropdown(&more).show(|ui| self.menu(ui));
         });
         if chosen.is_empty() {
             return;
@@ -739,8 +613,9 @@ impl Table {
         match chosen {
             "undo" => return self.step_back(false),
             "redo" => return self.step_back(true),
-            "bold" => return self.restyle("\\textbf"),
-            "italic" => return self.restyle("\\textit"),
+            "bold" => return self.restyle(0),
+            "italic" => return self.restyle(1),
+            "underline" => return self.restyle(2),
             _ => self.keep(),
         }
         match chosen {
@@ -750,14 +625,103 @@ impl Table {
             "add_column" => self.insert_column(columns.end() + 1),
             "delete_row" => self.remove(true),
             "delete_column" => self.remove(false),
-            _ => {
-                let align = match chosen {
-                    "align_left" => 'l',
-                    "align_right" => 'r',
-                    _ => 'c',
-                };
-                self.columns[columns].fill(align);
+            "align_left" => self.columns[columns].fill('l'),
+            "align_right" => self.columns[columns].fill('r'),
+            _ => self.columns[columns].fill('c'),
+        }
+    }
+
+    fn colors(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for color in std::iter::once(None).chain((0..COLORS.len()).map(Some)) {
+                let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), egui::Sense::click());
+                let line = ui.style().interact(&response).fg_stroke;
+                let place = rect.shrink(2.);
+                match color {
+                    Some(color) => {
+                        let [r, g, b] = COLORS[color].2;
+                        let fill = egui::Color32::from_rgb(r, g, b);
+                        ui.painter().rect_filled(place, 3., fill);
+                    }
+                    None => {
+                        let ends = [place.left_bottom(), place.right_top()];
+                        ui.painter().line_segment(ends, line);
+                    }
+                }
+                let inside = egui::StrokeKind::Inside;
+                ui.painter().rect_stroke(place, 3., line, inside);
+                let name = color.map_or("No color", |color| COLORS[color].0);
+                if response.on_hover_text(tr(name)).clicked() {
+                    self.leave(false);
+                    self.keep();
+                    let (rows, columns) = self.area();
+                    for row in &mut self.cells[rows] {
+                        for cell in &mut row[columns.clone()] {
+                            cell.fill = color;
+                        }
+                    }
+                    self.wants_focus = true;
+                    ui.close();
+                }
             }
+        });
+    }
+
+    /// `3 × 4`: points at the size on a sheet of squares.
+    fn size_picker(&mut self, ui: &mut egui::Ui, config: &Config) {
+        const SHOWN: (usize, usize) = (10, 12);
+        const SIDE: f32 = 19.;
+        let size = (self.cells.len(), self.columns.len());
+        ui.label(tr("Size"));
+        let button = widgets::tool_text(ui, config, &format!("{} × {}", size.0, size.1));
+        let button = button.on_hover_text(tr("Rows and columns"));
+        let mut wanted = size;
+        widgets::dropdown(&button).show(|ui| {
+            let sheet = vec2(SHOWN.1 as f32, SHOWN.0 as f32) * SIDE;
+            let (rect, response) = ui.allocate_exact_size(sheet, egui::Sense::click());
+            let pointed = response.hover_pos().map(|at| {
+                let at = ((at - rect.min) / SIDE).floor();
+                let index = |at: f32, count: usize| (at.max(0.) as usize).min(count - 1) + 1;
+                (index(at.y, SHOWN.0), index(at.x, SHOWN.1))
+            });
+            let shown = pointed.unwrap_or(size);
+            let p = crate::theme::palette(config);
+            for r in 0..SHOWN.0 {
+                for c in 0..SHOWN.1 {
+                    let corner = rect.min + vec2(c as f32, r as f32) * SIDE;
+                    let square = egui::Rect::from_min_size(corner, vec2(SIDE, SIDE)).shrink(1.5);
+                    let fill = match r < shown.0 && c < shown.1 {
+                        true => p.accent.gamma_multiply(0.45),
+                        false => p.surface,
+                    };
+                    let inside = egui::StrokeKind::Inside;
+                    ui.painter().rect(square, 2., fill, (1., p.border), inside);
+                }
+            }
+            ui.horizontal(|ui| {
+                let (mut rows, mut columns) = shown;
+                ui.label(tr("Rows"));
+                let changed = ui
+                    .add(egui::DragValue::new(&mut rows).range(1..=LIMIT))
+                    .changed();
+                ui.label(tr("Columns"));
+                let field = egui::DragValue::new(&mut columns).range(1..=LIMIT);
+                if ui.add(field).changed() || changed {
+                    wanted = (rows, columns);
+                }
+            });
+            if response.clicked()
+                && let Some(pointed) = pointed
+            {
+                wanted = pointed;
+                ui.close();
+            }
+        });
+        if wanted != size {
+            self.leave(false);
+            self.keep();
+            self.resize(wanted.0, wanted.1);
+            self.wants_focus = true;
         }
     }
 
@@ -769,9 +733,19 @@ impl Table {
             let size = egui::vec2(40., ui.spacing().interact_size.y);
             ui.add_sized(size, egui::Label::new(egui::RichText::new(name).strong()));
             let before = (self.cells.clone(), self.columns.clone());
+            // A matrix is drawn from LaTeX, in a document of any format.
+            let language = match self.mode {
+                Mode::Table => self.format.name(),
+                Mode::Matrix(_) => Format::Latex.name(),
+            };
+            let hint = message(
+                tr("Text of the cell; {format} works here"),
+                "format",
+                language,
+            );
             let field = egui::TextEdit::singleline(&mut self.cells[r][c].text)
                 .id(egui::Id::new("table_text"))
-                .hint_text(tr("Text of the cell; LaTeX works here"))
+                .hint_text(hint)
                 .desired_width(f32::INFINITY);
             let field = ui.add(field);
             if field.gained_focus() {
@@ -793,45 +767,102 @@ impl Table {
     }
 
     fn table_settings(&mut self, ui: &mut egui::Ui, desk: &Desk<'_>) {
+        let config = &*desk.config;
+        // The style of a Markdown document draws all its tables alike.
+        if self.format != Format::Markdown {
+            ui.horizontal_wrapped(|ui| {
+                for (lines, name, tip) in [
+                    (
+                        Lines::Books,
+                        "Book rules",
+                        "Rules above, below and under the header",
+                    ),
+                    (Lines::All, "All lines", "A line around every cell"),
+                    (Lines::Rows, "Row lines", "Lines between the rows only"),
+                    (Lines::None, "No lines", "Only the text"),
+                ] {
+                    let is_on = self.lines == lines;
+                    let button = widgets::choice_button(ui, config, name, is_on);
+                    if button.on_hover_text(tr(tip)).clicked() {
+                        self.lines = lines;
+                    }
+                }
+                ui.separator();
+                let widths = [
+                    (
+                        Width::Natural,
+                        "Own width",
+                        "As wide as the text of the cells",
+                    ),
+                    (
+                        Width::Line,
+                        "Whole line",
+                        "As wide as the text of the page; long cells wrap",
+                    ),
+                    (
+                        Width::Pages,
+                        "Several pages",
+                        "A long table goes on in the next page, with its header",
+                    ),
+                ];
+                // A Typst table goes on in the next page by itself.
+                let count = if self.format == Format::Typst { 2 } else { 3 };
+                for (width, name, tip) in widths.into_iter().take(count) {
+                    let is_on = self.width == width;
+                    let button = widgets::choice_button(ui, config, name, is_on);
+                    if button.on_hover_text(tr(tip)).clicked() {
+                        self.width = width;
+                    }
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
-            for (lines, name, tip) in [
+            let has_place = self.is_float && self.format != Format::Markdown;
+            for (name, tip, value) in [
+                ("Header", "The first row is bold", &mut self.has_header),
                 (
-                    Lines::Books,
-                    "Book rules",
-                    "Rules above, below and under the header",
+                    "Caption",
+                    "A floating table with a caption",
+                    &mut self.is_float,
                 ),
-                (Lines::All, "All lines", "A line around every cell"),
-                (Lines::None, "No lines", "Only the text"),
-            ] {
-                let is_on = self.lines == lines;
-                let button = widgets::choice_button(ui, desk.config, name, is_on);
+                (
+                    "Below",
+                    "The caption goes below the table",
+                    &mut self.is_caption_below,
+                ),
+            ]
+            .into_iter()
+            .take(if has_place { 3 } else { 2 })
+            {
+                let button = widgets::choice_button(ui, config, name, *value);
                 if button.on_hover_text(tr(tip)).clicked() {
-                    self.lines = lines;
+                    *value = !*value;
                 }
             }
         });
-        widgets::toggle(ui, "Header row in bold", &mut self.has_header);
-        widgets::toggle(ui, "Floating table with caption", &mut self.is_float);
         if self.is_float {
             ui.horizontal(|ui| {
-                let label = 130.;
+                let has_label = self.format != Format::Markdown;
+                let label = if has_label { 130. } else { 0. };
                 ui.add(
                     egui::TextEdit::singleline(&mut self.caption)
                         .hint_text(&desk.strings.figure_caption)
                         .desired_width((ui.available_width() - label - 16.).max(80.)),
                 );
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.label)
-                        .hint_text("tab:…")
-                        .desired_width(label),
-                );
+                if has_label {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.label)
+                            .hint_text("tab:…")
+                            .desired_width(label),
+                    );
+                }
             });
         }
     }
 
     fn matrix_settings(&mut self, ui: &mut egui::Ui, desk: &mut Desk<'_>, kind: usize) {
         let config = desk.config.clone();
-        let side = config.ui_font_size * 2.9;
+        let side = config.ui_font_size * 4.;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(3., 3.);
             for (i, name) in MATRICES.iter().enumerate() {
@@ -862,19 +893,8 @@ impl Table {
                 }
             }
         });
-        let (area, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(area, 3., ui.visuals().extreme_bg_color);
         let latex = self.matrix(kind, r"\square").replace('\n', " ");
-        let size = config.ui_font_size * 1.4;
-        if !paint_formula(ui, desk.math, area.shrink(8.), &latex, size, true) {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let color = ui.visuals().warn_fg_color;
-            let text = tr("The formula is not complete yet");
-            let middle = egui::Align2::CENTER_CENTER;
-            ui.painter().text(area.center(), middle, text, font, color);
-        }
+        formula_area(ui, desk, &latex, "");
     }
 
     /// Fills the selected cells, or all of them when only one is selected.
@@ -895,6 +915,40 @@ impl Table {
                 };
             }
         }
+    }
+
+    /// The code, always in view, to read, select and copy.
+    fn code_panel(&self, ui: &mut egui::Ui, config: &Config, height: f32) {
+        use crate::editor::{highlight, syntax::Syntax};
+        let p = crate::theme::palette(config);
+        let code = self.insertion().text;
+        ui.horizontal(|ui| {
+            let title = message(tr("{format} code"), "format", self.format.name());
+            ui.strong(title);
+            if widgets::tool_text(ui, config, "Copy").clicked() {
+                ui.ctx().copy_text(code.clone());
+            }
+        });
+        let syntax = match self.format {
+            Format::Typst => Syntax::Typst,
+            Format::Markdown => Syntax::Markdown,
+            _ => Syntax::Latex,
+        };
+        let font = egui::FontId::monospace(config.ui_font_size * 0.92);
+        egui::Frame::new()
+            .fill(p.bg.to_opaque())
+            .stroke((1., p.border))
+            .inner_margin(6.)
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("table_code")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let job = highlight::layout(&code, syntax, &font, p);
+                        ui.add(egui::Label::new(job).extend().selectable(true));
+                    });
+            });
     }
 }
 
@@ -919,9 +973,12 @@ impl Panel for Table {
             self.paste_over(&text);
         }
         let screen = ctx.content_rect().size();
-        let width = (screen.x - 60.).min(860.);
+        let width = (screen.x - 60.).min(1120.);
+        // The code goes beside the grid where both fit.
+        let is_wide = width >= 900.;
+        let mut failed = None;
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let is_table = self.mode == Mode::Table;
                 let table = widgets::choice_button(ui, &config, "Table", is_table);
                 if table.clicked() {
@@ -935,47 +992,53 @@ impl Panel for Table {
                     self.wants_focus = true;
                 }
                 ui.separator();
-                let (mut rows, mut columns) = (self.cells.len(), self.columns.len());
-                ui.label(tr("Rows"));
-                ui.add(egui::DragValue::new(&mut rows).range(1..=LIMIT));
-                ui.label(tr("Columns"));
-                ui.add(egui::DragValue::new(&mut columns).range(1..=LIMIT));
-                if (rows, columns) != (self.cells.len(), self.columns.len()) {
+                self.size_picker(ui, &config);
+                ui.separator();
+                let tip = "A CSV file, or a LaTeX, Typst or Markdown file with a table";
+                let import = widgets::tool_text(ui, &config, "Import…").on_hover_text(tr(tip));
+                if import.clicked() {
                     self.leave(false);
-                    self.keep();
-                    self.resize(rows, columns);
+                    failed = self.import().err();
                 }
             });
             self.tools(ui, &config);
             self.text_bar(ui);
-            let others = if self.mode == Mode::Table { 400. } else { 480. };
-            egui::ScrollArea::both()
-                .max_height((screen.y - others).clamp(130., 420.))
-                .auto_shrink([false, true])
-                .show(ui, |ui| self.grid(ui, &config, desk.math));
+            let mut others = if self.mode == Mode::Table { 390. } else { 550. };
+            if !is_wide {
+                others += 90.;
+            }
+            let height = (screen.y - others).clamp(120., 440.);
+            let grid = |table: &mut Self, ui: &mut egui::Ui, math: &mut _| {
+                egui::ScrollArea::both()
+                    .max_height(height)
+                    .auto_shrink([false, !is_wide])
+                    .show(ui, |ui| table.grid(ui, &config, math));
+            };
+            if is_wide {
+                ui.horizontal_top(|ui| {
+                    let code = ui.available_width() * 0.36;
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - code - 12.);
+                        grid(self, ui, desk.math);
+                    });
+                    ui.vertical(|ui| {
+                        let title = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                        self.code_panel(ui, &config, height - title - 14.);
+                    });
+                });
+            } else {
+                grid(self, ui, desk.math);
+            }
             ui.weak(tr(
-                "Type over a cell · Enter goes down, Tab goes right · drag to select · right click for more · paste from a spreadsheet",
+                "Type over a cell · Enter goes down, Tab goes right · drag to select · right click for more · paste from a spreadsheet, or the code of a table",
             ));
             match self.mode {
                 Mode::Table => self.table_settings(ui, desk),
                 Mode::Matrix(kind) => self.matrix_settings(ui, desk, kind),
             }
-            egui::CollapsingHeader::new(tr("LaTeX code"))
-                .id_salt("table_code")
-                .show(ui, |ui| {
-                    let code = self.insertion().text;
-                    egui::ScrollArea::vertical()
-                        .id_salt("table_code")
-                        .max_height(110.)
-                        .show(ui, |ui| {
-                            let mut code = code.as_str();
-                            ui.add(
-                                egui::TextEdit::multiline(&mut code)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY),
-                            );
-                        });
-                });
+            if !is_wide {
+                self.code_panel(ui, &config, 76.);
+            }
             Footer {
                 primary: "Insert",
                 cancel: &desk.strings.cancel,
@@ -983,6 +1046,10 @@ impl Panel for Table {
             }
             .modal_footer(ui, &config)
         });
+        if let Some(error) = failed {
+            let title = &desk.strings.open_error;
+            return Some(Answer::Failed(message(title, "error", &error.to_string())));
+        }
         match modal.inner {
             Some(Choice::Primary) => {
                 self.leave(false);
@@ -1000,9 +1067,194 @@ mod tests {
     use super::*;
 
     fn sample() -> Table {
-        let mut table = Table::new(1, 1);
-        assert!(table.paste("Local\tMaré\t\nBelém\t3,1\tç & ã\nSoure\t2,9\t10%"));
-        table
+        Table::open(
+            "Local\tMaré\t\nBelém\t3,1\tç & ã\nSoure\t2,9\t10%",
+            Format::Latex,
+        )
+    }
+
+    /// Tables with every option of Typst.
+    fn samples(format: Format) -> Vec<Table> {
+        let mut all = Vec::new();
+        for lines in [Lines::Books, Lines::All, Lines::Rows, Lines::None] {
+            for (width, below) in [(Width::Natural, false), (Width::Line, true)] {
+                let mut table = sample();
+                table.format = format;
+                for cell in table.cells.iter_mut().flatten() {
+                    cell.text =
+                        super::super::table_code::escape(format, &plain(Format::Latex, &cell.text));
+                }
+                table.selected = [(0, 1), (0, 2)];
+                table.merge();
+                table.selected = [(1, 0), (2, 0)];
+                table.merge();
+                table.cells[1][0].fill = Some(1);
+                table.cells[1][1].styles = [true, true, true];
+                table.columns = vec!['l', 'c', 'r'];
+                table.caption = "Marés do norte".into();
+                table.label = "tab:marés".into();
+                (table.lines, table.width, table.is_caption_below) = (lines, width, below);
+                all.push(table);
+            }
+        }
+        all
+    }
+    impl Table {
+        pub(in super::super) fn samples() -> Vec<String> {
+            let samples = samples(Format::Typst).into_iter().enumerate();
+            let code = samples.map(|(i, mut table)| {
+                table.label = format!("tab:{i}");
+                table.insertion().text
+            });
+            code.collect()
+        }
+    }
+
+    #[test]
+    fn typst_tables_write_and_read_back() {
+        for table in samples(Format::Typst) {
+            let text = table.insertion().text;
+            let read = Table::open(&text, Format::Typst);
+            assert_eq!(read.cells, table.cells, "{text}");
+            assert_eq!(read.insertion().text, text);
+            // The cursor in any part of it opens all of it.
+            let document = format!("Olá ção\n\n{text}\n\nFim (a).");
+            let start = document.find("#figure").unwrap();
+            for word in ["columns", "Soure", "Marés do", "<tab"] {
+                let at = document.find(word).unwrap();
+                let found = super::super::table_around(&document, at, Format::Typst);
+                assert_eq!(found, Some(start..start + text.len()), "{word}");
+            }
+            assert_eq!(
+                super::super::table_around(&document, 3, Format::Typst),
+                None
+            );
+        }
+        // Code that makes cells cannot be opened, so it is left alone.
+        let text = "#table(columns: 2, ..rows.map(r => [#r]))";
+        assert_eq!(super::super::table_around(text, 9, Format::Typst), None);
+        let table = Table::open(
+            "#table(columns: (auto, 1fr) , [a (b], [\"c], table.cell(rowspan: 2)[x], [y], [z])",
+            Format::Typst,
+        );
+        assert_eq!((table.cells.len(), table.lines), (3, Lines::All));
+        assert_eq!(table.cells[0][1].text, "\"c");
+        assert_eq!(table.cells[2][1].text, "z");
+    }
+
+    #[test]
+    fn markdown_tables_write_and_read_back() {
+        let text = "| Local | Maré   |   R$ |\n| ----- | :----: | ---: |\n| Belém | **3,1** | a\\|b |\n\n: Marés";
+        let table = Table::open(text, Format::Markdown);
+        assert_eq!(table.columns, ['l', 'c', 'r']);
+        assert_eq!(
+            (table.cells[1][1].styles[0], &*table.cells[1][2].text),
+            (true, "a\\|b")
+        );
+        let written = table.insertion().text;
+        assert!(
+            written.contains("| Belém | **3,1** | a\\|b |") && written.ends_with("\n\n: Marés")
+        );
+        assert_eq!(Table::open(&written, Format::Markdown).cells, table.cells);
+        let document = format!("Texto.\n\n{written}\n\nOutro.");
+        let at = document.find("Belém").unwrap();
+        let found = super::super::table_around(&document, at, Format::Markdown).unwrap();
+        assert_eq!(&document[found], written);
+    }
+
+    #[test]
+    fn a_table_goes_from_one_format_to_another() {
+        let latex = "\\begin{tabularx}{\\linewidth}{l>{\\centering\\arraybackslash}X}\n\\toprule\n\\textbf{A \\& B} & \\textbf{\\%} \\\\\n\\midrule\n$\\frac{1}{2}$ é & 5 \\$ \\\\\n\\bottomrule\n\\end{tabularx}";
+        let table = Table::open(latex, Format::Latex);
+        assert_eq!(
+            (table.width, &*table.columns),
+            (Width::Line, &['l', 'c'][..])
+        );
+        let mut grid = Table::new(3, 3, Format::Typst);
+        grid.paste_over(latex);
+        let text = grid.insertion().text;
+        assert!(text.contains("table.header([*A & B*], [*%*])"), "{text}");
+        assert!(text.contains("[$frac(1, 2)$ é], [5 \\$]"), "{text}");
+        let mut grid = Table::new(3, 3, Format::Markdown);
+        grid.paste_over(latex);
+        assert!(grid.insertion().text.contains("| $\\frac{1}{2}$ é |"));
+        let mut grid = Table::new(3, 3, Format::Latex);
+        grid.paste_over("| a_b | $x_1$ |\n|--|--|\n| 1 | 5% |");
+        assert_eq!(grid.cells[0][0].text, "a\\_b");
+        assert_eq!(
+            (&*grid.cells[0][1].text, &*grid.cells[1][1].text),
+            ("$x_1$", "5\\%")
+        );
+    }
+
+    #[test]
+    fn long_tables_and_colors_read_back() {
+        for (lines, width, below) in [
+            (Lines::Books, Width::Pages, false),
+            (Lines::Rows, Width::Pages, true),
+            (Lines::All, Width::Line, true),
+        ] {
+            let mut table = sample();
+            (table.lines, table.width, table.is_caption_below) = (lines, width, below);
+            table.cells[1][1].fill = Some(6);
+            table.cells[2][0].styles = [false, true, true];
+            table.caption = "Marés".into();
+            table.label = "tab:m".into();
+            let written = table.insertion();
+            assert!(written.packages.contains(&"colortbl"));
+            let read = Table::open(&written.text, Format::Latex);
+            assert_eq!(read.cells, table.cells, "{}", written.text);
+            assert_eq!(read.insertion(), written);
+        }
+    }
+
+    #[test]
+    fn rows_and_columns_move_sort_and_turn() {
+        let mut table = Table::open("Cidade\tMaré\nç\t10\nb\t9,5\na\t-1", Format::Latex);
+        let first = |table: &Table, c: usize| -> String {
+            table
+                .cells
+                .iter()
+                .map(|row| &*row[c].text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        table.selected = [(1, 1); 2];
+        table.sort(false);
+        assert_eq!(first(&table, 1), "Maré -1 9,5 10");
+        table.sort(true);
+        assert_eq!(first(&table, 0), "Cidade ç b a");
+        table.selected = [(2, 0), (3, 0)];
+        table.shift(true, false);
+        assert_eq!(
+            (first(&table, 0), table.selected),
+            ("Cidade b a ç".into(), [(1, 0), (2, 0)])
+        );
+        table.shift(true, true);
+        assert_eq!(first(&table, 0), "Cidade ç b a");
+        table.selected = [(0, 1); 2];
+        table.shift(false, false);
+        assert_eq!(first(&table, 0), "Maré 10 9,5 -1");
+        table.duplicate(false);
+        assert_eq!(first(&table, 1), "Maré 10 9,5 -1");
+        table.transpose();
+        assert_eq!((table.cells.len(), table.columns.len()), (3, 4));
+        assert_eq!(first(&table, 0), "Maré Maré Cidade");
+        // The edges do nothing.
+        table.selected = [(0, 0), (2, 3)];
+        for is_row in [true, false] {
+            table.shift(is_row, true);
+            table.shift(is_row, false);
+            table.remove(is_row);
+        }
+        assert_eq!(first(&table, 0), "Maré Maré Cidade");
+    }
+
+    #[test]
+    fn quoted_fields_of_a_csv_keep_their_commas() {
+        let table = Table::open("\"Belém, PA\",\"diz \"\"oi\"\"\"\n1,2", Format::Latex);
+        assert_eq!(table.cells[0][0].text, "Belém, PA");
+        assert_eq!(table.cells[0][1].text, "diz \"oi\"");
     }
 
     #[test]
@@ -1027,20 +1279,20 @@ mod tests {
                 .contains("\\multirow{2}{*}{Belém Soure} & 3,1 & ç \\& ã \\\\")
         );
         assert!(written.text.contains("\n   & 2,9 & 10\\% \\\\"));
-        let read = Table::open(&written.text);
+        let read = Table::open(&written.text, Format::Latex);
         assert_eq!((&read.cells, &read.caption), (&table.cells, &table.caption));
         assert_eq!(read.insertion(), written);
         for lines in [Lines::All, Lines::None] {
             table.lines = lines;
             let written = table.insertion();
-            assert_eq!(Table::open(&written.text).cells, table.cells);
+            assert_eq!(Table::open(&written.text, Format::Latex).cells, table.cells);
             assert_eq!(written.text.contains("\\cline{2-3}"), lines == Lines::All);
         }
     }
 
     #[test]
     fn a_matrix_fills_again_over_what_it_had() {
-        let mut table = Table::new(2, 2);
+        let mut table = Table::new(2, 2, Format::Latex);
         table.mode = Mode::Matrix(0);
         for (name, text) in [
             ("Identity", ["1", "0"]),
@@ -1069,9 +1321,11 @@ mod tests {
         assert_eq!((table.cells.len(), table.cells[0][0].rows), (3, 1));
         table.resize(1, 1);
         assert_eq!(table.cells[0][0].text, "Local Maré Belém 3,1");
-        assert_eq!(Table::open("texto comum").cells.len(), 3);
+        assert_eq!(Table::open("texto comum", Format::Latex).cells.len(), 3);
         assert_eq!(
-            Table::open("| a | b |\n|---|---|\n| 1 | 2 |").cells.len(),
+            Table::open("| a | b |\n|---|---|\n| 1 | 2 |", Format::Latex)
+                .cells
+                .len(),
             2
         );
     }

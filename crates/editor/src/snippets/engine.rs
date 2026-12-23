@@ -411,43 +411,23 @@ impl Figure {
             .unwrap_or_default()
             .as_nanos();
         let stem = format!("img_{stamp}");
-        let nl = b.newline();
-        let indent = " ".repeat(c.indent_width);
-        let mut block = format!(
-            "\\begin{{figure}}[{}]{nl}{indent}\\centering{nl}{indent}\\includegraphics[width=",
-            c.image_placement
-        );
-        let start = b.selected().start;
-        let field = |block: &mut String, value: &str| {
-            let offset = start + block.chars().count();
-            block.push_str(value);
-            offset..offset + value.chars().count()
-        };
-        let width = field(&mut block, &c.image_default_width);
-        block.push_str(r"\linewidth]{");
         let dir = c.image_default_dir.replace('\\', "/");
-        let dir = dir.trim_end_matches('/');
-        let name = if dir.is_empty() {
-            format!("{stem}.png")
-        } else {
-            format!("{dir}/{stem}.png")
+        let name = match dir.trim_end_matches('/') {
+            "" => format!("{stem}.png"),
+            dir => format!("{dir}/{stem}.png"),
         };
-        let path = field(&mut block, &name);
-        block.push('}');
-        let caption = c.image_include_caption.then(|| {
-            block.push_str(&format!("{nl}{indent}\\caption{{"));
-            let range = field(&mut block, &s.figure_caption);
-            block.push('}');
-            range
-        });
-        let label = c.image_include_label.then(|| {
-            block.push_str(&format!("{nl}{indent}\\label{{fig:"));
-            let range = field(&mut block, &stem);
-            block.push('}');
-            range
-        });
-        block.push_str(&format!("{nl}\\end{{figure}}"));
-        b.replace(b.selected(), &block);
+        let code = crate::editor::pieces::figure(b.format(), &name, c, s);
+        let start = b.selected().start;
+        let moved = |range: Range<usize>| {
+            // A line may end in two characters.
+            let before = code.text.chars().take(range.start);
+            let lines = before.filter(|c| *c == '\n').count() * (b.newline().len() - 1);
+            range.start + start + lines..range.end + start + lines
+        };
+        let [path, width] = [code.path.clone(), code.width.clone()].map(moved);
+        let [caption, label] = [code.caption.clone(), code.label.clone()].map(|r| r.map(moved));
+        let text = code.text.replace('\n', b.newline());
+        b.replace(b.selected(), &text);
         let end = b.cursor;
         b.move_to(path.end - 4 - stem.len(), false);
         b.move_to(path.end - 4, true);
@@ -485,7 +465,13 @@ impl Figure {
             return false;
         }
         self.path.end = end;
-        for span in self.caption.iter_mut().chain(self.label.iter_mut()) {
+        let start = self.path.start;
+        let spans = [
+            Some(&mut self.width),
+            self.caption.as_mut(),
+            self.label.as_mut(),
+        ];
+        for span in spans.into_iter().flatten().filter(|r| r.start > start) {
             span.start = span.start.saturating_add_signed(delta);
             span.end = span.end.saturating_add_signed(delta);
         }
@@ -495,11 +481,9 @@ impl Figure {
                 .slice(self.path.clone())
                 .to_string()
                 .replace('\\', "/");
-            let stem = Path::new(&path)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy();
-            if b.rope().slice(span.clone()) != stem.as_ref() {
+            let stem = Path::new(&path).file_stem().unwrap_or_default();
+            let stem = crate::editor::pieces::label_for(&stem.to_string_lossy());
+            if b.rope().slice(span.clone()) != stem.as_str() {
                 let cursor = (b.cursor, b.selection);
                 b.edit(span.clone(), &stem);
                 span.end = b.cursor;
@@ -564,14 +548,16 @@ impl Figure {
             b.edit(self.path.clone(), &name);
             self.sync(b);
         }
-        let remaining = self
-            .caption
-            .iter()
-            .chain(self.label.iter())
-            .cloned()
-            .chain(std::iter::once(self.end..self.end))
-            .collect();
-        Ok(Tabstops::start(b, self.width.clone(), remaining))
+        let parts = [
+            Some(&self.width),
+            self.caption.as_ref(),
+            self.label.as_ref(),
+        ];
+        let mut parts: Vec<_> = parts.into_iter().flatten().cloned().collect();
+        parts.sort_by_key(|range| range.start);
+        let first = parts.remove(0);
+        parts.push(self.end..self.end);
+        Ok(Tabstops::start(b, first, parts))
     }
 }
 
@@ -829,6 +815,32 @@ endsnippet"#,
         assert_eq!(b.rope().slice(b.selected()), "plot");
         assert!(stops.advance(&mut b));
         assert_eq!(b.rope().slice(b.cursor..), "a\r\nb");
+    }
+    #[test]
+    fn pictures_pasted_in_typst_and_markdown() {
+        for (name, finished) in [
+            (
+                "a.typ",
+                "#figure(\n    image(\"figs/ação.png\", width: 50%),\n    caption: [Caption],\n) <fig:ação>",
+            ),
+            ("a.md", "![Caption](figs/ação.png){width=50%}"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(name);
+            let mut b = DocumentBuffer::new(Some(path), BufferKind::Document, "");
+            let (c, s) = (Config::default(), Strings::default());
+            let mut f = Figure::insert(&mut b, root.path(), &c, &s, pixels());
+            f.select(&mut b);
+            b.replace(b.selected(), "figs/ação");
+            assert!(f.sync(&mut b));
+            let mut stops = f.commit(&mut b).unwrap();
+            assert_eq!(b.rope().to_string(), finished);
+            let mut seen = vec![b.rope().slice(b.selected()).to_string()];
+            assert!(stops.advance(&mut b));
+            seen.push(b.rope().slice(b.selected()).to_string());
+            seen.sort();
+            assert_eq!(seen, ["50%", "Caption"]);
+        }
     }
     #[test]
     fn cancel_restores_selection_and_writes_nothing() {

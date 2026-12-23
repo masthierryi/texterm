@@ -1,7 +1,8 @@
 //! Offline spell check with Hunspell dictionaries, several languages at once.
 use crate::{
-    compiler::alignment::source_words,
+    compiler::alignment::words_of,
     files::folders::config_dir,
+    format::Format,
     latex::{accent, display_math},
     symbols::fold,
 };
@@ -471,9 +472,9 @@ impl Speller {
         self.dictionaries.iter().any(|d| d.knows(word))
     }
 
-    /// The misspelled words of a LaTeX document, in characters.
-    pub fn check(&self, text: &str) -> Vec<Range<usize>> {
-        let mut wrong = self.unknown_words(text);
+    /// The misspelled words of a document, in characters.
+    pub fn check(&self, text: &str, format: Format) -> Vec<Range<usize>> {
+        let mut wrong = self.unknown_words(text, format);
         if self.lacks_language {
             // A line where a third of the words is unknown is not misspelled:
             // it is in the language whose dictionary is missing.
@@ -482,7 +483,7 @@ impl Speller {
                 let end = start + line.chars().count();
                 let is_here = |range: &Range<usize>| range.start >= start && range.start < end;
                 let unknown = wrong.iter().filter(|range| is_here(range)).count();
-                if unknown * 3 >= source_words(line).len() {
+                if unknown * 3 >= words_of(line, format).len() {
                     wrong.retain(|range| !is_here(range));
                 }
                 start = end;
@@ -491,11 +492,14 @@ impl Speller {
         wrong
     }
 
-    fn unknown_words(&self, text: &str) -> Vec<Range<usize>> {
+    fn unknown_words(&self, text: &str, format: Format) -> Vec<Range<usize>> {
         let chars: Vec<char> = text.chars().collect();
-        let skipped = unchecked_ranges(&chars);
+        let skipped = match format {
+            Format::Latex | Format::Plain => unchecked_ranges(&chars),
+            _ => crate::editor::syntax::not_prose(&chars, format),
+        };
         let is_quote = |i: usize| matches!(chars.get(i), Some('\'' | '’'));
-        let words = source_words(text);
+        let words = words_of(text, format);
         let mut wrong = Vec::new();
         let mut skip = 0;
         for (i, word) in words.iter().enumerate() {
@@ -700,11 +704,15 @@ mod tests {
         let text = "\\documentclass{artigo}\\begin{document}\nA\\c{c}\\~ao casas eror 😀 $xyz abc$ \\ref{errada} % errado\n\\begin{equation}foo\\end{equation} don't site@casaz ABC \\includegraphics[width=cors]{x} \\textbf{casaz}";
         let chars: Vec<char> = text.chars().collect();
         let wrong: Vec<String> = speller()
-            .check(text)
+            .check(text, Format::Latex)
             .into_iter()
             .map(|r| chars[r].iter().collect())
             .collect();
         assert_eq!(wrong, ["eror", "casaz"]);
+        let found = |text, format| speller().check(text, format).len();
+        // A `%` is only a comment in LaTeX.
+        assert_eq!(found("10% casaz `eror`", Format::Markdown), 1);
+        assert_eq!(found("#set eror(casaz: 1)\ncasas casaz", Format::Typst), 1);
     }
 
     #[test]
@@ -712,11 +720,11 @@ mod tests {
         let mut speller = speller();
         speller.lacks_language = true;
         let text = "casas cores ação lido casa eror\nThis line is not Portuguese 😀 ç\n";
-        let found = speller.check(text);
+        let found = speller.check(text, Format::Latex);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0], 27..31);
         speller.lacks_language = false;
-        assert!(speller.check(text).len() > 4);
+        assert!(speller.check(text, Format::Latex).len() > 4);
     }
 
     /// `TEXTERM_DICTIONARIES` is a folder with `pt.dic` and `en.dic`.
@@ -750,7 +758,7 @@ mod tests {
         }
         let text = "Os resultados mostram que o método funciona. ".repeat(5000);
         let started = std::time::Instant::now();
-        assert!(speller.check(&text).is_empty());
+        assert!(speller.check(&text, Format::Latex).is_empty());
         println!(
             "checked {} KB in {:?}",
             text.len() / 1024,

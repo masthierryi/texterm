@@ -3,7 +3,7 @@
 //! headers or with Shift, copy, paste and undo.
 use super::{
     paint_formula,
-    table::{Cell, LIMIT, Lines, Mode, Table, wrapped},
+    table::{COLORS, Cell, LIMIT, Lines, Mode, Table, plain},
 };
 use crate::{
     config::Config,
@@ -208,7 +208,9 @@ impl Table {
     fn copy(&self) -> String {
         let (rows, columns) = self.area();
         let line = |r: usize| {
-            let cells = columns.clone().map(|c| plain(&self.cells[r][c].text));
+            let cells = columns
+                .clone()
+                .map(|c| plain(self.format, &self.cells[r][c].text));
             cells.collect::<Vec<_>>().join("\t")
         };
         rows.map(line).collect::<Vec<_>>().join("\n")
@@ -224,24 +226,19 @@ impl Table {
         }
     }
 
-    /// `\textbf{…}` around every selected cell, or out of all of them.
-    pub(super) fn restyle(&mut self, command: &str) {
+    /// Turns bold, italic or underline on in every selected cell, or off when
+    /// all of them have it.
+    pub(super) fn restyle(&mut self, style: usize) {
         self.leave(false);
         self.keep();
         let (rows, columns) = self.area();
-        let places: Vec<_> = rows
-            .flat_map(|r| columns.clone().map(move |c| (r, c)))
-            .filter(|&(r, c)| !self.cells[r][c].text.trim().is_empty())
+        let mut cells: Vec<&mut Cell> = self.cells[rows]
+            .iter_mut()
+            .flat_map(|row| &mut row[columns.clone()])
             .collect();
-        let is_on = |cell: &Cell| wrapped(&cell.text, command).is_some();
-        let all_on = places.iter().all(|&(r, c)| is_on(&self.cells[r][c]));
-        for (r, c) in places {
-            let text = &mut self.cells[r][c].text;
-            if all_on {
-                *text = wrapped(text, command).unwrap_or_default().to_owned();
-            } else if wrapped(text, command).is_none() {
-                *text = format!("{command}{{{}}}", text.trim());
-            }
+        let all_on = cells.iter().all(|cell| cell.styles[style]);
+        for cell in &mut cells {
+            cell.styles[style] = !all_on;
         }
     }
 
@@ -347,8 +344,18 @@ impl Table {
                 Key::Z => self.step_back(shift),
                 Key::Y => self.step_back(true),
                 Key::A => self.selected = [(0, 0), last],
-                Key::B if self.mode == Mode::Table => self.restyle("\\textbf"),
-                Key::I if self.mode == Mode::Table => self.restyle("\\textit"),
+                Key::B if self.mode == Mode::Table => self.restyle(0),
+                Key::I if self.mode == Mode::Table => self.restyle(1),
+                Key::U if self.mode == Mode::Table => self.restyle(2),
+                Key::L | Key::E | Key::R if self.mode == Mode::Table => {
+                    self.keep();
+                    let columns = self.area().1;
+                    self.columns[columns].fill(match key {
+                        Key::L => 'l',
+                        Key::R => 'r',
+                        _ => 'c',
+                    });
+                }
                 Key::ArrowUp => self.step(-(LIMIT as isize), 0, shift),
                 Key::ArrowDown => self.step(LIMIT as isize, 0, shift),
                 Key::ArrowLeft => self.step(0, -(LIMIT as isize), shift),
@@ -378,8 +385,11 @@ impl Table {
     }
 
     fn places(&self, ui: &Ui, font: &FontId) -> (Places, Vec2) {
-        let row = ui.text_style_height(&egui::TextStyle::Body) + 10.;
-        let head = vec2(34., (row * 0.85).round());
+        let text = ui.text_style_height(&egui::TextStyle::Body);
+        let is_matrix = self.mode != Mode::Table;
+        // A formula needs more room than a word.
+        let row = if is_matrix { text * 1.6 } else { text } + 10.;
+        let head = vec2(34., ((text + 10.) * 0.85).round());
         let least = if self.mode == Mode::Table { 72. } else { 52. };
         let mut widths: Vec<f32> = vec![least; self.columns.len()];
         for cells in &self.cells {
@@ -578,7 +588,12 @@ impl Table {
                     continue;
                 }
                 let is_header = is_table && self.has_header && r == 0;
-                let fill = if is_header { p.surface } else { p.bg };
+                let mut fill = if is_header { p.surface } else { p.bg };
+                if let Some(color) = cell.fill.filter(|_| is_table) {
+                    let [r, g, b] = COLORS[color].2;
+                    let color = egui::Color32::from_rgb(r, g, b);
+                    fill = fill.to_opaque().lerp_to_gamma(color, 0.3);
+                }
                 cells.rect(rect, 0., fill, (1., p.border), egui::StrokeKind::Middle);
                 let is_first = (r, c) == self.selected[0];
                 if rows.contains(&r) && columns.contains(&c) && !is_first {
@@ -607,6 +622,11 @@ impl Table {
                     for &x in &places.x {
                         let ends = [pos2(x, all.top()), pos2(x, all.bottom())];
                         cells.line_segment(ends, Stroke::new(1., p.fg));
+                    }
+                }
+                Lines::Rows => {
+                    for &y in &places.y {
+                        line(y, 1.);
                     }
                 }
                 Lines::None => {}
@@ -704,41 +724,35 @@ impl Table {
         if text.is_empty() {
             return;
         }
-        let formula = if self.mode == Mode::Table {
-            let inside = text.strip_prefix('$').and_then(|t| t.strip_suffix('$'));
-            inside.filter(|inside| !inside.contains('$'))
-        } else {
-            Some(text)
+        let formula = match (self.mode, self.format) {
+            (Mode::Matrix(_), _) => Some(text),
+            // Only formulas of LaTeX can be drawn here.
+            (_, crate::format::Format::Typst) => None,
+            _ => {
+                let inside = text.strip_prefix('$').and_then(|t| t.strip_suffix('$'));
+                inside.filter(|inside| !inside.contains('$'))
+            }
         };
         let area = rect.shrink2(vec2(6., 3.));
         if let Some(formula) = formula {
             let inside = ui.clip_rect().intersect(cells.clip_rect());
-            if inside.contains_rect(area)
-                && paint_formula(ui, math, area, formula, font.size * 1.1, false)
-            {
+            let is_matrix = self.mode != Mode::Table;
+            let size = font.size * if is_matrix { 1.7 } else { 1.2 };
+            if inside.contains_rect(area) && paint_formula(ui, math, area, formula, size, false) {
                 return;
             }
         }
-        let mut text = text;
         let is_header = self.mode == Mode::Table && self.has_header && r == 0;
-        let (mut is_bold, mut is_italic) = (is_header, false);
-        loop {
-            if let Some(inner) = wrapped(text, "\\textbf") {
-                (text, is_bold) = (inner, true);
-            } else if let Some(inner) = wrapped(text, "\\textit") {
-                (text, is_italic) = (inner, true);
-            } else {
-                break;
-            }
-        }
+        let is_bold = is_header || cell.styles[0];
         let format = egui::TextFormat {
             font_id: font.clone(),
             color,
-            italics: is_italic,
+            italics: cell.styles[1],
+            underline: Stroke::new(if cell.styles[2] { 1. } else { 0. }, color),
             ..Default::default()
         };
         let mut job = egui::text::LayoutJob::default();
-        job.append(&plain(text), 0., format);
+        job.append(&plain(self.format, text), 0., format);
         job.wrap.max_width = area.width();
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
@@ -796,21 +810,44 @@ impl Table {
         );
     }
 
-    fn menu(&mut self, ui: &mut Ui) {
-        use widgets::{divider, item, row};
-        let names = [
-            "Insert row above",
-            "Insert row below",
-            "Insert column to the left",
-            "Insert column to the right",
-            "Delete the selected columns",
+    pub(super) fn menu(&mut self, ui: &mut Ui) {
+        use widgets::{divider, row};
+        /// What an entry does to the rows (`true`) or to the columns.
+        enum Act {
+            Insert(bool, bool),
+            Duplicate(bool),
+            Shift(bool, bool),
+            Remove(bool),
+            Sort(bool),
+            Transpose,
+            None,
+        }
+        use Act::*;
+        let entries = [
+            ("Insert row above", Insert(true, false)),
+            ("Insert row below", Insert(true, true)),
+            ("Duplicate the selected rows", Duplicate(true)),
+            ("Move the rows up", Shift(true, false)),
+            ("Move the rows down", Shift(true, true)),
+            ("Delete the selected rows", Remove(true)),
+            ("", None),
+            ("Insert column to the left", Insert(false, false)),
+            ("Insert column to the right", Insert(false, true)),
+            ("Duplicate the selected columns", Duplicate(false)),
+            ("Move the columns to the left", Shift(false, false)),
+            ("Move the columns to the right", Shift(false, true)),
+            ("Delete the selected columns", Remove(false)),
+            ("", None),
+            ("Sort by this column, A to Z", Sort(false)),
+            ("Sort by this column, Z to A", Sort(true)),
+            ("Swap rows and columns", Transpose),
         ];
-        widgets::popup_width(ui, &names);
+        widgets::popup_width(ui, &entries.each_ref().map(|(name, _)| *name));
         ui.set_min_width(widgets::row_width(ui, tr("Copy"), "Ctrl+C").max(ui.min_size().x));
         let (rows, columns) = self.area();
         let mut done = false;
         for (name, keys) in [("Cut", "Ctrl+X"), ("Copy", "Ctrl+C")] {
-            if row(ui, name, keys, None).clicked() {
+            if row(ui, name, keys, Option::None).clicked() {
                 ui.ctx().copy_text(self.copy());
                 if name == "Cut" {
                     self.clear();
@@ -818,40 +855,73 @@ impl Table {
                 done = true;
             }
         }
-        if row(ui, "Paste", "Ctrl+V", None).clicked() {
+        if row(ui, "Paste", "Ctrl+V", Option::None).clicked() {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             done = true;
         }
-        if row(ui, "Clear", "Del", None).clicked() {
+        if row(ui, "Clear", "Del", Option::None).clicked() {
             self.clear();
             done = true;
         }
         divider(ui);
-        for (i, name) in names[..4].iter().enumerate() {
-            let is_full = if i < 2 {
-                self.cells.len()
-            } else {
-                self.columns.len()
-            } >= LIMIT;
-            if item(ui, name).clicked() && !is_full {
-                self.keep();
-                match i {
-                    0 => self.insert_row(*rows.start()),
-                    1 => self.insert_row(rows.end() + 1),
-                    2 => self.insert_column(*columns.start()),
-                    _ => self.insert_column(columns.end() + 1),
+        let (first, last) = ((0, 0), (self.cells.len(), self.columns.len()));
+        for (name, act) in entries {
+            let is_possible = match act {
+                None => {
+                    divider(ui);
+                    continue;
                 }
-                done = true;
+                Insert(true, _) | Duplicate(true) => last.0 < LIMIT,
+                Insert(false, _) | Duplicate(false) => last.1 < LIMIT,
+                Shift(true, is_down) => {
+                    if is_down {
+                        rows.end() + 1 < last.0
+                    } else {
+                        *rows.start() > first.0
+                    }
+                }
+                Shift(false, is_right) => {
+                    if is_right {
+                        columns.end() + 1 < last.1
+                    } else {
+                        *columns.start() > first.1
+                    }
+                }
+                Remove(true) => rows.clone().count() < last.0,
+                Remove(false) => columns.clone().count() < last.1,
+                Sort(_) | Transpose => true,
+            };
+            let entry =
+                ui.add_enabled_ui(is_possible, |ui| row(ui, name, "", Option::None).clicked());
+            if !entry.inner {
+                continue;
             }
-        }
-        divider(ui);
-        for (is_row, name) in [(true, "Delete the selected rows"), (false, names[4])] {
-            if item(ui, name).clicked() {
-                self.keep();
-                self.remove(is_row);
-                done = true;
+            self.leave(false);
+            self.keep();
+            match act {
+                Insert(true, is_after) => {
+                    self.insert_row(if is_after {
+                        rows.end() + 1
+                    } else {
+                        *rows.start()
+                    });
+                }
+                Insert(false, is_after) => {
+                    self.insert_column(if is_after {
+                        columns.end() + 1
+                    } else {
+                        *columns.start()
+                    });
+                }
+                Duplicate(is_row) => self.duplicate(is_row),
+                Shift(is_row, is_forward) => self.shift(is_row, is_forward),
+                Remove(is_row) => self.remove(is_row),
+                Sort(is_reversed) => self.sort(is_reversed),
+                Transpose => self.transpose(),
+                None => {}
             }
+            done = true;
         }
         if done {
             self.wants_focus = true;
@@ -860,22 +930,10 @@ impl Table {
     }
 }
 
-/// `10\%` is `10%` for a spreadsheet and for the eyes.
-fn plain(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let is_escape = c == '\\' && chars.peek().is_some_and(|next| "&%#_$".contains(*next));
-        if !is_escape {
-            plain.push(c);
-        }
-    }
-    plain
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::Format;
     use egui::Modifiers;
 
     fn press(table: &mut Table, key: Key, modifiers: Modifiers) {
@@ -891,7 +949,7 @@ mod tests {
 
     #[test]
     fn keys_work_like_in_a_spreadsheet() {
-        let mut table = Table::open("");
+        let mut table = Table::open("", Format::Latex);
         let ctx = egui::Context::default();
         table.press(&Event::Text("ç".into()), &ctx);
         table.press(&Event::Text("ã 🙂".into()), &ctx);
@@ -930,21 +988,26 @@ mod tests {
 
     #[test]
     fn bold_goes_in_and_out_of_the_selection() {
-        let mut table = Table::open("a\té\nb\t🙂");
+        let mut table = Table::open("a\té\nb\t🙂", Format::Latex);
         table.selected = [(0, 0), (1, 1)];
-        table.restyle("\\textbf");
-        assert_eq!(table.cells[1][1].text, "\\textbf{🙂}");
-        table.restyle("\\textit");
-        table.restyle("\\textit");
-        table.restyle("\\textbf");
+        table.restyle(0);
+        assert!(
+            table
+                .insertion()
+                .text
+                .contains("\\textbf{b} & \\textbf{🙂}")
+        );
+        table.restyle(1);
+        assert!(table.insertion().text.contains("\\textbf{\\textit{b}}"));
+        table.restyle(1);
+        table.restyle(0);
         assert_eq!(table.copy(), "a\té\nb\t🙂");
-        // Text that only starts bold is not all bold.
-        assert_eq!(wrapped("\\textbf{a} b", "\\textbf"), None);
+        assert!(table.insertion().text.contains("  b & 🙂"));
     }
 
     #[test]
     fn the_plus_signs_and_the_menu_keep_the_grid_on_the_screen() {
-        let mut table = Table::open("");
+        let mut table = Table::open("", Format::Latex);
         let ctx = egui::Context::default();
         let mut math = MathCache::default();
         let config = Config::default();

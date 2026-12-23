@@ -572,7 +572,7 @@ impl Document {
     fn new(path: PathBuf, text: &str, is_pinned: bool) -> Self {
         let snapshot = Snapshot::new(text);
         Self {
-            words: alignment::source_words(&snapshot.text),
+            words: alignment::words_of(&snapshot.text, crate::format::Format::of(&path)),
             path,
             snapshot,
             is_pinned,

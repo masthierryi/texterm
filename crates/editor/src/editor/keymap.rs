@@ -262,14 +262,15 @@ impl Action {
             | Self::ClearMain => format.compiles(),
             Self::DraftRun | Self::SmartIndent => format == Format::Latex,
             Self::TogglePreview | Self::ToggleRender | Self::LiveStrip => format.has_fast_mode(),
-            Self::Tool(Tool::Equation) => format.has_latex_math(),
             Self::TextColor => matches!(format, Format::Latex | Format::Typst),
             Self::Bold
             | Self::Italic
             | Self::Comment
             | Self::PasteImage
             | Self::EnableSnippets
-            | Self::Tool(Tool::Symbols | Tool::Table | Tool::References) => format != Format::Plain,
+            | Self::Tool(Tool::Symbols | Tool::Equation | Tool::Table | Tool::References) => {
+                format != Format::Plain
+            }
             _ => true,
         }
     }

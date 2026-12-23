@@ -12,7 +12,9 @@ pub fn image_root(b: &DocumentBuffer, project: &crate::project::Project) -> Opti
     let Some(path) = b.path.as_deref() else {
         return workspace.map(Path::to_owned);
     };
-    let main = if b.dirty {
+    let main = if !b.is_latex() {
+        crate::project::main_document(path, project.manual_main_tex.as_deref())
+    } else if b.dirty {
         crate::project::resolve_source(
             path,
             workspace,

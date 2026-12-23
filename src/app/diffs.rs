@@ -271,7 +271,7 @@ impl Texterm {
             .active()
             .path
             .as_deref()
-            .filter(|p| crate::project::tex(p))
+            .filter(|p| crate::project::compiles(p))
         else {
             return;
         };

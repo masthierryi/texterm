@@ -88,7 +88,7 @@ impl Texterm {
                     self.project
                         .entries
                         .iter()
-                        .find(|p| crate::project::tex(p))
+                        .find(|p| crate::project::compiles(p))
                         .cloned()
                 }) {
                     self.open_project_file(main);

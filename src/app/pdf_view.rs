@@ -14,7 +14,7 @@ impl Texterm {
         pdf: Option<&Path>,
     ) -> Option<&crate::compiler::synctex::Index> {
         let main = pdf
-            .map(|path| path.with_extension("tex"))
+            .map(crate::project::source_of)
             .or_else(|| self.build_path())?;
         if self.sync_index.as_ref().is_none_or(|(p, _)| p != &main) {
             use crate::compiler::synctex::Index;

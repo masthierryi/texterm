@@ -15,6 +15,7 @@
 \IfFileExists{framed.sty}{%
   \usepackage{framed}%
   \renewenvironment{quote}{%
+    \setlength{\OuterFrameSep}{0.7\baselineskip}%
     \def\FrameCommand{{\color{markline}\vrule width 3pt}\hspace{10pt}}%
     \MakeFramed{\advance\hsize-\width\FrameRestore}%
   }{\endMakeFramed}%

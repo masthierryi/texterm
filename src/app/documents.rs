@@ -136,18 +136,17 @@ impl Texterm {
         if self.config.auto_compile_on_save
             && !self.collaboration.guest()
             && let Some(path) = self.buffers[index].path.as_deref()
-            && (crate::project::tex(path) || bibliography(path))
+            && (crate::project::compiles(path) || bibliography(path))
         {
+            let chosen = self.project.manual_main_tex.as_deref();
             let main = if index == 0 {
                 self.build_path().unwrap_or_else(|| path.to_owned())
+            } else if !crate::project::tex(path) && !bibliography(path) {
+                crate::project::main_document(path, chosen)
             } else {
-                crate::project::resolve_main_tex(
-                    path,
-                    self.project.project_root.as_deref(),
-                    self.project.manual_main_tex.as_deref(),
-                )
+                crate::project::resolve_main_tex(path, self.project.project_root.as_deref(), chosen)
             };
-            if crate::project::tex(&main) {
+            if crate::project::compiles(&main) {
                 // Only completed writes reach this point. A later save
                 // replaces the one pending deadline, even during cleanup.
                 if let Some(build) = &self.build
