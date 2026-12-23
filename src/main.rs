@@ -1,26 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use texterm_interface::*;
+
 mod app;
 mod benchmark;
-#[path = "collab/host.rs"]
-pub mod collab;
-mod compiler;
-mod config;
-mod diff;
-mod editor;
-mod fonts;
-pub mod history;
-mod i18n;
-mod integrations;
-mod keybinds;
-mod pdf_viewer;
-mod preview;
-mod project;
-mod recovery;
-mod snippets;
-pub mod sync;
-mod theme;
-mod ui;
+mod pdf_sync;
 
 fn window_icon() -> egui::IconData {
     let image = image::load_from_memory(include_bytes!("../assets/logo/logo.ico"))
@@ -33,6 +17,9 @@ fn window_icon() -> egui::IconData {
     }
 }
 
+static WINDOW_ICON: std::sync::LazyLock<std::sync::Arc<egui::IconData>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(window_icon()));
+
 const TRANSPARENT_VIEWPORT: bool = true;
 // Match the original transparent viewport. Let eframe choose the native
 // presentation backend and configure its surface at window creation.
@@ -40,7 +27,7 @@ fn window_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(window_icon())
+            .with_icon(WINDOW_ICON.clone())
             .with_decorations(false)
             .with_transparent(TRANSPARENT_VIEWPORT)
             .with_inner_size([900.0, 640.0])
@@ -51,7 +38,10 @@ fn window_options() -> eframe::NativeOptions {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
+    let mut requested = None;
     if let Some(flag) = args.next() {
+        // `texterm thesis.tex`, or "Open with" in a file manager.
+        requested = std::path::absolute(&flag).ok().filter(|path| path.exists());
         #[cfg(all(windows, not(debug_assertions)))]
         if flag == "--bench"
             || flag == "--version"
@@ -104,8 +94,11 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
+    ui::fonts::scan_in_background();
     let options = window_options();
+    let migration_error = migration::run().err().map(|error| error.to_string());
     let (mut config, first_launch, config_error) = config::Config::start();
+    let config_error = migration_error.or(config_error);
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
@@ -131,6 +124,7 @@ fn main() -> eframe::Result {
         }
     });
     let strings = i18n::Strings::load(&config.language);
+    strings.activate();
     let title = strings.app_title.clone();
     eframe::run_native(
         &title,
@@ -161,7 +155,10 @@ fn main() -> eframe::Result {
                 }),
             );
             let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
-            match recovery::Recovery::open(&config::local_dir().join("recovery")) {
+            if let Some(path) = requested {
+                app.open_argument(path, &context.egui_ctx);
+            }
+            match recovery::Recovery::open(&crate::files::folders::local_dir().join("recovery")) {
                 Ok(recovery) => {
                     recovery.install_hook();
                     app.recovery = Some(recovery);

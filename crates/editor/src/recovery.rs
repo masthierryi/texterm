@@ -1,0 +1,255 @@
+use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
+use ropey::Rope;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const PERIOD: Duration = Duration::from_secs(15);
+
+#[derive(Serialize, Deserialize)]
+struct Entry<T> {
+    path: Option<PathBuf>,
+    kind: BufferKind,
+    cursor: usize,
+    text: T,
+    #[serde(default)]
+    line_ending: Option<LineEnding>,
+}
+
+// One atomic file per session keeps untitled tabs distinct even when tabs move.
+struct Session {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Session {
+    fn claim(path: PathBuf) -> io::Result<Self> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        Ok(Self { path, _lock: lock })
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        match fs::remove_file(&self.path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    fn write(&self, entries: &[Entry<Rope>]) -> io::Result<()> {
+        if entries.is_empty() {
+            return self.remove();
+        }
+        crate::files::write_data_file(&self.path, |out| {
+            use serde::ser::{SerializeSeq, Serializer};
+            let mut serializer = serde_json::Serializer::new(out);
+            let mut seq = serializer.serialize_seq(Some(entries.len()))?;
+            for item in entries {
+                seq.serialize_element(&Entry {
+                    path: item.path.clone(),
+                    kind: item.kind,
+                    cursor: item.cursor,
+                    text: item.text.to_string(),
+                    line_ending: item.line_ending,
+                })?;
+            }
+            seq.end().map_err(io::Error::other)
+        })
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.path.with_extension("lock"));
+    }
+}
+
+pub struct Recovery {
+    session: Arc<Session>,
+    mirror: Arc<Mutex<Vec<Entry<Rope>>>>,
+    pending: Vec<(Session, Vec<Entry<String>>)>,
+    due: Option<Instant>,
+}
+
+impl Recovery {
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        fs::create_dir_all(dir)?;
+        let mut pending = Vec::new();
+        for file in fs::read_dir(dir)? {
+            let file = file?;
+            let path = file.path();
+            if !file.file_type()?.is_file() || path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            // Another running instance may own this file.
+            if let Ok(session) = Session::claim(path)
+                && let Ok(data) = fs::read(&session.path)
+                && let Ok(entries) = serde_json::from_slice::<Vec<Entry<String>>>(&data)
+                && !entries.is_empty()
+            {
+                pending.push((session, entries));
+            }
+        }
+        let name = tempfile::Builder::new()
+            .prefix("session-")
+            .tempfile_in(dir)?;
+        let path = name.path().with_extension("json");
+        Ok(Self {
+            session: Arc::new(Session::claim(path)?),
+            mirror: Default::default(),
+            pending,
+            due: None,
+        })
+    }
+
+    pub fn install_hook(&self) {
+        let previous = std::panic::take_hook();
+        let session = Arc::downgrade(&self.session);
+        let mirror = self.mirror.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Some(session) = session.upgrade()
+                && let Ok(entries) = mirror.try_lock()
+                && !entries.is_empty()
+            {
+                let _ = session.write(&entries);
+            }
+            previous(info);
+        }));
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn resolve(&mut self, buffers: &mut Vec<DocumentBuffer>, restore: bool) -> io::Result<()> {
+        if restore {
+            for (_, entries) in &mut self.pending {
+                for entry in entries.drain(..) {
+                    let mut path = entry.path;
+                    if path.is_some() && buffers.iter().any(|b| b.path == path) {
+                        path = None;
+                    }
+                    let saved = path
+                        .as_ref()
+                        .and_then(|p| fs::read_to_string(p).ok())
+                        .unwrap_or_default();
+                    let mut buffer = DocumentBuffer::new(path, entry.kind, &saved);
+                    buffer.recover(&entry.text, entry.cursor, entry.line_ending);
+                    if buffer.kind == BufferKind::Document
+                        && !buffers[0].dirty
+                        && buffers[0].path.is_none()
+                    {
+                        buffers[0] = buffer;
+                    } else {
+                        buffers.push(buffer);
+                    }
+                }
+            }
+            // Keep the previous snapshots until the current one is durable.
+            self.update(buffers, true)?;
+        }
+        while let Some((session, _)) = self.pending.last() {
+            session.remove()?;
+            self.pending.pop();
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &mut self,
+        buffers: &[DocumentBuffer],
+        force: bool,
+    ) -> io::Result<Option<Duration>> {
+        let mut entries = self.mirror.lock().unwrap_or_else(|e| e.into_inner());
+        let old_len = entries.len();
+        // Rope clones share the editor's immutable storage until the next edit.
+        let mut count = 0;
+        for b in buffers.iter().filter(|b| b.dirty) {
+            if let Some(entry) = entries.get_mut(count) {
+                if !entry.text.is_instance(b.rope()) {
+                    entry.text = b.rope().clone();
+                }
+                if entry.path != b.path {
+                    entry.path.clone_from(&b.path);
+                }
+                entry.cursor = b.cursor;
+                entry.kind = b.kind;
+                entry.line_ending = Some(b.line_ending());
+            } else {
+                entries.push(Entry {
+                    path: b.path.clone(),
+                    kind: b.kind,
+                    cursor: b.cursor,
+                    text: b.rope().clone(),
+                    line_ending: Some(b.line_ending()),
+                });
+            }
+            count += 1;
+        }
+        entries.truncate(count);
+        if entries.is_empty() {
+            if self.due.is_some() {
+                self.session.remove()?;
+                self.due = None;
+            }
+            return Ok(None);
+        }
+        let now = Instant::now();
+        let due = self.due.get_or_insert(now + PERIOD);
+        if force || old_len > entries.len() || now >= *due {
+            *due = now + PERIOD;
+            self.session.write(&entries)?;
+        }
+        Ok(Some(due.saturating_duration_since(now)))
+    }
+
+    pub fn clean_exit(&self) {
+        let _ = self.session.remove();
+    }
+}
+
+#[test]
+fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Recovery::open(dir.path()).unwrap();
+    let mut buffers = vec![
+        DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\n"),
+        DocumentBuffer::new(None, BufferKind::Document, ""),
+    ];
+    buffers[0].replace(0..9, "");
+    buffers[1].replace(0..0, "λ");
+    assert_eq!(session.update(&buffers, false).unwrap(), Some(PERIOD));
+    assert!(!session.session.path.exists());
+    session.due = Some(Instant::now());
+    session.update(&buffers, false).unwrap();
+    assert!(!Recovery::open(dir.path()).unwrap().pending());
+    drop(session);
+    let mut next = Recovery::open(dir.path()).unwrap();
+    assert!(next.pending());
+    let mut tabs = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
+    next.resolve(&mut tabs, true).unwrap();
+    assert_eq!(tabs.len(), 2);
+    assert!(tabs.iter().all(|b| b.dirty && b.review_snapshot));
+    assert_eq!(*tabs[1].rope(), "λ");
+    assert_eq!(tabs[0].len(), 0);
+    assert_eq!(tabs[0].line_ending(), LineEnding::Crlf);
+    tabs[0].save_to(dir.path().join("saved.tex")).unwrap();
+    next.update(&tabs, false).unwrap();
+    drop(next);
+    let mut next = Recovery::open(dir.path()).unwrap();
+    assert_eq!(next.pending[0].1.len(), 1);
+    next.resolve(&mut tabs, false).unwrap();
+    next.update(&tabs, true).unwrap();
+    next.clean_exit();
+    drop(next);
+    assert!(!Recovery::open(dir.path()).unwrap().pending());
+}

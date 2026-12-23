@@ -1,47 +1,89 @@
-[package]
-name = "texterm"
+[workspace]
+members = ["crates/*"]
+default-members = [".", "crates/*"]
+
+[workspace.package]
 version = "0.4.0-alpha.1"
 license = "MIT OR Apache-2.0"
 edition = "2024"
 
-[dependencies]
+[workspace.dependencies]
 arboard = "3.7"
 dirs = "6"
 eframe = "=0.36.2"
 egui = "=0.36.2"
 egui_extras = { version = "=0.36.2", features = ["image"] }
-fontdb = "0.24"
 flate2 = "1"
+fontdb = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
-image = { version = "0.25", features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
 latex-rust = { version = "3.0.3", features = ["egui"] }
-pdfium-render = "0.9.6"
+libc = "0.2"
 notify = "9.0.0"
+pdfium-render = "0.9.6"
+raw-window-handle = "0.6"
 regex = "1"
-unicode-normalization = "0.1"
 resvg = { version = "0.44", default-features = false }
 rfd = "0.15"
 ropey = "1.6.1"
-yrs = { version = "=0.28.2", features = ["sync"] }
 serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+similar = { version = "2.7", default-features = false }
+subtle = "2.6.1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toml_edit = "0.25"
-sha2 = "0.10"
-subtle = "2.6.1"
-similar = { version = "2.7", default-features = false }
-serde_json = "1"
+unicode-normalization = "0.1"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+yrs = { version = "=0.28.2", features = ["sync"] }
+
+[package]
+name = "texterm"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+texterm-interface = { path = "crates/interface" }
+arboard.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+flate2.workspace = true
+image.workspace = true
+ropey.workspace = true
+tempfile.workspace = true
+toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle.workspace = true
+windows-sys.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [build-dependencies]
 winresource = "0.1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
+[dev-dependencies]
+texterm-interface = { path = "crates/interface", features = ["testing"] }
+
+# Keep line numbers in backtraces, skip the debugger-only data.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# What people download: smaller and faster, but slow to build.
+# cargo build --profile dist
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

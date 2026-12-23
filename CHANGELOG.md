@@ -1,0 +1,88 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- **LaTeX, Typst and Markdown as equals.** Menus, shortcuts, snippets, colors, lists, folding, outline, insert windows, settings, log and spell check follow the open file, and what a format does not have is dimmed. The LaTeX menu is now Compiler. Typst and Markdown are modules with a switch each, and have a tab in Settings.
+- **Markdown in Fast Mode:** headings, lists, tasks, quotes, tables, code, formulas, notes, citations and pictures. Markdown can be used for the PDF, for Fast Mode or for both.
+- **Styles for Markdown PDFs:** GitHub, academic, Pandoc's own or your file. Settings show the program that writes the PDF and which kind of file it reads.
+- Options of Typst in Settings: `--font-path`, `--root`, `--pdf-standard` and `--features`.
+- **A new graphical interface,** arranged like IntelliJ: rounded panes over a frame of another shade, a main toolbar (menu, project, branch, recipe, run), bars of tool window buttons with an alert when there are problems, a trail to the open file in the status bar, and new icons. New installations start with it; the TUI style is unchanged and one click away.
+- **Zed color themes.** One, Ayu and Gruvbox from Zed are included, and any Zed theme `.json` works in the `themes` folder. `Ctrl+Alt+T` opens a selector that shows each theme on the whole window while you move; Settings has a gallery. A light and a dark theme can follow the system, and `Ctrl+Alt+L` switches between them.
+- Inter and JetBrains Mono come with the program, so the graphical style looks the same on every system.
+- **A new SyncTeX engine.** Every printed word is paired with its source by reading the page as a whole, so repeated words, hyphens, footnotes, floats, formulas and the table of contents land on the exact word. On documents it was not tuned for (16,230 words), the exact word was found in 99.5 % of the jumps from the PDF and 99.6 % of those from the source; the previous engine reached 73 % and 88 %. Typst and Markdown have no such map: there it pairs only the words of the PDF with those of the source, as a best effort. In 36 documents, most of them converted from LaTeX, about 96 % of 23,354 words led to the exact place.
+- **Insert menu:** symbols by name or meaning (`Alt+S`), equation builder with preview (`Alt+E`), tables with merged cells (`Alt+T`), references from the project, Crossref, arXiv and Zotero (`Alt+R`). Needed packages are added to the preamble.
+- **Autocomplete** draws symbols and offers citations, labels, files, commands and environments of the project.
+- **Spell check** offline in several languages at once, with corrections in the right-click menu. Dictionaries are downloaded in Settings > Editor.
+- **Portuguese interface,** complete, and a language chooser in Settings > General. A `.toml` file in `locales` adds a language.
+- **Templates** (File > New from template), and your own in the `templates` folder.
+- Files dropped on the editor become figures and `\input`s.
+- PDF links work. `Alt+Left` returns.
+- The PDF can live in its own window (View menu), without borders and with the buttons, `Alt` gestures and transparency of the main one. Each window draws by itself: scrolling the PDF no longer redraws the editor, nor the other way.
+- Session chat with `@mentions`; new comments and replies are announced.
+- Markdown (Pandoc) and Typst files compile to PDF.
+- `texterm thesis.tex` opens a file or folder.
+- Up, Down, Home and End walk wrapped lines row by row. Typing a bracket or `$` over a selection wraps it; `)`, `]` and `}` use `\left` and `\right` in math.
+- **Go to anything (`Ctrl+P`).** One search for files, commands, sections and labels of the whole project, with or without accents. `>` keeps commands, `#` sections, `@` labels.
+- Vim: `x X s S A I D C r J ~ n N ^ % { } .` and counts before `G`.
+- The PDF viewer reloads a PDF rebuilt by another program.
+- **Automatic recipe,** the default for new installations: texterm reads the document and chooses pdfLaTeX, XeLaTeX or LuaLaTeX, and Biber, BibTeX and MakeIndex when they are needed. It needs neither Perl nor `latexmk`. Any recipe skips, or swaps, a bibliography program that the document does not use.
+- **When another program changes an open file,** a window explains the choices: compare the two texts, keep yours or use the file on the disk.
+- **Table window like a spreadsheet:** type over cells, arrows, Tab and Enter, headers that select rows and columns, copy and paste with Excel, undo, bold and italic, a right-click menu that also duplicates, moves, sorts and transposes, a size picker, tooltips and the code. It reads and writes LaTeX, Typst and Markdown tables, and imports CSV. A tab builds matrices with a live preview.
+- **Template gallery** in three columns, with covers, a filter by format, 11 templates of LaTeX, 4 of Typst and 3 of Markdown, and a button that opens the folder of your own.
+- **Fast Mode** draws several pictures in one figure (`\subfloat`, `\subcaptionbox` too), all citation commands with their pages, theorems by the name the document gives them, repeated and merged table columns, more text commands, `verbatim`, `minted`, Beamer blocks and ABNT environments. The table of contents is numbered and follows `\input`, `\include`, `\subfile` and `\import`. Commands that are not drawn keep their syntax colors, and spacing commands look like comments.
+- **AI suggestions** of several lines, which continue the text instead of answering it, wrap as it does and push down what comes after. Models made to fill gaps get the text before and after the cursor. Tab takes them, `Ctrl+Right` takes a word, typing the same letters goes on with them and Esc closes them. When none comes, the status bar says why.
+- Project tree: several files at once with Ctrl and Shift, a menu on the empty area, the Delete key, and hidden folders, deleted files included, which can be put back.
+- Editor: selection by words and lines with double and triple click, line numbers that select lines, `Ctrl+G`, `Ctrl+Shift+K`, `Shift+Alt+Down`, copy and cut of the whole line, PageUp and PageDown, and a find bar with a counter that marks every match.
+- PDF: a scroll bar, a field for the page number, a visible button for its own window and pages in the middle of the pane.
+- The live preview strip can be resized, and its text grows with it.
+- Search in every cheatsheet. The log can hide the name of the user.
+
+### Changed
+
+- Jumps between text and PDF are marked in a color of their own, strong pink by default. A double click in the PDF moves the keyboard to the text; the other way it stays in the text unless Settings says otherwise.
+- Run saves every edited file first. While it runs, Stop is where Run was and Draft Run stays in place, disabled.
+- The recipe chosen in the menu is the one that Run uses next.
+- "Show advanced settings" is only in General and works for all tabs. The theme gallery is folded, with light, dark and system separated.
+- The session chat was redrawn: bubbles, several lines, `@` for people and files, and Esc closes it.
+- Snippets no longer start inside a `\command`; autocomplete does.
+- `?` no longer opens the PDF shortcuts.
+
+- Settings list the common options first. **Show advanced settings** lists all of them, and the search always finds them. Only two options left: `git_enabled`, which repeated `git_mode`, and `pdf_last_clean_on_error`, which nothing read.
+- TikZ externalization, which enables shell escape, never turns on by itself: recipes marked `optimized` used to do it.
+- The AI key moved from `config.toml` to its own file in the local data folder.
+- The code is split into five crates. See `AGENTS.md`.
+
+### Fixed
+
+- **Adding a column or a row in the table window** no longer closes the program.
+- The letter of a shortcut with `Alt` no longer goes into the window that it opens: `Alt+T` on a table replaced its first cell with "t".
+- `a_ij` and zeros fill the matrix, and formulas are drawn larger in the windows of tables, equations and symbols.
+- Pandoc is reported as missing only when it is. Other failures show their own message, and Pandoc is also found where its Windows installer puts it. The log of Typst and Markdown no longer names a LaTeX recipe.
+- **Jumps in Beamer slides.** In three presentations, exact jumps from the PDF went from 40.6 % to 100 % of 456 words. Beamer was missing from the earlier measurements.
+- The PDF no longer swings up and down after a jump to a page shorter than the pane.
+- A file that cannot be saved shows its message once, suggests "Save as" and no longer blocks the program from closing.
+- Ending or changing a session took seconds in large folders: 3,000 files went from 12.3 s to 0.75 s in a debug build. The isolated copy includes the PDFs that are figures of the document.
+- Dragging from below the last line selects text, and a right click keeps the selection.
+- Text selected in the log can be copied with `Ctrl+C`.
+- Text in a language whose dictionary is not installed is no longer underlined whole. Logs and data files are not spell checked.
+- Translucent panes let the same light through in the editor, the PDF and its status row.
+- Precompiled preambles work when the user folder has a space (`C:\Users\John Doe`), and with memoir and abntex2 under LuaLaTeX.
+- A finished build is no longer rejected as "Incomplete PDF or SyncTeX output" because of its map. An incomplete map only loses the map.
+- A `.bbl` left in the project by another program is not used in the first pass.
+- Externalized TikZ pictures are found by LuaLaTeX when the preamble is precompiled.
+- The frame of the Problems panel no longer covers the PDF.
+- Saving no longer overwrites changes made by another program without asking.
+- Saving keeps symbolic links and file permissions on Linux and macOS.
+- `%` inside `\url` no longer raises false errors.
+- Long AI answers are not cut at 90 seconds.
+- Outside a project, a file is never compiled through an unrelated document of a folder above.
+- Deleting a folder closes the tabs of its files.
+- Highlighted rows are readable, and the Fast Mode switch no longer overlaps its icon.
+
+### Faster
+
+- Fonts are scanned while the window opens. Pictures are decoded in the background.
+- Typing no longer reads unchanged project files again.
+- Release binaries use the `dist` profile, about a third smaller.

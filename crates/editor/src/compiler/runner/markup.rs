@@ -1,0 +1,488 @@
+//! Markdown through Pandoc, and Typst: programs that the person installs.
+use super::*;
+use crate::{format::Format, programs};
+
+/// What can write the PDF for Pandoc, the best first.
+pub const ENGINES: [&str; 6] = [
+    "lualatex",
+    "xelatex",
+    "typst",
+    "pdflatex",
+    "weasyprint",
+    "wkhtmltopdf",
+];
+
+/// The language that an engine reads, which is the one of its styles.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Backend {
+    Tex,
+    Typst,
+    Html,
+}
+pub fn backend(engine: &str) -> Backend {
+    match engine {
+        "typst" => Backend::Typst,
+        "weasyprint" | "wkhtmltopdf" => Backend::Html,
+        _ => Backend::Tex,
+    }
+}
+
+fn find_engine(name: &str, config: &Config) -> Option<PathBuf> {
+    let chosen = match name {
+        "typst" => config.typst_program.as_str(),
+        _ if backend(name) == Backend::Tex && config.tex_distribution == "Custom" => {
+            &config.tex_custom_bin_dir
+        }
+        _ => "",
+    };
+    programs::find(name, chosen)
+}
+/// The engine of the settings, or the first one that this computer has.
+pub fn pdf_engine(config: &Config) -> Option<(&'static str, PathBuf)> {
+    ENGINES
+        .into_iter()
+        .filter(|name| ["auto", name].contains(&&*config.markdown_engine))
+        .find_map(|name| Some((name, find_engine(name, config)?)))
+}
+
+/// Writes the PDF to the cache and publishes it like any other build.
+pub(super) fn build(
+    format: Format,
+    cache: &Cache,
+    config: &Config,
+    emit: &(impl Fn(Progress) + Sync),
+    control: &Control,
+) -> io::Result<bool> {
+    let pdf = cache.output().with_extension("pdf");
+    let text = fs::read_to_string(&cache.source)?;
+    let (name, mut cmd) = match format {
+        Format::Typst => ("typst", typst(cache, config, &pdf)?),
+        _ => ("pandoc", pandoc(cache, config, &pdf, &text, emit)?),
+    };
+    let folder = cache.source.parent().filter(|p| !p.as_os_str().is_empty());
+    cmd.current_dir(folder.unwrap_or(Path::new(".")));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.stdin(Stdio::null());
+    // A program opened from the desktop may have no locale at all, and then
+    // Pandoc cannot name a file with an accent.
+    let is_utf8 = |name| {
+        std::env::var(name).is_ok_and(|v| v.to_ascii_lowercase().replace('-', "").contains("utf8"))
+    };
+    if cfg!(unix) && !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(is_utf8) {
+        let locale = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        cmd.env("LC_ALL", locale);
+    }
+    emit(Progress::Step(1, 1, name.into()));
+    build_state::clear_scratch(&pdf)?;
+    let (success, output) = execute(cmd, control, emit)?;
+    emit(Progress::Diagnostics(problems(&output, &cache.source)));
+    if !success || !pdf.is_file() {
+        return Ok(false);
+    }
+    let mut sources = build_state::Sources::default();
+    sources.capture(&cache.source, &text);
+    publish(cache, control, &sources, emit)?;
+    Ok(true)
+}
+
+fn missing(program: &str, site: &str, setting: &str) -> io::Error {
+    let text = if setting.is_empty() {
+        crate::i18n::tr(
+            "{program} was not found on PATH nor in its usual folders. Install it from {site}, or choose the program in Settings > Typst and Markdown.",
+        )
+    } else {
+        crate::i18n::tr(
+            "{program} is not in {setting}. Fix the program in Settings > Typst and Markdown.",
+        )
+    };
+    io::Error::other(
+        text.replace("{program}", program)
+            .replace("{site}", site)
+            .replace("{setting}", setting),
+    )
+}
+
+fn typst(cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
+    let program = programs::find("typst", &config.typst_program).ok_or_else(|| {
+        missing(
+            "Typst",
+            "https://typst.app/open-source",
+            &config.typst_program,
+        )
+    })?;
+    let mut cmd = Command::new(program);
+    cmd.args(["compile", "--diagnostic-format", "short"]);
+    let root = config.typst_root.trim();
+    // A guest of the session writes these files: nothing outside the project.
+    if !root.is_empty() && !cache.tools.hosted {
+        cmd.arg("--root").arg(root);
+    } else if let Some(root) = &cache.root {
+        cmd.arg("--root").arg(root);
+    }
+    for folder in std::env::split_paths(config.typst_font_path.trim()) {
+        if !folder.as_os_str().is_empty() {
+            cmd.arg("--font-path").arg(folder);
+        }
+    }
+    for (flag, value) in [
+        ("--pdf-standard", &config.typst_pdf_standard),
+        ("--features", &config.typst_features),
+    ] {
+        if !value.trim().is_empty() {
+            cmd.arg(flag).arg(value.trim());
+        }
+    }
+    cmd.arg(&cache.source).arg(pdf);
+    Ok(cmd)
+}
+
+fn pandoc(
+    cache: &Cache,
+    config: &Config,
+    pdf: &Path,
+    text: &str,
+    emit: &(impl Fn(Progress) + Sync),
+) -> io::Result<Command> {
+    if cache.tools.hosted {
+        return Err(io::Error::other(crate::i18n::tr(
+            "Markdown is not compiled for guests: Pandoc can read files outside the project.",
+        )));
+    }
+    let program = programs::find("pandoc", &config.pandoc_program)
+        .ok_or_else(|| missing("Pandoc", "https://pandoc.org", &config.pandoc_program))?;
+    let (engine, path) = pdf_engine(config).ok_or_else(|| {
+        let text = if config.markdown_engine == "auto" {
+            crate::i18n::tr(
+                "Pandoc is installed, but it needs another program to write the PDF, and none was found: LuaLaTeX, XeLaTeX, pdfLaTeX, Typst, WeasyPrint or wkhtmltopdf. Typst is the smallest one.",
+            )
+        } else {
+            crate::i18n::tr(
+                "Pandoc is installed, but its PDF engine {engine} was not found. Choose another one in Settings > Typst and Markdown.",
+            )
+        };
+        io::Error::other(text.replace("{engine}", &config.markdown_engine))
+    })?;
+    emit(Progress::Line(format!(
+        "pandoc: {}  ·  pdf-engine: {engine} ({})  ·  style: {}",
+        program.display(),
+        path.display(),
+        config.markdown_style
+    )));
+    let mut cmd = Command::new(program);
+    cmd.arg(&cache.source).args(["--standalone", "-o"]).arg(pdf);
+    // Engines such as LuaLaTeX call others of the same folder.
+    if let Some(folder) = path.parent() {
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&old));
+        if let Ok(folders) = std::env::join_paths(folders) {
+            cmd.env("PATH", folders);
+        }
+    }
+    cmd.arg(format!("--pdf-engine={}", path.display()));
+    add_style(&mut cmd, cache, config, backend(engine), emit)?;
+    // `[@key]` needs a bibliography: the one that the header names, or
+    // `references.bib`, where the reference window writes.
+    let beside = cache.source.with_file_name("references.bib");
+    if text.contains("\nbibliography:") {
+        cmd.arg("--citeproc");
+    } else if text.contains("@") && beside.is_file() {
+        cmd.arg("--citeproc").arg("--bibliography").arg(beside);
+    }
+    Ok(cmd)
+}
+
+/// The settings of a style, the lines for the header of the document and the
+/// colors of the code. What the document says in its own header wins.
+fn style(name: &str, backend: Backend) -> (String, &'static str) {
+    macro_rules! data {
+        ($file:literal) => {
+            include_str!(concat!("../../../data/markdown/", $file))
+        };
+    }
+    let (settings, header, margin) = match (name, backend) {
+        ("github", Backend::Tex) => (data!("github.yaml"), data!("github.tex"), "2.2cm"),
+        ("github", Backend::Typst) => (data!("github.yaml"), data!("github.typ"), "2.2cm"),
+        ("github", Backend::Html) => (data!("github.yaml"), data!("github.css"), ""),
+        ("academic", Backend::Tex) => (data!("academic.yaml"), data!("academic.tex"), "2.5cm"),
+        ("academic", Backend::Typst) => (data!("academic.yaml"), data!("academic.typ"), "2.5cm"),
+        ("academic", Backend::Html) => (data!("academic.yaml"), data!("academic.css"), ""),
+        _ => ("", "", ""),
+    };
+    let mut settings = settings.to_owned();
+    if !margin.is_empty() {
+        settings.push_str(&match backend {
+            Backend::Tex => format!("geometry: margin={margin}\n"),
+            _ => format!("margin:\n  x: {margin}\n  y: {margin}\n"),
+        });
+    }
+    if backend == Backend::Typst {
+        // Old versions of Pandoc give Typst an empty list of fonts, which is
+        // an error. The last ones here come with Typst itself.
+        let fonts: &[&str] = if name == "github" {
+            &[
+                "Segoe UI",
+                "Helvetica",
+                "Noto Sans",
+                "Liberation Sans",
+                "DejaVu Sans",
+            ]
+        } else {
+            &[]
+        };
+        settings.push_str("mainfont:\n");
+        for font in fonts.iter().chain(&["New Computer Modern"]) {
+            settings.push_str(&format!("  - {font}\n"));
+        }
+    }
+    (settings, header)
+}
+
+fn add_style(
+    cmd: &mut Command,
+    cache: &Cache,
+    config: &Config,
+    backend: Backend,
+    emit: &(impl Fn(Progress) + Sync),
+) -> io::Result<()> {
+    let folder = cache.output().with_file_name("style");
+    fs::create_dir_all(&folder)?;
+    let (settings, header) = style(&config.markdown_style, backend);
+    if config.markdown_style == "github" {
+        cmd.arg("--from=markdown+autolink_bare_uris+emoji+lists_without_preceding_blankline");
+        cmd.arg("--highlight-style=tango");
+    }
+    let mut own = Path::new(config.markdown_style_file.trim()).to_owned();
+    if !own.as_os_str().is_empty() && !own.is_absolute() {
+        own = cache.source.with_file_name(&own);
+    }
+    let extension = own.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let (reads, flag) = match backend {
+        Backend::Tex => ("tex", "--include-in-header"),
+        Backend::Typst => ("typ", "--include-in-header"),
+        Backend::Html => ("css", "--css"),
+    };
+    if !settings.is_empty() {
+        let file = folder.join("settings.yaml");
+        fs::write(&file, settings)?;
+        cmd.arg("--metadata-file").arg(file);
+    }
+    if !header.is_empty() {
+        let file = folder.join(format!("style.{reads}"));
+        fs::write(&file, header)?;
+        cmd.arg(flag).arg(file);
+    }
+    if backend == Backend::Html {
+        cmd.arg("--embed-resources");
+    }
+    match extension {
+        "" => {}
+        "yaml" | "yml" => {
+            cmd.arg("--metadata-file").arg(own);
+        }
+        _ if extension.eq_ignore_ascii_case(reads) => {
+            cmd.arg(flag).arg(own);
+        }
+        _ => emit(Progress::Line(
+            crate::i18n::tr(
+                "[texterm] {file} was not used: this PDF engine reads a .{reads} file.",
+            )
+            .replace("{file}", &own.display().to_string())
+            .replace("{reads}", reads),
+        )),
+    }
+    Ok(())
+}
+
+/// Reads `main.typ:3:5: error: unknown variable`.
+fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic> {
+    static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^(.+?):(\d+):(\d+): (error|warning): (.+)$").unwrap()
+    });
+    let folder = source.parent().unwrap_or(Path::new("."));
+    // Pandoc: `Error at "a.md" (line 3, column 4): …`, or what TeX said.
+    static PANDOC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?m)^Error at .*?\(?line (\d+),? column (\d+)\)?:?\s*\n?(.*)$|^! (.+)$|^(.+ not found\. Please select a different --pdf-engine.*)$"#,
+        )
+        .unwrap()
+    });
+    let of_pandoc = PANDOC.captures_iter(text).map(|found| {
+        let number = |i| found.get(i).and_then(|n| n.as_str().parse().ok());
+        let message = (3..=5).find_map(|i| found.get(i));
+        crate::editor::linter::Diagnostic {
+            path: Some(source.to_owned()),
+            line: number(1).unwrap_or(1),
+            column: number(2).unwrap_or(1),
+            warning: false,
+            message: message.map_or("", |m| m.as_str()).trim().to_owned(),
+            compiler: true,
+            length: 1,
+        }
+    });
+    LINE.captures_iter(text)
+        .filter_map(|found| {
+            Some(crate::editor::linter::Diagnostic {
+                path: Some(folder.join(&found[1])),
+                line: found[2].parse().ok()?,
+                column: found[3].parse().ok()?,
+                warning: &found[4] == "warning",
+                message: found[5].to_owned(),
+                compiler: true,
+                length: 1,
+            })
+        })
+        .chain(of_pandoc)
+        .collect()
+}
+
+#[test]
+fn typst_problems_have_a_place() {
+    let found = problems(
+        "main.typ:3:5: error: unknown variable: ação\nother",
+        Path::new("/a/main.typ"),
+    );
+    assert_eq!((found.len(), found[0].line, found[0].column), (1, 3, 5));
+    assert_eq!(found[0].path.as_deref(), Some(Path::new("/a/main.typ")));
+}
+
+#[test]
+#[ignore = "Requires Pandoc, LuaLaTeX and Typst"]
+fn markdown_and_typst_become_pdf() {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, good, bad) in [
+        ("ação.md", "# Título\n\nTexto com *ênfase* e $x^2$.", None),
+        (
+            "ação.typ",
+            "= Título\nTexto com _ênfase_ e $x^2$.",
+            Some("= Título\n#nada"),
+        ),
+    ] {
+        let source = folder.path().join(name);
+        fs::write(&source, good).unwrap();
+        let cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+        let config = Config::default();
+        assert!(pipeline(&cache, &config, &|_| {}).unwrap(), "{name}");
+        assert!(source.with_extension("pdf").is_file());
+        let revision = build_state::Revision::open(&source).unwrap();
+        let index = crate::compiler::synctex::Index::load_revision(&revision, None).unwrap();
+        assert_eq!(index.documents()[0].snapshot.text, good);
+        if let Some(bad) = bad {
+            fs::write(&source, bad).unwrap();
+            let lines = std::sync::Mutex::new(Vec::new());
+            let done = pipeline(&cache, &config, &|event| {
+                if let Progress::Diagnostics(found) = event {
+                    lines.lock().unwrap().extend(found);
+                }
+            });
+            assert!(!done.unwrap());
+            assert_eq!(lines.into_inner().unwrap()[0].line, 2);
+        }
+    }
+}
+
+#[test]
+fn a_missing_program_is_not_confused_with_one_that_failed() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("ação 🙂.md");
+    fs::write(&source, "# Oi").unwrap();
+    let cache = Cache::new(source, BuildMode::Full).unwrap();
+    let config = Config {
+        pandoc_program: "/no/such/folder".into(),
+        ..Default::default()
+    };
+    let error = |config: &Config| {
+        let lines = std::sync::Mutex::new(Vec::new());
+        let done = pipeline(&cache, config, &|event| {
+            if let Progress::Diagnostics(found) = event {
+                lines.lock().unwrap().extend(found);
+            }
+        });
+        let found = lines.into_inner().unwrap();
+        match done {
+            Err(error) => error.to_string(),
+            Ok(done) => format!("{done}: {}", found.first().map_or("", |d| &d.message)),
+        }
+    };
+    assert!(error(&config).contains("Pandoc is not in /no/such/folder"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut config = config;
+        // A Pandoc that runs and fails must show what it said.
+        let program = folder.path().join("pandoc");
+        fs::write(
+            &program,
+            "#!/bin/sh\necho 'pdflatex not found. Please select a different --pdf-engine' >&2\nexit 47\n",
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        config.pandoc_program = program.display().to_string();
+        config.typst_program = program.display().to_string();
+        config.markdown_engine = "typst".into();
+        assert!(error(&config).starts_with("false: pdflatex not found"));
+        config.typst_program = "/no/such/folder".into();
+        assert!(error(&config).contains("PDF engine typst was not found"));
+    }
+}
+
+#[test]
+fn pandoc_problems_have_a_place() {
+    let text = "Error at \"a.md\" (line 3, column 4):\nunexpected ç\n";
+    let found = problems(text, Path::new("/a/a.md"));
+    assert_eq!((found[0].line, found[0].column), (3, 4));
+    assert_eq!(found[0].message, "unexpected ç");
+    let found = problems(
+        "Error producing PDF.\n! Undefined control sequence.\n",
+        Path::new("a.md"),
+    );
+    assert_eq!(
+        (found[0].line, &*found[0].message),
+        (1, "Undefined control sequence.")
+    );
+}
+
+#[test]
+#[ignore = "Requires Pandoc with LuaLaTeX, XeLaTeX, pdfLaTeX and Typst"]
+fn every_engine_writes_every_style() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("ação.md");
+    let text = "---\ntitle: Relatório\n---\n\n# Título\n\nTexto com *ênfase*, `código`, $x^2$ e https://a.br.\n\n## Dados\n\n| A | B |\n|---|--:|\n| 1 | ç |\n\n```python\nprint(\"oi\")\n```\n\n> citação\n\n- um\n- dois\n";
+    fs::write(&source, text).unwrap();
+    let cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+    for engine in ENGINES {
+        if programs::find(engine, "").is_none() {
+            eprintln!("{engine}: not on this computer");
+            continue;
+        }
+        for style in ["github", "academic", "plain"] {
+            let config = Config {
+                markdown_engine: engine.into(),
+                markdown_style: style.into(),
+                ..Default::default()
+            };
+            let lines = std::sync::Mutex::new(String::new());
+            let done = pipeline(&cache, &config, &|event| {
+                if let Progress::Line(line) = event {
+                    lines.lock().unwrap().push_str(&format!("{line}\n"));
+                }
+            });
+            let lines = lines.into_inner().unwrap();
+            assert!(
+                matches!(done, Ok(true)),
+                "{engine} {style}: {done:?}\n{lines}"
+            );
+            if let Some(keep) = std::env::var_os("TEXTERM_KEEP") {
+                let name = format!("{engine}-{style}.pdf");
+                fs::copy(source.with_extension("pdf"), Path::new(&keep).join(name)).unwrap();
+            }
+        }
+    }
+}

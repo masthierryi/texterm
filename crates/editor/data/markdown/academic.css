@@ -1,0 +1,12 @@
+@page { size: A4; margin: 2.5cm; @bottom-center { content: counter(page); } }
+body { font: 12pt/1.5 "Latin Modern Roman", "Times New Roman", "Liberation Serif", serif; color: #000; text-align: justify; max-width: none; margin: 0; padding: 0; }
+h1, h2, h3, h4 { text-align: left; line-height: 1.25; }
+p { text-indent: 1.25cm; margin: 0; }
+pre { font-size: 10pt; margin: 1em 1cm; white-space: pre-wrap; }
+blockquote { font-size: 10.5pt; margin: 1em 0 1em 4cm; }
+table { border-collapse: collapse; margin: 1em auto; border-top: 1.5px solid; border-bottom: 1.5px solid; }
+thead { border-bottom: 1px solid; }
+th, td { padding: 4px 12px; }
+td p, th p, li p, blockquote p { text-indent: 0; }
+img { display: block; margin: 0 auto; max-width: 100%; }
+pre > code.sourceCode > span { padding-left: 0; text-indent: 0; }

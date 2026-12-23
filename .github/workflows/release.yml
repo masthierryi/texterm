@@ -52,7 +52,7 @@ jobs:
             libxcb-xfixes0-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev
       - run: cargo test --locked
-      - run: cargo build --release --locked --bin texterm
+      - run: cargo build --profile dist --locked --bin texterm
 
       - name: Package with verified PDFium
         shell: bash
@@ -68,8 +68,10 @@ jobs:
           fi
           mkdir pdfium_tmp dist
           tar -xzf pdfium.tgz -C pdfium_tmp
-          cp "target/release/$BINARY" "pdfium_tmp/$LIBRARY" LICENSE README.md dist/
+          cp "target/dist/$BINARY" "pdfium_tmp/$LIBRARY" LICENSE README.md dist/
           cp pdfium_tmp/LICENSE dist/LICENSE-PDFium
+          mkdir dist/licenses
+          cp crates/interface/data/fonts/*.txt crates/core/data/themes/*.LICENSE dist/licenses/
           cp -R assets dist/
           if [[ "$RUNNER_OS" == Windows ]]; then
             (cd dist && 7z a -tzip "../$ARCHIVE" .)

@@ -1,0 +1,59 @@
+\documentclass[10pt]{beamer}
+\usetheme{Warsaw}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{booktabs}
+\setbeamertemplate{navigation symbols}{}
+\title{Defesa de dissertação}
+\subtitle{Reconhecimento de fala em ambientes ruidosos}
+\author{João Prado \and Lívia Nunes}
+\institute[UFX]{Departamento de Computação}
+\date{\today}
+\AtBeginSection[]{\begin{frame}{Roteiro}\tableofcontents[currentsection]\end{frame}}
+\begin{document}
+\maketitle
+\section{Contexto}
+\begin{frame}[allowframebreaks]{Por que o ruído atrapalha}
+O ruído mascara a fala. Quando o ruído cresce, a fala some do espectro e o reconhecedor erra.
+O ruído de fundo muda com o lugar: rua, sala, carro. O ruído do carro é grave, o ruído da rua varia.
+
+Para medir o ruído usamos a razão entre a energia da fala e a energia do ruído. Uma razão alta indica fala limpa. Uma razão baixa indica fala ruidosa.
+
+Reconhecedores treinados com fala limpa erram com fala ruidosa. Treinar com fala ruidosa ajuda, mas custa caro, pois é preciso gravar em muitos lugares.
+
+Uma saída é somar ruído gravado à fala limpa. Outra saída é limpar a fala antes de reconhecer. As duas saídas podem ser usadas juntas.
+
+Neste trabalho comparamos as duas saídas com o mesmo reconhecedor e os mesmos dados. A comparação considera o erro por palavra e o tempo de resposta.
+
+O erro por palavra conta trocas, faltas e sobras. O tempo de resposta conta do fim da fala até o texto. Os dois números são medidos em cada condição de ruído. Cada medida foi repetida cinco vezes. A média das cinco medidas aparece nas tabelas.
+\end{frame}
+\begin{frame}{Trabalhos relacionados}
+\begin{itemize}[<+->]
+\item Somar ruído à fala limpa\footnote{Conhecida como aumento de dados.}
+\item Limpar a fala antes de reconhecer
+\item Treinar as duas partes juntas
+\end{itemize}
+\end{frame}
+\section{Resultados}
+\begin{frame}{Erro por palavra}
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\begin{tabular}{lr}
+\toprule
+Condição & Erro \\
+\midrule
+rua & 21 \\
+sala & 12 \\
+carro & 17 \\
+\bottomrule
+\end{tabular}
+\column{.48\textwidth}
+\begin{exampleblock}{Leitura}
+A sala tem o menor erro. A rua tem o maior erro.
+\end{exampleblock}
+\only<1>{Primeiro a leitura da tabela.}
+\only<2>{Depois a conclusão da leitura.}
+\end{columns}
+\end{frame}
+\frame{\frametitle{Fim} Obrigado pela atenção e boa tarde.}
+\end{document}

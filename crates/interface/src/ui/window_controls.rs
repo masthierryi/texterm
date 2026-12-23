@@ -1,0 +1,427 @@
+use crate::{
+    config::{Config, PinIndicator},
+    i18n::Strings,
+    theme,
+};
+use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
+
+/// Width of one control and height of the row: a main toolbar has more room.
+fn size(c: &Config) -> egui::Vec2 {
+    if super::styles::active(c).has_shell() {
+        // The toolbar starts after the border of the window.
+        let border = 2. * c.border_width.round();
+        vec2(32., super::shell::toolbar_height(c) + 2. * border)
+    } else {
+        vec2(23., 24.)
+    }
+}
+
+/// The space the controls take from the top row.
+pub fn width(c: &Config) -> f32 {
+    4. * size(c).x
+}
+
+/// The height of the top row.
+pub fn height(c: &Config) -> f32 {
+    size(c).y
+}
+
+fn zone(rect: Rect, c: &Config) -> Rect {
+    let size = vec2(width(c), size(c).y);
+    Rect::from_min_size(rect.right_top() - vec2(size.x, 0.), size)
+}
+
+pub fn hit(rect: Rect, pos: Pos2, c: &Config) -> Option<usize> {
+    let area = zone(rect, c);
+    area.contains(pos)
+        .then(|| (((pos.x - area.left()) / (area.width() / 4.)) as usize).min(3))
+}
+
+fn slot_x(area: Rect, index: usize) -> f32 {
+    area.left() + area.width() / 4. * (index as f32 + 0.5)
+}
+
+fn paint_pin_backing(
+    painter: &egui::Painter,
+    center: Pos2,
+    p: theme::Palette,
+    indicator: PinIndicator,
+    strength: f32,
+) {
+    if strength <= 0. {
+        return;
+    }
+    match indicator {
+        PinIndicator::Glow => {
+            let [r, g, b, _] = p.bg.to_array();
+            let is_dark = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.;
+            if is_dark {
+                for (radius, alpha) in [(10.5, 0.06), (8.0, 0.10), (5.5, 0.14)] {
+                    painter.circle_filled(
+                        center,
+                        radius,
+                        Color32::WHITE.gamma_multiply(alpha * strength),
+                    );
+                }
+            } else {
+                let offset = center + vec2(0., 1.);
+                for (radius, alpha) in [(10.5, 0.08), (8.0, 0.12), (5.5, 0.16)] {
+                    painter.circle_filled(
+                        offset,
+                        radius,
+                        Color32::BLACK.gamma_multiply(alpha * strength),
+                    );
+                }
+            }
+        }
+        PinIndicator::Circle => {
+            painter.circle_stroke(center, 9., (1.3, p.accent.gamma_multiply(strength)));
+        }
+    }
+}
+
+pub fn click_ready(ctx: &Context, index: usize) -> bool {
+    ctx.data(|data| data.get_temp::<[bool; 4]>("window_controls_ready".into()))
+        .is_some_and(|ready| ready.get(index).copied().unwrap_or(false))
+}
+
+pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
+    let ctx = ui.ctx();
+    let rect = ctx.viewport_rect();
+    let area = zone(rect, c);
+    let active = ctx
+        .input(|i| i.pointer.hover_pos())
+        .and_then(|pos| hit(rect, pos, c));
+    let maximize = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        "Restore"
+    } else {
+        "Maximize"
+    };
+    for (i, name) in ["Always on Top", "Minimize", maximize, "Close"]
+        .into_iter()
+        .enumerate()
+    {
+        let slot = Rect::from_center_size(
+            pos2(slot_x(area, i), area.center().y),
+            vec2(area.width() / 4., area.height()),
+        );
+        let response = ui.interact(
+            slot,
+            ui.id().with(("window_control", i)),
+            egui::Sense::hover(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+        response.on_hover_text(name);
+    }
+    // Each window has its own controls.
+    let id = |name: &str| egui::Id::new((name, ctx.viewport_id()));
+    let ui_style = super::styles::active(c);
+    let pinned = ui_style.pinned_window_controls(c);
+    let reveal_t =
+        ctx.animate_bool_with_time(id("controls_hover"), pinned || active.is_some(), 0.15);
+    // Hit testing already identifies the control. Hover animations must not
+    // delay an intentional click.
+    let ready = [true; 4];
+    ctx.data_mut(|data| data.insert_temp("window_controls_ready".into(), ready));
+    if !c.always_on_top && reveal_t <= 0. {
+        return;
+    }
+    if active.is_some() {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let p = theme::palette(c);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "controls".into()));
+    for i in 0..4 {
+        let (x, opacity) = if i == 0 && c.always_on_top {
+            (
+                egui::lerp(slot_x(area, 3)..=slot_x(area, 0), reveal_t),
+                egui::lerp(0.18..=1.0, reveal_t),
+            )
+        } else {
+            (slot_x(area, i), reveal_t)
+        };
+        if opacity <= 0. {
+            continue;
+        }
+        let center = pos2(x, area.center().y);
+        let hover = ctx.animate_bool_with_time(id("window_hover").with(i), active == Some(i), 0.15);
+        if i == 0 && c.always_on_top {
+            paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
+        }
+        let is_maximized = maximize == "Restore";
+        paint_control(&painter, c, s, i, center, [hover, opacity], is_maximized);
+    }
+}
+
+/// One control as it is in the corner of the window, for texts about it.
+pub fn example(ui: &mut egui::Ui, c: &Config, s: &Strings, index: usize) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24., 24.), egui::Sense::hover());
+    paint_control(ui.painter(), c, s, index, rect.center(), [0., 1.], false);
+    response
+}
+
+/// Pin, minimize, maximize and close, from 0 to 3. `amounts` are how lit by the
+/// pointer and how visible it is.
+fn paint_control(
+    painter: &egui::Painter,
+    c: &Config,
+    s: &Strings,
+    i: usize,
+    center: Pos2,
+    amounts: [f32; 2],
+    is_maximized: bool,
+) {
+    let ctx = painter.ctx();
+    let [hover, opacity] = amounts;
+    let ui_style = super::styles::active(c);
+    let p = theme::palette(c);
+    let mac = c.window_controls_style == "mac";
+    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
+    let symbols = c.window_controls_style == "symbols"
+        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
+    let colors = if mac {
+        [
+            p.accent,
+            Color32::from_rgb(255, 190, 48),
+            Color32::from_rgb(48, 204, 86),
+            Color32::from_rgb(255, 93, 86),
+        ]
+    } else {
+        [p.accent, p.warning, p.environment, p.error]
+    };
+    let label = match i {
+        0 => &s.pin_symbol,
+        1 => &s.min_symbol,
+        2 if mac => &s.plus_symbol,
+        2 => &s.max_symbol,
+        _ => &s.close_symbol,
+    };
+    let scale = 0.85 + 0.15 * opacity;
+    // Custom styles may ship their own SVG icons for the window controls.
+    let name = ["pin", "minimize", "maximize", "close"][i];
+    if let Some(icon) = super::styles::icon(ctx, c, name, 14.) {
+        painter.image(
+            icon.id(),
+            Rect::from_center_size(center, vec2(14., 14.) * scale),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE
+                .lerp_to_gamma(colors[i], hover)
+                .gamma_multiply(opacity),
+        );
+        return;
+    }
+    if symbols && ui_style.has_shell() {
+        let slot = Rect::from_center_size(center, vec2(28., 28.));
+        let is_close = i == 3;
+        let fill = if is_close {
+            p.error
+        } else {
+            super::styles::modern_gui::hover_fill(p)
+        };
+        painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
+        let icon = ["pin", "minimize", "maximize", "close"][i];
+        let icon = if icon == "maximize" && is_maximized {
+            "restore"
+        } else {
+            icon
+        };
+        let is_pinned = i == 0 && c.always_on_top;
+        let resting = if is_pinned { p.accent } else { p.soft };
+        let lit = if is_close { Color32::WHITE } else { p.fg };
+        let color = resting.lerp_to_gamma(lit, hover);
+        super::icons::paint(painter, slot, icon, 16., color.gamma_multiply(opacity));
+        return;
+    }
+    if !symbols {
+        painter.circle_filled(
+            center,
+            scale * if mac { 7. } else { 4.5 },
+            colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
+                if i == 0 && !c.always_on_top {
+                    opacity * 0.55
+                } else {
+                    opacity
+                },
+            ),
+        );
+    }
+    if symbols || mac {
+        let color = if mac {
+            Color32::BLACK
+        } else if i == 0 && c.always_on_top {
+            p.accent
+        } else {
+            p.fg
+        }
+        .lerp_to_gamma(
+            if mac {
+                Color32::BLACK
+            } else if i == 0 && c.always_on_top {
+                p.fg
+            } else {
+                colors[i]
+            },
+            hover,
+        )
+        .gamma_multiply(opacity);
+        if symbols && i == 0 {
+            painter.circle_stroke(
+                center,
+                3.5 * scale,
+                egui::Stroke::new(1. / ctx.pixels_per_point(), color),
+            );
+        } else {
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
+                color,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::PinIndicator;
+
+    #[test]
+    fn clicks_are_ready_during_controls_animation() {
+        let ctx = Context::default();
+        let c = Config {
+            always_on_top: true,
+            ..Default::default()
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
+        let area = zone(rect, &c);
+        let run = |time, index| {
+            let pointer = pos2(slot_x(area, index), area.center().y);
+            ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(rect),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |ui| show(ui, &c, &Strings::default()),
+            )
+            .textures_delta
+            .clear();
+        };
+        run(0., 0);
+        run(0.01, 1);
+        assert!(click_ready(&ctx, 1));
+        run(0.3, 1);
+        assert!(click_ready(&ctx, 1));
+        run(0.31, 2);
+        assert!(click_ready(&ctx, 2));
+        run(0.32, 3);
+        run(0.55, 3);
+        assert!(click_ready(&ctx, 3));
+        let fresh = Context::default();
+        let reveal = |time, index| {
+            fresh
+                .run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(rect),
+                        events: vec![egui::Event::PointerMoved(pos2(
+                            slot_x(area, index),
+                            area.center().y,
+                        ))],
+                        ..Default::default()
+                    },
+                    |ui| show(ui, &c, &Strings::default()),
+                )
+                .textures_delta
+                .clear();
+        };
+        reveal(0., 0);
+        reveal(0.399, 0);
+        assert!(click_ready(&fresh, 0));
+        reveal(0.4, 0);
+        assert!(click_ready(&fresh, 0));
+    }
+
+    fn render(ctx: &Context, c: &Config, pointer: Option<Pos2>) -> Vec<egui::Shape> {
+        let s = Strings::default();
+        let mut events = Vec::new();
+        if let Some(pos) = pointer {
+            events.push(egui::Event::PointerMoved(pos));
+        } else {
+            events.push(egui::Event::PointerGone);
+        }
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.))),
+                events,
+                ..Default::default()
+            },
+            |ui| show(ui, c, &s),
+        );
+        out.textures_delta.clear();
+        out.shapes.into_iter().map(|s| s.shape).collect()
+    }
+
+    #[test]
+    fn pinned_symbol_changes_tint_on_hover() {
+        let c = Config {
+            ui_style: crate::ui::styles::MODERN.into(),
+            always_on_top: true,
+            ..Default::default()
+        };
+        let area = zone(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.)), &c);
+        let tint = |slot| {
+            let pointer = pos2(slot_x(area, slot), area.center().y);
+            render(&Context::default(), &c, Some(pointer))
+                .into_iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Mesh(icon) => {
+                        let at = icon.calc_bounds().center();
+                        let pin = pos2(slot_x(area, 0), area.center().y);
+                        assert!(at.distance(pin) <= 1., "{at:?} {pin:?}");
+                        Some(icon.vertices[0].color)
+                    }
+                    egui::Shape::Rect(icon) if icon.brush.is_some() => Some(icon.fill),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_ne!(tint(0), tint(1));
+    }
+
+    #[test]
+    fn always_on_top_off_hides_until_hovered() {
+        let ctx = Context::default();
+        let c = Config {
+            ui_style: crate::ui::styles::TUI.into(),
+            always_on_top: false,
+            ..Default::default()
+        };
+        assert!(render(&ctx, &c, None).is_empty());
+        let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
+        assert_eq!(hovered.len(), 4);
+    }
+
+    #[test]
+    fn always_on_top_on_sits_rightmost_at_low_opacity_and_slides_left_on_hover() {
+        let ctx = Context::default();
+        let c = Config {
+            ui_style: crate::ui::styles::TUI.into(),
+            always_on_top: true,
+            always_on_top_indicator: PinIndicator::Circle,
+            ..Default::default()
+        };
+        let rest = render(&ctx, &c, None);
+        assert_eq!(rest.len(), 1);
+        let rest_x = rest[0].visual_bounding_rect().center().x;
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
+        assert!((rest_x - slot_x(zone(rect, &c), 3)).abs() < 0.5);
+
+        let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
+        // 1 circle stroke + 4 control dots.
+        assert_eq!(hovered.len(), 5);
+    }
+}

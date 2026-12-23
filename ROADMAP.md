@@ -9,9 +9,13 @@
 - [x] VIM modes (NORMAL, INSERT, VISUAL, COMMAND) and Standard editing
 - [x] Context-aware UltiSnips snippets with nested tabstops and visual wrapping
 - [x] Code folding
-- [x] 16+ color themes; per-style TOML; layout side toggles
+- [x] 27 color themes, Zed theme files, live selector, light and dark by the system; per-style TOML; layout side toggles
+- [x] Graphical style with main toolbar, tool window bars and rounded panes
 - [x] Windows 10/11 Acrylic/Mica backdrops
 - [x] TUI-style and Modern GUI rendered through egui
+- [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
+- [ ] Color emoji in the editor (egui draws them in one color)
+- [ ] Interface sounds, as an optional module
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -23,9 +27,12 @@
 - [x] `HeightMap` line geometry without overlap
 - [x] Subfigures, `booktabs` tables, theorem callouts
 - [x] Bibliography rendering
+- [x] Several pictures in one figure, all citation commands, declared theorems, contents of multi-file projects
+- [x] Resizable live preview strip
 - [x] Equation numbering from `\label`
 - [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
-- [ ] Fast Mode rendered symbol preview in autocomplete (symbol + snippet preview + search by name/synonym)
+- [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
+- [x] Markdown in Fast Mode: headings, lists, tasks, quotes, tables, code, formulas, notes and citations
 
 ## Build pipeline
 
@@ -35,9 +42,10 @@
 - [x] Conditional `biber`/rerun pass skipping
 - [x] Precompiled `.fmt` preamble
 - [x] TikZ externalization
+- [x] Automatic engine and bibliography program, chosen by reading the document (no Perl)
 - [x] Granular Draft Run (`F6`): exclude images, tables, listings, references
 - [x] TeX Live 2026 local matrix: 16/16 integration tests (Windows)
-- [x] "Incremental" continuous LaTeX compilation (Compile on save + auto-save; debounced)
+- [x] "Incremental" continuous compilation (Compile on save + auto-save; debounced), in LaTeX, Typst and Markdown
 
 ## PDF viewer and SyncTeX
 
@@ -46,40 +54,47 @@
 - [x] Text selection
 - [x] Theme-synced duotone recoloring and transparency
 - [x] Double-click bidirectional word-level SyncTeX
-- [x] Optional V2 SyncTeX engine (selection-aware, cross-file, fallbacks)
 - [x] Background page prefetching
-- [ ] PDF viewer in a separate window (multi-monitor)
+- [x] PDF viewer in a separate window (multi-monitor), borderless, drawn by itself
+- [x] One word-alignment engine for both SyncTeX directions, measured against real TeX
+- [x] Beamer slides, measured with real TeX
+- [x] Scroll bar, page number field, jump color
+- [x] Clickable `hyperref` links (`Alt+Left` goes back)
 
 ## Project tools
 
 - [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
 - [x] Version History modal (`File -> Version History...`)
-- [ ] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
-- [ ] Table generator (including merged cells)
-- [ ] Equation generator / visual equation builder
-- [ ] Offline spell and grammar check (lazy-loaded dictionaries, multi-language)
-- [ ] Symbol palette (view over the same symbol/snippet database as autocomplete)
+- [x] Drag-and-drop figure from project tree / file explorer into the document, formatted
+- [x] Table generator like a spreadsheet (merged cells; reads and writes LaTeX, Typst, Markdown and spreadsheet rows), with a tab for matrices
+- [x] Equation generator / visual equation builder
+- [x] Offline spell check (lazy-loaded dictionaries, multi-language)
+- [ ] Offline grammar check
+- [x] Symbol palette (view over the same symbol/snippet database as autocomplete)
 
 ## Modules
 
 - [x] AI Chat (`F9`): opt-in, off by default, local Ollama, zero telemetry
-- [ ] AI inline completion: using the same API from AI chat.
+- [x] AI inline completion: several lines, Tab, word by word, following word wrap. Tested against a mock server only
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
 - [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
-- [ ] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
-- [ ] At-mention in comments (collaborator notification)
+- [x] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
+- [x] At-mention in comments and chat; new comments and replies are announced
 - [ ] SQLite persistence for collaboration sessions
-- [ ] Zotero integration (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3 sync)
-- [ ] Literature / BibTeX tools (arXiv, Crossref, Semantic Scholar search; automated BibTeX formatting)
-- [ ] Templates gallery
-- [ ] Typst FAST mode and PDF compiler
-- [ ] Markdown FAST mode and PDF compiler (with simplified CSS formatting)
+- [x] Zotero search (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3). Tested against a mock server only
+- [ ] Zotero library sync
+- [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
+- [ ] Semantic Scholar search
+- [x] Templates gallery with covers (11 of LaTeX, 4 of Typst, 3 of Markdown; a file or folder in `templates` adds one)
+- [x] Typst PDF compiler (external `typst`), with best-effort word jumps. No FAST mode by design: it compiles almost at once, so its own PDF is the preview
+- [x] Markdown PDF compiler (external `pandoc`), with GitHub and academic styles or your own, and best-effort word jumps
+- [x] Typst and Markdown as modules, each with a switch
 
 ## Platform and distribution
 
 - [x] Windows x64 tested
-- [ ] Linux verified matrix
+- [ ] Linux verified matrix (all TeX tests but one passed on Ubuntu 24.04 with TeX Live 2023; no manual test on a real desktop)
 - [ ] macOS verified matrix
 - [ ] Code signing (SmartScreen)
 

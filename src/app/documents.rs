@@ -1,0 +1,629 @@
+//! Open documents: switching, saving, reloading and closing.
+use super::*;
+
+impl Texterm {
+    pub(super) fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
+        // Restored input is untrusted. Never enter either preview renderer
+        // before the user has had a chance to inspect and save the source.
+        self.config.inline_preview = false;
+        self.config.live_preview_strip = false;
+        self.fast_preview = None;
+        self.layout_cache = Default::default();
+        self.buffers = buffers;
+        self.hints = false;
+        self.switch(0);
+    }
+
+    pub(super) fn reload_sources(&mut self, changed: &std::collections::HashSet<PathBuf>) {
+        if !changed.is_empty() {
+            self.diffs.recheck();
+        }
+        for (index, b) in self.buffers.iter_mut().enumerate() {
+            if b.kind != BufferKind::Document || b.shared_id().is_some() {
+                continue;
+            }
+            let Some(path) = b.path.as_ref().filter(|path| changed.contains(*path)) else {
+                continue;
+            };
+            if b.dirty {
+                if b.changed_on_disk() && self.disk_conflict.is_none() {
+                    self.disk_conflict = Some(DiskConflict {
+                        path: path.clone(),
+                        overwrite: false,
+                    });
+                }
+                continue;
+            }
+            match fs::read_to_string(path) {
+                Ok(text) => {
+                    if b.reload_external(&text) && index == self.active {
+                        self.tabstops = None;
+                        self.completion = None;
+                        self.reveal_cursor = true;
+                        self.build_status = Some(
+                            crate::i18n::tr(
+                                "Another program changed this file · undo brings back what was here",
+                            )
+                            .to_owned(),
+                        );
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    self.notices = Some(message(
+                        &self.strings.project_error,
+                        "error",
+                        &e.to_string(),
+                    ))
+                }
+            }
+        }
+    }
+
+    pub(super) fn switch(&mut self, index: usize) {
+        self.diffs.active = None;
+        if self.active != index && self.active == 0 {
+            self.save_before_switch();
+        }
+        self.sync_highlight = None;
+        self.jumps.focus = None;
+        self.cancel_figure();
+        self.analyzer = Default::default();
+        self.autosave = None;
+        if let Some(old) = self.buffers.get_mut(self.active) {
+            old.snippet_session = Default::default();
+        }
+        self.active = index;
+        if index == 0 {
+            self.resolve_document();
+        }
+        self.completion = None;
+        self.find = None;
+        self.vim.reset();
+        self.tabstops = None;
+        self.focus_editor = true;
+        self.reveal_cursor = true;
+    }
+
+    pub(super) fn open_auxiliary(&mut self, kind: BufferKind) {
+        if let Some(index) = self.buffers.iter().position(|buffer| buffer.kind == kind) {
+            self.switch(index);
+            return;
+        }
+        let themes;
+        let recipes;
+        let (path, template) = if kind == BufferKind::Recipes {
+            recipes = config::recipe_template(&self.config.recipes);
+            (config::recipes_path(), recipes.as_str())
+        } else if kind == BufferKind::Themes {
+            themes = crate::theme::template();
+            (crate::theme::path(), themes.as_str())
+        } else if kind == BufferKind::Keybinds {
+            (keybinds::path(), keybinds::TEMPLATE)
+        } else {
+            (
+                crate::snippets::store::path(),
+                crate::snippets::store::DEFAULT,
+            )
+        };
+        let result = ensure_file(&path, template).and_then(|()| DocumentBuffer::open(path, kind));
+        match result {
+            Ok(buffer) => {
+                self.buffers.push(buffer);
+                self.switch(self.buffers.len() - 1);
+            }
+            Err(error) => self.report(&self.strings.open_error.clone(), &error.to_string()),
+        }
+    }
+
+    pub(super) fn save(&mut self, index: usize) -> bool {
+        self.save_as(index, false)
+    }
+
+    pub(super) fn save_as(&mut self, index: usize, ask: bool) -> bool {
+        let saved = self.write_buffer(index, ask);
+        if saved {
+            self.after_save(index);
+        }
+        saved
+    }
+
+    pub(super) fn after_save(&mut self, index: usize) {
+        self.diffs.recheck();
+        if let Some(git) = &mut self.git {
+            git.refresh = true;
+        }
+        if self.config.auto_compile_on_save
+            && !self.collaboration.guest()
+            && let Some(path) = self.buffers[index].path.as_deref()
+            && (crate::project::compiles(path) || bibliography(path))
+        {
+            let chosen = self.project.manual_main_tex.as_deref();
+            let main = if index == 0 {
+                self.build_path().unwrap_or_else(|| path.to_owned())
+            } else if !crate::project::tex(path) && !bibliography(path) {
+                crate::project::main_document(path, chosen)
+            } else {
+                crate::project::resolve_main_tex(path, self.project.project_root.as_deref(), chosen)
+            };
+            if crate::project::compiles(&main) {
+                // Only completed writes reach this point. A later save
+                // replaces the one pending deadline, even during cleanup.
+                if let Some(build) = &self.build
+                    && build.automatic
+                {
+                    build.control.cancel();
+                }
+                self.queued_compile = Some((
+                    main,
+                    std::time::Instant::now() + std::time::Duration::from_millis(800),
+                ));
+            }
+        }
+    }
+
+    pub(super) fn write_buffer(&mut self, index: usize, ask: bool) -> bool {
+        if self.figure.is_some() {
+            self.notices = Some(self.strings.finish_image.clone());
+            return false;
+        }
+        let buffer = &self.buffers[index];
+        let old_path = buffer.path.clone();
+        let format = match buffer.format() {
+            Format::Plain => Format::Latex,
+            format => format,
+        };
+        let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
+            // The format of the document comes first in the list.
+            let mut formats = [Format::Latex, Format::Typst, Format::Markdown];
+            formats.sort_by_key(|other| *other != format);
+            let dialog = crate::desktop::file_dialog();
+            let dialog = formats.iter().fold(dialog, |dialog, format| {
+                dialog.add_filter(format.name(), &[format.extension()])
+            });
+            let name = old_path.as_deref().and_then(Path::file_name);
+            let name = name.map_or(self.strings.untitled.clone(), |name| {
+                name.to_string_lossy().into_owned()
+            });
+            dialog
+                .set_title(if ask {
+                    &self.strings.save_as
+                } else {
+                    &self.strings.save
+                })
+                .set_file_name(name)
+                .save_file()
+                .map(|path| {
+                    if path.extension().is_none() {
+                        path.with_extension(format.extension())
+                    } else {
+                        path
+                    }
+                })
+        });
+        let Some(path) = path else { return false };
+        if self
+            .buffers
+            .iter()
+            .enumerate()
+            .any(|(i, b)| i != index && b.path.as_ref() == Some(&path))
+        {
+            self.notices = Some(self.strings.duplicate_file.clone());
+            return false;
+        }
+        let buffer = &mut self.buffers[index];
+        let recipes = if buffer.kind == BufferKind::Recipes {
+            match config::parse_recipes(&buffer.rope().to_string()) {
+                Ok(recipes) => Some(recipes),
+                Err(e) => {
+                    self.notices = Some(message(
+                        &self.strings.recipes_error,
+                        "error",
+                        &e.to_string(),
+                    ));
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        let catalog = if buffer.kind == BufferKind::Themes {
+            match crate::theme::Catalog::parse(&buffer.rope().to_string()) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    self.notices =
+                        Some(message(&self.strings.themes_error, "error", &e.to_string()));
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        let parsed = if buffer.kind == BufferKind::Keybinds {
+            match Bindings::parse(&buffer.rope().to_string()) {
+                Ok(keys) => Some(keys),
+                Err(e) => {
+                    self.notices = Some(message(&self.strings.keys_error, "error", &e.to_string()));
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        if ask && buffer.kind != BufferKind::Document {
+            if let Err(e) = crate::files::writer_lock::ProjectWriter::local(&path)
+                .and_then(|_writer| crate::files::write_file(&path, |f| buffer.rope().write_to(f)))
+            {
+                self.notices = Some(message(&self.strings.save_error, "error", &e.to_string()));
+                return false;
+            }
+            return true;
+        }
+        let owned_by_session = self.collaboration.owns(&path);
+        let overwrite = self
+            .disk_conflict
+            .take()
+            .is_some_and(|conflict| conflict.overwrite && conflict.path == path);
+        if !ask && !overwrite && !owned_by_session && buffer.changed_on_disk() {
+            self.disk_conflict = Some(DiskConflict {
+                path,
+                overwrite: false,
+            });
+            return false;
+        }
+        let saved = if owned_by_session {
+            self.collaboration
+                .save_buffer(&path, buffer)
+                .and_then(|()| buffer.finish_save(path))
+        } else {
+            buffer.save_to(path)
+        };
+        if let Err(error) = saved {
+            self.notices = Some(self.save_problem(index, &error));
+            return false;
+        }
+        self.unsaved = None;
+        if let Some(recovery) = &mut self.recovery
+            && let Err(error) = recovery.update(&self.buffers, true)
+        {
+            self.recovery_error(error);
+        }
+        let buffer = &self.buffers[index];
+        if old_path != buffer.path {
+            let _ = self.project.refresh();
+            self.pdf = self.loaded.pdf.then(PdfView::default);
+        }
+        if let Some(recipes) = recipes {
+            self.config.install_recipes(recipes);
+        }
+        if let Some(themes) = catalog {
+            themes.install();
+        }
+        if let Some(keys) = parsed {
+            self.bindings = keys;
+        }
+        if buffer.kind == BufferKind::Snippets {
+            if let Err(err) = self.snippets.reload() {
+                self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
+            }
+            self.tabstops = None;
+        }
+        if buffer.kind == BufferKind::Document {
+            self.resolve_document();
+        }
+        true
+    }
+
+    /// Why a file was not saved, and the way out.
+    fn save_problem(&self, index: usize, error: &io::Error) -> String {
+        let mut text = message(&self.strings.save_error, "error", &error.to_string());
+        if let Some(path) = &self.buffers[index].path {
+            text.push_str(&format!("\n{}", path.display()));
+        }
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            text.push_str("\n\n");
+            text.push_str(crate::i18n::tr(
+                "Your text is still open here. File > Save as puts it somewhere else.",
+            ));
+        }
+        text
+    }
+
+    /// Saving without being asked failed. It is said once in a window, then in
+    /// the status bar, and the same text is not tried again: a window that
+    /// comes back at every pause would lock the program.
+    fn autosave_failed(&mut self, index: usize, error: &io::Error) {
+        let Some(path) = self.buffers[index].path.clone() else {
+            return;
+        };
+        let is_known = self
+            .unsaved
+            .as_ref()
+            .is_some_and(|(known, _)| *known == path);
+        let rope = self.buffers[index].rope().clone();
+        self.unsaved = Some((path, rope));
+        if is_known {
+            let text = message(&self.strings.save_error, "error", &error.to_string());
+            self.build_status = Some(text);
+        } else {
+            self.notices = Some(self.save_problem(index, error));
+        }
+    }
+
+    pub(super) fn discard_images(&mut self, index: usize) -> bool {
+        match self.buffers[index].discard_images() {
+            Ok(()) => true,
+            Err(e) => {
+                self.notices = Some(message(
+                    &self.strings.image_cleanup_error,
+                    "error",
+                    &e.to_string(),
+                ));
+                false
+            }
+        }
+    }
+
+    pub(super) fn tex_buffer_index(&self, path: &Path) -> Option<usize> {
+        self.buffers.iter().position(|b| {
+            b.kind == BufferKind::Document
+                && b.path
+                    .as_deref()
+                    .is_some_and(|p| crate::files::paths::same_source(p, path))
+        })
+    }
+
+    pub(super) fn open_project_file(&mut self, path: PathBuf) -> bool {
+        let existing = self.tex_buffer_index(&path);
+        if existing != Some(0) {
+            self.save_before_switch();
+            if let Some(i) = existing {
+                self.buffers.swap(0, i);
+            } else {
+                match DocumentBuffer::open(path, BufferKind::Document) {
+                    Ok(buffer) => {
+                        let previous = std::mem::replace(&mut self.buffers[0], buffer);
+                        if previous.dirty
+                            || self.config.enable_editor_tabs && previous.path.is_some()
+                            || !previous.session_created_images.is_empty()
+                        {
+                            self.buffers.push(previous);
+                        }
+                    }
+                    Err(e) => {
+                        self.notices =
+                            Some(message(&self.strings.open_error, "error", &e.to_string()));
+                        return false;
+                    }
+                }
+            }
+        }
+        self.switch(0);
+        true
+    }
+
+    pub(super) fn unsaved_under(&self, path: &Path) -> bool {
+        self.buffers
+            .iter()
+            .any(|b| b.dirty && b.path.as_ref().is_some_and(|p| p.starts_with(path)))
+    }
+
+    /// Closes every buffer of a deleted file or folder. Slot 0 always holds a document.
+    pub(super) fn close_buffers_under(&mut self, path: &Path) {
+        self.buffers
+            .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
+        match self
+            .buffers
+            .iter()
+            .position(|b| b.kind == BufferKind::Document)
+        {
+            Some(index) => self.buffers.swap(0, index),
+            None => self
+                .buffers
+                .insert(0, DocumentBuffer::new(None, BufferKind::Document, "")),
+        }
+    }
+
+    pub(super) fn save_before_switch(&mut self) {
+        if self.config.auto_save_on_switch && self.active == 0 {
+            self.queue_autosave();
+        }
+    }
+
+    pub(super) fn queue_autosave(&mut self) {
+        if self.collaboration.copy_busy() {
+            return;
+        }
+        let b = &self.buffers[0];
+        let Some(path) = b.path.clone() else { return };
+        if self.collaboration.guest()
+            || self
+                .deferred_saves
+                .iter()
+                .any(|rope| rope.is_instance(b.rope()))
+            || !self.config.auto_save
+            || self.figure.is_some()
+            || !b.dirty
+            || b.review_snapshot
+            || b.kind != BufferKind::Document
+            || self
+                .unsaved
+                .as_ref()
+                .is_some_and(|(failed, rope)| *failed == path && rope.is_instance(b.rope()))
+        {
+            return;
+        }
+        if self.collaboration.owns(&path) {
+            // The host is the sole project writer. Wait for its SAVE ack
+            // before marking the buffer clean and queuing a build.
+            if b.shared_id().is_some() {
+                self.save(0);
+            }
+            return;
+        }
+        if b.changed_on_disk() {
+            self.build_status = Some(self.strings.disk_changed.clone());
+            return;
+        }
+        let rope = b.rope().clone();
+        if self
+            .saving
+            .iter()
+            .any(|job| job.path == path && job.rope.is_instance(&rope))
+        {
+            return;
+        }
+        let (tx, result) = std::sync::mpsc::channel();
+        let job = PendingSave {
+            path: path.clone(),
+            rope: rope.clone(),
+            result,
+        };
+        std::thread::spawn(move || {
+            let staged =
+                crate::files::writer_lock::ProjectWriter::local(&path).and_then(|_writer| {
+                    crate::files::stage_document(&path, |file| {
+                        let mut writer = std::io::BufWriter::new(file);
+                        rope.write_to(&mut writer)?;
+                        std::io::Write::flush(&mut writer)
+                    })
+                });
+            let _ = tx.send(staged);
+        });
+        self.saving.push(job);
+    }
+
+    pub(super) fn poll_saves(&mut self, ctx: &Context) {
+        for i in (0..self.saving.len()).rev() {
+            let staged = match self.saving[i].result.try_recv() {
+                Ok(result) => result,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                    continue;
+                }
+                Err(_) => Err(std::io::Error::other("Auto-save worker stopped")),
+            };
+            let job = self.saving.swap_remove(i);
+            if self.collaboration.owns(&job.path) {
+                continue;
+            }
+            // Only publish if the same revision is still dirty, even after tab reordering.
+            let Some(index) = self.buffers.iter().position(|b| {
+                b.dirty
+                    && !b.review_snapshot
+                    && b.path.as_ref() == Some(&job.path)
+                    && b.rope().is_instance(&job.rope)
+            }) else {
+                continue;
+            };
+            if self.buffers[index].changed_on_disk() {
+                self.build_status = Some(self.strings.disk_changed.clone());
+                continue;
+            }
+            let result = staged
+                .and_then(|file| {
+                    let _writer = crate::files::writer_lock::ProjectWriter::local(&job.path)?;
+                    file.publish()
+                })
+                .and_then(|_| self.buffers[index].finish_save(job.path));
+            match result {
+                Ok(()) => {
+                    self.unsaved = None;
+                    if index == 0 {
+                        self.resolve_document();
+                    }
+                    self.after_save(index);
+                    if let Some(recovery) = &mut self.recovery
+                        && let Err(e) = recovery.update(&self.buffers, true)
+                    {
+                        self.recovery_error(e);
+                    }
+                }
+                Err(e) => self.autosave_failed(index, &e),
+            }
+        }
+    }
+
+    pub(super) fn autosave(&mut self, ctx: &Context) {
+        self.deferred_saves.retain(|rope| {
+            self.buffers
+                .iter()
+                .any(|b| b.dirty && rope.is_instance(b.rope()))
+        });
+        if self.collaboration.copy_busy() {
+            return;
+        }
+        if self.figure.is_none() {
+            self.collaboration
+                .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
+        }
+        let away = !ctx.input(|i| i.focused) || self.show_pdf && PdfView::focused(ctx);
+        if away && !self.focus_away && self.config.auto_save_on_focus_lost && self.active == 0 {
+            self.queue_autosave();
+        }
+        self.focus_away = away;
+        let b = &self.buffers[0];
+        if self.figure.is_some()
+            || self.collaboration.guest()
+            || !self.config.auto_save
+            || !self.config.auto_save_on_pause
+            || b.review_snapshot
+            || !b.dirty
+            || b.path.is_none()
+            || b.kind != BufferKind::Document
+        {
+            self.autosave = None;
+            return;
+        }
+        if self
+            .autosave
+            .as_ref()
+            .is_none_or(|(rope, _)| !rope.is_instance(b.rope()))
+        {
+            self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
+        }
+        let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
+        if let Some(wait) =
+            std::time::Duration::from_millis(self.config.auto_save_delay_ms).checked_sub(elapsed)
+        {
+            ctx.request_repaint_after(wait);
+        } else if self.notices.is_none() {
+            self.queue_autosave();
+            self.autosave = None;
+        }
+    }
+
+    pub(super) fn track_edits(&mut self, ctx: &Context) {
+        if let Some(recovery) = &mut self.recovery {
+            match recovery.update(&self.buffers, false) {
+                Ok(Some(wait)) => ctx.request_repaint_after(wait),
+                Ok(None) => {}
+                Err(error) => self.recovery_error(error),
+            }
+        }
+    }
+
+    pub fn recovery_error(&mut self, error: io::Error) {
+        self.notices = Some(message(
+            &self.strings.recovery_error,
+            "error",
+            &error.to_string(),
+        ));
+    }
+}
+
+pub(super) fn ensure_file(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => file.write_all(text.as_bytes()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}

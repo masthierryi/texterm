@@ -1,0 +1,176 @@
+//! The PDF pane.
+use super::*;
+use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
+
+impl Texterm {
+    pub(super) fn viewed_revision(
+        &self,
+        main: &Path,
+    ) -> Option<&crate::compiler::build_state::Revision> {
+        self.revision.as_ref().filter(|rev| rev.main == main)
+    }
+
+    pub(super) fn sync_index(
+        &mut self,
+        pdf: Option<&Path>,
+    ) -> Option<&crate::compiler::synctex::Index> {
+        let main = pdf
+            .map(crate::project::source_of)
+            .or_else(|| self.build_path())?;
+        if self.sync_index.as_ref().is_none_or(|(p, _)| p != &main) {
+            use crate::compiler::synctex::Index;
+            let root = self.project.project_root.as_deref();
+            let index = if let Some(revision) = self.viewed_revision(&main) {
+                Index::load_revision(revision, root)
+            } else {
+                Index::load(&main, None, root)
+            }
+            .ok()?;
+            self.sync_index = Some((main, index));
+        }
+        self.sync_index.as_ref().map(|(_, index)| index)
+    }
+
+    pub(super) fn pdf_action(&mut self, action: PdfAction, ctx: &Context) {
+        let Some(pdf) = &mut self.pdf else { return };
+        if matches!(
+            action,
+            PdfAction::Recolor | PdfAction::Invert | PdfAction::Mode
+        ) {
+            let mut config = self.config.clone();
+            pdf.action(action, &mut config);
+            self.persist(config, ctx);
+        } else {
+            pdf.action(action, &mut self.config);
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn reset_viewer(&mut self) {
+        self.show_pdf = self.loaded.pdf;
+        self.viewer.selected = None;
+        self.pdf = self.loaded.pdf.then(PdfView::default);
+        self.sync_index = None;
+    }
+
+    pub(super) fn compiled_tab(&self) -> Option<PathBuf> {
+        self.build_path()
+            .filter(|p| crate::project::compiles(p))
+            .map(|p| p.with_extension("pdf"))
+    }
+
+    pub(super) fn pdf_scene(&mut self, row_height: f32) -> Scene {
+        let main = self.build_path();
+        Scene {
+            built: main.as_deref().map(|main| {
+                self.viewed_revision(main)
+                    .map_or_else(|| main.with_extension("pdf"), |revision| revision.pdf())
+            }),
+            compiled: self.compiled_tab(),
+            overlay: self.collaboration.overlay(&self.buffers).map(str::to_owned),
+            main,
+            row_height,
+        }
+    }
+
+    /// The viewer beside the text.
+    pub(super) fn pdf_pane(&mut self, ui: &mut Ui, row_height: f32) -> Rect {
+        let resizing = self.split_drag.is_some()
+            || self.resize_until.is_some()
+            || self.secondary_resize.is_some();
+        self.finish_forward();
+        let scene = self.pdf_scene(row_height);
+        let Some(pdf) = &mut self.pdf else {
+            return Rect::NOTHING;
+        };
+        let config = self.settings.as_ref().unwrap_or(&self.config);
+        let (canvas, event) = scene.draw(
+            ui,
+            pdf,
+            &mut self.viewer,
+            config,
+            &self.strings,
+            &self.bindings,
+            resizing,
+        );
+        self.show_pdf &= canvas.is_some();
+        if let Some(event) = event {
+            self.viewer_event(event, ui.ctx());
+        }
+        canvas.unwrap_or(Rect::NOTHING)
+    }
+
+    pub(super) fn viewer_event(&mut self, event: ViewerEvent, ctx: &Context) {
+        match event {
+            ViewerEvent::Action(action) => self.pdf_action(action, ctx),
+            ViewerEvent::Reload => self.reset_viewer(),
+            ViewerEvent::Inverse(target) => self.sync_inverse(target, ctx),
+            ViewerEvent::Window => self.action(Action::PdfWindow, ctx),
+            ViewerEvent::External => {
+                let built = self.pdf_scene(0.).built;
+                let path = self.viewer.selected.clone().or(built);
+                if let Some(path) = path.filter(|path| path.is_file())
+                    && let Err(error) = crate::desktop::open(&path)
+                {
+                    self.report(&self.strings.pdf_error.clone(), &error.to_string());
+                }
+            }
+        }
+    }
+}
+
+/// What the viewer shows, wherever it is.
+#[derive(Clone, PartialEq)]
+pub(super) struct Scene {
+    main: Option<PathBuf>,
+    /// The PDF of `main` on screen: of the last build, or beside it.
+    built: Option<PathBuf>,
+    /// The PDF of the first tab.
+    compiled: Option<PathBuf>,
+    /// What the session says about the compiled PDF.
+    overlay: Option<String>,
+    row_height: f32,
+}
+impl Scene {
+    pub(super) fn name(&self, tabs: &ui::tabs::Viewer) -> String {
+        let path = tabs.selected.as_ref().or(self.compiled.as_ref());
+        let name = path.and_then(|path| path.file_name()).unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    /// Where the pages are, or `None` when the last tab was closed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Drawn by two windows that keep them apart"
+    )]
+    pub(super) fn draw(
+        &self,
+        ui: &mut Ui,
+        view: &mut PdfView,
+        tabs: &mut ui::tabs::Viewer,
+        config: &Config,
+        strings: &Strings,
+        keys: &Bindings,
+        resizing: bool,
+    ) -> (Option<Rect>, Option<ViewerEvent>) {
+        if config.enable_viewer_tabs && !tabs.tabs(ui, self.compiled.as_deref(), config, strings) {
+            return (None, None);
+        }
+        let selected = tabs.selected.clone();
+        view.host_status = self.overlay.clone().filter(|_| selected.is_none());
+        let path = selected.clone().or_else(|| self.built.clone());
+        let source = selected.or_else(|| self.main.clone());
+        let row = self.row_height;
+        let (canvas, event) = view.show(
+            ui,
+            source,
+            path.as_deref(),
+            row,
+            config,
+            strings,
+            keys,
+            resizing,
+        );
+        (Some(canvas), event)
+    }
+}

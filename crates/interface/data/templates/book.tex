@@ -1,0 +1,25 @@
+% name: Book
+% about: Front matter, parts and chapters for a longer text.
+\documentclass[11pt]{book}
+\usepackage[paperwidth=16cm,paperheight=23cm,margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+\title{Title of the book}
+\author{Your name}
+\date{}
+
+\begin{document}
+\frontmatter
+\maketitle
+\tableofcontents
+\chapter{Preface}
+
+\mainmatter
+\part{First part}
+\chapter{First chapter}
+Once upon a time.
+
+\backmatter
+\chapter{Afterword}
+\end{document}

@@ -4,6 +4,7 @@
 *.pdb
 
 # Isolated texterm build & local cache
+.texterm/
 .texterm_build/
 /build/
 
