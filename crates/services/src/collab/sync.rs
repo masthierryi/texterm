@@ -131,13 +131,13 @@ pub struct Shared {
 impl Shared {
     pub fn seed(id: &str, bytes: &[u8]) -> io::Result<Self> {
         let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
         buffer.seed_shared_text(id)?;
         Ok(Self { buffer, due: None })
     }
     pub fn restore_reviews(&mut self, update: &mut Vec<u8>) -> io::Result<()> {
         let mut restored =
-            DocumentBuffer::new(None, BufferKind::Tex, &self.buffer.rope().to_string());
+            DocumentBuffer::new(None, BufferKind::Document, &self.buffer.rope().to_string());
         restored.join_shared_text(self.id(), self.buffer.shared_crlf(), update)?;
         if normalize_source_lf(&restored.rope().to_string()).0
             == normalize_source_lf(&self.buffer.rope().to_string()).0
@@ -302,7 +302,7 @@ impl Server {
             return Err(invalid());
         }
         // Check the merged size before mutating the authoritative replica.
-        let mut trial = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut trial = DocumentBuffer::new(None, BufferKind::Document, "");
         trial.join_shared_text(
             file.id(),
             file.buffer.shared_crlf(),

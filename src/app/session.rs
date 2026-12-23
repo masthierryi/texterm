@@ -110,7 +110,7 @@ impl Texterm {
             .zip(&git.session_files)
         {
             let path = confined_path(&repo.root, Path::new(name))?;
-            if b.kind != BufferKind::Tex
+            if b.kind != BufferKind::Document
                 || b.review_snapshot
                 || !path.starts_with(&project)
                 || b.path
@@ -199,8 +199,10 @@ impl Texterm {
             if self.sync_after_copy.is_some() {
                 for b in &mut self.buffers {
                     if b.dirty {
-                        let mut draft =
-                            std::mem::replace(b, DocumentBuffer::new(None, BufferKind::Tex, ""));
+                        let mut draft = std::mem::replace(
+                            b,
+                            DocumentBuffer::new(None, BufferKind::Document, ""),
+                        );
                         if let Some(root) = &self.project.project_root
                             && let Some(relative) =
                                 draft.path.as_ref().and_then(|p| p.strip_prefix(root).ok())

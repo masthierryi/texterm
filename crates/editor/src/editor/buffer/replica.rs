@@ -328,7 +328,7 @@ impl DocumentBuffer {
     // Hydrate an empty replica before binding an already-open editor. Never
     // seed a second CRDT from the local copy, even in the host process.
     pub fn join_shared_text(&mut self, guid: &str, crlf: bool, bytes: &[u8]) -> io::Result<()> {
-        let mut peer = Self::new(None, super::BufferKind::Tex, "");
+        let mut peer = Self::new(None, super::BufferKind::Document, "");
         let ending = if crlf {
             LineEnding::Crlf
         } else {

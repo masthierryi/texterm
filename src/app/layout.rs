@@ -159,7 +159,7 @@ impl Texterm {
                 if self.config.live_preview_strip
                     && self.diffs.active.is_none()
                     && !dropup_open
-                    && self.buffers[self.active].kind == BufferKind::Tex
+                    && self.buffers[self.active].kind == BufferKind::Document
                 {
                     let bounds = ui.available_rect_before_wrap();
                     let strip = self.live_strip.show(

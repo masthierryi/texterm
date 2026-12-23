@@ -1,0 +1,21 @@
+\ifcsname setmainfont\endcsname
+  \IfFontExistsTF{TeX Gyre Heros}{\setmainfont{TeX Gyre Heros}[Scale=0.95]}{\renewcommand{\familydefault}{\sfdefault}}
+\else
+  \renewcommand{\familydefault}{\sfdefault}
+\fi
+\definecolor{markcode}{HTML}{F6F8FA}
+\definecolor{markline}{HTML}{D1D9E0}
+\definecolor{shadecolor}{HTML}{F6F8FA}
+\IfFileExists{titlesec.sty}{%
+  \usepackage{titlesec}%
+  \newcommand{\markrule}{\vspace{2pt}{\color{markline}\titlerule}}%
+  \titleformat{\section}{\Large\bfseries}{\thesection}{0.6em}{}[\markrule]%
+  \titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.6em}{}[\markrule]%
+}{}
+\IfFileExists{framed.sty}{%
+  \usepackage{framed}%
+  \renewenvironment{quote}{%
+    \def\FrameCommand{{\color{markline}\vrule width 3pt}\hspace{10pt}}%
+    \MakeFramed{\advance\hsize-\width\FrameRestore}%
+  }{\endMakeFramed}%
+}{}

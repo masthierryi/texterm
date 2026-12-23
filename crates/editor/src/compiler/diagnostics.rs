@@ -289,7 +289,7 @@ impl Live {
                 paths.sort();
                 let mut result = Vec::new();
                 for path in paths {
-                    if let Ok(b) = DocumentBuffer::open(path, BufferKind::Tex) {
+                    if let Ok(b) = DocumentBuffer::open(path, BufferKind::Document) {
                         result.extend(syntax(&b, &strings));
                     }
                 }
@@ -363,7 +363,7 @@ Emergency stop.",
 fn live_unicode_columns_and_literal_text() {
     let b = DocumentBuffer::new(
         Some("sub/a.tex".into()),
-        BufferKind::Tex,
+        BufferKind::Document,
         "αβ { \\verb|$}| % }\n\\begin{align}\n  \\[\n$$",
     );
     let positions: Vec<_> = syntax(&b, &Strings::default())
@@ -383,8 +383,8 @@ fn project_scan_prefers_unsaved_buffers() {
     std::fs::write(&child, "{").unwrap();
     std::fs::write(&other, "ok\n\\end{table}").unwrap();
     let buffers = [
-        DocumentBuffer::new(Some(main.clone()), BufferKind::Tex, ""),
-        DocumentBuffer::new(Some(child.clone()), BufferKind::Tex, "ok\n  $$"),
+        DocumentBuffer::new(Some(main.clone()), BufferKind::Document, ""),
+        DocumentBuffer::new(Some(child.clone()), BufferKind::Document, "ok\n  $$"),
     ];
     let mut live = Live::default();
     let ctx = egui::Context::default();

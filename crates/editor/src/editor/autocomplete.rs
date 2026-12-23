@@ -44,7 +44,7 @@ pub struct Completion {
 }
 impl Completion {
     pub fn detect(b: &DocumentBuffer, names: &Names) -> Option<Self> {
-        if b.kind != BufferKind::Tex || !b.selected().is_empty() {
+        if b.kind != BufferKind::Document || !b.selected().is_empty() {
             return None;
         }
         let line = b
@@ -387,7 +387,7 @@ fn command_templates_leave_the_cursor_in_the_first_argument() {
         (r"\textc", r"\textcolor{}{}", 11),
         (r"\includegr", r"\includegraphics[]{}", 17),
     ] {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, input);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, input);
         b.move_to(b.len(), false);
         let changes = b.trace_mutations();
         Completion::detect(&b, &Names::default())
@@ -425,14 +425,14 @@ fn names_and_synonyms_are_completed() {
         ("\\somat", "sum", "\\sum"),
         ("\\vet", "vetor{}{}", "\\vetor{}{}"),
     ] {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, typed);
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, typed);
         b.move_to(b.len(), false);
         let menu = Completion::detect(&b, &names).unwrap();
         assert_eq!(menu.items[0].text, first);
         menu.accept(&mut b, 4, 0, &mut None);
         assert_eq!(b.rope().to_string(), result);
     }
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "\\cite{souza");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "\\cite{souza");
     b.move_to(b.len(), false);
     assert!(Completion::wants_names(&b) && Completion::detect(&b, &names).is_none());
 }

@@ -75,7 +75,7 @@ impl Texterm {
                 is_open,
             )));
         }
-        if self.active().kind == BufferKind::Tex {
+        if self.active().kind == BufferKind::Document {
             top.extend([
                 None,
                 insert("symbols", keymap::Tool::Symbols),
@@ -156,7 +156,7 @@ impl Texterm {
         }
         let chosen = std::cell::Cell::new(None);
         let mut recipe = None;
-        let is_tex = self.active().kind == BufferKind::Tex;
+        let is_tex = self.active().kind == BufferKind::Document;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             ui.add_space(ui::window_controls::width(c) + 6.);
@@ -350,7 +350,7 @@ impl Texterm {
                 item(ui, "UTF-8", None);
             }
             item(ui, &self.mode_name(), Some(Action::SetVim(!is_vim)));
-            if buffer.kind == BufferKind::Tex {
+            if buffer.kind == BufferKind::Document {
                 let workflow = if c.inline_preview {
                     &s.toggle_preview
                 } else {

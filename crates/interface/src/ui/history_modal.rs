@@ -647,7 +647,11 @@ mod tests {
             output.textures_delta.clear();
             assert_eq!(timeline.file, "main.tex");
         }
-        let mut buffers = [DocumentBuffer::new(Some(file), BufferKind::Tex, "ç ã é 🦀")];
+        let mut buffers = [DocumentBuffer::new(
+            Some(file),
+            BufferKind::Document,
+            "ç ã é 🦀",
+        )];
         buffers[0].dirty = true;
         assert_eq!(
             timeline.preview(&buffers).unwrap().current,

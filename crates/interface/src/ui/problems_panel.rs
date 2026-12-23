@@ -381,7 +381,11 @@ fn diagnostic_click_nested_unicode() {
         .expect("click selects nested file");
     let path = d.target(Some(std::path::Path::new("book/main.tex")));
     assert_eq!(path, Some("book/sub/a.tex".into()));
-    let b = DocumentBuffer::new(path, crate::editor::buffer::BufferKind::Tex, "🙂\r\nçãé");
+    let b = DocumentBuffer::new(
+        path,
+        crate::editor::buffer::BufferKind::Document,
+        "🙂\r\nçãé",
+    );
     assert_eq!(b.rope().char(d.position(&b)), 'é');
     let mut warning = d;
     warning.warning = true;

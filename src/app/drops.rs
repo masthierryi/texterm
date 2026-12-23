@@ -64,7 +64,7 @@ impl Texterm {
             return;
         }
         let root = crate::editor::clipboard_image::image_root(self.active(), &self.project);
-        let Some(root) = root.filter(|_| self.active().kind == BufferKind::Tex) else {
+        let Some(root) = root.filter(|_| self.active().kind == BufferKind::Document) else {
             self.notices = Some(self.strings.need_path.clone());
             return;
         };

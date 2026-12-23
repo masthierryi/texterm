@@ -175,7 +175,7 @@ impl Find {
 fn finds_in_both_directions_whatever_the_case() {
     use crate::editor::buffer::BufferKind;
     let text = "Ação 🙂 ação\nAÇÃO acao";
-    let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
+    let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
     let mut find = Find {
         query: "ação".into(),
         ..Default::default()

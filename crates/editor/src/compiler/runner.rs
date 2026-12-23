@@ -3,6 +3,7 @@ use super::diagnostics;
 use crate::config::{CompileStep, Config, RecipeOption};
 use crate::editor::linter::Diagnostic;
 use crate::files::{folders::project_hash, sha256_hex};
+use crate::format::Format;
 mod bibliography;
 mod distribution;
 use distribution::{Packages, Tools};
@@ -164,6 +165,10 @@ pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
     let cache = build_directory(main)?;
     if cache.try_exists()? {
         fs::remove_dir_all(cache)?;
+    }
+    if Format::of(main) != Format::Latex {
+        // Only TeX leaves files beside the document: a `.log` there is not ours.
+        return Ok(());
     }
     let parent = main
         .parent()
@@ -1008,7 +1013,7 @@ fn publish(
             "The compiler left an incomplete PDF",
         )
     })?;
-    if publication.has_no_map && crate::project::markup(&cache.source).is_none() {
+    if publication.has_no_map && Format::of(&cache.source) == Format::Latex {
         emit(Progress::Line(
             "[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone.".into(),
         ));
@@ -1050,7 +1055,13 @@ fn build(
     if options.contains(&RecipeOption::Draft) {
         job.mode = BuildMode::Draft;
     }
-    let steps = build_steps(&job, config, strings)?;
+    // Recipes are of LaTeX: the other formats have one program each.
+    let format = Format::of(&cache.source);
+    let steps = if format == Format::Latex {
+        build_steps(&job, config, strings)?
+    } else {
+        &[]
+    };
     if cache.tools.hosted {
         // Never load project-side TeX policy overrides or arbitrary helper
         // commands on behalf of a collaborator.
@@ -1112,8 +1123,9 @@ fn run_steps(
     packages: &mut Packages,
     control: &Control,
 ) -> io::Result<bool> {
-    if let Some(kind) = crate::project::markup(&cache.source) {
-        return markup::build(kind, cache, steps, emit, control);
+    let format = Format::of(&cache.source);
+    if format != Format::Latex {
+        return markup::build(format, cache, config, emit, control);
     }
     let optimized = config
         .selected_recipe()
@@ -1347,7 +1359,7 @@ fn run_steps(
 
 #[cfg(test)]
 mod engine_matrix;
-mod markup;
+pub mod markup;
 mod preamble;
 
 #[cfg(any(test, feature = "testing"))]
@@ -1528,7 +1540,13 @@ pub fn start(
             ctx.request_repaint();
         };
         let started = std::time::Instant::now();
-        super::detect::settle(&mut config, &cache.source);
+        let format = Format::of(&cache.source);
+        let recipe = if format == Format::Latex {
+            super::detect::settle(&mut config, &cache.source);
+            format!("recipe={}", config.selected_recipe().name)
+        } else {
+            format!("format={}", format.name())
+        };
         let outcome =
             if let Some(_lease) = Lease::acquire(cache.root.as_deref().unwrap_or(&cache.source)) {
                 controlled(&control, &cache, &config, &emit)
@@ -1545,8 +1563,7 @@ pub fn start(
             "failed"
         };
         let line = format!(
-            "recipe={} trigger={trigger} outcome={status} elapsed={:.3}s",
-            config.selected_recipe().name,
+            "{recipe} trigger={trigger} outcome={status} elapsed={:.3}s",
             started.elapsed().as_secs_f64()
         );
         eprintln!("{line}");

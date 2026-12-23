@@ -4,7 +4,7 @@ use crate::snippets::store::SnippetStore;
 use yrs::{GetString, Map};
 
 fn writer(raw: &str) -> DocumentBuffer {
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, raw);
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, raw);
     FileDoc::from_disk_seed(&b).attach(&mut b).unwrap();
     b
 }
@@ -75,7 +75,7 @@ fn diff(from: &DocumentBuffer, to: &DocumentBuffer) -> FileUpdate {
 }
 
 fn peer(source: &DocumentBuffer) -> DocumentBuffer {
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
     let src = file(source);
     FileDoc::empty_for_client(src.file_id().clone(), src.line_ending())
         .attach(&mut b)
@@ -178,7 +178,7 @@ fn byte_offsets_at_every_scalar_boundary() {
 #[test]
 fn bom_stays_outside_lf_coordinates_during_remote_replacements() {
     let mut a = writer("\u{feff}ç\r\n👩‍💻");
-    let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
     FileDoc::empty_for_client(file(&a).file_id().clone(), LineEnding::Crlf)
         .attach(&mut b)
         .unwrap();

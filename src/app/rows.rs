@@ -114,7 +114,7 @@ fn a_wrapped_line_is_walked_row_by_row() {
         if !found.is_empty() {
             return;
         }
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, text);
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
         let view = Projection::new(&mut buffer);
         let font = FontId::monospace(12.);
         let width = ui.fonts_mut(|f| f.glyph_width(&font, 'a')) * 14.;

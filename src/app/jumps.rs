@@ -234,7 +234,7 @@ fn word_jumps_both_ways_through_the_compiled_map() -> io::Result<()> {
         None,
         false,
     );
-    app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Tex)?;
+    app.buffers[0] = DocumentBuffer::open(main.clone(), BufferKind::Document)?;
     app.sync_forward(main.clone(), 9);
     assert!(app.pdf.as_ref().unwrap().sync_message.is_none());
     let bounds = Rect::from_min_size(pos2(170., 125.), vec2(30., 10.));

@@ -38,7 +38,7 @@ impl Spelling {
 
     pub fn update(&mut self, ctx: &Context, config: &Config, buffer: &DocumentBuffer) {
         // Logs and data files are not prose.
-        let is_prose = buffer.kind == BufferKind::Tex
+        let is_prose = buffer.kind == BufferKind::Document
             && buffer
                 .path
                 .as_deref()

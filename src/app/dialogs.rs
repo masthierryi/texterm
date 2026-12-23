@@ -80,7 +80,7 @@ impl Texterm {
                 });
                 if self.buffers.is_empty() {
                     self.buffers
-                        .push(DocumentBuffer::new(None, BufferKind::Tex, ""));
+                        .push(DocumentBuffer::new(None, BufferKind::Document, ""));
                 }
                 self.project.global(&mut self.config);
                 self.project = Project::default();
@@ -137,15 +137,14 @@ impl Texterm {
                         }
                         return;
                     }
-                    let result =
-                        if let Some(index) = self.buffers.iter().position(|b| {
-                            b.kind == BufferKind::Tex && b.path.as_ref() == Some(&path)
-                        }) && index > 0
-                        {
-                            Ok(self.buffers.remove(index))
-                        } else {
-                            DocumentBuffer::open(path, BufferKind::Tex)
-                        };
+                    let result = if let Some(index) = self.buffers.iter().position(|b| {
+                        b.kind == BufferKind::Document && b.path.as_ref() == Some(&path)
+                    }) && index > 0
+                    {
+                        Ok(self.buffers.remove(index))
+                    } else {
+                        DocumentBuffer::open(path, BufferKind::Document)
+                    };
                     match result {
                         Ok(buffer) => {
                             if !self.discard_images(0) {
@@ -178,14 +177,14 @@ impl Texterm {
                 if self.active > 0 {
                     self.buffers.remove(self.active);
                 } else if let Some(index) =
-                    (1..self.buffers.len()).find(|&i| self.buffers[i].kind == BufferKind::Tex)
+                    (1..self.buffers.len()).find(|&i| self.buffers[i].kind == BufferKind::Document)
                 {
                     self.buffers.swap_remove(0);
                     if index < self.buffers.len() {
                         self.buffers.swap(0, index);
                     }
                 } else {
-                    self.buffers[0] = DocumentBuffer::new(None, BufferKind::Tex, "");
+                    self.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "");
                 }
                 self.switch(0);
             }

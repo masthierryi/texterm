@@ -324,7 +324,7 @@ mod tests {
         let text = "\\section{Só na tela}";
         let buffers = [DocumentBuffer::new(
             Some(root.join("main.tex")),
-            BufferKind::Tex,
+            BufferKind::Document,
             text,
         )];
         let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();

@@ -630,7 +630,7 @@ pub fn format(
         buffer.smart_reindent(range, config.indent_width);
         return None;
     }
-    if buffer.kind != BufferKind::Tex {
+    if buffer.kind != BufferKind::Document {
         return None;
     }
     let has_selection = !selected.is_empty();
@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn double_click_takes_the_whole_word() {
-        let b = DocumentBuffer::new(None, BufferKind::Tex, "da ação, \\textbf{🙂x}\n");
+        let b = DocumentBuffer::new(None, BufferKind::Document, "da ação, \\textbf{🙂x}\n");
         let word = |at| b.rope().slice(word_around(&b, at)).to_string();
         for (at, expected) in [
             (0, "da"),
@@ -824,7 +824,7 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         let mut handler = StandardKeyHandler::default();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "um\n  dois ç\ntrês 🙂");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "um\n  dois ç\ntrês 🙂");
         b.move_to(8, false);
         let home = key(Key::Home);
         handler.handle(&home, &mut b, &config);
@@ -861,7 +861,7 @@ mod tests {
             ("R🙂", "🙂 ã é 🙂\r\nfim"),
             ("yyP", "ç ã é 🙂\r\nç ã é 🙂\r\nfim"),
         ] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nfim");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\nfim");
             let changes = b.trace_mutations();
             let mut vim = VimKeyHandler::default();
             vim.handle(&Event::Text(keys.into()), &mut b, &config);
@@ -869,7 +869,7 @@ mod tests {
             assert_eq!(changes.try_recv().unwrap().0, LocalUser);
             assert!(changes.try_recv().is_err());
         }
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂");
         let changes = b.trace_mutations();
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("dw".into()), &mut b, &config);
@@ -883,7 +883,7 @@ mod tests {
 
     #[test]
     fn paste_ime_cut_and_delete_emit_lf_scalar_ranges() {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 🙂\r\nfim");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂\r\nfim");
         let mut handler = StandardKeyHandler::default();
         let c = Config::default();
         let changes = b.trace_mutations();
@@ -926,7 +926,7 @@ mod tests {
             ("daw", 1, "two"),
             ("ciw", 5, "one "),
         ] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "one two");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "one two");
             b.move_to(cursor, false);
             let mut vim = VimKeyHandler::default();
             vim.handle(&Event::Text(op.into()), &mut b, &config);
@@ -940,7 +940,7 @@ mod tests {
             ("[one]", "ya[", "[one]"),
             ("(x(y))", "yi(", "x(y)"),
         ] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, text);
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
             b.move_to(1, false);
             let mut vim = VimKeyHandler::default();
             vim.handle(&Event::Text(keys.into()), &mut b, &config);
@@ -952,7 +952,7 @@ mod tests {
                 format!("{}{expected}{}", &text[..1], &text[1..])
             );
         }
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "one\r\ntwo three");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "one\r\ntwo three");
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("yyjP".into()), &mut b, &config);
         assert_eq!(b.rope().to_string(), "one\r\none\r\ntwo three");
@@ -966,7 +966,7 @@ mod tests {
     fn vim_pending_commands_clear_on_completion_and_escape() {
         let config = Config::default();
         let mut vim = VimKeyHandler::default();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "one two three");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "one two three");
         let escape = Event::Key {
             key: Key::Escape,
             pressed: true,
@@ -1002,7 +1002,7 @@ mod tests {
                     let text = format!(
                         "{quote}first{quote} then {quote}second{quote}\n{quote}third{quote}"
                     );
-                    let mut b = DocumentBuffer::new(None, BufferKind::Tex, &text);
+                    let mut b = DocumentBuffer::new(None, BufferKind::Document, &text);
                     b.move_to(9, false);
                     let outcome = vim.handle(
                         &Event::Text(format!("\"a{op}{scope}{quote}")),
@@ -1043,8 +1043,11 @@ mod tests {
                 for tail in ["", "continua"] {
                     let right = format!("{tail}{nl}{indent}\\item next{nl}\\end{{{env}}}");
                     for shift in [false, true] {
-                        let mut b =
-                            DocumentBuffer::new(None, BufferKind::Tex, &format!("{left}{right}"));
+                        let mut b = DocumentBuffer::new(
+                            None,
+                            BufferKind::Document,
+                            &format!("{left}{right}"),
+                        );
                         b.move_to(left.chars().count(), false);
                         let config = Config {
                             inline_preview,
@@ -1076,7 +1079,7 @@ mod tests {
     #[test]
     fn repeated_history_shortcuts() {
         let keys = crate::keybinds::Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         for s in ["ç", "ã", "é", "🙂"] {
             b.replace(b.len()..b.len(), s);
         }
@@ -1110,7 +1113,7 @@ mod tests {
         };
         let mut vim = VimKeyHandler::default();
         let mut standard = StandardKeyHandler::default();
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "abc");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "abc");
         vim.handle(&key(None, false), &mut b, &config);
         assert!(vim.inserting());
         for handler in [&mut vim as &mut dyn KeyHandler, &mut standard] {
@@ -1149,7 +1152,7 @@ mod tests {
             } else {
                 &mut standard
             };
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "a\r\nword\nc");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "a\r\nword\nc");
             b.move_to(5, false);
             let config = Config::default();
             handler.handle(&key(Key::Home, Modifiers::SHIFT), &mut b, &config);
@@ -1170,7 +1173,7 @@ mod tests {
             (Action::Italic, r"$\mathit{x}$"),
             (Action::TextColor, r"${\color{red}x}$"),
         ] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "$x$");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "$x$");
             b.move_to(1, false);
             b.move_to(2, true);
             format(&mut b, action, &Default::default());
@@ -1180,7 +1183,7 @@ mod tests {
     #[test]
     fn mouse_selection_operators() {
         for op in ["y", "c", "d", ">"] {
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "abc");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "abc");
             b.move_to(2, true);
             let mut vim = VimKeyHandler::default();
             vim.pointer_selection(&mut b, true);
@@ -1205,7 +1208,7 @@ mod tests {
     }
     #[test]
     fn visual_tab_obeys_snippet_preference() {
-        let mut b = DocumentBuffer::new(None, BufferKind::Tex, "alpha\nbeta");
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, "alpha\nbeta");
         let mut vim = VimKeyHandler::default();
         let mut config = Config::default();
         let tab = Event::Key {
@@ -1230,7 +1233,7 @@ mod tests {
     #[test]
     fn formatting_toggles_with_character_based_selections() {
         let config = Config::default();
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, "α \\beta");
+        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, "α \\beta");
         buffer.move_to(2, false);
         buffer.move_to(buffer.len(), true);
         format(&mut buffer, Action::Bold, &config);
@@ -1246,8 +1249,11 @@ mod tests {
     fn vim_commands_dispatch_and_reindent() {
         let config = Config::default();
         let mut vim = VimKeyHandler::default();
-        let mut buffer =
-            DocumentBuffer::new(None, BufferKind::Tex, "\\begin{align}\nx\n\\end{align}");
+        let mut buffer = DocumentBuffer::new(
+            None,
+            BufferKind::Document,
+            "\\begin{align}\nx\n\\end{align}",
+        );
         for command in ["g", "g", "=", "G", ":settings"] {
             vim.handle(&Event::Text(command.into()), &mut buffer, &config);
         }
@@ -1273,7 +1279,7 @@ mod tests {
 fn smart_indent_tidies_a_bibliography() {
     let text = "@book{a,year=1984,\r\nauthor={Ação}}\r\n";
     let path = Some("refs.bib".into());
-    let mut buffer = DocumentBuffer::new(path, BufferKind::Tex, text);
+    let mut buffer = DocumentBuffer::new(path, BufferKind::Document, text);
     format(&mut buffer, Action::SmartIndent, &Config::default());
     let tidy = "@book{a,\r\n  author = {Ação},\r\n  year   = 1984,\r\n}\r\n";
     assert_eq!(buffer.rope().to_string(), tidy);

@@ -135,6 +135,22 @@ log_hide_user = true # changed in the log itself
 active_recipe = "auto" # auto reads the document; or the name of a recipe, or last_used
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
+
+# Typst and Markdown. Each one is a module that can be turned off.
+enable_typst = true
+enable_markdown = true
+markdown_use = "both" # both, pdf (no fast mode) or fast (no PDF)
+typst_program = "" # empty: found by itself; or the program, or its folder
+typst_root = "" # --root; empty: the folder of the project
+typst_font_path = "" # --font-path
+typst_pdf_standard = "" # --pdf-standard, such as a-2b
+typst_features = "" # --features
+pandoc_program = ""
+# What writes the PDF for Pandoc: auto, lualatex, xelatex, pdflatex, typst, weasyprint or wkhtmltopdf
+markdown_engine = "auto"
+markdown_style = "github" # github, academic, or plain (Pandoc's own)
+# Your own: .tex, .typ or .css, whichever the engine above reads, or .yaml with settings of Pandoc
+markdown_style_file = ""
 always_on_top = false
 always_on_top_indicator = "glow"
 project_tree_side = "left"
@@ -533,6 +549,18 @@ pub struct Config {
     pub fast_mode_enabled: bool,
     pub tex_distribution: String,
     pub tex_custom_bin_dir: String,
+    pub enable_typst: bool,
+    pub enable_markdown: bool,
+    pub markdown_use: String,
+    pub typst_program: String,
+    pub typst_root: String,
+    pub typst_font_path: String,
+    pub typst_pdf_standard: String,
+    pub typst_features: String,
+    pub pandoc_program: String,
+    pub markdown_engine: String,
+    pub markdown_style: String,
+    pub markdown_style_file: String,
     pub ai_enabled: bool,
     #[serde(alias = "ai_inline_copilot")]
     pub ghost_text_enabled: bool,
@@ -714,6 +742,18 @@ impl Default for Config {
             fast_mode_enabled: true,
             tex_distribution: "Auto".into(),
             tex_custom_bin_dir: String::new(),
+            enable_typst: true,
+            enable_markdown: true,
+            markdown_use: "both".into(),
+            typst_program: String::new(),
+            typst_root: String::new(),
+            typst_font_path: String::new(),
+            typst_pdf_standard: String::new(),
+            typst_features: String::new(),
+            pandoc_program: String::new(),
+            markdown_engine: "auto".into(),
+            markdown_style: "github".into(),
+            markdown_style_file: String::new(),
             ai_enabled: false,
             ghost_text_enabled: false,
             ai_include_active_context: true,

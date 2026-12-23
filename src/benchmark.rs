@@ -126,7 +126,7 @@ pub fn layout(source: &str, report: bool) {
         editor::heights::HeightMap,
         preview::renderer::{Preview, Style},
     };
-    let mut buffer = DocumentBuffer::new(None, BufferKind::Tex, source);
+    let mut buffer = DocumentBuffer::new(None, BufferKind::Document, source);
     // Leave the final empty line active so the first line can be an outline.
     buffer.move_to(buffer.len(), false);
     let mut view = Projection::new(&mut buffer);

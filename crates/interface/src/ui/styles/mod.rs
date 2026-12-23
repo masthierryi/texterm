@@ -1238,7 +1238,7 @@ fn completion_menu_is_visible_in_local_and_shared_buffers() {
                 ..Default::default()
             };
             apply(&ctx, &c, egui::FontFamily::Monospace);
-            let mut b = DocumentBuffer::new(None, BufferKind::Tex, "ç ã é 😀\r\n\\begin{doc}");
+            let mut b = DocumentBuffer::new(None, BufferKind::Document, "ç ã é 😀\r\n\\begin{doc}");
             if shared {
                 b.seed_shared_text("secondary").unwrap();
             }
