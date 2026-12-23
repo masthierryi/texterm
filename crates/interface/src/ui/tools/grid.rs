@@ -460,7 +460,13 @@ impl Table {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("Table cells"))
         });
+        let size = (self.cells.len(), self.columns.len());
         self.point(ui, &response, &places);
+        if size != (self.cells.len(), self.columns.len()) {
+            // `places` has no room for the new row or column: measure again.
+            ui.ctx().request_discard("the table has another size");
+            return;
+        }
         if std::mem::take(&mut self.wants_focus) && self.typing.is_none() {
             response.request_focus();
         }
@@ -934,6 +940,65 @@ mod tests {
         assert_eq!(table.copy(), "a\té\nb\t🙂");
         // Text that only starts bold is not all bold.
         assert_eq!(wrapped("\\textbf{a} b", "\\textbf"), None);
+    }
+
+    #[test]
+    fn the_plus_signs_and_the_menu_keep_the_grid_on_the_screen() {
+        let mut table = Table::open("");
+        let ctx = egui::Context::default();
+        let mut math = MathCache::default();
+        let config = Config::default();
+        let mut frame = |table: &mut Table, events| {
+            let mut size = Vec2::ZERO;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                size = table
+                    .places(ui, &egui::TextStyle::Body.resolve(ui.style()))
+                    .1;
+                table.grid(ui, &config, &mut math);
+            });
+            output.textures_delta.clear();
+            size
+        };
+        let press = |at, pressed| {
+            vec![
+                Event::PointerMoved(at),
+                Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        for count in 1..4 {
+            for is_column in [true, false] {
+                let size = frame(&mut table, vec![]);
+                let middle = size * 0.5;
+                let at = if is_column {
+                    pos2(size.x - PLUS * 0.5, middle.y)
+                } else {
+                    pos2(middle.x, size.y - PLUS * 0.5)
+                };
+                frame(&mut table, press(at, true));
+                frame(&mut table, press(at, false));
+            }
+            let size = (table.cells.len(), table.columns.len());
+            assert_eq!(size, (3 + count, 3 + count));
+        }
+        press_undo(&mut table, 6);
+        frame(&mut table, vec![]);
+        assert_eq!((table.cells.len(), table.columns.len()), (3, 3));
+    }
+
+    fn press_undo(table: &mut Table, times: usize) {
+        for _ in 0..times {
+            press(table, Key::Z, Modifiers::COMMAND);
+        }
     }
 
     #[test]

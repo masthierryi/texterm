@@ -850,10 +850,10 @@ impl Table {
             ui.separator();
             for (name, tip) in [
                 ("Identity", "Ones in the diagonal, zeros in the rest"),
-                ("Zeros", "Zeros in the empty cells"),
+                ("Zeros", "Zeros in the selected cells, or in all of them"),
                 (
                     "a_ij",
-                    "A letter with the row and the column in every empty cell",
+                    "A letter with the row and the column in the selected cells, or in all of them",
                 ),
             ] {
                 let button = widgets::tool_text(ui, &config, name).on_hover_text(tr(tip));
@@ -877,16 +877,19 @@ impl Table {
         }
     }
 
+    /// Fills the selected cells, or all of them when only one is selected.
     fn fill(&mut self, name: &str) {
         self.leave(false);
         self.keep();
-        for (r, row) in self.cells.iter_mut().enumerate() {
-            for (c, cell) in row.iter_mut().enumerate() {
-                if name != "Identity" && !cell.text.trim().is_empty() {
-                    continue;
-                }
-                cell.text = match name {
-                    "Identity" if r == c => "1".into(),
+        let (mut rows, mut columns) = self.area();
+        if rows.clone().count() * columns.clone().count() == 1 {
+            (rows, columns) = (0..=self.cells.len() - 1, 0..=self.columns.len() - 1);
+        }
+        let (top, left) = (*rows.start(), *columns.start());
+        for r in rows {
+            for c in columns.clone() {
+                self.cells[r][c].text = match name {
+                    "Identity" if r - top == c - left => "1".into(),
                     "Identity" | "Zeros" => "0".into(),
                     _ => format!("a_{{{}{}}}", r + 1, c + 1),
                 };
@@ -1033,6 +1036,24 @@ mod tests {
             assert_eq!(Table::open(&written.text).cells, table.cells);
             assert_eq!(written.text.contains("\\cline{2-3}"), lines == Lines::All);
         }
+    }
+
+    #[test]
+    fn a_matrix_fills_again_over_what_it_had() {
+        let mut table = Table::new(2, 2);
+        table.mode = Mode::Matrix(0);
+        for (name, text) in [
+            ("Identity", ["1", "0"]),
+            ("Zeros", ["0", "0"]),
+            ("a_ij", ["a_{11}", "a_{12}"]),
+        ] {
+            table.fill(name);
+            assert_eq!([&*table.cells[0][0].text, &*table.cells[0][1].text], text);
+        }
+        table.selected = [(1, 0), (1, 1)];
+        table.fill("Zeros");
+        assert_eq!(table.cells[0][0].text, "a_{11}");
+        assert_eq!(table.cells[1][1].text, "0");
     }
 
     #[test]

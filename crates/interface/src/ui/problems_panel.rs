@@ -114,11 +114,7 @@ pub fn panel(
         .id_salt(("issues", *compiler))
         .show(ui, |ui| {
             if *compiler {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&*log).monospace())
-                        .extend()
-                        .selectable(true),
-                );
+                output_text(ui, &log, config);
             } else if items.is_empty() {
                 ui.label(&s.clean);
             } else {
@@ -173,6 +169,61 @@ pub fn panel(
             }
         });
     (close, selected)
+}
+
+/// The log as a text field that nobody writes in: it selects, copies with
+/// Ctrl+C and has its own menu, like any other text.
+fn output_text(ui: &mut Ui, log: &str, config: &crate::config::Config) {
+    use egui::{Id, TextEdit, text::LayoutJob};
+    let id = Id::new("compiler_output");
+    let color = crate::theme::palette(config).fg;
+    let font = egui::FontId::monospace(config.ui_font_size);
+    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _width: f32| {
+        let text = text.as_str().to_owned();
+        let job = LayoutJob::simple(text, font.clone(), color, f32::INFINITY);
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let selection = |ui: &Ui| TextEdit::load_state(ui.ctx(), id)?.cursor.char_range();
+    let before = selection(ui);
+    let mut text = log;
+    let field = TextEdit::multiline(&mut text)
+        .id(id)
+        .frame(egui::Frame::NONE)
+        .desired_width(ui.available_width())
+        .clip_text(false)
+        .layouter(&mut layouter)
+        .show(ui)
+        .response
+        .response;
+    let select = |ui: &Ui, range| {
+        let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(range);
+        state.store(ui.ctx(), id);
+    };
+    // The right button opens the menu and leaves the selection as it was.
+    if field.contains_pointer() && ui.input(|i| i.pointer.secondary_down()) {
+        select(ui, before);
+    }
+    field.context_menu(|ui| {
+        let chosen = selection(ui).filter(|range| !range.is_empty());
+        let (copy, all) = (tr("Copy"), tr("Select all"));
+        ui.set_min_width(widgets::row_width(ui, all, "Ctrl+A"));
+        ui.add_enabled_ui(chosen.is_some(), |ui| {
+            if widgets::row(ui, copy, "Ctrl+C", None).clicked()
+                && let Some(range) = chosen
+            {
+                ui.ctx().copy_text(range.slice_str(log).to_owned());
+                ui.close();
+            }
+        });
+        if widgets::row(ui, all, "Ctrl+A", None).clicked() {
+            use egui::text::{CCursor, CCursorRange};
+            let end = CCursor::new(log.chars().count());
+            select(ui, Some(CCursorRange::two(CCursor::default(), end)));
+            field.request_focus();
+            ui.close();
+        }
+    });
 }
 
 pub fn paint(
