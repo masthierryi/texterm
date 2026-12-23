@@ -959,7 +959,7 @@ mod tests {
         assert_eq!(alignments, [ColAlign::Center, ColAlign::Left]);
         assert_eq!(rows.len(), 5);
         let lines = ["> [!WARNING]", "> Cuidado", ">", "> com isto"];
-        assert_eq!(blocks(&lines), [0..4]);
+        assert_eq!(blocks(&lines), vec![0..4; 1]);
         let Kind::Boxed { quote, title, body } = kind(&lines, 0, &Notes::new()) else {
             panic!();
         };

@@ -266,7 +266,6 @@ impl DocumentBuffer {
         self.line_ending
     }
 
-    #[expect(clippy::len_without_is_empty, reason = "nothing asks for it")]
     /// The language it is written in. Configuration files have none.
     pub fn format(&self) -> Format {
         match (&self.kind, &self.path) {
@@ -278,6 +277,7 @@ impl DocumentBuffer {
     pub fn is_latex(&self) -> bool {
         self.format() == Format::Latex
     }
+    #[expect(clippy::len_without_is_empty, reason = "nothing asks for it")]
     pub fn len(&self) -> usize {
         self.rope.len_chars()
     }
