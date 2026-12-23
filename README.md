@@ -12,7 +12,11 @@
   <a href="#platform-status"><img src="https://img.shields.io/badge/Linux%20%7C%20macOS-experimental-lightgrey.svg" alt="Linux/macOS experimental"></a>
 </p>
 
-texterm is a native Rust editor for LaTeX, Typst and Markdown, made for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
+
+> [!WARNING] 
+> The program is undergoing a major change to its core code locally; please refrain from submitting PR or commits until this notice is removed. Thx.
+
+texterm is a native Rust LaTeX editor for daily writing — from a full thesis to a quick note. It combines an in-place **Fast Mode** preview for math and document structure, an embedded PDF viewer with bidirectional word-level improved (V2) **SyncTeX**, out-of-source builds that keep your project folder clean, optional modal editing with **UltiSnips** (castel.dev-style), and local version history in a single desktop binary.
 
 It is not a browser clone of Overleaf: it is local-first, and low-chrome, aiming for the clean feel of a hyprland neovim+zathura setup without giving up a real ultra customizable GUI.
 
