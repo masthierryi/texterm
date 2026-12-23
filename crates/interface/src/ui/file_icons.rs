@@ -16,6 +16,7 @@ pub enum Kind {
     Image,
     Vector,
     Markdown,
+    Typst,
     Text,
     Config,
     Code,
@@ -50,6 +51,7 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
             Kind::Image
         }
         "svg" | "eps" | "ps" | "ai" | "emf" | "wmf" => Kind::Vector,
+        "typ" => Kind::Typst,
         "md" | "markdown" | "rst" | "org" | "adoc" => Kind::Markdown,
         "txt" | "text" | "csv" | "tsv" | "dat" => Kind::Text,
         "toml" | "yaml" | "yml" | "json" | "ini" | "cfg" | "conf" | "xml" | "latexmkrc" => {
@@ -87,6 +89,7 @@ fn tint(kind: Kind, p: Palette) -> Color32 {
         Kind::Image => p.string,
         Kind::Vector => p.math,
         Kind::Markdown => p.accent,
+        Kind::Typst => p.string,
         Kind::Text => p.comment,
         Kind::Config => p.number,
         Kind::Code => p.brace,
@@ -107,6 +110,7 @@ fn badge(s: &Strings, kind: Kind) -> &str {
         Kind::Image => &s.badge_image,
         Kind::Vector => &s.badge_vector,
         Kind::Markdown => &s.badge_markdown,
+        Kind::Typst => &s.badge_typst,
         Kind::Text => &s.badge_text,
         Kind::Config => &s.badge_config,
         Kind::Code => &s.badge_code,
@@ -127,6 +131,7 @@ fn symbol(s: &Strings, kind: Kind) -> &str {
         Kind::Image => &s.icon_image,
         Kind::Vector => &s.icon_vector,
         Kind::Markdown => &s.icon_markdown,
+        Kind::Typst => &s.icon_typst,
         Kind::Text => &s.icon_text,
         Kind::Config => &s.icon_config,
         Kind::Code => &s.icon_code,
@@ -275,6 +280,7 @@ fn vector(painter: &Painter, o: Pos2, kind: Kind, color: Color32, s: &Strings) {
                 Kind::Bib => letter(&s.icon_bib),
                 Kind::Pdf => letter(&s.icon_pdf),
                 Kind::Markdown => letter(&s.icon_markdown),
+                Kind::Typst => letter(&s.icon_typst),
                 Kind::Text => {
                     for y in [7., 9.5, 12.] {
                         painter.hline(o.x + 5.0..=o.x + 11., o.y + y, Stroke::new(1., color));
@@ -327,6 +333,7 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     assert_eq!(k("figure.jpeg"), Kind::Image);
     assert_eq!(k("plot.svg"), Kind::Vector);
     assert_eq!(k("README.md"), Kind::Markdown);
+    assert_eq!(k("ação.typ"), Kind::Typst);
     assert_eq!(k("data.csv"), Kind::Text);
     assert_eq!(k("latexmkrc"), Kind::Config);
     assert_eq!(k("Makefile"), Kind::Config);

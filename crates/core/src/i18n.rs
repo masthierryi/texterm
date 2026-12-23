@@ -272,6 +272,7 @@ interface_texts! {
     icons_ascii = "Terminal badges";
     icons_symbols = "Symbols";
     icon_markdown = "M";
+    icon_typst = "t";
     icon_text = "\u{2261}";
     icon_config = "\u{2254}";
     icon_code = "\u{03bb}";
@@ -286,6 +287,7 @@ interface_texts! {
     badge_image = "img";
     badge_vector = "svg";
     badge_markdown = "md";
+    badge_typst = "typ";
     badge_text = "txt";
     badge_config = "cfg";
     badge_code = "src";
