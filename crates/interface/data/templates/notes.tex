@@ -1,0 +1,28 @@
+% name: Class notes
+% about: Numbered definitions, theorems and proofs.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{hyperref}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}[definition]{Example}
+\theoremstyle{plain}
+\newtheorem{theorem}[definition]{Theorem}
+
+\title{Subject}
+\author{Your name}
+
+\begin{document}
+\maketitle
+\section{First class}
+\begin{definition}
+  A number is \emph{even} when it is a multiple of $2$.
+\end{definition}
+\begin{theorem}
+  The sum of two even numbers is even.
+\end{theorem}
+\begin{proof}
+  $2a + 2b = 2(a + b)$.
+\end{proof}
+\end{document}

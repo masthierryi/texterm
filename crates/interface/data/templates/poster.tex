@@ -1,0 +1,29 @@
+% name: Poster
+% about: A1 poster in three columns, without extra classes.
+\documentclass{article}
+\usepackage[paperwidth=59.4cm,paperheight=84.1cm,margin=2.5cm]{geometry}
+\usepackage{anyfontsize,graphicx,multicol,titlesec,xcolor}
+\pagestyle{empty}
+\setlength{\columnsep}{2cm}
+\setlength{\parindent}{0pt}
+\definecolor{accent}{HTML}{1F5F8B}
+\titleformat{\section}{\fontsize{44}{52}\selectfont\bfseries\color{accent}}{}{0pt}{}
+
+\begin{document}
+{\fontsize{88}{100}\selectfont\bfseries\color{accent} Title of the poster\par}
+\vspace{1cm}
+{\fontsize{40}{48}\selectfont Your name, University\par}
+\vspace{1.5cm}
+\fontsize{30}{40}\selectfont
+\begin{multicols}{3}
+\section{Problem}
+Two or three sentences.
+
+\section{Method}
+Prefer a figure to a paragraph.
+
+\section{Results}
+
+\section{Conclusion}
+\end{multicols}
+\end{document}

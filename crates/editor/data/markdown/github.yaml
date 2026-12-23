@@ -1,0 +1,6 @@
+# Style "GitHub": what the document says in its own header comes first.
+papersize: a4
+fontsize: 11pt
+colorlinks: true
+linkcolor: RoyalBlue
+urlcolor: RoyalBlue

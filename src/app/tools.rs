@@ -1,0 +1,334 @@
+//! The Insert menu, and the names autocomplete offers.
+use super::*;
+use crate::{
+    bibtex,
+    editor::keymap::Tool,
+    integrations::{background, references::add_to},
+    latex::{enclosing, has_package, package_position},
+    names::Names,
+    preview::math::MathCache,
+    ui::tools::{Answer, Desk, Insertion, Panel},
+};
+use std::{ops::Range, sync::mpsc::Receiver, time::Instant};
+
+#[derive(Default)]
+pub(super) struct Tools {
+    pub panel: Option<Box<dyn Panel>>,
+    pub math: MathCache,
+    pub names: Names,
+    references: Vec<bibtex::Entry>,
+    reading: Option<Receiver<(Names, Vec<bibtex::Entry>)>>,
+    read_at: Option<Instant>,
+    /// A folder just made from a template, waiting to be opened.
+    pub new_project: Option<PathBuf>,
+}
+
+/// Names are read again when needed after this long.
+const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Texterm {
+    /// Reads labels, citations and commands of the whole project in a thread.
+    /// Text not saved yet counts.
+    pub(super) fn read_names(&mut self, ctx: &Context) {
+        let is_fresh = self.tools.read_at.is_some_and(|at| at.elapsed() < FRESH);
+        if is_fresh || self.tools.reading.is_some() {
+            return;
+        }
+        self.tools.read_at = Some(Instant::now());
+        let open: Vec<_> = self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| b.path.is_some() || *i == self.active)
+            .map(|(_, b)| (b.path.clone().unwrap_or_default(), b.rope().clone()))
+            .collect();
+        let root = self.project.project_root.clone();
+        let base = self
+            .build_path()
+            .and_then(|main| Some(main.parent()?.to_owned()));
+        let entries = self.project.entries.clone();
+        self.tools.reading = Some(background(ctx, move || {
+            let mut names = Names::default();
+            let mut references = Vec::new();
+            let mut read = |names: &mut Names, path: &Path, text: &str| {
+                names.read(path, text);
+                if bibliography(path) {
+                    references.extend(bibtex::parse(text));
+                }
+            };
+            for (path, rope) in &open {
+                read(&mut names, path, &rope.to_string());
+            }
+            for path in &entries {
+                let is_open = open.iter().any(|(p, _)| p == path);
+                let has_names = crate::project::compiles(path) || bibliography(path);
+                if has_names
+                    && !is_open
+                    && let Ok(text) = fs::read_to_string(path)
+                {
+                    read(&mut names, path, &text);
+                }
+                let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
+                let is_picture = ["png", "jpg", "jpeg", "pdf", "eps", "svg"]
+                    .iter()
+                    .any(|e| extension == *e);
+                let base = base.as_deref().or(root.as_deref());
+                if (is_picture || has_names)
+                    && let Some(short) = base.and_then(|base| path.strip_prefix(base).ok())
+                {
+                    let short = short.to_string_lossy().replace('\\', "/");
+                    names.add_file(short.strip_suffix(".tex").unwrap_or(&short));
+                }
+            }
+            names.finish();
+            (names, references)
+        }));
+    }
+
+    pub(super) fn poll_names(&mut self) {
+        let done = self
+            .tools
+            .reading
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some((names, references)) = done {
+            self.tools.reading = None;
+            self.tools.names = names;
+            self.tools.references = references;
+            let buffer = &self.buffers[self.active];
+            if self.completion.is_none()
+                && crate::editor::autocomplete::Completion::wants_names(buffer)
+            {
+                self.completion =
+                    crate::editor::autocomplete::Completion::detect(buffer, &self.tools.names);
+            }
+        }
+    }
+
+    /// Opens the file or folder given on the command line.
+    pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
+        self.hints = false;
+        self.focus_editor = true;
+        if path.is_dir() {
+            self.open_folder(path, false);
+        } else {
+            self.switch_file = Some(path);
+            self.finish(Pending::Open, ctx);
+        }
+    }
+
+    pub(super) fn open_tool(&mut self, tool: Tool, ctx: &Context) {
+        self.completion = None;
+        let buffer = &mut self.buffers[self.active];
+        let format = match buffer.kind {
+            BufferKind::Document => buffer.format(),
+            _ => Format::Latex,
+        };
+        // With nothing selected, the table or equation around the cursor opens.
+        if buffer.selected().is_empty() && matches!(tool, Tool::Table | Tool::Equation) {
+            let text = buffer.rope().to_string();
+            let at = buffer.rope().char_to_byte(buffer.cursor);
+            let outer = match tool {
+                Tool::Table => ui::tools::table_around(&text, at, format),
+                _ if format != Format::Latex => None,
+                _ => ["equation", "align"]
+                    .iter()
+                    .filter_map(|name| enclosing(&text, at, &[name]))
+                    .max_by_key(Range::len),
+            };
+            if let Some(range) = outer {
+                let to_char = |byte| buffer.rope().byte_to_char(byte);
+                let range = to_char(range.start)..to_char(range.end);
+                buffer.move_to(range.start, false);
+                buffer.move_to(range.end, true);
+            }
+        }
+        let selection = match tool {
+            Tool::Table | Tool::Equation => buffer.rope().slice(buffer.selected()).to_string(),
+            _ => String::new(),
+        };
+        self.tools.read_at = None;
+        self.read_names(ctx);
+        self.tools.panel = Some(ui::tools::open(tool, &selection, format));
+    }
+
+    pub(super) fn tool_dialog(&mut self, ctx: &Context) {
+        let Some(panel) = &mut self.tools.panel else {
+            return;
+        };
+        let mut config = self.config.clone();
+        let answer = panel.show(
+            ctx,
+            &mut Desk {
+                config: &mut config,
+                strings: &self.strings,
+                math: &mut self.tools.math,
+                references: &self.tools.references,
+            },
+        );
+        if (&config.zotero_user, &config.zotero_key)
+            != (&self.config.zotero_user, &self.config.zotero_key)
+        {
+            self.persist(config, ctx);
+        }
+        let Some(answer) = answer else { return };
+        if !matches!(answer, Answer::InsertAnother(_) | Answer::Failed(_)) {
+            self.tools.panel = None;
+            self.focus_editor = true;
+        }
+        match answer {
+            Answer::Close => {}
+            Answer::Failed(reason) => self.notices = Some(reason),
+            Answer::Insert(insertion) | Answer::InsertAnother(insertion) => self.insert(insertion),
+            Answer::Cite(entry) => self.cite(entry),
+            Answer::Create(template) => {
+                let Some(folder) = crate::desktop::file_dialog().pick_folder() else {
+                    return;
+                };
+                match template.create(&folder) {
+                    // Opens it as any folder, after asking about unsaved text.
+                    Ok(_) => {
+                        self.tools.new_project = Some(folder);
+                        self.request(Pending::Folder, ctx);
+                    }
+                    Err(error) => self.report(&self.strings.save_error.clone(), &error.to_string()),
+                }
+            }
+        }
+    }
+
+    /// Puts code over the selection, with the packages it needs.
+    pub(super) fn insert(&mut self, insertion: Insertion) {
+        let buffer = &mut self.buffers[self.active];
+        let mut range = buffer.selected();
+        let is_math =
+            crate::editor::syntax::place(buffer, range.start) == crate::editor::syntax::Place::Math;
+        let mut text = insertion.text;
+        let mut cursor = insertion.cursor;
+        if insertion.is_math && !is_math {
+            text = format!("${}$", text.trim_end());
+            cursor = cursor.or(Some(text.chars().count()));
+        }
+        let line = buffer.rope().char_to_line(range.start);
+        let start = buffer.rope().line_to_char(line);
+        let before = buffer.rope().slice(start..range.start).to_string();
+        if text.contains('\n') {
+            let indent: String = before
+                .chars()
+                .take_while(|c| matches!(c, ' ' | '\t'))
+                .collect();
+            text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
+            // A block starts on a line of its own.
+            if !before.trim().is_empty() {
+                text = format!("{}{indent}{text}", buffer.newline());
+            }
+        }
+        range.end = range.end.max(range.start);
+        buffer.replace(range.clone(), &text);
+        let end = cursor.unwrap_or_else(|| text.chars().count());
+        buffer.move_to(range.start + end, false);
+        self.reveal_cursor = true;
+        for package in insertion.packages {
+            self.require_package(package);
+        }
+    }
+
+    /// Adds a `\\usepackage` to the document that has the preamble.
+    fn require_package(&mut self, package: &str) {
+        let has_preamble = |b: &DocumentBuffer| b.rope().to_string().contains("\\documentclass");
+        let main = self.build_path();
+        let index = if has_preamble(&self.buffers[self.active]) {
+            Some(self.active)
+        } else {
+            self.buffers
+                .iter()
+                .position(|b| b.path.is_some() && b.path == main)
+        };
+        let line = format!("\\usepackage{{{package}}}");
+        let Some(index) = index else {
+            let text = main.and_then(|main| fs::read_to_string(main).ok());
+            if text.is_none_or(|text| !has_package(&text, package)) {
+                self.notices = Some(message(tr("Add {line} to the preamble."), "line", &line));
+            }
+            return;
+        };
+        let buffer = &mut self.buffers[index];
+        let text = buffer.rope().to_string();
+        if has_package(&text, package) {
+            return;
+        }
+        let Some(at) = package_position(&text) else {
+            return;
+        };
+        let at = buffer.rope().byte_to_char(at);
+        let line = format!("{line}{}", buffer.newline());
+        let cursor = buffer.cursor
+            + if at <= buffer.cursor {
+                line.chars().count()
+            } else {
+                0
+            };
+        buffer.replace(at..at, &line);
+        buffer.move_to(cursor, false);
+    }
+
+    /// Saves a reference in the project's bibliography and cites it here.
+    pub(super) fn cite(&mut self, entry: bibtex::Entry) {
+        let folder = self
+            .build_path()
+            .and_then(|main| Some(main.parent()?.to_owned()));
+        let known = self
+            .project
+            .entries
+            .iter()
+            .find(|p| bibliography(p))
+            .cloned();
+        let open = self
+            .buffers
+            .iter()
+            .position(|b| b.path.as_deref().is_some_and(bibliography));
+        let path = open.and_then(|i| self.buffers[i].path.clone()).or(known);
+        let Some(path) = path.or_else(|| Some(folder?.join("references.bib"))) else {
+            self.notices = Some(self.strings.need_path.clone());
+            return;
+        };
+        let text = match open {
+            Some(i) => self.buffers[i].rope().to_string(),
+            None => fs::read_to_string(&path).unwrap_or_default(),
+        };
+        let (changed, key) = add_to(&text, entry);
+        if let Some(text) = changed {
+            let written = match open {
+                Some(i) => {
+                    let end = self.buffers[i].len();
+                    self.buffers[i].replace(0..end, &text);
+                    Ok(())
+                }
+                None => crate::files::write_data_file(&path, |file| {
+                    std::io::Write::write_all(file, text.as_bytes())
+                }),
+            };
+            if let Err(error) = written {
+                self.report(&self.strings.save_error.clone(), &error.to_string());
+                return;
+            }
+        }
+        self.tools.read_at = None;
+        let buffer = &self.buffers[self.active];
+        let start = buffer.line_range(buffer.line()).start;
+        let before = buffer.rope().slice(start..buffer.cursor).to_string();
+        let format = buffer.format();
+        let text = crate::editor::pieces::citation(format, &key, &before);
+        self.insert(Insertion {
+            text,
+            ..Default::default()
+        });
+    }
+
+    /// Draws the character of a symbol in the autocomplete list.
+    pub(super) fn draw_sign(math: &mut MathCache, ui: &egui::Ui, area: Rect, character: char) {
+        let text = character.to_string();
+        let size = ui.text_style_height(&egui::TextStyle::Body);
+        ui::tools::paint_formula(ui, math, area.shrink(2.), &text, size, false);
+    }
+}

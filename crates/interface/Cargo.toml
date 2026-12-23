@@ -1,0 +1,38 @@
+[package]
+name = "texterm-interface"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers and temporary folders for the tests of the crates above.
+testing = ["texterm-services/testing"]
+
+[dependencies]
+texterm-services = { path = "../services" }
+dirs.workspace = true
+eframe.workspace = true
+egui.workspace = true
+fontdb.workspace = true
+getrandom.workspace = true
+image.workspace = true
+latex-rust.workspace = true
+pdfium-render.workspace = true
+regex.workspace = true
+resvg.workspace = true
+ropey.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+toml.workspace = true
+sha2.workspace = true
+similar.workspace = true
+serde_json.workspace = true
+unicode-normalization.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+texterm-services = { path = "../services", features = ["testing"] }

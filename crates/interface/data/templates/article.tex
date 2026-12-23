@@ -1,0 +1,35 @@
+% name: Article
+% about: Short paper with abstract, sections, an equation and references.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs}
+\usepackage[backend=biber,style=numeric]{biblatex}
+\usepackage{hyperref}
+\addbibresource{references.bib}
+
+\title{Title of the article}
+\author{Your name}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+One paragraph with the question, the method and the answer.
+\end{abstract}
+
+\section{Introduction}
+Say what the problem is and why it matters \cite{knuth1984texbook}.
+
+\section{Method}
+\begin{equation}\label{eq:first}
+  E = mc^2
+\end{equation}
+
+\section{Results}
+Equation~\eqref{eq:first} is only an example.
+
+\section{Conclusion}
+
+\printbibliography
+\end{document}
