@@ -643,6 +643,7 @@ impl PdfView {
     }
     pub fn navigate(&mut self, source: Option<PathBuf>, target: Destination) {
         self.set_source(source);
+        self.changed = true;
         self.motion = 0.;
         self.menu = None;
         self.pulse = None;

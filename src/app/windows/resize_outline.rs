@@ -95,6 +95,7 @@ impl Outline {
                 scale,
                 release,
                 drag: WindowResize {
+                    viewport: egui::ViewportId::ROOT,
                     outer,
                     inner_size: outer.size(),
                     pointer,

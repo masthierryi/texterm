@@ -1552,6 +1552,7 @@ fn resize_coalesces_moves_and_commits_the_release_position() {
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(900., 600.));
     let mut drag = ResizeDrag {
         geometry: WindowResize {
+            viewport: egui::ViewportId::ROOT,
             outer: rect,
             inner_size: rect.size(),
             pointer: Pos2::ZERO,
@@ -2124,6 +2125,7 @@ fn resize_directions_and_pdf_splitter_follow_pointer() {
     use ResizeDirection::*;
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(960., 640.));
     let drag = WindowResize {
+        viewport: egui::ViewportId::ROOT,
         outer: rect,
         inner_size: rect.size(),
         pointer: Pos2::ZERO,

@@ -12,6 +12,11 @@ pub(super) struct Jumps {
     /// A jump to the PDF waiting for the text of the pages it may land on.
     forward: Option<Forward>,
 }
+impl Jumps {
+    pub(super) fn is_waiting(&self) -> bool {
+        self.forward.is_some()
+    }
+}
 
 struct Forward {
     main: PathBuf,

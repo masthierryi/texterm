@@ -9,6 +9,7 @@ mod input;
 mod jumps;
 mod layout;
 mod pdf_view;
+mod pdf_window;
 mod project_actions;
 mod rows;
 mod session;
@@ -180,6 +181,8 @@ pub struct Texterm {
     focus_away: bool,
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
+    /// Holds `pdf` and `viewer` between two frames of the editor.
+    pdf_window: pdf_window::PdfWindow,
     restore_pdf_focus: bool,
     pdf: Option<PdfView>,
     font: FontFamily,
@@ -388,6 +391,7 @@ impl Texterm {
             focus_away: false,
             show_pdf: false,
             viewer: Default::default(),
+            pdf_window: Default::default(),
             restore_pdf_focus: false,
             font,
             ui_font,
@@ -458,6 +462,7 @@ impl eframe::App for Texterm {
             }
         }
         self.pdf = None;
+        self.pdf_window = Default::default();
         self.revision = None;
         crate::compiler::build_state::shutdown();
         self.history.finish(self.config.history_max_unpinned);
@@ -478,6 +483,9 @@ impl eframe::App for Texterm {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        if self.pdf_window.input(ctx, input) {
+            return;
+        }
         #[cfg(windows)]
         {
             WINDOW_SCALE.set(ctx.pixels_per_point());
@@ -533,6 +541,7 @@ impl eframe::App for Texterm {
                     self.resize_until = None;
                     self.secondary_resize = Some(ResizeDrag {
                         geometry: WindowResize {
+                            viewport: egui::ViewportId::ROOT,
                             outer,
                             inner_size: inner.size(),
                             pointer: inner.min + pos.to_vec2(),
@@ -611,6 +620,15 @@ impl eframe::App for Texterm {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.bring_pdf(&ctx);
+        self.frame(ui, &ctx);
+        self.leave_pdf(&ctx);
+    }
+}
+
+impl Texterm {
+    fn frame(&mut self, ui: &mut Ui, ctx: &Context) {
+        let ctx = ctx.clone();
         crate::format::set_modules(&self.config);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {

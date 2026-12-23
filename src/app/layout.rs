@@ -4,7 +4,7 @@ use egui::Color32;
 use ui::styles::PaneFrame;
 
 /// What the panes of one frame share while they are laid out.
-struct Panes {
+pub(super) struct Panes {
     /// How the graphical style frames each pane.
     frame: Option<PaneFrame>,
     /// Half of the space between two panes.
@@ -17,6 +17,34 @@ struct Panes {
 }
 
 impl Panes {
+    pub(super) fn new(config: &Config) -> Self {
+        let style = ui::styles::active(config);
+        let frame = style.pane_frame(config, crate::theme::palette(config));
+        Self {
+            frame,
+            gap: frame.map_or(0., |f| (f.gap / 2.).round()),
+            row_height: style.row_height(config),
+            rects: vec![],
+            dividers: vec![],
+            canvas: Rect::NOTHING,
+        }
+    }
+    pub(super) fn is_framed(&self) -> bool {
+        self.frame.is_some()
+    }
+    /// The room of a pane alone in its window.
+    pub(super) fn inside(&self, mut area: Rect) -> Rect {
+        let gap = 2. * self.gap;
+        area.min.x += gap;
+        area.max -= vec2(gap, gap);
+        area
+    }
+    /// The only pane of a window.
+    pub(super) fn place(&mut self, rect: Rect, canvas: Rect) {
+        self.canvas = canvas;
+        self.add(rect.expand(self.gap), false);
+    }
+
     fn margin(&self) -> Margin {
         Margin::same(self.gap as i8)
     }
@@ -33,7 +61,7 @@ impl Panes {
     /// The rounded panes. The window behind them is cut away in rectangles, so
     /// that a translucent pane is not twice as opaque: each corner gets back
     /// the part outside the curve.
-    fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
+    pub(super) fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
@@ -80,15 +108,7 @@ impl Texterm {
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
-        let frame = style.pane_frame(&self.config, crate::theme::palette(&self.config));
-        let mut panes = Panes {
-            frame,
-            gap: frame.map_or(0., |f| (f.gap / 2.).round()),
-            row_height: style.row_height(&self.config),
-            rects: vec![],
-            dividers: vec![],
-            canvas: Rect::NOTHING,
-        };
+        let mut panes = Panes::new(&self.config);
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -116,9 +136,7 @@ impl Texterm {
                 if self.chat.as_ref().is_some_and(|chat| chat.open) {
                     self.chat_panel(ui, ctx, &mut panes);
                 }
-                if self.show_pdf && self.config.pdf_window {
-                    self.pdf_window(ctx, panes.row_height);
-                } else if self.show_pdf {
+                if self.show_pdf && !self.config.pdf_window {
                     self.pdf_panel(ui, &mut panes);
                 }
                 let topbar = !self.diffs.views.is_empty()
@@ -325,33 +343,6 @@ impl Texterm {
             edit.apply(&mut self.buffers[self.active]);
             self.focus_editor = true;
             self.reveal_cursor = true;
-        }
-    }
-
-    /// The viewer in a window of its own, for a second monitor. Closing it
-    /// brings the PDF back beside the text.
-    fn pdf_window(&mut self, ctx: &Context, row_height: f32) {
-        let main = self.build_path();
-        let name = main
-            .as_deref()
-            .and_then(Path::file_stem)
-            .unwrap_or_default();
-        let window = egui::ViewportBuilder::default()
-            .with_title(format!("{} — PDF", name.to_string_lossy()))
-            .with_inner_size([720., 900.])
-            .with_min_inner_size([320., 240.]);
-        let id = egui::ViewportId::from_hash_of("pdf_window");
-        let is_closed = ctx.show_viewport_immediate(id, window, |ui, _| {
-            let palette = crate::theme::palette(&self.config);
-            let area = ui.max_rect();
-            ui.painter().rect_filled(area, 0., palette.bg.to_opaque());
-            self.pdf_pane(ui, row_height);
-            ui.input(|i| i.viewport().close_requested())
-        });
-        if is_closed {
-            let mut config = self.config.clone();
-            config.pdf_window = false;
-            self.persist(config, ctx);
         }
     }
 

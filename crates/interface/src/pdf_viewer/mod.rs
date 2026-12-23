@@ -154,6 +154,8 @@ pub struct PdfView {
     page_field: Option<String>,
     raster_due: Option<std::time::Instant>,
     pub sequence: Option<f64>,
+    /// Something outside of `show` gave it something new to draw.
+    pub changed: bool,
 }
 
 type Colors = Option<([u8; 4], [u8; 4])>;
@@ -171,6 +173,17 @@ mod selection;
 #[cfg(any(test, feature = "testing"))]
 pub use selection::read_words;
 use selection::{Glyph, TextPoint};
+
+/// The window of the viewer, when it is not beside the text.
+static WINDOW: std::sync::Mutex<Option<egui::ViewportId>> = std::sync::Mutex::new(None);
+pub fn set_apart(window: Option<egui::ViewportId>) {
+    *WINDOW.lock().unwrap() = window;
+}
+/// Asks for a new frame of the window that shows the PDF, from any thread.
+fn repaint(ctx: &Context) {
+    let window = *WINDOW.lock().unwrap();
+    ctx.request_repaint_of(window.unwrap_or(egui::ViewportId::ROOT));
+}
 
 enum Request {
     /// A picture of a page, plus its text when `true`.
@@ -192,8 +205,11 @@ impl RasterWorker {
         std::thread::spawn(move || {
             let send_text = |index| {
                 let text = selection::extract(&doc, index).unwrap_or_default();
+                let is_sent = extracted.send((index, text)).is_ok();
+                // A jump from the editor may be waiting for it.
                 ctx.request_repaint();
-                extracted.send((index, text)).is_ok()
+                repaint(&ctx);
+                is_sent
             };
             while let Ok(request) = requests.recv() {
                 let (request, need_text) = match request {
@@ -216,7 +232,7 @@ impl RasterWorker {
                 if results.send((request, image)).is_err() {
                     break;
                 }
-                ctx.request_repaint();
+                repaint(&ctx);
                 if need_text && !send_text(request.index) {
                     break;
                 }
@@ -463,6 +479,7 @@ impl PdfView {
         ctx.memory(|m| m.has_focus(Self::id()))
     }
     pub fn reload(&mut self) {
+        self.changed = true;
         self.motion = 0.;
         self.document = None;
         self.image = None;
@@ -558,6 +575,7 @@ impl PdfView {
     }
     pub fn action(&mut self, a: PdfAction, c: &mut Config) {
         use PdfAction::*;
+        self.changed = true;
         let p = &mut self.position;
         let last = self.sizes.len().saturating_sub(1);
         match a {
@@ -861,7 +879,6 @@ impl PdfView {
         ui: &mut Ui,
         source: Option<PathBuf>,
         path: Option<&Path>,
-        _project_root: Option<&Path>,
         status_height: f32,
         c: &Config,
         s: &Strings,
@@ -1325,21 +1342,33 @@ impl PdfView {
             }
             let mut right = strip.right() - 8.;
             if self.document.is_some() {
-                let side = strip.height().min(20.);
-                let center = pos2(right - side * 0.5, strip.center().y);
-                let place = Rect::from_center_size(center, vec2(side, strip.height()));
-                let tip = if c.pdf_window {
-                    "Put the PDF back beside the text"
+                let style = crate::ui::styles::active(c);
+                let (tip, icon, name) = if c.pdf_window {
+                    ("Put the PDF back beside the text", "dock", "Dock")
                 } else {
-                    "Open the PDF in its own window"
+                    ("Open the PDF in its own window", "window", "Window")
                 };
+                // The terminal style says it in words.
+                let text = style.terminal_labels().then(|| {
+                    let name = style.button_label(tr(name));
+                    painter.layout_no_wrap(name, font.clone(), Color32::PLACEHOLDER)
+                });
+                let height = strip.height();
+                let width = text.as_ref().map_or(height.min(20.), |text| text.size().x);
+                let corner = pos2(right - width, strip.top());
+                let place = Rect::from_min_size(corner, vec2(width, height));
                 let button = ui
                     .interact(place, Self::id().with("window"), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(tr(tip));
-                let icon = if c.pdf_window { "dock" } else { "window" };
                 let color = ink.gamma_multiply(if button.hovered() { 1. } else { 0.7 });
-                crate::ui::icons::paint(&painter, place, icon, 14., color);
+                match text {
+                    Some(text) => {
+                        let place = place.center() - text.size() * 0.5;
+                        painter.galley(place, text, color);
+                    }
+                    None => crate::ui::icons::paint(&painter, place, icon, 14., color),
+                }
                 is_window_asked = button.clicked();
                 right = place.left() - 8.;
             }
@@ -1516,7 +1545,6 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
                         ui,
                         None,
                         None,
-                        None,
                         26.,
                         config,
                         &Strings::default(),
@@ -1654,7 +1682,6 @@ fn images_share_zoom_pan_and_missing_file_recovery() {
                     ui,
                     Some(path.clone()),
                     Some(&path),
-                    Some(dir.path()),
                     24.,
                     config,
                     &Strings::default(),
