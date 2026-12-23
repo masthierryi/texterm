@@ -210,33 +210,30 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
 /// The parts that are not prose: code, math, names and addresses. In
 /// characters and in order, for the spell check.
 pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
-    let ranges = match format {
-        Format::Typst => typst_code(chars),
-        _ => {
-            static CODE: LazyLock<Regex> = LazyLock::new(|| {
-                Regex::new(concat!(
-                    r"(?m)\A---\r?\n(?s:.*?)\n(?:---|\.\.\.)\s*$",
-                    r"|^[ \t]*```(?s:.*?)(?:^[ \t]*```|\z)|^[ \t]*~~~(?s:.*?)(?:^[ \t]*~~~|\z)",
-                    r"|`[^`\n]*`|\$\$(?s:.*?)\$\$|\$[^$\n]+\$|<!--(?s:.*?)-->|<[^>\n]*>",
-                    r"|\]\([^)\n]*\)|^\[[^\]\n]+\]:.*$|https?://\S+|\{[^}\n]*\}|@[\w:.-]+",
-                    r"|\\[A-Za-z]+",
-                ))
-                .unwrap()
-            });
-            let text: String = chars.iter().collect();
-            let (mut at, mut count) = (0, 0);
-            let mut position = |byte: usize| {
-                count += text[at..byte].chars().count();
-                at = byte;
-                count
-            };
-            let found = CODE.find_iter(&text);
-            found
-                .map(|part| position(part.start())..position(part.end()))
-                .collect()
-        }
+    if format == Format::Typst {
+        return typst_code(chars);
+    }
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)\A---\r?\n(?s:.*?)\n(?:---|\.\.\.)\s*$",
+            r"|^[ \t]*```(?s:.*?)(?:^[ \t]*```|\z)|^[ \t]*~~~(?s:.*?)(?:^[ \t]*~~~|\z)",
+            r"|`[^`\n]*`|\$\$(?s:.*?)\$\$|\$[^$\n]+\$|<!--(?s:.*?)-->|<[^>\n]*>",
+            r"|\]\([^)\n]*\)|^\[[^\]\n]+\]:.*$|https?://\S+|\{[^}\n]*\}|@[\w:.-]+",
+            r"|\\[A-Za-z]+",
+        ))
+        .unwrap()
+    });
+    let text: String = chars.iter().collect();
+    let (mut at, mut count) = (0, 0);
+    let mut position = |byte: usize| {
+        count += text[at..byte].chars().count();
+        at = byte;
+        count
     };
-    ranges
+    let found = CODE.find_iter(&text);
+    found
+        .map(|part| position(part.start())..position(part.end()))
+        .collect()
 }
 
 /// The code of Typst goes from `#` to the end of the call or of the line.

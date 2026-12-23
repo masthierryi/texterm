@@ -394,7 +394,7 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
     let source = folder.path().join("ação 🙂.md");
     fs::write(&source, "# Oi").unwrap();
     let cache = Cache::new(source, BuildMode::Full).unwrap();
-    let mut config = Config {
+    let config = Config {
         pandoc_program: "/no/such/folder".into(),
         ..Default::default()
     };
@@ -415,6 +415,7 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut config = config;
         // A Pandoc that runs and fails must show what it said.
         let program = folder.path().join("pandoc");
         fs::write(

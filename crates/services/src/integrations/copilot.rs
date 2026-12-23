@@ -107,8 +107,8 @@ impl Around {
         // The longest start of the reply that is already written.
         let ends = reply.char_indices().map(|(at, c)| at + c.len_utf8());
         let known = ends
-            .filter(|end| self.before.ends_with(&reply[..*end]))
-            .last()
+            .rev()
+            .find(|end| self.before.ends_with(&reply[..*end]))
             .unwrap_or(0);
         let line = self.before.rsplit('\n').next().unwrap_or_default();
         let is_repeated = known > 0 && {

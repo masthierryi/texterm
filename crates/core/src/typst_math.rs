@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
                     !is_word || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
                 })
             };
-            if self.rest.is_empty() || ends.iter().any(|end| is_end(end)) {
+            if self.rest.is_empty() || ends.iter().any(is_end) {
                 return text;
             }
             let piece = self.piece();

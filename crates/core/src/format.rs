@@ -146,10 +146,7 @@ pub fn code_lines<'a>(
             }
             continue;
         }
-        let mark: String = text
-            .chars()
-            .take_while(|c| Some(*c) == text.chars().next())
-            .collect();
+        let mark: String = text.chars().take_while(|c| text.starts_with(*c)).collect();
         // ```one line``` closes itself.
         let is_open = mark.len() > 2 && !text[mark.len()..].contains(&mark);
         if is_open && (mark.starts_with(['`', '~']) || is_header && text == "---") {
