@@ -249,6 +249,14 @@ fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
             .take_while(part)
             .count()
     };
+    // As a word, but `eq:first` is only one.
+    let label = |from: usize| -> usize {
+        let mut end = from + word(from);
+        while end > from && chars.get(end) == Some(&':') && word(end + 1) > 0 {
+            end += 1 + word(end + 1);
+        }
+        end - from
+    };
     let find = |from: usize, marks: &str| -> usize {
         let marks: Vec<char> = marks.chars().collect();
         let rest = chars.get(from..).unwrap_or_default();
@@ -276,8 +284,8 @@ fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
                 let part = |c: &&char| !c.is_whitespace() && !matches!(c, ')' | ']' | '"');
                 i + chars[i..].iter().take_while(part).count()
             }
-            '@' => i + 1 + word(i + 1),
-            '<' if !in_code => match word(i + 1) {
+            '@' => i + 1 + label(i + 1),
+            '<' if !in_code => match label(i + 1) {
                 0 => i,
                 size if chars.get(i + 1 + size) == Some(&'>') => i + size + 2,
                 _ => i,

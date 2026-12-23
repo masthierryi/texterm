@@ -713,6 +713,8 @@ mod tests {
         // A `%` is only a comment in LaTeX.
         assert_eq!(found("10% casaz `eror`", Format::Markdown), 1);
         assert_eq!(found("#set eror(casaz: 1)\ncasas casaz", Format::Typst), 1);
+        let labels = "$ x $ <eror:casaz>\nação 🙂 @eror:casaz: casas @casaz";
+        assert_eq!(found(labels, Format::Typst), 0);
     }
 
     #[test]
