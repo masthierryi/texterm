@@ -15,7 +15,7 @@
 - [x] TUI-style and Modern GUI rendered through egui
 - [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
 - [ ] Color emoji in the editor (egui draws them in one color)
-- [ ] Interface sounds, as an optional module
+- [ ] Interface sounds
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -69,7 +69,7 @@
 - [x] Table generator like a spreadsheet (merged cells; reads and writes LaTeX, Typst, Markdown and spreadsheet rows), with a tab for matrices
 - [x] Equation generator / visual equation builder
 - [x] Offline spell check (lazy-loaded dictionaries, multi-language)
-- [ ] Offline grammar check
+- [x] Offline grammar check
 - [x] Symbol palette (view over the same symbol/snippet database as autocomplete)
 
 ## Modules
