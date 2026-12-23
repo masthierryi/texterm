@@ -79,7 +79,7 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
     ui.checkbox(&mut c.pdf_recolor_enabled, tr("PDF recolor"));
     settings_modal::theme_picker(ui, c, s);
     ui.add_space(widgets::row_height(ui));
-    ui.strong(tr("TeX toolchain"));
+    ui.strong("LaTeX");
     settings_modal::toolchain_picker(ui, c, s);
     let id = egui::Id::new(("tex_probe", &c.tex_distribution, &c.tex_custom_bin_dir));
     let now = ui.input(|i| i.time);
@@ -101,8 +101,15 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
         .selectable(true),
     );
     ui.add_space(widgets::row_height(ui));
+    ui.strong("Typst");
+    settings_modal::typst_program(ui, c);
+    ui.strong("Markdown");
+    settings_modal::pandoc_program(ui, c);
+    ui.add_space(widgets::row_height(ui));
     ui.strong(tr("Modules"));
     widgets::toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
+    widgets::toggle(ui, "Typst", &mut c.enable_typst);
+    widgets::toggle(ui, "Markdown", &mut c.enable_markdown);
     widgets::toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
     widgets::toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
     widgets::toggle(ui, "Collaboration", &mut c.collab_enabled);

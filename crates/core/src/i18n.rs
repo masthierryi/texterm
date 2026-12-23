@@ -1001,24 +1001,13 @@ fn every_translated_call_has_a_portuguese_text() {
     while let Some(folder) = folders.pop() {
         for path in fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-            if path.is_dir()
-                && matches!(
+            if path.is_dir() {
+                if !matches!(
                     name.as_str(),
-                    "crates"
-                        | "src"
-                        | "core"
-                        | "editor"
-                        | "services"
-                        | "interface"
-                        | "ui"
-                        | "app"
-                        | "collaboration"
-                        | "styles"
-                        | "pdf_viewer"
-                        | "preview"
-                )
-            {
-                folders.push(path);
+                    "target" | "data" | "locales" | "vendor" | ".git"
+                ) {
+                    folders.push(path);
+                }
             } else if name.ends_with(".rs") && name != "i18n.rs" {
                 let code = fs::read_to_string(path).unwrap();
                 for (at, _) in code.match_indices("tr(\"") {

@@ -42,7 +42,7 @@ impl Spelling {
             && buffer
                 .path
                 .as_deref()
-                .is_none_or(|p| crate::project::tex(p) || crate::project::compiles(p));
+                .is_none_or(|p| crate::project::tex(p) || Format::of(p).is_prose());
         if !config.spell_check || !is_prose {
             if self.text.take().is_some() {
                 self.wrong.clear();
@@ -100,8 +100,9 @@ impl Spelling {
             return;
         }
         let text = rope.clone();
+        let format = buffer.format();
         self.checking = Some(background(ctx, move || {
-            let wrong = speller.check(&text.to_string());
+            let wrong = speller.check(&text.to_string(), format);
             (text, wrong)
         }));
     }

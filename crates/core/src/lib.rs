@@ -18,3 +18,4 @@ pub mod project;
 pub mod symbols;
 pub mod tex_paths;
 pub mod theme;
+pub mod typst_math;

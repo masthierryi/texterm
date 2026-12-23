@@ -1,22 +1,41 @@
 //! Every symbol of `core/data/symbols.txt`, searched by name or by meaning.
-use super::{Answer, Desk, Insertion, Panel, formula_button};
+use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula};
 use crate::{
+    format::Format,
     i18n::tr,
     symbols::{SYMBOLS, Symbol, search},
     ui::dialogs::modal_shell,
 };
 
-#[derive(Default)]
 pub struct Symbols {
     query: String,
+    format: Format,
 }
 
-pub fn insertion(symbol: &Symbol) -> Insertion {
+impl Symbols {
+    pub fn new(format: Format) -> Self {
+        let query = String::new();
+        Self { query, format }
+    }
+}
+
+pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
+    // Typst reads the character itself, in text and in math.
+    if matches!(format, Format::Typst | Format::Plain) {
+        return Insertion {
+            text: symbol.character.to_string(),
+            ..Default::default()
+        };
+    }
     let is_text = symbol.group == "Text";
     Insertion {
         // A space keeps `\alpha` apart from the next letter.
         text: format!("{} ", symbol.command),
-        packages: symbol.package.into_iter().collect(),
+        packages: symbol
+            .package
+            .into_iter()
+            .filter(|_| format == Format::Latex)
+            .collect(),
         is_math: !is_text,
         ..Default::default()
     }
@@ -37,7 +56,7 @@ impl Panel for Symbols {
             if enter && !self.query.trim().is_empty() {
                 chosen = found.first().copied();
             }
-            let side = config.ui_font_size * 2.6;
+            let side = config.ui_font_size * 3.4;
             let mut hovered: Option<&Symbol> = None;
             egui::ScrollArea::vertical()
                 .max_height(360.)
@@ -71,8 +90,14 @@ impl Panel for Symbols {
             crate::ui::widgets::divider(ui);
             ui.horizontal(|ui| match hovered.or(found.first().copied()) {
                 Some(symbol) => {
+                    let size = egui::Vec2::splat(config.ui_font_size * 4.6);
+                    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let shown = symbol.character.to_string();
+                    let font = config.ui_font_size * 3.4;
+                    paint_formula(ui, desk.math, area, &shown, font, true);
                     ui.monospace(symbol.command);
-                    if let Some(package) = symbol.package {
+                    let package = symbol.package.filter(|_| self.format == Format::Latex);
+                    if let Some(package) = package {
                         ui.weak(format!("\\usepackage{{{package}}}"));
                     }
                     ui.weak(tr("Shift+click keeps this window open"));
@@ -83,8 +108,10 @@ impl Panel for Symbols {
             });
         });
         match chosen {
-            Some(symbol) if keep_open => Some(Answer::InsertAnother(insertion(symbol))),
-            Some(symbol) => Some(Answer::Insert(insertion(symbol))),
+            Some(symbol) if keep_open => {
+                Some(Answer::InsertAnother(insertion(symbol, self.format)))
+            }
+            Some(symbol) => Some(Answer::Insert(insertion(symbol, self.format))),
             None => modal.should_close().then_some(Answer::Close),
         }
     }

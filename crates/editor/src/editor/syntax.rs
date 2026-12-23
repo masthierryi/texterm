@@ -207,6 +207,149 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
     Some(format!("{indent}{quote}{mark}{space}{task}"))
 }
 
+/// The parts that are not prose: code, math, names and addresses. In
+/// characters and in order, for the spell check.
+pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
+    let ranges = match format {
+        Format::Typst => typst_code(chars),
+        _ => {
+            static CODE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(concat!(
+                    r"(?m)\A---\r?\n(?s:.*?)\n(?:---|\.\.\.)\s*$",
+                    r"|^[ \t]*```(?s:.*?)(?:^[ \t]*```|\z)|^[ \t]*~~~(?s:.*?)(?:^[ \t]*~~~|\z)",
+                    r"|`[^`\n]*`|\$\$(?s:.*?)\$\$|\$[^$\n]+\$|<!--(?s:.*?)-->|<[^>\n]*>",
+                    r"|\]\([^)\n]*\)|^\[[^\]\n]+\]:.*$|https?://\S+|\{[^}\n]*\}|@[\w:.-]+",
+                    r"|\\[A-Za-z]+",
+                ))
+                .unwrap()
+            });
+            let text: String = chars.iter().collect();
+            let (mut at, mut count) = (0, 0);
+            let mut position = |byte: usize| {
+                count += text[at..byte].chars().count();
+                at = byte;
+                count
+            };
+            let found = CODE.find_iter(&text);
+            found
+                .map(|part| position(part.start())..position(part.end()))
+                .collect()
+        }
+    };
+    ranges
+}
+
+/// The code of Typst goes from `#` to the end of the call or of the line.
+/// What is between `[` and `]` is text again.
+fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
+    let mut is_code = vec![false; chars.len()];
+    // What closes each part that is open: `]` has text inside, the others code.
+    let mut open: Vec<char> = Vec::new();
+    let word = |from: usize| -> usize {
+        let part = |c: &&char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+        chars[from.min(chars.len())..]
+            .iter()
+            .take_while(part)
+            .count()
+    };
+    let find = |from: usize, marks: &str| -> usize {
+        let marks: Vec<char> = marks.chars().collect();
+        let rest = chars.get(from..).unwrap_or_default();
+        let at = rest.windows(marks.len()).position(|part| part == marks);
+        at.map_or(chars.len(), |at| from + at + marks.len())
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let in_code = open.last().is_some_and(|close| *close != ']');
+        let starts = |text: &str| {
+            text.chars()
+                .enumerate()
+                .all(|(n, c)| chars.get(i + n) == Some(&c))
+        };
+        let c = chars[i];
+        let end = match c {
+            '\\' => i + 2,
+            _ if starts("```") => find(i + 3, "```"),
+            '`' => find(i + 1, "`"),
+            '$' => find(i + 1, "$"),
+            '"' if in_code => find(i + 1, "\""),
+            _ if starts("//") && (i == 0 || chars[i - 1] != ':') => find(i, "\n") - 1,
+            _ if starts("/*") => find(i + 2, "*/"),
+            _ if starts("https://") || starts("http://") => {
+                let part = |c: &&char| !c.is_whitespace() && !matches!(c, ')' | ']' | '"');
+                i + chars[i..].iter().take_while(part).count()
+            }
+            '@' => i + 1 + word(i + 1),
+            '<' if !in_code => match word(i + 1) {
+                0 => i,
+                size if chars.get(i + 1 + size) == Some(&'>') => i + size + 2,
+                _ => i,
+            },
+            _ => i,
+        }
+        .min(chars.len());
+        if end > i {
+            is_code[i..end].fill(true);
+            i = end;
+            continue;
+        }
+        is_code[i] = in_code;
+        if !in_code && c == '#' {
+            let size = word(i + 1);
+            let name: String = chars[i + 1..i + 1 + size].iter().collect();
+            is_code[i..=i + size].fill(true);
+            i += size + 1;
+            let is_line = matches!(
+                &*name,
+                "set" | "show" | "let" | "import" | "include" | "if" | "for" | "while" | "return"
+            );
+            match chars.get(i) {
+                _ if is_line => open.push('\n'),
+                Some('(') => {
+                    open.push(')');
+                    i += 1;
+                }
+                Some('{') => {
+                    open.push('}');
+                    i += 1;
+                }
+                _ => {}
+            }
+            continue;
+        }
+        i += 1;
+        if open.last() == Some(&c) {
+            open.pop();
+            // `#a().b(…)` goes on.
+            let is_text = open.last().is_none_or(|close| *close == ']');
+            if c == ')' && is_text && chars.get(i) == Some(&'.') {
+                let size = word(i);
+                if chars.get(i + size) == Some(&'(') {
+                    is_code[i..i + size].fill(true);
+                    open.push(')');
+                    i += size + 1;
+                }
+            }
+            continue;
+        }
+        match c {
+            '[' => open.push(']'),
+            '(' if in_code => open.push(')'),
+            '{' if in_code => open.push('}'),
+            _ => {}
+        }
+    }
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for part in is_code.chunk_by(|a, b| a == b) {
+        if part[0] {
+            ranges.push(start..start + part.len());
+        }
+        start += part.len();
+    }
+    ranges
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +373,35 @@ mod tests {
         assert_eq!(place(&b, 21), Place::Comment);
         assert_eq!(place(&b, b.len()), Place::Math);
         assert_eq!(place(&b, 12), Place::Text);
+    }
+
+    #[test]
+    fn prose_is_told_from_code() {
+        let words = |text: &str, format| {
+            let chars: Vec<char> = text.chars().collect();
+            let code = not_prose(&chars, format);
+            let is_prose = |i: usize| !code.iter().any(|range| range.contains(&i));
+            let kept = (0..chars.len()).map(|i| if is_prose(i) { chars[i] } else { ' ' });
+            let kept: String = kept.collect();
+            let kept = kept
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty());
+            kept.collect::<Vec<_>>().join(" ")
+        };
+        let text = "#set text(lang: \"pt\")\n#show heading: it => {\n  upper(it)\n}\n= Título ção\n#align(center, block(width: 5cm)[*Oi* 🙂 #emph[lá]])\n#datetime.today().display(\"[day]\") fim $x y$ @chave <rótulo> a < b // nota\n#let f(x) = [corpo $a$ de #x]\n`cru` último \\#nada";
+        assert_eq!(
+            words(text, Format::Typst),
+            "Título ção Oi lá fim a b corpo de último nada"
+        );
+        let text = "---\ntitle: a\n---\n# Título 100% ção\n```rust\nfn a() {}\n```\nVeja [aqui](um/dois.md) `x` $a$ e [@silva; p. 3]{.x} https://a.br <b>oi</b> 🙂\n\n[^1]: nota\n$$\nx\n$$\nfim";
+        assert_eq!(
+            words(text, Format::Markdown),
+            "Título 100 ção Veja aqui e p 3 oi fim"
+        );
+        for text in ["#", "#(", "\"", "$", "\\", "<", "//", "#a.", "`", "@"] {
+            words(text, Format::Typst);
+            words(text, Format::Markdown);
+        }
     }
 
     #[test]

@@ -119,20 +119,24 @@ impl Texterm {
 
     pub(super) fn open_tool(&mut self, tool: Tool, ctx: &Context) {
         self.completion = None;
-        let around: &[&str] = match tool {
-            Tool::Table => &["table", "table*", "tabular"],
-            Tool::Equation => &["equation", "align"],
-            _ => &[],
-        };
         let buffer = &mut self.buffers[self.active];
+        let format = match buffer.kind {
+            BufferKind::Document => buffer.format(),
+            _ => Format::Latex,
+        };
         // With nothing selected, the table or equation around the cursor opens.
-        if buffer.selected().is_empty() && !around.is_empty() {
+        if buffer.selected().is_empty() && matches!(tool, Tool::Table | Tool::Equation) {
             let text = buffer.rope().to_string();
             let at = buffer.rope().char_to_byte(buffer.cursor);
-            let outer = around
-                .iter()
-                .filter_map(|name| enclosing(&text, at, &[name]));
-            if let Some(range) = outer.max_by_key(Range::len) {
+            let outer = match tool {
+                Tool::Table => ui::tools::table_around(&text, at, format),
+                _ if format != Format::Latex => None,
+                _ => ["equation", "align"]
+                    .iter()
+                    .filter_map(|name| enclosing(&text, at, &[name]))
+                    .max_by_key(Range::len),
+            };
+            if let Some(range) = outer {
                 let to_char = |byte| buffer.rope().byte_to_char(byte);
                 let range = to_char(range.start)..to_char(range.end);
                 buffer.move_to(range.start, false);
@@ -145,7 +149,7 @@ impl Texterm {
         };
         self.tools.read_at = None;
         self.read_names(ctx);
-        self.tools.panel = Some(ui::tools::open(tool, &selection));
+        self.tools.panel = Some(ui::tools::open(tool, &selection, format));
     }
 
     pub(super) fn tool_dialog(&mut self, ctx: &Context) {
@@ -168,12 +172,13 @@ impl Texterm {
             self.persist(config, ctx);
         }
         let Some(answer) = answer else { return };
-        if !matches!(answer, Answer::InsertAnother(_)) {
+        if !matches!(answer, Answer::InsertAnother(_) | Answer::Failed(_)) {
             self.tools.panel = None;
             self.focus_editor = true;
         }
         match answer {
             Answer::Close => {}
+            Answer::Failed(reason) => self.notices = Some(reason),
             Answer::Insert(insertion) | Answer::InsertAnother(insertion) => self.insert(insertion),
             Answer::Cite(entry) => self.cite(entry),
             Answer::Create(template) => {
@@ -192,11 +197,12 @@ impl Texterm {
         }
     }
 
-    /// Puts LaTeX over the selection, with the packages it needs.
+    /// Puts code over the selection, with the packages it needs.
     pub(super) fn insert(&mut self, insertion: Insertion) {
         let buffer = &mut self.buffers[self.active];
         let mut range = buffer.selected();
-        let is_math = crate::snippets::context::eval_context("math()", buffer.rope(), range.start);
+        let is_math =
+            crate::editor::syntax::place(buffer, range.start) == crate::editor::syntax::Place::Math;
         let mut text = insertion.text;
         let mut cursor = insertion.cursor;
         if insertion.is_math && !is_math {
@@ -311,14 +317,8 @@ impl Texterm {
         let buffer = &self.buffers[self.active];
         let start = buffer.line_range(buffer.line()).start;
         let before = buffer.rope().slice(start..buffer.cursor).to_string();
-        let inside = before
-            .rfind("cite")
-            .is_some_and(|at| before[at..].contains('{') && !before[at..].contains('}'));
-        let text = match before.trim_end().chars().last() {
-            _ if !inside => format!("\\cite{{{key}}}"),
-            Some('{' | ',') => key,
-            _ => format!(", {key}"),
-        };
+        let format = buffer.format();
+        let text = crate::editor::pieces::citation(format, &key, &before);
         self.insert(Insertion {
             text,
             ..Default::default()

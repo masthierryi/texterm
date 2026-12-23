@@ -102,6 +102,10 @@ pub fn allowed(relative: &str, rc: bool) -> bool {
         Some((_, ext)) => matches!(
             ext,
             "tex"
+                | "typ"
+                | "markdown"
+                | "yaml"
+                | "css"
                 | "pdf"
                 | "bib"
                 | "sty"
@@ -293,10 +297,11 @@ impl Boundary {
             let stem = key(&path.with_extension(""))?;
             for entry in fs::read_dir(path.parent().unwrap())? {
                 let sibling = entry?.path();
-                if sibling
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("tex") || s.eq_ignore_ascii_case("ltx"))
-                    && key(&sibling.with_extension(""))? == stem
+                if sibling.extension().is_some_and(|s| {
+                    ["tex", "ltx", "typ", "md"]
+                        .iter()
+                        .any(|e| s.eq_ignore_ascii_case(e))
+                }) && key(&sibling.with_extension(""))? == stem
                 {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }

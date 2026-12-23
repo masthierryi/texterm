@@ -8,42 +8,16 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
     list.iter().any(|e| extension == *e)
 }
 
-/// The LaTeX that uses a file. `path` is relative to the main document.
-fn code_for(path: &str, c: &Config, s: &Strings) -> String {
-    let file = Path::new(path);
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    if has_extension(file, &["tex"]) {
-        return format!("\\input{{{}}}", path.trim_end_matches(".tex"));
+/// The code that uses a file. `path` is relative to the main document.
+fn code_for(format: Format, path: &str, c: &Config, s: &Strings) -> String {
+    use crate::editor::pieces::{figure, include, picture};
+    if !has_extension(Path::new(path), PICTURES) {
+        return include(format, path).unwrap_or_else(|| path.to_owned());
     }
-    if bibliography(file) {
-        return format!("\\addbibresource{{{path}}}");
+    match c.image_drop_figure {
+        true => figure(format, path, c, s).text,
+        false => picture(format, path, c),
     }
-    if !has_extension(file, PICTURES) {
-        return path.to_owned();
-    }
-    let picture = format!(
-        "\\includegraphics[width={}\\linewidth]{{{path}}}",
-        c.image_default_width
-    );
-    if !c.image_drop_figure {
-        return picture;
-    }
-    let indent = " ".repeat(c.indent_width);
-    let mut code = format!(
-        "\\begin{{figure}}[{}]\n{indent}\\centering\n{indent}{picture}",
-        c.image_placement
-    );
-    if c.image_include_caption {
-        code += &format!("\n{indent}\\caption{{{}}}", s.figure_caption);
-    }
-    if c.image_include_label {
-        let label: String = stem
-            .chars()
-            .map(|c| if c.is_whitespace() { '-' } else { c })
-            .collect();
-        code += &format!("\n{indent}\\label{{fig:{label}}}");
-    }
-    code + "\n\\end{figure}"
 }
 
 impl Texterm {
@@ -52,7 +26,7 @@ impl Texterm {
     pub(super) fn drop_files(&mut self, paths: &[PathBuf], position: usize, ctx: &Context) {
         if let [path] = paths
             && !self.is_in_project(path)
-            && (path.is_dir() || crate::project::tex(path))
+            && (path.is_dir() || crate::project::compiles(path))
         {
             if path.is_dir() {
                 self.tools.new_project = Some(path.clone());
@@ -68,6 +42,7 @@ impl Texterm {
             self.notices = Some(self.strings.need_path.clone());
             return;
         };
+        let format = self.active().format();
         let mut pieces = Vec::new();
         for path in paths.iter().filter(|p| p.is_file()) {
             let used = if self.is_in_project(path) || path.starts_with(&root) {
@@ -79,7 +54,7 @@ impl Texterm {
                 Ok(path) => {
                     let short = crate::files::paths::relative_to(&path, &root);
                     let short = short.to_string_lossy().replace('\\', "/");
-                    pieces.push(code_for(&short, &self.config, &self.strings));
+                    pieces.push(code_for(format, &short, &self.config, &self.strings));
                 }
                 Err(error) => {
                     self.report(&self.strings.project_error.clone(), &error.to_string());
@@ -142,7 +117,7 @@ fn copy_picture(path: &Path, folder: &Path) -> io::Result<PathBuf> {
 #[test]
 fn a_dropped_picture_can_come_alone() {
     let mut c = Config::default();
-    let code = |c: &Config| code_for("images/ação 🙂.png", c, &Strings::default());
+    let code = |c: &Config| code_for(Format::Latex, "images/ação 🙂.png", c, &Strings::default());
     assert!(code(&c).contains("\\begin{figure}"));
     c.image_drop_figure = false;
     assert_eq!(
@@ -152,7 +127,7 @@ fn a_dropped_picture_can_come_alone() {
 }
 
 #[test]
-fn dropped_files_become_latex() {
+fn dropped_files_become_code() {
     let outside = tempfile::tempdir().unwrap();
     let picture = outside.path().join("mapa ção.png");
     fs::write(&picture, b"picture").unwrap();

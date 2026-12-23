@@ -125,6 +125,15 @@ pub fn main_document(path: &Path, chosen: Option<&Path>) -> PathBuf {
         .to_owned()
 }
 
+/// The document that made `pdf`, by its name.
+pub fn source_of(pdf: &Path) -> PathBuf {
+    ["tex", "typ", "md", "markdown"]
+        .map(|extension| pdf.with_extension(extension))
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| pdf.with_extension("tex"))
+}
+
 fn source(path: &Path) -> String {
     strip_comments(&fs::read_to_string(path).unwrap_or_default())
 }
@@ -241,17 +250,22 @@ impl Project {
         let mut candidates: Vec<_> = project
             .entries
             .iter()
-            .filter(|p| tex(p) && !project.dirs.contains(*p))
+            .filter(|p| compiles(p) && !project.dirs.contains(*p))
             .collect();
+        // LaTeX says which file is the document. In the others the name does,
+        // and a README is not one.
         candidates.sort_by_cached_key(|p| {
+            let is_named = |name: &str| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(name));
             (
+                Format::of(p) as u8,
+                is_named("readme"),
                 p.components().count(),
-                p.file_name().unwrap_or_default() != "main.tex",
+                !is_named("main"),
             )
         });
         project.main_tex = candidates
             .into_iter()
-            .find(|p| standalone(&source(p)))
+            .find(|p| !tex(p) || standalone(&source(p)))
             .cloned();
         Ok(project)
     }

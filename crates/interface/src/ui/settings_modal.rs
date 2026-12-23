@@ -1576,7 +1576,8 @@ fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-fn latex(
+/// What every format has: when to compile, the cache, images and fast mode.
+fn compilation(
     ui: &mut Ui,
     ctx: &Context,
     c: &mut Config,
@@ -1585,6 +1586,11 @@ fn latex(
 ) {
     let p = c.clone();
     card(ui, &p, &s.latex_mode, |ui| {
+        if visible(ui, &s.compile_on_save) {
+            hover_row(ui, |ui| {
+                super::widgets::auto_compile(ui, s, &mut c.auto_compile_on_save, c.auto_save)
+            });
+        }
         toggle(ui, "Live preview strip", &mut c.live_preview_strip);
         if visible(ui, &s.compiler_mode) {
             ui.horizontal(|ui| {
@@ -1598,55 +1604,6 @@ fn latex(
             });
         }
     });
-    card(ui, &p, &s.compiler_mode, |ui| {
-        toolchain_picker(ui, c, s);
-        let mut items = vec![
-            ("last_used", s.last_used.as_str()),
-            (crate::config::AUTO_RECIPE, "Automatic"),
-        ];
-        items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
-        let items: Vec<_> = items
-            .into_iter()
-            .map(|(id, label)| (id.to_owned(), label))
-            .collect();
-        picker(
-            ui,
-            &s.default_recipe,
-            &mut c.active_recipe,
-            &items,
-            items
-                .iter()
-                .position(|(id, _)| id == crate::config::AUTO_RECIPE),
-            |i| {
-                if i == 0 {
-                    "Reuse the last compilation recipe.".into()
-                } else if i == 1 {
-                    "Reads the document to choose the engine and the bibliography program.".into()
-                } else {
-                    format!("Compile with the {} recipe.", items[i].1)
-                }
-            },
-        );
-        if visible(ui, &s.compile_on_save) {
-            hover_row(ui, |ui| {
-                super::widgets::auto_compile(ui, s, &mut c.auto_compile_on_save, c.auto_save)
-            });
-        }
-    });
-    if advanced(ui, &p) {
-        card(ui, &p, &s.draft_options, |ui| {
-            toggles(
-                ui,
-                vec![
-                    (&s.draft_show_images, &mut c.draft_show_images),
-                    (&s.draft_show_tikz, &mut c.draft_show_tikz),
-                    (&s.draft_show_tables, &mut c.draft_show_tables),
-                    (&s.draft_show_listings, &mut c.draft_show_listings),
-                    (&s.draft_resolve_references, &mut c.draft_resolve_references),
-                ],
-            );
-        });
-    }
     card(ui, &p, &s.cache_options, |ui| {
         if visible(ui, &s.cache_options) {
             if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
@@ -1683,14 +1640,7 @@ fn latex(
                 ui.weak(label);
             });
         }
-        toggles(
-            ui,
-            vec![
-                (&s.auto_prune_build_cache, &mut c.auto_prune_build_cache),
-                (&s.precompile_preamble, &mut c.precompile_preamble),
-                (&s.tikz_externalize, &mut c.tikz_externalize),
-            ],
-        );
+        toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
     });
     card(ui, &p, &s.images, |ui| {
         if c.remember_project_state && visible(ui, &s.images) {
@@ -1703,12 +1653,6 @@ fn latex(
                     .desired_width(ui.available_width()),
             );
         });
-        choice(
-            ui,
-            &s.image_placement,
-            &mut c.image_placement,
-            &["htbp", "H", "ht", "hb", "h!", "tbp", "p"].map(|v| (v, v)),
-        );
         row(ui, &s.image_default_width, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut c.image_default_width)
@@ -1749,6 +1693,230 @@ fn latex(
         }
         row(ui, &s.fast_comment_opacity, |ui| {
             slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
+        });
+    });
+}
+
+/// What only TeX has.
+fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
+    card(ui, &p, &s.compiler_mode, |ui| {
+        toolchain_picker(ui, c, s);
+        let mut items = vec![
+            ("last_used", s.last_used.as_str()),
+            (crate::config::AUTO_RECIPE, "Automatic"),
+        ];
+        items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|(id, label)| (id.to_owned(), label))
+            .collect();
+        picker(
+            ui,
+            &s.default_recipe,
+            &mut c.active_recipe,
+            &items,
+            items
+                .iter()
+                .position(|(id, _)| id == crate::config::AUTO_RECIPE),
+            |i| {
+                if i == 0 {
+                    "Reuse the last compilation recipe.".into()
+                } else if i == 1 {
+                    "Reads the document to choose the engine and the bibliography program.".into()
+                } else {
+                    format!("Compile with the {} recipe.", items[i].1)
+                }
+            },
+        );
+    });
+    card(ui, &p, "Speed", |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.precompile_preamble, &mut c.precompile_preamble),
+                (&s.tikz_externalize, &mut c.tikz_externalize),
+            ],
+        );
+    });
+    if advanced(ui, &p) {
+        card(ui, &p, &s.draft_options, |ui| {
+            toggles(
+                ui,
+                vec![
+                    (&s.draft_show_images, &mut c.draft_show_images),
+                    (&s.draft_show_tikz, &mut c.draft_show_tikz),
+                    (&s.draft_show_tables, &mut c.draft_show_tables),
+                    (&s.draft_show_listings, &mut c.draft_show_listings),
+                    (&s.draft_resolve_references, &mut c.draft_resolve_references),
+                ],
+            );
+        });
+    }
+    card(ui, &p, &s.images, |ui| {
+        choice(
+            ui,
+            &s.image_placement,
+            &mut c.image_placement,
+            &["htbp", "H", "ht", "hb", "h!", "tbp", "p"].map(|v| (v, v)),
+        );
+    });
+}
+
+/// Where a program is, or how to get it. Looks again every few seconds.
+pub(super) fn program_status(
+    ui: &mut Ui,
+    c: &Config,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    site: &str,
+    find: impl FnOnce() -> Option<String>,
+) {
+    let id = Id::new(("program_status", key));
+    let now = ui.input(|i| i.time);
+    let known = ui.data(|d| d.get_temp::<(f64, Option<String>)>(id));
+    let status = known.filter(|(at, _)| now - *at < 10.).unwrap_or_else(|| {
+        let status = (now, find());
+        ui.data_mut(|d| d.insert_temp(id, status.clone()));
+        status
+    });
+    let p = theme::palette(c);
+    ui.horizontal_wrapped(|ui| match status.1 {
+        Some(found) => {
+            let text = egui::RichText::new(found).monospace().color(p.accent);
+            ui.add(egui::Label::new(text).wrap().selectable(true));
+        }
+        None => {
+            ui.colored_label(p.warning, tr("Not found on this computer"));
+            if !site.is_empty() {
+                ui.hyperlink_to(site.trim_start_matches("https://"), site);
+            }
+        }
+    });
+}
+/// A field for a path or a flag, with what it is when empty.
+fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
+    row(ui, label, |ui| {
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .id_salt(label)
+                .hint_text(tr(empty))
+                .desired_width(ui.available_width()),
+        );
+    });
+}
+
+pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
+    let find = || {
+        Some(
+            crate::programs::find("typst", &c.typst_program)?
+                .display()
+                .to_string(),
+        )
+    };
+    let key = ("typst", &c.typst_program);
+    program_status(ui, c, key, "https://typst.app/open-source", find);
+}
+/// Pandoc and what it writes the PDF with.
+pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
+    use crate::compiler::runner::markup;
+    let pandoc = || {
+        Some(
+            crate::programs::find("pandoc", &c.pandoc_program)?
+                .display()
+                .to_string(),
+        )
+    };
+    let key = ("pandoc", &c.pandoc_program);
+    program_status(ui, c, key, "https://pandoc.org", pandoc);
+    let key = (
+        "engine",
+        &c.markdown_engine,
+        &c.typst_program,
+        &c.tex_distribution,
+    );
+    program_status(ui, c, key, "", || {
+        let (engine, path) = markup::pdf_engine(c)?;
+        Some(format!("{engine} → PDF  ({})", path.display()))
+    });
+}
+
+fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
+    use crate::compiler::runner::markup::{self, Backend};
+    let p = c.clone();
+    card(ui, &p, "Typst", |ui| {
+        toggle(ui, "Enable Typst", &mut c.enable_typst);
+        ui.add_enabled_ui(c.enable_typst, |ui| {
+            if visible(ui, "Typst program") {
+                typst_program(ui, c);
+            }
+            text_row(ui, "Typst program", &mut c.typst_program, "Found by itself");
+            text_row(ui, "Fonts folder (--font-path)", &mut c.typst_font_path, "None");
+            text_row(ui, "Root folder (--root)", &mut c.typst_root, "The folder of the project");
+            choice(
+                ui,
+                "PDF standard (--pdf-standard)",
+                &mut c.typst_pdf_standard,
+                &[
+                    ("", tr("None")),
+                    ("1.7", "PDF 1.7"),
+                    ("a-2b", "PDF/A-2b"),
+                    ("a-3b", "PDF/A-3b"),
+                    ("ua-1", "PDF/UA-1"),
+                ],
+            );
+            text_row(ui, "Features (--features)", &mut c.typst_features, "None");
+            if query(ui).is_empty() {
+                ui.weak(tr("Typst has no fast mode here: with compiling on save, its own PDF is the preview."));
+            }
+        });
+    });
+    card(ui, &p, "Markdown", |ui| {
+        toggle(ui, "Enable Markdown", &mut c.enable_markdown);
+        ui.add_enabled_ui(c.enable_markdown, |ui| {
+            choice(
+                ui,
+                "Use Markdown for",
+                &mut c.markdown_use,
+                &[
+                    ("both", tr("PDF and fast mode")),
+                    ("pdf", tr("Only the PDF")),
+                    ("fast", tr("Only the fast mode")),
+                ],
+            );
+        });
+        let has_pdf = c.enable_markdown && c.markdown_use != "fast";
+        ui.add_enabled_ui(has_pdf, |ui| {
+            if visible(ui, "Pandoc program") {
+                pandoc_program(ui, c);
+            }
+            text_row(ui, "Pandoc program", &mut c.pandoc_program, "Found by itself");
+            let mut engines = vec![("auto", tr("Automatic"))];
+            engines.extend(markup::ENGINES.map(|engine| (engine, engine)));
+            choice(ui, "What writes the PDF", &mut c.markdown_engine, &engines);
+            choice(
+                ui,
+                "Style of the document",
+                &mut c.markdown_style,
+                &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
+            );
+            text_row(
+                ui,
+                "Your own style file",
+                &mut c.markdown_style_file,
+                "None",
+            );
+            if visible(ui, "Your own style file") {
+                let engine = match c.markdown_engine.as_str() {
+                    "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
+                    engine => engine,
+                };
+                ui.weak(tr(match markup::backend(engine) {
+                    Backend::Tex => "This engine is TeX: it reads a .tex file with commands for the preamble. CSS works only with weasyprint and wkhtmltopdf.",
+                    Backend::Typst => "This engine is Typst: it reads a .typ file with set and show rules. CSS works only with weasyprint and wkhtmltopdf.",
+                    Backend::Html => "This engine reads HTML: use a .css file.",
+                }));
+                ui.weak(tr("A .yaml file with settings of Pandoc works with all of them, and the header of the document wins over everything."));
+            }
         });
     });
 }
@@ -1957,6 +2125,8 @@ pub fn show(
                 &s.editor_tab,
                 &s.appearance_tab,
                 &s.compile_tab,
+                "LaTeX",
+                "Typst and Markdown",
                 &s.pdf_viewer_tab,
                 &s.integrations,
                 "Collaboration",
@@ -2019,9 +2189,11 @@ pub fn show(
                                     0 => general(ui, c, s, &mut result),
                                     1 => editor(ui, c, s),
                                     2 => appearance(ui, c, s, &mut result),
-                                    3 => latex(ui, ctx, c, s, &mut result),
-                                    4 => pdf(ui, c, s),
-                                    5 => {
+                                    3 => compilation(ui, ctx, c, s, &mut result),
+                                    4 => latex(ui, c, s),
+                                    5 => typst_and_markdown(ui, c),
+                                    6 => pdf(ui, c, s),
+                                    7 => {
                                         git_settings(ui, c, loaded.collab, collab);
                                         integrations(ui, c, s, models, loaded.ai);
                                     }
@@ -2066,7 +2238,7 @@ pub fn show(
             d.remove::<bool>(Id::new(IP_VISIBLE));
         });
     }
-    if result.is_some() || *tab != 5 {
+    if result.is_some() || *tab != 7 {
         *models = Default::default();
         ctx.data_mut(|d| d.remove::<bool>("show_api_key".into()));
     }
@@ -2429,7 +2601,7 @@ fn settings_tabs_fit_short_windows() {
         let mut state = Collaboration::default();
         state.status = Some(crate::collab::tailscale::Status::Stopped);
         let strings = Strings::default();
-        for mut tab in 0..7 {
+        for mut tab in 0..=COLLABORATION_TAB {
             for (width, height) in [(800., 600.), (640., 640.), (640., 240.), (640., 240.)] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -2453,7 +2625,7 @@ fn settings_tabs_fit_short_windows() {
                 .clear();
                 let rect = ctx.memory(|m| m.area_rect("settings")).unwrap();
                 assert!(rect.height() <= height - 31., "{tab}: {rect:?}");
-                if tab == 6 {
+                if tab == COLLABORATION_TAB {
                     assert!(rect.width() <= width - 31., "{style} {rect:?}");
                 }
             }
@@ -2461,7 +2633,7 @@ fn settings_tabs_fit_short_windows() {
     }
 }
 
-pub const COLLABORATION_TAB: usize = 6;
+pub const COLLABORATION_TAB: usize = 8;
 pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let names: Vec<_> = theme::all().into_iter().map(|(name, _)| name).collect();
     let default = Config::default().theme;

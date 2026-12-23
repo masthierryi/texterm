@@ -392,7 +392,7 @@ fn append_rules_preserves_user_comments_endings_and_legacy_choice() {
     setup();
     let first = fs::read_to_string(&attrs).unwrap();
     assert!(first.starts_with("# preserve\n*.bib -text\n"));
-    for ext in ["tex", "bib", "sty", "cls", "md"] {
+    for ext in ["tex", "typ", "md", "bib", "sty", "cls"] {
         assert_eq!(
             first
                 .matches(&format!("*.{ext} text=auto eol=crlf"))

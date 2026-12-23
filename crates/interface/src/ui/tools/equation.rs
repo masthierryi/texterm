@@ -1,6 +1,7 @@
 //! Builds a formula from structures, with a live preview.
-use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula};
+use super::{Answer, Desk, Insertion, Panel, formula_area, formula_button};
 use crate::{
+    format::Format,
     i18n::tr,
     symbols::search,
     ui::{dialogs::*, widgets},
@@ -10,7 +11,7 @@ use crate::{
 const HOLE: char = '□';
 
 /// What the button shows and what it inserts.
-const STRUCTURES: &[&str] = &[
+pub(super) const STRUCTURES: &[&str] = &[
     r"\frac{□}{□}",
     r"\sqrt{□}",
     r"\sqrt[□]{□}",
@@ -53,6 +54,7 @@ enum Place {
 }
 
 pub struct Equation {
+    format: Format,
     latex: String,
     place: Place,
     label: String,
@@ -60,9 +62,12 @@ pub struct Equation {
 }
 
 impl Equation {
-    pub fn open(selection: &str) -> Self {
+    pub fn open(selection: &str, format: Format) -> Self {
         let selection = selection.trim();
-        let mut place = Place::Numbered;
+        let mut place = match format {
+            Format::Latex => Place::Numbered,
+            _ => Place::Display,
+        };
         let mut latex = selection;
         for (open, close, kind) in [
             ("$$", "$$", Place::Display),
@@ -89,6 +94,7 @@ impl Equation {
             latex.replace_range(start..start + end + 1, "");
         }
         Self {
+            format,
             latex: latex.trim().to_owned(),
             place,
             label,
@@ -96,14 +102,25 @@ impl Equation {
         }
     }
 
-    fn insertion(&self) -> Insertion {
+    pub(super) fn insertion(&self) -> Insertion {
         let latex = self.latex.trim();
+        if self.format == Format::Typst {
+            return Insertion {
+                text: self.typst_code(),
+                ..Default::default()
+            };
+        }
+        let is_markdown = self.format == Format::Markdown;
         let label = match self.label.trim() {
             "" => String::new(),
             label => format!("\\label{{{label}}}"),
         };
         let text = match self.place {
             Place::Inline => format!("${latex}$"),
+            Place::Aligned if is_markdown => {
+                format!("$$\n\\begin{{aligned}}\n{latex}\n\\end{{aligned}}\n$$")
+            }
+            _ if is_markdown => format!("$$\n{latex}\n$$"),
             Place::Display => format!("\\[\n{latex}\n\\]"),
             Place::Numbered => format!("\\begin{{equation}}{label}\n{latex}\n\\end{{equation}}"),
             Place::Aligned => format!("\\begin{{align}}{label}\n{latex}\n\\end{{align}}"),
@@ -118,10 +135,32 @@ impl Equation {
         if latex.contains("\\mathbb") {
             packages.push("amssymb");
         }
+        // Pandoc brings the packages that a Markdown document needs.
+        if is_markdown {
+            packages.clear();
+        }
         Insertion {
             text,
             packages,
             ..Default::default()
+        }
+    }
+}
+
+impl Equation {
+    /// The formula stays in LaTeX in this window, which draws it, and goes to
+    /// the document as Typst.
+    fn typst_code(&self) -> String {
+        let latex = match self.place {
+            Place::Aligned => format!("\\begin{{aligned}}{}\\end{{aligned}}", self.latex),
+            _ => self.latex.clone(),
+        };
+        let math = crate::typst_math::from_latex(&latex);
+        match (self.place, self.label.trim()) {
+            (Place::Inline, _) => format!("${}$", math.replace("\\\n", "\\ ")),
+            (Place::Aligned, _) => format!("$ {} $", math.replace('\n', "\n  ")),
+            (Place::Numbered, label) if !label.is_empty() => format!("$ {math} $ <{label}>"),
+            _ => format!("$ {math} $"),
         }
     }
 }
@@ -173,41 +212,14 @@ impl Panel for Equation {
             goal = next_hole(&self.latex, cursor.end);
         }
         let modal = modal_shell(ctx, &config, "equation", tr("Equation"), |ui| {
-            let (area, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 110.), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(area, 3., ui.visuals().extreme_bg_color);
-            if self.latex.trim().is_empty() {
-                let font = egui::TextStyle::Body.resolve(ui.style());
-                let color = ui.visuals().weak_text_color();
-                let hint = tr("Pick a structure or type LaTeX below");
-                ui.painter().text(
-                    area.center(),
-                    egui::Align2::CENTER_CENTER,
-                    hint,
-                    font,
-                    color,
-                );
-            } else {
-                let latex = if self.place == Place::Aligned {
+            let latex = match self.place {
+                Place::Aligned if !self.latex.trim().is_empty() => {
                     format!("\\begin{{aligned}}{}\\end{{aligned}}", self.latex)
-                } else {
-                    self.latex.clone()
-                };
-                let size = config.ui_font_size * 1.7;
-                if !paint_formula(ui, desk.math, area.shrink(8.), &latex, size, true) {
-                    let color = ui.visuals().warn_fg_color;
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    let text = tr("The formula is not complete yet");
-                    ui.painter().text(
-                        area.center(),
-                        egui::Align2::CENTER_CENTER,
-                        text,
-                        font,
-                        color,
-                    );
                 }
-            }
+                _ => self.latex.clone(),
+            };
+            let hint = tr("Pick a structure, or type below as in LaTeX");
+            formula_area(ui, desk, &latex, hint);
             ui.add(
                 egui::TextEdit::multiline(&mut self.latex)
                     .id(id)
@@ -217,20 +229,35 @@ impl Panel for Equation {
                     .desired_width(f32::INFINITY),
             );
             ui.weak(tr("Tab goes to the next □"));
-            let side = config.ui_font_size * 2.9;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
-                for piece in STRUCTURES {
-                    // Letter styles are told apart by a letter.
-                    let is_style = piece.starts_with(r"\math") || piece.starts_with(r"\text");
-                    let sample = if is_style { "A" } else { r"\square " };
-                    let shown = piece.replace(HOLE, sample);
-                    let button = formula_button(ui, desk.math, &shown, side).on_hover_text(*piece);
-                    if button.clicked() {
-                        goal = Some(insert(&mut self.latex, cursor.clone(), piece));
-                    }
-                }
-            });
+            let side = config.ui_font_size * 3.6;
+            let room = (ctx.content_rect().height() * 0.19).clamp(2. * side + 6., 4. * side + 12.);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
+                        for piece in STRUCTURES {
+                            // Letter styles are told apart by a letter.
+                            let is_style =
+                                piece.starts_with(r"\math") || piece.starts_with(r"\text");
+                            let sample = if is_style { "A" } else { r"\square " };
+                            let shown = piece.replace(HOLE, sample);
+                            let button =
+                                formula_button(ui, desk.math, &shown, side).on_hover_text(*piece);
+                            if button.clicked() {
+                                goal = Some(insert(&mut self.latex, cursor.clone(), piece));
+                            }
+                        }
+                    });
+                });
+            if self.format == Format::Typst && !self.latex.trim().is_empty() {
+                let code = self.typst_code();
+                ui.horizontal(|ui| {
+                    ui.weak("Typst");
+                    ui.add(egui::Label::new(egui::RichText::new(code).monospace()).truncate());
+                });
+            }
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
@@ -238,7 +265,7 @@ impl Panel for Equation {
                         .desired_width(110.),
                 );
                 ui.spacing_mut().item_spacing.x = 2.;
-                let side = config.ui_font_size * 2.2;
+                let side = config.ui_font_size * 2.8;
                 let room = (ui.available_width() / (side + 2.)) as usize;
                 for symbol in search(&self.query).into_iter().take(room) {
                     let shown = symbol.character.to_string();
@@ -256,11 +283,20 @@ impl Panel for Equation {
                     (Place::Numbered, "Numbered"),
                     (Place::Aligned, "Aligned"),
                 ] {
+                    // Pandoc numbers no formula of Markdown.
+                    if place == Place::Numbered && self.format == Format::Markdown {
+                        continue;
+                    }
                     if widgets::choice_button(ui, &config, name, self.place == place).clicked() {
                         self.place = place;
                     }
                 }
-                if matches!(self.place, Place::Numbered | Place::Aligned) {
+                let has_label = match self.format {
+                    Format::Markdown => false,
+                    Format::Typst => self.place == Place::Numbered,
+                    _ => matches!(self.place, Place::Numbered | Place::Aligned),
+                };
+                if has_label {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.label)
                             .hint_text("eq:…")
@@ -307,7 +343,7 @@ mod tests {
     #[test]
     fn a_selected_equation_opens_and_returns_the_same() {
         let text = "\\begin{equation}\\label{eq:a}\nx = \\binom{n}{k}\n\\end{equation}";
-        let equation = Equation::open(text);
+        let equation = Equation::open(text, Format::Latex);
         assert_eq!(
             (equation.latex.as_str(), equation.label.as_str()),
             ("x = \\binom{n}{k}", "eq:a")
@@ -317,7 +353,26 @@ mod tests {
             (insertion.text.as_str(), insertion.packages),
             (text, vec!["amsmath"])
         );
-        assert_eq!(Equation::open("$x^2$").insertion().text, "$x^2$");
+        assert_eq!(
+            Equation::open("$x^2$", Format::Latex).insertion().text,
+            "$x^2$"
+        );
+    }
+
+    #[test]
+    fn equations_of_typst_and_markdown() {
+        let text = |place, format| {
+            let mut equation = Equation::open("a &= \\frac{1}{2} \\\\ b &= c", format);
+            (equation.place, equation.label) = (place, "eq:ação".into());
+            equation.insertion().text
+        };
+        let aligned = text(Place::Aligned, Format::Typst);
+        assert_eq!(aligned, "$ a & = frac(1, 2) \\\n  b & = c $");
+        let equation = Equation::open("$x^2$", Format::Typst);
+        assert_eq!(equation.insertion().text, "$x^2$");
+        assert!(text(Place::Numbered, Format::Typst).ends_with(" $ <eq:ação>"));
+        let aligned = text(Place::Aligned, Format::Markdown);
+        assert!(aligned.starts_with("$$\n\\begin{aligned}\n") && aligned.ends_with("\n$$"));
     }
 
     #[test]

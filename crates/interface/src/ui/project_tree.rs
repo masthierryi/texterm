@@ -311,7 +311,7 @@ impl Tree {
                 },
             );
         }
-        if !is_group && !dir && crate::project::tex(path) {
+        if !is_group && !dir && crate::project::compiles(path) {
             if super::widgets::item(ui, &s.set_main).clicked() {
                 *request = Some(Request::Main(Some(path.to_owned())));
                 ui.close();

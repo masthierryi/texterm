@@ -5,7 +5,7 @@
 //! paying for distance to the SyncTeX boxes and for leaving the reading order.
 //! The cheapest whole reading wins, so the tenth "palavra" of a page finds the
 //! tenth one in the source. Jumps in both directions read the same table.
-use crate::{latex::accent, symbols};
+use crate::{format::Format, latex::accent, symbols};
 use egui::Rect;
 use std::{collections::HashMap, ops::Range};
 
@@ -126,7 +126,56 @@ const ASIDES: &[&str] = &["footnote", "marginpar", "thanks", "footnotetext"];
 const FLOATS: &[&str] = &["figure", "table", "figure*", "table*", "wrapfigure"];
 const VERBATIM: &[&str] = &["verbatim", "lstlisting", "minted", "Verbatim", "alltt"];
 
-/// The words of a source file that can appear on paper, in order.
+/// The words of a document that can appear on paper, in order.
+pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
+    if !matches!(format, Format::Typst | Format::Markdown) {
+        return source_words(text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut is_hidden = vec![false; chars.len()];
+    for range in crate::editor::syntax::not_prose(&chars, format) {
+        // Quoted code and formulas do go to the paper.
+        if !matches!(chars[range.start], '`' | '~' | '$') {
+            is_hidden[range].fill(true);
+        }
+    }
+    let mut words = Vec::new();
+    let (mut i, mut line, mut is_title) = (0, 0, false);
+    let mut line_start = true;
+    while i < chars.len() {
+        let start = i;
+        while i < chars.len() && is_word_letter(chars[i]) && !is_hidden[i] {
+            i += 1;
+        }
+        if i > start {
+            let word: String = chars[start..i].iter().collect();
+            words.push(SourceWord {
+                line,
+                boxes_at: line,
+                chars: start..i,
+                text: symbols::fold(&word),
+                is_title,
+                stream: 0,
+                order: 0,
+            });
+            line_start = false;
+            continue;
+        }
+        match chars[i] {
+            '\n' => {
+                line += 1;
+                (line_start, is_title) = (true, false);
+            }
+            '=' if format == Format::Typst && line_start => is_title = true,
+            '#' if format == Format::Markdown && line_start => is_title = true,
+            c => line_start &= c.is_whitespace(),
+        }
+        i += 1;
+    }
+    words
+}
+
+/// The words of a LaTeX file that can appear on paper, in order.
 pub fn source_words(text: &str) -> Vec<SourceWord> {
     let chars: Vec<char> = text.chars().collect();
     let mut words = Vec::new();
@@ -622,6 +671,34 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn words_of_typst_and_markdown() {
+        let words = |text, format| -> Vec<(String, usize, bool)> {
+            let words = words_of(text, format).into_iter();
+            words.map(|w| (w.text, w.line, w.is_title)).collect()
+        };
+        let text = "#set page(width: 5cm)\n= Ação já\n100% certo `raw` // não\n";
+        let found = words(text, Format::Typst);
+        let expected = [
+            ("acao", 1, true),
+            ("ja", 1, true),
+            ("100", 2, false),
+            ("certo", 2, false),
+            ("raw", 2, false),
+        ];
+        assert_eq!(found, expected.map(|(w, l, t)| (w.to_owned(), l, t)));
+        let text = "# Ação 🙂\n\n100% certo [a](b.md)\n```\ncódigo\n```\n";
+        let found = words(text, Format::Markdown);
+        let expected = [
+            ("acao", 0, true),
+            ("100", 2, false),
+            ("certo", 2, false),
+            ("a", 2, false),
+            ("codigo", 4, false),
+        ];
+        assert_eq!(found, expected.map(|(w, l, t)| (w.to_owned(), l, t)));
     }
 
     #[test]

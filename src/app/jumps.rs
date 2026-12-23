@@ -121,7 +121,7 @@ impl Texterm {
         let selected = self.viewer.selected.clone();
         let Some(main) = selected
             .as_ref()
-            .map(|pdf| pdf.with_extension("tex"))
+            .map(|pdf| crate::project::source_of(pdf))
             .or_else(|| self.build_path())
         else {
             // A scratch buffer has no project path. Only accept a unique local context.
