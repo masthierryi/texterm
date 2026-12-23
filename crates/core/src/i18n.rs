@@ -603,7 +603,7 @@ interface_texts! {
     setup_pdf = "PDF viewer";
     pdf_body = "Set TEXTERM_PDFIUM_PATH to a trusted PDFium library matching the application architecture, place it beside the executable, or install it system-wide. Click the PDF to use viewer shortcuts. See Help → Interface & PDF Cheatsheet. Right-click to open the PDF menu.";
     setup_steps = "Recipe steps";
-    step_body = "LaTeX: File → Edit Recipes defines the steps, and the default is chosen in Settings → Compilation. %DOC% is the main file and %DOC_NO_EXT% is its name without extension. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics. Typst and Markdown need no recipe: each one has its program, set in Settings → Typst and Markdown.";
+    step_body = "LaTeX: File → Edit Recipes defines the steps, and the default is chosen in Settings → LaTeX. %DOC% is the main file and %DOC_NO_EXT% is its name without extension. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics. Typst and Markdown need no recipe: each one has its program, set in Settings → Typst and Markdown.";
     source_code = "Source code: {url}";
     repository = "https://github.com/masthierryi/texterm";
     width_error = "Enter a positive numeric width factor, such as 0.8.";
@@ -770,7 +770,7 @@ interface_texts! {
     match_theme = "Match theme";
     match_canvas = "Match canvas";
     pdf_opacity = "Page and canvas background opacity";
-    draft_help = "Customize draft content and reference passes in Settings > Compilation.";
+    draft_help = "Customize draft content and reference passes in Settings > LaTeX.";
     theme = "Theme";
     editor_font = "Editor font";
     gui_font = "Interface font";

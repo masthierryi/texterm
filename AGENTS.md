@@ -11,8 +11,8 @@ Each crate uses only the ones above it, and re-exports them, so `crate::` paths 
 
 | Crate | Contents |
 | --- | --- |
-| `crates/core` | Files, settings, texts (`i18n`), themes, history, project, LaTeX rules. |
-| `crates/editor` | Buffers, editing, Vim, snippets, keybinds, the LaTeX compiler, SyncTeX. |
+| `crates/core` | Files, settings, texts (`i18n`), themes, history, project, the format of each file (`format.rs`) and its rules. |
+| `crates/editor` | Buffers, editing, Vim, snippets, keybinds, the compiler (LaTeX, and Typst and Markdown in `runner/markup.rs`), SyncTeX. |
 | `crates/services` | Collaboration, Git and AI. Everything that talks to other programs. |
 | `crates/interface` | Panels, dialogs, styles, the FAST preview, the PDF viewer. |
 | `src` | The program. `app.rs` runs each frame; `src/app/` holds one file per subject. |
@@ -23,8 +23,9 @@ One file adds one thing:
 | --- | --- |
 | A window of the Insert menu | A file in `crates/interface/src/ui/tools/` that implements `Panel`, and a line in `open` |
 | A symbol | A line in `crates/core/data/symbols.txt` |
-| A template | A `.tex` file in `crates/interface/data/templates/`, its first page as a small PNG in `covers/`, and its name in `SHIPPED` |
+| A template | A `.tex`, `.typ` or `.md` file in `crates/interface/data/templates/`, its first page as a small PNG in `covers/`, and its name in `SHIPPED` |
 | A rule of the automatic recipe | A case in `crates/editor/src/compiler/detect.rs`, with a test |
+| What a format writes for bold, a figure, a citation… | A case in `crates/editor/src/editor/syntax.rs` or `pieces.rs` |
 | An environment that Fast Mode draws | Its name in `BLOCKS` and a case in `environment`, in `preview/parser.rs` |
 | A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
@@ -33,7 +34,9 @@ One file adds one thing:
 | An interface style | A file in `crates/interface/src/ui/styles/`, or a `.toml` in the user's `styles` folder |
 
 Texts: write English and show it through `tr("…")`; a test fails when Portuguese lacks it.
-Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX. Run it before and after touching either.
+Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX, Typst and Pandoc. Run it before and after touching either. Typst and Markdown have no SyncTeX map: `Index::without_map` pairs `alignment::words_of` the source with the words of the PDF, so their jumps are best effort.
+Formats: ask `Format::of(path)` what a file is, never its extension, and dim what the format does not have. A text of the interface names LaTeX only when it is about LaTeX.
+Windows: the PDF window is a deferred viewport (`src/app/pdf_window.rs`). It draws by itself from `Contents`, without the main window.
 
 The graphical style (`has_shell`) draws what is around the panes in `ui/shell.rs` and `src/app/shell.rs`. Colors: `frame` is behind the panes, `panel` is a tool window, `bg` is the editor, and `soft` is secondary text.
 

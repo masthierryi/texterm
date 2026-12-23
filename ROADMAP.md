@@ -16,7 +16,6 @@
 - [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
 - [ ] Color emoji in the editor (egui draws them in one color)
 - [ ] Interface sounds, as an optional module
-- [ ] Several cursors
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -33,7 +32,7 @@
 - [x] Equation numbering from `\label`
 - [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
 - [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
-- [ ] Snippet preview in autocomplete
+- [x] Markdown in Fast Mode: headings, lists, tasks, quotes, tables, code, formulas, notes and citations
 
 ## Build pipeline
 
@@ -46,7 +45,7 @@
 - [x] Automatic engine and bibliography program, chosen by reading the document (no Perl)
 - [x] Granular Draft Run (`F6`): exclude images, tables, listings, references
 - [x] TeX Live 2026 local matrix: 16/16 integration tests (Windows)
-- [x] "Incremental" continuous LaTeX compilation (Compile on save + auto-save; debounced)
+- [x] "Incremental" continuous compilation (Compile on save + auto-save; debounced), in LaTeX, Typst and Markdown
 
 ## PDF viewer and SyncTeX
 
@@ -56,7 +55,7 @@
 - [x] Theme-synced duotone recoloring and transparency
 - [x] Double-click bidirectional word-level SyncTeX
 - [x] Background page prefetching
-- [x] PDF viewer in a separate window (multi-monitor)
+- [x] PDF viewer in a separate window (multi-monitor), borderless, drawn by itself
 - [x] One word-alignment engine for both SyncTeX directions, measured against real TeX
 - [x] Beamer slides, measured with real TeX
 - [x] Scroll bar, page number field, jump color
@@ -66,8 +65,8 @@
 
 - [x] Local snapshot-based version history (`File -> Save Version...`, `Ctrl+Alt+S`)
 - [x] Version History modal (`File -> Version History...`)
-- [x] Drag-and-drop figure from project tree / file explorer into `.tex`, formatted
-- [x] Table generator like a spreadsheet (merged cells; reads an existing table and spreadsheet rows), with a tab for matrices
+- [x] Drag-and-drop figure from project tree / file explorer into the document, formatted
+- [x] Table generator like a spreadsheet (merged cells; reads and writes LaTeX, Typst, Markdown and spreadsheet rows), with a tab for matrices
 - [x] Equation generator / visual equation builder
 - [x] Offline spell check (lazy-loaded dictionaries, multi-language)
 - [ ] Offline grammar check
@@ -76,7 +75,7 @@
 ## Modules
 
 - [x] AI Chat (`F9`): opt-in, off by default, local Ollama, zero telemetry
-- [ ] AI inline completion: several lines, Tab, word by word. Tested against a mock server; needs testing with real models
+- [x] AI inline completion: several lines, Tab, word by word, following word wrap. Tested against a mock server only
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
 - [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
@@ -87,11 +86,10 @@
 - [ ] Zotero library sync
 - [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
 - [ ] Semantic Scholar search
-- [x] Templates gallery with covers (11 templates; a file or folder in `templates` adds one)
-- [x] Typst PDF compiler (external `typst`), with word jumps
-- [ ] Typst FAST mode
-- [x] Markdown PDF compiler (external `pandoc`), with word jumps
-- [ ] Markdown FAST mode (with simplified CSS formatting)
+- [x] Templates gallery with covers (11 of LaTeX, 4 of Typst, 3 of Markdown; a file or folder in `templates` adds one)
+- [x] Typst PDF compiler (external `typst`), with best-effort word jumps. No FAST mode by design: it compiles almost at once, so its own PDF is the preview
+- [x] Markdown PDF compiler (external `pandoc`), with GitHub and academic styles or your own, and best-effort word jumps
+- [x] Typst and Markdown as modules, each with a switch
 
 ## Platform and distribution
 
