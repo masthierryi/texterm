@@ -10,11 +10,9 @@ use crate::{
     i18n::Strings,
     latex::{LITERAL_ENVIRONMENTS, url_length},
 };
-use regex::Regex;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::LazyLock,
     time::{Duration, Instant},
 };
 /// Um problema achado ao digitar ou pelo compilador.
@@ -103,10 +101,47 @@ pub struct Analyzer {
     issues: Vec<(Span, bool, String)>,
     pairs: Vec<(Span, Span)>,
 }
-static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\(begin|end)[ \t]*\{([^{}%\r\n]+)\}|\\[^\r\n]|%[^\r\n]*|\${1,2}|[{}()\[\]]")
-        .unwrap()
-});
+/// O próximo sinal que abre ou fecha algo, a partir de `from`: um ambiente (com o nome),
+/// um comando de um caractere, um comentário inteiro, `$`, `$$` ou um parêntese.
+///
+/// Uma expressão regular diria o mesmo em uma linha, mas guarda as capturas de cada
+/// parêntese do documento: 28,7 ms para verificar 1 MB, contra 3,8 ms assim.
+fn token(text: &str, mut from: usize) -> Option<(Span, Option<&str>)> {
+    let bytes = text.as_bytes();
+    loop {
+        from += bytes[from..].iter().position(|b| {
+            matches!(
+                b,
+                b'\\' | b'%' | b'$' | b'{' | b'}' | b'(' | b')' | b'[' | b']'
+            )
+        })?;
+        let rest = &text[from + 1..];
+        let (length, name) = match bytes[from] {
+            b'%' => (rest.find(['\r', '\n']).unwrap_or(rest.len()), None),
+            b'$' => (rest.starts_with('$') as usize, None),
+            b'\\' => match (environment(rest), rest.chars().next()) {
+                (Some((length, name)), _) => (length, Some(name)),
+                (_, None | Some('\r' | '\n')) => {
+                    from += 1;
+                    continue;
+                }
+                (_, Some(c)) => (c.len_utf8(), None),
+            },
+            _ => (0, None),
+        };
+        return Some((from..from + 1 + length, name));
+    }
+}
+
+/// O tamanho e o nome em `begin{nome}` ou `end{nome}`.
+fn environment(s: &str) -> Option<(usize, &str)> {
+    let after = s.strip_prefix("begin").or_else(|| s.strip_prefix("end"))?;
+    let name = after.trim_start_matches([' ', '\t']).strip_prefix('{')?;
+    let end = name.find(['{', '}', '%', '\r', '\n'])?;
+    let is_name = end > 0 && name[end..].starts_with('}');
+    is_name.then(|| (s.len() - name.len() + end + 1, &name[..end]))
+}
+
 impl Analyzer {
     pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
         if !b.is_latex() {
@@ -154,16 +189,22 @@ impl Analyzer {
         // documento inteiro deixaria um '%' dentro de \verb engolir o fechamento
         // verdadeiro.
         let mut cursor = 0;
-        while let Some(cap) = TOKENS.captures_at(&text, cursor) {
-            let m = cap.get(0).unwrap();
-            cursor = m.end();
-            let token = m.as_str();
-            if let Some(length) = url_length(&text[m.start()..]) {
-                cursor = m.start() + length;
+        // Onde o último trecho terminou, em bytes e em caracteres: os sinais vêm em ordem,
+        // e contar dali custa menos do que perguntar à corda.
+        let mut known = (0, 0);
+        let mut chars = |byte: usize| {
+            known = (byte, known.1 + text[known.0..byte].chars().count());
+            known.1
+        };
+        while let Some((found, name)) = token(&text, cursor) {
+            cursor = found.end;
+            let token = &text[found.clone()];
+            if let Some(length) = url_length(&text[found.start..]) {
+                cursor = found.start + length;
                 continue;
             }
             if token == r"\v"
-                && let Some(rest) = text[m.end()..].strip_prefix("erb")
+                && let Some(rest) = text[found.end..].strip_prefix("erb")
             {
                 let rest = rest.strip_prefix('*').unwrap_or(rest);
                 if let Some(delim) = rest
@@ -179,14 +220,16 @@ impl Analyzer {
                     continue;
                 }
             }
-            let span = b.rope().byte_to_char(m.start())..b.rope().byte_to_char(m.end());
-            if let Some(name) = cap.get(2) {
-                let name = name.as_str();
+            if token.starts_with('%') {
+                continue;
+            }
+            let span = chars(found.start)..chars(found.end);
+            if let Some(name) = name {
                 self.pairs.push((
                     span.end - name.chars().count() - 2..span.end - name.chars().count() - 1,
                     span.end - 1..span.end,
                 ));
-                if &cap[1] == "begin" {
+                if token.starts_with(r"\begin") {
                     if LITERAL_ENVIRONMENTS.contains(&name) {
                         let close = format!(r"\end{{{name}}}");
                         cursor = text[cursor..]
@@ -298,6 +341,77 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O que `token` lê, dito por uma expressão regular: mais curta, e mais lenta.
+    fn by_pattern(text: &str) -> Vec<(Span, Option<&str>)> {
+        let pattern = concat!(
+            r"\\(?:begin|end)[ \t]*\{([^{}%\r\n]+)\}|\\[^\r\n]",
+            r"|%[^\r\n]*|\${1,2}|[{}()\[\]]"
+        );
+        let pattern = regex::Regex::new(pattern).unwrap();
+        let found = pattern.captures_iter(text);
+        found
+            .map(|c| (c.get(0).unwrap().range(), c.get(1).map(|m| m.as_str())))
+            .collect()
+    }
+
+    fn by_hand(text: &str) -> Vec<(Span, Option<&str>)> {
+        let step = |last: &(Span, Option<&str>)| last.0.end;
+        std::iter::successors(token(text, 0), |last| token(text, step(last))).collect()
+    }
+
+    #[test]
+    fn tokens_are_the_ones_of_the_pattern() {
+        let pieces = [
+            r"\begin",
+            r"\end",
+            "{",
+            "}",
+            "%",
+            "$",
+            "$$",
+            "\\",
+            "\n",
+            "\r\n",
+            " ",
+            "\t",
+            "ç ã é 🙂",
+            "a",
+            "[",
+            ")",
+        ];
+        let mut seed = 7u64;
+        for _ in 0..20_000 {
+            let text: String = (0..12)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    pieces[(seed >> 33) as usize % pieces.len()]
+                })
+                .collect();
+            assert_eq!(by_hand(&text), by_pattern(&text), "{text:?}");
+        }
+    }
+
+    /// `cargo test --release -p texterm-editor scan_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measures"]
+    fn scan_speed() {
+        let chapter = include_str!("../../../../examples/thesis_benchmark/chapters/theory.tex");
+        let text = chapter.repeat(1_000_000 / chapter.len());
+        let b = DocumentBuffer::new(None, BufferKind::Document, &text);
+        let mut analyzer = Analyzer::default();
+        for name in ["scan", "again"] {
+            let start = Instant::now();
+            analyzer.scan(&b, &Strings::default());
+            println!("{name}: {} bytes in {:?}", text.len(), start.elapsed());
+        }
+        let start = Instant::now();
+        let tokens = by_pattern(&text).len();
+        println!("pattern: {tokens} tokens in {:?}", start.elapsed());
+        let start = Instant::now();
+        let tokens = by_hand(&text).len();
+        println!("by hand: {tokens} tokens in {:?}", start.elapsed());
+    }
 
     #[test]
     fn percent_inside_an_address_is_not_a_comment() {

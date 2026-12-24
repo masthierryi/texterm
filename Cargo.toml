@@ -24,6 +24,8 @@ libc = "0.2"
 notify = "9.0.0"
 pdfium-render = "0.9.6"
 raw-window-handle = "0.6"
+foldhash = "0.2"
+memchr = "2"
 regex = "1"
 resvg = { version = "0.44", default-features = false }
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
