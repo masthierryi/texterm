@@ -782,7 +782,7 @@ impl Texterm {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            ui.label(crate::i18n::tr_message(notice));
+                            ui.label(crate::privacy::redact(&crate::i18n::tr_message(notice)));
                         });
                 });
                 Footer {

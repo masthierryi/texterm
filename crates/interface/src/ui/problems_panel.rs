@@ -7,39 +7,15 @@ use crate::{
 };
 use egui::{Ui, pos2};
 
-/// The log with the folder of the user as `~`: it is what people paste when
-/// they ask for help, and it carries their name.
+/// O registro sem a pasta da pessoa, chaves e endereços: é ele que se cola ao
+/// pedir ajuda. Guardado, porque pode ter megabytes.
 #[derive(Default)]
 struct Mask;
 type Masked = egui::cache::FrameCache<std::sync::Arc<str>, Mask>;
 impl egui::cache::ComputerMut<&str, std::sync::Arc<str>> for Mask {
     fn compute(&mut self, log: &str) -> std::sync::Arc<str> {
-        let home = std::env::home_dir().unwrap_or_default();
-        hide_home(log, &home.to_string_lossy()).into()
+        crate::privacy::redact(log).into()
     }
-}
-
-fn hide_home(log: &str, home: &str) -> String {
-    static FOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        // Other forms of it, such as the short names of Windows.
-        regex::Regex::new(r#"(?i)(?:\b[a-z]:)?[\\/](?:users|home)[\\/][^\\/\s"'()]+"#).unwrap()
-    });
-    let mut text = log.to_owned();
-    if home.len() > 3 {
-        for form in [home.to_owned(), home.replace('\\', "/")] {
-            text = text.replace(&form, "~");
-        }
-    }
-    FOLDER.replace_all(&text, "~").into_owned()
-}
-
-#[test]
-fn the_log_does_not_carry_the_name_of_the_user() {
-    let log = "(C:/Users/José Ção/tese/main.tex \"C:\\Users\\José Ção\\a b.tex\" C:\\Users\\JOSÇÃ~1\\x /home/ana/y.tex)";
-    assert_eq!(
-        hide_home(log, "C:\\Users\\José Ção"),
-        "(~/tese/main.tex \"~\\a b.tex\" ~\\x ~/y.tex)"
-    );
 }
 
 pub fn panel(

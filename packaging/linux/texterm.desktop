@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=texterm
+GenericName=LaTeX, Typst and Markdown editor
+GenericName[pt_BR]=Editor de LaTeX, Typst e Markdown
+Comment=Write documents and see the PDF beside the code
+Comment[pt_BR]=Escreva documentos e veja o PDF ao lado do código
+Exec=texterm %f
+Icon=texterm
+Terminal=false
+Categories=Office;Publishing;TextEditor;
+MimeType=text/x-tex;text/x-bibtex;text/markdown;
+Keywords=latex;typst;markdown;pdf;bibtex;
