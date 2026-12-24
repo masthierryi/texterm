@@ -32,6 +32,8 @@ pub enum Answer {
     InsertAnother(Insertion),
     /// Saves the reference in the project and cites it.
     Cite(Entry),
+    /// The `.bib` files changed: reads them again and leaves the window open.
+    Reread,
     /// Says what went wrong and leaves the window open.
     Failed(String),
 }
@@ -43,6 +45,8 @@ pub struct Desk<'a> {
     pub math: &'a mut MathCache,
     /// References of the project's `.bib` files.
     pub references: &'a [Entry],
+    /// The folder of the project, when one is open.
+    pub root: Option<&'a std::path::Path>,
 }
 
 /// The range of the table around a byte of the text, when the table window
