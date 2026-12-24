@@ -13,6 +13,7 @@ fn collaboration_host_child() -> io::Result<()> {
 
 mod failures;
 mod monkey;
+mod speed;
 
 /// Roda um teste em um processo próprio, para o que mexe no que é do programa inteiro e
 /// atrapalharia os testes que correm ao lado.
