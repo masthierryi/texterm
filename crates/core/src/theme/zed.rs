@@ -14,7 +14,13 @@ const SHIPPED: [&str; 3] = [
 pub fn shipped() -> Vec<(String, Palette)> {
     static THEMES: OnceLock<Vec<(String, Palette)>> = OnceLock::new();
     THEMES
-        .get_or_init(|| SHIPPED.iter().flat_map(|text| parse(text)).collect())
+        .get_or_init(|| {
+            SHIPPED
+                .iter()
+                .flat_map(|text| parse(text))
+                .chain(super::of_styles())
+                .collect()
+        })
         .clone()
 }
 
@@ -164,7 +170,7 @@ fn read(style: &Value, is_dark: bool) -> Palette {
 #[test]
 fn shipped_themes_keep_their_colors() {
     let themes = shipped();
-    assert_eq!(themes.len(), 11);
+    assert_eq!(themes.len(), 11 + super::OF_STYLES.len());
     let find = |name| themes.iter().find(|(n, _)| n == name).unwrap().1;
     let one = find("One Dark");
     assert_eq!(one.bg, C::from_rgb(0x28, 0x2c, 0x33));

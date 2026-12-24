@@ -67,7 +67,8 @@ pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Conf
 
 #[test]
 fn collaborators_fit_both_styles_at_800() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let config = Config {
             ui_style: style.into(),
@@ -530,7 +531,8 @@ pub fn actions(
 #[test]
 fn stop_matches_armed_compile_and_arrow_at_800() {
     let keys = Bindings::parse(crate::keybinds::template()).unwrap();
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             auto_compile_on_save: true,

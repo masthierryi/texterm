@@ -244,7 +244,6 @@ interface_texts! {
     save_style = "[Save Customization as New Style...]";
     style_name = "Style name";
     style_tui = "TUI";
-    style_modern = "Modern GUI";
     style_default_font = "Style default ({font})";
     status_standard = "Standard";
     status_vim = "Vim: {mode}";

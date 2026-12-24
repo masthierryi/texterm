@@ -289,7 +289,8 @@ fn paper_surface(c: &Config, page: Color32) -> Color32 {
 
 #[test]
 fn original_paper_is_opaque_only_when_both_transforms_are_off() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         for (recolor, invert, expected) in [
             (false, false, Color32::WHITE),
             (false, true, Color32::BLACK),
@@ -318,7 +319,8 @@ fn original_paper_is_opaque_only_when_both_transforms_are_off() {
 }
 #[test]
 fn matched_pane_layers_preserve_ink() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             pdf_match_interface_opacity: true,

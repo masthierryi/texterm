@@ -1,6 +1,6 @@
 //! What is around the panes in the graphical style: the parts of the main
 //! toolbar, of the bars of tool window buttons and of the status bar.
-use super::{fonts, icons, styles::modern_gui::hover_fill, widgets};
+use super::{fonts, icons, styles::graphic::hover_fill, widgets};
 use crate::{config::Config, editor::keymap::Action, theme};
 use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Ui, pos2, vec2};
 

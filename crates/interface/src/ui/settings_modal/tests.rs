@@ -53,7 +53,8 @@ fn tailscale_visibility_resets_on_settings_close() {
 
 #[test]
 fn collaboration_shares_settings_edges() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         for (w, h) in [(800., 600.), (1280., 720.)] {
             let ctx = Context::default();
             let mut config = Config {
@@ -107,7 +108,8 @@ fn collaboration_shares_settings_edges() {
 #[test]
 fn integrations_share_settings_edges() {
     for (w, h) in [(1280., 720.), (800., 600.)] {
-        for style in ["tui", "modern_gui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let ctx = Context::default();
             let mut c = Config {
                 ui_style: style.into(),
@@ -210,7 +212,8 @@ fn settings_controls_share_horizontal_edges() {
 
 #[test]
 fn interface_fits_constrained_width() {
-    for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = Context::default();
         let mut config = Config {
             ui_style: style.into(),
@@ -297,7 +300,8 @@ fn settings_restores_scroll() {
 }
 #[test]
 fn settings_tabs_fit_short_windows() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = Context::default();
         let mut config = Config {
             ui_style: style.into(),

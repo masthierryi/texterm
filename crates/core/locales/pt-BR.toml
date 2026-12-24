@@ -1,7 +1,7 @@
 # Português do Brasil. Textos com nome primeiro; em [texts], a chave é o inglês.
 # `same` lista os textos que ficam iguais aos do inglês.
 same = [
-    "style_tui", "style_modern", "status_vim", "status_normal", "mode_normal", "mode_visual", "tex_miktex",
+    "style_tui", "status_vim", "status_normal", "mode_normal", "mode_visual", "tex_miktex",
     "tex_live", "tool_ascii", "ai_openai", "ai_gemini", "ai_router", "ai_local", "ai_chat", "ai_tokens", "git_diff",
     "vim_editor", "icon_style", "repository", "cmd_lua", "cmd_biber", "cmd_tectonic", "app_title",
     "error", "numbered_caption", "numbered_name", "subcaption", "callout_title", "bib_entry", "footnote_badge",
@@ -1559,6 +1559,14 @@ document_file_type = "Documentos (LaTeX, Typst, Markdown)"
 "Editor" = "Editor"
 "What you turn off sleeps: no memory, no background work, no button. Turn it on here again at any time." = "O que você desliga dorme: sem memória, sem trabalho em segundo plano, sem botão. Ligue de novo aqui quando quiser."
 "At least one of LaTeX, Typst and Markdown stays on." = "Ao menos um entre LaTeX, Typst e Markdown fica ligado."
+"Rounded panes over a darker frame" = "Painéis arredondados sobre uma moldura mais escura"
+"Soft and airy, as the apps of a Mac" = "Macio e arejado, como os programas de um Mac"
+"Straight and compact, as a big development tool" = "Reto e compacto, como uma grande ferramenta de desenvolvimento"
+"Pixels and blocks, as a building game" = "Pixels e blocos, como um jogo de construir"
+"Pink, round and shiny, as a doll house" = "Rosa, redondo e brilhante, como uma casa de boneca"
+"Square borders and compact monospace controls" = "Bordas retas e controles compactos de largura fixa"
+"Apply the {style} interface style." = "Aplica o estilo de interface {style}."
+"Each style brings its own shapes, font and colors. Switch anytime in Settings." = "Cada estilo tem formas, fonte e cores próprias. Troque quando quiser em Settings."
 "PDF in its own window" = "PDF em janela separada"
 "[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone." = "[texterm] O mapa SyncTeX saiu incompleto. Os saltos usam só o texto do PDF."
 "Session chat" = "Conversa da sessão"

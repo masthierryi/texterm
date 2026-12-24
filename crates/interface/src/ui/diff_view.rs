@@ -783,7 +783,8 @@ mod tests {
     }
     #[test]
     fn wrapped_toolbar_and_custom_editor_fit_both_styles() {
-        for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()

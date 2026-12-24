@@ -91,10 +91,7 @@ pub fn tab_with_layout(
 const ACTIVE_STYLE: &str = "active_ui_style";
 const ROW_HEIGHT: &str = "active_row_height";
 
-type ActiveStyle = (
-    std::sync::Arc<dyn super::styles::UiStyle>,
-    crate::theme::Palette,
-);
+type ActiveStyle = (std::sync::Arc<super::styles::Style>, crate::theme::Palette);
 
 /// Publishes the active style once per frame for widgets that get no `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
@@ -1134,7 +1131,8 @@ pub fn background_around(
 
 #[test]
 fn every_row_family_shares_the_style_row_height() {
-    for style in [super::styles::TUI, super::styles::MODERN] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = crate::config::Config {
             ui_style: style.into(),
             editor_font_size: 30.,

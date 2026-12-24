@@ -724,7 +724,8 @@ pub fn show(
 
 #[test]
 fn git_modes_fit_minimum_window() {
-    for style in [super::styles::TUI, super::styles::MODERN] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         for mode in [GitMode::Simple, GitMode::Advanced] {
             let ctx = Context::default();
             let c = Config {

@@ -1129,7 +1129,8 @@ fn fences_preserve_unicode_crlf_and_unclosed_bodies() {
 
 #[test]
 fn insert_button_applies_fenced_code_at_unicode_cursor() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),

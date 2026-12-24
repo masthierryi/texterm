@@ -434,7 +434,8 @@ mod tests {
 
     #[test]
     fn hover_only_draws_preview_then_pin_follows_thread() {
-        for style in ["modern_gui", "tui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()
@@ -573,7 +574,8 @@ mod tests {
 
     #[test]
     fn submission_labels_and_multiline_keys() {
-        for style in ["tui", "modern_gui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()

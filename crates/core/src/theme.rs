@@ -49,6 +49,48 @@ const COLORS: [[u32; 6]; 16] = [
     [0xfdf6e3, 0x586e75, 0x2175aa, 0x605bb0, 0x607600, 0x926900],
     [0x1f1f28, 0xdcd7ba, 0x7e9cd8, 0x957fb8, 0x98bb6c, 0xe6c384],
 ];
+/// Os temas feitos para um estilo da interface: vêm sempre, como os do Zed.
+const OF_STYLES: [(&str, [u32; 6]); 8] = [
+    (
+        "Orchard Dark",
+        [0x1e1e20, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d],
+    ),
+    (
+        "Orchard Light",
+        [0xfbfbfd, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400],
+    ),
+    (
+        "Studio Dark",
+        [0x1f1f23, 0xdcdcdc, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070],
+    ),
+    (
+        "Studio Light",
+        [0xffffff, 0x1f1f24, 0x5a3fc0, 0x8a2f94, 0x1d6f52, 0x9a4a12],
+    ),
+    (
+        "Blocks Night",
+        [0x2b2622, 0xefe6d8, 0x7cc04b, 0xc59be0, 0x8fd06a, 0xe8b04a],
+    ),
+    (
+        "Blocks Day",
+        [0xf0e4cc, 0x3a2f26, 0x3f7d22, 0x7a4a9a, 0x3f6d1c, 0x9a5410],
+    ),
+    (
+        "Doll Night",
+        [0x2d1626, 0xffe6f3, 0xff6fb5, 0xd6a2ff, 0x8fe3c4, 0xffc46b],
+    ),
+    (
+        "Doll Day",
+        [0xfff3f9, 0x55203c, 0xd61f7f, 0x8b3fb8, 0x1d7a62, 0xa8541a],
+    ),
+];
+
+fn of_styles() -> impl Iterator<Item = (String, Palette)> {
+    OF_STYLES
+        .iter()
+        .map(|(name, colors)| (name.to_string(), mix(*colors)))
+}
+
 /// The colors of a theme, and how `themes.toml` writes them. A file may leave
 /// out the ones after `;`: they are then derived from the others.
 macro_rules! palette {
@@ -113,8 +155,13 @@ impl Palette {
 }
 
 fn builtin(index: usize) -> Palette {
+    mix(COLORS[index])
+}
+
+/// Seis cores bastam: as outras são misturas delas.
+fn mix(colors: [u32; 6]) -> Palette {
     let [bg, fg, accent, purple, green, orange] =
-        COLORS[index].map(|v| C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
+        colors.map(|v| C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
     let mut palette = Palette {
         bg,
         fg,
@@ -281,7 +328,7 @@ pub fn toggle_light(c: &mut Config) {
     c.theme = next;
 }
 
-fn find(name: &str) -> Option<Palette> {
+pub fn find(name: &str) -> Option<Palette> {
     let loaded = LOADED.read().unwrap();
     let known = loaded.iter().find(|(n, _)| n == name).map(|(_, p)| *p);
     drop(loaded);

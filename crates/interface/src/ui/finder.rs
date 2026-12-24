@@ -334,7 +334,8 @@ mod tests {
         )];
         let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let s = Strings::default();
-        for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let config = Config {
                 ui_style: style.into(),
                 ..Default::default()

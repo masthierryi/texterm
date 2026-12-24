@@ -30,6 +30,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
             items.extend(all.map(|side| (Some(side), tr(side.name()))));
             row(ui, panel.name(), |ui| {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding.x = 2.;
                     let arrow = ui.spacing().interact_size.y;
                     let width = ui.available_width() - 2. * (arrow + ui.spacing().item_spacing.x);
                     let selected = items.iter().position(|(side, _)| *side == c.panels.0[at].1);
@@ -56,9 +57,10 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                         } else {
                             index == 0
                         };
-                        let button = egui::Button::new(sign).min_size(vec2(arrow, arrow));
+                        let button = egui::Button::new(sign);
                         if ui
-                            .add_enabled(!is_end, button)
+                            .add_enabled_ui(!is_end, |ui| ui.add_sized([arrow, arrow], button))
+                            .inner
                             .on_hover_text(tr(tip))
                             .clicked()
                         {

@@ -793,7 +793,8 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
 
 #[test]
 fn continuous_menu_value_has_a_separate_column() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = Context::default();
         let c = Config {
             ui_style: style.into(),

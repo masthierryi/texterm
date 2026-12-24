@@ -1352,7 +1352,8 @@ mod tests {
 
     #[test]
     fn review_caret_is_focused_and_visible() {
-        for style in ["tui", "modern_gui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let ctx = egui::Context::default();
             let c = Config {
                 ui_style: style.into(),

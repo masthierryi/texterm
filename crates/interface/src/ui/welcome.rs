@@ -51,7 +51,8 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
     ui.colored_label(theme::palette(c).accent, tr("SETUP"));
     ui.strong(&s.ui_style);
     ui.horizontal_wrapped(|ui| {
-        for (id, label) in [(styles::TUI, "TUI"), (styles::MODERN, "Modern GUI")] {
+        let graphic = styles::LOOKS.iter().map(|look| (look.id, look.name));
+        for (id, label) in graphic.chain([(styles::TUI, "TUI")]) {
             if widgets::choice_button(ui, c, label, c.ui_style == id).clicked() && c.ui_style != id
             {
                 let old = std::mem::replace(&mut c.ui_style, id.into());
@@ -60,7 +61,7 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
         }
     });
     ui.weak(tr(
-        "Neovim-inspired character-cell style or framed Modern GUI. Switch anytime in Settings.",
+        "Each style brings its own shapes, font and colors. Switch anytime in Settings.",
     ));
     ui.add_space(widgets::row_height(ui) * 0.4);
     ui.strong(tr("Editing mode"));
@@ -415,7 +416,7 @@ fn compact_is_inverse_of_dont_show_again() {
 }
 #[test]
 fn welcome_fits_both_styles() {
-    for id in [styles::TUI, styles::MODERN] {
+    for id in &styles::names() {
         let ctx = egui::Context::default();
         let mut c = Config {
             ui_style: id.into(),
