@@ -136,6 +136,11 @@ pub struct Texterm {
     revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
+    /// O mapa da última compilação, sendo lido.
+    index_loading: Option<(
+        PathBuf,
+        Receiver<io::Result<crate::compiler::synctex::Index>>,
+    )>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
     /// A tela inicial, quando está por cima do documento.
     home: Option<ui::home::Home>,
@@ -363,6 +368,7 @@ impl Texterm {
             revision: None,
             jumps: Default::default(),
             sync_index: None,
+            index_loading: None,
             sync_highlight: None,
             focus_editor: home.is_none(),
             home,
@@ -657,7 +663,7 @@ impl Texterm {
             return;
         }
         self.poll_files(&ctx);
-        self.check_build();
+        self.check_build(&ctx);
         crate::theme::set_system_light(ctx.system_theme() == Some(egui::Theme::Light));
         crate::ui::styles::apply(
             &ctx,

@@ -10,6 +10,22 @@ impl Texterm {
         self.revision.as_ref().filter(|rev| rev.main == main)
     }
 
+    /// Lê o mapa logo depois de compilar, para o primeiro salto não esperar.
+    pub(super) fn load_index_ahead(&mut self, main: &Path, ctx: &Context) {
+        self.sync_index = None;
+        let root = self.project.project_root.clone();
+        let of = main.to_owned();
+        let load = move || {
+            use crate::compiler::{build_state::Revision, synctex::Index};
+            let revision = Revision::open(&of).ok_or(io::ErrorKind::NotFound)?;
+            let index = Index::load_revision(&revision, root.as_deref())?;
+            index.documents();
+            Ok(index)
+        };
+        let loading = crate::integrations::background(ctx, load);
+        self.index_loading = Some((main.to_owned(), loading));
+    }
+
     pub(super) fn sync_index(
         &mut self,
         pdf: Option<&Path>,
@@ -17,6 +33,12 @@ impl Texterm {
         let main = pdf
             .map(crate::project::source_of)
             .or_else(|| self.build_path())?;
+        if let Some((of, index)) = self.index_loading.take()
+            && of == main
+            && let Ok(Ok(index)) = index.recv()
+        {
+            self.sync_index = Some((of, index));
+        }
         if self.sync_index.as_ref().is_none_or(|(p, _)| p != &main) {
             use crate::compiler::synctex::Index;
             let root = self.project.project_root.as_deref();

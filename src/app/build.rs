@@ -243,7 +243,7 @@ impl Texterm {
         });
     }
 
-    pub(super) fn check_build(&mut self) {
+    pub(super) fn check_build(&mut self, ctx: &Context) {
         while let Some(build) = &self.build {
             let path = build.path.clone();
             let event = match build.result.try_recv() {
@@ -325,7 +325,11 @@ impl Texterm {
                         {
                             self.collaboration.publish_saved(rev);
                         }
-                        self.sync_index = None;
+                        if self.show_pdf {
+                            self.load_index_ahead(&path, ctx);
+                        } else {
+                            self.sync_index = None;
+                        }
                         if !finished.automatic {
                             self.show_pdf = self.config.has(Module::Pdf)
                                 && (!self.is_fast()

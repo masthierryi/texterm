@@ -1,4 +1,11 @@
-//! Pairs each printed word of a PDF page with the source word behind it.
+//! Casa cada palavra impressa de uma página com a palavra da fonte.
+//!
+//! O jeito simples compara cada cópia de uma palavra com todas as leituras
+//! abertas: em 129 páginas sem mapa, um salto levava 331 s. Duas ideias:
+//! as leituras ficam em ordem, então a busca pela melhor para na primeira que
+//! já não alcança a achada; e sem mapa, `Anchors` diz antes que trecho da
+//! fonte cada página imprime, e só a página procurada é casada. O mesmo salto
+//! passou a 55 ms, e o de um documento com mapa, de 558 a 74 ms.
 //!
 //! SyncTeX says roughly where every source line landed. The words say the rest:
 //! a page is read in order and each word votes for its copies in the source,
@@ -418,11 +425,12 @@ pub fn align(
     distance: impl Fn(usize, usize, Rect) -> Option<f32>,
     is_on_page: impl Fn(usize, usize) -> bool,
 ) -> Vec<Option<Place>> {
+    let costs = OrderCosts::default();
     let mut nearby: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     let mut titles: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     for (d, words) in documents.iter().enumerate() {
         for (w, word) in words.iter().enumerate() {
-            if is_on_page(d, word.boxes_at) {
+            if is_on_page(d, w) {
                 nearby.entry(&word.text).or_default().push((d, w));
             }
             if word.is_title {
@@ -466,35 +474,37 @@ pub fn align(
                     .filter_map(|r| r.word)
                     .any(|from| from.0 == id.0 && (from.1..from.1 + 40).contains(&id.1))
         };
+        // As cópias de uma mesma linha, que vêm juntas, têm as mesmas caixas.
+        let mut last = ((usize::MAX, 0), FAR);
         let options = copies.filter(continues).map(|&id| {
             let line = documents[id.0][id.1].boxes_at;
-            // A line's last word may be recorded on the line below or above.
-            let near = distance(id.0, line, bounds)
-                .into_iter()
-                .chain(distance(id.0, line + 1, bounds).map(|d| d + 8.))
-                .chain(
-                    line.checked_sub(1)
-                        .and_then(|l| distance(id.0, l, bounds))
-                        .map(|d| d + 8.),
-                )
-                .fold(FAR, f32::min);
-            (id, weight - near / 20.)
+            if last.0 != (id.0, line) {
+                // A line's last word may be recorded on the line below or above.
+                let above = line.checked_sub(1).and_then(|l| distance(id.0, l, bounds));
+                let beside = [distance(id.0, line + 1, bounds), above];
+                let beside = beside.into_iter().flatten().map(|d| d + 8.);
+                let own = distance(id.0, line, bounds).into_iter();
+                last = ((id.0, line), own.chain(beside).fold(FAR, f32::min));
+            }
+            (id, weight - last.1 / 20.)
         });
         let copies = titles.get(text.as_str()).into_iter().flatten();
         // Contents and page headers repeat a title far from its boxes.
         let options = options.chain(copies.map(|&id| (id, weight - 1.5)));
         let mut next: Vec<Reading> = Vec::new();
         for (id, gain) in options {
-            let (score, step) = beam
-                .iter()
-                .map(|r| {
-                    (
-                        r.score + r.word.map_or(0., |from| step_cost(documents, from, id)),
-                        r.step,
-                    )
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .unwrap();
+            // Nenhum passo soma pontos, e as leituras vão da melhor à pior: a
+            // partir de uma que já começa abaixo da achada, nenhuma serve.
+            let (mut score, mut step) = (f32::MIN, 0);
+            for r in &beam {
+                if r.score < score {
+                    break;
+                }
+                let cost = r.word.map_or(0., |from| costs.step(documents, from, id));
+                if r.score + cost >= score {
+                    (score, step) = (r.score + cost, r.step);
+                }
+            }
             history.push((step, Some((position, id))));
             next.push(Reading {
                 word: Some(id),
@@ -548,20 +558,107 @@ pub fn align(
     places
 }
 
-/// The price of reading source word `to` right after `from`.
-fn step_cost(documents: &[&[SourceWord]], from: (usize, usize), to: (usize, usize)) -> f32 {
-    if from.0 != to.0 {
-        return -6.;
+/// O preço de ler uma palavra da fonte logo depois de outra. Os logaritmos se
+/// repetem milhões de vezes por página: ficam em duas tabelas curtas, porque
+/// depois de certa distância o preço para de subir.
+struct OrderCosts {
+    ahead: Vec<f32>,
+    back: Vec<f32>,
+}
+impl Default for OrderCosts {
+    fn default() -> Self {
+        let ahead = |n: usize| -(0.4 * (n.max(1) as f32).log2()).min(5.);
+        let back = |n: usize| -(4. + 0.3 * (1. + n as f32).log2()).min(7.);
+        Self {
+            ahead: (0..6000).map(ahead).collect(),
+            back: (0..1100).map(back).collect(),
+        }
     }
-    let [a, b] = [&documents[from.0][from.1], &documents[to.0][to.1]];
-    if a.stream != b.stream {
-        return -4.;
+}
+impl OrderCosts {
+    fn step(&self, documents: &[&[SourceWord]], from: (usize, usize), to: (usize, usize)) -> f32 {
+        if from.0 != to.0 {
+            return -6.;
+        }
+        let [a, b] = [&documents[from.0][from.1], &documents[to.0][to.1]];
+        if a.stream != b.stream {
+            return -4.;
+        }
+        let (table, distance) = if b.order > a.order {
+            (&self.ahead, b.order - a.order)
+        } else {
+            (&self.back, a.order - b.order)
+        };
+        table[distance.min(table.len() - 1)]
     }
-    let distance = b.order as f32 - a.order as f32;
-    if distance >= 1. {
-        -(0.4 * distance.log2()).min(5.)
-    } else {
-        -(4. + 0.3 * (1. - distance).log2()).min(7.)
+}
+
+/// Onde cada sequência de três palavras aparece na fonte, quando é uma só vez.
+/// Numa página, essas são certezas, e o que está entre duas delas também.
+pub struct Anchors {
+    /// O hash da sequência; documento e palavra, ou nada se há duas.
+    places: HashMap<u64, Option<(usize, usize)>>,
+}
+
+const RUN: usize = 3;
+
+fn run_hashes<'a>(words: impl Iterator<Item = &'a str>) -> Vec<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let each = words.map(|word| {
+        let mut hasher = DefaultHasher::new();
+        word.hash(&mut hasher);
+        hasher.finish()
+    });
+    let each: Vec<u64> = each.collect();
+    let join = |run: &[u64]| {
+        let mix =
+            |sum: u64, one: &u64| sum.rotate_left(21).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ one;
+        run.iter().fold(0, mix)
+    };
+    each.windows(RUN).map(join).collect()
+}
+
+impl Anchors {
+    pub fn new(documents: &[&[SourceWord]]) -> Self {
+        let mut places = HashMap::new();
+        for (d, words) in documents.iter().enumerate() {
+            let hashes = run_hashes(words.iter().map(|w| w.text.as_str()));
+            for (w, hash) in hashes.into_iter().enumerate() {
+                let place = places.entry(hash).or_insert(Some((d, w)));
+                if *place != Some((d, w)) {
+                    *place = None;
+                }
+            }
+        }
+        Self { places }
+    }
+
+    /// O trecho de cada documento que a página imprime. Nada quando nenhuma
+    /// sequência dela é única: o resumo, uma tabela, só fórmulas.
+    pub fn window(&self, printed: &[PrintedWord]) -> Option<(usize, Range<usize>)> {
+        let folded: Vec<String> = printed.iter().map(|p| symbols::fold(&p.text)).collect();
+        let hashes = run_hashes(folded.iter().map(String::as_str));
+        let known = hashes.iter().enumerate().filter_map(|(at, hash)| {
+            let (document, word) = (*self.places.get(hash)?)?;
+            Some((document, word, at))
+        });
+        let known: Vec<_> = known.collect();
+        // Um título no cabeçalho ou no sumário está longe das outras: vale o
+        // meio, e o que não cabe em uma página em torno dele sai.
+        let mut middle: Vec<_> = known.iter().map(|k| (k.0, k.1)).collect();
+        middle.sort_unstable();
+        let (document, center) = *middle.get(middle.len() / 2)?;
+        let reach = printed.len() + 200;
+        let near = known
+            .iter()
+            .filter(|k| k.0 == document && k.1.abs_diff(center) <= reach);
+        let mut window = center..center;
+        for (_, word, at) in near {
+            // O que há na página antes e depois desta palavra.
+            window.start = window.start.min(word.saturating_sub(at + 60));
+            window.end = window.end.max(word + (printed.len() - at) + 60);
+        }
+        Some((document, window))
     }
 }
 
