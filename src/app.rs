@@ -519,15 +519,13 @@ impl eframe::App for Texterm {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        input.events.extend(crate::keys::held());
         self.drop_shortcut_letters(&mut input.events);
         if self.pdf_window.input(ctx, input) {
             return;
         }
         #[cfg(windows)]
-        {
-            WINDOW_SCALE.set(ctx.pixels_per_point());
-            CLIPBOARD_KEYS.with_borrow_mut(|events| input.events.append(events));
-        }
+        WINDOW_SCALE.set(ctx.pixels_per_point());
         let seen = self.seen_config();
         let rect = input.screen_rect.unwrap_or_else(|| ctx.viewport_rect());
         let viewport = input.viewport();
@@ -734,8 +732,7 @@ impl Texterm {
         }
         self.sync_history(&ctx);
         self.track_edits(&ctx);
-        #[cfg(windows)]
-        TREE_FOCUSED
+        crate::keys::TREE_FOCUSED
             .set(self.config.show_project_tree && ctx.memory(|m| m.has_focus(Tree::focus_id())));
         self.poll_compile(&ctx, std::time::Instant::now());
     }

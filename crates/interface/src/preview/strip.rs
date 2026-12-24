@@ -105,6 +105,7 @@ fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
         left: [true; 5],
         palette: crate::theme::palette(c),
         font: egui::FontId::monospace(c.editor_font_size),
+        mono: egui::FontId::monospace(c.editor_font_size),
         strings: s,
         root: None,
         parent: None,

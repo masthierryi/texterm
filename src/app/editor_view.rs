@@ -1323,6 +1323,7 @@ pub(super) fn preview_style<'a>(
         files: &project.entries,
         palette: crate::theme::palette(config),
         font: font.clone(),
+        mono: font.clone(),
         wrap: config.word_wrap || config.page_view != PageView::Off,
         is_page: config.page_view != PageView::Off,
         strings,

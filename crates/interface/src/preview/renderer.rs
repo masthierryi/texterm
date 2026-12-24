@@ -10,7 +10,9 @@ pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
 use super::{
     math::{Formula, MathCache},
-    parser::{ColAlign, Cut, InlineSpan, Kind, Parser, TabularRow, inline},
+    parser::{
+        ColAlign, Cut, InlineSpan, Kind, Parser, TabularRow, equation_rows, inline, is_numbered,
+    },
 };
 use crate::{
     editor::{
@@ -50,8 +52,6 @@ struct DrawingKey {
 }
 #[derive(Default)]
 pub struct Preview {
-    /// Só para ler: nenhuma linha mostra o código por estar sob o cursor.
-    pub is_reading: bool,
     parser: Parser,
     bibliography: HashMap<Vec<String>, Vec<String>>,
     projection: Option<PreviewProjection>,
@@ -82,6 +82,8 @@ pub struct Style<'a> {
     pub left: [bool; 5],
     pub palette: Palette,
     pub font: FontId,
+    /// A letra do código, que na folha não é a do texto.
+    pub mono: FontId,
     pub strings: &'a Strings,
     pub root: Option<&'a Path>,
     pub parent: Option<PathBuf>,
@@ -93,6 +95,11 @@ pub struct Style<'a> {
     pub files: &'a [PathBuf],
 }
 impl Preview {
+    /// Só para ler: nenhuma linha mostra o código por estar sob o cursor, e um parágrafo
+    /// é um texto só.
+    pub fn only_read(&mut self) {
+        self.parser.is_reading = true;
+    }
     pub(super) fn snippet(&mut self, text: &str) -> Option<Card> {
         let b = self.parser.parse(&ropey::Rope::from_str(text)).first()?;
         Some(Card {
@@ -127,7 +134,7 @@ impl Preview {
         let selection = b.selected();
         let first = b.rope().char_to_line(selection.start);
         let last = b.rope().char_to_line(selection.end);
-        let (first, last) = match self.is_reading {
+        let (first, last) = match self.parser.is_reading {
             true => (usize::MAX, usize::MAX),
             false => (first, last),
         };
@@ -318,6 +325,7 @@ impl Preview {
             images: &mut self.images,
             labels: &self.parser.labels,
             note: 1,
+            next_equation: 1,
             bibliography: &mut self.bibliography,
         };
         // Guarda só o que está à vista. As fórmulas, que são caras, têm o próprio
@@ -327,6 +335,7 @@ impl Preview {
             let id = card.start;
             builder.alignment = card.meta.alignment;
             builder.note = card.meta.first_note;
+            builder.next_equation = card.meta.first_equation;
             let (_, _, drawing) = visible.entry(id).or_insert_with(|| {
                 self.drawings
                     .remove(&id)
@@ -618,6 +627,7 @@ struct Builder<'a> {
     ppp: f32,
     labels: &'a HashMap<String, LabelTarget>,
     note: usize,
+    next_equation: usize,
     bibliography: &'a mut HashMap<Vec<String>, Vec<String>>,
     math: &'a mut MathCache,
     images: &'a mut HashMap<String, Option<Picture>>,
@@ -662,7 +672,7 @@ impl Builder<'_> {
     }
     fn fallback(&self, raw: &str) -> Run {
         let mut run = self.text(
-            math_fallback(raw, &self.style.font, self.style.palette),
+            math_fallback(raw, &self.style.mono, self.style.palette),
             false,
         );
         if raw.split('\\').skip(1).any(|tail| {
@@ -792,7 +802,8 @@ impl Builder<'_> {
                     f.underline = Stroke::new(1. / self.ppp, p.accent);
                     if label.is_empty() { url } else { label }
                 }
-                InlineSpan::RawMath(raw) => {
+                // Quem dá uma linha própria à fórmula em destaque é `body`.
+                InlineSpan::RawMath(raw) | InlineSpan::Display(_, raw) => {
                     out.push(self.fallback(raw));
                     continue;
                 }
@@ -963,8 +974,30 @@ impl Builder<'_> {
         drawing.size.y = drawing.size.y.max(top + height);
     }
 
+    /// Texto corrido, com as fórmulas em destaque em linhas próprias.
     fn body(&mut self, spans: &[InlineSpan], width: f32) -> Drawing {
-        self.flow(spans, width, self.style.palette.fg, false, false)
+        let ink = self.style.palette.fg;
+        let is_display = |span: &InlineSpan| matches!(span, InlineSpan::Display(..));
+        if !spans.iter().any(is_display) {
+            return self.flow(spans, width, ink, false, false);
+        }
+        let mut d = Drawing::default();
+        for part in spans.chunk_by(|a, b| !is_display(a) && !is_display(b)) {
+            let drawing = if let [InlineSpan::Display(env, source)] = part {
+                let next = &mut self.next_equation;
+                let rows = equation_rows(source, env, is_numbered(env), next, &mut HashMap::new());
+                self.equations(env, width, &rows).unwrap_or_else(|| {
+                    let mut job = math_fallback(source, &self.style.mono, self.style.palette);
+                    job.wrap.max_width = width;
+                    self.text(job, false).drawing
+                })
+            } else {
+                self.flow(part, width, ink, false, false)
+            };
+            let gap = if d.size.y > 0. { self.base * 0.25 } else { 0. };
+            d.place(drawing, 0., d.size.y + gap);
+        }
+        d
     }
     fn badge(&self, d: &mut Drawing, label: &str, inner: f32) -> f32 {
         let p = self.style.palette;
@@ -1100,7 +1133,7 @@ impl Builder<'_> {
                 } else {
                     &meta.equation_source
                 };
-                let mut job = math_fallback(raw, &self.style.font, p);
+                let mut job = math_fallback(raw, &self.style.mono, p);
                 if self.style.wrap {
                     job.wrap.max_width = width;
                 }
@@ -1359,7 +1392,7 @@ fn code_job(code: &str, style: &Style) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut prev = 0;
     let fmt = |color| TextFormat {
-        font_id: style.font.clone(),
+        font_id: style.mono.clone(),
         color,
         ..Default::default()
     };
@@ -1538,6 +1571,7 @@ mod tests {
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
@@ -1548,7 +1582,7 @@ mod tests {
             let mut builder = Builder {
                 alignment: None, ui, style: &style, base: 16., ppp: 2.,
                 math: &mut MathCache::default(), images: &mut HashMap::new(),
-                labels: &HashMap::new(), note: 1, bibliography: &mut HashMap::new(),
+                labels: &HashMap::new(), note: 1, next_equation: 1, bibliography: &mut HashMap::new(),
             };
 let literal=r"\vspace{99em}";
 let loose=builder.body(&super::super::parser::inline(literal),300.);
@@ -1692,6 +1726,7 @@ after child
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
@@ -1771,6 +1806,7 @@ next",
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
@@ -1847,6 +1883,7 @@ next",
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &Strings::default(),
             root: None,
             parent: None,
@@ -1895,6 +1932,7 @@ next",
         let style = Style {
             left: [false; 5],
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             palette: crate::theme::palette(&Default::default()),
             strings: &Strings::default(),
             root: Some(root.path()),
@@ -1976,6 +2014,7 @@ fn pictures_are_decoded_in_the_background() {
         files: &[],
         palette: crate::theme::palette(&Default::default()),
         font: FontId::monospace(14.),
+        mono: FontId::monospace(14.),
         strings: &strings,
         root: Some(folder.path()),
         parent: None,

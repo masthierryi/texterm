@@ -7,8 +7,6 @@ use super::*;
 
 thread_local! {
     pub(super) static WINDOW_SCALE:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
-    pub(super) static TREE_FOCUSED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
-    pub(super) static CLIPBOARD_KEYS:std::cell::RefCell<Vec<Event>>=const{std::cell::RefCell::new(Vec::new())};
 }
 pub(super) mod resize_outline;
 
@@ -17,12 +15,11 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{GetKeyState, VK_C, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V},
+            Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GWL_STYLE, SC_KEYMENU, STYLESTRUCT, WM_KEYDOWN, WM_NCDESTROY, WM_STYLECHANGING,
-                WM_SYSCOMMAND, WM_SYSKEYDOWN, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-                WS_SYSMENU, WS_THICKFRAME,
+                GWL_STYLE, SC_KEYMENU, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND,
+                WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
             },
         },
     };
@@ -141,51 +138,6 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                         DefWindowProcW(window, WM_NCLBUTTONDOWN, hit as usize, screen as isize)
                     };
                 }
-            }
-        }
-        // O egui-winit consome os atalhos da área de transferência e descarta o colar
-        // quando não há texto nela. A árvore usa a sua própria, de arquivos.
-        if matches!(event, WM_KEYDOWN | WM_SYSKEYDOWN) && matches!(wparam as u16, VK_V | VK_C) {
-            let down = |key: u16| unsafe { GetKeyState(key as i32) < 0 };
-            let alt = down(VK_MENU);
-            let shift = down(VK_SHIFT);
-            if down(VK_CONTROL)
-                && (matches!(
-                    (wparam as u16, alt, shift),
-                    (VK_V, true, false) | (VK_C, false, true)
-                ) || TREE_FOCUSED.get() && wparam as u16 == VK_V && !alt && !shift)
-            {
-                let key = if wparam as u16 == VK_V {
-                    Key::V
-                } else {
-                    Key::C
-                };
-                let modifiers = egui::Modifiers {
-                    ctrl: true,
-                    command: true,
-                    alt,
-                    shift,
-                    ..Default::default()
-                };
-                if lparam & (1 << 30) == 0 {
-                    CLIPBOARD_KEYS.with_borrow_mut(|events| {
-                        events.push(Event::Key {
-                            key,
-                            physical_key: Some(key),
-                            modifiers,
-                            pressed: true,
-                            repeat: false,
-                        })
-                    });
-                    unsafe {
-                        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                            window,
-                            std::ptr::null(),
-                            0,
-                        );
-                    }
-                }
-                return 0;
             }
         }
         if event == WM_STYLECHANGING && wparam as i32 == GWL_STYLE {

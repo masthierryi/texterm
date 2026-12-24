@@ -143,6 +143,7 @@ pub fn layout(source: &str, report: bool) {
         left: [true; 5],
         palette: crate::theme::palette(&config),
         font: egui::FontId::proportional(16.),
+        mono: egui::FontId::proportional(16.),
         strings: &strings,
         root: None,
         parent: None,
