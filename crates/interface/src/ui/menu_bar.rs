@@ -2,7 +2,7 @@ use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
 use crate::{
-    config::Config,
+    config::{Config, PageView},
     editor::keymap::{
         Action::{self, *},
         Tool,
@@ -164,6 +164,7 @@ pub fn show(
             &s.compiler_menu,
             &[
                 &[TogglePreview],
+                &[Sheet(PageView::Single), Sheet(PageView::Beside)],
                 &[DraftRun, Compile],
                 &[CompileOnSave],
                 &[CleanAuxRebuild, CleanBuild],
@@ -392,6 +393,7 @@ pub fn show(
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
                                     LiveStrip => Some(c.live_preview_strip),
+                                    Sheet(view) => Some(c.inline_preview && c.page_view == view),
                                     PdfWindow => Some(c.pdf_window),
                                     TogglePdf => Some(pdf),
                                     TogglePreview => Some(c.inline_preview),
@@ -738,6 +740,7 @@ fn closes(a: Action) -> bool {
             | Tree
             | Problems
             | LiveStrip
+            | Sheet(_)
             | TogglePreview
             | CompileOnSave
     )

@@ -53,6 +53,28 @@ pub struct Mini {
     pub content: Vec<ColumnPart>,
 }
 
+/// O que separa o texto antes do texto depois.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    /// Um fio, sem mudar de lugar.
+    Rule,
+    Column,
+    Page,
+}
+impl Cut {
+    /// O comando sozinho na linha. Em duas colunas, `\\newpage` só passa para a
+    /// coluna seguinte.
+    pub(super) fn of(line: &str, two_columns: bool) -> Option<Self> {
+        match line.trim() {
+            r"\columnbreak" | r"\newpage" if two_columns => Some(Self::Column),
+            r"\columnbreak" | r"\newpage" | r"\pagebreak" | r"\clearpage" | r"\cleardoublepage" => {
+                Some(Self::Page)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum InlineSpan {
     Marker,
@@ -102,9 +124,7 @@ pub struct Picture {
 }
 #[derive(Debug)]
 pub enum Kind {
-    Divider {
-        column: bool,
-    },
+    Divider(Cut),
     Minipages(Vec<Mini>),
     Columns {
         count: usize,
@@ -2105,10 +2125,8 @@ impl Parser {
             if s == r"\onecolumn" {
                 two = false;
             }
-            let kind = if matches!(s, r"\columnbreak" | r"\cleardoublepage") {
-                Arc::new(Kind::Divider {
-                    column: two && s == r"\columnbreak",
-                })
+            let kind = if let Some(cut) = Cut::of(s, two) {
+                Arc::new(Kind::Divider(cut))
             } else if let Some(tail) = s.strip_prefix(r"\printbibliography") {
                 let (opts, _) = options(tail);
                 let title = opts
@@ -2620,8 +2638,6 @@ c &=\begin{split}a\\b\end{split}\label{split}
             r"\vspace*{3em}",
             r"\hspace{1cm}",
             r"\vfill",
-            r"\clearpage",
-            r"\newpage",
             r"\smallskip",
             r"\medskip",
             r"\bigskip",
@@ -2655,14 +2671,14 @@ A\columnbreak B\columnbreak C
         let dividers: Vec<_> = b
             .iter()
             .filter_map(|b| {
-                if let Kind::Divider { column } = &*b.kind {
-                    Some(*column)
+                if let Kind::Divider(cut) = &*b.kind {
+                    Some(*cut)
                 } else {
                     None
                 }
             })
             .collect();
-        assert_eq!(dividers, [true]);
+        assert_eq!(dividers, [Cut::Column, Cut::Column, Cut::Page, Cut::Page]);
         let mini: Vec<_> = b
             .iter()
             .filter(|b| matches!(&*b.kind, Kind::Minipages(_)))

@@ -9,6 +9,7 @@ mod ghost;
 mod input;
 mod jumps;
 mod layout;
+mod page_view;
 mod pdf_view;
 mod pdf_window;
 mod project_actions;
@@ -159,6 +160,7 @@ pub struct Texterm {
     last_viewport: egui::Vec2,
     live_strip: crate::preview::strip::Strip,
     fast_preview: Option<crate::preview::renderer::Preview>,
+    page: page_view::Page,
     layout_cache: highlight::Viewport,
     caret_steady_until: f64,
     last_backdrop: Option<config::WindowBackdrop>,
@@ -384,6 +386,7 @@ impl Texterm {
             last_viewport: egui::Vec2::ZERO,
             live_strip: Default::default(),
             fast_preview: Default::default(),
+            page: Default::default(),
             layout_cache: Default::default(),
             caret_steady_until: 0.,
             last_backdrop: None,

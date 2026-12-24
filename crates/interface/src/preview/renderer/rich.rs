@@ -307,12 +307,21 @@ impl Builder<'_> {
         let px = 1. / self.ppp;
         let inner = (width - 16.).max(1.);
         match kind {
-            Kind::Divider { column } => {
+            // Na folha, a quebra é o vão entre duas delas.
+            Kind::Divider(Cut::Page) if self.style.is_page => {
+                d.size = vec2(width, super::super::sheet::BREAK);
+            }
+            Kind::Divider(Cut::Rule) => {
+                let y = self.base * 0.5;
+                let line = [pos2(0., y), pos2(width, y)];
+                d.shape(Shape::line_segment(line, (px, p.border)));
+                d.size = vec2(width, self.base);
+            }
+            Kind::Divider(cut) => {
                 return self.divider(
-                    if *column {
-                        &s.next_column
-                    } else {
-                        &s.page_break
+                    match cut {
+                        Cut::Column => &s.next_column,
+                        _ => &s.page_break,
                     },
                     width,
                 );

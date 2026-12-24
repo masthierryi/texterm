@@ -53,9 +53,21 @@ impl HeightMap {
         let at = first.min(self.line_heights.len()).min(lines);
         self.replace_rows(at, self.line_heights.len() - at, lines - at);
     }
-    pub fn block_line(&self, line: usize, start: usize, end: usize, height: f32) -> f32 {
+    /// A altura de uma linha de um bloco desenhado. No editor cada linha mantém a
+    /// sua e a última leva o que sobra, para o texto não andar quando o bloco
+    /// abre; na página (`is_tight`) elas dividem só o que o desenho ocupa.
+    pub fn block_line(
+        &self,
+        line: usize,
+        start: usize,
+        end: usize,
+        height: f32,
+        is_tight: bool,
+    ) -> f32 {
         debug_assert!(start <= end, "inverted preview row span {start}..={end}");
-        if line == end {
+        if is_tight {
+            height / (end + 1 - start) as f32
+        } else if line == end {
             self.base.max(height - (end - start) as f32 * self.base)
         } else {
             self.base
@@ -76,7 +88,7 @@ fn last_line_absorbs_only_the_excess_height() {
     let mut map = HeightMap::new(12, 16.);
     for (start, end, height) in [(0, 0, 16.), (2, 2, 34.), (4, 6, 40.), (7, 10, 240.)] {
         for line in start..=end {
-            map.set(line, map.block_line(line, start, end, height));
+            map.set(line, map.block_line(line, start, end, height, false));
         }
     }
     map.commit();
@@ -91,6 +103,7 @@ fn last_line_absorbs_only_the_excess_height() {
         assert_eq!(map.at(edges[0]), i);
         assert_eq!(map.at(edges[1] - 0.1), i);
     }
+    assert_eq!(map.block_line(7, 7, 10, 48., true), 12.);
     map.set(2, 16.);
     map.commit();
     assert_eq!(map.top(7), 112.);

@@ -104,6 +104,7 @@ fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
         root: None,
         parent: None,
         wrap: true,
+        is_page: false,
         comment_opacity: 1.,
         project_revision: 0,
         files: &[],

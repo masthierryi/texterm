@@ -4694,6 +4694,58 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     assert!(selected.starts_with("\\begin{tabular}") && selected.ends_with("\\end{tabular}"));
 }
 
+/// A página aparece no lugar do código ou ao lado dele, segue o que se digita e
+/// devolve o clique à linha certa.
+#[test]
+fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
+    use crate::config::PageView;
+    let size = vec2(1200., 700.);
+    let text = "\\section{Maré}\n\nAção 🌊 no \\textbf{mar}.\n\n\\newpage\n\n\\section{Fim}\n";
+    for style in ["modern", "tui"] {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.into(),
+            ..Default::default()
+        });
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(0, false);
+        app.action(Action::Sheet(PageView::Beside), &ctx);
+        assert_eq!(app.page_view(), PageView::Beside);
+        for _ in 0..3 {
+            draw(&ctx, &mut app, size, vec![]);
+        }
+        let shown = draw(&ctx, &mut app, size, vec![]);
+        // O código à esquerda continua código; a folha, à direita, não.
+        assert!(shown.contains("\\section{Maré}"), "{style}: {shown}");
+        assert!(shown.lines().any(|line| line == "Maré"), "{style}: {shown}");
+        let area = app.editor_rect;
+        assert!(area.width() < 620., "{style}: {area:?}");
+        app.buffers[0].replace(0..0, "% nova\n\\section{Antes}\n");
+        draw(&ctx, &mut app, size, vec![]);
+        assert!(
+            draw(&ctx, &mut app, size, vec![])
+                .lines()
+                .any(|line| line == "Antes")
+        );
+        let at = pos2(area.right() + 120., area.bottom() - 12.);
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            draw(&ctx, &mut app, size, vec![Event::PointerMoved(at), button]);
+        }
+        assert!(app.active().line() > 6, "{style}: {}", app.active().line());
+        app.action(Action::Sheet(PageView::Single), &ctx);
+        draw(&ctx, &mut app, size, vec![]);
+        assert!(!draw(&ctx, &mut app, size, vec![]).contains("\\section{Maré}"));
+        app.action(Action::Sheet(PageView::Single), &ctx);
+        assert_eq!(app.page_view(), PageView::Off);
+    }
+}
+
 /// O espelho do Zotero é refeito inteiro: nada novo se grava nele, mas o que
 /// ele tem se cita pela chave que ele deu.
 #[test]

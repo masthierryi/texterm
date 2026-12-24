@@ -198,6 +198,9 @@ pdf_canvas_match_bg = true
 pdf_canvas_color = [36, 36, 40, 255]
 fast_render_enabled = true
 fast_comment_opacity = 0.45
+page_view = "off" # off, single, beside
+page_columns = 84
+page_share = 0.5
 cursor_blink = true
 fold_part = true
 fold_chapter = true
@@ -251,6 +254,18 @@ pub enum MathDelimiters {
     Smart,
     Always,
     Plain,
+}
+
+/// O modo Fast como página.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageView {
+    #[default]
+    Off,
+    /// No lugar do código.
+    Single,
+    /// À direita do código, só para ler.
+    Beside,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -460,6 +475,9 @@ pub struct Config {
     pub pdf_canvas_color: [u8; 4],
     pub fast_render_enabled: bool,
     pub fast_comment_opacity: f32,
+    pub page_view: PageView,
+    pub page_columns: u32,
+    pub page_share: f32,
     pub vim_showcmd_color: Option<[u8; 4]>,
     pub cursor_color: Option<[u8; 4]>,
     pub cursor_blink: bool,
@@ -675,6 +693,7 @@ impl Config {
         }
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
+        config.page_columns = config.page_columns.clamp(40, 200);
         // An unknown choice becomes the first one.
         for (value, choices) in [
             (
@@ -711,6 +730,7 @@ impl Config {
             (&mut config.project_tree_width, 160.0..=560., 220.),
             (&mut config.fast_comment_opacity, 0.15..=1., 0.45),
             (&mut config.pdf_opacity, 0.0..=1., 1.),
+            (&mut config.page_share, 0.2..=0.8, 0.5),
             (&mut config.column_guide_width, 0.5..=8., 1.),
             (&mut config.ui_font_size, 8.0..=96., 14.),
             (&mut config.border_width, 0.5..=2.5, 1.),

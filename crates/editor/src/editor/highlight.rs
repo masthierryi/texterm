@@ -160,6 +160,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 struct LayoutKey {
     comment_opacity: f32,
     preview: bool,
+    is_tight: bool,
     width_px: u32,
     font_size_bits: u32,
     family: egui::FontFamily,
@@ -175,6 +176,8 @@ use super::heights::{CoveredLines, HeightMap};
 pub struct Viewport {
     inline_item: Option<(usize, Arc<str>)>,
     pub comment_opacity: Option<f32>,
+    /// Um bloco ocupa só o que desenha, sem as linhas do código dele.
+    pub is_tight: bool,
     active_line: usize,
     source: Option<ropey::Rope>,
     key: Option<LayoutKey>,
@@ -231,6 +234,7 @@ impl Viewport {
         let key = LayoutKey {
             comment_opacity,
             preview: view.preview,
+            is_tight: self.is_tight,
             width_px: (width * scale).round() as u32,
             font_size_bits: font.size.to_bits(),
             family: font.family.clone(),
@@ -288,6 +292,7 @@ impl Viewport {
             inline_item: view.inline_item.clone(),
             active_line: b.line(),
             comment_opacity: self.comment_opacity,
+            is_tight: self.is_tight,
             source: Some(b.rope().clone()),
             key: Some(key),
             gaps: view.gaps.clone(),
@@ -337,7 +342,9 @@ impl Viewport {
         for card in covered {
             let start = view.display_line(card.start);
             let end = view.display_line(card.end);
-            let height = self.map.block_line(end, start, end, card.height);
+            let height = self
+                .map
+                .block_line(end, start, end, card.height, self.is_tight);
             // A long block may enter the viewport halfway through. Discard
             // wrapped source heights across its entire span on first entry.
             if self
@@ -347,6 +354,11 @@ impl Viewport {
             {
                 for line in start..end {
                     self.map.set(line, self.row);
+                }
+            }
+            if self.is_tight {
+                for line in start..end {
+                    self.map.set(line, height);
                 }
             }
             if self
@@ -392,6 +404,7 @@ impl Viewport {
                         view.display_line(c.start),
                         view.display_line(c.end),
                         c.height,
+                        self.is_tight,
                     )
                 });
             let mut text = None;
