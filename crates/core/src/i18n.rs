@@ -301,9 +301,6 @@ interface_texts! {
     backdrop_noise = "Backdrop grain";
     tabs_card = "Tabs";
     equal_width_ch = "Equal width (ch)";
-    f4_action = "F4 when tabs are disabled";
-    f4_toggle_tabs = "Toggle Tabs";
-    f4_nothing = "Nothing";
     per_project_images = "These clipboard image settings are saved per project while a folder is open.";
     appearance_tab = "Appearance";
     compile_tab = "Compilation";
@@ -317,9 +314,6 @@ interface_texts! {
     restore_unsaved = "Restore Unsaved Buffers";
     discard_recovery = "Discard";
     recovery_error = "Could not update recovery snapshots. {error}";
-    git_enabled = "Enable Git integration";
-    pdf_viewer_enabled = "Enable the PDF viewer";
-    fast_mode_enabled = "Enable Fast Mode";
     module_disabled = "This part of the program is asleep. Turn it on in Settings, under Modules.";
     tex_distribution = "TeX distribution";
     tex_auto = "Auto";
@@ -460,7 +454,6 @@ interface_texts! {
     ascii_counts = "[x {errors}  ! {warnings}]";
     integrations = "Integrations";
     ai_assistant = "AI Assistant";
-    ai_enabled = "Enable AI Assistant";
     ai_inline = "Enable Inline Completion";
     ai_context = "Include active file context (±60 lines around cursor)";
     ai_url = "Base URL";
@@ -509,12 +502,10 @@ interface_texts! {
     git_error = "Git could not complete the operation.";
     git_missing = "Could not start Git. Check that Git is installed and on PATH.";
     git_unreadable = "This snapshot is binary or cannot be read as UTF-8.";
-    git_minus = "−";
     git_file = "[{code}] {path}";
     git_deleted = "This revision deletes the file.";
     git_clean = "No changes";
     git_no_history = "No commits yet";
-    git_close = "×";
     git_detached = "Detached HEAD";
     git_stage_file = "Stage file";
     git_unstage_file = "Unstage file";
@@ -585,10 +576,6 @@ interface_texts! {
     dismiss_hint = "\u{00d7}";
     diagnostics = "Diagnostics";
     output = "Compiler Output";
-    edit_group = "Formatting & Editing";
-    vim_group = "Vim Motions & Folding";
-    nav_group = "Navigation & Panels";
-    build_group = "Build & PDF Viewer";
     automatic = "Auto";
     tab_key = "Tab";
     motion_label = "Move by character or word";
@@ -608,7 +595,6 @@ interface_texts! {
     cmd_lua = "lualatex -interaction=nonstopmode -synctex=1 %DOC%";
     cmd_biber = "biber %DOC_NO_EXT%";
     cmd_tectonic = "tectonic -X compile %DOC%";
-    key_plus = "+";
     gutter_width = "Line Number Min Width";
     scrollbar = "Editor scrollbar";
     scroll_width = "Scrollbar width";
@@ -654,10 +640,6 @@ interface_texts! {
     always_on_top_indicator = "Always on Top indicator";
     pin_indicator_glow = "Contrast glow / shadow";
     pin_indicator_circle = "Circle";
-    project_tree_side = "Project tree side";
-    pdf_viewer_side = "PDF viewer side";
-    side_left = "Left";
-    side_right = "Right";
     pin_symbol = "↑";
     toggle_render = "Toggle Render";
     action_tip = "{action} ({shortcut})";
@@ -682,7 +664,6 @@ interface_texts! {
     unsaved = "Save or close the affected document first.";
     duplicate_file = "This file is already open in another buffer.";
     project_error = "Project operation failed: {error}";
-    no_folder = "Open a project folder to browse files.";
     apply = "Apply";
     name = "Name";
     quick = "Go to Anything";
@@ -704,7 +685,6 @@ interface_texts! {
     snippet_ref = "Snippets Cheatsheet";
     help_menu = "Help";
     compiler_menu = "Compiler";
-    enable_snippets = "Snippets";
     project = "Project";
     tree = "Project Tree";
     wrap = "Word Wrap";
@@ -891,8 +871,6 @@ interface_texts! {
     disk_changed = "File changed on disk";
     disk_conflict_title = "File changed on disk";
     disk_conflict_body = "Another program changed {file} after you opened it. Saving now would erase that version.";
-    disk_overwrite = "Overwrite the file";
-    disk_use_file = "Load the file (undo restores mine)";
     unsaved_title = "Unsaved changes";
     unsaved_body = "Save changes before continuing?";
     discard = "Discard changes";

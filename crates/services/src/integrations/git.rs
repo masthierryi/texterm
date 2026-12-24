@@ -44,7 +44,8 @@ pub struct Repository {
 }
 pub struct Commit {
     pub hash: String,
-    pub age: String,
+    /// Em segundos desde 1970.
+    pub when: u64,
     pub subject: String,
 }
 #[derive(Default)]
@@ -637,14 +638,14 @@ impl Runner<'_> {
             repo.stats = rows;
         }
         if head {
-            let log = self.run(&["log", "-n", "20", "--pretty=format:%h|%ar|%s"])?;
+            let log = self.run(&["log", "-n", "20", "--pretty=format:%h|%ct|%s"])?;
             repo.history = log
                 .lines()
                 .filter_map(|row| {
                     let mut fields = row.splitn(3, '|');
                     Some(Commit {
                         hash: fields.next()?.into(),
-                        age: fields.next()?.into(),
+                        when: fields.next()?.parse().ok()?,
                         subject: fields.next()?.into(),
                     })
                 })

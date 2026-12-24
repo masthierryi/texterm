@@ -484,6 +484,7 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
     let word = match icon {
         "close" => "x",
         "plus" => "+",
+        "minus" => "-",
         "more" => "...",
         "file" => "@",
         _ => name,

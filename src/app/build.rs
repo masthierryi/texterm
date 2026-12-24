@@ -312,7 +312,9 @@ impl Texterm {
                         if !finished.automatic {
                             self.reveal(crate::panels::Panel::Problems);
                             self.config.show_problems_panel = true;
-                            self.compiler_tab = true;
+                            // Com o erro localizado, a lista leva até ele; sem
+                            // isso, só o registro do compilador explica.
+                            self.compiler_tab = !has_error;
                         }
                         let reason = match result {
                             Err(e) => {
