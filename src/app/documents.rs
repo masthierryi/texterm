@@ -118,6 +118,7 @@ impl Texterm {
                 (store::path(), store::DEFAULT.to_owned())
             }
         };
+        let template = crate::i18n::tr_comments(&template);
         let result = ensure_file(&path, &template).and_then(|()| DocumentBuffer::open(path, kind));
         match result {
             Ok(buffer) => {

@@ -1,21 +1,21 @@
-# Snippets: textos curtos que se transformam em textos longos.
+# Snippets: short texts that turn into long ones.
 #
-# Cada formato tem a sua tabela: [tex], [typ] e [md]. Só valem as do arquivo
-# aberto; dentro de uma fórmula de Markdown valem também as de [tex]. Dentro da
-# tabela, cada nome é uma categoria da referência rápida (F11).
+# Each format has its table: [tex], [typ] and [md]. Only those of the open file apply; inside
+# a formula in Markdown, those of [tex] apply too. In a table, each name is a group of the
+# cheatsheet (F11).
 #
-#   on       o que se digita
-#   to       o que aparece. $1, $2... são os campos: Tab vai ao próximo, $0 é
-#            onde o cursor termina, ${1:texto} já vem preenchido e repetir um
-#            número repete o que se escreve. ${VISUAL} é o texto selecionado.
-#   about    a descrição
-#   options  A expande sem Tab · b só no começo da linha · i também dentro de
-#            uma palavra · w só depois de um espaço ou sinal · r "on" é uma
-#            expressão regular, e `!p snip.rv = match.group(1)` é o grupo 1
-#   when     onde vale: text() é fora de fórmula e de comentário; há também math(),
-#            comment(), env("align") e tabular(), com and, or e not
+#   on       what is typed
+#   to       what appears. $1, $2... are the fields: Tab goes to the next one, and $0 is where
+#            the cursor ends. ${1:text} comes filled in, and repeating a number repeats what is
+#            written there. ${VISUAL} is the selected text.
+#   about    the description
+#   options  A expands without Tab; b, only at the start of a line; i, also inside a word;
+#            w, only after a space or a sign. With r, "on" is a regular expression, and
+#            `!p snip.rv = match.group(1)` is its group 1
+#   when     where it applies: text() is outside formulas and comments; there are also math(),
+#            comment(), env("align") and tabular(), with and, or and not
 #
-# De dois iguais vale o que está mais acima. Salve para recarregar.
+# Of two equal ones, the first applies. Save to reload.
 schema_version = 1
 
 [tex]
