@@ -47,7 +47,6 @@ use crate::{
     },
 };
 use crate::{keybinds::PdfAction, pdf_viewer::PdfView};
-use documents::ensure_file;
 use egui::{
     Align, Context, CursorIcon, Event, FontFamily, FontId, Frame as UiFrame, Id, Key, Layout,
     Margin, PointerButton, Pos2, Rect, ResizeDirection, RichText, Ui, ViewportCommand, pos2,
@@ -297,8 +296,7 @@ impl Texterm {
                 .map(|e| message(&strings.watch_error, "error", &e.to_string()))
         });
         let theme_watch = FileWatch::file(&crate::theme::path(), ctx.clone());
-        let loaded = ensure_file(&crate::theme::path(), &crate::theme::template())
-            .and_then(|_| crate::theme::reload());
+        let loaded = crate::theme::reload();
         let notices = notices
             .or_else(|| {
                 loaded
