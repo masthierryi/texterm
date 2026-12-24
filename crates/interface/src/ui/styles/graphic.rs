@@ -117,7 +117,11 @@ fn candy(painter: &Painter, rect: Rect, fill: Color32) {
 
 fn star(center: Pos2, radius: f32) -> Vec<Pos2> {
     let point = |i: usize| {
-        let long = if i % 2 == 0 { radius } else { radius * 0.52 };
+        let long = if i.is_multiple_of(2) {
+            radius
+        } else {
+            radius * 0.52
+        };
         let angle = std::f32::consts::PI * (i as f32 / 5. - 0.5);
         center + long * vec2(angle.cos(), angle.sin())
     };

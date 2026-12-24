@@ -438,7 +438,7 @@ impl Timeline {
         }
         let message = &self.error.as_deref().map_or_else(
             || tr("The current files are saved as a version before a restore.").to_owned(),
-            |e| tr_message(e),
+            tr_message,
         );
         let mut text = egui::RichText::new(message).color(ui.visuals().weak_text_color());
         if self.error.is_some() {
