@@ -970,11 +970,10 @@ fn copy_spans_pages_and_keeps_unicode() {
 }
 
 /// Reads the words of a page of a real document.
-#[cfg(any(test, feature = "testing"))]
 pub fn read_words(doc: &PdfDocument<'_>, page: usize) -> Arc<[PrintedWord]> {
     let size = doc.pages().get(page as PdfPageIndex).unwrap().page_size();
     let size = vec2(size.width().value, size.height().value);
-    printed_words(&extract(doc, page).unwrap().0, size).into()
+    printed_words(&extract(doc, page).unwrap_or_default().0, size).into()
 }
 
 #[test]

@@ -412,3 +412,74 @@ fn words_are_paired_without_any_map() {
     println!("{right} of {all} words without a map");
     assert_eq!((all, right), (words.len(), words.len()));
 }
+
+/// Quanto custa cada parte de um salto num documento comprido:
+/// `cargo test --release jump_speed -- --ignored --nocapture`
+#[test]
+#[ignore = "Requires pdfLaTeX, Typst and Pdfium"]
+fn jump_speed() {
+    use std::time::Instant;
+    let folder = tempfile::tempdir().unwrap();
+    let prose = "Os resultados mostram que o método funciona bem para cada caso. ".repeat(40);
+    for format in [Format::Latex, Format::Typst] {
+        let mut text = String::new();
+        for number in 0..200 {
+            let title = if format == Format::Latex {
+                format!("\\section{{Seção {number}}}\n")
+            } else {
+                format!("= Seção {number}\n")
+            };
+            text += &format!("{title}{prose}\nO valor{number} fecha a seção.\n\n");
+        }
+        let source = if format == Format::Latex {
+            let head = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\begin{document}\n";
+            text = format!("{head}{text}\\end{{document}}\n");
+            folder.path().join("long.tex")
+        } else {
+            folder.path().join("long2.typ")
+        };
+        std::fs::write(&source, &text).unwrap();
+        assert!(compile_as(folder.path(), &source));
+        let pdf = pdfium()
+            .unwrap()
+            .load_pdf_from_file(&source.with_extension("pdf"), None)
+            .unwrap();
+        let count = pdf.pages().len() as usize;
+        let start = Instant::now();
+        let index = if format == Format::Latex {
+            Index::load(&source, None, None).unwrap()
+        } else {
+            Index::without_map([(source.clone(), text.clone())])
+        };
+        let load = start.elapsed();
+        let position = text
+            .find("valor150")
+            .map(|at| text[..at].chars().count())
+            .unwrap();
+        let start = Instant::now();
+        let mut pages = Vec::new();
+        if format == Format::Latex {
+            let line = text[..text.find("valor150").unwrap()].matches('\n').count();
+            pages = index.pages_for(&source, line);
+        }
+        if pages.is_empty() {
+            pages = (0..count).collect();
+        }
+        let printed: Vec<_> = pages.iter().map(|&p| (p, read_words(&pdf, p))).collect();
+        let read = start.elapsed();
+        let start = Instant::now();
+        let target = index.print_of(&source, position + 1, &printed).unwrap();
+        let there = start.elapsed();
+        let words = read_words(&pdf, target.page);
+        let start = Instant::now();
+        let (_, back) = index.source_at(target.page, target.point, &words).unwrap();
+        println!(
+            "{}: {count} pages, {} words; map {load:.1?}, text of {} pages {read:.1?}, there {there:.1?}, back {:.1?}",
+            format.name(),
+            printed.iter().map(|(_, words)| words.len()).sum::<usize>(),
+            pages.len(),
+            start.elapsed(),
+        );
+        assert!(back.contains(&(position + 1)));
+    }
+}

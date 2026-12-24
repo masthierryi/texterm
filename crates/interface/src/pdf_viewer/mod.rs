@@ -92,6 +92,7 @@ struct Position {
 }
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
+use crate::format::Format;
 use crate::i18n::tr;
 use std::sync::Arc;
 pub enum ViewerEvent {
@@ -192,28 +193,57 @@ enum Request {
     Page(RasterRequest, bool),
     Text(usize),
 }
+/// O que se leu de uma página: as letras, para selecionar e seguir links, ou
+/// só as palavras, para os saltos.
+enum Extracted {
+    Text(usize, selection::PageText),
+    Words(usize, Arc<[PrintedWord]>),
+}
 struct RasterWorker {
     send: std::sync::mpsc::Sender<Request>,
-    text: std::sync::mpsc::Receiver<(usize, selection::PageText)>,
+    text: std::sync::mpsc::Receiver<Extracted>,
     receive: std::sync::mpsc::Receiver<(RasterRequest, Result<egui::ColorImage, String>)>,
     busy: bool,
     failed: HashMap<RasterRequest, String>,
 }
 impl RasterWorker {
-    fn new(doc: PdfDocument<'static>, ctx: Context) -> Self {
+    /// `reads_ahead`: um documento sem mapa procura a palavra em qualquer
+    /// página, então as palavras de todas são lidas enquanto nada é pedido.
+    fn new(doc: PdfDocument<'static>, ctx: Context, reads_ahead: bool) -> Self {
         let (send, requests) = std::sync::mpsc::channel::<Request>();
         let (extracted, text) = std::sync::mpsc::channel();
         let (results, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let send_text = |index| {
                 let text = selection::extract(&doc, index).unwrap_or_default();
-                let is_sent = extracted.send((index, text)).is_ok();
+                let is_sent = extracted.send(Extracted::Text(index, text)).is_ok();
                 // A jump from the editor may be waiting for it.
                 ctx.request_repaint();
                 repaint(&ctx);
                 is_sent
             };
-            while let Ok(request) = requests.recv() {
+            let mut ahead = 0..if reads_ahead {
+                doc.pages().len() as usize
+            } else {
+                0
+            };
+            loop {
+                use std::sync::mpsc::TryRecvError::{Disconnected, Empty};
+                let request = match requests.try_recv() {
+                    Ok(request) => request,
+                    Err(Disconnected) => break,
+                    Err(Empty) => match ahead.next() {
+                        Some(page) => {
+                            let words = selection::read_words(&doc, page);
+                            let _ = extracted.send(Extracted::Words(page, words));
+                            continue;
+                        }
+                        None => match requests.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        },
+                    },
+                };
                 let (request, need_text) = match request {
                     Request::Page(request, need_text) => (request, need_text),
                     Request::Text(index) => {
@@ -524,8 +554,29 @@ impl PdfView {
     pub fn page_count(&self) -> usize {
         self.sizes.len()
     }
+    /// Guarda o que o leitor já leu. Um salto pede isto do editor, sem esperar
+    /// que a janela do PDF se desenhe.
+    fn receive_text(&mut self) {
+        let Some(worker) = &self.document else { return };
+        for found in worker.text.try_iter() {
+            match found {
+                Extracted::Words(index, words) => _ = self.printed.insert(index, words),
+                Extracted::Text(index, (glyphs, links)) => {
+                    self.links.insert(index, links);
+                    if self.awaited.remove(&index)
+                        && let Some(size) = self.sizes.get(index)
+                    {
+                        let words = selection::printed_words(&glyphs, *size);
+                        self.printed.insert(index, words.into());
+                    }
+                    self.text.insert(index, glyphs);
+                }
+            }
+        }
+    }
     /// The words printed on a page. `None` while they are being read.
     pub fn words_on(&mut self, page: usize) -> Option<Arc<[PrintedWord]>> {
+        self.receive_text();
         if let Some(words) = self.printed.get(&page) {
             return Some(words.clone());
         }
@@ -631,7 +682,13 @@ impl PdfView {
             self.page_extent = self.page_extent.max(*size);
         }
         self.position.page = self.position.page.min(self.sizes.len().saturating_sub(1));
-        self.document = Some(RasterWorker::new(doc, ctx.clone()));
+        self.document = Some(RasterWorker::new(
+            doc,
+            ctx.clone(),
+            self.source
+                .as_deref()
+                .is_some_and(|path| Format::of(path) != Format::Latex),
+        ));
         Ok(())
     }
     /// Shows a page from its top, or in the middle when it is short.
@@ -1155,6 +1212,7 @@ impl PdfView {
                 let ppp = ui.ctx().pixels_per_point();
                 let limit = ui.input(|i| i.max_texture_side.min(MAX_EDGE as usize).max(1)) as i32;
                 let requests = self.requests(&visible, area, continuous, ppp, limit);
+                self.receive_text();
                 let worker = self.document.as_mut().unwrap();
                 let wanted = |index| requests.iter().any(|r| r.index == index);
                 if !deferred {
@@ -1166,18 +1224,6 @@ impl PdfView {
                                 .selection
                                 .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
                     });
-                }
-                for (index, (glyphs, links)) in worker.text.try_iter() {
-                    self.links.insert(index, links);
-                    if self.awaited.remove(&index)
-                        && let Some(size) = self.sizes.get(index)
-                    {
-                        let words = selection::printed_words(&glyphs, *size);
-                        self.printed.insert(index, words.into());
-                    }
-                    if wanted(index) {
-                        self.text.insert(index, glyphs);
-                    }
                 }
                 if let Ok((request, result)) = worker.receive.try_recv() {
                     worker.busy = false;

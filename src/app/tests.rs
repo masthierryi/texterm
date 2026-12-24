@@ -577,7 +577,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
     app.poll_compile(&ctx, due);
     assert!(app.build.is_some() && app.queued_compile.is_some());
     tx.send(runner::Progress::Done(Ok(false))).unwrap();
-    app.check_build();
+    app.check_build(&ctx);
     assert!(app.build.is_none());
     app.config.recipes[0].steps[0].program = "texterm-missing-test-program".into();
     app.config.active_recipe = app.config.recipes[0].name.clone();
@@ -586,7 +586,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
     assert!(app.queued_compile.is_none() && app.build.as_ref().unwrap().automatic);
     let started = std::time::Instant::now();
     while app.build.is_some() {
-        app.check_build();
+        app.check_build(&ctx);
         assert!(started.elapsed().as_secs() < 10);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -666,7 +666,7 @@ fn auto_build_failure_leaves_focus_and_dialogs_alone() {
             "missing engine",
         ))))
         .unwrap();
-        app.check_build();
+        app.check_build(&ctx);
         assert!(app.build_status.is_some() && !app.compiler_issues.is_empty());
         assert_eq!(app.config.show_problems_panel, !automatic);
         assert_eq!(app.compiler_tab, !automatic);

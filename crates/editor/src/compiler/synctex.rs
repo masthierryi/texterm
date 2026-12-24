@@ -1,5 +1,5 @@
 use crate::compiler::{
-    alignment::{self, Place, PrintedWord, SourceWord},
+    alignment::{self, Anchors, Place, PrintedWord, SourceWord},
     build_state,
     remap::Snapshot,
 };
@@ -55,6 +55,7 @@ pub struct Index {
     files: HashMap<usize, PathBuf>,
     nodes: Vec<Node>,
     documents: OnceLock<Vec<Document>>,
+    anchors: OnceLock<Anchors>,
     pages: Mutex<HashMap<usize, Arc<PairedPage>>>,
 }
 fn same(a: &Path, b: &Path) -> bool {
@@ -348,6 +349,39 @@ impl Index {
             .find(|d| crate::files::paths::same_source(&d.path, path))
     }
 
+    fn words(&self) -> Vec<&[SourceWord]> {
+        self.documents().iter().map(|d| &d.words[..]).collect()
+    }
+
+    fn anchors(&self) -> &Anchors {
+        self.anchors.get_or_init(|| Anchors::new(&self.words()))
+    }
+
+    /// Sem mapa: das páginas dadas, as que imprimem uma palavra da fonte, ou
+    /// as mais próximas dela.
+    fn pages_with(
+        &self,
+        document: usize,
+        word: usize,
+        pages: &[(usize, Arc<[PrintedWord]>)],
+    ) -> Vec<usize> {
+        let away = |printed: &[PrintedWord]| match self.anchors().window(printed) {
+            Some((own, range)) if own == document => {
+                range.start.saturating_sub(word) + word.saturating_sub(range.end)
+            }
+            _ => usize::MAX,
+        };
+        let mut found: Vec<_> = pages
+            .iter()
+            .map(|(page, words)| (away(words), *page))
+            .collect();
+        found.sort_unstable();
+        let closest = found.first().map_or(0, |found| found.0);
+        found.retain(|(away, _)| *away == closest);
+        // Sem nenhuma certeza, só procurando em todas.
+        found.into_iter().map(|(_, page)| page).collect()
+    }
+
     fn pair(&self, page: usize, printed: &Arc<[PrintedWord]>) -> Arc<PairedPage> {
         let mut pages = self.pages.lock().unwrap();
         if let Some(paired) = pages.get(&page)
@@ -371,7 +405,12 @@ impl Index {
                 line.push((node.point, node.container));
             }
         }
-        let words: Vec<&[SourceWord]> = documents.iter().map(|d| &d.words[..]).collect();
+        let words = self.words();
+        let window = self
+            .nodes
+            .is_empty()
+            .then(|| self.anchors().window(printed));
+        let window = window.flatten();
         let places = alignment::align(
             printed,
             &words,
@@ -393,10 +432,15 @@ impl Index {
                     })
                     .min_by(f32::total_cmp)
             },
-            |document, line| {
-                self.nodes.is_empty()
-                    || (line.saturating_sub(2)..=line + 2)
-                        .any(|near| boxes.contains_key(&(document, near)))
+            |document, word| {
+                if self.nodes.is_empty() {
+                    return window
+                        .as_ref()
+                        .is_none_or(|(own, range)| *own == document && range.contains(&word));
+                }
+                let line = words[document][word].boxes_at;
+                (line.saturating_sub(2)..=line + 2)
+                    .any(|near| boxes.contains_key(&(document, near)))
             },
         );
         let paired = Arc::new(PairedPage {
@@ -511,6 +555,12 @@ impl Index {
             .min(words.len().checked_sub(1)?);
         let line = words[index].boxes_at;
         let is_slide = line != words[index].line;
+        let likely = self
+            .nodes
+            .is_empty()
+            .then(|| self.pages_with(document, index, pages));
+        let is_likely = |page: usize| likely.as_ref().is_none_or(|pages| pages.contains(&page));
+        let pages = pages.iter().filter(|(page, _)| is_likely(*page));
         let mut best: Option<((bool, usize, f32), Destination)> = None;
         for (page, printed) in pages {
             let paired = self.pair(*page, printed);
