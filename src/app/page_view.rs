@@ -74,23 +74,27 @@ impl Texterm {
 
     fn page(&mut self, ui: &mut Ui) {
         let palette = crate::theme::palette(&self.config);
-        let font = FontId::new(self.config.editor_font_size, self.font.clone());
+        // Quem lê uma folha não precisa de colunas: o texto usa a letra da interface, e só
+        // o código fica com a do editor.
+        let font = FontId::new(self.config.editor_font_size + 1., self.ui_font.clone());
+        let mono = FontId::new(self.config.editor_font_size, self.font.clone());
         let buffer = &mut self.buffers[self.active];
         let mut view = Projection::new(buffer);
-        let style = editor_view::preview_style(
+        let mut style = editor_view::preview_style(
             &self.config,
             &self.project,
             &self.strings,
             buffer.path.as_deref(),
             &font,
         );
+        style.mono = mono;
         let Page {
             preview,
             layout,
             followed,
         } = &mut self.page;
         let root = self.project.project_root.as_deref();
-        preview.is_reading = true;
+        preview.only_read();
         let cards = preview.project_cards(buffer, &mut view, root, self.project.revision);
         let area = ui.available_rect_before_wrap();
         let width = column(ui, &self.config, &font, area.width() - 16.);

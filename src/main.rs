@@ -6,10 +6,12 @@
 //! com erro vira um aviso com o valor de fábrica, nunca um programa que não abre.
 
 use texterm_interface::*;
+use winit::event_loop::EventLoop;
 
 mod app;
 mod benchmark;
 mod cli;
+mod keys;
 mod pdf_sync;
 
 fn window_icon() -> egui::IconData {
@@ -93,10 +95,14 @@ fn main() -> eframe::Result {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
     let title = strings.app_title.clone();
-    eframe::run_native(
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let is_open = opened.clone();
+    let events = EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let app = eframe::create_native(
         &title,
         options,
         Box::new(move |context| {
+            is_open.set(true);
             context
                 .egui_ctx
                 .tessellation_options_mut(|options| options.feathering = true);
@@ -134,7 +140,15 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(app))
         }),
-    )
+        &events,
+    );
+    let modifiers = Default::default();
+    events.run_app(&mut keys::Keys { app, modifiers })?;
+    if !opened.get() {
+        eprintln!("texterm: no window could be opened. Check the graphics driver.");
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[test]

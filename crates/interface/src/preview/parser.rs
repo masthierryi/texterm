@@ -42,6 +42,8 @@ pub struct Metadata {
     pub number: Option<usize>,
     pub rows: Vec<EquationRow>,
     pub equation_source: String,
+    /// O número da primeira equação dentro deste bloco, se houver.
+    pub first_equation: usize,
     pub first_note: usize,
     pub adjacent: bool,
     pub outline_files: Vec<Option<PathBuf>>,
@@ -91,6 +93,9 @@ pub enum InlineSpan {
     Text(String),
     Styled(String, Vec<InlineSpan>),
     Math(String),
+    /// Uma fórmula em destaque no meio de um teorema ou de uma lista: o ambiente e o
+    /// trecho inteiro.
+    Display(String, String),
     RawMath(String),
     Pill {
         command: String,
@@ -240,6 +245,8 @@ fn remembered(
 
 #[derive(Default)]
 pub struct Parser {
+    /// Só para ler: as linhas seguidas de um parágrafo são um bloco, como no TeX.
+    pub(super) is_reading: bool,
     format: Option<Format>,
     document: Option<PathBuf>,
     root: Option<PathBuf>,
@@ -489,6 +496,41 @@ fn group_style(mut inside: &str) -> (Vec<&'static str>, &str) {
     }
     (styles, inside)
 }
+/// O ambiente e o tamanho da fórmula em destaque que começa aqui.
+fn display_at(s: &str) -> Option<(&str, usize)> {
+    let (env, close, rest) = if let Some(rest) = s.strip_prefix("$$") {
+        ("$$", "$$".to_owned(), rest)
+    } else if let Some(rest) = s.strip_prefix(r"\[") {
+        (r"\[", r"\]".to_owned(), rest)
+    } else {
+        let (name, rest) = s.strip_prefix(r"\begin").and_then(arg)?;
+        if !display_math(name) {
+            return None;
+        }
+        (name, format!(r"\end{{{name}}}"), rest)
+    };
+    let (_, after) = split_unescaped(rest, &close)?;
+    Some((env, s.len() - after.len()))
+}
+/// Se a linha é texto de um parágrafo, e não um comando que ocupa a linha.
+fn is_prose(line: &str) -> bool {
+    if !line.starts_with(['\\', '$']) {
+        return !line.is_empty();
+    }
+    let first = inline(line).into_iter().next();
+    match first {
+        None | Some(InlineSpan::Source(_) | InlineSpan::Display(..)) => false,
+        Some(InlineSpan::Styled(style, _)) => style != "spacing",
+        _ => true,
+    }
+}
+pub(super) fn is_numbered(env: &str) -> bool {
+    !env.ends_with('*')
+        && !matches!(
+            env,
+            "displaymath" | "cases" | "dcases" | "rcases" | "$$" | r"\["
+        )
+}
 fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     use InlineSpan::*;
     if depth > 24 {
@@ -496,6 +538,18 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     }
     let mut spans = vec![];
     while !s.is_empty() {
+        if let Some((env, length)) = display_at(s) {
+            // Ela tem a sua própria linha: o espaço em volta não é desenhado.
+            if let Some(Text(before)) = spans.last_mut() {
+                before.truncate(before.trim_end().len());
+                if before.is_empty() {
+                    spans.pop();
+                }
+            }
+            spans.push(Display(env.into(), s[..length].into()));
+            s = s[length..].trim_start();
+            continue;
+        }
         if let Some((_, tail)) = s
             .strip_prefix('$')
             .and_then(|v| split_unescaped(v, "$"))
@@ -633,7 +687,11 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                         Styled("color:link".into(), vec![Text(value.into())])
                     }
                     "label" | "index" => {
-                        s = next;
+                        s = if spans.is_empty() {
+                            next.trim_start()
+                        } else {
+                            next
+                        };
                         continue;
                     }
                     _ => {
@@ -1174,8 +1232,7 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
         "minipage" => return minipages(body),
         _ if display_math(name) => Kind::DisplayMath {
             latex: clean_equation(body),
-            numbered: !name.ends_with('*')
-                && !matches!(name, "displaymath" | "cases" | "dcases" | "rcases"),
+            numbered: is_numbered(name),
             env_name: name.into(),
         },
         "abstract" | "theorem" | "lemma" | "definition" | "proposition" | "corollary"
@@ -1657,7 +1714,7 @@ fn label_keys(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn equation_rows(
+pub(super) fn equation_rows(
     source: &str,
     env: &str,
     numbered: bool,
@@ -1740,6 +1797,31 @@ fn index_labels(
         let meta = Arc::make_mut(&mut block.meta);
         let body = &lines[block.start_line..=block.end_line];
         meta.first_note = note;
+        // As equações de dentro contam, e o rótulo delas não é o do bloco.
+        meta.first_equation = next_eq_num;
+        let mut inside = HashMap::new();
+        if matches!(
+            &*block.kind,
+            Kind::CalloutBlock { .. }
+                | Kind::Boxed { .. }
+                | Kind::ListBlock { .. }
+                | Kind::Minipages(_)
+                | Kind::Columns { .. }
+        ) {
+            let text = body.join("\n");
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(['$', '\\']) {
+                rest = &rest[at..];
+                let Some((env, length)) = display_at(rest) else {
+                    rest = &rest[1 + usize::from(rest.starts_with(r"\\"))..];
+                    continue;
+                };
+                let is_numbered = is_numbered(env);
+                let next = &mut next_eq_num;
+                equation_rows(&rest[..length], env, is_numbered, next, &mut inside);
+                rest = &rest[length..];
+            }
+        }
         match body[0].trim() {
             r"\begin{center}" | r"\begin{flushleft}" => {
                 stack.push(alignment);
@@ -1839,6 +1921,7 @@ fn index_labels(
             Kind::TextParagraph { .. } => None,
             _ => {
                 current = None;
+                labels.extend(inside);
                 continue;
             }
         };
@@ -1853,11 +1936,12 @@ fn index_labels(
         }
         if let Some(target) = &current {
             for &line in body {
-                for key in label_keys(line) {
+                for key in label_keys(line).filter(|key| !inside.contains_key(*key)) {
                     labels.insert(key.into(), target.clone());
                 }
             }
         }
+        labels.extend(inside);
     }
     labels
 }
@@ -2296,6 +2380,16 @@ impl Parser {
                         i += end + 1;
                     }
                 }
+                let is_paragraph =
+                    self.is_reading && env.is_none() && i == start + 1 && is_prose(s);
+                if is_paragraph {
+                    let goes_on = |line: &&&str| {
+                        let line = line.trim();
+                        let is_title = [r"\paragraph", r"\subparagraph"];
+                        is_prose(line) && !is_title.iter().any(|title| line.starts_with(title))
+                    };
+                    i += cleaned[i..].iter().take_while(goes_on).count();
+                }
                 // Quase todo bloco é uma linha só, e ela já está pronta em `raw`.
                 let mut key: Cow<str> = match &raw[start..i] {
                     [line] => (*line).into(),
@@ -2309,6 +2403,7 @@ impl Parser {
                     key.to_mut().truncate(length);
                 }
                 if env.is_none()
+                    && !is_paragraph
                     && i == start + 1
                     && lines[start] != cleaned[start]
                     && !s.starts_with("$$")
@@ -2317,6 +2412,10 @@ impl Parser {
                     key = lines[start].into();
                 }
                 let read = |key: &str| {
+                    if is_paragraph {
+                        let spans = inline(key);
+                        return Some(Kind::TextParagraph { spans });
+                    }
                     let mut kind = parse_kind(key, i - start);
                     // O nome que o documento escolheu vem primeiro.
                     if let Some((name, body)) = env
@@ -2411,6 +2510,98 @@ mod tests {
             blocks
                 .iter()
                 .all(|b| b.start_line <= b.end_line && b.end_line < rope.len_lines())
+        );
+    }
+    /// Uma fórmula em destaque dentro de um teorema, de uma prova ou de uma lista é
+    /// desenhada, e a numeração das de fora continua certa.
+    #[test]
+    fn equations_inside_a_theorem_are_drawn_and_counted() {
+        let text = r"\begin{equation}\label{eq:a}
+a
+\end{equation}
+\begin{theorem}\label{thm:é}
+Se $x$ 🙂, vale \[
+x = \sum_{n} b_n
+\] e também
+\begin{equation}\label{eq:b}
+b
+\end{equation}
+\end{theorem}
+\begin{enumerate}
+\item Um $$c$$ dois
+\begin{align}
+d \label{eq:d} \\ e \label{eq:e}
+\end{align}
+\end{enumerate}
+\begin{equation}\label{eq:f}
+f
+\end{equation}";
+        let mut parser = Parser::default();
+        parser.parse(&Rope::from_str(text));
+        let blocks = &parser.blocks;
+        let Kind::CalloutBlock { body, .. } = &*blocks[1].kind else {
+            panic!()
+        };
+        let displays: Vec<_> = body
+            .iter()
+            .filter_map(|span| match span {
+                InlineSpan::Display(env, _) => Some(env.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(displays, [r"\[", "equation"]);
+        // O espaço em volta dela não abre uma linha vazia.
+        assert!(
+            body.iter()
+                .any(|span| matches!(span, InlineSpan::Text(t) if t.starts_with("e também")))
+        );
+        let number = |key: &str| parser.labels[key].number.as_str();
+        assert_eq!(
+            ["eq:a", "eq:b", "eq:d", "eq:e", "eq:f"].map(number),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            parser.labels["thm:é"].kind,
+            LabelKind::Theorem("Theorem".into())
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|b| b.meta.first_equation)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 5]
+        );
+    }
+    /// Na folha, as linhas de um parágrafo são um texto só; no editor, cada uma é a sua.
+    #[test]
+    fn a_page_joins_the_lines_of_a_paragraph() {
+        let text = "Uma linha 🙂\n\\textbf{com} ação % nota\ne o fim.\n\n\\section{É}\nOutro\n\\begin{equation}\nx\n\\end{equation}\ntexto\n\\paragraph{Novo} a\nb";
+        let rope = Rope::from_str(text);
+        let lines = |is_reading| {
+            let mut parser = Parser {
+                is_reading,
+                ..Default::default()
+            };
+            let blocks = parser.parse(&rope).iter();
+            blocks
+                .map(|b| (b.start_line, b.end_line))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines(true),
+            [(0, 2), (4, 4), (5, 5), (6, 8), (9, 9), (10, 11)]
+        );
+        assert_eq!(lines(false).len(), 9);
+        let mut parser = Parser {
+            is_reading: true,
+            ..Default::default()
+        };
+        let Kind::TextParagraph { spans } = &*parser.parse(&rope)[0].kind else {
+            panic!()
+        };
+        assert!(
+            matches!(&spans[..], [InlineSpan::Text(a), InlineSpan::Styled(..), InlineSpan::Text(b)]
+            if a == "Uma linha 🙂 " && b.contains("ação") && b.ends_with("e o fim."))
         );
     }
     #[test]

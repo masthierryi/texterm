@@ -12,6 +12,7 @@ publish = false
 arboard = "3.7"
 dirs = "6"
 eframe = "=0.36.2"
+winit = { version = "0.30", default-features = false }
 egui = "=0.36.2"
 egui_extras = { version = "=0.36.2", features = ["image"] }
 flate2 = "1"
@@ -59,6 +60,7 @@ publish.workspace = true
 texterm-interface = { path = "crates/interface" }
 arboard.workspace = true
 eframe.workspace = true
+winit.workspace = true
 egui.workspace = true
 egui_extras.workspace = true
 flate2.workspace = true
