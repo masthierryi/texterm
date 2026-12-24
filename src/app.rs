@@ -311,18 +311,18 @@ impl Texterm {
             })
         });
         let snippets = if cfg!(test) {
-            Ok(Snippets::parse(crate::snippets::store::DEFAULT))
+            Ok(Snippets::shipped())
         } else {
-            Snippets::open(
-                &crate::files::folders::config_dir().join("snippets"),
-                ctx.clone(),
-            )
+            Snippets::open(&crate::snippets::store::path(), ctx.clone())
         };
         let notices = notices.or_else(|| {
-            snippets
-                .as_ref()
-                .err()
-                .map(|err| message(&strings.watch_error, "error", &err.to_string()))
+            snippets.as_ref().err().map(|err| {
+                message(
+                    tr("The snippets could not be read. {error}"),
+                    "error",
+                    &err.to_string(),
+                )
+            })
         });
         Self {
             git: config.has(Module::Git).then(Default::default),
@@ -343,7 +343,7 @@ impl Texterm {
             last_find: String::new(),
             closed: vec![],
             vim: VimKeyHandler::default(),
-            snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
+            snippets: snippets.unwrap_or_else(|_| Snippets::shipped()),
             image_conflict: None,
             disk_conflict: None,
             unsaved: None,

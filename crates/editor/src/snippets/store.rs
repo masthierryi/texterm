@@ -1,13 +1,35 @@
+//! Os snippets da pessoa: um arquivo, `snippets.toml`, com uma tabela para
+//! cada formato.
+//!
+//! Ideia central: um snippet é uma linha (`{ on = "mk", to = "$$1$$0" }`)
+//! dentro de uma categoria, e a ordem do arquivo decide quem vence. O arquivo
+//! nasce com os do programa (`assets/snippets.toml`) e dali em diante é da
+//! pessoa: apagar um é apagar uma linha.
+//!
+//! Quem vem do UltiSnips (Vim, ou uma versão anterior daqui) põe os arquivos
+//! `.snippets` na pasta `snippets/`: na próxima abertura eles entram no TOML,
+//! uma vez, e o original fica ao lado com outro nome.
 use super::{
     engine::{self, Tabstops},
-    parser::{self, Definition},
+    parser::{self, Definition, Entry},
 };
-use crate::{editor::buffer::DocumentBuffer, files::watch::FileWatch, format::Format};
+use crate::{
+    editor::buffer::DocumentBuffer,
+    files::{folders::config_dir, schema, watch::FileWatch, write_data_file},
+    format::Format,
+};
 use std::{
-    fs,
-    io::{self, Write},
+    fmt::Write,
+    fs, io,
     path::{Path, PathBuf},
 };
+
+pub const DEFAULT: &str = include_str!("../../../../assets/snippets.toml");
+const FORMATS: [(&str, Format); 3] = [
+    ("tex", Format::Latex),
+    ("typ", Format::Typst),
+    ("md", Format::Markdown),
+];
 
 /// A snippet as the cheatsheet explains it.
 pub struct Reference<'a> {
@@ -19,101 +41,81 @@ pub struct Reference<'a> {
     pub context: &'a str,
     pub category: &'a str,
 }
-pub const DEFAULT: &str = include_str!("../../../../assets/default_tex.snippets");
-/// The name of a file starts with the format of its snippets. The others,
-/// such as `personal.snippets`, are of LaTeX.
-const OTHERS: [(Format, &str, &str); 2] = [
-    (
-        Format::Typst,
-        "typst",
-        include_str!("../../../../assets/default_typst.snippets"),
-    ),
-    (
-        Format::Markdown,
-        "markdown",
-        include_str!("../../../../assets/default_markdown.snippets"),
-    ),
-];
+
 pub fn path() -> PathBuf {
-    crate::files::folders::config_dir().join("snippets/tex.snippets")
+    config_dir().join("snippets.toml")
 }
 
+#[derive(Default)]
 pub struct SnippetStore {
     definitions: Vec<Definition>,
-    directory: Option<PathBuf>,
+    path: Option<PathBuf>,
     watch: Option<FileWatch>,
 }
-impl SnippetStore {
-    pub fn parse(source: &str) -> Self {
-        Self {
-            definitions: parser::parse(source),
-            directory: None,
-            watch: None,
-        }
-    }
-    pub fn open(directory: &Path, ctx: egui::Context) -> io::Result<Self> {
-        fs::create_dir_all(directory)?;
-        let target = directory.join("tex.snippets");
-        match fs::File::create_new(&target) {
-            Ok(mut file) => file.write_all(DEFAULT.as_bytes())?,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-        for (_, name, text) in OTHERS {
-            let target = directory.join(format!("{name}.snippets"));
-            if let Ok(mut file) = fs::File::create_new(target) {
-                file.write_all(text.as_bytes())?;
+
+/// O erro diz a linha: é a pessoa que escreve este arquivo.
+fn read(source: &str) -> io::Result<Vec<Definition>> {
+    let wrong = |text: String| io::Error::new(io::ErrorKind::InvalidData, text);
+    let document: toml_edit::DocumentMut = source.parse().map_err(|e| wrong(format!("{e}")))?;
+    let mut definitions = Vec::new();
+    for (name, format) in FORMATS {
+        let categories = document.get(name).and_then(toml_edit::Item::as_table_like);
+        for (category, list) in categories.into_iter().flat_map(|table| table.iter()) {
+            for item in list.as_array().into_iter().flatten() {
+                let entry = item
+                    .as_inline_table()
+                    .and_then(Entry::read)
+                    .ok_or_else(|| {
+                        wrong(format!("[{name}] {category}: {}", item.to_string().trim()))
+                    })?;
+                definitions.push(Definition::new(format, category, entry).map_err(wrong)?);
             }
         }
-        let mut store = Self::parse("");
-        let watch = FileWatch::folder(
-            directory,
-            notify::RecursiveMode::NonRecursive,
-            ctx,
-            |event| event.paths.iter().any(|p| is_snippet(p)),
-        );
-        store.watch = Some(watch.map_err(io::Error::other)?);
-        store.directory = Some(directory.to_owned());
+    }
+    Ok(definitions)
+}
+
+impl SnippetStore {
+    /// Os que vêm com o programa.
+    pub fn shipped() -> Self {
+        Self::parse(DEFAULT).expect("The shipped snippets are right")
+    }
+
+    pub fn parse(source: &str) -> io::Result<Self> {
+        Ok(Self {
+            definitions: read(source)?,
+            ..Self::default()
+        })
+    }
+
+    /// Abre o arquivo e passa a vigiá-lo.
+    pub fn open(path: &Path, ctx: egui::Context) -> io::Result<Self> {
+        schema::open(path, 1, |_| DEFAULT.to_owned())?;
+        import(path, &path.with_extension(""))?;
+        let mut store = Self {
+            path: Some(path.to_owned()),
+            ..Self::default()
+        };
+        store.watch = Some(FileWatch::file(path, ctx).map_err(io::Error::other)?);
         store.reload()?;
         Ok(store)
     }
+
     pub fn poll(&mut self) -> io::Result<()> {
         if self.watch.as_ref().is_some_and(FileWatch::changed) {
             self.reload()?;
         }
         Ok(())
     }
+
+    /// Um arquivo com erro deixa valendo os que já estavam carregados.
     pub fn reload(&mut self) -> io::Result<()> {
-        let Some(directory) = &self.directory else {
-            return Ok(());
-        };
-        let mut paths = Vec::new();
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            if is_snippet(&entry.path()) && entry.file_type()?.is_file() {
-                paths.push(entry.path());
-            }
+        if let Some(path) = &self.path {
+            self.definitions = read(&fs::read_to_string(path)?)?;
         }
-        paths.sort_by_key(|p| (p.file_name().is_none_or(|n| n != "tex.snippets"), p.clone()));
-        let mut definitions = Vec::new();
-        for path in paths {
-            let source = fs::read_to_string(&path)?;
-            if path.file_name().is_some_and(|n| n == "tex.snippets") {
-                definitions.extend(upgrade_wrappers(&source));
-            } else {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let format = OTHERS
-                    .iter()
-                    .find(|(_, start, _)| name.to_ascii_lowercase().starts_with(start))
-                    .map_or(Format::Latex, |(format, ..)| *format);
-                let mut read = parser::parse(&source);
-                read.iter_mut().for_each(|found| found.format = format);
-                definitions.extend(read);
-            }
-        }
-        self.definitions = definitions;
         Ok(())
     }
+
     pub fn reference(&self) -> impl Iterator<Item = Reference<'_>> {
         self.definitions.iter().map(|d| {
             let (typed, result) = d.sample();
@@ -128,9 +130,11 @@ impl SnippetStore {
             }
         })
     }
+
     pub fn expand(&self, b: &mut DocumentBuffer, auto: bool) -> Option<Tabstops> {
         engine::expand(&self.definitions, b, auto, 0)
     }
+
     pub fn after_input(
         &self,
         b: &mut DocumentBuffer,
@@ -140,96 +144,158 @@ impl SnippetStore {
         engine::after_input(&self.definitions, b, session, automatic);
     }
 }
-// Upgrade only known stock bodies. Preserve custom definitions and all user files.
-fn upgrade_wrappers(source: &str) -> Vec<Definition> {
-    let mut entries = parser::parse(source);
-    let defaults = parser::parse(DEFAULT);
-    let mut stock_root = false;
-    for entry in &mut entries {
-        let Some(template) = defaults.iter().find(|d| {
-            d.trigger == entry.trigger && d.automatic == entry.automatic
-                || d.trigger == "beg" && entry.trigger == "beg"
-        }) else {
-            continue;
+
+/// Leva os arquivos do UltiSnips da pasta para o fim do TOML. Os que são
+/// iguais a um que o programa traz ficam de fora.
+fn import(path: &Path, folder: &Path) -> io::Result<()> {
+    let Ok(files) = fs::read_dir(folder) else {
+        return Ok(());
+    };
+    let mut files: Vec<PathBuf> = files.flatten().map(|file| file.path()).collect();
+    files.retain(|file| file.extension().is_some_and(|e| e == "snippets"));
+    files.sort();
+    let shipped = SnippetStore::shipped().definitions;
+    let mut text = fs::read_to_string(path)?;
+    for file in files {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        // O nome diz o formato: `typst.snippets`, `markdown.snippets`.
+        let key = match name.to_lowercase() {
+            name if name.starts_with("typst") => "typ",
+            name if name.starts_with("markdown") => "md",
+            _ => "tex",
         };
-        if entry.category.is_empty()
-            && entry.description == template.description
-            && entry.body == template.body
-        {
-            entry.category.clone_from(&template.category);
+        let mut entries = parser::ultisnips(&fs::read_to_string(&file)?);
+        entries.retain(|(_, entry)| {
+            let is_shipped = |d: &Definition| d.trigger == entry.on && d.body == entry.to;
+            !shipped.iter().any(is_shipped)
+        });
+        if !entries.is_empty() {
+            text = with(&text, key, &name, &entries);
+            text.parse::<toml_edit::DocumentMut>()
+                .map_err(io::Error::other)?;
         }
-        if !template.body.contains("${VISUAL}") {
-            continue;
-        }
-        let plain = template
-            .body
-            .replace("${1:${VISUAL}}", "$1")
-            .replace("${2:${VISUAL}}", "$2");
-        let legacy = template.body.replace("${1:${VISUAL}}", "${VISUAL}$1");
-        if entry.body == plain || entry.body == legacy || entry.body == template.body {
-            if entry.trigger == "beg" && entry.description == template.description {
-                entry.automatic = true;
-            }
-            stock_root |= entry.trigger == "sq";
-            entry.use_body(&template.body);
-            if entry.category.is_empty() && entry.description == template.description {
-                entry.category.clone_from(&template.category);
-            }
-        }
+        write_data_file(path, |out| io::Write::write_all(out, text.as_bytes()))?;
+        fs::rename(&file, file.with_extension("imported"))?;
     }
-    let add_subscript = entries
-        .iter()
-        .any(|d| d.trigger == r"([A-Za-z])(\d)" && d.description == "Single digit subscript")
-        && !entries.iter().any(|d| d.trigger == "([A-Za-z])_");
-    let add_root = stock_root && !entries.iter().any(|d| d.trigger == "sq" && !d.automatic);
-    entries.extend(defaults.into_iter().filter(|d| {
-        add_root && d.trigger == "sq" && !d.automatic || add_subscript && d.trigger == "([A-Za-z])_"
-    }));
-    entries
-}
-fn is_snippet(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("snippets"))
+    Ok(())
 }
 
-#[test]
-fn stock_root_migration_preserves_custom_wrappers() {
-    let defs = upgrade_wrappers(
-        "context \"math()\"\nsnippet sq \"Square root\" iA\n\\sqrt{$1}$0\nendsnippet\nsnippet bf \"Custom\" w\n\\mybold{$1}\nendsnippet",
-    );
-    assert_eq!(defs.len(), 3);
-    assert_eq!(defs[1].body, r"\mybold{$1}");
-    assert_eq!(defs[0].body, defs[2].body);
-    assert!(!defs[2].automatic);
+/// O texto com mais uma categoria no começo da tabela do formato.
+fn with(text: &str, key: &str, category: &str, entries: &[(String, Entry)]) -> String {
+    let value = |text: &str| {
+        // Aspas simples não interpretam `\`, que é o que mais há aqui.
+        if text.contains("'''") || text.contains('\'') && !text.contains('\n') {
+            toml::Value::String(text.to_owned()).to_string()
+        } else if text.contains('\n') {
+            format!("'''\n{text}'''")
+        } else {
+            format!("'{text}'")
+        }
+    };
+    let name = toml::Value::String(category.to_owned());
+    let mut list = format!("{name} = [\n");
+    for (_, entry) in entries {
+        let fields = [
+            ("on", &entry.on),
+            ("about", &entry.about),
+            ("options", &entry.options),
+            ("when", &entry.when),
+            ("to", &entry.to),
+        ];
+        let fields = fields.into_iter().filter(|(_, text)| !text.is_empty());
+        let fields: Vec<_> = fields
+            .map(|(k, text)| format!("{k} = {}", value(text)))
+            .collect();
+        let _ = writeln!(list, "{{ {} }},", fields.join(", "));
+    }
+    list.push_str("]\n");
+    let header = format!("[{key}]\n");
+    match text.find(&header) {
+        Some(at) => {
+            let (before, after) = text.split_at(at + header.len());
+            format!("{before}{list}{after}")
+        }
+        None => format!("{text}\n{header}{list}"),
+    }
 }
-#[test]
-fn directory_loads_overrides_and_reloads_on_change() {
-    let root = tempfile::tempdir().unwrap();
-    let mut store = SnippetStore::open(root.path(), Default::default()).unwrap();
-    assert_eq!(
-        fs::read_to_string(root.path().join("tex.snippets")).unwrap(),
-        DEFAULT
-    );
-    let extra = root.path().join("personal.snippets");
-    fs::write(
-        &extra,
-        "snippet custom \"Personal definition\"\nhello\nendsnippet",
-    )
-    .unwrap();
-    for _ in 0..100 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        store.poll().unwrap();
-        if store.reference().any(|d| d.typed == "custom") {
-            break;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_format_has_its_own_table() {
+        let store = SnippetStore::shipped();
+        for (_, format) in FORMATS {
+            assert!(store.reference().filter(|r| r.format == format).count() > 5);
+        }
+        let mine =
+            "[tex]\n'ação 🙂' = [{ on = 'é', to = '\\é' }]\n[md]\na = [{ on = 'b', to = \"c\" }]";
+        let store = SnippetStore::parse(mine).unwrap();
+        let first = store.reference().next().unwrap();
+        assert_eq!((first.category, first.result.as_str()), ("ação 🙂", "\\é"));
+        assert_eq!(store.reference().last().unwrap().format, Format::Markdown);
+    }
+
+    #[test]
+    fn an_error_says_where_it_is() {
+        for (wrong, place) in [
+            ("[tex]\nx = [\n{ on = 'é' to = 'b' }]", "line 3"),
+            ("[md]\nPersonal = [{ on = 'é' }]", "Personal"),
+            ("[tex]\nx = [{ on = '(', to = 'b', options = 'r' }]", "("),
+        ] {
+            let error = SnippetStore::parse(wrong).err().unwrap().to_string();
+            assert!(error.contains(place), "{error}");
         }
     }
-    assert!(store.reference().any(|d| d.typed == "custom"));
-    fs::write(
-        root.path().join("tex.snippets"),
-        "snippet x \"Custom\"\nx\nendsnippet",
-    )
-    .unwrap();
-    let reopened = SnippetStore::open(root.path(), Default::default()).unwrap();
-    let of_latex = |d: &Reference| d.format == Format::Latex;
-    assert_eq!(reopened.reference().filter(of_latex).count(), 2);
+
+    #[test]
+    fn files_of_ultisnips_enter_once_and_the_file_reloads() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("snippets.toml");
+        let folder = root.path().join("snippets");
+        fs::create_dir(&folder).unwrap();
+        let old = "snippet mk \"Inline math\" iA\n$${1:${VISUAL}}$$0\nendsnippet\ncontext \"math()\"\nsnippet é' \"Minha ação 🙂\" A\n\\foo{$1}\n\t'x'$0\nendsnippet";
+        fs::write(folder.join("personal.snippets"), old).unwrap();
+        fs::write(
+            folder.join("typst.snippets"),
+            "snippet q \"Q\"\n#q[$1]\nendsnippet",
+        )
+        .unwrap();
+        let mut store = SnippetStore::open(&path, Default::default()).unwrap();
+        let mine = |store: &SnippetStore| {
+            let all = store
+                .reference()
+                .filter(|r| r.typed == "é'" || r.typed == "q");
+            let all = all.map(|r| (r.format, r.category.to_owned(), r.result));
+            all.collect::<Vec<_>>()
+        };
+        let found = mine(&store);
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            found[0],
+            (Format::Latex, "personal".into(), "\\foo{…}\n\t'x'".into())
+        );
+        let is_mk = |r: &Reference| r.typed == "mk" && r.format == Format::Latex;
+        assert_eq!(store.reference().filter(is_mk).count(), 1);
+        assert!(folder.join("personal.imported").exists());
+        assert_eq!(
+            mine(&SnippetStore::open(&path, Default::default()).unwrap()).len(),
+            2
+        );
+
+        fs::write(
+            &path,
+            "schema_version = 1\n[tex]\na = [{ on = 'custom', to = 'x' }]",
+        )
+        .unwrap();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            store.poll().unwrap();
+            if store.reference().count() == 1 {
+                break;
+            }
+        }
+        assert_eq!(store.reference().next().unwrap().typed, "custom");
+    }
 }

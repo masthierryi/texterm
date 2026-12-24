@@ -607,6 +607,12 @@ impl Texterm {
                     let draft = draft.clone();
                     self.persist(draft, ctx);
                 }
+                SettingsAction::Then(action) => {
+                    let draft = draft.clone();
+                    self.persist(draft, ctx);
+                    self.settings = None;
+                    self.action(action, ctx);
+                }
                 SettingsAction::Cancel => ui::styles::backdrop::apply(&self.config),
             }
             if self.notices.is_none() {

@@ -124,6 +124,7 @@ impl Texterm {
                 .for_each(|buffer| buffer.collapsed.clear());
         }
         if changed(Module::Spelling) || changed(Module::Grammar) {
+            // O dicionário sai da memória; volta quando algo o pedir.
             self.spelling.reload();
         }
         let formats = crate::modules::FORMATS;

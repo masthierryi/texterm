@@ -8,6 +8,7 @@ pub(super) use modules_page::module_toggle;
 use crate::i18n::{message, tr};
 use crate::{
     config::{Config, GitMode, PinIndicator, WindowBackdrop},
+    editor::keymap::Action,
     i18n::Strings,
     modules::Module,
     theme,
@@ -36,7 +37,7 @@ pub fn labels(c: &Config, s: &Strings) -> Vec<String> {
     ctx.data_mut(|d| d.insert_temp(Id::new(QUERY), LISTING.to_owned()));
     ctx.run_ui(Default::default(), |ui| {
         general(ui, &mut c, s, &mut None);
-        editor(ui, &mut c, s);
+        editor(ui, &mut c, s, &mut None);
         appearance(ui, &mut c, s, &mut None);
         layout_page::show(ui, &mut c);
         if c.has(Module::Latex) {
@@ -883,6 +884,8 @@ pub enum SettingsAction {
     ClearProject,
     /// Forget remembered workspace layouts: `true` for every project.
     ClearState(bool),
+    /// Salva e segue para um arquivo que se edita como texto.
+    Then(Action),
     Notice(String),
 }
 
@@ -988,10 +991,28 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
 }
 
 /// Os dicionários escolhidos, e os que ainda faltam baixar.
-fn spelling(ui: &mut Ui, c: &mut Config) {
+/// A revisão: o que se confere, em que idiomas, e as palavras da pessoa. Os
+/// idiomas servem às duas; o dicionário, só à ortografia.
+fn spelling(ui: &mut Ui, c: &mut Config, result: &mut Option<SettingsAction>) {
     use crate::integrations::dictionaries::{Download, download, state};
     let p = c.clone();
-    card(ui, &p, "Spelling", |ui| {
+    let has_words = c.has(Module::Spelling);
+    card(ui, &p, "Proofreading", |ui| {
+        if has_words {
+            toggle(ui, "Spell check", &mut c.spell_check);
+        }
+        if c.has(Module::Grammar) {
+            toggle(ui, "Grammar check", &mut c.grammar_check);
+        }
+        if has_words && visible(ui, "Edit dictionary") {
+            row(ui, "Edit dictionary", |ui| {
+                if super::widgets::tool_text(ui, &p, "Open").clicked() {
+                    *result = Some(SettingsAction::Then(Action::Dictionary));
+                }
+            });
+        }
+    });
+    card(ui, &p, "Languages of the text", |ui| {
         for (language, name) in crate::spelling::LANGUAGES {
             if !visible(ui, name) {
                 continue;
@@ -1005,7 +1026,7 @@ fn spelling(ui: &mut Ui, c: &mut Config) {
                     c.spell_languages.push((*language).to_owned());
                 }
             }
-            if !on || crate::spelling::installed(language).is_some() {
+            if !on || !has_words || crate::spelling::installed(language).is_some() {
                 continue;
             }
             ui.horizontal_wrapped(|ui| match state(language) {
@@ -1026,7 +1047,7 @@ fn spelling(ui: &mut Ui, c: &mut Config) {
     });
 }
 
-fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
+fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
     card(ui, &p, &s.behavior, |ui| {
         choice(
@@ -1066,8 +1087,8 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             );
         }
     });
-    if c.has(Module::Spelling) {
-        spelling(ui, c);
+    if c.has(Module::Spelling) || c.has(Module::Grammar) {
+        spelling(ui, c, result);
     }
     card(ui, &p, &s.caret_settings, |ui| {
         toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
@@ -2102,7 +2123,7 @@ pub fn show(
                             match page {
                                 Tab::General => general(ui, c, s, &mut result),
                                 Tab::Modules => modules_page::show(ui, c),
-                                Tab::Editor => editor(ui, c, s),
+                                Tab::Editor => editor(ui, c, s, &mut result),
                                 Tab::Appearance => appearance(ui, c, s, &mut result),
                                 Tab::Layout => layout_page::show(ui, c),
                                 Tab::Compilation => compilation(ui, ctx, c, s, &mut result),

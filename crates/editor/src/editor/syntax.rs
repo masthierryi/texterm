@@ -15,20 +15,18 @@ pub enum Syntax {
     /// Inside a block of code, or the header of a Markdown file.
     Code,
     Plain,
-    Snippets,
     Settings,
 }
 impl DocumentBuffer {
     pub fn syntax(&self) -> Syntax {
         match self.kind {
-            BufferKind::Snippets => Syntax::Snippets,
-            BufferKind::Recipes | BufferKind::Themes | BufferKind::Keybinds => Syntax::Settings,
             BufferKind::Document => match self.format() {
                 Format::Latex => Syntax::Latex,
                 Format::Typst => Syntax::Typst,
                 Format::Markdown => Syntax::Markdown,
                 Format::Plain => Syntax::Plain,
             },
+            _ => Syntax::Settings,
         }
     }
 }

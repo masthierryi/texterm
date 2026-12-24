@@ -91,23 +91,30 @@ impl Texterm {
             self.switch(index);
             return;
         }
-        let themes;
-        let recipes;
-        let (path, template) = if kind == BufferKind::Recipes {
-            recipes = crate::recipes::recipe_template(&self.config.recipes);
-            (crate::recipes::recipes_path(), recipes.as_str())
-        } else if kind == BufferKind::Themes {
-            themes = crate::theme::template();
-            (crate::theme::path(), themes.as_str())
-        } else if kind == BufferKind::Keybinds {
-            (keybinds::path(), keybinds::template())
-        } else {
-            (
-                crate::snippets::store::path(),
-                crate::snippets::store::DEFAULT,
-            )
+        let (path, template) = match kind {
+            BufferKind::Recipes => (
+                crate::recipes::recipes_path(),
+                crate::recipes::recipe_template(&self.config.recipes),
+            ),
+            BufferKind::Themes => (crate::theme::path(), crate::theme::template()),
+            BufferKind::Keybinds => (keybinds::path(), keybinds::template().to_owned()),
+            BufferKind::Dictionary => {
+                let language = self.config.spell_languages.first();
+                let language = language.map_or("en", String::as_str);
+                match crate::personal::open(language) {
+                    Ok(text) => (crate::personal::path(), text),
+                    Err(error) => {
+                        self.report(&self.strings.open_error.clone(), &error.to_string());
+                        return;
+                    }
+                }
+            }
+            BufferKind::Snippets | BufferKind::Document => {
+                use crate::snippets::store;
+                (store::path(), store::DEFAULT.to_owned())
+            }
         };
-        let result = ensure_file(&path, template).and_then(|()| DocumentBuffer::open(path, kind));
+        let result = ensure_file(&path, &template).and_then(|()| DocumentBuffer::open(path, kind));
         match result {
             Ok(buffer) => {
                 self.buffers.push(buffer);
@@ -213,43 +220,18 @@ impl Texterm {
             return false;
         }
         let buffer = &mut self.buffers[index];
-        let recipes = if buffer.kind == BufferKind::Recipes {
-            match crate::recipes::parse_recipes(&buffer.rope().to_string()) {
-                Ok(recipes) => Some(recipes),
-                Err(e) => {
-                    self.notices = Some(message(
-                        &self.strings.recipes_error,
-                        "error",
-                        &e.to_string(),
-                    ));
-                    return false;
-                }
+        let loaded = match Loaded::read(buffer) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let text = match buffer.kind {
+                    BufferKind::Recipes => &self.strings.recipes_error,
+                    BufferKind::Themes => &self.strings.themes_error,
+                    BufferKind::Keybinds => &self.strings.keys_error,
+                    _ => tr("The file has an error and was not saved. {error}"),
+                };
+                self.notices = Some(message(text, "error", &error.to_string()));
+                return false;
             }
-        } else {
-            None
-        };
-        let catalog = if buffer.kind == BufferKind::Themes {
-            match crate::theme::Catalog::parse(&buffer.rope().to_string()) {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    self.notices =
-                        Some(message(&self.strings.themes_error, "error", &e.to_string()));
-                    return false;
-                }
-            }
-        } else {
-            None
-        };
-        let parsed = if buffer.kind == BufferKind::Keybinds {
-            match Bindings::parse(&buffer.rope().to_string()) {
-                Ok(keys) => Some(keys),
-                Err(e) => {
-                    self.notices = Some(message(&self.strings.keys_error, "error", &e.to_string()));
-                    return false;
-                }
-            }
-        } else {
-            None
         };
         if ask && buffer.kind != BufferKind::Document {
             if let Err(e) = crate::files::writer_lock::ProjectWriter::local(&path)
@@ -294,20 +276,19 @@ impl Texterm {
             let _ = self.project.refresh();
             self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
         }
-        if let Some(recipes) = recipes {
-            self.config.install_recipes(recipes);
-        }
-        if let Some(themes) = catalog {
-            themes.install();
-        }
-        if let Some(keys) = parsed {
-            self.bindings = keys;
-        }
-        if buffer.kind == BufferKind::Snippets {
-            if let Err(err) = self.snippets.reload() {
-                self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
+        match loaded {
+            Loaded::Recipes(recipes) => self.config.install_recipes(recipes),
+            Loaded::Themes(themes) => themes.install(),
+            Loaded::Keys(keys) => self.bindings = *keys,
+            Loaded::Snippets => {
+                if let Err(error) = self.snippets.reload() {
+                    let text = message(&self.strings.open_error, "error", &error.to_string());
+                    self.notices = Some(text);
+                }
+                self.tabstops = None;
             }
-            self.tabstops = None;
+            Loaded::Words => self.spelling.reload(),
+            Loaded::Nothing => {}
         }
         if buffer.kind == BufferKind::Document {
             self.resolve_document();
@@ -610,6 +591,40 @@ impl Texterm {
             "error",
             &error.to_string(),
         ));
+    }
+}
+
+/// O que passa a valer quando um arquivo de ajustes é salvo. Um arquivo com
+/// erro não chega ao disco: o programa não abriria com ele.
+enum Loaded {
+    Recipes(Vec<crate::recipes::CompileRecipe>),
+    Themes(crate::theme::Catalog),
+    Keys(Box<Bindings>),
+    Snippets,
+    Words,
+    Nothing,
+}
+
+impl Loaded {
+    fn read(buffer: &DocumentBuffer) -> Result<Self, Box<dyn std::error::Error>> {
+        if buffer.kind == BufferKind::Document {
+            return Ok(Self::Nothing);
+        }
+        let text = buffer.rope().to_string();
+        Ok(match buffer.kind {
+            BufferKind::Recipes => Self::Recipes(crate::recipes::parse_recipes(&text)?),
+            BufferKind::Themes => Self::Themes(crate::theme::Catalog::parse(&text)?),
+            BufferKind::Keybinds => Self::Keys(Box::new(Bindings::parse(&text)?)),
+            BufferKind::Snippets => {
+                Snippets::parse(&text)?;
+                Self::Snippets
+            }
+            BufferKind::Dictionary => {
+                crate::personal::words(&text)?;
+                Self::Words
+            }
+            BufferKind::Document => Self::Nothing,
+        })
     }
 }
 

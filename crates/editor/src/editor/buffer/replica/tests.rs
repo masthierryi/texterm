@@ -116,7 +116,9 @@ fn concurrent_edits_snippets_undo_and_crlf_converge() {
     let raw = "ç ã é 🦀\r\n👩‍💻\r\n";
     let mut a = writer(raw);
     let mut b = peer(&a);
-    let store = SnippetStore::parse("snippet wrap \"wrap\" w\n[${1:é}]/$1/$0\nendsnippet");
+    let store =
+        SnippetStore::parse("[tex]\nx = [{ on = 'wrap', options = 'w', to = '[${1:é}]/$1/$0' }]")
+            .unwrap();
     let mut seed = 0x5ae0_f12a_u32;
     let mut next = || {
         seed ^= seed << 13;
@@ -243,7 +245,10 @@ fn undo_is_local_to_one_text_root_even_after_rename() {
 #[test]
 fn sticky_fields_and_mirrors_follow_concurrent_edits_and_drop_orphans() {
     let mut a = writer("ç ã é\r\nwrap");
-    let store = SnippetStore::parse("snippet wrap \"wrap\" w\n[${1:👩‍💻}]/$1/($2)$0\nendsnippet");
+    let store = SnippetStore::parse(
+        "[tex]\nx = [{ on = 'wrap', options = 'w', to = '[${1:👩‍💻}]/$1/($2)$0' }]",
+    )
+    .unwrap();
     a.move_to(a.len(), false);
     let mut stops = store.expand(&mut a, false);
     let mut b = peer(&a);

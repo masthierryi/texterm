@@ -10,11 +10,6 @@ static TEX: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?P<comment>%[^\r\n]*)|(?P<envcommand>\\(?:begin|end))(?P<space>[ \t]*)\{(?P<name>[^{}%\r\n]*)\}|(?P<math>\${1,2}|\\[()\[\]])|(?P<command>\\(?:[A-Za-z@]+\*?|[^\r\n]))|(?P<brace>[{}\[\]()])|(?P<number>\d+(?:\.\d+)?)|(?P<literal>"(?:\\[^\r\n]|[^"\\%\r\n])*")"#,
     )
 });
-static SNIPPETS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?P<comment>^[ \t]*#[^\r\n]*)|(?P<tabstop>\$(?:[0-9]+|\{(?:VISUAL|[0-9]+)(?::[^}\r\n]*)?\}))|(?P<environment>\b(?:math|env|comment|tabular)\([^)\r\n]*\))|(?P<keyword>^[ \t]*(?:context|snippet|endsnippet)\b)|(?P<literal>"(?:\\.|[^"\\\r\n])*")|(?P<flag>\s+[biwrAtmse!]+\s*$)"#,
-    )
-});
 static KEYS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r#"(?P<comment>#[^\r\n]*)|(?P<environment>\[\[?[\w.]+\]\]?)|(?P<literal>"(?:\\.|[^"\\])*"|'[^']*')|(?P<keyword>\w+\s*=)"#,
@@ -40,7 +35,6 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
         Syntax::Latex => &*TEX,
         Syntax::Typst => &*TYPST,
         Syntax::Markdown => &*MARKDOWN,
-        Syntax::Snippets => &*SNIPPETS,
         Syntax::Code | Syntax::Plain => {
             let is_mark = syntax == Syntax::Code
                 && text.trim_start().starts_with(['`', '~', '-'])
@@ -109,8 +103,6 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 ("literal", p.string),
                 ("comment", p.comment),
                 ("environment", p.environment),
-                ("flag", p.number),
-                ("tabstop", p.number),
             ]
             .into_iter()
             .find(|(key, _)| token.name(key).is_some())
