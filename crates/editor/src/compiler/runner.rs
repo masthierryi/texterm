@@ -670,6 +670,7 @@ fn execute(
     if control.cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
+    crate::network::confine(&mut cmd);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     let spawned = {

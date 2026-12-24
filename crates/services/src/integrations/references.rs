@@ -99,6 +99,7 @@ fn get(url: &str, query: &[(&str, &str)], zotero_key: Option<&str>) -> Result<St
             .user_agent(concat!("texterm/", env!("CARGO_PKG_VERSION")))
             .build()
     });
+    crate::network::allow(url)?;
     let mut request = AGENT.get(url).query_pairs(query.iter().copied());
     if let Some(key) = zotero_key {
         request = request.set("Zotero-API-Key", key);

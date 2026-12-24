@@ -704,6 +704,7 @@ impl Collaboration {
     /// Start the guest transport for an empty, caller-owned project mirror.
     /// The worker materializes project files before announcing the first listing.
     pub fn connect_guest(&mut self, root: &Path, link: &str) -> io::Result<()> {
+        crate::network::allow_session().map_err(io::Error::other)?;
         parse_invite(link)?;
         if self.running() || std::fs::read_dir(root)?.next().is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
@@ -947,6 +948,10 @@ impl Collaboration {
         if c.collab_isolated_copy && !clean {
             self.error =
                 Some("Save open edits and finish builds before starting an isolated copy.");
+            return;
+        }
+        if let Err(reason) = crate::network::allow_session() {
+            self.error = Some(reason);
             return;
         }
         self.error = None;

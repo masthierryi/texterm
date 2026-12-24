@@ -658,6 +658,8 @@ impl Texterm {
     fn frame(&mut self, ui: &mut Ui, ctx: &Context) {
         let ctx = ctx.clone();
         crate::modules::publish(self.config.modules);
+        let c = &self.config;
+        crate::network::publish(c.offline, c.offline_blocks_session);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
             return;

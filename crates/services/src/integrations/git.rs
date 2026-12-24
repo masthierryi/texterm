@@ -481,6 +481,9 @@ impl Runner<'_> {
     fn bytes(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         #[cfg(any(test, feature = "testing"))]
         assert_ne!(args[0], "push", "tests must use the local publish callback");
+        if matches!(args[0], "fetch" | "pull" | "push") {
+            crate::network::allow(args[0])?;
+        }
         let mut command = Command::new("git");
         command
             .current_dir(&self.root)

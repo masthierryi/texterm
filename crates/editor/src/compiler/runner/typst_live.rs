@@ -57,6 +57,7 @@ impl Drop for Watch {
 
 impl Watch {
     fn open(mut cmd: Command, command: Vec<OsString>) -> io::Result<Self> {
+        crate::network::confine(&mut cmd);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());

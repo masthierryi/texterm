@@ -148,6 +148,7 @@ fn resolve_key(url: &str, key: &str) -> String {
 
 pub fn fetch_available_models(base_url: &str, api_key: &str) -> Option<BTreeMap<String, bool>> {
     let url = base_url.trim().trim_end_matches('/');
+    crate::network::allow(url).ok()?;
     let key = resolve_key(url, api_key);
     let mut request = ureq::AgentBuilder::new()
         .redirects(0)
@@ -247,6 +248,7 @@ impl Client {
         if emit.is_some() {
             payload["stream"] = json!(true);
         }
+        crate::network::allow(&self.url).map_err(|text| crate::i18n::tr(&text).to_owned())?;
         let mut req = AGENT.post(&format!("{}{path}", self.url));
         if !self.key.is_empty() {
             req = req.set("Authorization", &format!("Bearer {}", self.key));

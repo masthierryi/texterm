@@ -900,6 +900,31 @@ pub enum SettingsAction {
     Notice(String),
 }
 
+/// As duas chaves da rede e, dobrada, a lista do que a usa. A lista vem dos
+/// módulos: um módulo novo que use a rede aparece aqui sozinho.
+fn network(ui: &mut Ui, c: &mut Config) {
+    let p = c.clone();
+    card(ui, &p, "Network", |ui| {
+        toggle(ui, "Offline mode", &mut c.offline);
+        ui.add_enabled_ui(c.offline, |ui| {
+            let name = "Offline mode blocks sessions";
+            toggle(ui, name, &mut c.offline_blocks_session);
+        });
+        if !visible(ui, "What uses the network") {
+            return;
+        }
+        ui.collapsing(tr("What uses the network"), |ui| {
+            ui.weak(tr("The program sends nothing by itself: no telemetry, no search for updates. Each item below only uses the network when requested."));
+            ui.add_space(4.);
+            for info in crate::modules::LIST.iter().filter(|info| !info.network.is_empty()) {
+                ui.strong(tr(info.name));
+                ui.label(egui::RichText::new(tr(info.network)).weak());
+                ui.add_space(2.);
+            }
+        });
+    });
+}
+
 fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
     card(ui, &p, "Settings", |ui| {
@@ -944,6 +969,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             items[i].1.into()
         });
     });
+    network(ui, c);
     if advanced(ui, &p) {
         card(ui, &p, &s.project_state, |ui| {
             match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {

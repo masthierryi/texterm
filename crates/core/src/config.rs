@@ -630,17 +630,6 @@ impl Config {
         self.modules.has(module)
     }
 
-    /// Se o programa pode falar com a internet.
-    pub fn is_online(&self) -> bool {
-        !self.offline
-    }
-
-    /// Se uma sessão pode abrir. Fica na rede local ou na Tailscale, por isso
-    /// há quem a queira mesmo com o resto fora da rede.
-    pub fn can_share(&self) -> bool {
-        self.has(Module::Collab) && !(self.offline && self.offline_blocks_session)
-    }
-
     pub fn valid_width(&self) -> bool {
         let width = &self.image_default_width;
         width.bytes().all(|b| b.is_ascii_digit() || b == b'.')
@@ -1042,13 +1031,7 @@ fn nothing_talks_to_the_network_by_default() {
     assert!(!config.ghost_text_enabled && !config.collab_host_compile && !config.allow_latexmkrc);
     assert_eq!(config.ai_base_url, "http://localhost:11434/v1");
     assert_eq!(config.collab_bind_mode, CollabBindMode::Localhost);
-    let mut config = config;
-    config.modules.set(Module::Collab, true);
-    assert!(config.can_share() && config.is_online());
-    config.offline = true;
-    assert!(!config.can_share() && !config.is_online());
-    config.offline_blocks_session = false;
-    assert!(config.can_share() && !config.is_online());
+    assert!(!config.offline && config.offline_blocks_session);
 }
 
 #[test]

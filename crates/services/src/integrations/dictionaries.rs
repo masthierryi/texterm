@@ -44,6 +44,7 @@ pub fn download(ctx: &egui::Context, language: &str) {
 }
 
 fn fetch(source: &str, language: &str) -> Result<(), String> {
+    crate::network::allow(source)?;
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(120))
         .build();
