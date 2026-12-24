@@ -95,7 +95,7 @@ fn isolated_identity_lock_and_pdf_publication() -> io::Result<()> {
         assert!(ProjectWriter::acquire(dir.path()).is_err());
         assert!(ProjectWriter::local(&root.join("main.tex")).is_err());
         assert!(ProjectWriter::local(&copy.join("main.tex")).is_err());
-        assert!(data.join("collab_meta.json").exists());
+        assert!(data.join("session.db").exists());
         assert!(!root.join(".texterm").exists());
         let fixture = dir.path().join("pair.tex");
         build_state::write_test_pair(&fixture, "session")?;

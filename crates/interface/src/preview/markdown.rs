@@ -75,8 +75,24 @@ fn cells(line: &str) -> Vec<String> {
 fn table_caption(line: &str) -> Option<&str> {
     line.strip_prefix("Table:").or(line.strip_prefix(": "))
 }
-/// `![caption](path){width=50%}` alone in its line.
+/// O valor de um atributo de uma tag de HTML.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let at = tag.find(&format!(" {name}="))? + name.len() + 2;
+    let quote = tag[at..].chars().next().filter(|c| matches!(c, '"' | '\''));
+    match quote {
+        Some(quote) => tag[at + 1..].split(quote).next(),
+        None => tag[at..].split([' ', '>']).next(),
+    }
+}
+/// `![caption](path){width=50%}` or `<img src="path" alt="caption">` alone in
+/// its line, also inside `<p align="center">`.
 fn picture(line: &str) -> Option<(String, String)> {
+    if let Some(tag) =
+        regex!(r"^(?:<p[^>]*>)?\s*(<img\s[^<>]*>)\s*(?:</p>)?$").captures(line.trim())
+    {
+        let path = attribute(&tag[1], "src")?;
+        return Some((String::new(), path.to_owned()));
+    }
     let found =
         regex!(r"^!\[(.*)\]\((?:<([^>]*)>|([^)\x22]*?))(?:\s+\x22[^\x22]*\x22)?\)(?:\{[^}]*\})?$");
     let found = found.captures(line.trim())?;
@@ -654,7 +670,38 @@ fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpa
             if let Some(url) = regex!(r"^<((?:https?://|mailto:)[^>\s]+)>").captures(rest) {
                 return Some((Link(url[1].to_owned(), url[1].to_owned()), url[0].len()));
             }
-            let tag = regex!(r"^</?[A-Za-z][^<>]*>").find(rest)?;
+            let tag = regex!(r"^</?([A-Za-z][A-Za-z0-9]*)[^<>]*>").captures(rest)?;
+            let name = tag[1].to_lowercase();
+            let tag = tag.get(0)?;
+            let style = match name.as_str() {
+                "b" | "strong" | "summary" => "textbf",
+                "i" | "em" => "textit",
+                "u" | "ins" => "underline",
+                "s" | "del" => "sout",
+                "sub" => "textsubscript",
+                "sup" => "textsuperscript",
+                "kbd" | "code" | "samp" | "mark" => "texttt",
+                _ => "",
+            };
+            let body = &rest[tag.end()..];
+            if !rest.starts_with("</")
+                && (!style.is_empty() || name == "a")
+                && let Some(end) = body.to_ascii_lowercase().find(&format!("</{name}>"))
+            {
+                let length = tag.end() + end + name.len() + 3;
+                let span = match attribute(tag.as_str(), "href") {
+                    Some(url) if name == "a" => Link(url.to_owned(), printed(&body[..end], notes)),
+                    _ if name == "a" => Text(body[..end].to_owned()),
+                    _ => styled(style, &body[..end]),
+                };
+                return Some((span, length));
+            }
+            if name == "img" {
+                let path = attribute(tag.as_str(), "src")?;
+                let text = attribute(tag.as_str(), "alt").filter(|alt| !alt.is_empty());
+                let text = format!("▣ {}", text.unwrap_or(path));
+                return Some((Link(path.to_owned(), text), tag.end()));
+            }
             let is_break = tag.as_str().starts_with("<br");
             let text = if is_break { " " } else { "" };
             Some((Text(text.into()), tag.end()))
@@ -927,7 +974,7 @@ mod tests {
             ),
             (
                 "[a]{.underline} [x] <b>c</b>",
-                r#"[Styled("underline", [Text("a")]), Text(" [x] c")]"#,
+                r#"[Styled("underline", [Text("a")]), Text(" [x] "), Styled("textbf", [Text("c")])]"#,
             ),
             (r"\textbf{a} b", r#"[Source("\\textbf{a}"), Text(" b")]"#),
         ] {
@@ -938,6 +985,29 @@ mod tests {
         ] {
             assert!(!show(open).is_empty());
         }
+    }
+
+    #[test]
+    fn html_of_a_readme_is_drawn() {
+        let notes = Notes::default();
+        let shown = |text: &str| format!("{:?}", spans(text, &notes));
+        assert_eq!(
+            shown("a <b>ção <i>é</i></b><br>🙂 <kbd>Ctrl</kbd> H<sub>2</sub>O"),
+            shown("a **ção _é_** 🙂 `Ctrl` H~2~O"),
+        );
+        assert_eq!(
+            shown("<A href='https://x.org'>aqui</A> <span style='x'>é</span>"),
+            shown("[aqui](https://x.org) é")
+        );
+        assert_eq!(shown("a < b e <b>aberto"), "[Text(\"a < b e aberto\")]");
+        let figure = kind(
+            &["<p align=\"center\"><img src=\"ação 🙂.png\" width=60></p>"],
+            1,
+            &notes,
+        );
+        assert!(
+            matches!(figure, Kind::FigureBlock { images, .. } if images[0].path == "ação 🙂.png")
+        );
     }
 
     #[test]
