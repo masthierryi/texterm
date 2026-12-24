@@ -1,5 +1,6 @@
 use super::{dialogs, styles, widgets};
 use crate::i18n::tr;
+use crate::modules::Module;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -529,7 +530,7 @@ impl Panel {
             }
             widgets::divider(ui);
             let busy = tab.draft.pending.is_some();
-            let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+            let enabled = c.has(Module::Ai) && !busy && !tab.draft.confirm_clear;
             if enabled {
                 tab.draft.estimate.update(
                     ui.ctx(),
@@ -606,7 +607,7 @@ impl Composer<'_> {
         let style = styles::active(c);
         let palette = theme::palette(c);
         let busy = tab.draft.pending.is_some();
-        let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+        let enabled = c.has(Module::Ai) && !busy && !tab.draft.confirm_clear;
         let mut send = false;
         let mut stop = false;
         let gap = ui.spacing().item_spacing.x;
@@ -971,7 +972,7 @@ fn conversation(
 ) -> (Option<Edit>, Option<usize>) {
     let empty =
         tab.history.messages.is_empty() && tab.draft.pending.is_none() && tab.draft.error.is_none();
-    if empty && c.ai_enabled {
+    if empty && c.has(Module::Ai) {
         let height = styles::active(c).row_height(c);
         ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
         ui.vertical_centered(|ui| {
@@ -987,7 +988,7 @@ fn conversation(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let action = transcript(ui, c, s, tab, b, dir);
-            if !c.ai_enabled {
+            if !c.has(Module::Ai) {
                 ui.weak(&s.ai_disabled);
             }
             if let Some(err) = &tab.draft.error {
@@ -1032,7 +1033,7 @@ fn transcript(
                     ui.ctx().copy_text(m.content.clone());
                 }
                 if ui
-                    .add_enabled_ui(!busy && c.ai_enabled && i > 0, |ui| {
+                    .add_enabled_ui(!busy && c.has(Module::Ai) && i > 0, |ui| {
                         widgets::tool_text(ui, c, styles::active(c).symbol("↻", "R"))
                     })
                     .inner

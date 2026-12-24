@@ -276,7 +276,7 @@ fn engine_matrix_rerun_limit() {
 \end{document}",
     );
     let mut config = recipe("pdflatex", None, true);
-    config.recipes[0].options = vec![RecipeOption::Optimized];
+    config.recipes[0].option = Some(RecipeOption::Optimized);
     let report = project.check(&config, true);
     assert_eq!(report.steps, [1, 2]);
     assert!(rerun_needed(&project.artifact("log")));
@@ -377,7 +377,7 @@ fn engine_matrix_any_recipe_follows_the_document() {
     ] {
         let project = Project::new("main.tex", doc);
         let mut config = Config {
-            active_recipe: crate::config::AUTO_RECIPE.into(),
+            active_recipe: crate::recipes::AUTO_RECIPE.into(),
             ..Default::default()
         };
         crate::compiler::detect::settle(&mut config, &project.cache.source);

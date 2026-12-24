@@ -337,7 +337,7 @@ impl Texterm {
         let view = &mut self.diffs.views[i];
         let blocked = match &view.source {
             Source::Git(_) => match &self.git {
-                Some(g) if self.config.modules().git => {
+                Some(g) if self.config.has(Module::Git) => {
                     if let Some(Err(error)) = &g.last {
                         ui.colored_label(crate::theme::palette(&self.config).error, error);
                     }

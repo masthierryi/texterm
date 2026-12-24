@@ -347,7 +347,7 @@ impl Panel for Templates {
         let is_back = ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
         if self.is_folder_open && is_back {
             let shown = self.shown;
-            *self = Self::new(Format::Latex);
+            *self = Self::new(Format::untitled());
             self.is_folder_open = true;
             self.filter(shown);
         }
@@ -358,10 +358,8 @@ impl Panel for Templates {
         let title = tr("New from template");
         let modal = sized_modal(ctx, &config, "templates", title, width, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let formats = [Format::Latex, Format::Typst, Format::Markdown];
                 let has_any = |format| self.all.iter().any(|t| t.format == format);
-                let known = formats
-                    .into_iter()
+                let known = Format::all_awake()
                     .filter(|format| has_any(*format))
                     .map(Some);
                 for shown in std::iter::once(None).chain(known.collect::<Vec<_>>()) {

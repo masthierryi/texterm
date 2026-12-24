@@ -1,5 +1,6 @@
 //! The main toolbar, the side bars and the status bar of the graphical style.
 use super::*;
+use crate::panels::Panel;
 use ui::shell::{self, Tool};
 
 /// Names the toolbar gives up, last first, when the window gets narrower.
@@ -19,7 +20,7 @@ impl Texterm {
 
     /// Lays out everything around the panes.
     pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) {
-        let config = self.config.clone();
+        let config = self.seen_config();
         let bar = |panel: egui::Panel, size: f32| {
             panel
                 .resizable(false)
@@ -28,17 +29,26 @@ impl Texterm {
                 .frame(UiFrame::NONE)
         };
         let height = shell::toolbar_height(&config);
-        bar(egui::Panel::top("main_toolbar"), height)
-            .show(ui, |ui| self.main_toolbar(ui, show_menu));
+        if self.sees(Panel::Menu) {
+            bar(egui::Panel::top("main_toolbar"), height)
+                .show(ui, |ui| self.main_toolbar(ui, show_menu));
+        }
         let is_typing_command = config.editor_mode == "vim" && self.vim.mode == VimMode::Command;
         if config.show_status_bar || is_typing_command {
             let height = ui::styles::active(&config).row_height(&config) + 4.;
             bar(egui::Panel::bottom("status_bar"), height).show(ui, |ui| self.status_bar(ui));
         }
         let width = shell::side_width(&config);
-        let left = bar(egui::Panel::left("left_bar"), width).show(ui, |ui| self.left_bar(ui));
-        let right = bar(egui::Panel::right("right_bar"), width).show(ui, |ui| self.right_bar(ui));
-        if let Some(action) = left.inner.or(right.inner) {
+        let mut action = None;
+        if self.sees(Panel::LeftBar) {
+            let left = bar(egui::Panel::left("left_bar"), width);
+            action = left.show(ui, |ui| self.left_bar(ui)).inner;
+        }
+        if self.sees(Panel::RightBar) {
+            let right = bar(egui::Panel::right("right_bar"), width);
+            action = action.or(right.show(ui, |ui| self.right_bar(ui)).inner);
+        }
+        if let Some(action) = action {
             match action {
                 // Not a command: the session chat has no shortcut of its own.
                 Action::Cheatsheets => {
@@ -66,7 +76,7 @@ impl Texterm {
             Action::Tree,
             c.show_project_tree,
         ))];
-        if self.loaded.git && c.modules().git {
+        if self.config.has(Module::Git) && c.has(Module::Git) {
             let is_open = self.info == Some(Action::Git);
             top.push(Some(Tool::new(
                 "branch",
@@ -114,7 +124,7 @@ impl Texterm {
         let c = &self.config;
         let s = &self.strings;
         let mut top = vec![];
-        if self.loaded.pdf {
+        if self.config.has(Module::Pdf) {
             top.push(Some(Tool::new(
                 "pdf",
                 &s.toggle_pdf,
@@ -122,7 +132,7 @@ impl Texterm {
                 self.show_pdf,
             )));
         }
-        if self.loaded.ai && c.modules().ai {
+        if self.config.has(Module::Ai) && c.has(Module::Ai) {
             let is_open = self.chat.as_ref().is_some_and(|chat| chat.open);
             top.push(Some(Tool::new("ai", &s.ai_assistant, Action::Ai, is_open)));
         }
@@ -173,7 +183,7 @@ impl Texterm {
                 button(ui, "palette", Action::ChooseTheme, false);
             }
             button(ui, "search", Action::Quick, self.finder.is_some());
-            if is_document && self.loaded.fast && bar.width() > ROOM_FOR_EXTRAS {
+            if is_document && self.config.has(Module::Fast) && bar.width() > ROOM_FOR_EXTRAS {
                 let action = Action::TogglePreview;
                 ui.add_enabled_ui(action.fits(format), |ui| {
                     button(ui, "eye", action, is_fast);
@@ -289,7 +299,7 @@ impl Texterm {
             }
         });
         if let Some(repo) = self.git.as_ref().and_then(|git| git.repo.as_ref())
-            && c.modules().git
+            && c.has(Module::Git)
             && width > ROOM_FOR_BRANCH
         {
             let mut text = repo.branch.clone();

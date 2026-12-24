@@ -1,7 +1,10 @@
 //! Reads a document to choose its engine and bibliography program, so nobody
 //! has to know what a recipe is. Neither Perl nor latexmk takes part.
-use crate::config::{AUTO_RECIPE, CompileRecipe, CompileStep, Config, RecipeOption};
 use crate::latex::{included_files, strip_comments};
+use crate::{
+    config::Config,
+    recipes::{AUTO_RECIPE, CompileRecipe, CompileStep, RecipeOption},
+};
 use regex::Regex;
 use std::{
     collections::HashSet,
@@ -191,7 +194,7 @@ pub fn settle(config: &mut Config, main: &Path) {
     config.active_recipe = format!("auto: {name}");
     config.recipes.push(CompileRecipe {
         name: config.active_recipe.clone(),
-        options: vec![RecipeOption::Optimized],
+        option: Some(RecipeOption::Optimized),
         steps,
     });
 }

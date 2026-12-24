@@ -1,15 +1,38 @@
-use crate::files::{
-    folders::{config_dir, local_dir, project_hash},
-    watch::FileWatch,
-    write_data_file,
+//! Os ajustes do programa, que moram em `config.toml`.
+//!
+//! Ideia central: `Config` é uma struct de dados simples, igual ao arquivo.
+//! `parse` lê, põe cada número na faixa e cada escolha entre as conhecidas;
+//! `update_document` escreve de volta sem mexer nos comentários de quem edita
+//! à mão. O programa clona a struct, muda e grava: não há sinal nem evento.
+//!
+//! Entram os textos de `config.toml` e `recipes.toml`; sai um `Config` válido.
+//! `SplitSizes` são os tamanhos dos painéis, guardados por projeto.
+//! `ConfigWatch` avisa quando outro programa mudou o arquivo.
+use crate::{
+    files::{
+        folders::{config_dir, local_dir, project_hash},
+        schema,
+        watch::FileWatch,
+        write_data_file,
+    },
+    modules::{LIST, Module, Modules},
+    panels::{Hide, MOVABLE, Places},
+    recipes::{self, AUTO_RECIPE, CompileRecipe, LUA_RECIPE, recipe_presets},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf, sync::LazyLock};
 
-pub const DEFAULT_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
+/// A versão do formato de `config.toml`.
+pub const SCHEMA: i64 = 1;
 
-# Modules loaded on startup
-collab_enabled = false
+const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
+# What the program loads is in the [modules] table, at the end.
+schema_version = 1
+
+# Collaboration, Git and network
+display_name = "" # shown to the others in a session
+offline = false # no access to the network at all, except for the line below
+offline_blocks_session = true # false: a collaboration session still works while offline
 collab_bind_mode = "Localhost"
 collab_port = 8420
 collab_host_compile = false
@@ -17,11 +40,8 @@ collab_isolated_copy = false
 allow_latexmkrc = false
 git_mode = "advanced"
 git_sync_on_session_end = true
-pdf_viewer_enabled = true
-fast_mode_enabled = true
 
 # AI Assistant
-ai_enabled = false
 ghost_text_enabled = false
 ai_include_active_context = true
 ai_base_url = "http://localhost:11434/v1"
@@ -44,7 +64,6 @@ fast_blocks_opacity = 0.5
 pdf_transparency = true
 undo_grouping = "smart"
 cursor_width = 2.0
-f4_action = "default"
 enable_editor_tabs = true
 enable_viewer_tabs = false
 hide_build_files = false
@@ -59,7 +78,6 @@ auto_save_on_pause = true
 auto_save_delay_ms = 800
 auto_save_on_switch = true
 auto_save_on_focus_lost = false
-history_enabled = true
 history_interval_mins = 20
 history_max_unpinned = 200
 auto_compile_on_save = false
@@ -78,6 +96,11 @@ show_column_guide = true
 column_guide_position = 80
 column_guide_width = 1.0
 show_project_tree = true
+# From the edge of the window to the middle. Sides: left, right, top, bottom or auto
+panels = ["tree:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
+# What F1, F2, F3 and F4 hide, as h, j, k and l in Vim: a whole side (left, bottom, top, right)
+# or one of: tree, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
+hide_keys = ["left", "bottom", "top", "right"]
 line_number_min_width = 16.0
 scrollbar_mode = "hover" # always, hover (overlay), or hidden
 scrollbar_width = 8.0
@@ -100,12 +123,12 @@ advanced_settings = false
 pdf_window = false
 
 # Spell check with the dictionaries chosen in Settings
-spell_check = true
+spell_check = true # Edit > Spell check turns it on and off without putting the module to sleep
+grammar_check = true
 spell_languages = ["pt", "en"]
 
-# zotero.org library. Without a key, the Zotero on this computer is used
+# zotero.org library, with a key given in Settings. Without one, the Zotero on this computer is used
 zotero_user = ""
-zotero_key = ""
 editor_font_size = 14.0
 editor_font_family = "JetBrains Mono" # comes with the program; or monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -113,6 +136,8 @@ editor_font_family = "JetBrains Mono" # comes with the program; or monospace, pr
 # accent_color = [133, 185, 241, 255]
 line_numbers = true
 padding = 0.0
+padding_border = true
+panel_elevation = 0.5
 
 # Menus and discovery.
 menu_bar_mode = "hidden" # hover, always, or hidden
@@ -125,7 +150,6 @@ pin_window_controls = true
 editor_mode = "standard" # standard or vim
 live_preview_strip = true
 inline_preview = false
-snippets_enabled = true
 indent_width = 4
 
 # LaTeX. Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
@@ -136,10 +160,7 @@ active_recipe = "auto" # auto reads the document; or the name of a recipe, or la
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
 
-# Typst and Markdown. Each one is a module that can be turned off.
-enable_typst = true
-enable_markdown = true
-markdown_use = "both" # both, pdf (no fast mode) or fast (no PDF)
+# Typst and Markdown.
 typst_program = "" # empty: found by itself; or the program, or its folder
 typst_root = "" # --root; empty: the folder of the project
 typst_font_path = "" # --font-path
@@ -153,8 +174,6 @@ markdown_style = "github" # github, academic, or plain (Pandoc's own)
 markdown_style_file = ""
 always_on_top = false
 always_on_top_indicator = "glow"
-project_tree_side = "left"
-pdf_viewer_side = "right"
 pdf_opacity = 1.0
 pdf_match_interface_opacity = false
 pdf_canvas_match_theme = true
@@ -198,262 +217,20 @@ pdf_selection_color = [100, 170, 255, 85]
 # Keyboard shortcuts are stored in keybinds.toml.
 "#;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct CompileStep {
-    pub program: String,
-    pub args: Vec<String>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RecipeOption {
-    Optimized,
-    Draft,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CompileRecipe {
-    #[serde(default)]
-    pub options: Vec<RecipeOption>,
-    pub name: String,
-    pub steps: Vec<CompileStep>,
-}
-#[derive(Serialize, Deserialize)]
-struct RecipeFile {
-    recipes: Vec<CompileRecipe>,
-}
-
-pub fn recipes_path() -> PathBuf {
-    config_dir().join("recipes.toml")
-}
-
-fn command_word(word: &str) -> String {
-    if !word.is_empty() && !word.contains([' ', '\t', '\n', '\r', '\'', '"', '\\']) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
-}
-
-pub fn recipe_template(recipes: &[CompileRecipe]) -> String {
-    let mut text = String::from(
-        r#"# Template for custom recipes:
-# [my_custom_recipe]
-# name = "My Custom Recipe"
-# options = ["optimized"] # Optional: "optimized", "draft", or omit for literal step execution
-# steps = ["lualatex", "biber", "lualatex"]
-#
-# Optimized builds cache preambles and skip settled passes.
-# Commands run without a shell. Quote paths with spaces using single quotes.
-# %DOC% includes the extension. %DOC_NO_EXT% omits it.
-# Save to reload, then select a default recipe in Settings under LaTeX.
-"#,
+/// O arquivo da primeira vez, com a tabela de módulos no fim.
+pub fn template() -> String {
+    let mut text = format!(
+        "{PLAIN_CONFIG}\n# A module that sleeps uses no memory and leaves no button.\n[modules]\n"
     );
-    for (index, recipe) in recipes.iter().enumerate() {
+    for info in &LIST {
         text.push_str(&format!(
-            "\n[recipe_{}]\nname = {}\n",
-            index + 1,
-            toml_edit::Value::from(recipe.name.as_str())
+            "{} = {} # {}\n",
+            info.key, info.starts_on, info.help
         ));
-        if let Some(option) = recipe.options.first() {
-            let mode = match option {
-                RecipeOption::Optimized => "optimized",
-                RecipeOption::Draft => "draft",
-            };
-            text.push_str(&format!("options = [\"{mode}\"]\n"));
-        }
-        text.push_str("steps = [\n");
-        for step in &recipe.steps {
-            let command = std::iter::once(&step.program)
-                .chain(&step.args)
-                .map(|word| command_word(word))
-                .collect::<Vec<_>>()
-                .join(" ");
-            text.push_str(&format!("    {},\n", toml_edit::Value::from(command)));
-        }
-        text.push_str("]\n");
     }
     text
 }
 
-fn command_step(command: &str) -> Option<CompileStep> {
-    let mut tokens = Vec::new();
-    let mut token = String::new();
-    let mut quote = None;
-    let mut started = false;
-    let mut chars = command.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if quote == Some(ch) {
-            quote = None;
-        } else if quote.is_none() && matches!(ch, '\'' | '"') {
-            quote = Some(ch);
-            started = true;
-        } else if ch == '\\'
-            && quote != Some('\'')
-            && chars.peek().is_some_and(|&next| {
-                matches!(next, '"' | '\\')
-                    || quote.is_none() && (next.is_whitespace() || next == '\'')
-            })
-        {
-            token.push(chars.next()?);
-            started = true;
-        } else if ch.is_whitespace() && quote.is_none() {
-            if started {
-                tokens.push(std::mem::take(&mut token));
-                started = false;
-            }
-        } else {
-            token.push(ch);
-            started = true;
-        }
-    }
-    if quote.is_some() {
-        return None;
-    }
-    if started {
-        tokens.push(token);
-    }
-    let mut words = tokens.into_iter();
-    Some(CompileStep {
-        program: words.next()?,
-        args: words.collect(),
-    })
-}
-
-pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, RECIPE_INVALID);
-    let doc = text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(io::Error::other)?;
-    let steps = |commands: &toml_edit::Item| {
-        commands
-            .as_array()?
-            .iter()
-            .map(|v| command_step(v.as_str()?))
-            .collect::<Option<Vec<_>>>()
-    };
-    let recipes = if doc
-        .get("recipes")
-        .is_some_and(|item| item.is_array_of_tables())
-    {
-        toml::from_str::<RecipeFile>(text)
-            .map_err(io::Error::other)?
-            .recipes
-    } else {
-        let mut recipes = Vec::new();
-        for (id, item) in doc.iter() {
-            let table = item.as_table_like().ok_or_else(invalid)?;
-            if id == "recipes" && !table.get("name").is_some_and(|v| v.is_str()) {
-                for (name, commands) in table.iter() {
-                    recipes.push(CompileRecipe {
-                        name: name.into(),
-                        options: vec![],
-                        steps: steps(commands).ok_or_else(invalid)?,
-                    });
-                }
-                continue;
-            }
-            let name = table
-                .get("name")
-                .and_then(|v| v.as_str())
-                .ok_or_else(invalid)?;
-            let options = match table.get("options") {
-                None => vec![],
-                Some(v) => v
-                    .as_array()
-                    .ok_or_else(invalid)?
-                    .iter()
-                    .map(|value| match value.as_str() {
-                        Some("optimized") => Ok(RecipeOption::Optimized),
-                        Some("draft") => Ok(RecipeOption::Draft),
-                        _ => Err(invalid()),
-                    })
-                    .collect::<io::Result<Vec<_>>>()?,
-            };
-            recipes.push(CompileRecipe {
-                name: name.into(),
-                options,
-                steps: table.get("steps").and_then(steps).ok_or_else(invalid)?,
-            });
-        }
-        recipes
-    };
-    if recipes.is_empty()
-        || recipes.iter().enumerate().any(|(i, r)| {
-            r.name.trim().is_empty()
-                || r.options.len() > 1
-                || matches!(r.name.as_str(), "last_used" | AUTO_RECIPE)
-                || recipes[..i].iter().any(|other| other.name == r.name)
-                || r.steps.is_empty()
-                || r.steps.iter().any(|step| step.program.trim().is_empty())
-        })
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, RECIPE_INVALID));
-    }
-    Ok(recipes)
-}
-
-const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used or auto and at least one step with balanced quotes. Options can contain either optimized or draft.";
-
-// Preset names are also stable identifiers in existing configuration files.
-/// Not a recipe: the document is read before each build to make one.
-pub const AUTO_RECIPE: &str = "auto";
-pub const LUA_RECIPE: &str = "LuaLaTeX";
-const BIBER_RECIPE: &str = "LuaLaTeX + Biber";
-const TECTONIC_RECIPE: &str = "Tectonic";
-const OPTIMIZED_RECIPES: [(&str, &str); 3] = [
-    ("LuaLaTeX (optimized)", "lualatex"),
-    ("pdfLaTeX (optimized)", "pdflatex"),
-    ("XeLaTeX (optimized)", "xelatex"),
-];
-
-pub fn recipe_presets() -> Vec<CompileRecipe> {
-    let lua = CompileStep {
-        program: "lualatex".into(),
-        args: ["-interaction=nonstopmode", "-synctex=1", "%DOC%"]
-            .map(String::from)
-            .into(),
-    };
-    let mut recipes = vec![
-        CompileRecipe {
-            name: LUA_RECIPE.into(),
-            options: vec![],
-            steps: vec![lua.clone()],
-        },
-        CompileRecipe {
-            name: BIBER_RECIPE.into(),
-            options: vec![RecipeOption::Optimized],
-            steps: vec![
-                lua.clone(),
-                CompileStep {
-                    program: "biber".into(),
-                    args: vec!["%DOC_NO_EXT%".into()],
-                },
-                lua.clone(),
-                lua.clone(),
-            ],
-        },
-    ];
-    for (name, program) in OPTIMIZED_RECIPES {
-        let step = CompileStep {
-            program: program.into(),
-            args: lua.args.clone(),
-        };
-        recipes.push(CompileRecipe {
-            name: name.into(),
-            options: vec![RecipeOption::Optimized],
-            steps: vec![step.clone(), step],
-        });
-    }
-    recipes.push(CompileRecipe {
-        name: TECTONIC_RECIPE.into(),
-        options: vec![],
-        steps: vec![CompileStep {
-            program: "tectonic".into(),
-            args: vec![],
-        }],
-    });
-    recipes
-}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UndoGrouping {
@@ -477,24 +254,10 @@ pub enum WindowBackdrop {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum F4Action {
-    #[default]
-    Default,
-    None,
-    ToggleProblems,
-    ToggleProjectTree,
-    CompileDraft,
-    OpenGit,
-    OpenAi,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum GitMode {
     Simple,
     #[default]
     Advanced,
-    Disabled,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,15 +268,6 @@ pub enum PinIndicator {
     Glow,
     #[serde(alias = "Circle")]
     Circle,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PaneSide {
-    #[serde(alias = "Left")]
-    Left,
-    #[serde(alias = "Right")]
-    Right,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -532,11 +286,12 @@ pub enum CollabBindMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Config {
-    #[serde(default)]
+    pub schema_version: i64,
+    pub modules: Modules,
     pub display_name: String,
-    pub collab_enabled: bool,
+    pub offline: bool,
+    pub offline_blocks_session: bool,
     pub collab_bind_mode: CollabBindMode,
     pub collab_port: u16,
     pub collab_host_compile: bool,
@@ -545,13 +300,8 @@ pub struct Config {
     pub collab_data_dir: Option<PathBuf>,
     pub git_mode: GitMode,
     pub git_sync_on_session_end: bool,
-    pub pdf_viewer_enabled: bool,
-    pub fast_mode_enabled: bool,
     pub tex_distribution: String,
     pub tex_custom_bin_dir: String,
-    pub enable_typst: bool,
-    pub enable_markdown: bool,
-    pub markdown_use: String,
     pub typst_program: String,
     pub typst_root: String,
     pub typst_font_path: String,
@@ -561,13 +311,11 @@ pub struct Config {
     pub markdown_engine: String,
     pub markdown_style: String,
     pub markdown_style_file: String,
-    pub ai_enabled: bool,
-    #[serde(alias = "ai_inline_copilot")]
     pub ghost_text_enabled: bool,
     pub ai_include_active_context: bool,
     pub ai_base_url: String,
-    /// Stored apart from config.toml, which people publish with their dotfiles.
-    #[serde(skip_serializing)]
+    /// Guardada em `secrets.toml`.
+    #[serde(skip)]
     pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
@@ -593,7 +341,6 @@ pub struct Config {
     pub undo_grouping: UndoGrouping,
     pub tab_width_ch: u16,
     pub cursor_width: f32,
-    pub f4_action: F4Action,
     pub tab_sizing: TabSizing,
     pub enable_editor_tabs: bool,
     pub enable_viewer_tabs: bool,
@@ -605,7 +352,6 @@ pub struct Config {
     pub image_default_width: String,
     pub image_include_caption: bool,
     pub image_include_label: bool,
-    #[serde(default, alias = "compile_on_save")]
     pub auto_compile_on_save: bool,
     pub auto_prune_build_cache: bool,
     pub draft_show_images: bool,
@@ -620,7 +366,6 @@ pub struct Config {
     pub auto_save_delay_ms: u64,
     pub auto_save_on_switch: bool,
     pub auto_save_on_focus_lost: bool,
-    pub history_enabled: bool,
     pub history_interval_mins: u32,
     pub history_max_unpinned: usize,
     pub show_problems_panel: bool,
@@ -649,12 +394,13 @@ pub struct Config {
     pub advanced_settings: bool,
     pub pdf_window: bool,
     pub spell_check: bool,
+    pub grammar_check: bool,
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
+    /// Guardada em `secrets.toml`.
+    #[serde(skip)]
     pub zotero_key: String,
-    #[serde(alias = "font_size")]
     pub editor_font_size: f32,
-    #[serde(alias = "font_family")]
     pub editor_font_family: String,
     pub bg_color: Option<[u8; 4]>,
     pub fg_color: Option<[u8; 4]>,
@@ -662,23 +408,20 @@ pub struct Config {
     pub line_numbers: bool,
     pub padding: f32,
     pub menu_bar_mode: String,
-    #[serde(alias = "show_hint_popup")]
     pub show_hints_on_startup: bool,
-    #[serde(alias = "toolbar_button_style")]
     pub toolbar_style: String,
     pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,
-    pub snippets_enabled: bool,
     pub indent_width: usize,
     pub always_on_top: bool,
     pub always_on_top_indicator: PinIndicator,
-    pub project_tree_side: PaneSide,
-    pub pdf_viewer_side: PaneSide,
+    pub panels: Places,
+    pub hide_keys: [Hide; 4],
     pub log_hide_user: bool,
     pub active_recipe: String,
     pub last_used_recipe: String,
-    #[serde(skip_serializing)]
+    #[serde(skip)]
     pub recipes: Vec<CompileRecipe>,
     pub pdf_opacity: f32,
     pub pdf_match_interface_opacity: bool,
@@ -725,205 +468,22 @@ pub struct Config {
     pub pdf_selection_color: [u8; 4],
 }
 
+/// Os valores de fábrica são os do arquivo da primeira vez: uma lista só.
 impl Default for Config {
     fn default() -> Self {
-        Self {
-            display_name: String::new(),
-            collab_enabled: false,
-            collab_bind_mode: CollabBindMode::Localhost,
-            collab_port: 8420,
-            collab_host_compile: false,
-            collab_isolated_copy: false,
-            allow_latexmkrc: false,
-            collab_data_dir: None,
-            git_mode: GitMode::default(),
-            git_sync_on_session_end: true,
-            pdf_viewer_enabled: true,
-            fast_mode_enabled: true,
-            tex_distribution: "Auto".into(),
-            tex_custom_bin_dir: String::new(),
-            enable_typst: true,
-            enable_markdown: true,
-            markdown_use: "both".into(),
-            typst_program: String::new(),
-            typst_root: String::new(),
-            typst_font_path: String::new(),
-            typst_pdf_standard: String::new(),
-            typst_features: String::new(),
-            pandoc_program: String::new(),
-            markdown_engine: "auto".into(),
-            markdown_style: "github".into(),
-            markdown_style_file: String::new(),
-            ai_enabled: false,
-            ghost_text_enabled: false,
-            ai_include_active_context: true,
-            ai_base_url: "http://localhost:11434/v1".into(),
-            ai_api_key: String::new(),
-            ai_model: "llama3.2".into(),
-            theme: "Gruvbox Material Dark".into(),
-            theme_mode: "single".into(),
-            theme_light: "One Light".into(),
-            theme_dark: "One Dark".into(),
-            relative_line_numbers: false,
-            ui_style: "tui".into(),
-            padding_border: true,
-            pin_window_controls: false,
-            panel_elevation: 0.5,
-            style_drafts: Default::default(),
-            window_backdrop: WindowBackdrop::Solid,
-            backdrop_noise: 0.,
-            fast_blocks_inherit: true,
-            fast_blocks_opacity: 0.5,
-            pdf_transparency: true,
-            undo_grouping: UndoGrouping::Smart,
-            tab_width_ch: 18,
-            cursor_width: 2.,
-            f4_action: F4Action::Default,
-            tab_sizing: TabSizing::FitText,
-            enable_editor_tabs: false,
-            enable_viewer_tabs: false,
-            hide_build_files: false,
-            image_default_dir: "images".into(),
-            image_drop_figure: true,
-            image_placement: "htbp".into(),
-            image_default_width: "0.5".into(),
-            image_include_caption: true,
-            image_include_label: true,
-            auto_compile_on_save: false,
-            auto_prune_build_cache: true,
-            draft_show_images: false,
-            draft_show_tikz: false,
-            draft_show_tables: true,
-            draft_show_listings: false,
-            draft_resolve_references: false,
-            precompile_preamble: false,
-            tikz_externalize: false,
-            auto_save: false,
-            auto_save_on_pause: true,
-            auto_save_delay_ms: 800,
-            auto_save_on_switch: true,
-            auto_save_on_focus_lost: false,
-            history_enabled: true,
-            history_interval_mins: 20,
-            history_max_unpinned: 200,
-            show_problems_panel: false,
-            word_wrap: false,
-            show_column_guide: true,
-            column_guide_position: 80,
-            column_guide_width: 1.0,
-            line_number_min_width: 16.0,
-            scrollbar_mode: "hidden".into(),
-            scrollbar_width: 6.0,
-            window_opacity: 1.0,
-            problems_panel_height: 150.0,
-            project_tree_width: 220.,
-            remember_project_state: true,
-            show_project_tree: false,
-            window_controls_style: "auto".into(),
-            show_status_bar: true,
-            show_menu_hint: true,
-            border_width: 1.0,
-            interface_font: String::new(),
-            icon_style: "match".into(),
-            ui_font_size: 14.0,
-            language: "auto".into(),
-            advanced_settings: false,
-            pdf_window: false,
-            spell_check: true,
-            spell_languages: vec!["pt".into(), "en".into()],
-            zotero_user: String::new(),
-            zotero_key: String::new(),
-            editor_font_size: 14.0,
-            editor_font_family: "Iosevka".into(),
-            bg_color: None,
-            fg_color: None,
-            accent_color: None,
-            line_numbers: true,
-            padding: 10.0,
-            menu_bar_mode: "hover".into(),
-            show_hints_on_startup: true,
-            toolbar_style: "contour".into(),
-            corner_radius: 4,
-            editor_mode: "standard".into(),
-            inline_preview: false,
-            snippets_enabled: true,
-            indent_width: 4,
-            always_on_top: false,
-            always_on_top_indicator: PinIndicator::Glow,
-            project_tree_side: PaneSide::Left,
-            pdf_viewer_side: PaneSide::Right,
-            log_hide_user: true,
-            last_used_recipe: LUA_RECIPE.into(),
-            active_recipe: LUA_RECIPE.into(),
-            recipes: recipe_presets(),
-            pdf_opacity: 1.0,
-            pdf_match_interface_opacity: false,
-            pdf_canvas_match_theme: true,
-            pdf_fg_match_theme: false,
-            pdf_bg_match_theme: false,
-            pdf_status_mode: "theme".into(),
-            pdf_view_mode: "single".into(),
-            live_preview_strip: true,
-            synctex_focus_editor: true,
-            synctex_focus_pdf: false,
-            synctex_color: [255, 32, 144, 120],
-            pdf_scrollbar: "hover".into(),
-            pdf_invert_colors: false,
-            pdf_recolor_enabled: false,
-            pdf_fg_color: [255, 255, 255, 255],
-            pdf_bg_color: [0, 0, 0, 255],
-            pdf_show_border: false,
-            pdf_canvas_match_bg: true,
-            pdf_canvas_color: [36, 36, 40, 255],
-            fast_render_enabled: true,
-            fast_comment_opacity: 0.45,
-            vim_showcmd_color: None,
-            cursor_color: None,
-            cursor_blink: true,
-            fold_part: true,
-            fold_chapter: true,
-            fold_section: true,
-            fold_subsection: true,
-            fold_subsubsection: true,
-            fold_subsubsubsection: true,
-            fold_subsubsubsubsection: true,
-            fold_comments: true,
-            fold_listings: true,
-            fold_tikz: true,
-            fold_math: false,
-            fold_figures: false,
-            equation_alignment: "center".into(),
-            title_alignment: "center".into(),
-            author_alignment: "center".into(),
-            date_alignment: "center".into(),
-            caption_alignment: "center".into(),
-            pdf_selection_color: [100, 170, 255, 85],
-        }
+        static CONFIG: LazyLock<Config> = LazyLock::new(|| Config::parse("").expect("template"));
+        CONFIG.clone()
     }
 }
 
-/// Only explicit divider changes override the configured workspace defaults.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// O tamanho que a pessoa deu a cada painel móvel, arrastando a divisa. Um
+/// valor por `Panel`, à parte para quando ele é coluna e quando é linha; zero
+/// é "nunca mexido". O PDF guarda a fração que ocupa, os outros, pontos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SplitSizes {
-    pub tree_width: Option<f32>,
-    pub problems_height: Option<f32>,
-    /// Without it, the live preview strip is as high as what it shows.
-    pub strip_height: Option<f32>,
-    pub chat_width: f32,
-    pub editor_ratio: f32,
-}
-
-impl Default for SplitSizes {
-    fn default() -> Self {
-        Self {
-            tree_width: None,
-            problems_height: None,
-            strip_height: None,
-            chat_width: 340.,
-            editor_ratio: 0.5,
-        }
-    }
+    pub columns: [f32; MOVABLE],
+    pub rows: [f32; MOVABLE],
 }
 
 impl SplitSizes {
@@ -945,22 +505,11 @@ impl SplitSizes {
             }
             Err(e) => return Err(e),
         };
+        let is_size = |size: &f32| size.is_finite() && (0. ..10_000.).contains(size);
+        let is_valid = |s: &Self| s.columns.iter().chain(&s.rows).all(is_size);
         Ok(toml::from_str::<Self>(&text)
             .ok()
-            .filter(|sizes| {
-                sizes
-                    .tree_width
-                    .is_none_or(|w| (160.0..=560.0).contains(&w))
-                    && sizes
-                        .problems_height
-                        .is_none_or(|h| (90.0..=450.0).contains(&h))
-                    && sizes
-                        .strip_height
-                        .is_none_or(|h| (10.0..=450.0).contains(&h))
-                    && sizes.chat_width.is_finite()
-                    && sizes.chat_width > 0.
-                    && (0.2..=0.8).contains(&sizes.editor_ratio)
-            })
+            .filter(is_valid)
             .unwrap_or_default())
     }
 
@@ -1009,14 +558,11 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     assert_ne!(SplitSizes::path(&a)?, SplitSizes::path(&b)?);
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     let first = SplitSizes {
-        tree_width: Some(490.),
-        problems_height: Some(360.),
-        strip_height: Some(180.),
-        chat_width: 480.,
-        editor_ratio: 0.62,
+        columns: [490., 480., 0.62, 0., 0.],
+        rows: [0., 0., 0., 180., 360.],
     };
     let second = SplitSizes {
-        editor_ratio: 0.31,
+        columns: [0., 0., 0.31, 0., 0.],
         ..Default::default()
     };
     first.save(&a)?;
@@ -1024,7 +570,11 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     assert_eq!(SplitSizes::load(&a.join("."))?, first);
     assert_eq!(SplitSizes::load(&b)?, second);
     assert_eq!(fs::read_dir(&a)?.count(), 0);
-    for broken in ["bad [", "editor_ratio = nan", "chat_width = -1"] {
+    for broken in [
+        "bad [",
+        "rows = [nan, 0.0, 0.0, 0.0, 0.0]",
+        "columns = [-1.0]",
+    ] {
         fs::write(SplitSizes::path(&a)?, broken)?;
         assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     }
@@ -1035,88 +585,23 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     Ok(())
 }
 
-fn api_key_path() -> PathBuf {
-    local_dir().join("ai_api_key")
+/// As chaves ficam fora do `config.toml`, que muita gente publica com os seus
+/// dotfiles, num arquivo que só o usuário lê.
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+struct Secrets {
+    ai_api_key: String,
+    zotero_key: String,
+}
+
+fn secrets_path() -> PathBuf {
+    local_dir().join("secrets.toml")
 }
 
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Modules {
-    pub collab: bool,
-    pub ai: bool,
-    pub git: bool,
-    pub pdf: bool,
-    pub fast: bool,
-}
-
-#[test]
-fn opacity_clamps_at_zero() {
-    for opacity in ["0.0", "-0.25"] {
-        let c = Config::parse(&format!("window_opacity={opacity}")).unwrap();
-        assert_eq!(c.window_opacity, 0.);
-        assert_eq!(c.block_alpha(), 0.);
-    }
-}
-
-#[test]
-fn auto_compile_on_save_migrates_once() {
-    assert!(!Config::parse("").unwrap().auto_compile_on_save);
-    let old = "compile_on_save = true\nauto_save = false\n";
-    let config = Config::parse(old).unwrap();
-    assert!(config.auto_compile_on_save && !config.auto_save);
-    let saved = config.update_document(old).unwrap();
-    assert!(
-        !saved
-            .parse::<toml::Table>()
-            .unwrap()
-            .contains_key("compile_on_save")
-    );
-    assert!(Config::parse(&saved).unwrap().auto_compile_on_save);
-}
-
-#[test]
-fn legacy_surfaces_and_save_triggers() {
-    let legacy = Config::parse("transparent_floating_surfaces=true\nwindow_opacity=0.4").unwrap();
-    assert_eq!(legacy.window_opacity, 0.4);
-    assert!(
-        !toml::to_string(&legacy)
-            .unwrap()
-            .contains("transparent_floating_surfaces")
-    );
-    let c=Config::parse("floating_inherit=false\nfloating_opacity=0.2\npunch_through_surfaces=true\nauto_save=true\nauto_save_on_pause=false\nauto_save_delay_ms=1234\nauto_save_on_switch=false\nauto_save_on_focus_lost=true").unwrap();
-    let text = toml::to_string(&c).unwrap();
-    assert!(!text.contains("floating_"));
-    let d = Config::parse(&text).unwrap();
-    assert!(
-        d.auto_save && !d.auto_save_on_pause && !d.auto_save_on_switch && d.auto_save_on_focus_lost
-    );
-    assert_eq!(d.auto_save_delay_ms, 1234);
-}
-#[test]
-fn transparency_roundtrip() {
-    let c = Config {
-        fast_blocks_inherit: true,
-        fast_blocks_opacity: 0.81,
-        window_opacity: 0.62,
-        window_backdrop: WindowBackdrop::PlainAlpha,
-        pdf_transparency: false,
-        pdf_match_interface_opacity: true,
-        pdf_opacity: 0.43,
-        backdrop_noise: 0.32,
-        undo_grouping: UndoGrouping::Character,
-        ..Default::default()
-    };
-    let d = Config::parse(&toml::to_string(&c).unwrap()).unwrap();
-    assert_eq!((d.block_alpha(), d.fast_blocks_opacity), (0.62, 0.81));
-    assert!(!d.pdf_transparency && d.pdf_match_interface_opacity);
-    assert_eq!(
-        (d.pdf_opacity, d.backdrop_noise, d.undo_grouping),
-        (0.43, 0.32, UndoGrouping::Character)
-    );
-}
 impl Config {
     pub fn block_alpha(&self) -> f32 {
         if self.fast_blocks_inherit {
@@ -1125,14 +610,20 @@ impl Config {
             self.fast_blocks_opacity
         }
     }
-    pub fn modules(&self) -> Modules {
-        Modules {
-            collab: self.collab_enabled,
-            ai: self.ai_enabled,
-            git: self.git_mode != GitMode::Disabled,
-            pdf: self.pdf_viewer_enabled,
-            fast: self.fast_mode_enabled,
-        }
+    /// Se um módulo está acordado: a única pergunta que o programa faz.
+    pub fn has(&self, module: Module) -> bool {
+        self.modules.has(module)
+    }
+
+    /// Se o programa pode falar com a internet.
+    pub fn is_online(&self) -> bool {
+        !self.offline
+    }
+
+    /// Se uma sessão pode abrir. Fica na rede local ou na Tailscale, por isso
+    /// há quem a queira mesmo com o resto fora da rede.
+    pub fn can_share(&self) -> bool {
+        self.has(Module::Collab) && !(self.offline && self.offline_blocks_session)
     }
 
     pub fn valid_width(&self) -> bool {
@@ -1140,102 +631,48 @@ impl Config {
         width.bytes().all(|b| b.is_ascii_digit() || b == b'.')
             && width.parse::<f32>().is_ok_and(|v| v.is_finite() && v > 0.)
     }
+    /// Lê o texto do arquivo por cima do de fábrica, então o que falta tem o
+    /// valor de fábrica. Um valor do tipo errado é um erro que diz qual foi.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        let mut config: Self = toml::from_str(text)?;
-        if config.ai_model == "gemini" {
-            config.ai_model = "gemini-2.5-flash".into();
+        static DEFAULTS: LazyLock<toml::Table> =
+            LazyLock::new(|| template().parse().expect("valid template"));
+        let mut table = DEFAULTS.clone();
+        for (key, value) in text.parse::<toml::Table>()? {
+            match (table.get_mut(&key), value) {
+                (Some(toml::Value::Table(all)), toml::Value::Table(own)) => all.extend(own),
+                (_, value) => {
+                    table.insert(key, value);
+                }
+            }
         }
-        let table = text.parse::<toml::Table>()?;
-        if table.get("git_enabled").and_then(|v| v.as_bool()) == Some(false) {
-            config.git_mode = GitMode::Disabled;
-        }
-        if !table.contains_key("draft_show_images")
-            && let Some(skip) = table.get("draft_skip_images").and_then(|v| v.as_bool())
-        {
-            config.draft_show_images = !skip;
-        }
-        // `ui_font_family` stored the old global default ("Iosevka"); an
-        // explicit other font carries over, the default follows the style.
-        if !table.contains_key("interface_font")
-            && let Some(old) = table.get("ui_font_family").and_then(|v| v.as_str())
-            && !old.eq_ignore_ascii_case("iosevka")
-        {
-            config.interface_font = old.to_owned();
-        }
+        table.insert(schema::KEY.into(), SCHEMA.into());
+        let mut config: Self = table.clone().try_into().map_err(|error: toml::de::Error| {
+            let is_wrong = |(key, value): (&String, &toml::Value)| {
+                let mut one = DEFAULTS.clone();
+                one.insert(key.clone(), value.clone());
+                one.try_into::<Self>().is_err()
+            };
+            let key = table
+                .iter()
+                .find(|entry| is_wrong(*entry))
+                .map_or("", |(key, _)| key);
+            serde::de::Error::custom(format!("{key}: {}", error.message()))
+        })?;
+        config.recipes = recipe_presets();
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.auto_save_delay_ms = config.auto_save_delay_ms.clamp(100, 60000);
         config.corner_radius = config.corner_radius.min(12);
-        if !table.contains_key("scrollbar_mode")
-            && table.get("show_scrollbar").and_then(|v| v.as_bool()) == Some(true)
-        {
-            config.scrollbar_mode = "always".into();
-        }
         config.image_default_width = config
             .image_default_width
             .trim_end_matches(r"\linewidth")
             .to_owned();
-        config
-            .recipes
-            .retain(|r| !r.steps.is_empty() && !r.name.trim().is_empty());
         if !config.valid_width() {
             config.image_default_width = "0.5".into();
-        }
-        if !table.contains_key("pdf_status_mode")
-            && table.get("pdf_status_match_bg").and_then(|v| v.as_bool()) == Some(true)
-        {
-            config.pdf_status_mode = "page".into();
-        }
-        if !table.contains_key("pdf_recolor_enabled")
-            && let Some(old) = table.get("pdf_dark_invert").and_then(|v| v.as_bool())
-        {
-            config.pdf_recolor_enabled = old;
-        }
-        if config.recipes.is_empty() {
-            config.recipes = recipe_presets();
-        }
-        if !table.contains_key("recipes")
-            && let Some(cmd) = table.get("compiler_cmd").and_then(|v| v.as_str())
-        {
-            let mut args: Vec<String> = table
-                .get("compiler_args")
-                .and_then(|a| a.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect();
-            if cmd != "tectonic" || !args.is_empty() {
-                args.push("%DOC%".into());
-                config.active_recipe = format!("{cmd} (custom)");
-                config.recipes.push(CompileRecipe {
-                    name: config.active_recipe.clone(),
-                    options: vec![],
-                    steps: vec![CompileStep {
-                        program: cmd.into(),
-                        args,
-                    }],
-                });
-            }
-        }
-        // Migrate the original generated palette while retaining customized channels.
-        if !text
-            .lines()
-            .any(|line| line.trim_start().starts_with("theme"))
-        {
-            if config.bg_color == Some([24, 26, 31, 255]) {
-                config.bg_color = None;
-            }
-            if config.fg_color == Some([223, 227, 233, 255]) {
-                config.fg_color = None;
-            }
-            if config.accent_color == Some([133, 185, 241, 255]) {
-                config.accent_color = None;
-            }
         }
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
         // An unknown choice becomes the first one.
         for (value, choices) in [
-            // `dots_9x9` was the old written default; explicit dots are `dots` now.
             (
                 &mut config.window_controls_style,
                 &["auto", "dots", "mac", "symbols"][..],
@@ -1324,138 +761,112 @@ impl Config {
             self.active_recipe = self.selected_recipe().name.clone();
         }
     }
-    pub fn initialize_recipes(&mut self) -> io::Result<()> {
-        let path = recipes_path();
-        if !path.exists() {
-            let template = recipe_template(&self.recipes);
-            parse_recipes(&template)?;
-            write_data_file(&path, |file| {
-                std::io::Write::write_all(file, template.as_bytes())
-            })?;
-        }
-        self.install_recipes(parse_recipes(&fs::read_to_string(path)?)?);
-        Ok(())
+    pub fn initialize_recipes(&mut self) -> io::Result<Option<PathBuf>> {
+        let write = |_: Option<&str>| recipes::recipe_template(&recipe_presets());
+        let file = schema::open(&recipes::recipes_path(), recipes::SCHEMA, write)?;
+        self.install_recipes(recipes::parse_recipes(&file.text)?);
+        Ok(file.backup)
     }
-    pub fn start() -> (Self, bool, Option<String>) {
-        match Self::load() {
-            Ok((config, created)) => (config, created, None),
-            Err(error) => (Self::default(), false, Some(error.to_string())),
-        }
+    /// Lê o arquivo, ou escreve o da primeira vez. Diz se é a primeira vez e
+    /// onde ficou a cópia de um arquivo de outra versão.
+    pub fn load() -> io::Result<(Self, bool, Option<PathBuf>)> {
+        let file = schema::open(&config_path(), SCHEMA, |old| match old {
+            Some(old) => Self::salvage(old),
+            None => template(),
+        })?;
+        let config = Self::parse(&file.text).map_err(io::Error::other)?;
+        Ok((config.with_secrets(), file.is_new, file.backup))
     }
 
-    fn load() -> io::Result<(Self, bool)> {
-        use std::io::Write;
-        let created = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(config_path())
-        {
-            Ok(mut file) => {
-                file.write_all(DEFAULT_CONFIG.as_bytes())?;
-                true
+    /// O arquivo novo com o que ainda vale do antigo: cada opção que existe e
+    /// aceita o valor antigo fica com ele.
+    fn salvage(old: &str) -> String {
+        let fresh = template();
+        let known: toml::Table = fresh.parse().expect("valid template");
+        let mut kept = toml::Table::new();
+        for (key, value) in old.parse::<toml::Table>().unwrap_or_default() {
+            let mut one = toml::Table::new();
+            one.insert(key.clone(), value.clone());
+            let is_valid = known.contains_key(&key) && Self::parse(&one.to_string()).is_ok();
+            if is_valid && key != schema::KEY {
+                kept.insert(key, value);
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(error) => return Err(error),
-        };
-        let config = Self::parse(&fs::read_to_string(config_path())?).map_err(io::Error::other)?;
-        if !config.ai_api_key.is_empty() {
-            config.save()?;
         }
-        Ok((config.with_api_key(), created))
+        let config = Self::parse(&kept.to_string()).unwrap_or_default();
+        config.update_document(&fresh).unwrap_or(fresh)
     }
 
-    fn with_api_key(mut self) -> Self {
-        if self.ai_api_key.is_empty() {
-            self.ai_api_key = fs::read_to_string(api_key_path()).unwrap_or_default();
-        }
+    fn with_secrets(mut self) -> Self {
+        let text = fs::read_to_string(secrets_path()).unwrap_or_default();
+        let kept: Secrets = toml::from_str(&text).unwrap_or_default();
+        self.ai_api_key = kept.ai_api_key;
+        self.zotero_key = kept.zotero_key;
         self
     }
 
-    fn save_api_key(&self) -> io::Result<()> {
-        let path = api_key_path();
-        if fs::read_to_string(&path).unwrap_or_default() == self.ai_api_key {
+    fn save_secrets(&self) -> io::Result<()> {
+        let secrets = Secrets {
+            ai_api_key: self.ai_api_key.clone(),
+            zotero_key: self.zotero_key.clone(),
+        };
+        let path = secrets_path();
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        let text = toml::to_string(&secrets).map_err(io::Error::other)?;
+        let is_empty = secrets == Secrets::default();
+        if old == text || old.is_empty() && is_empty {
             return Ok(());
         }
-        if self.ai_api_key.is_empty() {
+        if is_empty {
             return fs::remove_file(path);
         }
-        write_data_file(&path, |file| {
-            io::Write::write_all(file, self.ai_api_key.as_bytes())
-        })
+        write_data_file(&path, |file| io::Write::write_all(file, text.as_bytes()))
     }
 
     pub fn save(&self) -> io::Result<()> {
-        self.save_api_key()?;
+        self.save_secrets()?;
         let path = config_path();
         let existing = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_CONFIG.into(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => template(),
             Err(error) => return Err(error),
         };
         let updated = self.update_document(&existing)?;
         if updated != existing || !path.exists() {
-            fs::create_dir_all(config_dir())?;
             write_data_file(&path, |file| io::Write::write_all(file, updated.as_bytes()))?;
         }
         Ok(())
     }
 
+    /// O texto do arquivo com os valores de agora. Comentários e ordem ficam
+    /// como estavam; uma opção que não existe mais, ou que voltou a ficar
+    /// vazia, sai.
     fn update_document(&self, existing: &str) -> io::Result<String> {
         let values = toml::Table::try_from(self).map_err(io::Error::other)?;
         let mut document = existing
             .parse::<toml_edit::DocumentMut>()
             .map_err(io::Error::other)?;
-        for name in [
-            "recipes",
-            "sync_engine",
-            "git_enabled",
-            "pdf_last_clean_on_error",
-            "ai_api_key",
-            "compile_on_save",
-            "ai_inline_copilot",
-            "draft_skip_images",
-            "pdf_dark_invert",
-            "pdf_status_match_bg",
-            "pdf_status_color",
-            "compiler_cmd",
-            "compiler_args",
-            "show_scrollbar",
-            "show_hint_popup",
-            "bottom_hint_hover",
-            "keybinds",
-            "inline_math",
-            "display_math",
-            "fold_environments",
-            "fold_headings",
-            "fold_subheadings",
-            "toolbar_button_style",
-            "vim_showcmd_color",
-            "cursor_color",
-            "cursor_width",
-            "bg_color",
-            "fg_color",
-            "accent_color",
-            "font_family",
-            "font_size",
-            "ui_font_family",
-            "show_activity_bar",
-        ] {
-            if !values.contains_key(name) {
-                document.remove(name);
-            }
-        }
-        for (key, value) in values {
-            let mut entry = format!("value = {value}")
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(io::Error::other)?;
-            let value = entry
-                .remove("value")
-                .and_then(|item| item.into_value().ok())
-                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-            update_value(&mut document[&key], value);
-        }
+        update_table(document.as_table_mut(), values)?;
         Ok(document.to_string())
     }
+}
+
+fn update_table(table: &mut dyn toml_edit::TableLike, values: toml::Table) -> io::Result<()> {
+    let known: Vec<_> = table.iter().map(|(key, _)| key.to_owned()).collect();
+    for key in known.iter().filter(|key| !values.contains_key(*key)) {
+        table.remove(key);
+    }
+    for (key, value) in values {
+        if let toml::Value::Table(values) = value {
+            let item = table.entry(&key).or_insert(toml_edit::table());
+            let inner = item.as_table_like_mut();
+            let inner = inner.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+            update_table(inner, values)?;
+            continue;
+        }
+        let value: toml_edit::Value = value.to_string().parse().map_err(io::Error::other)?;
+        update_value(table.entry(&key).or_insert(toml_edit::Item::None), value);
+    }
+    Ok(())
 }
 
 fn update_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
@@ -1511,456 +922,130 @@ impl ConfigWatch {
         self.last_read = Some(text.clone());
         Some(
             Config::parse(&text)
-                .map(Config::with_api_key)
+                .map(Config::with_secrets)
                 .map_err(|error| error.to_string()),
         )
     }
 }
 
+/// Muda tudo o que dá para mudar sem sair da faixa.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn git_modes_keep_old_module_preferences() {
-        assert_eq!(Config::parse("").unwrap().git_mode, GitMode::Advanced);
-        let mut c = Config::parse("git_enabled=false").unwrap();
-        assert!(c.git_sync_on_session_end);
-        c.git_sync_on_session_end = false;
-        assert!(!c.modules().git);
-        for mode in [GitMode::Simple, GitMode::Advanced, GitMode::Disabled] {
-            c.git_mode = mode;
-            let saved = Config::parse(&c.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
-            assert!(!saved.git_sync_on_session_end);
-            assert_eq!(saved.git_mode, mode);
-            assert_eq!(saved.modules().git, mode != GitMode::Disabled);
+fn changed_everywhere() -> Config {
+    let mut table = toml::Table::try_from(Config::default()).unwrap();
+    for (key, value) in table.iter_mut() {
+        match value {
+            toml::Value::Boolean(on) => *on = !*on,
+            toml::Value::Float(number) => *number = *number * 0.9 + 0.05,
+            toml::Value::String(text) if text.is_empty() => *text = "ção 🙂".into(),
+            toml::Value::Table(modules) if key == "modules" => {
+                modules.insert("latex".into(), false.into());
+                modules.insert("ai".into(), true.into());
+            }
+            _ => {}
         }
     }
+    table.insert("bg_color".into(), vec![10, 20, 30, 255].into());
+    Config::parse(&table.to_string()).unwrap()
+}
 
-    #[test]
-    fn collaboration_settings_exclude_credentials() {
-        for source in ["", DEFAULT_CONFIG] {
-            let c = Config::parse(source).unwrap();
-            assert!(!c.modules().collab && !c.collab_host_compile && !c.allow_latexmkrc);
-            assert!(!c.collab_isolated_copy);
-            assert_eq!(c.collab_bind_mode, CollabBindMode::Localhost);
-            assert_eq!(c.collab_port, 8420);
-            assert_eq!(c.collab_data_dir, None);
-        }
-        let mut c = Config::parse(
-            "collab_token='secret-test'\ncollab_invite='texterm://example#secret-test'",
-        )
-        .unwrap();
-        c.collab_enabled = true;
-        c.collab_bind_mode = CollabBindMode::Tailscale;
-        c.collab_port = 9001;
-        c.collab_host_compile = true;
-        c.collab_isolated_copy = true;
-        c.allow_latexmkrc = true;
-        c.collab_data_dir = Some("ç ã é 😀".into());
-        let saved = toml::to_string(&c).unwrap();
-        assert!(!saved.contains("secret-test") && !saved.contains("texterm://"));
-        let loaded = Config::parse(&saved).unwrap();
-        assert!(loaded.modules().collab && loaded.collab_host_compile && loaded.allow_latexmkrc);
-        assert!(loaded.collab_isolated_copy);
-        assert_eq!(loaded.collab_bind_mode, c.collab_bind_mode);
-        assert_eq!(loaded.collab_port, 9001);
-        assert_eq!(loaded.collab_data_dir, c.collab_data_dir);
-    }
-
-    #[test]
-    fn history_defaults_and_overrides_round_trip() {
-        for text in ["", DEFAULT_CONFIG] {
-            let c = Config::parse(text).unwrap();
-            assert!(c.history_enabled);
-            assert_eq!((c.history_interval_mins, c.history_max_unpinned), (20, 200));
-        }
-        let c =
-            Config::parse("history_enabled=false\nhistory_interval_mins=3\nhistory_max_unpinned=0")
-                .unwrap();
-        assert!(!c.history_enabled);
-        assert_eq!((c.history_interval_mins, c.history_max_unpinned), (3, 0));
-        assert_eq!(Config::parse(&c.update_document("").unwrap()).unwrap(), c);
-    }
-
-    #[test]
-    fn ai_defaults_are_local_and_opt_in() {
-        let c = Config::default();
-        assert!(!c.ai_enabled);
-        assert!(!c.ghost_text_enabled);
-        assert_eq!(c.ai_base_url, "http://localhost:11434/v1");
-        assert!(c.ai_api_key.is_empty());
-    }
-
-    #[test]
-    fn legacy_inline_preference_survives_save() {
-        let old = "ai_inline_copilot = true";
-        let c = Config::parse(old).unwrap();
-        assert!(c.ghost_text_enabled);
-        assert!(
-            Config::parse(&c.update_document(old).unwrap())
-                .unwrap()
-                .ghost_text_enabled
-        );
-    }
-
-    #[test]
-    fn ai_model_roundtrip_keeps_ai_disabled() {
-        let mut config = Config::parse("ai_model = 'gemini'").unwrap();
-        assert_eq!(config.ai_model, "gemini-2.5-flash");
-        config.ai_model = "local/ação-🙂".into();
-        let loaded = Config::parse(&config.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
-        assert_eq!(loaded.ai_model, config.ai_model);
-        assert!(!loaded.ai_enabled);
-    }
-
-    #[test]
-    fn ai_settings_migrate_and_round_trip() {
-        let mut c = Config::parse("auto_save = false").unwrap();
-        assert!(!c.ai_enabled && !c.ghost_text_enabled && c.ai_include_active_context);
-        assert_eq!(c.ai_model, "llama3.2");
-        assert_eq!(c.ai_base_url, "http://localhost:11434/v1");
-        assert!(c.ai_api_key.is_empty());
-        c.ai_enabled = true;
-        c.ai_include_active_context = false;
-        c.ai_model = "my-model".into();
-        let loaded = Config::parse(&c.update_document(DEFAULT_CONFIG).unwrap()).unwrap();
-        assert!(loaded.ai_enabled && !loaded.ai_include_active_context);
-        assert_eq!(loaded.ai_model, "my-model");
-    }
-
-    #[test]
-    fn tikz_externalization_round_trips_independently_of_preamble_caching() {
-        let mut text = String::from("precompile_preamble = true\n");
-        for enabled in [true, false] {
-            let mut config = Config::parse(&text).unwrap();
-            config.tikz_externalize = enabled;
-            text = config.update_document(&text).unwrap();
-            assert_eq!(text.matches("tikz_externalize =").count(), 1);
-            let saved = Config::parse(&text).unwrap();
-            assert_eq!(saved.tikz_externalize, enabled);
-            assert!(saved.precompile_preamble);
-        }
-    }
-
-    #[test]
-    fn editor_preferences_migrate_and_roundtrip() {
-        let mut config =
-            Config::parse("editor_mode='normal'\nauthor_alignment='left'\ncursor_blink=false")
-                .unwrap();
-        assert_eq!(config.editor_mode, "standard");
-        assert!(!config.inline_preview);
-        assert_eq!(config.tab_sizing, TabSizing::FitText);
-        config.tab_sizing = TabSizing::EqualWidth;
-        config.vim_showcmd_color = Some([33, 44, 55, 129]);
-        config.cursor_color = Some([1, 2, 3, 255]);
-        let updated = config.update_document("").unwrap();
-        assert_eq!(Config::parse(&updated).unwrap(), config);
-        config.vim_showcmd_color = None;
-        config.cursor_color = None;
-        assert_eq!(
-            Config::parse(&config.update_document(&updated).unwrap()).unwrap(),
-            config
-        );
-    }
-    #[test]
-    fn settings_roundtrip_migrates_fonts_and_clears_overrides() {
-        let original = "font_size = 17.0\nfont_family = \"Consolas\"\nbg_color = [10,20,30,255]\n";
-        let mut config = Config::parse(original).unwrap();
-        config.theme = "Nord".into();
-        config.bg_color = None;
-        config.ui_font_size = 18.;
-        config.relative_line_numbers = true;
-        let updated = config.update_document(original).unwrap();
-        assert_eq!(Config::parse(&updated).unwrap(), config);
-        assert_eq!(config.editor_font_family, "Consolas");
-    }
-    #[test]
-    fn gui_updates_preserve_comments_and_remove_migrated_keys() {
-        let existing = "# Appearance\nline_numbers = true # Keep this comment\nkeybinds = { save = \"Alt+S\" }\n";
-        let mut config = Config::parse(existing).unwrap();
-        config.line_numbers = false;
-        let updated = config.update_document(existing).unwrap();
-        assert!(updated.contains("# Appearance"));
-        assert!(!updated.contains("[keybinds]"));
-        assert!(!updated.contains("keybinds ="));
-        assert!(updated.contains("line_numbers = false # Keep this comment"));
-        assert_eq!(Config::parse(&updated).unwrap(), config);
+#[test]
+fn every_setting_goes_to_the_file_and_back() {
+    let config = changed_everywhere();
+    assert_ne!(config, Config::default());
+    for existing in ["", &template()] {
+        let text = config.update_document(existing).unwrap();
+        assert_eq!(Config::parse(&text).unwrap(), config);
+        // De volta ao que era: o que era vazio sai do arquivo.
+        let back = Config::default().update_document(&text).unwrap();
+        assert!(!back.contains("\nbg_color ="), "{back}");
+        assert_eq!(Config::parse(&back).unwrap(), Config::default());
     }
 }
 
 #[test]
-fn column_guide_settings_round_trip() {
-    let config = Config::parse("column_guide_position = 76\ncolumn_guide_width = 2.5").unwrap();
-    assert!(config.show_column_guide && !config.word_wrap);
-    assert_eq!(config.column_guide_position, 76);
-    assert_eq!(config.column_guide_width, 2.5);
-    assert_eq!(
-        Config::parse(&config.update_document("").unwrap()).unwrap(),
-        config
-    );
-}
-
-#[test]
-fn recipes_migrate_and_roundtrip() {
-    let mut c = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert_eq!(c.recipes, Config::default().recipes);
-    assert_eq!(c.recipes[1].steps.len(), 4);
-    assert_eq!(c.recipes[1].steps[1].args, ["%DOC_NO_EXT%"]);
-    c.active_recipe = c.recipes[1].name.clone();
-    assert_eq!(
-        Config::parse(&c.update_document(DEFAULT_CONFIG).unwrap()).unwrap(),
-        c
-    );
-    let old = Config::parse(
-        r#"image_default_width = '0.7\linewidth'
-compiler_cmd = 'xelatex'
-compiler_args = ['-synctex=1']"#,
-    )
-    .unwrap();
-    assert_eq!(old.image_default_width, "0.7");
-    assert_eq!(
-        old.recipes.last().unwrap().steps[0].args,
-        ["-synctex=1", "%DOC%"]
-    );
-}
-
-#[test]
-fn scrollbar_modes_migrate_and_persist() {
-    assert_eq!(Config::default().line_number_min_width, 16.);
-    for (old, mode) in [(true, "always"), (false, "hidden")] {
-        let text = format!("show_scrollbar = {old}");
-        let mut c = Config::parse(&text).unwrap();
-        assert_eq!(c.scrollbar_mode, mode);
-        c.scrollbar_mode = "hover".into();
-        c.auto_compile_on_save = true;
-        let updated = c.update_document(&text).unwrap();
-        assert!(!updated.contains("show_scrollbar"));
-        assert_eq!(Config::parse(&updated).unwrap(), c);
+fn saving_keeps_the_comments_and_drops_what_does_not_exist() {
+    let existing = "# Ação 🙂\nline_numbers = true # mine\nold_option = 1\n[modules]\ngit = true # também\n[older]\na = 1\n";
+    let mut config = Config::parse(existing).unwrap();
+    config.line_numbers = false;
+    config.modules.set(Module::Git, false);
+    let text = config.update_document(existing).unwrap();
+    for part in [
+        "# Ação 🙂",
+        "line_numbers = false # mine",
+        "git = false # também",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
     }
-}
-
-#[test]
-fn external_recipes_roundtrip_and_last_used_fallback() {
-    let mut c = Config::default();
-    c.recipes[1].name = "Custom".into();
-    c.recipes[1].steps[0].program = r"C:\TeX Live\lualatex.exe".into();
-    let text = recipe_template(&c.recipes);
-    assert!(text.starts_with("# Template for custom recipes:"));
-    assert!(text.contains("[recipe_1]"));
-    assert_eq!(parse_recipes(&text).unwrap(), c.recipes);
-    c.active_recipe = "last_used".into();
-    c.last_used_recipe = "Custom".into();
-    assert_eq!(c.selected_recipe().name, "Custom");
-    let saved = c.update_document(&text).unwrap();
     assert!(
-        !saved
-            .parse::<toml::Table>()
-            .unwrap()
-            .contains_key("recipes")
+        !text.contains("old_option") && !text.contains("[older]"),
+        "{text}"
     );
-    assert_eq!(Config::parse(&saved).unwrap().active_recipe, "last_used");
-    c.install_recipes(recipe_presets());
-    assert_eq!(c.selected_recipe().name, "LuaLaTeX");
-    assert!(parse_recipes("recipes=[]").is_err());
-    assert!(parse_recipes(&format!("{text}\n{text}")).is_err());
 }
 
 #[test]
-fn quoted_commands_and_legacy_recipes() {
-    let step =
-        command_step(r#""C:\Program Files\latex.exe" 'my file' --output="some folder" "" %DOC%"#)
-            .unwrap();
-    assert_eq!(step.program, r"C:\Program Files\latex.exe");
-    assert_eq!(step.args, ["my file", "--output=some folder", "", "%DOC%"]);
-    assert!(command_step("'unclosed").is_none());
-    let legacy = toml::to_string(&RecipeFile {
-        recipes: recipe_presets(),
-    })
-    .unwrap();
-    assert_eq!(parse_recipes(&legacy).unwrap(), recipe_presets());
+fn a_wrong_value_names_its_option() {
+    let error = Config::parse("padding = 3.0\nword_wrap = \"é\"")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("word_wrap"), "{error}");
 }
 
+/// Um arquivo da versão alfa perde só o que mudou de nome ou de tipo.
 #[test]
-fn startup_hints_and_first_launch_layout() {
-    assert!(Config::default().show_hints_on_startup);
-    let fresh = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert!(fresh.show_hints_on_startup);
-    assert_eq!(fresh.menu_bar_mode, "hidden");
-    assert!(fresh.show_status_bar && fresh.show_project_tree && !fresh.show_problems_panel);
+fn an_alpha_file_keeps_what_is_still_understood() {
+    let old = "theme = 'Nord'\ngit_mode = 'disabled'\nai_enabled = true\neditor_font_size = 17.0\n";
+    let text = Config::salvage(old);
+    let config = Config::parse(&text).unwrap();
     assert_eq!(
-        (fresh.ui_style.as_str(), fresh.theme.as_str()),
-        ("modern_gui", "One Dark")
+        (config.theme.as_str(), config.editor_font_size),
+        ("Nord", 17.)
     );
-    assert!(!fresh.show_menu_hint);
-
-    let legacy = "show_hint_popup = false";
-    let config = Config::parse(legacy).unwrap();
-    assert!(!config.show_hints_on_startup);
-    let updated = config.update_document(legacy).unwrap();
-    assert!(!updated.contains("show_hint_popup"));
-    assert!(updated.contains("show_hints_on_startup = false"));
-    assert!(!Config::parse(&updated).unwrap().show_hints_on_startup);
-}
-
-#[test]
-fn viewer_opacity_and_status_migration() {
-    let config = Config::parse("pdf_opacity = 0.1\npdf_status_match_bg = true").unwrap();
-    assert_eq!(config.pdf_opacity, 0.1);
-    assert!(!config.pdf_match_interface_opacity);
-    assert_eq!(config.pdf_status_mode, "page");
-    let config = Config::parse("pdf_opacity = nan").unwrap();
-    assert_eq!(config.pdf_opacity, 1.);
-}
-
-#[test]
-fn legacy_draft_image_setting_migrates_on_save() {
-    let old = "draft_skip_images = false";
-    let config = Config::parse(old).unwrap();
-    assert!(config.draft_show_images && config.auto_prune_build_cache);
-    let saved = config.update_document(old).unwrap();
-    assert!(!saved.contains("draft_skip_images"));
-    assert!(Config::parse(&saved).unwrap().draft_show_images);
-    assert!(
-        !Config::parse("draft_skip_images = false\ndraft_show_images = false")
-            .unwrap()
-            .draft_show_images
+    assert_eq!(config.git_mode, GitMode::Advanced);
+    assert!(!config.has(Module::Ai) && !text.contains("ai_enabled"));
+    assert_eq!(
+        Config::parse(&Config::salvage("not toml [")).unwrap(),
+        Config::default()
     );
 }
 
 #[test]
-fn structured_recipes_validate_modes_and_preserve_order() {
-    let recipes = parse_recipes(
-        r#"
-[custom]
-name = "Custom"
-options = ["optimized"]
-steps = ["xelatex", "biber", "xelatex"]
-[quick]
-name = "Quick"
-options = ["draft"]
-steps = ["pdflatex"]
-[plain]
-name = "Plain"
-steps = ["lualatex", "lualatex"]
-"#,
-    )
-    .unwrap();
-    assert_eq!(recipes[0].options, [RecipeOption::Optimized]);
-    assert_eq!(recipes[1].options, [RecipeOption::Draft]);
-    assert!(recipes[2].options.is_empty());
-    assert_eq!(parse_recipes(&recipe_template(&recipes)).unwrap(), recipes);
-    for options in ["['bad']", "['draft', 'optimized']", "'draft'"] {
-        assert!(
-            parse_recipes(&format!(
-                "[custom]\nname='Recipe'\nsteps=['xelatex']\noptions={options}"
-            ))
-            .is_err()
-        );
-    }
+fn secrets_never_reach_the_settings_file() {
+    let config = Config {
+        ai_api_key: "segredo".into(),
+        zotero_key: "segredo".into(),
+        ..Default::default()
+    };
+    let text = config.update_document("ai_api_key = 'segredo'").unwrap();
+    assert!(!text.contains("segredo"), "{text}");
+}
+
+/// O que a primeira vez não pode ter: rede, IA ou sessão sem ninguém pedir.
+#[test]
+fn nothing_talks_to_the_network_by_default() {
+    let config = Config::default();
+    assert!(!config.has(Module::Ai) && !config.has(Module::Collab));
+    assert!(!config.ghost_text_enabled && !config.collab_host_compile && !config.allow_latexmkrc);
+    assert_eq!(config.ai_base_url, "http://localhost:11434/v1");
+    assert_eq!(config.collab_bind_mode, CollabBindMode::Localhost);
+    let mut config = config;
+    config.modules.set(Module::Collab, true);
+    assert!(config.can_share() && config.is_online());
+    config.offline = true;
+    assert!(!config.can_share() && !config.is_online());
+    config.offline_blocks_session = false;
+    assert!(config.can_share() && !config.is_online());
 }
 
 #[test]
-fn appearance_defaults_and_bounds() {
-    let c = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert!(c.enable_editor_tabs && !c.enable_viewer_tabs);
+fn numbers_stay_in_range() {
+    let c = Config::parse("border_width=8\nbackdrop_noise=nan\ncursor_width=0\ntab_width_ch=99\npdf_opacity=nan\nwindow_opacity=-0.25\nimage_default_width='x'").unwrap();
+    assert_eq!(
+        (c.border_width, c.backdrop_noise, c.cursor_width),
+        (2.5, 0., 1.)
+    );
+    assert_eq!(
+        (c.tab_width_ch, c.pdf_opacity, c.block_alpha()),
+        (48, 1., 0.)
+    );
     assert_eq!(c.image_default_width, "0.5");
-    let c = Config::parse("border_width=8\nbackdrop_noise=nan\nwindow_backdrop='Mica'\ncursor_width=0\ntab_width_ch=99").unwrap();
-    assert_eq!(
-        (
-            c.border_width,
-            c.backdrop_noise,
-            c.cursor_width,
-            c.tab_width_ch
-        ),
-        (2.5, 0., 1., 48)
-    );
-    assert_eq!(c.window_backdrop, WindowBackdrop::Mica);
-    assert_eq!(Config::parse("border_width=0").unwrap().border_width, 0.5);
-}
-
-#[test]
-fn old_default_interface_font_follows_the_style() {
-    assert_eq!(
-        Config::parse("ui_font_family = 'Iosevka'")
-            .unwrap()
-            .interface_font,
-        ""
-    );
-    assert_eq!(
-        Config::parse("ui_font_family = 'Fira Sans'")
-            .unwrap()
-            .interface_font,
-        "Fira Sans"
-    );
-    let explicit = Config::parse("interface_font = 'Iosevka'\nui_font_family = 'X'").unwrap();
-    assert_eq!(explicit.interface_font, "Iosevka");
-    let saved = explicit
-        .update_document("ui_font_family = 'X'\nshow_activity_bar = true\n")
-        .unwrap();
-    assert!(!saved.contains("ui_font_family"), "{saved}");
-    assert!(!saved.contains("show_activity_bar"), "{saved}");
-    // The old written default follows the style; explicit choices stay.
-    let old = Config::parse("window_controls_style = 'dots_9x9'\nicon_style = 'x'").unwrap();
-    assert_eq!(
-        (old.window_controls_style.as_str(), old.icon_style.as_str()),
-        ("auto", "match")
-    );
-    let mac = Config::parse("window_controls_style = 'mac'\nicon_style = 'ascii'").unwrap();
-    assert_eq!(
-        (mac.window_controls_style.as_str(), mac.icon_style.as_str()),
-        ("mac", "ascii")
-    );
-}
-
-#[test]
-fn live_preview_strip_roundtrip() {
-    assert!(Config::parse("").unwrap().live_preview_strip);
-    let mut config = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert!(config.live_preview_strip);
-    config.live_preview_strip = false;
-    let saved = config.update_document(DEFAULT_CONFIG).unwrap();
-    assert!(!Config::parse(&saved).unwrap().live_preview_strip);
-}
-
-#[test]
-fn layout_sides_and_pin_indicator_roundtrip() {
-    let defaults = Config::parse(DEFAULT_CONFIG).unwrap();
-    assert_eq!(defaults.always_on_top_indicator, PinIndicator::Glow);
-    assert_eq!(defaults.project_tree_side, PaneSide::Left);
-    assert_eq!(defaults.pdf_viewer_side, PaneSide::Right);
-
-    let mut c = Config::parse(
-        "always_on_top_indicator = 'circle'\nproject_tree_side = 'right'\npdf_viewer_side = 'left'",
-    )
-    .unwrap();
-    assert_eq!(c.always_on_top_indicator, PinIndicator::Circle);
-    assert_eq!(c.project_tree_side, PaneSide::Right);
-    assert_eq!(c.pdf_viewer_side, PaneSide::Left);
-    let saved = c.update_document(DEFAULT_CONFIG).unwrap();
-    assert_eq!(Config::parse(&saved).unwrap(), c);
-    c.project_tree_side = PaneSide::Left;
-    c.pdf_viewer_side = PaneSide::Right;
-    assert_eq!(
-        Config::parse(&c.update_document(&saved).unwrap()).unwrap(),
-        c
-    );
-}
-
-#[test]
-fn display_name_round_trip() {
-    let mut c = Config::parse("collab_enabled = true").unwrap();
-    assert!(c.display_name.is_empty());
-    c.display_name = "ç ã é 🚀".into();
-    let text = c.update_document(DEFAULT_CONFIG).unwrap();
-    assert_eq!(Config::parse(&text).unwrap().display_name, c.display_name);
-}
-
-#[test]
-fn api_key_never_reaches_the_settings_file() {
-    let old = "ai_api_key = \"segredo\"\n";
-    let config = Config::parse(old).unwrap();
-    assert_eq!(config.ai_api_key, "segredo");
-    let saved = config.update_document(old).unwrap();
-    assert!(!saved.contains("segredo") && !saved.contains("ai_api_key"));
 }

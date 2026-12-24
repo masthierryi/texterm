@@ -13,8 +13,7 @@ impl Texterm {
             | Pending::Recovered
             | Pending::Join
             | Pending::ExitSession
-            | Pending::Quit
-            | Pending::Restart => self.buffers.iter().position(|buffer| buffer.dirty),
+            | Pending::Quit => self.buffers.iter().position(|buffer| buffer.dirty),
         }
     }
 
@@ -86,7 +85,7 @@ impl Texterm {
                 self.project = Project::default();
                 self.tree = Default::default();
                 self.viewer = Default::default();
-                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                 self.show_pdf = false;
                 self.revision = None;
                 self.sync_index = None;
@@ -165,7 +164,7 @@ impl Texterm {
                                 self.compiler_issues.clear();
                             }
                             self.buffers[0] = buffer;
-                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                             self.switch(0);
                         }
                         Err(error) => {
@@ -178,6 +177,7 @@ impl Texterm {
                 if !self.discard_images(self.active) {
                     return;
                 }
+                self.closed.extend(self.active().path.clone());
                 if self.active > 0 {
                     self.buffers.remove(self.active);
                 } else if let Some(index) =
@@ -192,18 +192,11 @@ impl Texterm {
                 }
                 self.switch(0);
             }
-            Pending::Quit | Pending::Restart => {
+            Pending::Quit => {
                 for index in 0..self.buffers.len() {
                     if !self.discard_images(index) {
                         return;
                     }
-                }
-                if matches!(pending, Pending::Restart)
-                    && let Err(error) = std::env::current_exe()
-                        .and_then(|exe| std::process::Command::new(exe).spawn())
-                {
-                    self.report(&self.strings.restart_error.clone(), &error.to_string());
-                    return;
                 }
                 self.permit_close = true;
                 if self.quit_notice.is_some() {
@@ -551,11 +544,10 @@ impl Texterm {
             draft,
             &self.strings,
             &mut self.settings_tab,
-            self.loaded,
             &mut self.settings_models,
             &mut self.collaboration,
         );
-        if draft.collab_enabled && draft.collab_host_compile {
+        if draft.has(Module::Collab) && draft.collab_host_compile {
             egui::Area::new(Id::new("host-compile-warning"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_TOP, vec2(0., 6.))
@@ -584,7 +576,7 @@ impl Texterm {
                         .start(self.project.project_root.as_deref(), &draft, clean);
 
                     if self.collaboration.running() {
-                        self.config.collab_enabled = true;
+                        self.config.modules.set(Module::Collab, true);
                         self.server_starting = true;
                     }
                     ctx.request_repaint();
@@ -613,12 +605,9 @@ impl Texterm {
                     ctx.request_repaint();
                     return;
                 }
-                SettingsAction::Save | SettingsAction::Restart => {
+                SettingsAction::Save => {
                     let draft = draft.clone();
                     self.persist(draft, ctx);
-                    if self.notices.is_none() && matches!(action, SettingsAction::Restart) {
-                        self.request(Pending::Restart, ctx);
-                    }
                 }
                 SettingsAction::Cancel => ui::styles::backdrop::apply(&self.config),
             }
@@ -764,7 +753,6 @@ impl Texterm {
                                 &self.strings,
                                 &self.bindings,
                                 self.config.inline_preview,
-                                self.loaded.git && self.config.modules().git,
                             );
                         }
                         if is_shown(Action::PdfRef) {

@@ -298,6 +298,7 @@ fn hover_preserves_tab_rects() {
 fn tabs_share_one_row_with_and_without_close_buttons() {
     for tab_sizing in [TabSizing::FitText, TabSizing::EqualWidth] {
         let config = Config {
+            ui_style: "tui".into(),
             tab_sizing,
             ..Default::default()
         };
@@ -311,6 +312,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
         });
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            widgets::sync_style(ui.ctx(), &config);
             strip(
                 ui,
                 "viewer_tabs",
@@ -383,6 +385,7 @@ fn embedded_close_button_closes_without_selecting() {
     for tab_sizing in [TabSizing::FitText, TabSizing::EqualWidth] {
         let ctx = egui::Context::default();
         let config = Config {
+            ui_style: "tui".into(),
             tab_sizing,
             ..Default::default()
         };

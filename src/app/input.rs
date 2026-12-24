@@ -1,5 +1,6 @@
 //! Keys, commands and what they do.
 use super::*;
+use crate::panels::{Hide, Panel};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 impl Texterm {
@@ -115,6 +116,10 @@ impl Texterm {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
+        if !action.is_awake(self.config.modules) {
+            self.notices = Some(self.strings.module_disabled.clone());
+            return;
+        }
         if !action.fits(self.format()) {
             self.build_status = Some(action.misfit(self.format()));
             return;
@@ -153,34 +158,21 @@ impl Texterm {
                 return;
             }
         }
-        if action == Action::ToggleTabs
-            && !self.config.enable_editor_tabs
-            && !self.config.enable_viewer_tabs
-        {
-            use crate::config::F4Action;
-            // With tabs disabled the user may repurpose F4 from Settings.
-            let fallback = match self.config.f4_action {
-                F4Action::Default => None,
-                F4Action::None => return,
-                F4Action::ToggleProblems => Some(Action::Problems),
-                F4Action::ToggleProjectTree => Some(Action::Tree),
-                F4Action::CompileDraft => Some(Action::DraftRun),
-                F4Action::OpenGit => Some(Action::Git),
-                F4Action::OpenAi => Some(Action::Ai),
-            };
-            if let Some(fallback) = fallback {
-                return self.action(fallback, ctx);
-            }
-        }
-        let disabled = match action {
-            Action::Ai => !self.loaded.ai,
-            Action::Git => !self.loaded.git || !self.config.modules().git,
-            Action::TogglePdf | Action::PdfWindow => !self.loaded.pdf,
-            Action::TogglePreview | Action::ToggleRender => !self.loaded.fast,
-            _ => false,
+        // Quem pede um painel que F1 a F4 esconderam quer vê-lo, não fechá-lo.
+        let panel = match action {
+            Action::Tree => Some((Panel::Tree, self.config.show_project_tree)),
+            Action::Ai => Some((Panel::Chat, self.chat.as_ref().is_some_and(|c| c.open))),
+            Action::Problems => Some((Panel::Problems, self.config.show_problems_panel)),
+            Action::TogglePdf => Some((Panel::Pdf, self.show_pdf)),
+            Action::LiveStrip => Some((Panel::Strip, self.config.live_preview_strip)),
+            Action::Status(None) => Some((Panel::Status, self.config.show_status_bar)),
+            Action::ToggleTabs => Some((Panel::Tabs, self.config.enable_editor_tabs)),
+            _ => None,
         };
-        if disabled {
-            self.notices = Some(self.strings.module_disabled.clone());
+        if let Some((panel, is_open)) = panel
+            && self.reveal(panel)
+            && is_open
+        {
             return;
         }
         if matches!(
@@ -256,7 +248,7 @@ impl Texterm {
                 } else if let Err(error) = self.clean_build() {
                     self.report(&self.strings.compiler_error.clone(), &error.to_string());
                 } else {
-                    self.pdf = self.loaded.pdf.then(PdfView::default);
+                    self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                     self.build_status = Some(self.strings.cache_cleaned.clone());
                     self.sync_index = None;
                 }
@@ -346,7 +338,7 @@ impl Texterm {
                 self.request(Pending::Folder, ctx);
                 return;
             }
-            Action::Quick | Action::GoToLine => {
+            Action::Quick | Action::GoToLine | Action::Palette => {
                 let mut finder = ui::finder::Finder::open(
                     ctx,
                     &self.strings,
@@ -355,8 +347,10 @@ impl Texterm {
                     &self.buffers,
                     self.active,
                 );
-                if action == Action::GoToLine {
-                    finder.ask_line();
+                match action {
+                    Action::GoToLine => finder.filter(":"),
+                    Action::Palette => finder.filter(">"),
+                    _ => {}
                 }
                 self.finder = Some(finder);
             }
@@ -373,7 +367,7 @@ impl Texterm {
             Action::ToggleRelative => config.relative_line_numbers = !config.relative_line_numbers,
             Action::PdfWindow => {
                 config.pdf_window = !config.pdf_window;
-                self.show_pdf |= config.pdf_window && self.loaded.pdf;
+                self.show_pdf |= config.pdf_window && self.config.has(Module::Pdf);
             }
             Action::ChooseTheme => {
                 egui::Popup::close_all(ctx);
@@ -385,14 +379,26 @@ impl Texterm {
             Action::ToggleLight => crate::theme::toggle_light(&mut config),
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
             Action::Problems => {
-                self.problems_before_status_hide = None;
                 config.show_problems_panel = !config.show_problems_panel;
                 if config.show_problems_panel {
                     self.compiler_tab = false;
                 }
             }
             Action::Wrap => config.word_wrap = !config.word_wrap,
-            Action::EnableSnippets => config.snippets_enabled = !config.snippets_enabled,
+            Action::SpellCheck => config.spell_check = !config.spell_check,
+            Action::GrammarCheck => config.grammar_check = !config.grammar_check,
+            Action::Hide(key) => {
+                // Um painel só: a tecla faz o mesmo que o atalho dele.
+                let hide = config.hide_keys[usize::from(key) & 3];
+                match hide {
+                    Hide::Panel(Panel::Tree) => return self.action(Action::Tree, ctx),
+                    Hide::Panel(Panel::Chat) => return self.action(Action::Ai, ctx),
+                    Hide::Panel(Panel::Problems) => return self.action(Action::Problems, ctx),
+                    Hide::Panel(Panel::Pdf) => return self.action(Action::TogglePdf, ctx),
+                    Hide::Panel(Panel::Strip) => return self.action(Action::LiveStrip, ctx),
+                    _ => self.toggle_hidden(hide),
+                }
+            }
             Action::Undo => self.buffers[self.active].undo(),
             Action::Redo => self.buffers[self.active].redo(),
             Action::Comment => self.buffers[self.active].comment(),
@@ -404,6 +410,61 @@ impl Texterm {
             Action::Find => {
                 self.find = Some(ui::Find::open(&self.buffers[self.active]));
                 self.completion = None;
+            }
+            Action::Replace => {
+                self.find = Some(ui::Find::open(&self.buffers[self.active]).replacing());
+                self.completion = None;
+            }
+            Action::FindNext(back) => {
+                let buffer = &mut self.buffers[self.active];
+                let mut again = ui::Find::again(&self.last_find);
+                if !self.find.as_mut().unwrap_or(&mut again).step(buffer, back) {
+                    self.find = Some(ui::Find::open(buffer));
+                }
+            }
+            Action::SelectLine => self.buffers[self.active].select_line(),
+            Action::Indent(remove) => {
+                self.buffers[self.active].indent_lines(config.indent_width, remove)
+            }
+            Action::Complete => {
+                self.focus_editor = true;
+                self.read_names(ctx);
+                let buffer = &self.buffers[self.active];
+                self.completion =
+                    crate::editor::autocomplete::Completion::detect(buffer, &self.tools.names);
+            }
+            Action::Zoom(step) => {
+                config.editor_font_size = match step {
+                    0 => Config::default().editor_font_size,
+                    step => (config.editor_font_size + f32::from(step)).clamp(8., 36.),
+                };
+            }
+            Action::JumpToPdf => {
+                let buffer = &self.buffers[self.active];
+                if let Some(path) = buffer.path.clone() {
+                    self.sync_forward(path, buffer.cursor);
+                }
+                return;
+            }
+            Action::NextProblem(back) => {
+                self.next_problem(back, ctx);
+                return;
+            }
+            Action::New => {
+                self.save_before_switch();
+                let empty = DocumentBuffer::new(None, BufferKind::Document, "");
+                self.buffers.insert(0, empty);
+                self.switch(0);
+                return;
+            }
+            Action::ReopenClosed => {
+                while let Some(path) = self.closed.pop() {
+                    if path.is_file() {
+                        self.open_project_file(path);
+                        break;
+                    }
+                }
+                return;
             }
             Action::ToggleFold => self.buffers[self.active].toggle_fold(),
             Action::FoldAll => self.buffers[self.active].fold_all(),
@@ -470,12 +531,15 @@ impl Texterm {
             Action::BackToTex => self.switch(0),
             Action::Relative(on) => config.relative_line_numbers = on,
             Action::Status(value) => {
-                set_status_visibility(&mut config, &mut self.problems_before_status_hide, value)
+                config.show_status_bar = value.unwrap_or(!config.show_status_bar);
             }
             Action::ForceQuit => self.finish(Pending::Quit, ctx),
             Action::Quit => self.request(Pending::Quit, ctx),
             Action::LineNumbers => config.line_numbers = !config.line_numbers,
             Action::SetNumbers(enabled) => config.line_numbers = enabled,
+            Action::ToggleVim => {
+                return self.action(Action::SetVim(config.editor_mode != "vim"), ctx);
+            }
             Action::SetVim(enabled) => {
                 config.editor_mode = if enabled { "vim" } else { "standard" }.into()
             }
@@ -491,10 +555,50 @@ impl Texterm {
         }
     }
 
+    /// Fecha a barra de busca; Ctrl+F3 ainda procura o mesmo.
+    pub(super) fn close_find(&mut self) {
+        if let Some(find) = self.find.take() {
+            self.last_find = find.query().to_owned();
+        }
+    }
+
+    /// O problema seguinte, na ordem da lista, a partir do cursor.
+    fn next_problem(&mut self, back: bool, ctx: &Context) {
+        let main = self.build_path();
+        let buffer = self.active();
+        let here = (buffer.line() + 1, buffer.column() + 1);
+        let place = |d: &Diagnostic| (d.line, d.column);
+        let is_here = |d: &&Diagnostic| {
+            d.target(main.as_deref())
+                .is_none_or(|path| Some(&path) == buffer.path.as_ref())
+        };
+        let own = self.issues.iter().filter(is_here);
+        let next = if back {
+            own.clone()
+                .filter(|d| place(d) < here)
+                .max_by_key(|d| place(d))
+        } else {
+            own.clone()
+                .filter(|d| place(d) > here)
+                .min_by_key(|d| place(d))
+        };
+        // Sem outro neste arquivo, vai para o de outro, ou dá a volta.
+        let other = self.issues.iter().find(|d| !is_here(d));
+        let around = if back {
+            own.max_by_key(|d| place(d))
+        } else {
+            own.min_by_key(|d| place(d))
+        };
+        match next.or(other).or(around).cloned() {
+            Some(problem) => self.go_to_problem(&problem, ctx),
+            None => self.build_status = Some(tr("No problems").into()),
+        }
+    }
+
     pub(super) fn inline_ready(&self, ctx: &Context) -> bool {
         self.diffs.active.is_none()
-            && self.loaded.ai
-            && self.config.ai_enabled
+            && self.config.has(Module::Ai)
+            && self.config.has(Module::Ai)
             && self.config.ghost_text_enabled
             && self.active().kind == BufferKind::Document
             && (if self.config.editor_mode == "vim" {
@@ -536,6 +640,8 @@ impl Texterm {
                         Some(Action::Git) if self.info == Some(Action::Git) => {
                             *key == Key::F10 || chord && *key == Key::G
                         }
+                        // F1 a F4 não escrevem nada: valem em qualquer campo.
+                        Some(Action::Hide(_)) => !settings,
                         _ => false,
                     };
                     if !close {
@@ -543,12 +649,13 @@ impl Texterm {
                     }
                 }
                 match action {
-                    // Settings edits a draft of the config, so F4 waits until it closes.
-                    Some(Action::ToggleTabs) if settings => true,
+                    // Os ajustes editam um rascunho: as teclas esperam que fechem.
+                    Some(Action::ToggleTabs | Action::Hide(_)) if settings => true,
                     Some(
                         action @ (Action::Ai
                         | Action::Git
                         | Action::Cheatsheets
+                        | Action::Hide(_)
                         | Action::ToggleTabs),
                     ) => {
                         if first_pass {
@@ -716,7 +823,7 @@ impl Texterm {
             })
         {
             if self.find.is_some() && ui::Find::had_focus(ctx) {
-                self.find = None;
+                self.close_find();
                 self.focus_editor = true;
             }
             return true;
@@ -919,7 +1026,11 @@ impl Texterm {
             return Continue(consumed);
         }
         let vim = self.config.editor_mode == "vim";
-        let shortcut = self.shortcut(event);
+        // Com o menu de sugestões aberto, Ctrl+N e Ctrl+P andam nele.
+        let is_menu_key = self.completion.is_some()
+            && matches!(event, Event::Key { key: Key::N | Key::P, modifiers, .. }
+                if modifiers.ctrl && !modifiers.shift && !modifiers.alt);
+        let shortcut = self.shortcut(event).filter(|_| !is_menu_key);
         if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
             if self.inline_ready(ctx)
                 && let Some(copilot) = &mut self.copilot
@@ -965,7 +1076,9 @@ impl Texterm {
             copilot.dismiss();
         }
         if let Some(action) = shortcut
-            && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
+            && (!action.formatting() || focused && (!vim || self.vim.allows_formatting())
+                // Comentar e recuar valem também no modo Normal do Vim.
+                || focused && matches!(action, Action::Comment | Action::SmartIndent))
             && (focused
                 || !matches!(
                     action,
@@ -978,6 +1091,9 @@ impl Texterm {
                         | Action::MoveDown
                         | Action::DuplicateLine
                         | Action::DeleteLine
+                        | Action::SelectLine
+                        | Action::Indent(_)
+                        | Action::Complete
                         | Action::PasteImage
                 ))
         {
@@ -1015,7 +1131,7 @@ impl Texterm {
                 }
             )
         {
-            self.find = None;
+            self.close_find();
             self.focus_editor = true;
             return Continue(true);
         }
@@ -1112,7 +1228,7 @@ impl Texterm {
         }
         let inserting = !vim || self.vim.mode == VimMode::Insert;
         if inserting
-            && (self.config.snippets_enabled || self.tabstops.is_some())
+            && (self.config.has(Module::Snippets) || self.tabstops.is_some())
             && self.active().kind == BufferKind::Document
             && let Event::Key {
                 key: Key::Tab,
@@ -1163,7 +1279,7 @@ impl Texterm {
                 consumed = true;
                 self.reveal_cursor = true;
                 if inserting
-                    && self.config.snippets_enabled
+                    && self.config.has(Module::Autocomplete)
                     && matches!(
                         event,
                         Event::Text(_)
@@ -1235,7 +1351,7 @@ impl Texterm {
             }
             return true;
         }
-        if !self.config.snippets_enabled {
+        if !self.config.has(Module::Snippets) {
             return false;
         }
         let Some(stops) = self.snippets.expand(buffer, false) else {

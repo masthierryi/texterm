@@ -57,7 +57,6 @@ impl Texterm {
             &self.strings,
             &config,
             &self.bindings,
-            self.loaded,
             self.git.as_ref().and_then(|git| git.sync_reason(&access)),
             self.build.is_some(),
             self.show_pdf,
@@ -394,31 +393,12 @@ impl Texterm {
     pub(super) fn chrome(&self, ui: &Ui) {
         let ctx = ui.ctx();
         let rect = ctx.viewport_rect();
-        ui::window_controls::show(ui, &self.config, &self.strings);
+        ui::window_controls::show(ui, &self.seen_config(), &self.strings);
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
         if let Some((_, icon)) = resize_zone(rect, pos) {
             ctx.set_cursor_icon(icon);
         }
-    }
-}
-
-pub(super) fn set_status_visibility(
-    config: &mut Config,
-    saved_problems: &mut Option<bool>,
-    value: Option<bool>,
-) {
-    let show = value.unwrap_or(!config.show_status_bar);
-    if show != config.show_status_bar {
-        if show {
-            if let Some(open) = saved_problems.take() {
-                config.show_problems_panel = open;
-            }
-        } else {
-            *saved_problems = Some(config.show_problems_panel);
-            config.show_problems_panel = false;
-        }
-        config.show_status_bar = show;
     }
 }

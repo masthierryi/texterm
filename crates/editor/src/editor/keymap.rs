@@ -5,7 +5,12 @@ use std::ops::Range;
 use super::buffer::BufferKind;
 pub use super::vim::{VimKeyHandler, VimMode};
 use super::{buffer::DocumentBuffer, syntax::Style};
-use crate::{config::Config, format::Format, i18n::Strings};
+use crate::{
+    config::Config,
+    format::Format,
+    i18n::Strings,
+    modules::{Module, Modules},
+};
 
 /// The windows of the Insert menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +31,8 @@ pub enum Action {
     InlineAccept,
     SetMain,
     ClearMain,
+    New,
+    ReopenClosed,
     Save,
     Open,
     Compile,
@@ -58,7 +65,10 @@ pub enum Action {
     Wrap,
     Tree,
     Problems,
-    EnableSnippets,
+    SpellCheck,
+    GrammarCheck,
+    /// F1 a F4: esconde o que `config.hide_keys` diz.
+    Hide(u8),
     Guide,
     About,
     PdfRef,
@@ -69,10 +79,23 @@ pub enum Action {
     CleanAuxRebuild,
     SnippetRef,
     Quick,
+    Palette,
     ToggleFold,
     FoldAll,
     UnfoldAll,
     Find,
+    Replace,
+    /// `true` anda para trás.
+    FindNext(bool),
+    NextProblem(bool),
+    /// `true` tira o recuo.
+    Indent(bool),
+    SelectLine,
+    Complete,
+    /// 1 e -1 mudam o tamanho do texto; 0 volta ao de fábrica.
+    Zoom(i8),
+    JumpToPdf,
+    ToggleVim,
     MoveUp,
     MoveDown,
     DuplicateLine,
@@ -105,6 +128,11 @@ pub const COMMANDS: &[Action] = &[
     Action::CompileOnSave,
     Action::SetMain,
     Action::ClearMain,
+    Action::JumpToPdf,
+    Action::NextProblem(false),
+    Action::NextProblem(true),
+    Action::New,
+    Action::ReopenClosed,
     Action::Save,
     Action::SaveAs,
     Action::AutoSave,
@@ -118,7 +146,18 @@ pub const COMMANDS: &[Action] = &[
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
     Action::Find,
+    Action::Replace,
+    Action::FindNext(false),
+    Action::FindNext(true),
     Action::GoToLine,
+    Action::SelectLine,
+    Action::Indent(false),
+    Action::Indent(true),
+    Action::Complete,
+    Action::Zoom(1),
+    Action::Zoom(-1),
+    Action::Zoom(0),
+    Action::ToggleVim,
     Action::DuplicateLine,
     Action::DeleteLine,
     Action::Undo,
@@ -151,7 +190,12 @@ pub const COMMANDS: &[Action] = &[
     Action::Themes,
     Action::Recipes,
     Action::Snippets,
-    Action::EnableSnippets,
+    Action::SpellCheck,
+    Action::GrammarCheck,
+    Action::Hide(0),
+    Action::Hide(1),
+    Action::Hide(2),
+    Action::Hide(3),
     Action::Keybinds,
     Action::KeyRef,
     Action::SnippetRef,
@@ -176,6 +220,23 @@ impl Action {
             Self::InlineAccept => &strings.ai_accept,
             Self::SetMain => &strings.set_main,
             Self::ClearMain => &strings.clear_main,
+            Self::New => "New document",
+            Self::ReopenClosed => "Reopen the closed tab",
+            Self::Palette => "Command palette",
+            Self::Replace => "Replace...",
+            Self::FindNext(false) => "Find next",
+            Self::FindNext(true) => "Find previous",
+            Self::NextProblem(false) => "Next problem",
+            Self::NextProblem(true) => "Previous problem",
+            Self::Indent(false) => "Indent the lines",
+            Self::Indent(true) => "Unindent the lines",
+            Self::SelectLine => "Select the line",
+            Self::Complete => "Show suggestions",
+            Self::Zoom(1) => "Larger text",
+            Self::Zoom(0) => "Text size as it came",
+            Self::Zoom(_) => "Smaller text",
+            Self::JumpToPdf => "Show in the PDF",
+            Self::ToggleVim => "Vim mode",
             Self::Save => &strings.save,
             Self::Open => &strings.open,
             Self::Compile => &strings.compile,
@@ -208,7 +269,12 @@ impl Action {
             Self::Wrap => &strings.wrap,
             Self::Tree => &strings.tree,
             Self::Problems => &strings.problems,
-            Self::EnableSnippets => &strings.enable_snippets,
+            Self::SpellCheck => "Spell check",
+            Self::GrammarCheck => "Grammar check",
+            Self::Hide(0) => "Hide what is on the left",
+            Self::Hide(1) => "Hide what is at the bottom",
+            Self::Hide(2) => "Hide what is at the top",
+            Self::Hide(_) => "Hide what is on the right",
             Self::Guide => &strings.guide,
             Self::About => &strings.about,
             Self::DraftRun => &strings.draft_run,
@@ -251,6 +317,35 @@ impl Action {
         }
     }
 
+    /// O módulo sem o qual o comando não existe. Menus, botões, paleta de
+    /// comandos e atalhos escondem o que dorme.
+    fn module(self) -> Option<Module> {
+        Some(match self {
+            Self::Tool(Tool::Symbols) => Module::Symbols,
+            Self::Tool(Tool::Equation) => Module::Equations,
+            Self::Tool(Tool::Table) => Module::Tables,
+            Self::Tool(Tool::References) => Module::References,
+            Self::Tool(Tool::Templates) => Module::Templates,
+            Self::Ai | Self::InlineTrigger | Self::InlineAccept => Module::Ai,
+            Self::Git => Module::Git,
+            Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
+            Self::TogglePdf | Self::PdfWindow | Self::PdfRef | Self::JumpToPdf => Module::Pdf,
+            Self::Complete => Module::Autocomplete,
+            Self::LiveStrip | Self::TogglePreview | Self::ToggleRender => Module::Fast,
+            Self::Snippets | Self::SnippetRef => Module::Snippets,
+            Self::SaveVersion | Self::VersionHistory => Module::History,
+            Self::PasteImage => Module::Images,
+            Self::ToggleFold | Self::FoldAll | Self::UnfoldAll => Module::Folding,
+            Self::SpellCheck => Module::Spelling,
+            Self::GrammarCheck => Module::Grammar,
+            _ => return None,
+        })
+    }
+
+    pub fn is_awake(self, modules: Modules) -> bool {
+        self.module().is_none_or(|module| modules.has(module))
+    }
+
     /// Whether it does anything in a document of this format. Menus and
     /// buttons show the others disabled.
     pub fn fits(self, format: Format) -> bool {
@@ -267,7 +362,6 @@ impl Action {
             | Self::Italic
             | Self::Comment
             | Self::PasteImage
-            | Self::EnableSnippets
             | Self::Tool(Tool::Symbols | Tool::Equation | Tool::Table | Tool::References) => {
                 format != Format::Plain
             }
@@ -1117,7 +1211,7 @@ mod tests {
     }
     #[test]
     fn repeated_history_shortcuts() {
-        let keys = crate::keybinds::Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = crate::keybinds::Bindings::parse(crate::keybinds::template()).unwrap();
         let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         for s in ["ç", "ã", "é", "🙂"] {
             b.replace(b.len()..b.len(), s);
@@ -1263,7 +1357,7 @@ mod tests {
         assert_eq!(b.rope().to_string(), "\nbeta");
         b.undo();
         assert_eq!(b.rope().to_string(), "alpha\nbeta");
-        config.snippets_enabled = false;
+        config.modules.set(Module::Snippets, false);
         vim.mode = VimMode::Visual;
         vim.handle(&tab, &mut b, &config);
         assert!(b.rope().to_string().starts_with("    alpha"));

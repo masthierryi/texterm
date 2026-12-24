@@ -280,7 +280,7 @@ pub fn recipe_menu(
                             return;
                         }
                     }
-                    let is_auto = c.active_recipe == crate::config::AUTO_RECIPE;
+                    let is_auto = c.active_recipe == crate::recipes::AUTO_RECIPE;
                     let automatic = super::widgets::option_row(
                         ui,
                         "Automatic",
@@ -292,7 +292,7 @@ pub fn recipe_menu(
                         "Reads the document to choose the engine and the bibliography program.",
                     ));
                     if automatic.clicked() {
-                        recipe = Some(Way::Recipe(crate::config::AUTO_RECIPE.into()));
+                        recipe = Some(Way::Recipe(crate::recipes::AUTO_RECIPE.into()));
                         ui.close();
                     }
                     let current = c.recipe_label();
@@ -529,7 +529,7 @@ pub fn actions(
 
 #[test]
 fn stop_matches_armed_compile_and_arrow_at_800() {
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     for style in ["tui", "modern_gui"] {
         let c = Config {
             ui_style: style.into(),
@@ -569,7 +569,7 @@ fn dropup_runs_once_above_the_status_bar() {
     let ctx = Context::default();
     let c = Config::default();
     let s = Strings::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     let frame = |events| {
         let mut selected = None;
         let mut output = ctx.run_ui(

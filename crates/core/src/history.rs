@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::modules::Module;
+
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -132,7 +134,7 @@ impl Sessions {
         root: Option<&Path>,
         config: &crate::config::Config,
     ) {
-        let Some(root) = root.filter(|_| config.history_enabled) else {
+        let Some(root) = root.filter(|_| config.has(Module::History)) else {
             self.active = None;
             return;
         };
@@ -195,57 +197,6 @@ impl History {
         let id = sha256_hex(utf8(&root)?.as_bytes());
         let dir = cache.join("history").join(id);
         Ok(Self { root, dir })
-    }
-
-    // Legacy and current histories may both contain snapshots of the same project.
-    pub fn migrate_from(source: &Path, destination: &Path) -> io::Result<()> {
-        if !source.try_exists()? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let legacy = Self {
-                root: PathBuf::new(),
-                dir: entry.path(),
-            };
-            let current = Self {
-                root: PathBuf::new(),
-                dir: destination.join(entry.file_name()),
-            };
-            let _lock = current.writer_lock()?;
-            let mut versions = current.snapshots()?;
-            let incoming = legacy.snapshots()?;
-            crate::files::copy_missing(&legacy.dir.join("blobs"), &current.dir.join("blobs"))?;
-            if versions.is_empty() {
-                current.publish(&incoming)?;
-                continue;
-            }
-            let previous_len = versions.len();
-            for version in incoming {
-                if versions.iter().any(|v| {
-                    v.timestamp == version.timestamp
-                        && v.trigger == version.trigger
-                        && v.label == version.label
-                        && v.pinned == version.pinned
-                        && v.files == version.files
-                }) {
-                    continue;
-                }
-                versions.push(version);
-            }
-            if versions.len() == previous_len {
-                continue;
-            }
-            versions.sort_by_key(|v| v.timestamp);
-            for (i, v) in versions.iter_mut().enumerate() {
-                v.id = i as u64 + 1;
-            }
-            current.publish(&versions)?;
-        }
-        Ok(())
     }
 
     pub fn snapshots(&self) -> io::Result<Vec<Snapshot>> {
@@ -685,32 +636,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn merges_both_histories_without_losing_labels_or_blobs() {
-        let (tmp, history) = fixture();
-        let legacy = History::in_cache(&history.root, &tmp.path().join("legacy")).unwrap();
-        let file = history.root.join("main.tex");
-        fs::write(&file, "first").unwrap();
-        legacy
-            .snapshot(Trigger::Checkpoint, Some("old".into()), true)
-            .unwrap();
-        fs::write(&file, "second").unwrap();
-        history
-            .snapshot(Trigger::Checkpoint, Some("new".into()), true)
-            .unwrap();
-        for _ in 0..2 {
-            History::migrate_from(legacy.dir.parent().unwrap(), history.dir.parent().unwrap())
-                .unwrap();
-        }
-        let versions = history.snapshots().unwrap();
-        assert_eq!(versions.len(), 2);
-        let old = versions
-            .iter()
-            .find(|v| v.label.as_deref() == Some("old"))
-            .unwrap();
-        assert_eq!(history.contents(old, "main.tex").unwrap(), "first");
-        assert!(old.pinned);
-    }
     #[test]
     fn paths_have_one_app_directory() {
         let (_tmp, h) = fixture();

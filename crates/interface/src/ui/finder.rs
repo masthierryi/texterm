@@ -90,7 +90,10 @@ impl Finder {
             .clone()
             .map(|path| Entry::new(None, name(path), String::new(), Goal::File(path.clone())))
             .collect();
-        entries.extend(COMMANDS.iter().map(|&action| {
+        let awake = COMMANDS
+            .iter()
+            .filter(|action| action.is_awake(crate::modules::awake()));
+        entries.extend(awake.map(|&action| {
             let label = crate::i18n::tr(action.label(s)).to_owned();
             let chord = keys.chord(action).to_owned();
             Entry::new(Some('>'), label, chord, Goal::Command(action))
@@ -116,7 +119,7 @@ impl Finder {
             });
             let mut places = Vec::new();
             for (path, text) in open.chain(closed) {
-                let format = path.as_deref().map_or(Format::Latex, Format::of);
+                let format = path.as_deref().map_or_else(Format::untitled, Format::of);
                 for (line, kind, title) in landmarks(format, &text) {
                     let filter = match kind {
                         Landmark::Section => '#',
@@ -142,9 +145,9 @@ impl Finder {
         finder
     }
 
-    /// Opens it ready to receive the number of a line.
-    pub fn ask_line(&mut self) {
-        self.query = ":".into();
+    /// Abre já filtrado: `:` espera o número de uma linha, `>` um comando.
+    pub fn filter(&mut self, sign: &str) {
+        self.query = sign.into();
         self.search();
     }
 
@@ -329,7 +332,7 @@ mod tests {
             BufferKind::Document,
             text,
         )];
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let s = Strings::default();
         for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
             let config = Config {

@@ -1,9 +1,13 @@
 use super::build_state::{self, Publication, Sidecar};
 use super::diagnostics;
-use crate::config::{CompileStep, Config, RecipeOption};
 use crate::editor::linter::Diagnostic;
 use crate::files::{folders::project_hash, sha256_hex};
 use crate::format::Format;
+use crate::{
+    config::Config,
+    modules::Module,
+    recipes::{CompileStep, RecipeOption},
+};
 mod bibliography;
 mod distribution;
 use distribution::{Packages, Tools};
@@ -1051,8 +1055,7 @@ fn build(
     if clean {
         job.mode = BuildMode::Full;
     }
-    let options = &config.selected_recipe().options;
-    if options.contains(&RecipeOption::Draft) {
+    if config.selected_recipe().option == Some(RecipeOption::Draft) {
         job.mode = BuildMode::Draft;
     }
     // Recipes are of LaTeX: the other formats have one program each.
@@ -1127,10 +1130,7 @@ fn run_steps(
     if format != Format::Latex {
         return markup::build(format, cache, config, emit, control);
     }
-    let optimized = config
-        .selected_recipe()
-        .options
-        .contains(&RecipeOption::Optimized);
+    let optimized = config.selected_recipe().option == Some(RecipeOption::Optimized);
     let mut format_used = None;
     let mut rejected_format = None;
     let full = cache.mode == BuildMode::Full;
@@ -1147,7 +1147,10 @@ fn run_steps(
         .iter()
         .any(|step| engine(step) || matches!(program(step).as_str(), "latexmk" | "tectonic"))
     {
-        preamble::prepare_inputs(cache, full && config.tikz_externalize)?
+        preamble::prepare_inputs(
+            cache,
+            full && config.tikz_externalize && config.has(Module::Tikz),
+        )?
     } else {
         preamble::Inputs::default()
     };
@@ -1584,6 +1587,7 @@ fn placeholders_preserve_spaces() {
 fn failed_recipe_halts_and_reports_progress() {
     let tmp = tempfile::tempdir().unwrap();
     let mut c = Config::default();
+    c.active_recipe = c.recipes[0].name.clone();
     let step = CompileStep {
         program: "rustc".into(),
         args: vec!["--version".into()],
@@ -1632,9 +1636,10 @@ fn failed_recipe_halts_and_reports_progress() {
 
 #[test]
 fn quoted_recipe_keeps_expanded_filenames_in_one_argument() {
-    let recipes = crate::config::parse_recipes(
-        r#"[recipes]
-"Test" = ["lualatex '-jobname=My Book' %DOC%","biber %DOC_NO_EXT%"]
+    let recipes = crate::recipes::parse_recipes(
+        r#"[test]
+name = "Test"
+steps = ["lualatex '-jobname=My Book' %DOC%", "biber %DOC_NO_EXT%"]
 "#,
     )
     .unwrap();
@@ -1688,7 +1693,7 @@ fn draft_command_and_cache_flags_keep_paths_intact() {
         root: Some("book".into()),
         mode: BuildMode::Draft,
     };
-    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
     step.args.insert(0, "--output-directory=outside".into());
     let cmd = arguments(
         &step,
@@ -1740,7 +1745,7 @@ fn format_arguments_preload_latex_and_use_the_cached_stem() {
         mode: BuildMode::Full,
     };
     let input = cache.directory.join("preamble_abc.tex");
-    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
     for engine in ["pdflatex", "lualatex", "xelatex"] {
         step.program = format!("TeX Live/{engine}.exe");
         let dump = dump_command(&cache, &step, "preamble_abc", &input);
@@ -1791,7 +1796,7 @@ fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
     .unwrap();
     assert!(preamble::prepare_inputs(&cache, true).unwrap().tikz);
     assert!(!preamble::prepare_inputs(&cache, false).unwrap().tikz);
-    let mut step = crate::config::recipe_presets()[0].steps[0].clone();
+    let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
     step.args.push("-shell-escape".into());
     let hook = tikz_hook(&cache, &step).unwrap();
     assert!(cache.directory.join("tikz").is_dir());

@@ -25,7 +25,6 @@ struct Workspace {
     image_default_width: String,
     image_include_caption: bool,
     image_include_label: bool,
-    snippets_enabled: bool,
     main_tex: Option<PathBuf>,
     manual_main_tex: Option<PathBuf>,
 }
@@ -52,7 +51,6 @@ impl Workspace {
             image_default_width: c.image_default_width.clone(),
             image_include_caption: c.image_include_caption,
             image_include_label: c.image_include_label,
-            snippets_enabled: c.snippets_enabled,
             main_tex,
             manual_main_tex: None,
         }
@@ -73,7 +71,6 @@ impl Workspace {
         c.image_default_width = self.image_default_width.clone();
         c.image_include_caption = self.image_include_caption;
         c.image_include_label = self.image_include_label;
-        c.snippets_enabled = self.snippets_enabled;
         c.project_tree_width = c.project_tree_width.clamp(160., 560.);
     }
 }
@@ -113,7 +110,7 @@ pub fn tex(p: &Path) -> bool {
 /// Anything that compiles to a PDF.
 pub fn compiles(p: &Path) -> bool {
     let format = Format::of(p);
-    tex(p) || format != Format::Latex && format.compiles()
+    format.compiles() && (format != Format::Latex || tex(p))
 }
 /// The document that `path`, which is not LaTeX, belongs to: the main file
 /// that the person chose when it has the same format, or itself.
@@ -734,7 +731,7 @@ fn workspace_roundtrip_isolated_by_root() {
     let mut project = Project::open(root.clone()).unwrap();
     let config = Config {
         project_tree_width: 415.,
-        show_project_tree: true,
+        show_project_tree: false,
         hide_build_files: true,
         word_wrap: true,
         ..Config::default()
@@ -748,7 +745,7 @@ fn workspace_roundtrip_isolated_by_root() {
         .unwrap()
         .restore_from(&mut restored, &path)
         .unwrap();
-    assert!(!restored.show_project_tree);
+    assert!(restored.show_project_tree);
     let mut reopened = Project::open(root).unwrap();
     reopened.restore_from(&mut restored, &path).unwrap();
     assert_eq!(reopened.main_tex, Some(main));
@@ -757,7 +754,7 @@ fn workspace_roundtrip_isolated_by_root() {
     assert_eq!(restored, Config::default());
     restored.remember_project_state = false;
     reopened.restore_from(&mut restored, &path).unwrap();
-    assert!(!restored.show_project_tree);
+    assert!(restored.show_project_tree);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Resizing and placing the frameless window.
 use super::*;
 use crate::i18n::tr;
+use crate::panels::Panel;
 
 pub(super) fn apply_window_level(ctx: &Context, pinned: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if pinned {
@@ -278,15 +279,13 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
                 } else {
                     // Preserve the defaults for standalone documents.
                     let mut c = self.config.clone();
-                    match drag.initial.pane {
-                        Pane::Tree => {
-                            c.project_tree_width = self.project.splits.tree_width.take().unwrap()
-                        }
-                        Pane::Problems => {
-                            c.problems_panel_height =
-                                self.project.splits.problems_height.take().unwrap()
-                        }
-                        _ => {}
+                    let splits = &mut self.project.splits;
+                    let (tree, problems) = (Panel::Tree as usize, Panel::Problems as usize);
+                    if splits.columns[tree] > 0. {
+                        c.project_tree_width = std::mem::take(&mut splits.columns[tree]);
+                    }
+                    if splits.rows[problems] > 0. {
+                        c.problems_panel_height = std::mem::take(&mut splits.rows[problems]);
                     }
                     if c != self.config {
                         self.persist(c, ctx);

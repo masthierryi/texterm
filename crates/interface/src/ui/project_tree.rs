@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+use crate::modules::Module;
 use crate::{
     i18n::Strings,
     project::{Operation, Project},
@@ -624,7 +625,7 @@ impl Tree {
         }
         self.drop_on(&header, root, &mut request);
         header.context_menu(|ui| {
-            if c.collab_enabled
+            if c.has(Module::Collab)
                 && !self.hosting
                 && ui.button(tr("Initialize collaborative session")).clicked()
             {

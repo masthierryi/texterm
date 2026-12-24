@@ -343,7 +343,10 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     assert_eq!(k("blob"), Kind::Other);
     assert_eq!(kind(Path::new("x.aux"), false, false, true), Kind::Build);
     assert_eq!(kind(Path::new("img"), true, true, false), Kind::FolderOpen);
-    let tui = Config::default();
+    let tui = Config {
+        ui_style: super::styles::TUI.into(),
+        ..Config::default()
+    };
     assert_eq!(resolve(&tui), IconStyle::Ascii);
     let modern = Config {
         ui_style: super::styles::MODERN.into(),

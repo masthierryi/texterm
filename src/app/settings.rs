@@ -1,5 +1,6 @@
 //! Applying, saving and reloading settings.
 use super::*;
+use crate::modules::Modules;
 
 impl Texterm {
     pub(super) fn set_config(&mut self, mut config: Config, ctx: &Context) {
@@ -14,11 +15,6 @@ impl Texterm {
             )
         {
             ui::styles::backdrop::apply(&config);
-        }
-        if (config.spell_check, &config.spell_languages)
-            != (self.config.spell_check, &self.config.spell_languages)
-        {
-            self.spelling.reload();
         }
         if config.language != self.config.language {
             self.fast_preview = Default::default();
@@ -39,10 +35,11 @@ impl Texterm {
             self.buffers[self.active].selection = None;
             self.focus_editor = true;
         }
-        config.inline_preview &= self.loaded.fast;
-        if !config.modules().git && self.info == Some(Action::Git) {
-            self.info = None;
+        if self.collaboration.running() || self.collaboration.guest() {
+            // Uma sessão aberta tem outras pessoas dentro: termina antes.
+            config.modules.set(Module::Collab, true);
         }
+        config.inline_preview &= config.has(Module::Fast);
         if config.inline_preview && !self.config.inline_preview {
             self.show_pdf = false;
             self.focus_editor = true;
@@ -50,9 +47,7 @@ impl Texterm {
         if config.editor_mode != "vim" {
             config.editor_mode = "standard".into();
         }
-        if self.config.editor_mode != config.editor_mode
-            || self.config.snippets_enabled && !config.snippets_enabled
-        {
+        if self.config.editor_mode != config.editor_mode {
             self.completion = None;
             self.tabstops = None;
             self.buffers[self.active].snippet_session = Default::default();
@@ -78,8 +73,69 @@ impl Texterm {
                 chat.set_model(&config.ai_model, &self.strings);
             }
         }
-        self.config = config;
+        let old = std::mem::replace(&mut self.config, config);
+        if old.modules != self.config.modules {
+            self.wake_modules(old.modules);
+        }
+        if old.spell_languages != self.config.spell_languages {
+            self.spelling.reload();
+        }
         ctx.request_repaint();
+    }
+
+    /// Acorda e adormece o que mudou. Soltar o valor de um serviço encerra as
+    /// suas threads e vigias e devolve a memória; o valor novo nasce vazio e
+    /// só trabalha no primeiro uso.
+    fn wake_modules(&mut self, old: Modules) {
+        fn keep<T: Default>(service: &mut Option<T>, is_awake: bool) {
+            if is_awake {
+                service.get_or_insert_with(T::default);
+            } else {
+                *service = None;
+            }
+        }
+        let new = self.config.modules;
+        let changed = |module| old.has(module) != new.has(module);
+        crate::modules::publish(new);
+        keep(&mut self.git, new.has(Module::Git));
+        keep(&mut self.chat, new.has(Module::Ai));
+        keep(&mut self.copilot, new.has(Module::Ai));
+        keep(&mut self.pdf, new.has(Module::Pdf));
+        if !new.has(Module::Pdf) {
+            (self.show_pdf, self.sync_index) = (false, None);
+            self.pdf_window = Default::default();
+        }
+        if !new.has(Module::Fast) {
+            (self.fast_preview, self.live_strip) = (None, Default::default());
+        }
+        if !new.has(Module::Autocomplete) {
+            self.completion = None;
+        }
+        if !new.has(Module::Snippets) {
+            self.tabstops = None;
+            self.buffers[self.active].snippet_session = Default::default();
+        }
+        if !new.has(Module::References) && !new.has(Module::Autocomplete) {
+            self.tools = Default::default();
+        }
+        if changed(Module::Folding) {
+            self.buffers
+                .iter_mut()
+                .for_each(|buffer| buffer.collapsed.clear());
+        }
+        if changed(Module::Spelling) || changed(Module::Grammar) {
+            self.spelling.reload();
+        }
+        let formats = crate::modules::FORMATS;
+        if changed(Module::Linter) || formats.into_iter().any(changed) {
+            (self.analyzer, self.live) = Default::default();
+            self.layout_cache = Default::default();
+            self.issues_revision = Default::default();
+        }
+        // A janela aberta era de um módulo que dormiu.
+        if self.info.is_some_and(|action| !action.is_awake(new)) {
+            self.info = None;
+        }
     }
 
     pub(super) fn persist(&mut self, mut config: Config, ctx: &Context) {
@@ -107,9 +163,9 @@ impl Texterm {
             .as_ref()
             .is_some_and(|watch| watch.changed())
         {
-            let path = config::recipes_path();
+            let path = crate::recipes::recipes_path();
             match fs::read_to_string(&path)
-                .and_then(|text| Ok((config::parse_recipes(&text)?, text)))
+                .and_then(|text| Ok((crate::recipes::parse_recipes(&text)?, text)))
             {
                 Ok((recipes, text)) => {
                     self.config.install_recipes(recipes.clone());
@@ -163,6 +219,7 @@ impl Texterm {
         {
             match Bindings::parse(&text) {
                 Ok(bindings) => {
+                    self.notices = shortcut_problems(&bindings).or(self.notices.take());
                     self.bindings = bindings;
                     if let Some(b) = self
                         .buffers
@@ -191,7 +248,7 @@ impl Texterm {
     }
 
     pub(super) fn collaboration_settings(&mut self) {
-        self.settings_tab = ui::settings_modal::COLLABORATION_TAB;
+        self.settings_tab = ui::settings_modal::Tab::Collaboration;
         self.settings = Some(self.config.clone());
     }
 }

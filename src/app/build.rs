@@ -51,7 +51,7 @@ impl Texterm {
             self.collaboration
                 .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
             if self.collaboration.request_compile() {
-                self.show_pdf = self.loaded.pdf;
+                self.show_pdf = self.config.has(Module::Pdf);
                 return;
             }
         }
@@ -139,7 +139,7 @@ impl Texterm {
         if self
             .git
             .as_ref()
-            .is_some_and(|g| self.config.modules().git && g.blocks_build())
+            .is_some_and(|g| self.config.has(Module::Git) && g.blocks_build())
         {
             self.build_error(
                 path,
@@ -192,7 +192,7 @@ impl Texterm {
             self.persist(config, ctx);
         }
         let mut job = self.config.clone();
-        let is_auto = job.active_recipe == config::AUTO_RECIPE;
+        let is_auto = job.active_recipe == crate::recipes::AUTO_RECIPE;
         if is_latex {
             crate::compiler::detect::settle(&mut job, &path);
         }
@@ -304,13 +304,13 @@ impl Texterm {
                         }
                         self.sync_index = None;
                         if !finished.automatic {
-                            self.show_pdf = self.loaded.pdf
+                            self.show_pdf = self.config.has(Module::Pdf)
                                 && (!self.is_fast()
                                     || (!self.config.enable_viewer_tabs && self.show_pdf));
                         }
                     } else {
                         if !finished.automatic {
-                            self.problems_before_status_hide = None;
+                            self.reveal(crate::panels::Panel::Problems);
                             self.config.show_problems_panel = true;
                             self.compiler_tab = true;
                         }
