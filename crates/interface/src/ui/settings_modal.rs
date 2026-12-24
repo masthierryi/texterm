@@ -5,7 +5,7 @@ mod tests;
 
 pub(super) use modules_page::module_toggle;
 
-use crate::i18n::tr;
+use crate::i18n::{message, tr};
 use crate::{
     config::{Config, GitMode, PinIndicator, WindowBackdrop},
     i18n::Strings,
@@ -499,8 +499,7 @@ fn languages() -> Vec<(String, String)> {
 fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
     match id {
         super::styles::TUI => &s.style_tui,
-        super::styles::MODERN => &s.style_modern,
-        _ => id,
+        _ => super::styles::look(id).map_or(id, |look| look.name),
     }
 }
 
@@ -1111,11 +1110,13 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &s.ui_style,
             &mut c.ui_style,
             &items,
-            items.iter().position(|(v, _)| v == "tui"),
-            |i| match items[i].0.as_str() {
-                "tui" => "Square borders and compact monospace controls.".into(),
-                "modern_gui" => "Rounded controls and spacious graphical panels.".into(),
-                _ => format!("Apply the {} interface style.", items[i].1),
+            items.iter().position(|(v, _)| v == super::styles::MODERN),
+            |i| match super::styles::look(&items[i].0) {
+                Some(look) => tr(look.about).into(),
+                None if items[i].0 == super::styles::TUI => {
+                    tr("Square borders and compact monospace controls").into()
+                }
+                None => message("Apply the {style} interface style.", "style", items[i].1),
             },
         );
         if c.ui_style != old {

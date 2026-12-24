@@ -434,7 +434,8 @@ fn collab_menu_order_and_session_items() {
         ]
     );
     assert_eq!(labels(true, true), ["Session chat", "Exit Session"]);
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),

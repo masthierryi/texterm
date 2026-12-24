@@ -175,10 +175,11 @@ fn paint_control(
     let [hover, opacity] = amounts;
     let ui_style = super::styles::active(c);
     let p = theme::palette(c);
-    let mac = c.window_controls_style == "mac";
-    // `auto`: VS Code glyphs in Modern GUI, minimal dots in TUI.
-    let symbols = c.window_controls_style == "symbols"
-        || c.window_controls_style == "auto" && !ui_style.terminal_labels();
+    let kind = match c.window_controls_style.as_str() {
+        "auto" => ui_style.window_controls(),
+        chosen => chosen,
+    };
+    let (mac, symbols) = (kind == "mac", kind == "symbols");
     let colors = if mac {
         [
             p.accent,
@@ -216,7 +217,7 @@ fn paint_control(
         let fill = if is_close {
             p.error
         } else {
-            super::styles::modern_gui::hover_fill(p)
+            super::styles::graphic::hover_fill(p)
         };
         painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
         let icon = ["pin", "minimize", "maximize", "close"][i];

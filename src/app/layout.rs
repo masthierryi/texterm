@@ -188,13 +188,10 @@ impl Texterm {
         let background =
             ui::styles::backdrop::pane_base(self.settings.as_ref().unwrap_or(&self.config));
         let style = ui::styles::active(&self.config);
-        let cards = style.layout() == ui::styles::PanelLayout::FloatingCards;
         // Thick borders must never overlap content, so they widen the inset.
-        let padding = (self.config.padding
-            + self.config.border_width
-            + if cards { style.geometry().card_gap } else { 0. })
-        .round()
-        .clamp(0., 127.) as i8;
+        let padding = (self.config.padding + self.config.border_width)
+            .round()
+            .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
@@ -231,7 +228,7 @@ impl Texterm {
                 for index in 0..=docks.len() {
                     if index == first_row && has_status {
                         egui::Panel::bottom("statusline")
-                            .show_separator_line(!cards)
+                            .show_separator_line(true)
                             .exact_size(panes.row_height)
                             .resizable(false)
                             .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
@@ -268,7 +265,7 @@ impl Texterm {
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .show_separator_line(!cards)
+                        .show_separator_line(true)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin::symmetric(inside, 0))
@@ -307,11 +304,7 @@ impl Texterm {
                 .shrink(f32::from(padding) + self.config.border_width);
             ui.painter().rect_stroke(
                 inner.expand(0.5),
-                if cards {
-                    style.button_radius(&self.config)
-                } else {
-                    0
-                },
+                0,
                 (self.config.border_width, palette.border),
                 egui::StrokeKind::Outside,
             );

@@ -4,8 +4,7 @@
 //! rows, `[x]` / `[ ]` text indicators, a solid lualine mode block and flat
 //! surfaces without shadows.
 use super::{
-    ButtonKind, Geometry, IconStyle, Marker, PanelLayout, RowLook, StyleParamSpec, TUI, TUI_SCHEMA,
-    UiStyle, outline, table,
+    ButtonKind, IconStyle, Marker, RowLook, StyleParamSpec, TUI_SCHEMA, UiStyle, outline, table,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
@@ -28,16 +27,6 @@ fn border_title(painter: &Painter, rect: Rect, p: Palette, title: &str, font: Fo
 }
 
 impl UiStyle for Tui {
-    fn id(&self) -> &str {
-        TUI
-    }
-    fn geometry(&self) -> Geometry {
-        Geometry {
-            layout: PanelLayout::DockedGrid,
-            button_radius: 0,
-            card_gap: 0.,
-        }
-    }
     fn schema(&self) -> &'static [StyleParamSpec] {
         TUI_SCHEMA
     }
@@ -266,6 +255,9 @@ impl UiStyle for Tui {
     }
     fn terminal_labels(&self) -> bool {
         true
+    }
+    fn window_controls(&self) -> &'static str {
+        "dots"
     }
     /// bufferline: a transparent bar (`theme.bg` shows through) on one rule
     /// that spans the whole width.

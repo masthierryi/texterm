@@ -44,7 +44,8 @@ pub fn invite_field(
 
 #[test]
 fn invite_visibility_keeps_unicode_text() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             ..Default::default()
@@ -191,7 +192,7 @@ pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
     egui::Frame::new()
         .fill(p.surface)
         .stroke((1., p.border))
-        .inner_margin(ui.spacing().button_padding.x + style.geometry().card_gap * 0.5)
+        .inner_margin(ui.spacing().button_padding.x)
         .corner_radius(style.button_radius(c))
 }
 

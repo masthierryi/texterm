@@ -29,6 +29,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
                     ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.;
                         module_toggle(ui, c, info.module);
                         if query(ui).is_empty() {
                             ui.add(

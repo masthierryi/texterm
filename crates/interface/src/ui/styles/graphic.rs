@@ -1,17 +1,125 @@
-//! The graphical style. The window is built like today's IntelliJ: rounded
-//! panes ("islands") over a frame of another shade, a main toolbar, bars of
-//! tool window buttons on both sides, and pills for the open tabs.
+//! Os estilos gráficos: painéis com moldura, barra de ferramentas e barras
+//! de botões dos lados. São cinco, e um só código desenha todos.
+//!
+//! Ideia central: `Look` é uma tabela de dados (fonte, raio, espaço, cores
+//! sugeridas) e `Face` diz como se pinta uma peça: botão, aba, chave, linha e
+//! moldura. As medidas e os textos são iguais em todos, então um estilo novo
+//! é uma linha em `LOOKS` e, se quiser peças próprias, um caso em `Face`.
+//!
+//! Entram a paleta do tema e o retângulo; saem formas do egui. Nenhuma cor
+//! nasce aqui: o rosa do `doll` vem do tema que ele sugere.
+//!
+//! Os desenhos são nossos: lembram o jeito de um tipo de programa, sem copiar
+//! marca, ícone nem fonte de ninguém.
 use super::{
-    ButtonKind, Geometry, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, PanelLayout,
-    RowLook, StyleParamSpec, UiStyle, table, unbracket,
+    ButtonKind, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, RowLook, StyleParamSpec,
+    UiStyle, table, unbracket,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
-    Color32, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, layers::ShapeIdx, pos2, vec2,
+    Color32, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, layers::ShapeIdx,
+    pos2, vec2,
 };
 use toml::Value;
 
-pub struct Modern;
+/// Como se pinta uma peça.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Face {
+    /// Sem relevo: só a cor de quem está sob o mouse.
+    Flat,
+    /// Macio: peças claras com uma sombra fina, chave larga, abas num trilho.
+    Soft,
+    /// Reto e compacto: aba com um traço em cima, barra de estado colorida.
+    Square,
+    /// Blocos com luz em cima e sombra embaixo, sem nenhum canto redondo.
+    Block,
+    /// Brilhante e todo redondo.
+    Candy,
+}
+
+pub struct Look {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Os temas feitos para ele, escuro e claro.
+    pub themes: Option<[&'static str; 2]>,
+    font: &'static str,
+    radius: u8,
+    gap: f32,
+    face: Face,
+}
+
+#[rustfmt::skip]
+pub static LOOKS: [Look; 5] = [
+    Look { id: MODERN, name: "Modern GUI", about: "Rounded panes over a darker frame",
+        themes: None, font: crate::ui::fonts::INTER, radius: 10, gap: 6., face: Face::Flat },
+    Look { id: "orchard", name: "Orchard", about: "Soft and airy, as the apps of a Mac",
+        themes: Some(["Orchard Dark", "Orchard Light"]), font: crate::ui::fonts::INTER, radius: 12, gap: 8., face: Face::Soft },
+    Look { id: "studio", name: "Studio", about: "Straight and compact, as a big development tool",
+        themes: Some(["Studio Dark", "Studio Light"]), font: crate::ui::fonts::INTER, radius: 2, gap: 4., face: Face::Square },
+    Look { id: "blocks", name: "Blocks", about: "Pixels and blocks, as a building game",
+        themes: Some(["Blocks Night", "Blocks Day"]), font: crate::ui::fonts::PIXEL, radius: 0, gap: 4., face: Face::Block },
+    Look { id: "doll", name: "Doll", about: "Pink, round and shiny, as a doll house",
+        themes: Some(["Doll Night", "Doll Day"]), font: crate::ui::fonts::ROUND, radius: 12, gap: 8., face: Face::Candy },
+];
+
+/// Os temas (escuro e claro) que acompanham a troca para o estilo `id`: os
+/// dele, ou os de sempre quando o tema em uso era de outro estilo. `None`
+/// mantém o que a pessoa escolheu.
+pub fn themes_for(id: &str, now: &str) -> Option<[&'static str; 2]> {
+    let is_borrowed = LOOKS
+        .iter()
+        .any(|look| look.themes.is_some_and(|t| t.contains(&now)));
+    look(id)
+        .and_then(|look| look.themes)
+        .or(is_borrowed.then_some(["One Dark", "One Light"]))
+}
+
+pub fn look(id: &str) -> Option<&'static Look> {
+    LOOKS.iter().find(|look| look.id == id)
+}
+
+pub struct Graphic(pub &'static Look);
+
+/// Luz em cima e à esquerda, sombra embaixo e à direita: a peça parece alta,
+/// ou funda quando `is_sunken`. São dois pontos, para se ver que é pixel.
+fn bevel(painter: &Painter, rect: Rect, fill: Color32, is_sunken: bool) {
+    let light = fill.lerp_to_gamma(Color32::WHITE, 0.32);
+    let dark = fill.lerp_to_gamma(Color32::BLACK, 0.42);
+    let (top, bottom) = if is_sunken {
+        (dark, light)
+    } else {
+        (light, dark)
+    };
+    painter.rect_filled(rect, 0., fill);
+    let edge = |a: Pos2, b: Pos2, color| {
+        painter.rect_filled(Rect::from_two_pos(a, b), 0., color);
+    };
+    let (min, max) = (rect.min, rect.max);
+    edge(pos2(min.x, max.y - 2.), max, bottom);
+    edge(pos2(max.x - 2., min.y), max, bottom);
+    edge(min, pos2(max.x - 2., min.y + 2.), top);
+    edge(min, pos2(min.x + 2., max.y - 2.), top);
+}
+
+/// Uma pílula com brilho: a metade de cima recebe uma faixa clara.
+fn candy(painter: &Painter, rect: Rect, fill: Color32) {
+    let radius = rect.height() / 2.;
+    painter.rect_filled(rect, radius, fill);
+    let mut shine = rect.shrink2(vec2(rect.height() * 0.22, rect.height() * 0.12));
+    shine.max.y = shine.min.y + rect.height() * 0.34;
+    let gloss = Color32::from_white_alpha((fill.a() / 5).min(60));
+    painter.rect_filled(shine, shine.height() / 2., gloss);
+}
+
+fn star(center: Pos2, radius: f32) -> Vec<Pos2> {
+    let point = |i: usize| {
+        let long = if i % 2 == 0 { radius } else { radius * 0.52 };
+        let angle = std::f32::consts::PI * (i as f32 / 5. - 0.5);
+        center + long * vec2(angle.cos(), angle.sin())
+    };
+    (0..10).map(point).collect()
+}
 
 /// Black or white, whichever reads better on `fill`.
 fn contrast(fill: Color32) -> Color32 {
@@ -82,23 +190,13 @@ fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-impl UiStyle for Modern {
-    fn id(&self) -> &str {
-        MODERN
-    }
-    fn geometry(&self) -> Geometry {
-        Geometry {
-            layout: PanelLayout::DockedGrid,
-            button_radius: 6,
-            card_gap: 0.,
-        }
-    }
+impl UiStyle for Graphic {
     fn schema(&self) -> &'static [StyleParamSpec] {
         MODERN_SCHEMA
     }
     fn defaults(&self) -> toml::Table {
         table(&[
-            ("corner_radius", Value::Integer(10)),
+            ("corner_radius", Value::Integer(self.0.radius.into())),
             ("pin_window_controls", Value::Boolean(true)),
             ("sidebar_width", Value::Float(250.)),
             ("panel_elevation", Value::Float(0.5)),
@@ -114,7 +212,12 @@ impl UiStyle for Modern {
         ])
     }
     fn button_radius(&self, c: &Config) -> u8 {
-        c.corner_radius.min(6)
+        match self.0.face {
+            Face::Block => 0,
+            Face::Candy => 12,
+            Face::Soft => c.corner_radius.min(8),
+            Face::Flat | Face::Square => c.corner_radius.min(6),
+        }
     }
     fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
         let radius = egui::CornerRadius::same(self.button_radius(c));
@@ -167,6 +270,55 @@ impl UiStyle for Modern {
         selected: bool,
     ) {
         let radius = self.button_radius(c);
+        let is_flat = kind == ButtonKind::Icon;
+        match self.0.face {
+            Face::Block if !is_flat || hovered || selected => {
+                let base = if kind == ButtonKind::Primary {
+                    p.accent
+                } else {
+                    p.surface
+                };
+                let fill = if hovered {
+                    base.lerp_to_gamma(Color32::WHITE, 0.14)
+                } else {
+                    base
+                };
+                return bevel(painter, rect, fill.to_opaque(), selected);
+            }
+            Face::Candy if !is_flat || selected => {
+                let base = if kind == ButtonKind::Primary || selected {
+                    p.accent
+                } else {
+                    p.accent.gamma_multiply(0.28)
+                };
+                return candy(
+                    painter,
+                    rect,
+                    if hovered {
+                        base.lerp_to_gamma(p.fg, 0.12)
+                    } else {
+                        base
+                    },
+                );
+            }
+            Face::Soft if kind == ButtonKind::Secondary => {
+                // Uma peça clara pousada na janela.
+                let mut fill =
+                    p.bg.lerp_to_gamma(Color32::WHITE, if p.is_dark() { 0.14 } else { 1. });
+                if hovered {
+                    fill = fill.lerp_to_gamma(p.fg, 0.05);
+                }
+                let shade = Color32::from_black_alpha(40);
+                painter.rect_filled(rect.translate(vec2(0., 1.)), radius, shade);
+                painter.rect_filled(
+                    rect,
+                    radius,
+                    if selected { p.accent } else { fill.to_opaque() },
+                );
+                return;
+            }
+            _ => {}
+        }
         let fill = match kind {
             ButtonKind::Primary if hovered => p.accent.lerp_to_gamma(p.fg, 0.16),
             ButtonKind::Primary => p.accent,
@@ -182,7 +334,7 @@ impl UiStyle for Modern {
                 p.border
                     .lerp_to_gamma(p.fg, if hovered { 0.3 } else { 0.12 })
             };
-            painter.rect_stroke(rect, radius, (1., color), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, radius, (1., color), StrokeKind::Inside);
         }
     }
     fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
@@ -197,32 +349,29 @@ impl UiStyle for Modern {
     }
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         let p = crate::theme::palette(c);
-        status_item(ui, c, &unbracket(text).replace("] [", " "), p.soft)
+        status_item(ui, c, &unbracket(text).replace("] [", " "), self.quiet(p))
     }
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         let p = crate::theme::palette(c);
-        status_item(ui, c, text, p.soft)
+        status_item(ui, c, text, self.quiet(p))
     }
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
-            let (rect, switch) = ui.allocate_exact_size(vec2(28., 16.), Sense::click());
-            let on = ui.ctx().animate_bool(switch.id, value);
-            let track = if value {
-                p.accent
-            } else {
-                p.surface.lerp_to_gamma(p.fg, 0.22)
+            let size = match self.0.face {
+                Face::Soft => vec2(32., 19.),
+                Face::Square => vec2(16., 16.),
+                _ => vec2(28., 16.),
             };
-            ui.painter().rect_filled(rect, 8., track);
-            let x = egui::lerp(rect.left() + 8.0..=rect.right() - 8., on);
-            ui.painter().circle_filled(
-                pos2(x, rect.center().y),
-                5.5,
-                if value {
-                    contrast(p.accent)
-                } else {
-                    contrast(p.fg).lerp_to_gamma(p.fg, if p.is_dark() { 0.75 } else { 0. })
-                },
+            let (rect, switch) = ui.allocate_exact_size(size, Sense::click());
+            let on = ui.ctx().animate_bool(switch.id, value);
+            let off = p.surface.lerp_to_gamma(p.fg, 0.22);
+            self.paint_switch(
+                ui.painter(),
+                rect,
+                on,
+                if value { p.accent } else { off },
+                p,
             );
             switch.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label)
@@ -296,7 +445,18 @@ impl UiStyle for Modern {
         check: Option<Option<bool>>,
     ) {
         if highlighted {
-            painter.rect_filled(rect, 5., p.selection);
+            match self.0.face {
+                Face::Block => bevel(painter, rect, p.selection.to_opaque(), false),
+                Face::Square => {
+                    painter.rect_filled(rect, 0., p.selection);
+                }
+                Face::Candy => {
+                    painter.rect_filled(rect, rect.height() / 2., p.selection);
+                }
+                _ => {
+                    painter.rect_filled(rect, 5., p.selection);
+                }
+            }
         }
         let at = |x: f32, y: f32| rect.left_center() + vec2(x, y);
         match check {
@@ -321,23 +481,35 @@ impl UiStyle for Modern {
         c.pin_window_controls
     }
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
-        (crate::ui::fonts::INTER, egui::FontFamily::Proportional)
+        (self.0.font, egui::FontFamily::Proportional)
     }
     fn terminal_labels(&self) -> bool {
         false
     }
-    /// Tabs float on the pane: the track itself draws nothing.
+    /// Só o macio tem trilho: um fundo rebaixado onde a aba aberta desliza.
     fn paint_tab_track(
         &self,
-        _: &Painter,
-        _: ShapeIdx,
-        _: Rect,
-        _: Palette,
+        painter: &Painter,
+        behind: ShapeIdx,
+        rect: Rect,
+        p: Palette,
         _: Option<Rect>,
         _: u8,
     ) {
+        match self.0.face {
+            Face::Soft => {
+                let track = rect.shrink2(vec2(0., (rect.height() * 0.1).round()));
+                painter.set(
+                    behind,
+                    Shape::rect_filled(track, 8., p.fg.gamma_multiply(0.06)),
+                );
+            }
+            Face::Square => {
+                painter.hline(rect.x_range(), rect.bottom() - 0.5, (1., p.border));
+            }
+            _ => {}
+        }
     }
-    /// The open tab is a tinted pill, and the one under the pointer a gray one.
     fn paint_tab(
         &self,
         painter: &Painter,
@@ -347,19 +519,73 @@ impl UiStyle for Modern {
         active: bool,
         hovered: bool,
     ) {
-        let pill = rect.shrink2(vec2(0., (rect.height() * 0.12).round()));
-        let (fill, stroke) = if active {
-            let line = Stroke::new(1., p.accent.gamma_multiply(0.45));
-            (p.accent.gamma_multiply(0.16), line)
-        } else if hovered {
-            (hover_fill(p), Stroke::NONE)
-        } else {
+        if !active && !hovered {
             return;
+        }
+        let pill = rect.shrink2(vec2(0., (rect.height() * 0.12).round()));
+        let quiet = hover_fill(p);
+        let shape = match self.0.face {
+            Face::Flat => {
+                let line = Stroke::new(1., p.accent.gamma_multiply(0.45));
+                let (fill, stroke) = match active {
+                    true => (p.accent.gamma_multiply(0.16), line),
+                    false => (quiet, Stroke::NONE),
+                };
+                egui::epaint::RectShape::new(pill, 6., fill, stroke, StrokeKind::Inside).into()
+            }
+            Face::Soft => {
+                let knob = pill.shrink2(vec2(2., 1.));
+                let fill =
+                    p.bg.lerp_to_gamma(Color32::WHITE, if p.is_dark() { 0.16 } else { 1. });
+                let fill = if active { fill.to_opaque() } else { quiet };
+                let shade = Color32::from_black_alpha(if active { 45 } else { 0 });
+                Shape::Vec(vec![
+                    Shape::rect_filled(knob.translate(vec2(0., 1.)), 7., shade),
+                    Shape::rect_filled(knob, 7., fill),
+                ])
+            }
+            Face::Square => {
+                let mut top = rect;
+                top.max.y = top.min.y + 2.;
+                let fill = if active {
+                    p.bg.lerp_to_gamma(p.fg, 0.05)
+                } else {
+                    quiet
+                };
+                let line = if active {
+                    p.accent
+                } else {
+                    Color32::TRANSPARENT
+                };
+                Shape::Vec(vec![
+                    Shape::rect_filled(rect, 0., fill),
+                    Shape::rect_filled(top, 0., line),
+                ])
+            }
+            Face::Block => {
+                let fill = if active { p.surface } else { p.panel };
+                let mut light = pill;
+                light.max.y = light.min.y + 2.;
+                let mut dark = pill;
+                dark.min.y = dark.max.y - 2.;
+                Shape::Vec(vec![
+                    Shape::rect_filled(pill, 0., fill.to_opaque()),
+                    Shape::rect_filled(light, 0., fill.lerp_to_gamma(Color32::WHITE, 0.3)),
+                    Shape::rect_filled(dark, 0., if active { p.accent } else { p.border }),
+                ])
+            }
+            Face::Candy => {
+                let fill = if active {
+                    p.accent.gamma_multiply(0.34)
+                } else {
+                    quiet
+                };
+                let line = Stroke::new(if active { 1.5 } else { 0. }, p.accent);
+                let radius = pill.height() / 2.;
+                egui::epaint::RectShape::new(pill, radius, fill, line, StrokeKind::Inside).into()
+            }
         };
-        painter.set(
-            behind,
-            egui::epaint::RectShape::new(pill, 6., fill, stroke, egui::StrokeKind::Inside),
-        );
+        painter.set(behind, shape);
     }
     fn tab_text(&self, p: Palette, active: bool) -> Color32 {
         if active { p.fg } else { p.soft }
@@ -445,7 +671,23 @@ impl UiStyle for Modern {
         true
     }
     fn tab_height(&self, c: &Config) -> f32 {
-        (c.ui_font_size * 2.6).round().max(28.)
+        let rows = if self.0.face == Face::Square {
+            2.1
+        } else {
+            2.6
+        };
+        (c.ui_font_size * rows).round().max(26.)
+    }
+    fn status_fill(&self, p: Palette) -> Option<Color32> {
+        let tint = if p.is_dark() { 0.42 } else { 0.24 };
+        (self.0.face == Face::Square).then(|| p.frame.lerp_to_gamma(p.accent, tint).to_opaque())
+    }
+    fn window_controls(&self) -> &'static str {
+        if self.0.face == Face::Soft {
+            "mac"
+        } else {
+            "symbols"
+        }
     }
     fn window_fill(&self, p: Palette) -> Color32 {
         p.frame
@@ -465,16 +707,86 @@ impl UiStyle for Modern {
         let alpha = c.window_opacity.clamp(0., 1.);
         let contrast = (c.panel_elevation * 2.).clamp(0., 1.);
         Some(PaneFrame {
-            gap: 6.,
-            radius: f32::from(c.corner_radius.min(12)),
+            gap: self.0.gap,
+            radius: match self.0.face {
+                Face::Block => 0.,
+                _ => f32::from(c.corner_radius.min(12)),
+            },
             fill: p.bg.to_opaque().gamma_multiply(alpha),
             panel: p
                 .bg
                 .lerp_to_gamma(p.panel, contrast)
                 .to_opaque()
                 .gamma_multiply(alpha),
-            stroke: Stroke::new(1., p.border.gamma_multiply(0.7)),
+            stroke: match self.0.face {
+                Face::Block => Stroke::new(2., p.bg.lerp_to_gamma(Color32::BLACK, 0.5)),
+                Face::Candy => Stroke::new(1.5, p.accent.gamma_multiply(0.55)),
+                _ => Stroke::new(1., p.border.gamma_multiply(0.7)),
+            },
         })
+    }
+}
+
+impl Graphic {
+    /// O texto da barra de estado: apagado, ou cheio sobre a barra colorida.
+    fn quiet(&self, p: Palette) -> Color32 {
+        self.status_fill(p).map_or(p.soft, |_| p.fg)
+    }
+    /// A chave de ligar. `on` vai de 0 a 1 enquanto ela anda.
+    fn paint_switch(&self, painter: &Painter, rect: Rect, on: f32, track: Color32, p: Palette) {
+        let half = rect.height() / 2.;
+        let x = egui::lerp(rect.left() + half..=rect.right() - half, on);
+        let center = pos2(x, rect.center().y);
+        let knob = if on > 0.5 {
+            contrast(p.accent)
+        } else {
+            contrast(p.fg).lerp_to_gamma(p.fg, if p.is_dark() { 0.75 } else { 0. })
+        };
+        match self.0.face {
+            Face::Flat => {
+                painter.rect_filled(rect, half, track);
+                painter.circle_filled(center, half - 2.5, knob);
+            }
+            Face::Soft => {
+                painter.rect_filled(rect, half, track);
+                painter.circle_filled(
+                    center + vec2(0., 0.7),
+                    half - 1.5,
+                    Color32::from_black_alpha(50),
+                );
+                painter.circle_filled(center, half - 2., Color32::WHITE);
+            }
+            Face::Square => {
+                painter.rect(
+                    rect,
+                    2.,
+                    if on > 0.5 { track } else { p.bg },
+                    (1., track),
+                    StrokeKind::Inside,
+                );
+                if on > 0.5 {
+                    checkmark(painter, rect.left_center() + vec2(-5., 0.), knob);
+                }
+            }
+            Face::Block => {
+                bevel(painter, rect, track.to_opaque(), true);
+                let block = Rect::from_center_size(center, vec2(rect.height(), rect.height()));
+                bevel(
+                    painter,
+                    block,
+                    p.surface.lerp_to_gamma(p.fg, 0.4).to_opaque(),
+                    false,
+                );
+            }
+            Face::Candy => {
+                candy(painter, rect, track);
+                painter.add(Shape::convex_polygon(
+                    star(center, half - 1.),
+                    knob,
+                    Stroke::NONE,
+                ));
+            }
+        }
     }
 }
 
@@ -516,14 +828,17 @@ fn panes_differ_from_the_frame_and_follow_the_opacity() {
             theme: name.clone(),
             ..Config::default()
         };
-        let frame = Modern.pane_frame(&c, p).unwrap();
-        assert_ne!(frame.fill, Modern.window_fill(p), "{name}");
+        let frame = Graphic(&LOOKS[0]).pane_frame(&c, p).unwrap();
+        assert_ne!(frame.fill, Graphic(&LOOKS[0]).window_fill(p), "{name}");
         assert_eq!(frame.fill.a(), 255);
         let clear = Config {
             window_opacity: 0.4,
             ..c
         };
-        assert_eq!(Modern.pane_frame(&clear, p).unwrap().panel.a(), 102);
+        assert_eq!(
+            Graphic(&LOOKS[0]).pane_frame(&clear, p).unwrap().panel.a(),
+            102
+        );
     }
 }
 
@@ -539,7 +854,7 @@ fn status_items_ellipsize_instead_of_overlapping() {
         ui.allocate_ui(vec2(120., 22.), |ui| {
             ui.horizontal(|ui| {
                 for text in ["LuaLaTeX + Biber (full build)", "Ln 92, Col 1"] {
-                    rects.push(Modern.badge(ui, &c, text).rect);
+                    rects.push(Graphic(&LOOKS[0]).badge(ui, &c, text).rect);
                 }
             });
         });

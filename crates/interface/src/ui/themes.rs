@@ -398,7 +398,8 @@ mod tests {
 
     #[test]
     fn arrows_preview_enter_keeps_and_escape_restores() {
-        for style in ["tui", "modern_gui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let ctx = egui::Context::default();
             let mut c = Config {
                 ui_style: style.into(),

@@ -35,8 +35,14 @@ impl Texterm {
         }
         let is_typing_command = config.editor_mode == "vim" && self.vim.mode == VimMode::Command;
         if config.show_status_bar || is_typing_command {
-            let height = ui::styles::active(&config).row_height(&config) + 4.;
-            bar(egui::Panel::bottom("status_bar"), height).show(ui, |ui| self.status_bar(ui));
+            let style = ui::styles::active(&config);
+            let fill = style.status_fill(crate::theme::palette(&config));
+            bar(
+                egui::Panel::bottom("status_bar"),
+                style.row_height(&config) + 4.,
+            )
+            .frame(UiFrame::NONE.fill(fill.unwrap_or(egui::Color32::TRANSPARENT)))
+            .show(ui, |ui| self.status_bar(ui));
         }
         let width = shell::side_width(&config);
         let mut action = None;

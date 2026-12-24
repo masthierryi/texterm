@@ -67,7 +67,8 @@ fn draw(
 
 #[test]
 fn inline_pill_changes_real_setting_in_both_styles() {
-    for style in ["modern_gui", "tui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),

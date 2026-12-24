@@ -310,7 +310,7 @@ impl Timeline {
                 .unwrap_or_else(|| badge(v));
             let mut clicked = false;
             let p = crate::theme::palette(config);
-            let modern = config.ui_style == super::styles::MODERN;
+            let modern = super::styles::active(config).has_shell();
             egui::Frame::new()
                 .fill(if modern { p.surface } else { p.bg })
                 .corner_radius(if modern { 8 } else { 0 })
@@ -584,7 +584,8 @@ mod tests {
             current: vec![],
             disk: None,
         });
-        for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let config = Config {
                 ui_style: style.into(),
                 ..Default::default()

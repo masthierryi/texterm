@@ -1,10 +1,20 @@
 use egui::{Context, FontFamily, FontId};
 
-/// Fonts that come with the program, so it looks the same everywhere. Both
+/// Fonts that come with the program, so it looks the same everywhere. All
 /// are under the SIL Open Font License; the licenses are beside the files.
 pub const INTER: &str = "Inter";
-const SHIPPED: [(&str, &[u8]); 2] = [
+pub const PIXEL: &str = "Pixelify Sans";
+pub const ROUND: &str = "Nunito";
+const SHIPPED: [(&str, &[u8]); 4] = [
     (INTER, include_bytes!("../../data/fonts/Inter-Regular.ttf")),
+    (
+        PIXEL,
+        include_bytes!("../../data/fonts/PixelifySans-Regular.ttf"),
+    ),
+    (
+        ROUND,
+        include_bytes!("../../data/fonts/Nunito-SemiBold.ttf"),
+    ),
     (
         "JetBrains Mono",
         include_bytes!("../../data/fonts/JetBrainsMono-Regular.ttf"),
