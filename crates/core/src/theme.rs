@@ -3,12 +3,12 @@
 //! Ideia central: um tema diz poucas cores e o resto é derivado delas (moldura,
 //! painel, texto fraco), então um tema curto já serve à interface inteira.
 //! A paleta em uso é uma só para o programa. Entra: TOML ou JSON. Sai: `Palette`.
-use crate::config::Config;
+use crate::{config::Config, files::schema};
 use egui::Color32 as C;
 use serde::{Deserialize, Serialize};
 use std::{
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         RwLock,
         atomic::{AtomicBool, Ordering},
@@ -257,6 +257,24 @@ pub fn folder() -> PathBuf {
     crate::files::folders::config_dir().join("themes")
 }
 
+/// A versão do formato de `themes.toml`.
+const SCHEMA: i64 = 1;
+
+/// Escreve o arquivo da primeira vez. Os alfas não diziam a versão, e o formato é o
+/// mesmo: as cores que a pessoa fez ficam. Diz onde ficou a cópia do arquivo anterior.
+pub fn initialize() -> io::Result<Option<PathBuf>> {
+    initialize_at(&path())
+}
+
+fn initialize_at(path: &Path) -> io::Result<Option<PathBuf>> {
+    let write = |old: Option<&str>| {
+        let mine = old.map(|old| format!("{} = {SCHEMA}\n{old}", schema::KEY));
+        mine.filter(|text| Catalog::parse(text).is_ok())
+            .unwrap_or_else(template)
+    };
+    Ok(schema::open(path, SCHEMA, write)?.backup)
+}
+
 pub fn template() -> String {
     let themes = NAMES
         .iter()
@@ -264,7 +282,8 @@ pub fn template() -> String {
         .map(|(i, name)| Entry::new(name, builtin(i)))
         .collect();
     format!(
-        "# texterm color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors popups.\n# Optional: frame (behind the panes), panel (tool windows), soft (secondary text), success.\n# Zed themes need no conversion: put their .json files in the themes folder beside this file.\n\n{}",
+        "{} = {SCHEMA}\n# texterm color palettes. Save this file to reload the theme selector.\n# Duplicate an entire [[themes]] block and choose a unique name to add a theme.\n# Use quoted #RRGGBB or #RRGGBBAA values. bg and fg are the editor background and text.\n# line highlights the current row, muted colors the gutter, and surface colors popups.\n# Optional: frame (behind the panes), panel (tool windows), soft (secondary text), success.\n# Zed themes need no conversion: put their .json files in the themes folder beside this file.\n\n{}",
+        schema::KEY,
         toml::to_string_pretty(&File { themes }).unwrap()
     )
 }
@@ -311,7 +330,10 @@ impl Catalog {
 }
 
 pub fn reload() -> io::Result<String> {
-    let text = std::fs::read_to_string(path())?;
+    let text = match std::fs::read_to_string(path()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => template(),
+        text => text?,
+    };
     Catalog::parse(&text)?.install();
     Ok(text)
 }
@@ -418,6 +440,22 @@ fn editable_catalog() {
         .is_err()
     );
     assert_eq!(color("#11223380").unwrap().a(), 128);
+}
+
+/// Quem vem de um alfa fica com as cores que fez.
+#[test]
+fn an_alpha_file_keeps_its_palettes() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("themes.toml");
+    let alpha = template().replacen("schema_version = 1\n", "", 1);
+    let alpha = alpha.replacen("Gruvbox", "Meu tema 🙂", 1);
+    assert!(alpha.contains("Meu tema 🙂"));
+    std::fs::write(&path, alpha).unwrap();
+    let backup = initialize_at(&path).unwrap();
+    assert_eq!(backup, Some(path.with_file_name("themes.toml.v0.bak")));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("schema_version = 1\n") && text.contains("Meu tema 🙂"));
+    assert_eq!(initialize_at(&path).unwrap(), None);
 }
 
 #[test]

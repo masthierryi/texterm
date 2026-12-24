@@ -55,7 +55,11 @@ fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
         }
         Err(error) => errors.push(error),
     }
-    for result in [config.initialize_recipes(), keybinds::initialize()] {
+    for result in [
+        config.initialize_recipes(),
+        keybinds::initialize(),
+        theme::initialize(),
+    ] {
         match result {
             Ok(copy) => copies.extend(copy),
             Err(error) => errors.push(error),
