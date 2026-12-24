@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::Modules;
 use egui::{Event, Pos2, Rect, vec2};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -70,7 +71,7 @@ fn inline_pill_changes_real_setting_in_both_styles() {
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),
-            ai_enabled: true,
+            modules: Modules::default().with(Module::Ai, true),
             ghost_text_enabled: false,
             ..Default::default()
         };
@@ -104,7 +105,7 @@ fn inline_pill_changes_real_setting_in_both_styles() {
 fn stop_stream_restores_draft_and_rejects_late_answer() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let c = Config {
-        ai_enabled: true,
+        modules: Modules::default().with(Module::Ai, true),
         ai_include_active_context: false,
         ai_base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
         ..Default::default()
@@ -224,7 +225,7 @@ fn clear_history_requires_confirmation_and_preserves_unsubmitted_prompt() {
     let ctx = egui::Context::default();
     let c = Config {
         ui_style: "tui".into(),
-        ai_enabled: true,
+        modules: Modules::default().with(Module::Ai, true),
         ..Default::default()
     };
     let mut panel = Panel {

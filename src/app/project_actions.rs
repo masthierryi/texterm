@@ -66,7 +66,7 @@ impl Texterm {
                 self.project.global(&mut self.config);
                 self.project = project;
                 if guest || isolated {
-                    self.config.collab_enabled = true;
+                    self.config.modules.set(Module::Collab, true);
                 }
                 self.history.reset_project();
                 self.version_label = None;
@@ -82,7 +82,7 @@ impl Texterm {
                 if self.config.inline_preview {
                     self.show_pdf = false;
                 }
-                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                 self.compiler_issues.clear();
                 if let Some(main) = self.project.main_tex.clone().or_else(|| {
                     self.project
@@ -195,7 +195,7 @@ impl Texterm {
             }
             Request::Open(path) => {
                 self.collaboration.request_asset(&path);
-                if ui::tabs::supported(&path) && !self.loaded.pdf {
+                if ui::tabs::supported(&path) && !self.config.has(Module::Pdf) {
                     self.notices = Some(self.strings.module_disabled.clone());
                 } else if ui::tabs::supported(&path) {
                     let compiled = self.compiled_tab();
@@ -276,7 +276,7 @@ impl Texterm {
                                 }
                             }
                             self.compiler_issues.clear();
-                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                             self.switch(0);
                         }
                         if let Err(e) = self.project.refresh() {
@@ -318,7 +318,7 @@ impl Texterm {
     }
 
     pub(super) fn can_save_version(&self) -> bool {
-        self.config.history_enabled
+        self.config.has(Module::History)
             && self.project.project_root.is_some()
             && !self.collaboration.running()
     }

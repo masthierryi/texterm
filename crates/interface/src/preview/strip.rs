@@ -167,16 +167,18 @@ impl Strip {
         true
     }
 
-    /// Returns where it is, when it shows.
-    pub fn show(
+    /// A altura que a fórmula ou tabela sob o cursor pede nesta largura, ou
+    /// nada quando não há uma. `chosen` é a altura que a pessoa arrastou: uma
+    /// faixa mais alta existe para ler melhor, então o texto cresce com ela.
+    pub fn height(
         &mut self,
-        ui: &mut egui::Ui,
+        ui: &egui::Ui,
         b: &DocumentBuffer,
         c: &Config,
         s: &Strings,
-        margin: egui::Margin,
+        width: f32,
         chosen: Option<f32>,
-    ) -> Option<egui::Rect> {
+    ) -> Option<f32> {
         let now = Instant::now();
         let visible = self.update(b, now);
         if let Some(due) = self.due {
@@ -187,49 +189,33 @@ impl Strip {
             return None;
         }
         let (_, card) = self.current.as_mut()?;
-        let width = (ui.available_width() - 32.).max(1.);
-        // A higher strip is there to read better: the text grows with it.
         let row = c.editor_font_size * 1.35;
         let zoom = chosen.map_or(1., |height| (height / (row * 3.)).clamp(1., 1.8));
         let mut style = style(c, s);
         style.font.size *= zoom;
-        self.preview
-            .measure(ui, std::slice::from_mut(card), &style, width, row * zoom);
-        let height = (card.height + 6.).clamp(22., 132.);
-        let height = height.min(ui.available_height() * 0.3);
-        if height < 20. {
-            return None;
-        }
-        // A framed pane needs air inside its rounded corners.
-        let air = if margin == egui::Margin::ZERO { 0 } else { 6 };
-        let height = height + margin.sum().y + 2. * f32::from(air);
-        // The height that the person dragged it to comes first.
-        let height = chosen.map_or(height, |chosen| {
-            let most = (ui.available_height() - 160.).max(height);
-            chosen.min(most)
-        });
-        let panel = egui::Panel::bottom("live_preview_strip")
-            .exact_size(height)
-            .resizable(false)
-            .show_separator_line(margin == egui::Margin::ZERO)
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(10, air))
-                    .outer_margin(margin),
-            )
+        self.preview.measure(
+            ui,
+            std::slice::from_mut(card),
+            &style,
+            width.max(1.),
+            row * zoom,
+        );
+        Some(chosen.unwrap_or((card.height + 6.).clamp(22., 132.)))
+    }
+
+    /// Desenha o que `height` mediu.
+    pub fn paint(&mut self, ui: &mut egui::Ui, c: &Config) {
+        let Some((_, card)) = &mut self.current else {
+            return;
+        };
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+        egui::ScrollArea::both()
+            .min_scrolled_height(0.)
             .show(ui, |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                egui::ScrollArea::both()
-                    .min_scrolled_height(0.)
-                    .show(ui, |ui| {
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(width.max(card.width()), card.height),
-                            egui::Sense::hover(),
-                        );
-                        card.paint(ui, rect, c);
-                    });
+                let size = egui::vec2(ui.available_width().max(card.width()), card.height);
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                card.paint(ui, rect, c);
             });
-        Some(panel.response.rect)
     }
 }
 

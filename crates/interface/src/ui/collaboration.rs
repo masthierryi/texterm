@@ -9,6 +9,7 @@ use crate::collab::{
     transport::{Frame, FrameKind, Transport},
     tree::{self, list_tree},
 };
+use crate::modules::Module;
 use crate::{
     compiler::runner,
     config::{CollabBindMode, Config},
@@ -936,7 +937,7 @@ impl Collaboration {
     }
 
     pub fn start(&mut self, root: Option<&Path>, c: &Config, clean: bool) {
-        if self.running() || !c.collab_enabled {
+        if self.running() || !c.has(Module::Collab) {
             return;
         }
         let Some(root) = root else {

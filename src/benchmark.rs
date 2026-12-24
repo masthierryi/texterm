@@ -250,7 +250,7 @@ pub fn run(path: &Path) -> io::Result<()> {
     println!("CPU: {cpu}\n\n| Measurement (5 runs) | Median |\n|---|---:|");
     let load = measure(|| {
         let config = fs::read_to_string(crate::config::config_path())
-            .unwrap_or_else(|_| crate::config::DEFAULT_CONFIG.into());
+            .unwrap_or_else(|_| crate::config::template());
         std::hint::black_box(crate::config::Config::parse(&config).map_err(io::Error::other)?);
         let theme =
             fs::read_to_string(crate::theme::path()).unwrap_or_else(|_| crate::theme::template());

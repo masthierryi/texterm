@@ -1,6 +1,7 @@
 //! Everything that writes to disk: atomic saves, checked replacement, hashes.
 pub mod folders;
 pub mod paths;
+pub mod schema;
 pub mod watch;
 pub mod writer_lock;
 
@@ -101,27 +102,6 @@ fn stage(
     write(temporary.as_file_mut())?;
     temporary.as_file().sync_all()?;
     Ok(temporary)
-}
-
-pub fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(source) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if meta.is_dir() {
-        fs::create_dir_all(target)?;
-        for child in fs::read_dir(source)? {
-            let child = child?;
-            copy_missing(&child.path(), &target.join(child.file_name()))?;
-        }
-    } else if meta.is_file() && !target.try_exists()? {
-        fs::create_dir_all(target.parent().unwrap())?;
-        write_file(target, |out| {
-            io::copy(&mut fs::File::open(source)?, out).map(|_| ())
-        })?;
-    }
-    Ok(())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

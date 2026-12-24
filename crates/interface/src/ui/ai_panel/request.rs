@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::Module;
 use std::{
     ops::Range,
     sync::{
@@ -85,7 +86,7 @@ impl Tab {
         root: Option<PathBuf>,
         retry: Option<usize>,
     ) {
-        if self.draft.pending.is_some() || !c.ai_enabled {
+        if self.draft.pending.is_some() || !c.has(Module::Ai) {
             return;
         }
         let history = &self.history.messages;

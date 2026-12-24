@@ -1,7 +1,15 @@
+mod layout_page;
+mod modules_page;
+#[cfg(test)]
+mod tests;
+
+pub(super) use modules_page::module_toggle;
+
 use crate::i18n::tr;
 use crate::{
-    config::{Config, F4Action, GitMode, PaneSide, PinIndicator, WindowBackdrop},
+    config::{Config, GitMode, PinIndicator, WindowBackdrop},
     i18n::Strings,
+    modules::Module,
     theme,
     ui::collaboration::Collaboration,
 };
@@ -190,30 +198,6 @@ fn slider<T: egui::emath::Numeric>(
     .inner
 }
 
-fn side_picker(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut crate::config::PaneSide,
-    items: &[(crate::config::PaneSide, &str)],
-) {
-    row(ui, label, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.;
-            let w = ui.available_width() / 2.;
-            for &(side, text) in items {
-                if ui
-                    .add_sized(
-                        [w, ui.spacing().interact_size.y],
-                        egui::Button::new(text).selected(*value == side),
-                    )
-                    .clicked()
-                {
-                    *value = side;
-                }
-            }
-        });
-    });
-}
 trait SettingOption: Clone + PartialEq + Default {
     fn description(&self) -> &'static str;
 }
@@ -222,7 +206,6 @@ impl SettingOption for GitMode {
         match self {
             Self::Simple => "Use the simplified Git workflow.",
             Self::Advanced => "Show advanced Git controls.",
-            Self::Disabled => "Disable Git integration.",
         }
     }
 }
@@ -257,19 +240,6 @@ impl SettingOption for PinIndicator {
         match self {
             Self::Glow => "Highlight the pinned window control with a glow.",
             Self::Circle => "Draw a circle behind the pinned window control.",
-        }
-    }
-}
-impl SettingOption for F4Action {
-    fn description(&self) -> &'static str {
-        match self {
-            Self::Default => "Toggle tab visibility.",
-            Self::None => "Leave the key unassigned.",
-            Self::ToggleProblems => "Show or hide the Problems panel.",
-            Self::ToggleProjectTree => "Show or hide the project tree.",
-            Self::CompileDraft => "Run a draft compilation.",
-            Self::OpenAi => "Open the AI assistant.",
-            Self::OpenGit => "Open the Git panel.",
         }
     }
 }
@@ -534,56 +504,27 @@ fn style_label<'a>(s: &'a Strings, id: &'a str) -> &'a str {
     }
 }
 
-fn git_settings(ui: &mut Ui, c: &mut Config, collab_loaded: bool, state: &Collaboration) {
+fn git_settings(ui: &mut Ui, c: &mut Config, state: &Collaboration) {
     card(ui, &c.clone(), "Git", |ui| {
-        let enabled = c.git_mode != GitMode::Disabled;
-        ui.add_enabled_ui(enabled, |ui| {
-            let mut mode = if enabled {
-                c.git_mode
-            } else {
-                GitMode::default()
-            };
-            pick(
-                ui,
-                "Git mode",
-                &mut mode,
-                &[(GitMode::Simple, "Simple"), (GitMode::Advanced, "Advanced")],
-            );
-            if enabled {
-                c.git_mode = mode;
-            }
-        });
-        let reason = if c.git_mode == GitMode::Disabled {
-            Some("Git is disabled.")
-        } else if !collab_loaded || !c.collab_enabled {
-            Some("Enable Collaboration and restart to use session sync.")
-        } else if !state.git_available {
-            Some("Open a Git repository to enable sync.")
-        } else {
-            None
-        };
-        ui.add_enabled_ui(reason.is_none(), |ui| {
+        let modes = [(GitMode::Simple, "Simple"), (GitMode::Advanced, "Advanced")];
+        pick(ui, "Git mode", &mut c.git_mode, &modes);
+        if !c.has(Module::Collab) {
+            return;
+        }
+        ui.add_enabled_ui(state.git_available, |ui| {
             toggle(
                 ui,
                 "Git Sync on session end",
                 &mut c.git_sync_on_session_end,
             )
         });
-        if let Some(reason) = reason
-            && visible(ui, "Git Sync on session end")
-        {
-            ui.weak(tr(reason));
+        if !state.git_available && visible(ui, "Git Sync on session end") {
+            ui.weak(tr("Open a Git repository to enable sync."));
         }
     });
 }
 
-fn integrations(
-    ui: &mut Ui,
-    c: &mut Config,
-    s: &Strings,
-    models: &mut super::widgets::Models,
-    loaded: bool,
-) {
+fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::widgets::Models) {
     use super::widgets;
     use crate::integrations::ai::PROVIDERS;
     let p = c.clone();
@@ -592,9 +533,6 @@ fn integrations(
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     card(ui, &p, &s.ai_assistant, |ui| {
         widgets::endpoint_badge(ui, c);
-        if !c.ai_enabled {
-            return;
-        }
         toggle(ui, &s.ai_inline, &mut c.ghost_text_enabled);
         if c.ghost_text_enabled {
             ui.weak(tr(
@@ -619,9 +557,7 @@ fn integrations(
                         }
                         c.ai_base_url = url.into();
                         c.ai_model = model.into();
-                        if loaded {
-                            models.refresh(ui.ctx(), c);
-                        }
+                        models.refresh(ui.ctx(), c);
                     }
                 }
             });
@@ -634,56 +570,48 @@ fn integrations(
             );
         });
         row(ui, &s.ai_model, |ui| {
-            if !loaded {
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.ai_model)
-                        .id_salt("settings_ai_model")
-                        .desired_width(ui.available_width()),
-                );
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    let dashboard = PROVIDERS
-                        .iter()
-                        .position(|p| p.0 == c.ai_base_url.trim().trim_end_matches('/'))
-                        .and_then(|i| {
-                            [
-                                "https://platform.openai.com/usage",
-                                "https://aistudio.google.com/rate-limit",
-                                "https://openrouter.ai/activity",
-                            ]
-                            .get(i)
-                            .copied()
-                        });
+            ui.horizontal_wrapped(|ui| {
+                let dashboard = PROVIDERS
+                    .iter()
+                    .position(|p| p.0 == c.ai_base_url.trim().trim_end_matches('/'))
+                    .and_then(|i| {
+                        [
+                            "https://platform.openai.com/usage",
+                            "https://aistudio.google.com/rate-limit",
+                            "https://openrouter.ai/activity",
+                        ]
+                        .get(i)
+                        .copied()
+                    });
 
-                    let reserve = if dashboard.is_some()
-                        && ui.available_width()
-                            >= 160.
-                                + widgets::tool_width(ui, c, &s.ai_quota)
-                                + ui.spacing().item_spacing.x
-                    {
-                        widgets::tool_width(ui, c, &s.ai_quota) + ui.spacing().item_spacing.x
-                    } else {
-                        0.
-                    };
-                    let mut model = std::mem::take(&mut c.ai_model);
-                    models.selector(
-                        ui,
-                        c,
-                        s,
-                        &mut model,
-                        (ui.available_width() - reserve).max(0.),
-                    );
-                    c.ai_model = model;
-                    if dashboard.is_some() && reserve == 0. {
-                        ui.end_row();
-                    }
-                    if let Some(url) = dashboard
-                        && widgets::tool_text(ui, c, &s.ai_quota).clicked()
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                    }
-                });
-            }
+                let reserve = if dashboard.is_some()
+                    && ui.available_width()
+                        >= 160.
+                            + widgets::tool_width(ui, c, &s.ai_quota)
+                            + ui.spacing().item_spacing.x
+                {
+                    widgets::tool_width(ui, c, &s.ai_quota) + ui.spacing().item_spacing.x
+                } else {
+                    0.
+                };
+                let mut model = std::mem::take(&mut c.ai_model);
+                models.selector(
+                    ui,
+                    c,
+                    s,
+                    &mut model,
+                    (ui.available_width() - reserve).max(0.),
+                );
+                c.ai_model = model;
+                if dashboard.is_some() && reserve == 0. {
+                    ui.end_row();
+                }
+                if let Some(url) = dashboard
+                    && widgets::tool_text(ui, c, &s.ai_quota).clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
         });
         row(ui, &s.ai_api_key, |ui| {
             ui.horizontal(|ui| {
@@ -737,26 +665,15 @@ fn parse_port(text: &str) -> Option<u16> {
 }
 
 fn valid_port(ctx: &Context, c: &Config) -> bool {
-    !c.collab_enabled
+    !c.has(Module::Collab)
         || ctx
             .data(|d| d.get_temp::<String>(Id::new(PORT_INPUT)))
             .map_or(c.collab_port != 0, |text| parse_port(&text).is_some())
 }
 
-#[test]
-fn port_accepts_only_nonzero_decimal_u16() {
-    for port in [1, 8420, 65535] {
-        assert_eq!(parse_port(&port.to_string()), Some(port));
-    }
-    for input in ["", "0", "65536", "-1", "+1", "12x", "ç ã é 😀"] {
-        assert_eq!(parse_port(input), None);
-    }
-}
-
 fn collaboration(
     ui: &mut Ui,
     c: &mut Config,
-    loaded: bool,
     state: &mut Collaboration,
     result: &mut Option<SettingsAction>,
 ) {
@@ -771,17 +688,6 @@ fn collaboration(
                     .desired_width(f32::INFINITY),
             );
         });
-        if !loaded || !c.collab_enabled {
-            if visible(ui, "Enable Collaboration") {
-                ui.weak(tr(
-                    "Enable Collaboration in General → Components, save and restart.",
-                ));
-            }
-            if state.running() && !state.guest() && buttons(ui, c, &["Stop Server"]).is_some() {
-                state.request_end();
-            }
-            return;
-        }
         ui.add_enabled_ui(!state.running(), |ui| {
             pick(
                 ui,
@@ -875,9 +781,6 @@ fn collaboration(
             hover_row(ui, |ui| state.copy_setup(ui, c));
         }
     });
-    if !loaded || !c.collab_enabled {
-        return;
-    }
     card(ui, &p, "Tailscale setup", |ui| {
         if c.collab_bind_mode == CollabBindMode::Localhost && query(ui).is_empty() {
             ui.weak(tr(
@@ -949,7 +852,6 @@ fn collaboration(
 pub enum SettingsAction {
     StartServer,
     Save,
-    Restart,
     Cancel,
     ClearProject,
     /// Forget remembered workspace layouts: `true` for every project.
@@ -964,34 +866,6 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
         if visible(ui, "Show advanced settings") {
             ui.weak(tr("For every tab of this window."));
         }
-    });
-    card(ui, &p, "Components", |ui| {
-        if query(ui).is_empty() {
-            let help = "Enabled components can load resources on first use (lazy loading), so the first use may take longer. Disable unused components to reduce startup work and memory use. Save your changes and restart texterm to enable or disable components.";
-            if super::widgets::info_badge(ui, &p, &s.cache_badge, help) {
-                ui.add(egui::Label::new(egui::RichText::new(help).weak()).wrap());
-            }
-        }
-        toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
-        toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
-        if !c.pdf_viewer_enabled && query(ui).is_empty() {
-            ui.label(
-                egui::RichText::new(tr("In-app SyncTeX jumps require the built-in PDF viewer."))
-                    .small()
-                    .weak(),
-            );
-        }
-        toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-        let mut enabled = c.git_mode != GitMode::Disabled;
-        toggle(ui, "Git source control", &mut enabled);
-        if enabled != (c.git_mode != GitMode::Disabled) {
-            c.git_mode = if enabled {
-                GitMode::default()
-            } else {
-                GitMode::Disabled
-            };
-        }
-        toggle(ui, "Collaboration", &mut c.collab_enabled);
     });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
@@ -1086,53 +960,11 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     });
 }
 
-fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
+/// Os dicionários escolhidos, e os que ainda faltam baixar.
+fn spelling(ui: &mut Ui, c: &mut Config) {
+    use crate::integrations::dictionaries::{Download, download, state};
     let p = c.clone();
-    card(ui, &p, &s.behavior, |ui| {
-        choice(
-            ui,
-            &s.mode,
-            &mut c.editor_mode,
-            &[("standard", &s.standard_editor), ("vim", &s.vim_editor)],
-        );
-        row(ui, &s.indent, |ui| {
-            slider(ui, &mut c.indent_width, 1..=32);
-        });
-        toggles(
-            ui,
-            vec![
-                (&s.wrap, &mut c.word_wrap),
-                (&s.line_numbers, &mut c.line_numbers),
-                (&s.relative, &mut c.relative_line_numbers),
-                (&s.enable_snippets, &mut c.snippets_enabled),
-                (&s.show_column_guide, &mut c.show_column_guide),
-            ],
-        );
-        row(ui, &s.column_guide_position, |ui| {
-            slider(ui, &mut c.column_guide_position, 1..=1000);
-        });
-        if advanced(ui, &p) {
-            use crate::config::UndoGrouping;
-            row(ui, &s.column_guide_width, |ui| {
-                slider(ui, &mut c.column_guide_width, 0.5..=8.0);
-            });
-            pick(
-                ui,
-                "Undo grouping",
-                &mut c.undo_grouping,
-                &[
-                    (UndoGrouping::Smart, "Smart"),
-                    (UndoGrouping::Character, "Character"),
-                ],
-            );
-        }
-    });
     card(ui, &p, "Spelling", |ui| {
-        use crate::integrations::dictionaries::{Download, download, state};
-        toggle(ui, "Check spelling while typing", &mut c.spell_check);
-        if !c.spell_check && query(ui).is_empty() {
-            return;
-        }
         for (language, name) in crate::spelling::LANGUAGES {
             if !visible(ui, name) {
                 continue;
@@ -1165,6 +997,51 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             });
         }
     });
+}
+
+fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
+    card(ui, &p, &s.behavior, |ui| {
+        choice(
+            ui,
+            &s.mode,
+            &mut c.editor_mode,
+            &[("standard", &s.standard_editor), ("vim", &s.vim_editor)],
+        );
+        row(ui, &s.indent, |ui| {
+            slider(ui, &mut c.indent_width, 1..=32);
+        });
+        toggles(
+            ui,
+            vec![
+                (&s.wrap, &mut c.word_wrap),
+                (&s.line_numbers, &mut c.line_numbers),
+                (&s.relative, &mut c.relative_line_numbers),
+                (&s.show_column_guide, &mut c.show_column_guide),
+            ],
+        );
+        row(ui, &s.column_guide_position, |ui| {
+            slider(ui, &mut c.column_guide_position, 1..=1000);
+        });
+        if advanced(ui, &p) {
+            use crate::config::UndoGrouping;
+            row(ui, &s.column_guide_width, |ui| {
+                slider(ui, &mut c.column_guide_width, 0.5..=8.0);
+            });
+            pick(
+                ui,
+                "Undo grouping",
+                &mut c.undo_grouping,
+                &[
+                    (UndoGrouping::Smart, "Smart"),
+                    (UndoGrouping::Character, "Character"),
+                ],
+            );
+        }
+    });
+    if c.has(Module::Spelling) {
+        spelling(ui, c);
+    }
     card(ui, &p, &s.caret_settings, |ui| {
         toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
         let cursor = theme::palette(c).cursor;
@@ -1176,7 +1053,7 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.weak(&s.vim_block_note);
         }
     });
-    if advanced(ui, &p) {
+    if advanced(ui, &p) && c.has(Module::Folding) {
         card(ui, &p, &s.folding_options, |ui| {
             toggles(
                 ui,
@@ -1413,26 +1290,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
     });
-    card(ui, &p, "Layout", |ui| {
-        side_picker(
-            ui,
-            &s.project_tree_side,
-            &mut c.project_tree_side,
-            &[
-                (PaneSide::Left, &s.side_left),
-                (PaneSide::Right, &s.side_right),
-            ],
-        );
-        side_picker(
-            ui,
-            &s.pdf_viewer_side,
-            &mut c.pdf_viewer_side,
-            &[
-                (PaneSide::Left, &s.side_left),
-                (PaneSide::Right, &s.side_right),
-            ],
-        );
-    });
     card(ui, &p, &s.tabs_card, |ui| {
         toggles(
             ui,
@@ -1441,20 +1298,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 (&s.viewer_tabs, &mut c.enable_viewer_tabs),
             ],
         );
-        if !c.enable_editor_tabs && !c.enable_viewer_tabs && advanced(ui, &p) {
-            let mut actions: Vec<(F4Action, &str)> = vec![
-                (F4Action::Default, &s.f4_toggle_tabs),
-                (F4Action::None, &s.f4_nothing),
-                (F4Action::ToggleProblems, &s.problems),
-                (F4Action::ToggleProjectTree, &s.tree),
-                (F4Action::CompileDraft, &s.draft_run),
-                (F4Action::OpenAi, &s.ai_assistant),
-            ];
-            if c.modules().git {
-                actions.push((F4Action::OpenGit, &s.git_title));
-            }
-            pick(ui, &s.f4_action, &mut c.f4_action, &actions);
-        }
     });
     card(ui, &p, &s.typography, |ui| {
         let style_font = super::styles::active(c).default_ui_font().0;
@@ -1591,8 +1434,10 @@ fn compilation(
                 super::widgets::auto_compile(ui, s, &mut c.auto_compile_on_save, c.auto_save)
             });
         }
-        toggle(ui, "Live preview strip", &mut c.live_preview_strip);
-        if visible(ui, &s.compiler_mode) {
+        if c.has(Module::Fast) {
+            toggle(ui, "Live preview strip", &mut c.live_preview_strip);
+        }
+        if c.has(Module::Fast) && visible(ui, &s.compiler_mode) {
             ui.horizontal(|ui| {
                 for (mode, label) in [(false, &s.compiler_mode), (true, &s.toggle_preview)] {
                     if super::widgets::choice_button(ui, &p, label, c.inline_preview == mode)
@@ -1642,6 +1487,16 @@ fn compilation(
         }
         toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
     });
+    if c.has(Module::Images) {
+        images(ui, c, s);
+    }
+    if c.has(Module::Fast) {
+        fast_mode(ui, c, s);
+    }
+}
+
+fn images(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
     card(ui, &p, &s.images, |ui| {
         if c.remember_project_state && visible(ui, &s.images) {
             ui.weak(&s.per_project_images);
@@ -1672,6 +1527,10 @@ fn compilation(
             ],
         );
     });
+}
+
+fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
+    let p = c.clone();
     card(ui, &p, &s.toggle_preview, |ui| {
         toggle(ui, &s.render, &mut c.fast_render_enabled);
         if !advanced(ui, &p) {
@@ -1704,7 +1563,7 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
         toolchain_picker(ui, c, s);
         let mut items = vec![
             ("last_used", s.last_used.as_str()),
-            (crate::config::AUTO_RECIPE, "Automatic"),
+            (crate::recipes::AUTO_RECIPE, "Automatic"),
         ];
         items.extend(p.recipes.iter().map(|r| (r.name.as_str(), r.name.as_str())));
         let items: Vec<_> = items
@@ -1718,7 +1577,7 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &items,
             items
                 .iter()
-                .position(|(id, _)| id == crate::config::AUTO_RECIPE),
+                .position(|(id, _)| id == crate::recipes::AUTO_RECIPE),
             |i| {
                 if i == 0 {
                     "Reuse the last compilation recipe.".into()
@@ -1731,13 +1590,10 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
         );
     });
     card(ui, &p, "Speed", |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.precompile_preamble, &mut c.precompile_preamble),
-                (&s.tikz_externalize, &mut c.tikz_externalize),
-            ],
-        );
+        toggle(ui, &s.precompile_preamble, &mut c.precompile_preamble);
+        if c.has(Module::Tikz) {
+            toggle(ui, &s.tikz_externalize, &mut c.tikz_externalize);
+        }
     });
     if advanced(ui, &p) {
         card(ui, &p, &s.draft_options, |ui| {
@@ -1752,6 +1608,9 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 ],
             );
         });
+    }
+    if !c.has(Module::Images) {
+        return;
     }
     card(ui, &p, &s.images, |ui| {
         choice(
@@ -1843,15 +1702,24 @@ pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
 fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
     use crate::compiler::runner::markup::{self, Backend};
     let p = c.clone();
-    card(ui, &p, "Typst", |ui| {
-        toggle(ui, "Enable Typst", &mut c.enable_typst);
-        ui.add_enabled_ui(c.enable_typst, |ui| {
+    if c.has(Module::Typst) {
+        card(ui, &p, "Typst", |ui| {
             if visible(ui, "Typst program") {
                 typst_program(ui, c);
             }
             text_row(ui, "Typst program", &mut c.typst_program, "Found by itself");
-            text_row(ui, "Fonts folder (--font-path)", &mut c.typst_font_path, "None");
-            text_row(ui, "Root folder (--root)", &mut c.typst_root, "The folder of the project");
+            text_row(
+                ui,
+                "Fonts folder (--font-path)",
+                &mut c.typst_font_path,
+                "None",
+            );
+            text_row(
+                ui,
+                "Root folder (--root)",
+                &mut c.typst_root,
+                "The folder of the project",
+            );
             choice(
                 ui,
                 "PDF standard (--pdf-standard)",
@@ -1869,55 +1737,47 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                 ui.weak(tr("Typst has no fast mode here: with compiling on save, its own PDF is the preview."));
             }
         });
-    });
+    }
+    if !c.has(Module::MarkdownPdf) {
+        return;
+    }
     card(ui, &p, "Markdown", |ui| {
-        toggle(ui, "Enable Markdown", &mut c.enable_markdown);
-        ui.add_enabled_ui(c.enable_markdown, |ui| {
-            choice(
-                ui,
-                "Use Markdown for",
-                &mut c.markdown_use,
-                &[
-                    ("both", tr("PDF and fast mode")),
-                    ("pdf", tr("Only the PDF")),
-                    ("fast", tr("Only the fast mode")),
-                ],
-            );
-        });
-        let has_pdf = c.enable_markdown && c.markdown_use != "fast";
-        ui.add_enabled_ui(has_pdf, |ui| {
-            if visible(ui, "Pandoc program") {
-                pandoc_program(ui, c);
-            }
-            text_row(ui, "Pandoc program", &mut c.pandoc_program, "Found by itself");
-            let mut engines = vec![("auto", tr("Automatic"))];
-            engines.extend(markup::ENGINES.map(|engine| (engine, engine)));
-            choice(ui, "What writes the PDF", &mut c.markdown_engine, &engines);
-            choice(
-                ui,
-                "Style of the document",
-                &mut c.markdown_style,
-                &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
-            );
-            text_row(
-                ui,
-                "Your own style file",
-                &mut c.markdown_style_file,
-                "None",
-            );
-            if visible(ui, "Your own style file") {
-                let engine = match c.markdown_engine.as_str() {
-                    "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
-                    engine => engine,
-                };
-                ui.weak(tr(match markup::backend(engine) {
+        if visible(ui, "Pandoc program") {
+            pandoc_program(ui, c);
+        }
+        text_row(
+            ui,
+            "Pandoc program",
+            &mut c.pandoc_program,
+            "Found by itself",
+        );
+        let mut engines = vec![("auto", tr("Automatic"))];
+        engines.extend(markup::ENGINES.map(|engine| (engine, engine)));
+        choice(ui, "What writes the PDF", &mut c.markdown_engine, &engines);
+        choice(
+            ui,
+            "Style of the document",
+            &mut c.markdown_style,
+            &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
+        );
+        text_row(
+            ui,
+            "Your own style file",
+            &mut c.markdown_style_file,
+            "None",
+        );
+        if visible(ui, "Your own style file") {
+            let engine = match c.markdown_engine.as_str() {
+                "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
+                engine => engine,
+            };
+            ui.weak(tr(match markup::backend(engine) {
                     Backend::Tex => "This engine is TeX: it reads a .tex file with commands for the preamble. CSS works only with weasyprint and wkhtmltopdf.",
                     Backend::Typst => "This engine is Typst: it reads a .typ file with set and show rules. CSS works only with weasyprint and wkhtmltopdf.",
                     Backend::Html => "This engine reads HTML: use a .css file.",
                 }));
-                ui.weak(tr("A .yaml file with settings of Pandoc works with all of them, and the header of the document wins over everything."));
-            }
-        });
+            ui.weak(tr("A .yaml file with settings of Pandoc works with all of them, and the header of the document wins over everything."));
+        }
     });
 }
 
@@ -2030,11 +1890,11 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
 }
 
 /// VS Code-style category rail; returns the clicked category.
-fn rail(ui: &mut Ui, c: &Config, labels: &[&str], tab: usize, searching: bool) -> Option<usize> {
+fn rail(ui: &mut Ui, c: &Config, tabs: &[(Tab, &str)], tab: Tab, searching: bool) -> Option<Tab> {
     let p = theme::palette(c);
     let mut clicked = None;
-    for (index, label) in labels.iter().enumerate() {
-        let active = index == tab && !searching;
+    for (own, label) in tabs {
+        let active = *own == tab && !searching;
         let response = super::widgets::row(ui, label, "", None);
         if active {
             let r = response.rect;
@@ -2045,18 +1905,57 @@ fn rail(ui: &mut Ui, c: &Config, labels: &[&str], tab: usize, searching: bool) -
                 .vline(r.left() + 1., r.y_range(), (2., p.accent));
         }
         if response.clicked() {
-            clicked = Some(index);
+            clicked = Some(*own);
         }
     }
     clicked
+}
+
+/// As abas. As de um módulo que dorme não aparecem.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
+pub enum Tab {
+    #[default]
+    General,
+    Modules,
+    Editor,
+    Appearance,
+    Layout,
+    Compilation,
+    Latex,
+    Markup,
+    Pdf,
+    Git,
+    Ai,
+    Collaboration,
+}
+
+fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'a str)> {
+    let has_markup = c.has(Module::Typst) || c.has(Module::MarkdownPdf);
+    let all = [
+        (Tab::General, s.general.as_str(), true),
+        (Tab::Modules, "Modules", true),
+        (Tab::Editor, &s.editor_tab, true),
+        (Tab::Appearance, &s.appearance_tab, true),
+        (Tab::Layout, "Layout", true),
+        (Tab::Compilation, &s.compile_tab, true),
+        (Tab::Latex, "LaTeX", c.has(Module::Latex)),
+        (Tab::Markup, "Typst and Markdown", has_markup),
+        (Tab::Pdf, &s.pdf_viewer_tab, c.has(Module::Pdf)),
+        (Tab::Git, "Git", c.has(Module::Git)),
+        (Tab::Ai, &s.ai_assistant, c.has(Module::Ai)),
+        (Tab::Collaboration, "Collaboration", c.has(Module::Collab)),
+    ];
+    all.into_iter()
+        .filter(|(.., on)| *on)
+        .map(|(tab, name, _)| (tab, name))
+        .collect()
 }
 
 pub fn show(
     ctx: &Context,
     c: &mut Config,
     s: &Strings,
-    tab: &mut usize,
-    loaded: crate::config::Modules,
+    tab: &mut Tab,
     models: &mut super::widgets::Models,
     collab: &mut Collaboration,
 ) -> Option<SettingsAction> {
@@ -2098,41 +1997,16 @@ pub fn show(
                 d.insert_temp(Id::new(QUERY), q.clone());
             });
             let searching = !q.is_empty();
-            if c.modules() != loaded {
-                egui::Frame::new()
-                    .fill(p.bg.to_opaque())
-                    .stroke((1., p.border))
-                    .inner_margin(5.)
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.weak(&s.restart_required);
-                            ui.add_enabled_ui(c.valid_width() && valid_port(ctx, c), |ui| {
-                                if super::widgets::tool_text(ui, c, &s.restart_now).clicked() {
-                                    result = Some(SettingsAction::Restart);
-                                }
-                                if super::widgets::tool_text(ui, c, &s.later).clicked() {
-                                    result = Some(SettingsAction::Save);
-                                }
-                            });
-                        });
-                    });
-            }
             let row = super::styles::active(c).row_height(c);
             let footer = row.ceil() + ui.spacing().item_spacing.y;
             let body_height = (ui.available_height() - footer).max(0.);
-            let labels = [
-                s.general.as_str(),
-                &s.editor_tab,
-                &s.appearance_tab,
-                &s.compile_tab,
-                "LaTeX",
-                "Typst and Markdown",
-                &s.pdf_viewer_tab,
-                &s.integrations,
-                "Collaboration",
-            ];
+            let tabs = tabs(c, s);
+            if tabs.iter().all(|(own, _)| own != tab) {
+                *tab = Tab::Modules;
+            }
             // Sized from the widest rendered category so no name is clipped.
-            let rail_width = (super::widgets::rows_width(ui, labels.iter().copied()) + 8.)
+            let rail_width = (super::widgets::rows_width(ui, tabs.iter().map(|(_, name)| *name))
+                + 8.)
                 .min(ui.available_width() * 0.45);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
@@ -2144,7 +2018,7 @@ pub fn show(
                             .id_salt("settings_rail")
                             .max_height(body_height)
                             .show(ui, |ui| {
-                                if let Some(index) = rail(ui, c, &labels, *tab, searching) {
+                                if let Some(index) = rail(ui, c, &tabs, *tab, searching) {
                                     *tab = index;
                                     ui.data_mut(|d| {
                                         d.remove_temp::<String>(Id::new("settings_search_text"))
@@ -2176,28 +2050,24 @@ pub fn show(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width().min(width));
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            if !searching && *tab != COLLABORATION_TAB {
+                            if !searching && *tab != Tab::Collaboration {
                                 ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
                             }
-                            let pages: Vec<usize> = if searching {
-                                (0..labels.len()).collect()
-                            } else {
-                                vec![*tab]
-                            };
-                            for page in pages {
+                            for (page, _) in tabs.iter().filter(|(own, _)| searching || own == tab)
+                            {
                                 match page {
-                                    0 => general(ui, c, s, &mut result),
-                                    1 => editor(ui, c, s),
-                                    2 => appearance(ui, c, s, &mut result),
-                                    3 => compilation(ui, ctx, c, s, &mut result),
-                                    4 => latex(ui, c, s),
-                                    5 => typst_and_markdown(ui, c),
-                                    6 => pdf(ui, c, s),
-                                    7 => {
-                                        git_settings(ui, c, loaded.collab, collab);
-                                        integrations(ui, c, s, models, loaded.ai);
-                                    }
-                                    _ => collaboration(ui, c, loaded.collab, collab, &mut result),
+                                    Tab::General => general(ui, c, s, &mut result),
+                                    Tab::Modules => modules_page::show(ui, c),
+                                    Tab::Editor => editor(ui, c, s),
+                                    Tab::Appearance => appearance(ui, c, s, &mut result),
+                                    Tab::Layout => layout_page::show(ui, c),
+                                    Tab::Compilation => compilation(ui, ctx, c, s, &mut result),
+                                    Tab::Latex => latex(ui, c, s),
+                                    Tab::Markup => typst_and_markdown(ui, c),
+                                    Tab::Pdf => pdf(ui, c, s),
+                                    Tab::Git => git_settings(ui, c, collab),
+                                    Tab::Ai => integrations(ui, c, s, models),
+                                    Tab::Collaboration => collaboration(ui, c, collab, &mut result),
                                 }
                             }
                         });
@@ -2227,10 +2097,7 @@ pub fn show(
         });
     ctx.data_mut(|d| d.remove_temp::<String>(Id::new(QUERY)));
     let result = result.or_else(|| modal.should_close().then_some(SettingsAction::Cancel));
-    if matches!(
-        result,
-        Some(SettingsAction::Save | SettingsAction::Restart | SettingsAction::Cancel)
-    ) {
+    if matches!(result, Some(SettingsAction::Save | SettingsAction::Cancel)) {
         ctx.data_mut(|d| {
             d.remove_temp::<String>(Id::new(PORT_INPUT));
             d.remove_temp::<String>(Id::new("settings_search_text"));
@@ -2238,402 +2105,16 @@ pub fn show(
             d.remove::<bool>(Id::new(IP_VISIBLE));
         });
     }
-    if result.is_some() || *tab != 7 {
+    if result.is_some() || *tab != Tab::Ai {
         *models = Default::default();
         ctx.data_mut(|d| d.remove::<bool>("show_api_key".into()));
     }
-    if result.is_some() || *tab != 3 {
+    if result.is_some() || *tab != Tab::Compilation {
         ctx.data_mut(|data| data.remove::<String>(Id::new("settings_cache_usage")));
     }
     result
 }
 
-#[test]
-fn tailscale_visibility_resets_on_settings_close() {
-    let ip = "100.64.1.2".parse().unwrap();
-    let ctx = Context::default();
-    let id = Id::new(IP_VISIBLE);
-    let label = || connected_label(ip, ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or_default());
-    let hidden = ("Connected (IP hidden)".to_owned(), "Show IP");
-    assert_eq!(label(), hidden);
-    for reveal in [true, false, true] {
-        ctx.data_mut(|d| d.insert_temp(id, reveal));
-        let (text, button) = label();
-        assert_eq!(text.contains("100.64.1.2"), reveal);
-        assert_eq!(button, if reveal { "Hide IP" } else { "Show IP" });
-    }
-    let mut config = Config::default();
-    let loaded = config.modules();
-    let mut input = egui::RawInput::default();
-    input.events.push(egui::Event::Key {
-        key: egui::Key::S,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::CTRL,
-    });
-    ctx.run_ui(input, |_| {
-        show(
-            &ctx,
-            &mut config,
-            &Strings::default(),
-            &mut 6,
-            loaded,
-            &mut Default::default(),
-            &mut Default::default(),
-        );
-    })
-    .textures_delta
-    .clear();
-    assert_eq!(label(), hidden);
-}
-
-#[test]
-fn collaboration_shares_settings_edges() {
-    for style in ["tui", "modern_gui"] {
-        for (w, h) in [(800., 600.), (1280., 720.)] {
-            let ctx = Context::default();
-            let mut config = Config {
-                ui_style: style.into(),
-                collab_enabled: true,
-                collab_bind_mode: if w > 800. {
-                    crate::config::CollabBindMode::Tailscale
-                } else {
-                    crate::config::CollabBindMode::Localhost
-                },
-                collab_data_dir: Some("ç ã é 😀".repeat(100).into()),
-                ..Default::default()
-            };
-            let mut state = Collaboration::default();
-            state.status = Some(crate::collab::tailscale::Status::NotInstalled);
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(w, h),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    let width = (w - 300.).min(560.);
-                    let left = ui.cursor().left();
-                    ui.set_width(width);
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    collaboration(ui, &mut config, true, &mut state, &mut None);
-                    let rects = ui
-                        .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
-                        .unwrap();
-                    assert!(rects.len() >= 3);
-                    for r in &rects {
-                        assert!(
-                            (r.left() - rects[0].left()).abs() < 1.
-                                && (r.right() - rects[0].right()).abs() < 1.
-                                && r.right() <= left + width + 1.,
-                            "{style} {rects:?}"
-                        );
-                    }
-                    assert!(ui.min_rect().right() <= left + width + 1.);
-                },
-            )
-            .textures_delta
-            .clear();
-        }
-    }
-}
-
-#[test]
-fn integrations_share_settings_edges() {
-    for (w, h) in [(1280., 720.), (800., 600.)] {
-        for style in ["tui", "modern_gui"] {
-            let ctx = Context::default();
-            let mut c = Config {
-                ui_style: style.into(),
-                ai_enabled: true,
-                ai_api_key: "x".repeat(256),
-                ai_model: "é🙂".repeat(100),
-                ai_base_url: format!("https://localhost/{}", "a".repeat(256)),
-                ..Default::default()
-            };
-            let width = (w - 300_f32).min(560.);
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(w, h),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    ui.set_width(width);
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    let left = ui.cursor().left();
-                    integrations(
-                        ui,
-                        &mut c,
-                        &Strings::default(),
-                        &mut Default::default(),
-                        true,
-                    );
-                    let rects = ui
-                        .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
-                        .unwrap();
-                    assert!(rects.len() >= 3);
-                    for r in &rects {
-                        assert!(
-                            (r.left() - rects[0].left()).abs() < 1.
-                                && (r.right() - rects[0].right()).abs() < 1.
-                                && r.right() <= left + width + 1.,
-                            "{rects:?}"
-                        );
-                    }
-                },
-            )
-            .textures_delta
-            .clear();
-        }
-    }
-}
-#[test]
-fn component_help_opens_on_click() {
-    let ctx = Context::default();
-    let mut c = Config::default();
-    let mut render = |events| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                ui.set_width(480.);
-                general(ui, &mut c, &Strings::default(), &mut None);
-            },
-        );
-        out.textures_delta.clear();
-        out.shapes
-    };
-    let pos = render(vec![])
-        .iter()
-        .find_map(|item| match &item.shape {
-            egui::Shape::Circle(circle) => Some(circle.center),
-            egui::Shape::Text(t) if t.galley.text().contains('?') => {
-                Some(t.pos + egui::vec2(3., 4.))
-            }
-            _ => None,
-        })
-        .unwrap();
-    let button = |pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    render(vec![
-        egui::Event::PointerMoved(pos),
-        button(true),
-        button(false),
-    ]);
-    let expanded = render(vec![egui::Event::PointerGone]);
-    assert!(
-        expanded
-            .iter()
-            .any(|item| matches!(&item.shape, egui::Shape::Text(t)
-        if t.galley.text().contains("lazy loading") && t.galley.text().contains("restart")))
-    );
-}
-
-#[test]
-fn search_filters_rows_and_prints_section_headings_once() {
-    let ctx = Context::default();
-    let strings = Strings::default();
-    let mut config = Config::default();
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(480.);
-        ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "relative".to_owned()));
-        editor(ui, &mut config, &strings);
-        ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "zzz-none".to_owned()));
-        let before = ui.min_rect().height();
-        pdf(ui, &mut config, &strings);
-        assert_eq!(ui.min_rect().height(), before);
-    });
-    let texts: Vec<String> = output
-        .shapes
-        .iter()
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-            _ => None,
-        })
-        .collect();
-    output.textures_delta.clear();
-    assert!(texts.contains(&strings.relative), "{texts:?}");
-    assert_eq!(texts.iter().filter(|t| **t == strings.behavior).count(), 1);
-    assert!(!texts.contains(&strings.wrap));
-    assert!(!texts.contains(&strings.folding_options));
-}
-#[test]
-fn settings_controls_share_horizontal_edges() {
-    let ctx = Context::default();
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(480.);
-        let mut text = String::new();
-        let mut bounds = [egui::Rect::NOTHING; 3];
-        row(ui, "Dropdown", |ui| {
-            bounds[0] = super::widgets::dropdown_button(ui, "Option", ui.available_width()).rect;
-        });
-        row(ui, "Name", |ui| {
-            bounds[1] = ui
-                .add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width()))
-                .rect;
-        });
-        row(ui, "Numeric control", |ui| {
-            bounds[2] = slider(ui, &mut 96., 8.0..=96.0);
-        });
-        for rect in &bounds[1..] {
-            assert!((rect.left() - bounds[0].left()).abs() < 0.75, "{bounds:?}");
-            assert!(
-                (rect.right() - bounds[0].right()).abs() < 0.75,
-                "{bounds:?}"
-            );
-        }
-    });
-    output.textures_delta.clear();
-}
-
-#[test]
-fn interface_fits_constrained_width() {
-    for style in [super::styles::TUI, super::styles::MODERN] {
-        let ctx = Context::default();
-        let mut config = Config {
-            ui_style: style.into(),
-            interface_font: "Very long font ".repeat(30),
-            ..Default::default()
-        };
-        let loaded = config.modules();
-        for width in [800., 640.] {
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.));
-            for _ in 0..3 {
-                ctx.data_mut(|d| d.remove::<Vec<egui::Rect>>("settings_controls".into()));
-                ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(screen),
-                        ..Default::default()
-                    },
-                    |_| {
-                        show(
-                            &ctx,
-                            &mut config,
-                            &Strings::default(),
-                            &mut 2,
-                            loaded,
-                            &mut Default::default(),
-                            &mut Default::default(),
-                        );
-                    },
-                )
-                .textures_delta
-                .clear();
-            }
-            let modal = ctx.memory(|m| m.area_rect("settings")).unwrap();
-            assert!(screen.contains_rect(modal), "{style} {modal:?}");
-            let rects = ctx
-                .data(|d| d.get_temp::<Vec<egui::Rect>>("settings_controls".into()))
-                .unwrap();
-            assert!(rects.len() > 3);
-            for r in &rects {
-                assert!(
-                    (r.left() - rects[0].left()).abs() < 1.
-                        && (r.right() - rects[0].right()).abs() < 1.
-                        && r.right() <= modal.right(),
-                    "{style} {rects:?}"
-                );
-            }
-        }
-    }
-}
-#[test]
-fn settings_restores_scroll() {
-    let ctx = Context::default();
-    let mut tab = 2;
-    let mut c = Config::default();
-    let id = Id::new(("settings_offset", tab, false));
-    let draw = |c: &mut Config, tab: &mut usize| {
-        ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(700., 400.),
-                )),
-                ..Default::default()
-            },
-            |_| {
-                show(
-                    &ctx,
-                    c,
-                    &Strings::default(),
-                    tab,
-                    Config::default().modules(),
-                    &mut Default::default(),
-                    &mut Default::default(),
-                );
-            },
-        )
-        .textures_delta
-        .clear();
-    };
-    draw(&mut c, &mut tab);
-    ctx.data_mut(|d| d.insert_temp(id, 72f32));
-    draw(&mut c, &mut tab);
-    ctx.run_ui(Default::default(), |_| {})
-        .textures_delta
-        .clear();
-    draw(&mut c, &mut tab);
-    assert_eq!(ctx.data(|d| d.get_temp::<f32>(id)), Some(72.));
-}
-#[test]
-fn settings_tabs_fit_short_windows() {
-    for style in ["tui", "modern_gui"] {
-        let ctx = Context::default();
-        let mut config = Config {
-            ui_style: style.into(),
-            collab_enabled: true,
-            ..Default::default()
-        };
-        let loaded = config.modules();
-        let mut state = Collaboration::default();
-        state.status = Some(crate::collab::tailscale::Status::Stopped);
-        let strings = Strings::default();
-        for mut tab in 0..=COLLABORATION_TAB {
-            for (width, height) in [(800., 600.), (640., 640.), (640., 240.), (640., 240.)] {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, height),
-                    )),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |_| {
-                    show(
-                        &ctx,
-                        &mut config,
-                        &strings,
-                        &mut tab,
-                        loaded,
-                        &mut Default::default(),
-                        &mut state,
-                    );
-                })
-                .textures_delta
-                .clear();
-                let rect = ctx.memory(|m| m.area_rect("settings")).unwrap();
-                assert!(rect.height() <= height - 31., "{tab}: {rect:?}");
-                if tab == COLLABORATION_TAB {
-                    assert!(rect.width() <= width - 31., "{style} {rect:?}");
-                }
-            }
-        }
-    }
-}
-
-pub const COLLABORATION_TAB: usize = 8;
 pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let names: Vec<_> = theme::all().into_iter().map(|(name, _)| name).collect();
     let default = Config::default().theme;
@@ -2651,27 +2132,6 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
         theme::choose(c, &chosen);
     }
 }
-/// Git on or off and, when on, how much of it shows.
-pub(super) fn git_picker(ui: &mut Ui, c: &mut Config) {
-    let mut is_on = c.git_mode != GitMode::Disabled;
-    toggle(ui, "Git source control", &mut is_on);
-    if is_on != (c.git_mode != GitMode::Disabled) {
-        c.git_mode = if is_on {
-            GitMode::default()
-        } else {
-            GitMode::Disabled
-        };
-    }
-    if is_on {
-        pick(
-            ui,
-            "Git controls",
-            &mut c.git_mode,
-            &[(GitMode::Simple, "Simple"), (GitMode::Advanced, "Advanced")],
-        );
-    }
-}
-
 /// Which TeX programs compile, and where they are.
 pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     choice(

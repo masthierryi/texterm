@@ -10,6 +10,7 @@ use crate::{
     format::Format,
     i18n::Strings,
     keybinds::Bindings,
+    modules::Module,
 };
 use egui::Ui;
 #[derive(Clone, Copy)]
@@ -65,7 +66,6 @@ pub fn show(
     s: &Strings,
     c: &Config,
     keys: &Bindings,
-    loaded: crate::config::Modules,
     sync_block: Option<&str>,
     running: bool,
     pdf: bool,
@@ -76,7 +76,7 @@ pub fn show(
     let mut session = None;
     let mut chosen = None;
     let mut open = false;
-    let groups: [(&str, &[&[Action]]); 7] = [
+    let all: [(&str, &[&[Action]]); 7] = [
         (
             &s.file_menu,
             &[
@@ -94,7 +94,7 @@ pub fn show(
                 &[Undo, Redo],
                 &[SmartIndent],
                 &[Bold, Italic, TextColor],
-                &[EnableSnippets],
+                &[SpellCheck, GrammarCheck],
                 &[SetVim(false), SetVim(true)],
             ],
         ),
@@ -138,6 +138,28 @@ pub fn show(
             ],
         ),
     ];
+    // O que dorme sai do menu, e um menu que fica vazio sai da barra.
+    let tools = tr("Tools");
+    let has = |module| c.has(module);
+    let has_tools = has(Module::Git) || has(Module::Ai) || has(Module::Collab) || collab.running();
+    let awake = |section: &&[Action]| -> Vec<Action> {
+        section
+            .iter()
+            .copied()
+            .filter(|action| action.is_awake(c.modules))
+            .collect()
+    };
+    let groups: Vec<(&str, Vec<Vec<Action>>)> = all
+        .iter()
+        .map(|(title, sections)| {
+            let sections = sections
+                .iter()
+                .map(awake)
+                .filter(|section| !section.is_empty());
+            (*title, sections.collect::<Vec<_>>())
+        })
+        .filter(|(title, sections)| !sections.is_empty() || *title == tools && has_tools)
+        .collect();
     egui::MenuBar::new()
         .config(
             egui::containers::menu::MenuConfig::default()
@@ -147,7 +169,10 @@ pub fn show(
             // Use natural label widths so the extra menu fits narrow windows.
             ui.spacing_mut().item_spacing.x = 4.;
 
-            let ids = groups.map(|(title, _)| ui.make_persistent_id(("top_menu", title)));
+            let ids: Vec<_> = groups
+                .iter()
+                .map(|(title, _)| ui.make_persistent_id(("top_menu", title)))
+                .collect();
             let current = ids
                 .iter()
                 .position(|id| egui::Popup::is_id_open(ui.ctx(), *id));
@@ -200,10 +225,8 @@ pub fn show(
                             }
                         }
                         if sections.is_empty() {
-                            let modules = c.modules();
-                            let git = loaded.git && modules.git;
-                            let ai = loaded.ai && modules.ai;
-                            let collaboration = loaded.collab && modules.collab;
+                            let (git, ai) = (has(Module::Git), has(Module::Ai));
+                            let collaboration = has(Module::Collab);
                             let panel = keys.active_chord(Git, c.inline_preview);
                             let assistant = keys.active_chord(Ai, c.inline_preview);
                             let items = session_items(collab.running(), collab.guest());
@@ -275,9 +298,6 @@ pub fn show(
                                     }
                                 }
                             }
-                            if !git && !ai && !collaboration && !collab.running() {
-                                ui.weak(tr("Enable tools in Settings → General → Components."));
-                            }
                             if chosen.is_some() || session.is_some_and(tool_closes) {
                                 ui.close();
                             }
@@ -291,7 +311,7 @@ pub fn show(
                             if i > 0 {
                                 super::widgets::divider(ui);
                             }
-                            for &a in *section {
+                            for &a in section {
                                 if running && a == DraftRun {
                                     continue;
                                 }
@@ -330,7 +350,8 @@ pub fn show(
                                     PdfWindow => Some(c.pdf_window),
                                     TogglePdf => Some(pdf),
                                     TogglePreview => Some(c.inline_preview),
-                                    EnableSnippets => Some(c.snippets_enabled),
+                                    SpellCheck => Some(c.spell_check),
+                                    GrammarCheck => Some(c.grammar_check),
                                     SetVim(v) => Some(v == (c.editor_mode == "vim")),
                                     _ => None,
                                 };
@@ -421,7 +442,7 @@ fn collab_menu_order_and_session_items() {
         };
         let s = Strings::default();
         crate::ui::styles::apply(&ctx, &c, super::styles::active(&c).default_ui_font().1);
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -436,7 +457,6 @@ fn collab_menu_order_and_session_items() {
                     &s,
                     &c,
                     &keys,
-                    c.modules(),
                     None,
                     false,
                     false,
@@ -477,9 +497,13 @@ fn collab_menu_order_and_session_items() {
 fn view_stays_open_across_mode_changes() {
     use egui::{Context, Event, PointerButton, Pos2, RawInput};
     let ctx = Context::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     let s = Strings::default();
-    let mut c = Config::default();
+    let mut c = Config {
+        ui_style: "tui".into(),
+        menu_bar_mode: "hover".into(),
+        ..Default::default()
+    };
     let frame = |events, c: &Config| {
         let mut result = (false, None);
         let mut out = ctx.run_ui(
@@ -493,7 +517,6 @@ fn view_stays_open_across_mode_changes() {
                     &s,
                     c,
                     &keys,
-                    c.modules(),
                     None,
                     false,
                     false,
@@ -654,7 +677,8 @@ fn closes(a: Action) -> bool {
     !matches!(
         a,
         AutoSave
-            | EnableSnippets
+            | SpellCheck
+            | GrammarCheck
             | SetVim(_)
             | ToggleMenu
             | MenuMode(_)
@@ -716,7 +740,8 @@ fn dropdown_transitions() {
     }
     for a in [
         AutoSave,
-        EnableSnippets,
+        SpellCheck,
+        GrammarCheck,
         SetVim(true),
         SetVim(false),
         ToggleMenu,

@@ -47,9 +47,9 @@ impl Texterm {
     }
 
     pub(super) fn reset_viewer(&mut self) {
-        self.show_pdf = self.loaded.pdf;
+        self.show_pdf = self.config.has(Module::Pdf);
         self.viewer.selected = None;
-        self.pdf = self.loaded.pdf.then(PdfView::default);
+        self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
         self.sync_index = None;
     }
 
@@ -80,15 +80,15 @@ impl Texterm {
             || self.secondary_resize.is_some();
         self.finish_forward();
         let scene = self.pdf_scene(row_height);
+        let config = self.seen_config();
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
         };
-        let config = self.settings.as_ref().unwrap_or(&self.config);
         let (canvas, event) = scene.draw(
             ui,
             pdf,
             &mut self.viewer,
-            config,
+            &config,
             &self.strings,
             &self.bindings,
             resizing,

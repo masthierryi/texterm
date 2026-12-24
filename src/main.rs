@@ -36,6 +36,44 @@ fn window_options() -> eframe::NativeOptions {
     }
 }
 
+/// Lê os ajustes, as receitas e os atalhos. O que falha vira um aviso e o
+/// programa abre com o valor de fábrica; o que era de outra versão foi
+/// copiado, e o aviso diz onde.
+fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
+    let (mut config, mut first_launch) = (config::Config::default(), false);
+    let (mut copies, mut errors) = (vec![], vec![]);
+    match config::Config::load() {
+        Ok((own, is_new, copy)) => {
+            (config, first_launch) = (own, is_new);
+            copies.extend(copy);
+        }
+        Err(error) => errors.push(error),
+    }
+    for result in [config.initialize_recipes(), keybinds::initialize()] {
+        match result {
+            Ok(copy) => copies.extend(copy),
+            Err(error) => errors.push(error),
+        }
+    }
+    let strings = i18n::Strings::load(&config.language);
+    strings.activate();
+    let mut notice: Vec<String> = errors
+        .iter()
+        .map(|error| i18n::message(&strings.config_error, "error", &error.to_string()))
+        .collect();
+    if !copies.is_empty() {
+        let text = "Some settings files came from another version, and were written again. What still means the same was kept. The old files are here:";
+        notice.push(i18n::tr(text).to_owned());
+        notice.extend(copies.iter().map(|path| path.display().to_string()));
+    }
+    (
+        config,
+        first_launch,
+        (!notice.is_empty()).then(|| notice.join("\n")),
+        strings,
+    )
+}
+
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let mut requested = None;
@@ -96,35 +134,10 @@ fn main() -> eframe::Result {
     }
     ui::fonts::scan_in_background();
     let options = window_options();
-    let migration_error = migration::run().err().map(|error| error.to_string());
-    let (mut config, first_launch, config_error) = config::Config::start();
-    let config_error = migration_error.or(config_error);
+    let (config, first_launch, notice, strings) = load_settings();
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
-    let config_error =
-        config_error.or_else(|| config.initialize_recipes().err().map(|e| e.to_string()));
-    let config_error = config_error.or_else(|| keybinds::initialize().err().map(|e| e.to_string()));
-    let config_error = config_error.or_else(|| {
-        let text = std::fs::read_to_string(config::config_path()).ok()?;
-        let table = text.parse::<toml::Table>().ok()?;
-        if [
-            "keybinds",
-            "inline_math",
-            "display_math",
-            "recipes",
-            "compiler_cmd",
-        ]
-        .iter()
-        .any(|k| table.contains_key(*k))
-        {
-            config.save().err().map(|e| e.to_string())
-        } else {
-            None
-        }
-    });
-    let strings = i18n::Strings::load(&config.language);
-    strings.activate();
     let title = strings.app_title.clone();
     eframe::run_native(
         &title,
@@ -154,7 +167,7 @@ fn main() -> eframe::Result {
                     });
                 }),
             );
-            let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
+            let mut app = app::Texterm::new(context, config, strings, notice, first_launch);
             if let Some(path) = requested {
                 app.open_argument(path, &context.egui_ctx);
             }

@@ -1532,7 +1532,7 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
             ..Default::default()
         };
         let ctx = Context::default();
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let draw = |view: &mut PdfView, config: &Config, resizing| {
             ctx.run_ui(
                 egui::RawInput {
@@ -1669,7 +1669,7 @@ fn pages_open_in_the_middle_and_clamp_at_both_ends() {
 fn images_share_zoom_pan_and_missing_file_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     let mut config = Config::default();
     let mut view = PdfView::default();
     for ext in ["png", "jpg", "jpeg", "webp"] {

@@ -270,7 +270,7 @@ impl DocumentBuffer {
     pub fn format(&self) -> Format {
         match (&self.kind, &self.path) {
             (BufferKind::Document, Some(path)) => Format::of(path),
-            (BufferKind::Document, None) => Format::Latex,
+            (BufferKind::Document, None) => Format::untitled(),
             _ => Format::Plain,
         }
     }
@@ -773,11 +773,28 @@ impl DocumentBuffer {
             self.rope.char_to_line(r.end.saturating_sub(1).max(r.start)),
         )
     }
+    /// Tab: sem seleção, só espaços no cursor.
     pub fn indent(&mut self, width: usize, remove: bool) {
         if !remove && self.selected().is_empty() {
             self.insert(&" ".repeat(width), width);
             return;
         }
+        self.indent_lines(width, remove);
+    }
+
+    /// Seleciona a linha inteira; de novo, também a de baixo.
+    pub fn select_line(&mut self) {
+        let (first, last) = self.selected_lines();
+        let whole = self.line_range(first).start..self.line_range(last).end;
+        let last = match self.selected() == whole && whole.end < self.len() {
+            true => last + 1,
+            false => last,
+        };
+        self.move_to(whole.start, false);
+        self.move_to(self.line_range(last).end, true);
+    }
+
+    pub fn indent_lines(&mut self, width: usize, remove: bool) {
         self.edit_prefixes(|line| {
             if remove {
                 (

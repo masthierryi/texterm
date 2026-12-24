@@ -1,5 +1,6 @@
 use super::{dialogs::tag, help_modals::key_chips, settings_modal, styles, widgets};
 use crate::i18n::tr;
+use crate::modules::Module;
 use crate::{config::Config, editor::keymap::Action::*, i18n::Strings, keybinds::Bindings, theme};
 use egui::Ui;
 
@@ -107,13 +108,21 @@ fn setup(ui: &mut Ui, c: &mut Config, s: &Strings) {
     settings_modal::pandoc_program(ui, c);
     ui.add_space(widgets::row_height(ui));
     ui.strong(tr("Modules"));
-    widgets::toggle(ui, "Fast Mode", &mut c.fast_mode_enabled);
-    widgets::toggle(ui, "Typst", &mut c.enable_typst);
-    widgets::toggle(ui, "Markdown", &mut c.enable_markdown);
-    widgets::toggle(ui, "Built-in PDF viewer", &mut c.pdf_viewer_enabled);
-    widgets::toggle(ui, "AI features: chat and completion", &mut c.ai_enabled);
-    widgets::toggle(ui, "Collaboration", &mut c.collab_enabled);
-    settings_modal::git_picker(ui, c);
+    for module in [
+        Module::Latex,
+        Module::Typst,
+        Module::Markdown,
+        Module::Fast,
+        Module::Pdf,
+        Module::Git,
+        Module::Ai,
+        Module::Collab,
+    ] {
+        settings_modal::module_toggle(ui, c, module);
+    }
+    ui.weak(tr(
+        "Settings > Modules has all of them. What is off uses no memory.",
+    ));
 }
 fn guide(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
     let p = theme::palette(c);
@@ -414,7 +423,7 @@ fn welcome_fits_both_styles() {
         };
         crate::ui::styles::apply(&ctx, &c, crate::ui::fonts::load(&ctx, &c).1);
         let logo = super::help_modals::load_logo(&ctx);
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         for size in [egui::vec2(800., 600.), egui::vec2(1024., 768.)] {
             let mut pinned = None;
             for pass in 0..5 {

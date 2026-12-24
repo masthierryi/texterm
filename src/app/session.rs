@@ -12,10 +12,7 @@ impl Texterm {
     }
 
     pub(super) fn session_git_root(&self) -> Option<PathBuf> {
-        if !self.config.git_sync_on_session_end
-            || self.config.git_mode == config::GitMode::Disabled
-            || self.git.is_none()
-        {
+        if !self.config.git_sync_on_session_end || self.git.is_none() {
             return None;
         }
         let root = self.collaboration.host_root()?;
@@ -361,7 +358,7 @@ impl Texterm {
 
     /// Applies what the collaboration session sent.
     pub(super) fn poll_session(&mut self, ctx: &Context) {
-        if !self.config.collab_enabled {
+        if !self.config.has(Module::Collab) {
             self.collaboration.stop();
         }
         if std::mem::take(&mut self.collaboration.end_requested) {
@@ -429,7 +426,7 @@ impl Texterm {
             self.revision = crate::compiler::build_state::Revision::open(&main);
             self.sync_index = None;
             self.viewer.selected = None;
-            self.show_pdf = self.loaded.pdf;
+            self.show_pdf = self.config.has(Module::Pdf);
             if let Some(pdf) = &mut self.pdf {
                 pdf.reload();
             }

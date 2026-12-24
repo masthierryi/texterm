@@ -1,3 +1,5 @@
+use crate::modules::Module;
+
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;
@@ -46,21 +48,22 @@ impl Default for FoldOptions {
 }
 impl From<&crate::config::Config> for FoldOptions {
     fn from(c: &crate::config::Config) -> Self {
+        let awake = |on| on && c.has(Module::Folding);
         Self {
             levels: [
-                c.fold_part,
-                c.fold_chapter,
-                c.fold_section,
-                c.fold_subsection,
-                c.fold_subsubsection,
-                c.fold_subsubsubsection,
-                c.fold_subsubsubsubsection,
+                awake(c.fold_part),
+                awake(c.fold_chapter),
+                awake(c.fold_section),
+                awake(c.fold_subsection),
+                awake(c.fold_subsubsection),
+                awake(c.fold_subsubsubsection),
+                awake(c.fold_subsubsubsubsection),
             ],
-            comments: c.fold_comments,
-            listings: c.fold_listings,
-            tikz: c.fold_tikz,
-            math: c.fold_math,
-            figures: c.fold_figures,
+            comments: awake(c.fold_comments),
+            listings: awake(c.fold_listings),
+            tikz: awake(c.fold_tikz && c.has(Module::Tikz)),
+            math: awake(c.fold_math),
+            figures: awake(c.fold_figures),
         }
     }
 }

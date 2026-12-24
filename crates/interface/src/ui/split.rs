@@ -1,141 +1,111 @@
-use crate::config::{Config, PaneSide, SplitSizes};
-use crate::theme::Palette;
+//! As divisas entre os painéis: quanto cada um ocupa e como se arrasta.
+//!
+//! Um painel encosta num lado (`Side`) do espaço que sobrou (`bounds`) e tem
+//! um tamanho nesse eixo. `limits` guarda a única tabela de tamanhos. Cada
+//! divisa reserva o mínimo do editor e dos painéis que ainda vêm depois dela;
+//! numa janela pequena demais, a falta é repartida.
+//!
+//! Entram o espaço, a lista de painéis e os tamanhos guardados do projeto;
+//! sai um `Divider`, que se desenha e vira um `Drag` quando o mouse o pega.
+use crate::{
+    config::{Config, SplitSizes},
+    panels::{Panel, Side},
+    theme::Palette,
+};
 use egui::{CursorIcon, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2};
 
-const EDITOR: f32 = 200.;
-const PDF: f32 = 136.;
-const CHAT: f32 = 216.;
+const EDITOR_WIDTH: f32 = 200.;
 const EDITOR_HEIGHT: f32 = 160.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Pane {
-    Tree,
-    Chat,
-    Pdf,
-    Problems,
-    /// The live preview strip.
-    Strip,
-}
-
-impl Pane {
-    /// Below the text, and not beside it.
-    fn is_row(self) -> bool {
-        matches!(self, Self::Problems | Self::Strip)
+/// O tamanho de fábrica, o menor e o maior de um painel num eixo que tem
+/// `space` pontos. O PDF é medido como fração dele.
+fn limits(panel: Panel, is_row: bool, space: f32, c: &Config) -> [f32; 3] {
+    let most = space * 0.8;
+    match (panel, is_row) {
+        (Panel::Tree, false) => [c.project_tree_width, 160., 560.],
+        (Panel::Tree, true) => [180., 90., most],
+        (Panel::Chat, false) => [340., 216., f32::INFINITY],
+        (Panel::Chat, true) => [260., 140., most],
+        (Panel::Pdf, _) => [space / 2., 136., most],
+        (Panel::Strip, false) => [300., 160., most],
+        (Panel::Strip, true) => [60., 26., 450.],
+        (_, false) => [320., 200., most],
+        (_, true) => [c.problems_panel_height, 90., 450.],
     }
 }
 
 #[derive(Clone, Copy)]
 pub struct Divider {
-    pub pane: Pane,
+    pub pane: Panel,
+    pub side: Side,
     pub bounds: Rect,
     pub size: f32,
-    left: bool,
     min: f32,
     max: f32,
 }
 
 impl Divider {
-    // Each dock reserves the minimum for all panes still to be laid out.
-    // On exceptionally small windows share the shortage proportionally.
-    fn new(
-        pane: Pane,
+    /// `later` são os painéis que ainda vão tirar a sua parte de `bounds`.
+    pub fn new(
+        (pane, side): (Panel, Side),
         bounds: Rect,
-        size: f32,
-        min: f32,
-        cap: f32,
-        reserve: f32,
-        left: bool,
+        c: &Config,
+        sizes: SplitSizes,
+        later: &[(Panel, Side)],
     ) -> Self {
-        let space = if pane.is_row() {
-            bounds.height()
+        let is_row = side.is_row();
+        let (space, saved, editor) = if is_row {
+            (bounds.height(), sizes.rows[pane as usize], EDITOR_HEIGHT)
         } else {
-            bounds.width()
-        }
-        .max(0.);
+            (bounds.width(), sizes.columns[pane as usize], EDITOR_WIDTH)
+        };
+        let space = space.max(0.);
+        let same_axis = later.iter().filter(|(_, side)| side.is_row() == is_row);
+        let reserve = editor
+            + same_axis
+                .map(|(p, _)| limits(*p, is_row, 0., c)[1])
+                .sum::<f32>();
+        let [factory, min, cap] = limits(pane, is_row, space, c);
         let min = min * (space / (min + reserve)).min(1.);
         let max = (space - reserve).min(cap).max(min);
+        let size = match (saved > 0., pane) {
+            (false, _) => factory,
+            (true, Panel::Pdf) => saved * space,
+            (true, _) => saved,
+        };
         Self {
             pane,
+            side,
             bounds,
-            left,
             size: size.clamp(min, max),
             min,
             max,
         }
     }
 
-    pub fn tree(bounds: Rect, c: &Config, sizes: SplitSizes, pdf: bool, chat: bool) -> Self {
-        let reserve = EDITOR + if pdf { PDF } else { 0. } + if chat { CHAT } else { 0. };
-        Self::new(
-            Pane::Tree,
-            bounds,
-            sizes.tree_width.unwrap_or(c.project_tree_width),
-            160.,
-            560.,
-            reserve,
-            c.project_tree_side == PaneSide::Left,
-        )
-    }
-
-    pub fn chat(bounds: Rect, sizes: SplitSizes, pdf: bool) -> Self {
-        Self::new(
-            Pane::Chat,
-            bounds,
-            sizes.chat_width,
-            CHAT,
-            f32::INFINITY,
-            EDITOR + if pdf { PDF } else { 0. },
-            false,
-        )
-    }
-
-    pub fn pdf(bounds: Rect, c: &Config, sizes: SplitSizes) -> Self {
-        let w = bounds.width();
-        Self::new(
-            Pane::Pdf,
-            bounds,
-            w * (1. - sizes.editor_ratio),
-            PDF.max(w * 0.2),
-            w * 0.8,
-            EDITOR,
-            c.pdf_viewer_side == PaneSide::Left,
-        )
-    }
-
-    pub fn problems(bounds: Rect, c: &Config, sizes: SplitSizes) -> Self {
-        Self::new(
-            Pane::Problems,
-            bounds,
-            sizes.problems_height.unwrap_or(c.problems_panel_height),
-            90.,
-            450.,
-            EDITOR_HEIGHT,
-            false,
-        )
-    }
-
-    pub fn strip(bounds: Rect, height: f32) -> Self {
-        let reserve = EDITOR_HEIGHT;
-        Self::new(Pane::Strip, bounds, height, 26., 450., reserve, false)
+    /// A mesma, com o tamanho que o conteúdo pediu.
+    pub fn sized(mut self, size: f32) -> Self {
+        self.size = size.clamp(self.min, self.max);
+        self
     }
 
     fn edge(self) -> [Pos2; 2] {
         let r = self.bounds;
-        if self.pane.is_row() {
-            let y = r.bottom() - self.size;
+        let (x, y) = match self.side {
+            Side::Left => (r.left() + self.size, 0.),
+            Side::Right => (r.right() - self.size, 0.),
+            Side::Top => (0., r.top() + self.size),
+            Side::Bottom => (0., r.bottom() - self.size),
+        };
+        if self.side.is_row() {
             [pos2(r.left(), y), pos2(r.right(), y)]
         } else {
-            let x = if self.left {
-                r.left() + self.size
-            } else {
-                r.right() - self.size
-            };
             [pos2(x, r.top()), pos2(x, r.bottom())]
         }
     }
 
     fn cursor(self) -> CursorIcon {
-        if self.pane.is_row() {
+        if self.side.is_row() {
             CursorIcon::ResizeVertical
         } else {
             CursorIcon::ResizeHorizontal
@@ -154,7 +124,7 @@ impl Divider {
             if hovered {
                 ui.ctx().set_cursor_icon(self.cursor());
             }
-            // The pointer may already have moved beyond the grip on the press frame.
+            // O mouse pode já ter saído da divisa no quadro em que apertou.
             if let Some(press) = ui.input(|i| {
                 i.pointer
                     .button_pressed(PointerButton::Primary)
@@ -173,21 +143,16 @@ impl Divider {
                 });
             }
         }
-        // Framed panes already have space between them.
+        // Painéis com moldura já têm espaço entre eles.
         if !hovered && super::widgets::active_style(ui).0.has_shell() {
             return None;
         }
-        ui.painter().line_segment(
-            edge,
-            Stroke::new(
-                1.,
-                if hovered {
-                    palette.accent
-                } else {
-                    palette.border
-                },
-            ),
-        );
+        let color = if hovered {
+            palette.accent
+        } else {
+            palette.border
+        };
+        ui.painter().line_segment(edge, Stroke::new(1., color));
         None
     }
 }
@@ -200,17 +165,14 @@ pub struct Drag {
 
 impl Drag {
     fn at(self, pos: Pos2) -> Divider {
-        let mut d = self.initial;
         let delta = pos - self.press;
-        let change = if d.pane.is_row() {
-            -delta.y
-        } else if d.left {
-            delta.x
-        } else {
-            -delta.x
+        let change = match self.initial.side {
+            Side::Left => delta.x,
+            Side::Right => -delta.x,
+            Side::Top => delta.y,
+            Side::Bottom => -delta.y,
         };
-        d.size = (d.size + change).clamp(d.min, d.max);
-        d
+        self.initial.sized(self.initial.size + change)
     }
 
     pub fn preview(self, ui: &Ui, pos: Pos2, palette: Palette) {
@@ -220,59 +182,97 @@ impl Drag {
             .line_segment(d.edge(), Stroke::new(1., palette.accent));
     }
 
+    /// Guarda o tamanho novo; diz se mudou.
     pub fn finish(self, pos: Pos2, sizes: &mut SplitSizes) -> bool {
         let d = self.at(pos);
-        // Clicking a temporarily clamped divider must not replace the preference.
+        // Um clique numa divisa espremida não pode apagar a preferência.
         if d.size == self.initial.size {
             return false;
         }
-        match d.pane {
-            Pane::Tree => sizes.tree_width = Some(d.size),
-            Pane::Chat => sizes.chat_width = d.size,
-            Pane::Pdf => sizes.editor_ratio = (1. - d.size / d.bounds.width()).clamp(0.2, 0.8),
-            Pane::Problems => sizes.problems_height = Some(d.size),
-            Pane::Strip => sizes.strip_height = Some(d.size),
-        }
+        let (saved, space) = if d.side.is_row() {
+            (&mut sizes.rows, d.bounds.height())
+        } else {
+            (&mut sizes.columns, d.bounds.width())
+        };
+        saved[d.pane as usize] = if d.pane == Panel::Pdf {
+            d.size / space
+        } else {
+            d.size
+        };
         true
     }
 }
 
 #[test]
-fn all_docks_reserve_the_editor_and_keep_unclamped_preferences() {
+fn every_panel_on_every_side_leaves_room_for_the_editor() {
+    use crate::panels::MOVABLE;
     let c = Config::default();
-    for ratio in [0.2, 0.5, 0.8] {
-        for size in [1., 340., 10000.] {
-            let mut sizes = SplitSizes {
-                tree_width: Some(size),
-                chat_width: size,
-                editor_ratio: ratio,
-                problems_height: Some(size),
-                strip_height: Some(size),
+    let panels = [
+        Panel::Tree,
+        Panel::Chat,
+        Panel::Pdf,
+        Panel::Strip,
+        Panel::Problems,
+    ];
+    for size in [0., 1., 340., 9999.] {
+        for turn in 0..256 {
+            let side = |i: usize| {
+                [Side::Left, Side::Right, Side::Top, Side::Bottom][turn >> (2 * (i % 4)) & 3]
             };
-            let original = sizes;
-            // Allow for outer padding, menu, tabs, status and preview at 800x600.
-            let mut r = Rect::from_min_max(pos2(20., 100.), pos2(780., 480.));
-            let tree = Divider::tree(r, &c, sizes, true, true);
-            assert!(tree.size >= 160.);
-            r.min.x += tree.size;
-            let chat = Divider::chat(r, sizes, true);
-            assert!(chat.size >= CHAT);
-            r.max.x -= chat.size;
-            let pdf = Divider::pdf(r, &c, sizes);
-            assert!(pdf.size >= PDF);
-            r.max.x -= pdf.size;
-            let problems = Divider::problems(r, &c, sizes);
-            assert!(problems.size >= 90.);
-            assert!(r.width() >= EDITOR && r.height() - problems.size >= EDITOR_HEIGHT);
-            let press = tree.edge()[0];
-            assert!(
-                !Drag {
-                    initial: tree,
-                    press
+            let docks: Vec<_> = panels
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (*p, side(i)))
+                .collect();
+            let sizes = SplitSizes {
+                columns: [size; MOVABLE],
+                rows: [size; MOVABLE],
+            };
+            // Uma tela de 1600x1200 cabe tudo, até cinco no mesmo lado.
+            let mut r = Rect::from_min_max(pos2(20., 100.), pos2(1580., 1180.));
+            for (i, dock) in docks.iter().enumerate() {
+                let d = Divider::new(*dock, r, &c, sizes, &docks[i + 1..]);
+                let least = limits(d.pane, d.side.is_row(), 0., &c)[1];
+                assert!(d.size > least - 0.1, "{docks:?}");
+                match d.side {
+                    Side::Left => r.min.x += d.size,
+                    Side::Right => r.max.x -= d.size,
+                    Side::Top => r.min.y += d.size,
+                    Side::Bottom => r.max.y -= d.size,
                 }
-                .finish(press, &mut sizes)
+                // Um clique sem arrastar não muda nada.
+                let press = d.edge()[0];
+                let mut same = sizes;
+                assert!(!Drag { initial: d, press }.finish(press, &mut same) && same == sizes);
+            }
+            let has_room = r.width() > EDITOR_WIDTH - 1. && r.height() > EDITOR_HEIGHT - 1.;
+            assert!(has_room, "{docks:?} {r:?}");
+        }
+    }
+}
+
+#[test]
+fn a_drag_moves_the_edge_with_the_pointer() {
+    let c = Config::default();
+    let r = Rect::from_min_max(pos2(0., 0.), pos2(1000., 800.));
+    for (side, by, axis) in [
+        (Side::Left, 50., 0),
+        (Side::Right, -50., 0),
+        (Side::Top, 50., 1),
+        (Side::Bottom, -50., 1),
+    ] {
+        for pane in [Panel::Tree, Panel::Pdf] {
+            let mut sizes = SplitSizes::default();
+            let d = Divider::new((pane, side), r, &c, sizes, &[]);
+            let press = d.edge()[0];
+            let mut to = press;
+            to[axis] += by;
+            assert!(
+                Drag { initial: d, press }.finish(to, &mut sizes),
+                "{side:?}"
             );
-            assert_eq!(sizes, original);
+            let after = Divider::new((pane, side), r, &c, sizes, &[]);
+            assert!((after.edge()[0] - to).length() < 0.01, "{side:?} {pane:?}");
         }
     }
 }

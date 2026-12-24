@@ -321,11 +321,7 @@ interface_texts! {
     git_enabled = "Enable Git integration";
     pdf_viewer_enabled = "Enable the PDF viewer";
     fast_mode_enabled = "Enable Fast Mode";
-    module_disabled = "This module is disabled. Enable it in Settings and restart texterm.";
-    restart_required = "Restart required for module loading changes —";
-    restart_now = "Restart Now";
-    later = "Later";
-    restart_error = "Could not restart texterm. {error}";
+    module_disabled = "This part of the program is asleep. Turn it on in Settings, under Modules.";
     tex_distribution = "TeX distribution";
     tex_auto = "Auto";
     tex_miktex = "MiKTeX";

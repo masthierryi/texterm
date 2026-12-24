@@ -25,6 +25,7 @@ mod window;
 mod windows;
 
 use crate::i18n::tr;
+use crate::modules::Module;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
     compiler::runner,
@@ -35,11 +36,10 @@ use crate::{
     ui::{
         self,
         project_tree::{Request, Tree},
-        split::{Divider, Drag, Pane},
+        split::{Divider, Drag},
     },
 };
 use crate::{keybinds::PdfAction, pdf_viewer::PdfView};
-use bars::set_status_visibility;
 use documents::ensure_file;
 use egui::{
     Align, Context, CursorIcon, Event, FontFamily, FontId, Frame as UiFrame, Id, Key, Layout,
@@ -78,7 +78,6 @@ enum Pending {
     Open,
     CloseBuffer,
     Quit,
-    Restart,
 }
 struct PendingSave {
     path: PathBuf,
@@ -102,7 +101,6 @@ struct Build {
 pub struct Texterm {
     invite_visible: bool,
     config: Config,
-    loaded: config::Modules,
     pub recovery: Option<crate::recovery::Recovery>,
     strings: Strings,
     watch: Option<ConfigWatch>,
@@ -112,6 +110,10 @@ pub struct Texterm {
     analyzer: crate::editor::linter::Analyzer,
     live: crate::compiler::diagnostics::Live,
     find: Option<crate::ui::Find>,
+    /// O que a última busca procurava, para Ctrl+F3.
+    last_find: String,
+    /// Os arquivos das abas fechadas, a última no fim.
+    closed: Vec<PathBuf>,
     standard: StandardKeyHandler,
     vim: VimKeyHandler,
     snippets: Snippets,
@@ -123,7 +125,8 @@ pub struct Texterm {
     tabstops: Option<Tabstops>,
     notices: Option<String>,
     build_status: Option<String>,
-    problems_before_status_hide: Option<bool>,
+    /// O que F1 a F4 escondem agora; não é gravado.
+    hidden: Vec<crate::panels::Hide>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
     build: Option<Build>,
     revision: Option<crate::compiler::build_state::Revision>,
@@ -192,7 +195,7 @@ pub struct Texterm {
     settings: Option<Config>,
     settings_models: ui::widgets::Models,
     collaboration: crate::ui::collaboration::Collaboration,
-    settings_tab: usize,
+    settings_tab: ui::settings_modal::Tab,
     recipe_watch: Option<FileWatch>,
     secondary_resize: Option<ResizeDrag>,
     resize_commit: Option<(egui::Vec2, std::time::Instant)>,
@@ -224,12 +227,18 @@ pub struct Texterm {
     cheatsheet: Action,
 }
 
+/// O que o arquivo de atalhos tem de errado, para quem o escreveu.
+fn shortcut_problems(keys: &Bindings) -> Option<String> {
+    let title = tr("Check your keybinds.toml:");
+    (!keys.problems.is_empty()).then(|| format!("{title}\n{}", keys.problems.join("\n")))
+}
+
 impl Texterm {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         mut config: Config,
         strings: Strings,
-        config_error: Option<String>,
+        notice: Option<String>,
         first_launch: bool,
     ) -> Self {
         #[cfg(windows)]
@@ -238,14 +247,12 @@ impl Texterm {
         ctx.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(ctx);
         let watch = ConfigWatch::new(ctx.clone());
-        let notices = config_error
-            .map(|error| message(&strings.config_error, "error", &error))
-            .or_else(|| {
-                watch
-                    .as_ref()
-                    .err()
-                    .map(|error| message(&strings.watch_error, "error", &error.to_string()))
-            });
+        let notices = notice.or_else(|| {
+            watch
+                .as_ref()
+                .err()
+                .map(|error| message(&strings.watch_error, "error", &error.to_string()))
+        });
         apply_window_level(ctx, config.always_on_top);
         if !cfg!(test) {
             ui::styles::refresh();
@@ -254,7 +261,7 @@ impl Texterm {
         }
         ui::styles::backdrop::preload(ctx);
         ui::styles::backdrop::attach(context, &config);
-        let recipe_watch = FileWatch::file(&config::recipes_path(), ctx.clone());
+        let recipe_watch = FileWatch::file(&crate::recipes::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {
             recipe_watch
                 .as_ref()
@@ -292,8 +299,9 @@ impl Texterm {
                 .map(|e| message(&strings.keys_error, "error", &e.to_string()))
         });
         let bindings = keys.unwrap_or_else(|_| Bindings::parse("").unwrap());
+        let notices = notices.or_else(|| shortcut_problems(&bindings));
         let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
-        config.inline_preview &= config.fast_mode_enabled;
+        config.inline_preview &= config.has(Module::Fast);
         let hints = config.show_hints_on_startup;
         if hints && !first_launch {
             ui::welcome::set_compact(ctx, true);
@@ -313,11 +321,10 @@ impl Texterm {
                 .map(|err| message(&strings.watch_error, "error", &err.to_string()))
         });
         Self {
-            loaded: config.modules(),
-            git: config.modules().git.then(Default::default),
-            chat: config.ai_enabled.then(Default::default),
-            copilot: config.ai_enabled.then(Default::default),
-            pdf: config.pdf_viewer_enabled.then(Default::default),
+            git: config.has(Module::Git).then(Default::default),
+            chat: config.has(Module::Ai).then(Default::default),
+            copilot: config.has(Module::Ai).then(Default::default),
+            pdf: config.has(Module::Pdf).then(Default::default),
             recovery: None,
             config,
             strings,
@@ -329,6 +336,8 @@ impl Texterm {
             analyzer: Default::default(),
             live: Default::default(),
             find: None,
+            last_find: String::new(),
+            closed: vec![],
             vim: VimKeyHandler::default(),
             snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
             image_conflict: None,
@@ -338,7 +347,7 @@ impl Texterm {
             tabstops: None,
             notices,
             build_status: None,
-            problems_before_status_hide: None,
+            hidden: vec![],
             queued_compile: None,
             build: None,
             revision: None,
@@ -401,7 +410,7 @@ impl Texterm {
             settings_models: Default::default(),
             invite_visible: false,
             collaboration: crate::ui::collaboration::Collaboration::startup(),
-            settings_tab: 0,
+            settings_tab: Default::default(),
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
             resize_commit: None,
@@ -493,6 +502,7 @@ impl eframe::App for Texterm {
             WINDOW_SCALE.set(ctx.pixels_per_point());
             CLIPBOARD_KEYS.with_borrow_mut(|events| input.events.append(events));
         }
+        let seen = self.seen_config();
         let rect = input.screen_rect.unwrap_or_else(|| ctx.viewport_rect());
         let viewport = input.viewport();
         let outer = viewport.outer_rect.or(viewport.inner_rect).unwrap_or(rect);
@@ -588,7 +598,7 @@ impl eframe::App for Texterm {
             } else if let Some((direction, _)) = resize_zone(rect, *pos) {
                 Some(ViewportCommand::BeginResize(direction))
             } else {
-                let hit = ui::window_controls::hit(rect, *pos, &self.config);
+                let hit = ui::window_controls::hit(rect, *pos, &seen);
                 if let Some(index) = hit
                     && !ui::window_controls::click_ready(ctx, index)
                 {
@@ -631,7 +641,7 @@ impl eframe::App for Texterm {
 impl Texterm {
     fn frame(&mut self, ui: &mut Ui, ctx: &Context) {
         let ctx = ctx.clone();
-        crate::format::set_modules(&self.config);
+        crate::modules::publish(self.config.modules);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
             return;
@@ -735,9 +745,7 @@ impl Texterm {
             self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
         }
         let main = self.build_path();
-        if let Some(git) = &mut self.git
-            && self.config.modules().git
-        {
+        if let Some(git) = &mut self.git {
             git.poll(
                 ctx,
                 &self.strings,
@@ -791,18 +799,22 @@ impl Texterm {
                 self.build_status = Some(trouble.text);
             }
         }
-        self.analyzer
-            .update(ctx, &self.buffers[self.active], &self.strings);
+        if self.config.has(Module::Linter) {
+            self.analyzer
+                .update(ctx, &self.buffers[self.active], &self.strings);
+        }
         self.spelling
             .update(ctx, &self.config, &self.buffers[self.active]);
-        self.live.update(
-            ctx,
-            self.build_path().as_deref(),
-            self.project.project_root.as_deref(),
-            &self.buffers,
-            self.active,
-            &self.strings,
-        );
+        if self.config.has(Module::Linter) {
+            self.live.update(
+                ctx,
+                self.build_path().as_deref(),
+                self.project.project_root.as_deref(),
+                &self.buffers,
+                self.active,
+                &self.strings,
+            );
+        }
         self.collect_issues();
     }
 

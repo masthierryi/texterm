@@ -2,6 +2,7 @@ use super::{
     buffer::DocumentBuffer,
     keymap::{KeyHandler, Outcome},
 };
+use crate::modules::Module;
 pub use crate::snippets::engine::Tabstops;
 use crate::{config::Config, format::Format, snippets::store::SnippetStore};
 use egui::Event;
@@ -16,12 +17,12 @@ pub fn handle(
     store: &SnippetStore,
     session: &mut Option<Tabstops>,
 ) -> Outcome {
-    if b.format() == Format::Plain || (!c.snippets_enabled && session.is_none()) {
+    if b.format() == Format::Plain || (!c.has(Module::Snippets) && session.is_none()) {
         return handler.handle(event, b, c);
     }
     if let Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) = event
         && text.chars().nth(1).is_some()
-        && c.snippets_enabled
+        && c.has(Module::Snippets)
     {
         let mut outcome = Outcome::Handled;
         for ch in text.chars() {
@@ -53,7 +54,7 @@ fn handle_one(
     if !handler.inserting() {
         *session = None;
     } else if inserting && matches!(result, Outcome::Handled | Outcome::Copy(_)) {
-        let automatic = c.snippets_enabled
+        let automatic = c.has(Module::Snippets)
             && matches!(
                 event,
                 Event::Text(_) | Event::Ime(egui::ImeEvent::Commit(_))

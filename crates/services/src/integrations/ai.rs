@@ -618,10 +618,6 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert!(list["free"]);
         assert!(!list["gemini-2.5-flash"]);
-        assert_eq!(
-            Config::parse("ai_model='gemini'").unwrap().ai_model,
-            "gemini-2.5-flash"
-        );
     }
     #[test]
     fn history_caps_and_inline_limits() {

@@ -17,20 +17,22 @@ impl Texterm {
         let mut sync_click = None;
         let mut menu_action = None;
         let mut drop = None;
-        let buffer = &mut self.buffers[self.active];
-        let kind = buffer.kind;
-        if let Some(find) = &mut self.find
-            && find.show(
+        let is_closed = self.find.as_mut().is_some_and(|find| {
+            let buffer = &mut self.buffers[self.active];
+            find.show(
                 ui,
                 buffer,
                 &self.strings,
                 &mut self.reveal_cursor,
                 &self.config,
             )
-        {
-            self.find = None;
+        });
+        if is_closed {
+            self.close_find();
             self.focus_editor = true;
         }
+        let buffer = &mut self.buffers[self.active];
+        let kind = buffer.kind;
         if kind != BufferKind::Document {
             let help = match kind {
                 BufferKind::Recipes => &self.strings.recipes_help,
@@ -97,17 +99,19 @@ impl Texterm {
             buffer.path.as_deref(),
             &font,
         );
-        let cards =
-            if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
-                self.fast_preview.get_or_insert_default().project_cards(
-                    buffer,
-                    &mut view,
-                    self.project.project_root.as_deref(),
-                    self.project.revision,
-                )
-            } else {
-                Default::default()
-            };
+        let cards = if self.config.has(Module::Fast)
+            && self.config.inline_preview
+            && self.config.fast_render_enabled
+        {
+            self.fast_preview.get_or_insert_default().project_cards(
+                buffer,
+                &mut view,
+                self.project.project_root.as_deref(),
+                self.project.revision,
+            )
+        } else {
+            Default::default()
+        };
         let wrap = self.config.word_wrap;
         let cache = &mut self.layout_cache;
         cache.comment_opacity = Some(self.config.fast_comment_opacity);
@@ -651,7 +655,7 @@ impl Texterm {
                     |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at)),
                     palette.error,
                 );
-                let has_pdf = self.loaded.pdf && self.config.pdf_viewer_enabled;
+                let has_pdf = self.config.has(Module::Pdf);
                 let place = |pointer: Pos2| {
                     let local = pointer - output.galley_pos;
                     let cursor = output.galley.cursor_from_pos(local);
@@ -962,7 +966,7 @@ impl Texterm {
         if let Some(action) = menu_action {
             self.editor_menu_action(action, ui.ctx());
         }
-        if self.loaded.pdf
+        if self.config.has(Module::Pdf)
             && let Some((path, index)) = sync_click
         {
             self.sync_forward(path, index);

@@ -1,6 +1,7 @@
 use super::styles::ButtonKind;
 pub use super::styles::Marker;
 use crate::i18n::tr;
+use crate::modules::Module;
 use egui::{Response, Shape, Stroke, Ui, vec2};
 
 pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: bool) -> Response {
@@ -881,7 +882,7 @@ impl Models {
         self.source = c.ai_base_url.clone();
         self.models.clear();
         self.pending = None;
-        if !c.ai_enabled || self.source.trim().is_empty() {
+        if !c.has(Module::Ai) || self.source.trim().is_empty() {
             return;
         }
         let url = self.source.clone();

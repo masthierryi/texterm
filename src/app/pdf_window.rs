@@ -420,6 +420,8 @@ mod tests {
         ctx.set_embed_viewports(false);
         let config = Config {
             pdf_window: true,
+            ui_style: "tui".into(),
+            pin_window_controls: false,
             show_hints_on_startup: false,
             ..Default::default()
         };

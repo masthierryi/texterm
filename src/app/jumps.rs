@@ -40,7 +40,7 @@ fn pdf_state(stale: bool, errors: bool) -> Option<String> {
 
 impl Texterm {
     fn sync_enabled(&self) -> bool {
-        self.loaded.pdf && self.config.pdf_viewer_enabled && self.pdf.is_some()
+        self.config.has(Module::Pdf) && self.pdf.is_some()
     }
 
     fn sync_warning(&mut self, message: &str) {
@@ -232,7 +232,7 @@ fn word_jumps_both_ways_through_the_compiled_map() -> io::Result<()> {
     let mut app = Texterm::new(
         &eframe::CreationContext::_new_kittest(ctx.clone()),
         Config {
-            pdf_viewer_enabled: true,
+            modules: crate::modules::Modules::default().with(Module::Pdf, true),
             ..Default::default()
         },
         Strings::default(),
@@ -293,9 +293,10 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
                 show_hints_on_startup: false,
                 show_menu_hint: false,
                 show_project_tree: false,
-                pdf_viewer_enabled: true,
-                git_mode: config::GitMode::Disabled,
-                ai_enabled: false,
+                modules: crate::modules::Modules::default()
+                    .with(Module::Pdf, true)
+                    .with(Module::Git, false)
+                    .with(Module::Ai, false),
                 auto_save_on_switch: false,
                 ..Default::default()
             },
@@ -307,7 +308,7 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
         // settings between the initial frame and the review click.
         app.watch = None;
         app.notices = None;
-        app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+        app.bindings = Bindings::parse(keybinds::template()).unwrap();
         app.project.project_root = Some(root.to_owned());
         assert!(app.open_project_file(main.clone()));
         app.show_pdf = true;

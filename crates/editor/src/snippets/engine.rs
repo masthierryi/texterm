@@ -745,7 +745,7 @@ endsnippet"#,
             &mut session,
         );
         assert_eq!(b.rope().to_string(), "$xsr$");
-        config.snippets_enabled = false;
+        config.modules.set(crate::modules::Module::Snippets, false);
         handle(
             &mut StandardKeyHandler::default(),
             &egui::Event::Text("sr".into()),

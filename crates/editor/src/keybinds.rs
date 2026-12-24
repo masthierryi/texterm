@@ -1,89 +1,22 @@
+//! Os atalhos de teclado, que moram em `keybinds.toml`.
+//!
+//! Ideia central: a tabela `KEYS` é a única lista. Dela saem o arquivo de
+//! fábrica (os atalhos ativos primeiro e os sem tecla comentados embaixo, em
+//! cada categoria), a leitura do arquivo e a busca da tecla apertada.
+//!
+//! Um atalho é um texto como "Ctrl+Shift+K"; alternativas são separadas por
+//! `|`. Entra um evento do egui em `mode_shortcut` ou `pdf_shortcut`; sai a
+//! ação. `problems` confere o que a pessoa escreveu: nomes que não existem,
+//! teclas que não existem e a mesma tecla em dois comandos.
 use crate::{
-    config,
     editor::keymap::{Action, Tool, matches_chord},
+    files::schema,
 };
-use std::{collections::HashMap, fs, io, path::PathBuf};
-pub const TEMPLATE: &str = r#"# Join modifiers and a key with plus signs. Save to reload shortcuts.
-# Use an empty string to disable a shortcut.
+use std::{io, path::PathBuf, sync::LazyLock};
 
-[global]
-# F5 switches actions in Fast Mode.
-toggle_tabs = "F4"
-toggle_ai = "F9 | Ctrl+Shift+A"
-git_source_control = "F10 | Ctrl+Shift+G"
-open_cheatsheets = "F11"
-toggle_menu = "F2"
-toggle_status_bar = "F3"
-toggle_word_wrap = "Alt+Z"
-open_snippets = ""
-open_keybinds = ""
-open_settings = "Ctrl+,"
-choose_theme = "Ctrl+Alt+T"
-toggle_light = "Ctrl+Alt+L"
-toggle_pdf = "F8"
-toggle_problems = "Ctrl+Shift+M | F7"
-toggle_project_tree = "Ctrl+Shift+E | F1"
-quick_open = "Ctrl+P"
-compile = "Ctrl+Enter | F5"
-draft_run = "F6"
-toggle_render = "F5"
-save = "Ctrl+S"
-save_as = "Ctrl+Shift+S"
-save_version = "Ctrl+Alt+S"
-open_file = "Ctrl+O"
-open_folder = "Ctrl+Alt+O"
-toggle_preview = "Ctrl+Shift+P"
-close_buffer = "Ctrl+W"
+/// A versão do formato de `keybinds.toml`.
+pub const SCHEMA: i64 = 1;
 
-quit = "Ctrl+Q"
-next_buffer = "Ctrl+Tab"
-previous_buffer = "Ctrl+Shift+Tab"
-paste_image = "Ctrl+Alt+V"
-
-[format]
-# In .tex, .typ and .md files, each one with its own marks.
-insert_symbol = "Alt+S"
-insert_equation = "Alt+E"
-insert_table = "Alt+T"
-insert_reference = "Alt+R"
-toggle_bold = "Ctrl+B"
-toggle_italic = "Ctrl+I"
-apply_text_color = "Ctrl+Shift+C"
-toggle_line_comment = "Ctrl+/"
-[editor]
-inline_trigger = 'Alt+\'
-inline_accept = "Alt+L"
-smart_indent = "Ctrl+Shift+I"
-toggle_fold = "Ctrl+Alt+["
-fold_all = "Ctrl+Shift+["
-unfold_all = "Ctrl+Shift+]"
-find = "Ctrl+F"
-undo = "Ctrl+Z"
-redo = "Ctrl+Y"
-move_up = "Alt+Up"
-move_down = "Alt+Down"
-duplicate_line = "Shift+Alt+Down"
-delete_line = "Ctrl+Shift+K"
-go_to_line = "Ctrl+G"
-
-[pdf_viewer]
-previous_page = "Left | PageUp"
-scroll_up = "K"
-next_page = "Right | PageDown"
-scroll_down = "J"
-first_page = "Home | gg"
-last_page = "End | Shift+G"
-zoom_in = "Plus | Equals"
-zoom_out = "Minus"
-fit_width = "F"
-fit_page = "H"
-reset_zoom = "R"
-toggle_recolor = "Shift+I"
-invert_colors = "I | Ctrl+I"
-toggle_mode = "M"
-cheatsheet = ""
-zoom_wheel = "Ctrl+Wheel"
-"#;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfAction {
     Previous,
@@ -125,143 +58,324 @@ impl PdfAction {
         }
     }
 }
-const PDF_ACTIONS: &[(PdfAction, &str)] = &[
-    (PdfAction::ScrollUp, "scroll_up"),
-    (PdfAction::ScrollDown, "scroll_down"),
-    (PdfAction::Previous, "previous_page"),
-    (PdfAction::Next, "next_page"),
-    (PdfAction::First, "first_page"),
-    (PdfAction::Last, "last_page"),
-    (PdfAction::ZoomIn, "zoom_in"),
-    (PdfAction::ZoomOut, "zoom_out"),
-    (PdfAction::Width, "fit_width"),
-    (PdfAction::Page, "fit_page"),
-    (PdfAction::Reset, "reset_zoom"),
-    (PdfAction::Invert, "invert_colors"),
-    (PdfAction::Recolor, "toggle_recolor"),
-    (PdfAction::Mode, "toggle_mode"),
-    (PdfAction::Help, "cheatsheet"),
-    (PdfAction::Wheel, "zoom_wheel"),
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bound {
+    App(Action),
+    Pdf(PdfAction),
+}
+
+/// Categoria, nome no arquivo, teclas de fábrica, explicação e comando.
+type Key = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Bound,
+);
+
+const fn app(
+    group: &'static str,
+    name: &'static str,
+    chords: &'static str,
+    note: &'static str,
+    action: Action,
+) -> Key {
+    (group, name, chords, note, Bound::App(action))
+}
+const fn pdf(
+    name: &'static str,
+    chords: &'static str,
+    note: &'static str,
+    action: PdfAction,
+) -> Key {
+    ("pdf_viewer", name, chords, note, Bound::Pdf(action))
+}
+
+const NOTES: [(&str, &str); 7] = [
+    ("file", "Files and tabs."),
+    ("build", "Compiling and the PDF."),
+    (
+        "view",
+        "Panels and bars. F1 to F4 follow h, j, k and l of Vim: left, bottom, top, right.",
+    ),
+    ("editor", "The text of any file."),
+    (
+        "format",
+        "Only .tex, .typ and .md files. Each one writes its own marks.",
+    ),
+    ("tools", "Windows that open over the editor."),
+    (
+        "pdf_viewer",
+        "Only while the PDF has the focus, so a letter alone is fine.",
+    ),
 ];
 
-const ACTIONS: &[(&str, &str, Action)] = &[
-    ("global", "toggle_tabs", Action::ToggleTabs),
-    ("global", "toggle_ai", Action::Ai),
-    ("global", "git_source_control", Action::Git),
-    ("global", "open_cheatsheets", Action::Cheatsheets),
-    ("editor", "inline_trigger", Action::InlineTrigger),
-    ("editor", "inline_accept", Action::InlineAccept),
-    ("global", "toggle_menu", Action::ToggleMenu),
-    ("global", "toggle_status_bar", Action::Status(None)),
-    ("global", "toggle_word_wrap", Action::Wrap),
-    ("global", "open_snippets", Action::SnippetRef),
-    ("global", "open_keybinds", Action::KeyRef),
-    ("global", "open_settings", Action::Settings),
-    ("global", "choose_theme", Action::ChooseTheme),
-    ("global", "toggle_light", Action::ToggleLight),
-    ("global", "toggle_pdf", Action::TogglePdf),
-    ("global", "toggle_problems", Action::Problems),
-    ("global", "toggle_project_tree", Action::Tree),
-    ("global", "quick_open", Action::Quick),
-    ("global", "compile", Action::Compile),
-    ("global", "draft_run", Action::DraftRun),
-    ("global", "toggle_render", Action::ToggleRender),
-    ("global", "save", Action::Save),
-    ("global", "save_as", Action::SaveAs),
-    ("global", "save_version", Action::SaveVersion),
-    ("global", "open_file", Action::Open),
-    ("global", "open_folder", Action::Folder),
-    ("global", "toggle_preview", Action::TogglePreview),
-    ("global", "close_buffer", Action::CloseBuffer),
-    ("global", "quit", Action::Quit),
-    ("global", "next_buffer", Action::CycleBuffer(false)),
-    ("global", "previous_buffer", Action::CycleBuffer(true)),
-    ("global", "paste_image", Action::PasteImage),
-    ("format", "insert_symbol", Action::Tool(Tool::Symbols)),
-    ("format", "insert_equation", Action::Tool(Tool::Equation)),
-    ("format", "insert_table", Action::Tool(Tool::Table)),
-    ("format", "insert_reference", Action::Tool(Tool::References)),
-    ("format", "toggle_bold", Action::Bold),
-    ("format", "toggle_italic", Action::Italic),
-    ("format", "apply_text_color", Action::TextColor),
-    ("format", "toggle_line_comment", Action::Comment),
-    ("editor", "smart_indent", Action::SmartIndent),
-    ("editor", "toggle_fold", Action::ToggleFold),
-    ("editor", "fold_all", Action::FoldAll),
-    ("editor", "unfold_all", Action::UnfoldAll),
-    ("editor", "find", Action::Find),
-    ("editor", "undo", Action::Undo),
-    ("editor", "redo", Action::Redo),
-    ("editor", "move_up", Action::MoveUp),
-    ("editor", "move_down", Action::MoveDown),
-    ("editor", "duplicate_line", Action::DuplicateLine),
-    ("editor", "delete_line", Action::DeleteLine),
-    ("editor", "go_to_line", Action::GoToLine),
+#[rustfmt::skip]
+const KEYS: &[Key] = &[
+    app("file", "new_file", "Ctrl+N", "", Action::New),
+    app("file", "open_file", "Ctrl+O", "", Action::Open),
+    app("file", "open_folder", "Ctrl+Alt+O", "the whole project", Action::Folder),
+    app("file", "quick_open", "Ctrl+P", "finds files, titles, labels and commands by typing", Action::Quick),
+    app("file", "command_palette", "Ctrl+Shift+P", "runs any command by its name", Action::Palette),
+    app("file", "save", "Ctrl+S", "", Action::Save),
+    app("file", "save_as", "Ctrl+Shift+S", "", Action::SaveAs),
+    app("file", "save_version", "Ctrl+Alt+S", "a named copy of the project in the local history", Action::SaveVersion),
+    app("file", "version_history", "", "", Action::VersionHistory),
+    app("file", "close_buffer", "Ctrl+W", "closes the tab", Action::CloseBuffer),
+    app("file", "reopen_closed", "Ctrl+Shift+T", "the last tab that was closed", Action::ReopenClosed),
+    app("file", "next_buffer", "Ctrl+Tab", "next tab", Action::CycleBuffer(false)),
+    app("file", "previous_buffer", "Ctrl+Shift+Tab", "", Action::CycleBuffer(true)),
+    app("file", "new_from_template", "", "", Action::Tool(Tool::Templates)),
+    app("file", "toggle_auto_save", "", "", Action::AutoSave),
+    app("file", "quit", "Ctrl+Q", "", Action::Quit),
+
+    app("build", "compile", "Ctrl+Enter | F5", "F5 draws or shows the code in Fast Mode", Action::Compile),
+    app("build", "draft_run", "F6", "compiles without pictures, for speed", Action::DraftRun),
+    app("build", "toggle_problems", "Ctrl+Shift+M | F7", "list of problems and the log", Action::Problems),
+    app("build", "next_problem", "Alt+F8", "", Action::NextProblem(false)),
+    app("build", "previous_problem", "Shift+Alt+F8", "", Action::NextProblem(true)),
+    app("build", "toggle_pdf", "F8", "", Action::TogglePdf),
+    app("build", "jump_to_pdf", "Ctrl+Alt+J", "shows in the PDF the word under the cursor", Action::JumpToPdf),
+    app("build", "toggle_preview", "Ctrl+Shift+V", "Fast Mode: formulas and tables drawn in the text itself", Action::TogglePreview),
+    app("build", "toggle_render", "F5", "only in Fast Mode: shows the code and draws it again", Action::ToggleRender),
+    app("build", "clean_build", "", "deletes the build cache of this document", Action::CleanBuild),
+    app("build", "clean_rebuild", "", "", Action::CleanAuxRebuild),
+    app("build", "compile_on_save", "", "", Action::CompileOnSave),
+    app("build", "set_main", "", "always compiles this file", Action::SetMain),
+    app("build", "clear_main", "", "", Action::ClearMain),
+    app("build", "pdf_window", "", "the PDF in its own window", Action::PdfWindow),
+
+    app("view", "hide_left", "F1", "what each of the four hides is chosen in Settings > Layout", Action::Hide(0)),
+    app("view", "hide_bottom", "F2", "", Action::Hide(1)),
+    app("view", "hide_top", "F3", "", Action::Hide(2)),
+    app("view", "hide_right", "F4", "", Action::Hide(3)),
+    app("view", "toggle_project_tree", "Ctrl+Shift+E", "", Action::Tree),
+    app("view", "toggle_word_wrap", "Alt+Z", "", Action::Wrap),
+    app("view", "zoom_in", "Ctrl+Plus | Ctrl+Equals", "size of the text", Action::Zoom(1)),
+    app("view", "zoom_out", "Ctrl+Minus", "", Action::Zoom(-1)),
+    app("view", "zoom_reset", "Ctrl+0", "", Action::Zoom(0)),
+    app("view", "choose_theme", "Alt+Shift+T", "", Action::ChooseTheme),
+    app("view", "toggle_light", "Alt+Shift+L", "between the light and the dark theme", Action::ToggleLight),
+    app("view", "toggle_menu", "", "", Action::ToggleMenu),
+    app("view", "toggle_status_bar", "", "", Action::Status(None)),
+    app("view", "toggle_tabs", "", "", Action::ToggleTabs),
+    app("view", "toggle_line_numbers", "", "", Action::LineNumbers),
+    app("view", "toggle_relative_numbers", "", "numbers counted from the cursor, for Vim", Action::ToggleRelative),
+    app("view", "toggle_live_strip", "", "the formula under the cursor, below the text", Action::LiveStrip),
+    app("view", "always_on_top", "", "", Action::AlwaysOnTop),
+
+    app("editor", "find", "Ctrl+F", "", Action::Find),
+    app("editor", "replace", "Ctrl+H", "", Action::Replace),
+    app("editor", "find_next", "Ctrl+F3", "without opening the search bar", Action::FindNext(false)),
+    app("editor", "find_previous", "Ctrl+Shift+F3", "", Action::FindNext(true)),
+    app("editor", "go_to_line", "Ctrl+G", "", Action::GoToLine),
+    app("editor", "undo", "Ctrl+Z", "", Action::Undo),
+    app("editor", "redo", "Ctrl+Y | Ctrl+Shift+Z", "", Action::Redo),
+    app("editor", "select_line", "Ctrl+L", "again takes the next line too", Action::SelectLine),
+    app("editor", "move_up", "Alt+Up", "moves the line", Action::MoveUp),
+    app("editor", "move_down", "Alt+Down", "", Action::MoveDown),
+    app("editor", "duplicate_line", "Shift+Alt+Down", "", Action::DuplicateLine),
+    app("editor", "delete_line", "Ctrl+Shift+K", "", Action::DeleteLine),
+    app("editor", "indent", "Ctrl+]", "as Tab with lines selected", Action::Indent(false)),
+    app("editor", "outdent", "Ctrl+[", "", Action::Indent(true)),
+    app("editor", "complete", "Ctrl+Space", "asks for the suggestions of commands, citations and files", Action::Complete),
+    app("editor", "toggle_fold", "Ctrl+Shift+[ | Ctrl+Shift+]", "hides or shows the section or environment", Action::ToggleFold),
+    app("editor", "fold_all", "Ctrl+Alt+[", "", Action::FoldAll),
+    app("editor", "unfold_all", "Ctrl+Alt+]", "", Action::UnfoldAll),
+    app("editor", "inline_trigger", r"Alt+\", "asks the AI for a suggestion now", Action::InlineTrigger),
+    app("editor", "inline_accept", "Alt+L", "takes the AI suggestion, as Tab does", Action::InlineAccept),
+    app("editor", "spell_check", "", "", Action::SpellCheck),
+    app("editor", "grammar_check", "", "", Action::GrammarCheck),
+    app("editor", "toggle_vim", "", "", Action::ToggleVim),
+
+    app("format", "toggle_bold", "Ctrl+B", "", Action::Bold),
+    app("format", "toggle_italic", "Ctrl+I", "", Action::Italic),
+    app("format", "toggle_line_comment", "Ctrl+/", "", Action::Comment),
+    app("format", "apply_text_color", "Ctrl+Shift+C", "not in .md, which has no colors", Action::TextColor),
+    app("format", "smart_indent", "Ctrl+Shift+I", "only .tex: indents what is inside each environment", Action::SmartIndent),
+    app("format", "insert_symbol", "Alt+S", "", Action::Tool(Tool::Symbols)),
+    app("format", "insert_equation", "Alt+E", "", Action::Tool(Tool::Equation)),
+    app("format", "insert_table", "Alt+T", "edits the table under the cursor, if there is one", Action::Tool(Tool::Table)),
+    app("format", "insert_reference", "Alt+R", "searches the project, Zotero, Crossref and arXiv", Action::Tool(Tool::References)),
+    app("format", "paste_image", "Ctrl+Alt+V", "saves the picture and writes its figure", Action::PasteImage),
+
+    app("tools", "toggle_ai", "F9 | Ctrl+Shift+A", "", Action::Ai),
+    app("tools", "git_source_control", "F10 | Ctrl+Shift+G", "", Action::Git),
+    app("tools", "open_cheatsheets", "F11", "every shortcut and snippet", Action::Cheatsheets),
+    app("tools", "open_settings", "Ctrl+,", "", Action::Settings),
+    app("tools", "open_snippets", "", "the list, not the file", Action::SnippetRef),
+    app("tools", "open_keybinds", "", "the list, not the file", Action::KeyRef),
+    app("tools", "edit_snippets", "", "opens the file", Action::Snippets),
+    app("tools", "edit_keybinds", "", "opens this file", Action::Keybinds),
+    app("tools", "edit_recipes", "", "", Action::Recipes),
+    app("tools", "edit_themes", "", "", Action::Themes),
+    app("tools", "getting_started", "", "", Action::GettingStarted),
+    app("tools", "guide", "", "", Action::Guide),
+    app("tools", "about", "", "", Action::About),
+
+    pdf("previous_page", "Left | PageUp", "", PdfAction::Previous),
+    pdf("next_page", "Right | PageDown", "", PdfAction::Next),
+    pdf("scroll_up", "K", "", PdfAction::ScrollUp),
+    pdf("scroll_down", "J", "", PdfAction::ScrollDown),
+    pdf("first_page", "Home | gg", "gg is G twice, as in Vim", PdfAction::First),
+    pdf("last_page", "End | Shift+G", "", PdfAction::Last),
+    pdf("zoom_in", "Plus | Equals", "", PdfAction::ZoomIn),
+    pdf("zoom_out", "Minus", "", PdfAction::ZoomOut),
+    pdf("zoom_wheel", "Ctrl+Wheel", "the mouse wheel with this key pressed", PdfAction::Wheel),
+    pdf("fit_width", "F", "", PdfAction::Width),
+    pdf("fit_page", "H", "", PdfAction::Page),
+    pdf("reset_zoom", "R", "", PdfAction::Reset),
+    pdf("invert_colors", "I | Ctrl+I", "light on dark", PdfAction::Invert),
+    pdf("toggle_recolor", "Shift+I", "paper and ink with the colors of the theme", PdfAction::Recolor),
+    pdf("toggle_mode", "M", "one page at a time or all in a column", PdfAction::Mode),
+    pdf("cheatsheet", "", "the shortcuts of the PDF", PdfAction::Help),
 ];
+
+/// O arquivo da primeira vez.
+pub fn template() -> &'static str {
+    static TEXT: LazyLock<String> = LazyLock::new(|| {
+        let mut text = format!("{} = {SCHEMA}\n{HEADER}", schema::KEY);
+        for (group, note) in NOTES {
+            text.push_str(&format!("\n# {note}\n[{group}]\n"));
+            let own = |on: bool| {
+                let keys = KEYS.iter().filter(move |key| key.0 == group);
+                keys.filter(move |key| !key.2.is_empty() == on)
+            };
+            let line = |(_, name, chords, note, _): &Key| {
+                let chords = toml_edit::Value::from(*chords);
+                let note = if note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" # {note}")
+                };
+                format!("{name} = {chords}{note}\n")
+            };
+            text.extend(own(true).map(line));
+            if own(false).next().is_some() {
+                text.push_str("# Without a key. Take the # off and write one.\n");
+            }
+            text.extend(own(false).map(|key| format!("# {}", line(key))));
+        }
+        text
+    });
+    &TEXT
+}
+
+const HEADER: &str = "\
+# Join modifiers and a key with plus signs, and separate alternatives with |.
+# Save to reload. An empty text takes the key away.
+#
+# These are fixed, as in any editor: arrows, Home, End, Page Up and Page Down, with Shift to select
+# and Ctrl to go by words or to the ends; Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+Backspace and
+# Ctrl+Delete; Tab and Shift+Tab with lines selected.
+#
+# In Vim mode, outside Insert, a key alone is always of Vim, and so are Ctrl+R, Ctrl+D,
+# Ctrl+U and Ctrl+B. The others with Ctrl or Alt work in every mode, except bold, italic and color,
+# which need Insert or Visual.
+";
+
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("keybinds.toml")
 }
-#[derive(serde::Deserialize, Default)]
-#[serde(default)]
-struct Tables {
-    global: HashMap<String, String>,
-    format: HashMap<String, String>,
-    /// The name of `format` before Typst and Markdown.
-    latex: HashMap<String, String>,
-    ui: HashMap<String, String>,
-    editor: HashMap<String, String>,
-    pdf_viewer: HashMap<String, String>,
-}
+
 #[derive(Clone, PartialEq)]
 pub struct Bindings {
-    pdf: HashMap<String, String>,
     entries: Vec<(Action, String)>,
+    pdf: Vec<(PdfAction, String)>,
+    /// O que não serve no arquivo, para mostrar a quem o escreveu.
+    pub problems: Vec<String>,
 }
+
+/// As teclas com Ctrl que são do Vim fora do modo de inserção: refazer, meia
+/// página e página.
+const VIM_KEYS: [egui::Key; 4] = [egui::Key::R, egui::Key::D, egui::Key::U, egui::Key::B];
+
+fn parse_key(name: &str) -> Option<egui::Key> {
+    let name = name.trim();
+    egui::Key::from_name(name).or_else(|| egui::Key::from_name(&name.to_ascii_uppercase()))
+}
+
 impl Bindings {
+    /// O que falta no arquivo tem as teclas de fábrica.
     pub fn parse(text: &str) -> io::Result<Self> {
-        let custom: Tables = toml::from_str(text).map_err(io::Error::other)?;
-        let mut defaults: Tables = toml::from_str(TEMPLATE).unwrap();
-        defaults.global.extend(custom.ui);
-        for (old, new) in [
-            ("bold", "toggle_bold"),
-            ("italic", "toggle_italic"),
-            ("textcolor", "apply_text_color"),
-            ("toggle_comment", "toggle_line_comment"),
-        ] {
-            if let Some(v) = custom.editor.get(old) {
-                defaults.format.insert(new.into(), v.clone());
+        let file: toml::Table = toml::from_str(text).map_err(io::Error::other)?;
+        let own = |group: &str, name: &str| file.get(group)?.as_table()?.get(name)?.as_str();
+        let (mut entries, mut pdf) = (vec![], vec![]);
+        for (group, name, chords, _, bound) in KEYS {
+            let chords = own(group, name).unwrap_or(chords).to_owned();
+            match bound {
+                Bound::App(action) => entries.push((*action, chords)),
+                Bound::Pdf(action) => pdf.push((*action, chords)),
             }
         }
-        if let Some(v) = custom.editor.get("paste_image") {
-            defaults.global.insert("paste_image".into(), v.clone());
-        }
-        defaults.global.extend(custom.global);
-        defaults.format.extend(custom.latex);
-        defaults.format.extend(custom.format);
-        defaults.editor.extend(custom.editor);
-        defaults.pdf_viewer.extend(custom.pdf_viewer);
-        Ok(Self {
-            pdf: defaults.pdf_viewer,
-            entries: ACTIONS
-                .iter()
-                .map(|&(group, key, action)| {
-                    let table = if group == "global" {
-                        &defaults.global
-                    } else if group == "format" {
-                        &defaults.format
-                    } else {
-                        &defaults.editor
-                    };
-                    (action, table[key].clone())
-                })
-                .collect(),
-        })
+        let mut keys = Self {
+            entries,
+            pdf,
+            problems: vec![],
+        };
+        keys.problems = keys.find_problems(&file);
+        Ok(keys)
     }
-    pub fn pdf_chords(&self, action: PdfAction) -> &str {
-        PDF_ACTIONS
+
+    fn find_problems(&self, file: &toml::Table) -> Vec<String> {
+        let mut found = vec![];
+        for (group, table) in file.iter().filter(|(key, _)| *key != schema::KEY) {
+            for name in table.as_table().into_iter().flat_map(|table| table.keys()) {
+                if !KEYS.iter().any(|key| key.0 == group && key.1 == name) {
+                    found.push(format!("[{group}] {name}: no such command"));
+                }
+            }
+        }
+        // Duas ações na mesma tecla: vale a primeira, e a outra nunca roda.
+        let mut taken: Vec<(&str, &str)> = vec![];
+        let of_app = KEYS.iter().filter(|key| matches!(key.4, Bound::App(_)));
+        for ((_, name, ..), (action, chords)) in of_app.zip(&self.entries) {
+            for chord in chords
+                .split('|')
+                .map(str::trim)
+                .filter(|chord| !chord.is_empty())
+            {
+                let key = chord.rsplit('+').next().unwrap_or_default();
+                if parse_key(key).is_none() {
+                    found.push(format!("{name}: there is no key {chord:?}"));
+                }
+                let other = taken
+                    .iter()
+                    .find(|(own, _)| own.eq_ignore_ascii_case(chord));
+                match other {
+                    // F5 compila, ou desenha no modo rápido.
+                    Some(_) if *action == Action::ToggleRender => {}
+                    Some((_, other)) => found.push(format!("{chord}: both {other} and {name}")),
+                    None => taken.push((chord, name)),
+                }
+            }
+        }
+        found
+    }
+
+    /// Os comandos com tecla, por categoria, para as folhas de atalhos.
+    pub fn groups(&self, fast: bool) -> Vec<(&'static str, Vec<(Action, String)>)> {
+        let names = KEYS
             .iter()
-            .find(|(a, _)| *a == action)
-            .map_or("", |(_, key)| self.pdf[*key].as_str())
+            .filter(|key| matches!(key.4, Bound::App(_)))
+            .map(|key| key.0);
+        let all = names.zip(&self.entries);
+        let with_key = |group| {
+            let own = all.clone().filter(move |(name, _)| *name == group);
+            let keys = own.map(|(_, (action, _))| (*action, self.active_chord(*action, fast)));
+            keys.filter(|(_, chord)| !chord.is_empty())
+                .collect::<Vec<_>>()
+        };
+        let groups = NOTES.iter().map(|(group, _)| (*group, with_key(*group)));
+        groups.filter(|(_, keys)| !keys.is_empty()).collect()
+    }
+
+    pub fn pdf_chords(&self, action: PdfAction) -> &str {
+        self.pdf
+            .iter()
+            .find(|(own, _)| *own == action)
+            .map_or("", |(_, chords)| chords)
     }
     pub fn pdf_shortcut(
         &self,
@@ -282,7 +396,8 @@ impl Bindings {
             return None;
         };
         let previous = sequence.take();
-        for &(action, name) in PDF_ACTIONS {
+        for (action, chords) in &self.pdf {
+            let action = *action;
             if action == PdfAction::Wheel
                 || (*repeat
                     && !matches!(
@@ -297,7 +412,7 @@ impl Bindings {
             {
                 continue;
             }
-            for chord in self.pdf[name].split('|').map(str::trim) {
+            for chord in chords.split('|').map(str::trim) {
                 if !focused && (action != PdfAction::Help || chord == "?" || chord == "gg") {
                     continue;
                 }
@@ -335,17 +450,13 @@ impl Bindings {
     }
     pub fn chord(&self, action: Action) -> &str {
         if action == Action::PdfRef {
-            return self
-                .pdf_chords(PdfAction::Help)
-                .split('|')
-                .next()
-                .unwrap_or("")
-                .trim();
+            let chords = self.pdf_chords(PdfAction::Help);
+            return chords.split('|').next().unwrap_or("").trim();
         }
         self.entries
             .iter()
-            .find(|e| e.0 == action)
-            .map_or("", |e| &e.1)
+            .find(|entry| entry.0 == action)
+            .map_or("", |entry| &entry.1)
     }
     fn enabled(action: Action, part: &str, fast: bool) -> bool {
         if fast {
@@ -382,12 +493,13 @@ impl Bindings {
             return None;
         };
         if vim_normal
-            && !modifiers.ctrl
             && !modifiers.alt
-            && key.symbol_or_name().chars().count() == 1
+            && (key.symbol_or_name().chars().count() == 1 && !modifiers.ctrl
+                || modifiers.ctrl && !modifiers.shift && VIM_KEYS.contains(key))
         {
             return None;
         }
+        // Com Shift, os teclados americanos mandam o outro sinal da tecla.
         let key = match key {
             egui::Key::OpenCurlyBracket => egui::Key::OpenBracket,
             egui::Key::CloseCurlyBracket => egui::Key::CloseBracket,
@@ -397,12 +509,7 @@ impl Bindings {
             if *repeat && !matches!(a, Action::Undo | Action::Redo) {
                 return None;
             }
-            if vim_normal
-                && matches!(
-                    a,
-                    Action::Bold | Action::Italic | Action::Comment | Action::TextColor
-                )
-            {
+            if vim_normal && matches!(a, Action::Bold | Action::Italic | Action::TextColor) {
                 return None;
             }
             chord
@@ -415,259 +522,133 @@ impl Bindings {
         })
     }
 }
-fn upgrade(existing: &str) -> io::Result<String> {
-    let mut doc = existing
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(io::Error::other)?;
-    let defaults = TEMPLATE.parse::<toml_edit::DocumentMut>().unwrap();
-    if !doc.contains_key("global")
-        && let Some(old) = doc.remove("ui")
-    {
-        doc["global"] = old;
-    }
-    // The table had the name of LaTeX before the other formats.
-    if !doc.contains_key("format")
-        && let Some(old) = doc.remove("latex")
-    {
-        doc["format"] = old;
-    }
-    if !doc.contains_key("format") {
-        doc["format"] = defaults["format"].clone();
-        if let Some(editor) = doc.get("editor").cloned() {
-            for (old, new) in [
-                ("bold", "toggle_bold"),
-                ("italic", "toggle_italic"),
-                ("textcolor", "apply_text_color"),
-                ("toggle_comment", "toggle_line_comment"),
-            ] {
-                if let Some(value) = editor.get(old).cloned() {
-                    doc["format"][new] = value;
-                }
-            }
-        }
-    }
-    let remap = doc
-        .get("global")
-        .is_none_or(|ui| ui.get("toggle_status_bar").is_none());
-    if !doc.contains_key("pdf_viewer") {
-        doc["pdf_viewer"] = defaults["pdf_viewer"].clone();
-    }
-    if let Some(table) = doc["pdf_viewer"].as_table_like_mut() {
-        if !table.contains_key("invert_colors") {
-            if table.get("toggle_recolor").and_then(|v| v.as_str()) == Some("I") {
-                table.insert(
-                    "toggle_recolor",
-                    defaults["pdf_viewer"]["toggle_recolor"].clone(),
-                );
-            }
-            table.insert(
-                "invert_colors",
-                defaults["pdf_viewer"]["invert_colors"].clone(),
-            );
-        }
-        // F11 already opens the cheatsheets from anywhere.
-        // `gg` alone is how the first page was reached before this change.
-        let is_old = table.get("first_page").and_then(|v| v.as_str()) == Some("gg");
-        if is_old {
-            for key in ["first_page", "last_page"] {
-                table.insert(key, defaults["pdf_viewer"][key].clone());
-            }
-        }
-        let help = table.get("cheatsheet").and_then(|v| v.as_str());
-        if is_old && help == Some("?") || remap && help == Some("F3 | ?") {
-            table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
-        }
-        for (page, scroll, key) in [
-            ("previous_page", "scroll_up", "K"),
-            ("next_page", "scroll_down", "J"),
-        ] {
-            if !table.contains_key(scroll) {
-                let default = defaults["pdf_viewer"][page].as_str().unwrap();
-                let old = format!("{default} | {key}");
-                let existing = table.get(page).and_then(|v| v.as_str());
-                let migrate = existing == Some(old.as_str());
-                let enabled = migrate || existing.is_none();
-                if migrate {
-                    table.insert(page, toml_edit::value(default));
-                }
-                table.insert(scroll, toml_edit::value(if enabled { key } else { "" }));
-            }
-        }
-    }
-    if !doc.contains_key("global") {
-        doc["global"] = defaults["global"].clone();
-    }
-    if let Some(table) = doc["global"].as_table_like_mut() {
-        if remap {
-            for (key, old) in [
-                ("toggle_menu", "F10"),
-                ("open_snippets", "F2"),
-                ("open_keybinds", "F1"),
-                ("toggle_project_tree", "Ctrl+Shift+E | F9"),
-            ] {
-                if !table.contains_key(key) || table.get(key).and_then(|v| v.as_str()) == Some(old)
-                {
-                    table.insert(key, defaults["global"][key].clone());
-                }
-            }
-            table.insert(
-                "toggle_status_bar",
-                defaults["global"]["toggle_status_bar"].clone(),
-            );
-        }
-        let migrate = !table.contains_key("draft_run") && !table.contains_key("toggle_render");
-        for key in [
-            "toggle_ai",
-            "git_source_control",
-            "toggle_pdf",
-            "compile",
-            "draft_run",
-            "toggle_preview",
-            "toggle_render",
-            "toggle_project_tree",
-            "toggle_problems",
-            "toggle_word_wrap",
-        ] {
-            let default = defaults["global"][key].as_str().unwrap();
-            let old = default.split_once(" | ").map(|(first, _)| first);
-            let previous = match key {
-                "toggle_pdf" => r"Ctrl+\ | F4",
-                "toggle_problems" => "Ctrl+Shift+M | F11",
-                "toggle_preview" => "Ctrl+Shift+P | F7",
-                "toggle_render" => "F8",
-                _ => default,
-            };
-            if !table.contains_key(key)
-                || key == "toggle_pdf"
-                    && matches!(
-                        table.get(key).and_then(|v| v.as_str()),
-                        Some(r"Ctrl+\ | F8" | r"Ctrl+\")
-                    )
-                || previous != default && table.get(key).and_then(|v| v.as_str()) == Some(previous)
-                || migrate && old.is_some() && table.get(key).and_then(|v| v.as_str()) == old
-            {
-                table.insert(key, toml_edit::value(default));
-            }
-        }
-    }
-    reassign_function_keys(&mut doc, &defaults);
-    for key in ["inline_trigger", "inline_accept"] {
-        if doc.get("editor").and_then(|t| t.get(key)).is_none() {
-            doc["editor"][key] = defaults["editor"][key].clone();
-        }
-    }
-    let updated = doc.to_string();
-    Ok(updated)
+
+/// O arquivo como está, ou o de fábrica quando não há um desta versão. Diz
+/// onde ficou a cópia do antigo: as teclas mudaram de lugar, e misturar as
+/// duas listas deixaria duas ações na mesma tecla.
+pub fn initialize() -> io::Result<Option<PathBuf>> {
+    Ok(schema::open(&path(), SCHEMA, |_| template().to_owned())?.backup)
 }
-/// Moves untouched pre-redesign defaults to the F4/F9/F10/F11 layout.
-fn reassign_function_keys(doc: &mut toml_edit::DocumentMut, defaults: &toml_edit::DocumentMut) {
-    if let Some(table) = doc["global"].as_table_like_mut() {
-        let fresh = !table.contains_key("toggle_tabs");
-        for (key, old) in [
-            ("toggle_ai", "F4 | Ctrl+Shift+A"),
-            ("git_source_control", "Ctrl+Shift+G"),
-            ("open_snippets", "F9"),
-            ("open_keybinds", "F10"),
-        ] {
-            if fresh && table.get(key).and_then(|v| v.as_str()) == Some(old) {
-                table.insert(key, defaults["global"][key].clone());
-            }
-        }
-        for key in ["toggle_tabs", "open_cheatsheets"] {
-            if !table.contains_key(key) {
-                table.insert(key, defaults["global"][key].clone());
-            }
-        }
-    }
-    if let Some(table) = doc["pdf_viewer"].as_table_like_mut()
-        && table.get("cheatsheet").and_then(|v| v.as_str()) == Some("F11 | ?")
-    {
-        table.insert("cheatsheet", defaults["pdf_viewer"]["cheatsheet"].clone());
-    }
-}
-pub fn initialize() -> io::Result<()> {
-    if path().exists() {
-        let existing = fs::read_to_string(path())?;
-        let updated = upgrade(&existing)?;
-        if updated != existing {
-            crate::files::write_data_file(&path(), |file| {
-                std::io::Write::write_all(file, updated.as_bytes())
-            })?;
-        }
-        return Ok(());
-    }
-    let mut template = TEMPLATE.to_string();
-    if let Ok(text) = fs::read_to_string(config::config_path())
-        && let Ok(table) = text.parse::<toml::Table>()
-        && let Some(old) = table.get("keybinds").and_then(|v| v.as_table())
-    {
-        let mut doc = template.parse::<toml_edit::DocumentMut>().unwrap();
-        for &(group, key, _) in ACTIONS {
-            let legacy = if key == "open_file" { "open" } else { key };
-            if let Some(value) = old.get(legacy).and_then(|v| v.as_str()) {
-                if matches!(
-                    (key, value),
-                    ("toggle_pdf", "Ctrl+P")
-                        | ("toggle_menu", "Ctrl+Shift+M")
-                        | ("open_snippets", "Ctrl+Shift+S")
-                        | ("open_keybinds", "Ctrl+K")
-                ) {
-                    continue;
-                }
-                doc[group][key] = toml_edit::value(value);
-            }
-        }
-        template = doc.to_string();
-    }
-    crate::files::write_data_file(&path(), |f| {
-        std::io::Write::write_all(f, template.as_bytes())
-    })
-}
-#[test]
-fn default_chords_and_custom_overrides() {
-    use egui::{Event, Key, Modifiers};
-    let keys = Bindings::parse(TEMPLATE).unwrap();
-    let event = |key, modifiers| Event::Key {
+
+#[cfg(test)]
+fn press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
         key,
         physical_key: None,
         pressed: true,
         repeat: false,
         modifiers,
-    };
-    assert_eq!(
-        keys.shortcut(&event(Key::S, Modifiers::CTRL | Modifiers::ALT), false),
-        Some(Action::SaveVersion)
-    );
-    let bold = event(Key::B, Modifiers::CTRL);
+    }
+}
+
+#[test]
+fn the_factory_file_lists_every_command_and_has_no_problem() {
+    let keys = Bindings::parse(template()).unwrap();
+    assert!(keys.problems.is_empty(), "{:?}", keys.problems);
+    assert!(keys == Bindings::parse("").unwrap());
+    let file: toml::Table = template().parse().unwrap();
+    for (index, (group, name, chords, ..)) in KEYS.iter().enumerate() {
+        let written = file[*group]
+            .get(*name)
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        assert_eq!(written, *chords, "{name}");
+        assert!(template().contains(&format!("{name} = ")), "{name}");
+        assert!(NOTES.iter().any(|(own, _)| own == group), "{group}");
+        let same = |other: &&Key| other.0 == *group && other.1 == *name;
+        assert_eq!(
+            KEYS.iter().position(|key| same(&key)),
+            Some(index),
+            "{name}"
+        );
+    }
+    // Cada comando da paleta tem um nome no arquivo.
+    for action in crate::editor::keymap::COMMANDS {
+        let has_name = KEYS.iter().any(|key| key.4 == Bound::App(*action));
+        assert!(has_name || *action == Action::PdfRef, "{action:?}");
+    }
+}
+
+#[test]
+fn problems_name_what_is_wrong() {
+    let keys =
+        "[file]\nsave = 'Ctrl+Ç'\n'ação' = 'F1'\n[format]\ntoggle_bold = 'Ctrl+O'\n[vew]\nx = ''";
+    let found = Bindings::parse(keys).unwrap().problems.join("\n");
+    for part in [
+        "[file] ação",
+        "[vew] x",
+        "\"Ctrl+Ç\"",
+        "Ctrl+O: both open_file and toggle_bold",
+    ] {
+        assert!(found.contains(part), "{part}: {found}");
+    }
+    assert!(Bindings::parse("save = ").is_err());
+}
+
+#[test]
+fn chords_run_their_commands() {
+    use egui::{Key, Modifiers};
+    let keys = Bindings::parse(template()).unwrap();
+    let (ctrl, alt, shift) = (Modifiers::CTRL, Modifiers::ALT, Modifiers::SHIFT);
+    for (key, modifiers, action) in [
+        (Key::S, ctrl | alt, Action::SaveVersion),
+        (Key::OpenCurlyBracket, ctrl | shift, Action::ToggleFold),
+        (Key::P, ctrl, Action::Quick),
+        (Key::F1, Modifiers::NONE, Action::Hide(0)),
+        (Key::F4, Modifiers::NONE, Action::Hide(3)),
+        (Key::F5, Modifiers::NONE, Action::Compile),
+        (Key::Enter, ctrl, Action::Compile),
+        (Key::F6, Modifiers::NONE, Action::DraftRun),
+        (Key::F7, Modifiers::NONE, Action::Problems),
+        (Key::F8, Modifiers::NONE, Action::TogglePdf),
+        (Key::F9, Modifiers::NONE, Action::Ai),
+        (Key::F10, Modifiers::NONE, Action::Git),
+        (Key::F11, Modifiers::NONE, Action::Cheatsheets),
+        (Key::Backslash, alt, Action::InlineTrigger),
+        (Key::Equals, ctrl, Action::Zoom(1)),
+        (Key::Space, ctrl, Action::Complete),
+    ] {
+        assert_eq!(keys.shortcut(&press(key, modifiers), false), Some(action));
+    }
+    let bold = press(Key::B, ctrl);
     assert_eq!(keys.shortcut(&bold, true), None);
     assert_eq!(keys.shortcut(&bold, false), Some(Action::Bold));
-    let custom = Bindings::parse("[global]\nsave='Ctrl+B'\n[latex]\ntoggle_bold='Ctrl+B'").unwrap();
-    assert_eq!(custom.shortcut(&bold, false), Some(Action::Save));
-    assert_eq!(custom.shortcut(&bold, true), Some(Action::Save));
-    for (key, modifiers, action) in [
-        (Key::V, Modifiers::CTRL | Modifiers::ALT, Action::PasteImage),
-        (
-            Key::C,
-            Modifiers::CTRL | Modifiers::SHIFT,
-            Action::TextColor,
-        ),
-        (
-            Key::OpenBracket,
-            Modifiers::CTRL | Modifiers::SHIFT,
-            Action::FoldAll,
-        ),
-        (Key::F8, Modifiers::NONE, Action::TogglePdf),
-        (Key::F11, Modifiers::NONE, Action::Cheatsheets),
-        (Key::P, Modifiers::CTRL, Action::Quick),
-    ] {
-        assert_eq!(keys.shortcut(&event(key, modifiers), false), Some(action));
-    }
-    let keys = Bindings::parse("[ui]\nsave='Alt+S'\n[editor]\nfind='g'").unwrap();
+    // No modo rápido F5 desenha, e F6 a F8 não têm o que fazer.
+    let fast = |key| keys.mode_shortcut(&press(key, Modifiers::NONE), false, true);
+    assert_eq!(fast(Key::F5), Some(Action::ToggleRender));
+    assert_eq!([fast(Key::F6), fast(Key::F7), fast(Key::F8)], [None; 3]);
+    assert_eq!(fast(Key::F2), Some(Action::Hide(1)));
+    let custom = Bindings::parse("[build]\ncompile='Alt+Enter | F6'\ndraft_run=''").unwrap();
     assert_eq!(
-        keys.shortcut(&event(Key::S, Modifiers::ALT), false),
+        custom.shortcut(&press(Key::F5, Modifiers::NONE), false),
+        None
+    );
+    assert_eq!(
+        custom.shortcut(&press(Key::F6, Modifiers::NONE), false),
+        Some(Action::Compile)
+    );
+}
+
+#[test]
+fn vim_keeps_its_own_keys_outside_insert() {
+    use egui::{Key, Modifiers};
+    let keys = Bindings::parse("[editor]\nfind = 'g | Ctrl+F'").unwrap();
+    assert_eq!(keys.shortcut(&press(Key::G, Modifiers::NONE), true), None);
+    for key in [Key::R, Key::D, Key::U, Key::B, Key::I] {
+        assert_eq!(
+            keys.shortcut(&press(key, Modifiers::CTRL), true),
+            None,
+            "{key:?}"
+        );
+    }
+    assert_eq!(
+        keys.shortcut(&press(Key::S, Modifiers::CTRL), true),
         Some(Action::Save)
     );
-    assert_eq!(keys.shortcut(&event(Key::G, Modifiers::NONE), true), None);
+    assert_eq!(
+        keys.shortcut(&press(Key::Y, Modifiers::CTRL), false),
+        Some(Action::Redo)
+    );
 }
 
 #[test]
@@ -714,180 +695,4 @@ fn pdf_shortcuts_are_scoped_and_configurable() {
     assert_eq!(press(Key::G, Modifiers::SHIFT, true), Some(PdfAction::Last));
     assert!(keys.zoom_wheel(Modifiers::ALT));
     assert!(!keys.zoom_wheel(Modifiers::CTRL));
-}
-
-#[test]
-fn function_keys_and_alternatives_are_editable() {
-    use Action::*;
-    use egui::{Event, Key, Modifiers};
-    let bindings = Bindings::parse("").unwrap();
-    let press = |key, modifiers| Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    };
-    for (key, a) in [
-        (Key::F4, ToggleTabs),
-        (Key::F9, Ai),
-        (Key::F10, Git),
-        (Key::F11, Cheatsheets),
-        (Key::F5, Compile),
-        (Key::F6, DraftRun),
-        (Key::F7, Problems),
-        (Key::F8, TogglePdf),
-        (Key::F1, Tree),
-        (Key::F2, ToggleMenu),
-        (Key::F3, Status(None)),
-    ] {
-        assert_eq!(
-            bindings.shortcut(&press(key, Modifiers::NONE), false),
-            Some(a)
-        );
-    }
-    assert_eq!(
-        bindings.pdf_shortcut(&press(Key::F11, Modifiers::NONE), true, &mut None, 0.),
-        None
-    );
-    assert_eq!(
-        bindings.shortcut(&press(Key::Enter, Modifiers::CTRL), false),
-        Some(Compile)
-    );
-    assert_eq!(
-        bindings.shortcut(&press(Key::F12, Modifiers::NONE), false),
-        None
-    );
-    for (key, modifiers, action) in [
-        (Key::F4, Modifiers::NONE, ToggleTabs),
-        (Key::F9, Modifiers::NONE, Ai),
-        (Key::A, Modifiers::CTRL | Modifiers::SHIFT, Ai),
-        (Key::G, Modifiers::CTRL | Modifiers::SHIFT, Git),
-        (Key::Backslash, Modifiers::ALT, InlineTrigger),
-        (Key::L, Modifiers::ALT, InlineAccept),
-    ] {
-        assert_eq!(
-            bindings.mode_shortcut(&press(key, modifiers), false, true),
-            Some(action)
-        );
-    }
-    for key in [Key::F6, Key::F7, Key::F8, Key::F12] {
-        assert_eq!(
-            bindings.mode_shortcut(&press(key, Modifiers::NONE), false, true),
-            None
-        );
-    }
-    assert_eq!(
-        bindings.mode_shortcut(&press(Key::F5, Modifiers::NONE), false, true),
-        Some(ToggleRender)
-    );
-    let custom = Bindings::parse("[ui]\ncompile='Alt+Enter | F6'\ndraft_run=''").unwrap();
-    assert_eq!(
-        custom.shortcut(&press(Key::F5, Modifiers::NONE), false),
-        None
-    );
-    assert_eq!(
-        custom.shortcut(&press(Key::F6, Modifiers::NONE), false),
-        Some(Compile)
-    );
-}
-
-#[test]
-fn upgrades_old_defaults_without_overwriting_custom_shortcuts() {
-    let old = "[ui]\ncompile='Ctrl+Enter'\ntoggle_pdf='Alt+Q'\ntoggle_project_tree=''\n[pdf_viewer]\nnext_page='Right | PageDown | J'\n";
-    let upgraded = upgrade(old).unwrap();
-    let bindings = Bindings::parse(&upgraded).unwrap();
-    assert_eq!(bindings.chord(Action::Compile), "Ctrl+Enter | F5");
-    assert_eq!(bindings.chord(Action::TogglePdf), "Alt+Q");
-    assert_eq!(bindings.chord(Action::Tree), "");
-    assert_eq!(bindings.pdf_chords(PdfAction::Next), "Right | PageDown");
-    let customized = upgraded.replace("Ctrl+Enter | F5", "Ctrl+Enter");
-    assert_eq!(upgrade(&customized).unwrap(), customized);
-}
-
-#[test]
-fn function_key_layout_migrates_untouched_defaults_only() {
-    let old = "[global]\ntoggle_ai='F4 | Ctrl+Shift+A'\ngit_source_control='Ctrl+Shift+G'\nopen_snippets='F9'\nopen_keybinds='Alt+K'\ntoggle_status_bar='F3'\n[pdf_viewer]\ncheatsheet='F11 | ?'\n";
-    let upgraded = upgrade(old).unwrap();
-    let keys = Bindings::parse(&upgraded).unwrap();
-    assert_eq!(keys.chord(Action::ToggleTabs), "F4");
-    assert_eq!(keys.chord(Action::Ai), "F9 | Ctrl+Shift+A");
-    assert_eq!(keys.chord(Action::Git), "F10 | Ctrl+Shift+G");
-    assert_eq!(keys.chord(Action::Cheatsheets), "F11");
-    assert_eq!(keys.chord(Action::SnippetRef), "");
-    assert_eq!(keys.chord(Action::KeyRef), "Alt+K");
-    assert_eq!(keys.pdf_chords(PdfAction::Help), "");
-    assert_eq!(upgrade(&upgraded).unwrap(), upgraded);
-    // The key that opened the cheatsheets from the PDF is gone, unless asked for.
-    let old = "[global]\ntoggle_status_bar='F3'\n[pdf_viewer]\nfirst_page='gg'\nlast_page='Shift+G'\ncheatsheet='?'\n";
-    let upgraded = upgrade(old).unwrap();
-    let keys = Bindings::parse(&upgraded).unwrap();
-    assert_eq!(keys.pdf_chords(PdfAction::Help), "");
-    assert_eq!(keys.pdf_chords(PdfAction::Last), "End | Shift+G");
-    let chosen = upgraded.replace("cheatsheet = \"\"", "cheatsheet = \"?\"");
-    assert_ne!(chosen, upgraded);
-    assert_eq!(upgrade(&chosen).unwrap(), chosen);
-}
-
-#[test]
-fn word_wrap_alt_z_is_unique_and_editable_round_trip() {
-    use egui::{Event, Key, Modifiers};
-    let keys = Bindings::parse(TEMPLATE).unwrap();
-    let upgraded = upgrade("[global]\ntoggle_status_bar='F3'\n").unwrap();
-    assert!(upgraded.contains("toggle_word_wrap = \"Alt+Z\""));
-    assert_eq!(keys.chord(Action::Wrap), "Alt+Z");
-    assert_eq!(
-        keys.entries
-            .iter()
-            .filter(|(_, chord)| chord.split('|').any(|part| part.trim() == "Alt+Z"))
-            .count(),
-        1
-    );
-    let event = Event::Key {
-        key: Key::Z,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::ALT,
-    };
-    for vim in [false, true] {
-        assert_eq!(keys.shortcut(&event, vim), Some(Action::Wrap));
-    }
-    let mut doc = TEMPLATE.parse::<toml_edit::DocumentMut>().unwrap();
-    doc["global"]["toggle_word_wrap"] = toml_edit::value("Alt+W");
-    let custom = Bindings::parse(&doc.to_string()).unwrap();
-    assert_eq!(custom.chord(Action::Wrap), "Alt+W");
-    assert_eq!(
-        Bindings::parse(&upgrade(&doc.to_string()).unwrap())
-            .unwrap()
-            .chord(Action::Wrap),
-        "Alt+W"
-    );
-    assert_eq!(custom.shortcut(&event, false), None);
-    doc["global"]["toggle_word_wrap"] = toml_edit::value("");
-    assert_eq!(
-        Bindings::parse(&doc.to_string())
-            .unwrap()
-            .chord(Action::Wrap),
-        ""
-    );
-}
-
-#[test]
-fn default_shortcuts_do_not_share_keys() {
-    let keys = Bindings::parse(TEMPLATE).unwrap();
-    let mut chords: Vec<_> = keys
-        .entries
-        .iter()
-        // F5 compiles or renders, depending on the mode.
-        .filter(|(action, _)| *action != Action::ToggleRender)
-        .flat_map(|(_, chords)| chords.split('|').map(str::trim))
-        .filter(|chord| !chord.is_empty())
-        .collect();
-    chords.sort_unstable();
-    let shared: Vec<_> = chords
-        .windows(2)
-        .filter(|pair| pair[0] == pair[1])
-        .collect();
-    assert!(shared.is_empty(), "{shared:?}");
 }

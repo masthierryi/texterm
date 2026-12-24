@@ -78,7 +78,7 @@ impl Texterm {
             self.resolve_document();
         }
         self.completion = None;
-        self.find = None;
+        self.close_find();
         self.vim.reset();
         self.tabstops = None;
         self.focus_editor = true;
@@ -93,13 +93,13 @@ impl Texterm {
         let themes;
         let recipes;
         let (path, template) = if kind == BufferKind::Recipes {
-            recipes = config::recipe_template(&self.config.recipes);
-            (config::recipes_path(), recipes.as_str())
+            recipes = crate::recipes::recipe_template(&self.config.recipes);
+            (crate::recipes::recipes_path(), recipes.as_str())
         } else if kind == BufferKind::Themes {
             themes = crate::theme::template();
             (crate::theme::path(), themes.as_str())
         } else if kind == BufferKind::Keybinds {
-            (keybinds::path(), keybinds::TEMPLATE)
+            (keybinds::path(), keybinds::template())
         } else {
             (
                 crate::snippets::store::path(),
@@ -170,12 +170,12 @@ impl Texterm {
         let buffer = &self.buffers[index];
         let old_path = buffer.path.clone();
         let format = match buffer.format() {
-            Format::Plain => Format::Latex,
+            Format::Plain => Format::untitled(),
             format => format,
         };
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
             // The format of the document comes first in the list.
-            let mut formats = [Format::Latex, Format::Typst, Format::Markdown];
+            let mut formats: Vec<_> = Format::all_awake().collect();
             formats.sort_by_key(|other| *other != format);
             let dialog = crate::desktop::file_dialog();
             let dialog = formats.iter().fold(dialog, |dialog, format| {
@@ -213,7 +213,7 @@ impl Texterm {
         }
         let buffer = &mut self.buffers[index];
         let recipes = if buffer.kind == BufferKind::Recipes {
-            match config::parse_recipes(&buffer.rope().to_string()) {
+            match crate::recipes::parse_recipes(&buffer.rope().to_string()) {
                 Ok(recipes) => Some(recipes),
                 Err(e) => {
                     self.notices = Some(message(
@@ -291,7 +291,7 @@ impl Texterm {
         let buffer = &self.buffers[index];
         if old_path != buffer.path {
             let _ = self.project.refresh();
-            self.pdf = self.loaded.pdf.then(PdfView::default);
+            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
         }
         if let Some(recipes) = recipes {
             self.config.install_recipes(recipes);

@@ -1,4 +1,5 @@
 //! Vim emulation for the editor.
+use crate::modules::Module;
 use egui::{Event, ImeEvent, Key};
 use std::ops::Range;
 
@@ -688,9 +689,16 @@ impl VimKeyHandler {
                 );
                 return Outcome::Handled;
             }
-            if self.mode == VimMode::Normal && modifiers.ctrl && *key == Key::B {
+            let is_moving = matches!(self.mode, VimMode::Normal | VimMode::Visual);
+            if is_moving && modifiers.ctrl && matches!(key, Key::B | Key::D | Key::U) {
                 self.clear_pending();
-                buffer.vertical(-(self.page_rows.max(1) as isize), false);
+                let page = self.page_rows.max(2) as isize;
+                let rows = match key {
+                    Key::B => -page,
+                    Key::D => page / 2,
+                    _ => -page / 2,
+                };
+                buffer.vertical(rows, self.mode == VimMode::Visual);
                 return Outcome::Handled;
             }
             if *key == Key::Tab
@@ -700,7 +708,7 @@ impl VimKeyHandler {
             {
                 self.clear_pending();
                 if self.mode == VimMode::Visual
-                    && config.snippets_enabled
+                    && config.has(Module::Snippets)
                     && buffer.kind == super::buffer::BufferKind::Document
                     && !modifiers.shift
                 {
