@@ -1,4 +1,8 @@
-//! The Insert menu, and the names autocomplete offers.
+//! O menu Inserir, e os nomes que o completar oferece.
+//!
+//! Ideia central: a janela devolve o código e aqui ele entra no texto, com o recuo da
+//! linha e o `\usepackage` de que precisa. Os nomes do projeto são lidos fora da tela,
+//! com o que ainda não foi salvo. Entra: `Answer`. Sai: o texto e o `.bib` mudados.
 use super::*;
 use crate::{
     bibtex,

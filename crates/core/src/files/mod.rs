@@ -1,4 +1,12 @@
-//! Everything that writes to disk: atomic saves, checked replacement, hashes.
+//! Tudo o que grava no disco passa por aqui.
+//!
+//! Ideia central: nunca se escreve por cima. O texto novo vai para um arquivo ao
+//! lado, é levado ao disco e só então toma o nome do antigo, em uma operação que o
+//! sistema faz inteira ou não faz: uma queda de energia deixa um ou outro. Ao salvar
+//! um documento, confere-se antes se quem está lá ainda é quem foi lido.
+//!
+//! Entra: um caminho e quem escreve nele. Sai: o arquivo trocado, ou um erro com o
+//! antigo no lugar.
 pub mod folders;
 pub mod paths;
 pub mod schema;

@@ -1,3 +1,8 @@
+//! A janela das versões salvas.
+//!
+//! Ideia central: uma linha do tempo à esquerda e, à direita, o que mudou desde a versão
+//! escolhida; restaurar salva antes o estado atual, então também se desfaz. O disco é
+//! conferido antes de trocar cada arquivo. Entra: `History`. Sai: arquivos restaurados.
 use crate::i18n::{tr, tr_message};
 use crate::{
     config::Config,

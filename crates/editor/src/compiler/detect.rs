@@ -1,5 +1,9 @@
-//! Reads a document to choose its engine and bibliography program, so nobody
-//! has to know what a recipe is. Neither Perl nor latexmk takes part.
+//! Lê o documento e escolhe o motor e o programa de bibliografia.
+//!
+//! Ideia central: o próprio documento diz do que precisa (`fontspec` pede LuaLaTeX ou
+//! XeLaTeX, `biblatex` pede Biber), e assim ninguém precisa saber o que é uma receita.
+//! Não entram Perl nem latexmk. Entra: o preâmbulo e o que há instalado. Sai: os
+//! passos da compilação.
 use crate::latex::{included_files, strip_comments};
 use crate::{
     config::Config,

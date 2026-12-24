@@ -1,4 +1,8 @@
-//! Files dropped on the editor, from the project tree or another program.
+//! O que se solta no editor: uma imagem, um `.bib`, um arquivo do projeto.
+//!
+//! Ideia central: o que o arquivo é diz o que escrever, e o formato do documento diz
+//! como. Uma imagem de fora é copiada para a pasta de figuras; a de dentro é só citada.
+//! Entra: os arquivos e o lugar. Sai: o código no lugar.
 use super::*;
 
 const PICTURES: &[&str] = &["png", "jpg", "jpeg", "pdf", "eps", "svg"];

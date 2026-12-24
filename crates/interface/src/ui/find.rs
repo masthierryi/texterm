@@ -1,4 +1,8 @@
-//! The search bar above the text.
+//! A barra de procurar e trocar, acima do texto.
+//!
+//! Ideia central: as ocorrências são achadas uma vez por texto e por busca e ficam em
+//! uma lista; andar entre elas e pintar as visíveis é ler a lista. Trocar todas é uma
+//! edição só. Entra: o que se procura, com ou sem expressão regular. Sai: a seleção.
 use super::widgets;
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use egui::{Id, Key, Modifiers, Ui};

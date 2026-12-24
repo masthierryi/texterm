@@ -1,4 +1,8 @@
-//! Host-process preflight and local recovery. All disk-heavy work runs off egui.
+//! As telas da cópia de trabalho de uma sessão: conferir antes, juntar depois.
+//!
+//! Ideia central: tudo o que lê o disco corre fora da tela, porque um projeto pode ter
+//! milhares de arquivos; a tela só mostra o relatório e pergunta o que é dúvida. Entra:
+//! o projeto. Sai: a cópia pronta ou as escolhas da junção.
 use super::*;
 use crate::collab::isolation::{self, Conflict, Decisions, MergeReport, Preflight};
 use crate::diff::{DiffDocument, Resolution};

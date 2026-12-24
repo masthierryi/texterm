@@ -1,3 +1,9 @@
+//! Para derrubar um programa do Windows junto com os que ele abriu.
+//!
+//! O TeX chama outros programas, e terminar só o primeiro deixa os demais rodando.
+//! Ideia central: um Job Object, o grupo de processos do Windows, criado antes de o
+//! programa começar; fechá-lo derruba todos. Entra: um `Command`. Sai: o processo
+//! dentro do grupo.
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
 use std::{

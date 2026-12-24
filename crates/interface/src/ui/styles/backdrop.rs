@@ -1,4 +1,8 @@
-//! Window backdrop: Windows DWM glass (Acrylic / Mica) and a procedural grain overlay.
+//! O fundo da janela: o vidro do Windows (Acrylic, Mica) e o grão por cima das cores.
+//!
+//! Ideia central: o vidro é do sistema; pede-se a ele e pinta-se a janela com a cor
+//! meio transparente. O grão é uma imagem pequena repetida, feita uma vez. Onde não há
+//! vidro, fica a cor. Entra: a configuração. Sai: a janela com o fundo pedido.
 use crate::config::Config;
 use crate::config::WindowBackdrop;
 

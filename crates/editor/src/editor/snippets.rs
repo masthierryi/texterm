@@ -1,3 +1,8 @@
+//! Liga as teclas aos snippets.
+//!
+//! Ideia central: o Tab expande, anda pelas paradas ou recua o texto, nessa ordem, e
+//! um evento do sistema pode trazer várias letras: cada uma é tratada sozinha, para o
+//! snippet que se abre pelo meio funcionar. Entra: a tecla. Sai: se ela foi usada.
 use super::{
     buffer::DocumentBuffer,
     keymap::{KeyHandler, Outcome},

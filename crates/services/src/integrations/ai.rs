@@ -1,3 +1,9 @@
+//! Conversa com um modelo de linguagem, daqui ou de um serviço.
+//!
+//! Ideia central: quase todos falam o mesmo protocolo, o da OpenAI; um endereço e uma
+//! chave bastam. A resposta é mostrada enquanto chega. O que vai junto é o que a pessoa
+//! anexou e, se ela deixou, o texto em volta do cursor, com um limite que se vê antes de
+//! enviar. Entra: as mensagens. Sai: o texto e quanto custou.
 use crate::{
     config::Config,
     i18n::{Strings, message},

@@ -1,4 +1,11 @@
-//! Path comparison and containment.
+//! Compara caminhos e garante que um deles fica dentro de uma pasta.
+//!
+//! Ideia central: o mesmo arquivo tem muitos nomes (barra invertida, maiúsculas,
+//! `\\?\`, nomes curtos, links), e cada comparação usa a mesma chave.
+//! `confined_path` é a porta de tudo o que vem de fora, de um convidado ou de um
+//! documento: recusa `..`, caminho absoluto e link que leve para fora.
+//!
+//! Entra: caminhos como vieram. Sai: a chave, o caminho relativo ou uma recusa.
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},

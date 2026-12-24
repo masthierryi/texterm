@@ -1,3 +1,9 @@
+//! A árvore de arquivos do projeto.
+//!
+//! Ideia central: ela mostra a lista que `Project` já tem e guarda só o que é da tela
+//! (o que está aberto, escolhido ou sendo renomeado). Toda mudança vira um `Request`,
+//! que o programa cumpre, em um projeto comum ou em uma sessão. Entra: `Project`. Sai:
+//! pedidos.
 use crate::i18n::tr;
 use crate::modules::Module;
 use crate::{

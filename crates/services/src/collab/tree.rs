@@ -1,5 +1,9 @@
-//! FileOp v1. Only the host assigns IDs and sequence numbers. Paths on the
-//! wire use '/', even when both endpoints are running on Windows.
+//! Criar, mover e apagar arquivos em uma sessão.
+//!
+//! Ideia central: só quem hospeda numera as operações e dá identidade aos arquivos; os
+//! outros pedem. A identidade não é o nome, e por isso renomear não separa ninguém do
+//! texto que está escrevendo. Os caminhos usam `/`, também entre dois Windows. Entra:
+//! um pedido. Sai: a mudança numerada, para todos.
 use super::{
     Project, Server, boundary,
     guest::invalid,

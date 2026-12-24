@@ -1,4 +1,8 @@
-//! Up, Down, Home and End inside a long line that wraps on the screen.
+//! Subir, descer, Home e End dentro de uma linha que quebra na tela.
+//!
+//! Ideia central: a tecla anda pelo que se vê, não pelas linhas do arquivo; usa-se o
+//! texto medido do quadro anterior para saber o que está acima e abaixo. Entra: a tecla
+//! e o desenho. Sai: o cursor.
 use super::*;
 use crate::editor::folding::Projection;
 use std::sync::Arc;

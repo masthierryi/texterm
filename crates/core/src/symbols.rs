@@ -1,4 +1,8 @@
-//! The one table of LaTeX symbols: palette, autocomplete and PDF search read it.
+//! A tabela de símbolos do LaTeX: a paleta, o completar e a busca no PDF leem dela.
+//!
+//! Ideia central: uma linha por símbolo em `data/symbols.txt`, com o comando, o
+//! caractere e as palavras por que se procura, nas duas línguas. Entra: uma palavra,
+//! com ou sem acento. Sai: os símbolos, os de nome mais parecido primeiro.
 use std::{collections::HashMap, sync::LazyLock};
 
 pub struct Symbol {

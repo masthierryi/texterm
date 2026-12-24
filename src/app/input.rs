@@ -1,4 +1,9 @@
-//! Keys, commands and what they do.
+//! As teclas e o que cada ação faz.
+//!
+//! Ideia central: a ordem em que se pergunta de quem é uma tecla: a janela aberta, o
+//! campo em foco, a lista de completar, o snippet, o Vim e por fim o editor. `action` é
+//! o lugar único em que uma `Action` acontece, venha ela do teclado, do menu ou da
+//! paleta. Entra: eventos do egui. Sai: o estado mudado.
 use super::*;
 use crate::{
     config::PageView,

@@ -1,3 +1,9 @@
+//! O painel da conversa com a IA.
+//!
+//! Ideia central: cada aba é uma conversa com o seu rascunho, e o que será enviado
+//! (anexos, trecho do texto, tamanho) está à vista antes de enviar. Uma sugestão de
+//! código traz um botão que a aplica no documento, e se desfaz como qualquer edição.
+//! Entra: o que se escreve. Sai: a resposta e, se pedido, uma `Edit`.
 use super::{dialogs, shell::head_button, styles, widgets};
 use crate::i18n::{tr, tr_message};
 use crate::modules::Module;

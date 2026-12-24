@@ -1,3 +1,12 @@
+//! Roda o TeX até o documento ficar pronto.
+//!
+//! Ideia central: compilar fora da pasta do projeto, em uma pasta por documento, e só
+//! copiar de volta o PDF. O número de passadas não é fixo: roda-se de novo enquanto o
+//! TeX pedir e a bibliografia só quando o que ela lê mudou. Parar derruba o grupo
+//! inteiro de processos, porque o TeX chama outros.
+//!
+//! Entra: o documento, a receita e as configurações. Sai: um canal de `Progress`,
+//! da primeira linha do registro ao par final.
 use super::build_state::{self, Publication, Sidecar};
 use super::diagnostics;
 use crate::editor::linter::Diagnostic;

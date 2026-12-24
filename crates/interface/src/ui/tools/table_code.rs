@@ -1,5 +1,9 @@
-//! Reads and writes the code of a table: `tabular` and its relatives in
-//! LaTeX, `#table` in Typst and rows with `|` in Markdown.
+//! Lê e escreve o código de uma tabela.
+//!
+//! Ideia central: a janela trabalha com uma grade de células; aqui estão as três
+//! linguagens dela, `tabular` e parentes no LaTeX, `#table` no Typst e linhas com `|` no
+//! Markdown. O que não se sabe ler faz a janela não abrir a tabela, em vez de perder um
+//! pedaço ao gravar. Entra: código ou células. Sai: o outro.
 use super::{
     Insertion,
     table::{Cell, LIMIT, Lines, MATRICES, Mode, STYLES, Table, Width},

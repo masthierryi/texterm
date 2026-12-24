@@ -1,3 +1,8 @@
+//! Só no Windows: a moldura que se vê ao redimensionar.
+//!
+//! Redesenhar a cada ponto do arrasto fica atrás do ponteiro. Ideia central: enquanto se
+//! arrasta, mostra-se um contorno, e a janela muda uma vez, no fim. Entra: as mensagens
+//! do arrasto. Sai: o contorno e o tamanho final.
 use super::{WINDOW_SCALE, WindowResize, resize_direction, resize_zone};
 use egui::{Pos2, Rect, ResizeDirection, pos2};
 use std::{cell::Cell, ptr::null_mut};

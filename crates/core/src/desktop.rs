@@ -1,4 +1,8 @@
-//! Hands files over to the operating system.
+//! O que se pede ao sistema: abrir um arquivo, mostrá-lo na pasta, escolher outro.
+//!
+//! Ideia central: um lugar só para cada diferença entre os sistemas, e nenhum
+//! caminho passa por um interpretador de comandos. Entra: um caminho ou endereço.
+//! Sai: o programa do sistema aberto, ou a janela de arquivos com o dono certo.
 use std::{io, path::Path, process::Command};
 
 /// Opens a file in its default application.

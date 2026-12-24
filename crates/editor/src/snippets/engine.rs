@@ -1,3 +1,10 @@
+//! Insere um snippet e acompanha as paradas dele.
+//!
+//! Ideia central: as paradas são trechos do documento que andam com as edições; as que
+//! têm o mesmo número são espelhos, e escrever em uma escreve nas outras. Um snippet
+//! dentro de outro empilha. Tudo entra na mesma transação de quem digitou: um só
+//! desfazer tira tudo. Entra: a letra que completou o gatilho. Sai: o texto e o cursor
+//! na primeira parada.
 use crate::{
     config::Config,
     editor::{buffer::DocumentBuffer, clipboard_image},

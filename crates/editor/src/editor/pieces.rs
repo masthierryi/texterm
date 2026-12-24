@@ -1,4 +1,7 @@
-//! The code of a figure, of a file and of a citation in each format.
+//! O código de uma figura, de um arquivo incluído e de uma citação em cada formato.
+//!
+//! Ideia central: a janela pede "uma figura" e não sabe LaTeX; aqui há uma função por
+//! peça, com um caso por formato. Entra: o que a peça tem. Sai: o texto a inserir.
 use crate::{config::Config, format::Format, i18n::Strings};
 use std::{ops::Range, path::Path};
 

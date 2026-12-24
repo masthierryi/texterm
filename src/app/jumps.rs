@@ -1,3 +1,9 @@
+//! Saltar do código para o PDF e do PDF para o código.
+//!
+//! Ideia central: o mapa pode estar sendo lido, o PDF pode ser de antes da última
+//! edição e o alvo pode estar em outro arquivo; o salto guarda o que quer e se completa
+//! quando as partes chegam, sem travar a tela. Entra: um lugar em um dos lados. Sai: o
+//! lugar no outro, com um brilho em cima dele.
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::files::paths;

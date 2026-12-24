@@ -1,5 +1,9 @@
-//! Shows the suggestion of the AI as if it was already in the text: it wraps
-//! as the text does, and what comes after it makes room.
+//! Mostra a sugestão da IA como se já estivesse no texto.
+//!
+//! Ideia central: ela quebra a linha como o texto quebra, e o que vem depois abre
+//! espaço; a sugestão é medida com a mesma fonte e o que já foi desenhado é empurrado
+//! para baixo. Aceitar não faz nada saltar. Entra: o texto sugerido e o cursor. Sai: o
+//! desenho e quanto o resto desceu.
 use super::*;
 use crate::theme::Palette;
 use egui::{

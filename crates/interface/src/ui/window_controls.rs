@@ -1,3 +1,8 @@
+//! Os botões da janela: fixar, minimizar, maximizar e fechar.
+//!
+//! A janela não tem a moldura do sistema, então eles são desenhados aqui. Ideia central:
+//! quem não os quer à vista os vê só ao chegar perto do canto. Entra: o estado da
+//! janela. Sai: o comando para o sistema.
 use crate::{
     config::{Config, PinIndicator},
     i18n::Strings,

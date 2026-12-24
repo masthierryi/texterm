@@ -1,3 +1,8 @@
+//! Aponta enquanto se escreve o que não vai compilar.
+//!
+//! Ideia central: poucos erros e certos, o ambiente que não fecha, a chave que sobra,
+//! o rótulo repetido, em vez de opinião sobre estilo. Corre fora da tela e a resposta
+//! vale só para o texto que a pediu. Entra: o texto. Sai: `Diagnostic` com o trecho.
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;

@@ -1,5 +1,7 @@
-//! Choosing a color theme: a list that shows each one on the whole window as
-//! the selection moves, and the gallery in Settings.
+//! Escolher um tema de cores.
+//!
+//! Ideia central: o tema se vê na janela inteira enquanto a seleção anda pela lista, e
+//! Esc devolve o de antes. Entra: os temas que há. Sai: o escolhido.
 use super::{
     finder::{plain, score},
     styles, widgets,

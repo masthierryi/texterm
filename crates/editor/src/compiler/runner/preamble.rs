@@ -1,3 +1,12 @@
+//! Guarda o preâmbulo já lido pelo TeX, para não lê-lo a cada compilação.
+//!
+//! Um preâmbulo com TikZ leva mais tempo que o texto. Ideia central: o próprio TeX
+//! sabe gravar o seu estado em um `.fmt`; grava-se depois do preâmbulo, e as próximas
+//! passadas começam dali. O difícil é o que não se pode gravar (fontes do sistema,
+//! funções Lua, números de objetos do PDF): isso fica para rodar na hora. Um formato
+//! que falha é marcado e a compilação segue sem ele.
+//!
+//! Entra: o documento e a pasta da compilação. Sai: o formato, ou nada.
 use super::*;
 use regex::Regex;
 use std::{

@@ -1,4 +1,8 @@
-//! Collaboration sessions and their copies.
+//! A sessão vista pelo programa: o que muda quando se hospeda ou se entra.
+//!
+//! Ideia central: os documentos são os mesmos e só passam a ouvir os outros; o que é
+//! diferente (quem compila, quem salva, quem pode trocar um arquivo) está todo aqui.
+//! Entra: os acontecimentos da sessão. Sai: documentos e arquivos em dia.
 use super::*;
 
 impl Texterm {

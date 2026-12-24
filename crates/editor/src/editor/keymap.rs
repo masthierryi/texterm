@@ -1,3 +1,10 @@
+//! As ações do programa e as teclas que editam o texto.
+//!
+//! Ideia central: tudo o que se pode mandar é uma `Action`, com nome, módulo e os
+//! formatos em que serve; menu, paleta, botão e atalho são quatro jeitos de dizer a
+//! mesma. As teclas de edição são as de sempre e ficam aqui; as do Vim, em `vim`.
+//!
+//! Entra: teclas. Sai: o texto mudado, ou a ação a fazer.
 use egui::{Event, ImeEvent, Key, Modifiers};
 use std::ops::Range;
 

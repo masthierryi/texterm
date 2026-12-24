@@ -1,3 +1,12 @@
+//! O leitor de PDF.
+//!
+//! Ideia central: desenhar a página é lento e a tela não espera. Uma linha de execução
+//! é dona do PDFium (que não aceita duas) e recebe pedidos; a tela mostra o que já
+//! chegou, esticado se preciso, e troca pela versão nítida quando ela vem. A página à
+//! vista passa na frente, e as vizinhas são adiantadas.
+//!
+//! Entra: um arquivo e o que a pessoa faz nele. Sai: `ViewerEvent`, como o salto para o
+//! código. Ao recompilar, a página e a rolagem ficam onde estavam.
 use crate::{
     config::Config,
     i18n::{Strings, message},

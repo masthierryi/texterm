@@ -1,3 +1,9 @@
+//! As fontes: as que vêm com o programa e as do sistema.
+//!
+//! Ideia central: ler as fontes do sistema leva tempo, e isso começa junto com o
+//! programa, em outra linha de execução; a janela abre com as embutidas. Uma família que
+//! não existe cai na embutida, sem aviso. Entra: os nomes escolhidos. Sai: as fontes
+//! registradas no egui.
 use egui::{Context, FontFamily, FontId};
 
 /// A letra da interface: a média entre a Inter e a Inter Display, feita pelo

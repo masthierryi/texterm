@@ -1,4 +1,12 @@
-//! Headless collaboration host. The editor's FileDoc lives under buffer::replica.
+//! O computador que hospeda uma sessão: `texterm serve`.
+//!
+//! Ideia central: quem hospeda tem o projeto e é a verdade; os outros têm cópias que se
+//! mantêm iguais. É um servidor WebSocket sem tela, que o programa abre como outro
+//! processo: se ele cair, o editor continua. Cada mensagem é conferida contra o papel de
+//! quem a mandou antes de fazer algo.
+//!
+//! Entra: conexões com um convite. Sai: edições, arquivos, cursores e o PDF. O que cada
+//! um pode fazer, e o que não se protege, está em `docs/seguranca.md`.
 pub mod auth;
 pub mod awareness;
 pub mod boundary;

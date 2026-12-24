@@ -1,5 +1,8 @@
-//! Background downloads have their own authenticated transport. A slow disk
-//! or a large PDF cannot hold up the client's text socket.
+//! O lado de quem entra em uma sessão.
+//!
+//! Ideia central: os arquivos descem por uma conexão própria, e um PDF grande não
+//! atrasa as letras. O que chega vai para uma pasta temporária e só toma o lugar do
+//! antigo depois de conferido. Entra: um convite. Sai: um espelho do projeto.
 use super::{
     Frame, FrameKind, boundary,
     bundle::{Manifest, PdfReady},

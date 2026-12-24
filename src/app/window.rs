@@ -1,4 +1,8 @@
-//! Resizing and placing the frameless window.
+//! Mover e redimensionar uma janela sem moldura.
+//!
+//! Ideia central: as bordas são uma faixa invisível de alguns pontos; o sistema faz o
+//! arrasto quando sabe, e nós o fazemos onde não. Enquanto se arrasta, o desenho espera
+//! o tamanho novo para não tremer. Entra: o ponteiro. Sai: pedidos ao sistema.
 use super::*;
 use crate::i18n::tr;
 use crate::panels::Panel;

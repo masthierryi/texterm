@@ -1,3 +1,11 @@
+//! A janela de configurações.
+//!
+//! Ideia central: as mudanças são feitas em um rascunho que o programa já mostra, e só
+//! são gravadas ao salvar. O que quase ninguém muda aparece com "configurações
+//! avançadas"; nada fica escondido da busca, que acha uma opção pelo nome ou pelo que
+//! ela faz. Uma página de módulo que dorme não aparece.
+//!
+//! Entra: `Config`. Sai: o rascunho e um `SettingsAction`.
 mod layout_page;
 mod modules_page;
 #[cfg(test)]

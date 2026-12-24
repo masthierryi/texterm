@@ -1,3 +1,8 @@
+//! Diz se o cursor está em uma fórmula, em um ambiente ou em um comentário.
+//!
+//! É o que faz `ff` virar `\frac` em uma fórmula e continuar `ff` em um texto. Ideia
+//! central: ler do começo do documento até o cursor com uma pilha de ambientes, uma
+//! linha por vez e sem copiar o texto. Entra: o texto e o cursor. Sai: o contexto.
 use crate::latex::display_math;
 use regex::Regex;
 use ropey::Rope;

@@ -1,5 +1,11 @@
-//! Ephemeral credentials. Each issued link has its own revocation signal.
-//! The plaintext exists only while issuing a link or checking a request.
+//! Os convites de uma sessão.
+//!
+//! Ideia central: o segredo só existe por extenso ao criar o convite e ao conferi-lo;
+//! fica guardado o seu resumo, e a comparação leva sempre o mesmo tempo. Cada convite
+//! tem um papel e o seu próprio sinal de revogação. Errar gasta fichas de um balde por
+//! endereço, e quem erra muito espera.
+//!
+//! Entra: um segredo e de onde veio. Sai: o papel, ou uma recusa.
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,

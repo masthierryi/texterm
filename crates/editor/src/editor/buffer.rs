@@ -1,3 +1,11 @@
+//! Um documento aberto: o texto, o cursor, o que se pode desfazer e o disco.
+//!
+//! Ideia central: o texto é uma corda (`Rope`), que se edita e se copia em tempo
+//! quase constante; desfazer guarda a corda inteira, e não a lista de mudanças. Tudo
+//! que muda o texto passa por uma função só, `apply_edit`, e quem precisa saber (a
+//! sessão, o corretor) ouve dela. As posições são em caracteres, nunca em bytes.
+//!
+//! Entra: um arquivo ou um texto. Sai: o mesmo arquivo, com o fim de linha que tinha.
 use crate::line_endings::fragment_lf;
 use crate::{config::MathDelimiters, format::Format};
 use regex::Regex;

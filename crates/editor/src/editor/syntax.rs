@@ -1,5 +1,9 @@
-//! What changes from one format to another while editing: where the math and
-//! the code are, the marks of bold and italic, the lists and the colors.
+//! O que muda de um formato para outro ao editar.
+//!
+//! Ideia central: onde estão a matemática e o código, quais são as marcas de negrito,
+//! como continua uma lista: perguntas com uma resposta por formato, todas aqui, para
+//! que o resto do editor não pergunte em que linguagem está. Entra: o texto e uma
+//! posição. Sai: o lugar, as marcas ou as cores.
 use super::buffer::{BufferKind, DocumentBuffer};
 use crate::format::Format;
 use regex::Regex;

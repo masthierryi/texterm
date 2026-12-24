@@ -1,3 +1,10 @@
+//! Decide se o BibTeX ou o Biber precisa rodar de novo.
+//!
+//! Ideia central: a bibliografia é uma função das citações, do estilo e dos `.bib`.
+//! Guarda-se o resumo disso junto com o `.bbl`; igual, reaproveita-se o que já há e
+//! economizam-se duas passadas do TeX. Um `.bbl` de outro programa é tirado antes da
+//! primeira passada, porque o LaTeX para nele. Entra: a pasta da compilação. Sai: o
+//! programa a rodar, ou nenhum.
 use super::{Cache, file_hash, preamble::Inputs};
 use std::{
     collections::HashSet,

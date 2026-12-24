@@ -1,3 +1,8 @@
+//! Os comentários na margem: o balão, o painel e as respostas.
+//!
+//! Ideia central: a conversa é presa a um trecho e aparece ao lado dele; se o trecho
+//! foi apagado, ela continua no painel e diz isso. Entra: cliques na margem. Sai: ações
+//! no diário de comentários.
 use super::{Collaboration, Config, DocumentBuffer};
 use crate::i18n::tr;
 use crate::{

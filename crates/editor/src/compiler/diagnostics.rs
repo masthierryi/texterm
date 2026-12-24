@@ -1,3 +1,11 @@
+//! Tira erros e avisos do registro do TeX.
+//!
+//! O registro foi feito para um terminal de 79 colunas: quebra nomes ao meio e diz em
+//! que arquivo está abrindo parênteses. Ideia central: ler uma vez, da esquerda para a
+//! direita, com a pilha dos arquivos abertos; cada mensagem conhecida vira um texto
+//! claro e aponta o comando que o TeX recusou, e não o começo da linha.
+//!
+//! Entra: o registro, inteiro ou aos pedaços enquanto o TeX roda. Sai: `Diagnostic`.
 use crate::editor::linter::Diagnostic;
 use regex::Regex;
 use std::{

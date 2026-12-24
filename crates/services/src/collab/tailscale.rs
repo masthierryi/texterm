@@ -1,4 +1,8 @@
-//! Synchronous probe for the CLI and GUI background workers. No runtime needed.
+//! Pergunta à Tailscale o endereço deste computador na rede dela.
+//!
+//! Ideia central: só vale o que o programa `tailscale` diz agora; um endereço com cara
+//! de Tailscale sem o serviço ligado não é cifrado, e disso se avisa. Entra: nada.
+//! Sai: o estado e o endereço em que escutar.
 use serde::Deserialize;
 use std::{
     io::{self, Read},

@@ -1,3 +1,8 @@
+//! O desenho dos blocos maiores: tabelas, figuras, algoritmos, teoremas e listas.
+//!
+//! Ideia central: cada bloco é uma função que empilha desenhos menores e devolve um
+//! desenho, então um bloco cabe dentro de outro sem caso especial. Entra: o bloco e a
+//! largura. Sai: `Drawing`, com o tamanho.
 use super::*;
 use crate::preview::parser::{EquationRow, split_math};
 

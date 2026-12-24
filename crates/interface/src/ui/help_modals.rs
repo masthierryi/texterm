@@ -1,3 +1,8 @@
+//! As páginas de ajuda: atalhos, primeiros passos e sobre.
+//!
+//! Ideia central: a ajuda é lida das mesmas tabelas que o programa usa (os atalhos do
+//! `keybinds.toml`, os snippets do `snippets.toml`), e por isso mostra o que vale para
+//! esta pessoa. Entra: as tabelas e uma busca. Sai: cartões.
 use crate::i18n::{Strings, tr};
 use egui::{Frame, RichText, Ui};
 const QUERY: &str = "cheatsheet_query";

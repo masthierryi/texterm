@@ -1,5 +1,7 @@
-//! Project tree file-type icons in three looks: vector glyphs (Modern GUI),
-//! terminal badges (TUI) and single Unicode symbols.
+//! O ícone de cada tipo de arquivo na árvore.
+//!
+//! Ideia central: o nome do arquivo dá o tipo e o tipo dá o ícone, em três feições:
+//! desenho, etiqueta de terminal ou um caractere. Entra: o nome. Sai: o ícone pintado.
 use super::styles::IconStyle;
 use crate::{config::Config, i18n::Strings, theme::Palette};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, vec2};

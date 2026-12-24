@@ -1,3 +1,11 @@
+//! A pasta aberta: os arquivos dela, o documento principal e o que se lembra dela.
+//!
+//! Ideia central: a lista de arquivos é lida de uma vez e guardada; a árvore, a busca
+//! e o compilador leem a lista, não o disco. O documento principal é o que a pessoa
+//! fixou ou, sem isso, o que o LaTeX do arquivo aberto diz. Uma pasta que não se
+//! consegue ler não esconde o resto.
+//!
+//! Entra: uma pasta. Sai: `Project`, e as operações da árvore (criar, mover, apagar).
 use crate::config::{Config, SplitSizes};
 use crate::files::{folders::config_dir, paths::normalize, watch::FileWatch, write_data_file};
 use crate::format::Format;

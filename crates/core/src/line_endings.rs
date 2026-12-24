@@ -1,4 +1,9 @@
-//! LF normalization and the offsets that map it back to the original text.
+//! Trabalha com um só fim de linha e devolve as posições no texto original.
+//!
+//! Ideia central: quem compara ou sincroniza texto quer `\n`; o arquivo pode ter
+//! `\r\n`, e misturados. Troca-se na entrada e guarda-se onde cada `\r` estava,
+//! em vez de ensinar dois fins de linha a cada módulo. Entra: o texto do arquivo.
+//! Sai: o texto com `\n` e um `OffsetMap` entre os dois.
 
 /// Editor char offset of each boundary in the normalized text.
 #[derive(Debug)]
