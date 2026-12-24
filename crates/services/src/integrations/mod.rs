@@ -3,6 +3,7 @@ pub mod copilot;
 pub mod dictionaries;
 pub mod git;
 pub mod references;
+pub mod zotero;
 
 use std::sync::mpsc::{self, Receiver};
 

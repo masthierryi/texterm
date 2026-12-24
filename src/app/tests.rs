@@ -4694,6 +4694,47 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     assert!(selected.starts_with("\\begin{tabular}") && selected.ends_with("\\end{tabular}"));
 }
 
+/// O espelho do Zotero é refeito inteiro: nada novo se grava nele, mas o que
+/// ele tem se cita pela chave que ele deu.
+#[test]
+fn a_new_reference_never_goes_into_the_zotero_mirror() {
+    let folder = tempfile::tempdir().unwrap();
+    let main = folder.path().join("main.tex");
+    fs::write(
+        &main,
+        "\\documentclass{article}\n\\begin{document}\nAção 🌊\n\\end{document}\n",
+    )
+    .unwrap();
+    let mirror = folder.path().join("zotero.bib");
+    let text = "% zotero version 3\n\n@misc{knuth_texbook,\n  doi = {10.1/a}\n}\n";
+    fs::write(&mirror, text).unwrap();
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(&creation, plain(), Strings::default(), None, false);
+    app.open_folder(folder.path().to_owned(), false);
+    app.tools.references = crate::bibtex::parse(text);
+    let at = app
+        .active()
+        .rope()
+        .to_string()
+        .chars()
+        .position(|c| c == '🌊')
+        .unwrap()
+        + 1;
+    app.buffers[app.active].move_to(at, false);
+    app.cite(bibtex_entry("other", "10.1/a"));
+    assert!(
+        app.active()
+            .rope()
+            .to_string()
+            .contains("\\cite{knuth_texbook}")
+    );
+    app.cite(bibtex_entry("costa2023", "10.1/b"));
+    assert_eq!(fs::read_to_string(&mirror).unwrap(), text);
+    let own = fs::read_to_string(folder.path().join("references.bib")).unwrap();
+    assert_eq!(crate::bibtex::parse(&own)[0].key, "costa2023");
+}
+
 fn bibtex_entry(key: &str, doi: &str) -> crate::bibtex::Entry {
     crate::bibtex::Entry::new(
         "misc",

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     bibtex,
     editor::keymap::Tool,
-    integrations::{background, references::add_to},
+    integrations::{background, references::add_to, zotero},
     latex::{enclosing, has_package, package_position},
     names::Names,
     preview::math::MathCache,
@@ -16,7 +16,7 @@ pub(super) struct Tools {
     pub panel: Option<Box<dyn Panel>>,
     pub math: MathCache,
     pub names: Names,
-    references: Vec<bibtex::Entry>,
+    pub references: Vec<bibtex::Entry>,
     reading: Option<Receiver<(Names, Vec<bibtex::Entry>)>>,
     read_at: Option<Instant>,
     /// A folder just made from a template, waiting to be opened.
@@ -164,6 +164,7 @@ impl Texterm {
                 strings: &self.strings,
                 math: &mut self.tools.math,
                 references: &self.tools.references,
+                root: self.project.project_root.as_deref(),
             },
         );
         if (&config.zotero_user, &config.zotero_key)
@@ -172,7 +173,11 @@ impl Texterm {
             self.persist(config, ctx);
         }
         let Some(answer) = answer else { return };
-        if !matches!(answer, Answer::InsertAnother(_) | Answer::Failed(_)) {
+        let stays = matches!(
+            answer,
+            Answer::InsertAnother(_) | Answer::Failed(_) | Answer::Reread
+        );
+        if !stays {
             self.tools.panel = None;
             self.focus_editor = true;
         }
@@ -181,6 +186,13 @@ impl Texterm {
             Answer::Failed(reason) => self.notices = Some(reason),
             Answer::Insert(insertion) | Answer::InsertAnother(insertion) => self.insert(insertion),
             Answer::Cite(entry) => self.cite(entry),
+            Answer::Reread => {
+                if let Err(error) = self.project.refresh() {
+                    self.notices = Some(error.to_string());
+                }
+                self.tools.read_at = None;
+                self.read_names(ctx);
+            }
         }
     }
 
@@ -268,12 +280,12 @@ impl Texterm {
             .project
             .entries
             .iter()
-            .find(|p| bibliography(p))
+            .find(|p| takes_references(p))
             .cloned();
         let open = self
             .buffers
             .iter()
-            .position(|b| b.path.as_deref().is_some_and(bibliography));
+            .position(|b| b.path.as_deref().is_some_and(takes_references));
         let path = open.and_then(|i| self.buffers[i].path.clone()).or(known);
         let Some(path) = path.or_else(|| Some(folder?.join("references.bib"))) else {
             self.notices = Some(self.strings.need_path.clone());
@@ -283,7 +295,13 @@ impl Texterm {
             Some(i) => self.buffers[i].rope().to_string(),
             None => fs::read_to_string(&path).unwrap_or_default(),
         };
-        let (changed, key) = add_to(&text, entry);
+        // Já no projeto, em qualquer arquivo: só falta citar.
+        let known = self.tools.references.iter();
+        let known = known.clone().find(|e| e.is_same_work(&entry));
+        let (changed, key) = match known {
+            Some(same) => (None, same.key.clone()),
+            None => add_to(&text, entry),
+        };
         if let Some(text) = changed {
             let written = match open {
                 Some(i) => {
@@ -318,4 +336,10 @@ impl Texterm {
         let size = ui.text_style_height(&egui::TextStyle::Body);
         ui::tools::paint_formula(ui, math, area.shrink(2.), &text, size, false);
     }
+}
+
+/// Se uma referência nova pode entrar neste arquivo: o espelho do Zotero é
+/// refeito inteiro a cada sincronização e a perderia.
+fn takes_references(path: &Path) -> bool {
+    bibliography(path) && !path.ends_with(zotero::MIRROR)
 }

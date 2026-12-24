@@ -1,19 +1,26 @@
-//! Searches references, saves one in the project's `.bib` and cites it.
+//! A janela de referências: procura, grava no `.bib` do projeto e cita.
+//!
+//! Ideia central: uma lista só, e o que muda é de onde ela vem: o projeto, o
+//! Crossref, o arXiv ou o Zotero. Pedidos correm fora da tela e a resposta
+//! chega por um canal. Entra: `Desk`. Sai: `Answer::Cite`.
 use super::{Answer, Desk, Panel};
 use crate::{
     bibtex::Entry,
     config::Config,
-    i18n::{tr, tr_message},
+    i18n::{message, tr, tr_message},
     integrations::{
         background,
         references::{Library, search},
+        zotero,
     },
     symbols::fold,
     ui::{dialogs::*, shell, widgets},
 };
-use std::sync::mpsc::Receiver;
+use std::{path::Path, sync::mpsc::Receiver};
 
 type Found = Result<Vec<Entry>, String>;
+/// Quantos itens a biblioteca trouxe; `None` se nada mudou.
+type Synced = Result<Option<usize>, String>;
 
 pub struct References {
     library: Library,
@@ -23,6 +30,8 @@ pub struct References {
     found: Found,
     waiting: Option<Receiver<Found>>,
     selected: Option<usize>,
+    syncing: Option<Receiver<Synced>>,
+    synced: Option<Synced>,
 }
 
 impl Default for References {
@@ -34,6 +43,8 @@ impl Default for References {
             found: Ok(Vec::new()),
             waiting: None,
             selected: None,
+            syncing: None,
+            synced: None,
         }
     }
 }
@@ -47,11 +58,54 @@ impl References {
     }
 }
 
+impl References {
+    /// O botão que copia a biblioteca, e o que aconteceu com a última cópia.
+    fn sync_row(&mut self, ui: &mut egui::Ui, config: &Config, root: Option<&Path>) {
+        ui.horizontal(|ui| {
+            let is_ready = root.is_some() && self.syncing.is_none();
+            let button = |ui: &mut egui::Ui| widgets::tool_text(ui, config, tr("Sync library"));
+            let is_asked = ui.add_enabled_ui(is_ready, button).inner.clicked();
+            if let (true, Some(root)) = (is_asked, root) {
+                let (root, config) = (root.to_owned(), config.clone());
+                let work = move || zotero::sync(&root, &config);
+                self.syncing = Some(background(ui.ctx(), work));
+            }
+            let status = match &self.synced {
+                _ if self.syncing.is_some() => {
+                    ui.spinner();
+                    tr("Copying the library…").into()
+                }
+                None if root.is_none() => tr("Open a project folder first.").into(),
+                None => tr("Copies the whole library to zotero.bib, in the project.").into(),
+                Some(Ok(None)) => tr("zotero.bib is up to date.").into(),
+                Some(Ok(Some(count))) => {
+                    let text = tr("zotero.bib has the {count} items of the library.");
+                    message(text, "count", &count.to_string())
+                }
+                Some(Err(reason)) => {
+                    let color = ui.visuals().error_fg_color;
+                    ui.colored_label(color, tr_message(reason));
+                    return;
+                }
+            };
+            ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
+        });
+    }
+}
+
 impl Panel for References {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer> {
         if let Some(found) = self.waiting.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.waiting = None;
             self.found = found;
+        }
+        if let Some(synced) = self.syncing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.syncing = None;
+            let has_changed = matches!(synced, Ok(Some(_)));
+            self.synced = Some(synced);
+            if has_changed {
+                return Some(Answer::Reread);
+            }
         }
         if self.library == Library::Project {
             let words = fold(&self.query);
@@ -64,6 +118,7 @@ impl Panel for References {
         let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut cite = None;
         let mut ask = false;
+
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "references", tr("References"), |ui| {
             const LIBRARIES: [(Library, &str); 4] = [
@@ -104,6 +159,7 @@ impl Panel for References {
                     let key = widgets::field(ui, &mut desk.config.zotero_key);
                     ui.add(key.password(true).hint_text(&desk.strings.ai_api_key));
                 });
+                self.sync_row(ui, desk.config, desk.root);
             }
             egui::ScrollArea::vertical()
                 .max_height(300.)
