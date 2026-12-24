@@ -1,3 +1,8 @@
+//! As abas, do editor e do leitor.
+//!
+//! Ideia central: uma faixa só para as duas, com o nome mais curto que ainda distingue
+//! os arquivos abertos. O leitor abre aqui também imagens e textos do projeto. Entra:
+//! a lista e a aberta. Sai: escolher ou fechar uma.
 use super::widgets;
 use crate::{
     config::{Config, TabSizing},

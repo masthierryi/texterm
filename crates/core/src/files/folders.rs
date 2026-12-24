@@ -1,4 +1,9 @@
-//! Where texterm keeps its own files, and the key it gives each project.
+//! Onde ficam os arquivos do próprio texterm, e o nome que cada projeto recebe.
+//!
+//! Ideia central: três pastas do sistema com três durações: configurações, que se
+//! levam; cache, que se pode apagar; e dados locais, que não. Um projeto é o resumo
+//! SHA-256 do seu caminho, para o nome da pasta não contar o nome do trabalho.
+//! Entra: nada, ou a pasta do projeto. Sai: um caminho. Nos testes, uma pasta à parte.
 use std::{
     io,
     path::{Path, PathBuf},

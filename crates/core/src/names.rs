@@ -1,4 +1,7 @@
-//! What a project defines: labels, citations, files, commands, environments.
+//! O que um projeto define: rótulos, citações, arquivos, comandos e ambientes.
+//!
+//! Ideia central: um passeio pelos arquivos junta os nomes em listas ordenadas; quem
+//! completa só procura nelas. Entra: o texto de cada arquivo. Sai: `Names`.
 use crate::{
     bibtex,
     format::{Format, landmarks},

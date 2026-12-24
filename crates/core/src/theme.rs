@@ -1,4 +1,8 @@
-//! Color themes: the ones built in, `themes.toml`, and Zed theme files.
+//! Os temas de cores: os embutidos, `themes.toml` e os arquivos de tema do Zed.
+//!
+//! Ideia central: um tema diz poucas cores e o resto é derivado delas (moldura,
+//! painel, texto fraco), então um tema curto já serve à interface inteira.
+//! A paleta em uso é uma só para o programa. Entra: TOML ou JSON. Sai: `Palette`.
 use crate::config::Config;
 use egui::Color32 as C;
 use serde::{Deserialize, Serialize};

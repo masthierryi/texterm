@@ -1,3 +1,12 @@
+//! O Git, pelo programa `git` que a pessoa já tem.
+//!
+//! Ideia central: rodar o comando que ela rodaria, com a saída feita para programas
+//! (`--porcelain`), em vez de outra implementação que discorde dele. O trabalho sai da
+//! tela, o estado é relido depois de cada comando, e o que pode perder algo pede
+//! confirmação e guarda antes uma versão do projeto. Um erro é dito sem mostrar o
+//! endereço, que pode ter senha.
+//!
+//! Entra: a pasta e um `Job`. Sai: `Repository`, com o que mudou.
 use super::background;
 use crate::diff::{DiffDocument, Resolution};
 use crate::{

@@ -1,3 +1,9 @@
+//! O texto dentro do PDF: selecionar, copiar, seguir links e achar uma palavra.
+//!
+//! Um PDF não tem palavras, tem letras em lugares. Ideia central: juntar as letras
+//! pela distância entre elas, na ordem da página, e daí tirar palavras e linhas; o
+//! resto (seleção, salto, busca) trabalha sobre essa lista. Entra: as letras de uma
+//! página. Sai: palavras com a sua área, e a seleção.
 use super::*;
 use crate::compiler::alignment::PrintedWord;
 use egui::{PointerButton, Pos2, Response, emath::RectTransform};

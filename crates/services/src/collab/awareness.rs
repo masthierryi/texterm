@@ -1,5 +1,9 @@
-//! Session-only presence. Keep LF scalar offsets for older peers, but anchor
-//! live cursors to Yrs items so edits and awareness can arrive independently.
+//! Quem está na sessão, onde está o cursor de cada um, e o chat.
+//!
+//! Ideia central: isto não é o documento; nada é guardado e o que se perde volta no
+//! próximo aviso. O cursor é preso a um caractere do texto compartilhado, e por isso a
+//! edição e o cursor podem chegar em qualquer ordem. Entra: posições. Sai: as dos
+//! outros, até oito segundos depois do último aviso.
 use super::{Frame, FrameKind};
 use crate::editor::buffer::{DocumentBuffer, replica::author_name};
 use serde::{Deserialize, Serialize};

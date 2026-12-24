@@ -1,4 +1,9 @@
-//! Builds a formula from structures, with a live preview.
+//! A janela que monta uma fórmula a partir de peças.
+//!
+//! Ideia central: uma peça é um molde com lugares vazios (fração, soma, matriz); clicar
+//! põe o molde no lugar em que se está, e a fórmula aparece desenhada a cada letra. O
+//! código fica à vista e pode ser escrito direto. Entra: a fórmula sob o cursor, se
+//! houver. Sai: o código, em LaTeX ou Typst.
 use super::{Answer, Desk, Insertion, Panel, formula_area, formula_button};
 use crate::{
     format::Format,

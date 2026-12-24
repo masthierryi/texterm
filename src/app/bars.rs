@@ -1,4 +1,8 @@
-//! Menu, status line and window frame.
+//! O menu, a linha de estado e a moldura da janela no estilo TUI.
+//!
+//! Ideia central: a mesma informação da barra gráfica (`shell.rs`), em texto e em uma
+//! linha. O que não cabe some pela ordem de importância, e o modo nunca some. Entra: o
+//! estado. Sai: ações.
 use super::*;
 
 impl Texterm {

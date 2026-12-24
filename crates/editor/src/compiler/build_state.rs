@@ -1,4 +1,11 @@
-//! Sidecars live in the existing per-document cache. TeX never writes into them.
+//! O que uma compilação deixa no disco, e quando isso pode ser trocado.
+//!
+//! Ideia central: o PDF e o mapa de saltos são um par. Cada compilação grava um par
+//! novo, com número próprio, e só depois de completo ele passa a ser o atual; o
+//! antigo fica até a tela soltá-lo. Um registro ao lado guarda de que textos o par
+//! saiu, e é ele que diz se ainda vale. O TeX nunca escreve nesses arquivos.
+//!
+//! Entra: a pasta de trabalho da compilação. Sai: o par que a tela pode abrir.
 use super::remap::Snapshot;
 use crate::files::paths::lookup_key;
 use flate2::read::GzDecoder;

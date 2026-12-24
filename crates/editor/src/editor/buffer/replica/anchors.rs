@@ -1,3 +1,9 @@
+//! Prende cursores e paradas de snippet ao texto, e não a um número.
+//!
+//! Quando outra pessoa escreve antes do seu cursor, ele precisa andar. Ideia central:
+//! guarda-se ao lado de que caractere ele está, e o Yrs diz onde esse caractere foi
+//! parar; se foi apagado, a última posição conhecida responde. Entra: posições. Sai:
+//! as mesmas, depois das edições dos outros.
 use super::{DocumentBuffer, FileDoc, Positions, Tabstops};
 use std::ops::Range;
 use yrs::{Assoc, IndexedSequence, StickyIndex, Transact};

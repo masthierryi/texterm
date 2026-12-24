@@ -1,3 +1,9 @@
+//! O painel de problemas e o registro do compilador.
+//!
+//! Ideia central: a lista diz o que está errado e onde, em uma linha clicável; o
+//! registro inteiro fica na aba ao lado para quem quiser. O registro mostrado e copiado
+//! passa por `privacy`, porque é ele que se cola ao pedir ajuda. Entra: os diagnósticos
+//! e o registro. Sai: o problema escolhido, e o sublinhado no texto.
 use super::widgets;
 use crate::{
     editor::linter::Diagnostic,

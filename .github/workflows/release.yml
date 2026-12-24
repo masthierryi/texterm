@@ -1,3 +1,4 @@
+# Uma etiqueta v* vira os pacotes: instalador e zip no Windows, tar.gz no Linux.
 name: Release
 
 on:
@@ -8,104 +9,48 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  package:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: windows-x64
-            runner: windows-latest
-            pdfium: win-x64
-            library: bin/pdfium.dll
-            sha256: 6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489
-          - target: linux-x64
-            runner: ubuntu-24.04
-            pdfium: linux-x64
-            library: lib/libpdfium.so
-            sha256: d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89
-          - target: macos-arm64
-            runner: macos-15
-            pdfium: mac-arm64
-            library: lib/libpdfium.dylib
-            sha256: ff8b91a67548f723170700a4b6ca68d4facf40c12996b503f33b7a8b440fbc45
-          - target: macos-x64
-            runner: macos-15-intel
-            pdfium: mac-x64
-            library: lib/libpdfium.dylib
-            sha256: db2e919b147fb3135ee7a8c4ee6266facf0639c29c15f4b057b13d57a0101122
+          - { system: windows, runner: windows-latest, program: texterm.exe, library: pdfium.dll, pdfium: win-x64 }
+          - { system: linux, runner: ubuntu-24.04, program: texterm, library: libpdfium.so, pdfium: linux-x64 }
     runs-on: ${{ matrix.runner }}
-    env:
-      PDFIUM_BUILD: '8206'
-      LIBRARY: ${{ matrix.library }}
-      ARCHIVE: texterm-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.pdfium == 'win-x64' && 'zip' || 'tar.gz' }}
-      BINARY: ${{ matrix.pdfium == 'win-x64' && 'texterm.exe' || 'texterm' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Linux build dependencies
+      - name: System libraries
         if: runner.os == 'Linux'
+        run: packaging/linux/libraries.sh
+      - name: NSIS
+        if: runner.os == 'Windows'
+        run: choco install nsis --no-progress -y
+      - name: The tag is the version of the program
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libgtk-3-dev libgl1-mesa-dev \
-            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev
-      - run: cargo test --locked
-      - run: cargo build --profile dist --locked --bin texterm
-
-      - name: Package with verified PDFium
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fLsS --retry 3 -o pdfium.tgz \
-            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-${{ matrix.pdfium }}.tgz"
-          echo "${{ matrix.sha256 }}  pdfium.tgz" > pdfium.sha256
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            shasum -a 256 -c pdfium.sha256
-          else
-            sha256sum -c pdfium.sha256
-          fi
-          mkdir pdfium_tmp dist
-          tar -xzf pdfium.tgz -C pdfium_tmp
-          cp "target/dist/$BINARY" "pdfium_tmp/$LIBRARY" LICENSE README.md dist/
-          cp pdfium_tmp/LICENSE dist/LICENSE-PDFium
-          mkdir dist/licenses
-          cp crates/interface/data/fonts/*.txt crates/core/data/themes/*.LICENSE dist/licenses/
-          cp -R assets dist/
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            (cd dist && 7z a -tzip "../$ARCHIVE" .)
-          else
-            tar -czf "$ARCHIVE" -C dist .
-          fi
-
-      - name: Smoke test extracted release
-        shell: bash
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          mkdir smoke
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            7z x "$ARCHIVE" -osmoke
-          else
-            tar -xzf "$ARCHIVE" -C smoke
-          fi
-          cd smoke
-          test -s "${LIBRARY##*/}"
-          test -s LICENSE
-          test -s LICENSE-PDFium
-          "./$BINARY" --version > version.txt
-          grep -E '^texterm [0-9]+\.' version.txt
-
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - run: cargo test --locked --workspace
+      - run: cargo build --profile dist --locked
+      - run: packaging/pdfium.sh ${{ matrix.pdfium }} pdfium
+      - run: >
+          packaging/package.sh ${{ matrix.system }} target/dist/${{ matrix.program }}
+          pdfium/${{ matrix.library }} pdfium/licenses out
+      - name: Install, run and remove
+        timeout-minutes: 5
+        run: packaging/try.sh ${{ matrix.system }} out
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target }}
-          path: ${{ env.ARCHIVE }}
+          name: release-${{ matrix.system }}
+          path: out/texterm-*
           if-no-files-found: error
 
   publish:
-    needs: build
-    runs-on: ubuntu-latest
+    needs: package
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -113,18 +58,12 @@ jobs:
         with:
           pattern: release-*
           merge-multiple: true
-      - name: Hash all four archives
-        shell: bash
-        run: |
-          archives=(texterm-*.zip texterm-*.tar.gz)
-          test "${#archives[@]}" -eq 4
-          sha256sum "${archives[@]}" > SHA256SUMS.txt
+      - run: sha256sum texterm-* > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          prerelease: ${{ contains(github.ref_name, '-') || contains(github.ref_name, '.alpha.') || contains(github.ref_name, '.beta.') || contains(github.ref_name, '.rc.') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            texterm-*.zip
-            texterm-*.tar.gz
+            texterm-*
             SHA256SUMS.txt

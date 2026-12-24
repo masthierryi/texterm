@@ -358,10 +358,10 @@ fn a_text_keeps_its_place_and_gains_the_figure() {
     assert!(area.contains_rect(shapes[at].shape.visual_bounding_rect()));
 }
 
-/// Medida: `cargo test --release -p texterm-interface emoji_cost -- --ignored --nocapture`.
+/// Medida: `cargo test --release -p texterm-interface emoji_speed -- --ignored --nocapture`.
 #[test]
 #[ignore]
-fn emoji_cost() {
+fn emoji_speed() {
     let ctx = Context::default();
     let mut emoji = Emoji::default();
     let line =

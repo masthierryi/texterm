@@ -1,4 +1,9 @@
-//! Which file is the main document, and which file a path inside TeX means.
+//! Qual arquivo é o documento principal, e a que arquivo um caminho do TeX se refere.
+//!
+//! Ideia central: o TeX procura a partir da pasta do documento principal, não da do
+//! arquivo que inclui; e o principal é dito por `% !TeX root`, pelo `\documentclass`
+//! ou por quem o inclui. Entra: um caminho como está no texto. Sai: um arquivo do
+//! projeto, ou nada se ele sair da pasta.
 use crate::{
     files::paths::{canonical_source, confined_path},
     latex::{included_files, root_directive, standalone, strip_comments},

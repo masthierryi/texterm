@@ -1,4 +1,11 @@
-//! Both revisions use zero-based lines and document-wide LF scalar offsets.
+//! Leva uma posição de uma versão do texto para outra.
+//!
+//! O PDF é de alguns segundos atrás; o texto já andou. Ideia central: comparam-se as
+//! duas versões e a posição segue o trecho em que está. Uma palavra que não existe no
+//! outro lado não tem par, e isso é dito; nunca se procura outra igual. Linhas contam
+//! de zero e posições são em caracteres, com `\n`.
+//!
+//! Entra: as duas versões e um lugar. Sai: o lugar na outra, ou nada.
 use crate::files::sha256_hex;
 use crate::line_endings::normalize_source_lf;
 use ropey::Rope;

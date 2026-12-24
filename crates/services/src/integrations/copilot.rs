@@ -1,3 +1,11 @@
+//! A sugestão em cinza que continua o que se escreve.
+//!
+//! Ideia central: o modelo é posto no lugar do autor e repete as últimas palavras
+//! antes de continuar; é por elas que se confere que ele está continuando, e não
+//! respondendo. O que já está escrito depois do cursor é tirado da sugestão. Cada
+//! pedido novo cancela o anterior.
+//!
+//! Entra: o texto em volta do cursor. Sai: as linhas a mostrar, ou nada.
 use super::{
     ai::{self, Client, Message},
     background,

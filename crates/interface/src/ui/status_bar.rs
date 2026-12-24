@@ -1,3 +1,8 @@
+//! A linha de estado: o que o programa está fazendo e o que falta fazer.
+//!
+//! Ideia central: durante uma compilação, os passos dela aparecem com o tempo de cada
+//! um; fora dela, a linha diz a receita e o resultado da última. Cada item é também um
+//! botão para o que ele diz. Entra: o progresso. Sai: a ação escolhida.
 use crate::i18n::tr;
 use crate::{
     config::Config,

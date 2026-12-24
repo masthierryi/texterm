@@ -1,4 +1,11 @@
-//! Local, content-addressed project snapshots.
+//! As versões salvas de um projeto, no próprio computador.
+//!
+//! Ideia central: cada conteúdo é guardado uma vez, com o seu SHA-256 por nome, e uma
+//! versão é uma lista de caminhos e resumos. Salvar de novo sem mudar nada não ocupa
+//! nada, e cem versões custam o que mudou entre elas. Um conteúdo é conferido pelo
+//! nome antes de voltar: um disco com defeito não restaura lixo.
+//!
+//! Entra: a pasta do projeto. Sai: versões que se comparam e se restauram.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};

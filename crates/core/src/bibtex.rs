@@ -1,4 +1,11 @@
-//! Reads, tidies and compares BibTeX entries.
+//! Lê, arruma e compara entradas de BibTeX.
+//!
+//! Ideia central: uma `Entry` é o tipo, a chave e os campos na ordem em que vieram,
+//! com o texto de cada campo intacto; o LaTeX dentro dele não é interpretado, só
+//! tirado na hora de comparar títulos. Duas entradas são a mesma obra pelo DOI ou,
+//! sem ele, pelo título sem acento nem pontuação.
+//!
+//! Entra: o texto de um `.bib`. Sai: entradas, ou o mesmo arquivo alinhado.
 use crate::symbols::fold;
 use std::ops::Range;
 

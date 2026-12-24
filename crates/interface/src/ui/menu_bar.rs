@@ -1,3 +1,8 @@
+//! O menu do programa.
+//!
+//! Ideia central: o menu é uma tabela de `Action`; o nome, o ícone, o atalho e se está
+//! disponível vêm da própria ação, e o que é de um módulo que dorme não aparece. Entra:
+//! a configuração e o formato do documento. Sai: a ação escolhida.
 use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;

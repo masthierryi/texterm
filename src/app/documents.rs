@@ -1,4 +1,8 @@
-//! Open documents: switching, saving, reloading and closing.
+//! Os documentos abertos: trocar, salvar, recarregar e fechar.
+//!
+//! Ideia central: a aba da frente é sempre `buffers[active]`, e um arquivo está aberto
+//! uma vez só. O que outro programa mudou é relido se não há nada a perder; se há, vira
+//! uma pergunta. Entra: um caminho. Sai: a aba certa na frente.
 use super::*;
 
 impl Texterm {

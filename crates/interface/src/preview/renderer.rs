@@ -1,3 +1,11 @@
+//! Mede e desenha os blocos do modo Fast no meio do texto.
+//!
+//! Ideia central: um cartão ocupa exatamente as linhas do código que desenha, e some
+//! quando o cursor entra nelas; por isso ver e editar são a mesma tela. Só se mede o
+//! que está à vista, e um desenho vale até o bloco, a largura ou o tema mudarem.
+//!
+//! Entra: os blocos e a projeção das linhas. Sai: cartões com altura e formas.
+
 pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
 use super::{

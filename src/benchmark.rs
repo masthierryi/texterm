@@ -1,3 +1,8 @@
+//! Mede o editor com um documento real, sem janela: `texterm --bench tese.tex`.
+//!
+//! Ideia central: medir o que a pessoa espera (ler as configurações, desenhar o modo
+//! Fast, compilar do zero e de novo), cinco vezes cada, e dizer a mediana.
+//! Entra: um `.tex`. Sai: uma tabela em Markdown, com a máquina e a versão.
 use std::{fs, io, path::Path, process::Command, time::Instant};
 
 pub fn source(path: &Path) -> io::Result<String> {

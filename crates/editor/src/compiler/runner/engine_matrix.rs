@@ -1,4 +1,7 @@
-//! Run with TeX Live on PATH: cargo test engine_matrix_ -- --ignored --nocapture
+//! Compila documentos de verdade com cada motor e cada programa de bibliografia.
+//!
+//! Precisa do TeX Live no PATH, por isso não roda sozinho:
+//! `cargo test engine_matrix_ -- --ignored --nocapture`.
 use super::*;
 use std::sync::Mutex;
 

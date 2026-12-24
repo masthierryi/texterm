@@ -1,4 +1,12 @@
-//! Unified, line-oriented comparisons. All internal fragments retain their LF terminators.
+//! Compara dois textos linha a linha e junta três.
+//!
+//! Ideia central: acha-se o que os dois têm em comum pelo algoritmo de Myers, com um
+//! orçamento; passado ele, o trecho vira uma troca só, em vez de a janela esperar.
+//! Tudo é medido em linhas com o seu fim, para que juntar os pedaços devolva os
+//! mesmos bytes. A junção de três só pergunta na linha que os dois lados mudaram.
+//!
+//! Entra: o texto antigo, o novo e, em um conflito, o de fora. Sai: um
+//! `DiffDocument` com os trechos, que a tela mostra e o Git ou o disco aplicam.
 use crate::line_endings::{LineEnding, fragment_lf};
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 use std::ops::Range;

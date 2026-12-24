@@ -1,3 +1,9 @@
+//! Acha a distribuição do TeX e monta a linha de comando dos programas dela.
+//!
+//! Ideia central: quem usa escolhe a distribuição, não cada programa; todos saem da
+//! mesma pasta. Sabe também quando é o MiKTeX, que instala sozinho o pacote que
+//! falta, e lê no registro o que ele instalou. Entra: a escolha e o PATH. Sai: um
+//! `Command` por programa.
 use super::{CompileStep, Config, engine, program};
 use std::{
     collections::{BTreeSet, HashSet},

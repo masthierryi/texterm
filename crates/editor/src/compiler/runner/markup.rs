@@ -1,4 +1,11 @@
-//! Markdown through Pandoc, and Typst: programs that the person installs.
+//! Compila Markdown, pelo Pandoc, e Typst.
+//!
+//! Ideia central: os dois são programas que a pessoa instala; aqui só se montam os
+//! argumentos e se lê a resposta. O Markdown passa por um filtro nosso que desenha em
+//! qualquer motor o HTML de um README e recusa arquivo de fora do projeto. O estilo
+//! (GitHub, acadêmico ou próprio) é um cabeçalho para o motor escolhido.
+//!
+//! Entra: o documento e o motor. Sai: o PDF na pasta da compilação.
 use super::*;
 use crate::{format::Format, programs};
 

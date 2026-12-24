@@ -1,4 +1,8 @@
-//! The few LaTeX rules that several modules need to agree on.
+//! As poucas regras do LaTeX de que vários módulos precisam.
+//!
+//! Ideia central: ninguém aqui expande macros; são perguntas pequenas sobre o texto
+//! (onde há comentário, título, arquivo incluído, preâmbulo) respondidas do mesmo
+//! jeito para o editor, a árvore e o compilador. Entra: o texto. Sai: posições nele.
 use regex::Regex;
 use std::sync::LazyLock;
 

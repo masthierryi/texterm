@@ -1,4 +1,8 @@
-//! Opening and changing project folders.
+//! Abrir uma pasta e mudar os arquivos dela.
+//!
+//! Ideia central: a árvore pede e aqui se cumpre, cuidando do que está aberto: renomear
+//! um arquivo leva junto a aba, e apagar pergunta pelo que não foi salvo. Em uma sessão,
+//! o mesmo pedido vai para quem hospeda. Entra: um `Request`. Sai: a pasta mudada.
 use super::*;
 
 impl Texterm {

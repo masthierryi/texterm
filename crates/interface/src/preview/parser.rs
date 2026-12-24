@@ -1,3 +1,12 @@
+//! Lê LaTeX o bastante para desenhá-lo.
+//!
+//! Ideia central: não é o TeX e não tenta ser. O texto é cortado em blocos (seção,
+//! parágrafo, fórmula, figura, tabela), e cada bloco guarda as linhas de onde saiu. O
+//! que não se reconhece aparece como foi escrito, e nunca some. Um bloco que não mudou
+//! é reaproveitado, então digitar custa o bloco em que se digita.
+//!
+//! Números de equação, citações e referências vêm de um passeio pelo projeto inteiro.
+//! Entra: o texto. Sai: blocos com as suas linhas.
 use crate::{format::Format, latex::display_math};
 use ropey::Rope;
 use std::path::{Path, PathBuf};

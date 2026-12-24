@@ -1,3 +1,8 @@
+//! As peças pequenas da interface: linhas, chaves, campos, abas, menus.
+//!
+//! Ideia central: cada peça existe uma vez, com a medida vinda da fonte da interface e
+//! o desenho vindo do estilo em uso; duas telas com a mesma peça ficam iguais sem
+//! combinar. Entra: o texto e o estado. Sai: a resposta do egui.
 use super::styles::ButtonKind;
 pub use super::styles::Marker;
 use crate::i18n::tr;

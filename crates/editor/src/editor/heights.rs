@@ -1,4 +1,9 @@
-//! Height of every line, so tall previews and wrapped lines scroll smoothly.
+//! A altura de cada linha, para rolar sem saltos um texto de alturas diferentes.
+//!
+//! Ideia central: a soma acumulada das alturas. Achar a linha em uma altura é uma
+//! busca binária; mudar uma altura refaz só a soma dali para a frente, uma vez por
+//! quadro. Uma linha ainda não medida vale uma. Entra: alturas medidas. Sai: a
+//! posição de cada linha.
 
 /// Source lines hidden behind a preview drawn in their place.
 pub struct CoveredLines {

@@ -1,3 +1,9 @@
+//! Quais linhas aparecem: as dobras e o que o modo Fast esconde.
+//!
+//! Ideia central: a tela não mostra o texto, mostra uma projeção dele, uma lista de
+//! vãos entre o que se vê. Toda conta entre linha do texto e linha da tela passa por
+//! ela. Digitar em um parágrafo não muda as dobras, e nesse caso elas não são
+//! calculadas de novo. Entra: o texto. Sai: `Projection`.
 use crate::modules::Module;
 
 #[cfg(test)]

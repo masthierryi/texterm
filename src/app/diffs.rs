@@ -1,3 +1,8 @@
+//! Comparar com o disco ou com o Git, e levar o resultado ao documento.
+//!
+//! Ideia central: outro programa mudou o arquivo e há texto não salvo; em vez de
+//! perguntar qual dos dois perder, mostram-se os dois e juntam-se. Entra: um documento
+//! em conflito. Sai: o texto junto, como uma edição que se desfaz.
 use super::*;
 use crate::integrations::git::{Comparison, Job, Visit};
 use ui::diff_view::{Action as DiffAction, Source};

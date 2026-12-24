@@ -1,4 +1,9 @@
-//! Portable project names are UTF-8, slash separated, and relative to one root.
+//! O que de um projeto pode atravessar a rede.
+//!
+//! Ideia central: um arquivo tem um nome portátil, em UTF-8, com `/`, a partir da raiz,
+//! e que valha em qualquer sistema: nada de `CON`, de ponto no fim ou de dois nomes que
+//! só mudam a maiúscula. Os produtos da compilação e os segredos (`.git`, `texmf.cnf`)
+//! nunca atravessam. Entra: um caminho. Sai: o nome portátil, ou uma recusa.
 use crate::files::paths;
 use std::{
     fs,

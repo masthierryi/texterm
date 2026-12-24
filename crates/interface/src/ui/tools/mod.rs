@@ -1,5 +1,8 @@
-//! The windows of the Insert menu. Each one is a file here that implements
-//! `Panel` and a line in `open`.
+//! As janelas do menu Inserir.
+//!
+//! Ideia central: cada uma é um arquivo que implementa `Panel` e uma linha em `open`. A
+//! janela não conhece o documento: recebe o que pode ler em `Desk` e devolve uma
+//! `Answer`, e o programa é quem insere. Entra: `Desk`. Sai: `Answer`.
 mod equation;
 mod grid;
 mod references;

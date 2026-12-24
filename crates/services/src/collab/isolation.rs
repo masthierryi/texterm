@@ -1,4 +1,11 @@
-//! Persistent, host-only working trees. No peer can select an original path.
+//! Hospedar a partir de uma cópia, quando a pasta original é sincronizada.
+//!
+//! O OneDrive e a sessão escrevendo no mesmo arquivo não acabam bem. Ideia central: a
+//! sessão trabalha em uma cópia que guarda o resumo de cada arquivo no começo; no fim,
+//! o que só mudou de um lado volta sozinho e o que mudou nos dois é perguntado. Nenhum
+//! participante escolhe o caminho da pasta original.
+//!
+//! Entra: o projeto. Sai: a cópia e, depois, a junção.
 use super::boundary::{self, Boundary};
 use crate::{
     files::{

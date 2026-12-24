@@ -1,3 +1,9 @@
+//! Devolve o que não foi salvo se o programa cair.
+//!
+//! Ideia central: um arquivo por janela, gravado fora da tela a cada pausa, com o texto
+//! de cada aba ainda não salva. Ao abrir, um arquivo cuja janela não existe mais é
+//! oferecido de volta; o de uma janela viva não é tocado. Ao salvar tudo, ele some.
+//! Entra: os documentos com mudanças. Sai: abas recuperadas.
 use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};

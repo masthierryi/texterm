@@ -1,3 +1,9 @@
+//! Os comentários na margem.
+//!
+//! Ideia central: nada se reescreve. Cada resposta, resolução e reabertura é uma linha
+//! nova em um diário compartilhado, e a conversa é o diário lido na ordem; duas pessoas
+//! que respondem juntas não apagam uma à outra. Entra: ações. Sai: conversas presas a
+//! trechos do texto.
 use super::*;
 use serde::{Deserialize, Serialize};
 use yrs::{Assoc, IndexedSequence, Map, StickyIndex, updates::encoder::Encode};

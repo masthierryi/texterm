@@ -1,3 +1,9 @@
+//! O programa: junta o texto, a compilação, o PDF e as janelas.
+//!
+//! Ideia central: `Texterm` é dono de todo o estado, e cada quadro é o mesmo passeio:
+//! receber o que chegou dos canais, ler as teclas, desenhar, cumprir o que foi pedido.
+//! Nenhuma tela muda outra; ela devolve uma ação, e quem a cumpre está em um dos
+//! arquivos de `src/app/`, um por assunto.
 mod bars;
 mod build;
 mod dialogs;

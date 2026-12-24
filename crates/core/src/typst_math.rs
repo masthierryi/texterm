@@ -1,5 +1,9 @@
-//! Writes a LaTeX formula as Typst. The formula, matrix and symbol windows
-//! draw LaTeX, and with this they also serve a `.typ` document.
+//! Escreve em Typst uma fórmula de LaTeX.
+//!
+//! As janelas de fórmula, matriz e símbolo desenham LaTeX, e com isto servem também a
+//! um `.typ`. Ideia central: um leitor recursivo de grupos e comandos, com uma tabela
+//! para os nomes que mudam; um comando desconhecido passa entre aspas, à vista, em vez
+//! de sumir. Entra: a fórmula. Sai: a mesma, em Typst.
 use crate::symbols::SYMBOLS;
 
 pub fn from_latex(latex: &str) -> String {

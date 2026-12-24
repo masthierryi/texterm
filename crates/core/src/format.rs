@@ -1,5 +1,8 @@
-//! The language of a document, told by the name of its file. Menus, shortcuts,
-//! colors and the compiler ask here before they assume LaTeX.
+//! A linguagem de um documento, dita pelo nome do arquivo.
+//!
+//! Ideia central: menus, atalhos, cores e compilador perguntam aqui antes de supor
+//! LaTeX, e assim um formato novo é uma variante nova e não um `if` em cada tela.
+//! Entra: um caminho, ou o texto. Sai: o `Format`, os trechos de código e os títulos.
 use crate::{
     latex::Landmark,
     modules::{self, Module},

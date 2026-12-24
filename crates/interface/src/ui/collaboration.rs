@@ -1,4 +1,10 @@
-//! The GUI owns the process. Only its worker owns the Host credential and socket.
+//! A sessão vista de dentro do programa: hospedar, entrar, e quem está nela.
+//!
+//! Ideia central: quem hospeda é outro processo (`texterm serve`), e só uma linha de
+//! execução fala com ele e guarda a credencial; a tela manda pedidos e lê
+//! acontecimentos. Se a rede cai, o texto continua aqui e a conexão é refeita.
+//!
+//! Entra: um projeto ou um convite. Sai: edições, cursores, arquivos e o PDF dos outros.
 use crate::collab::{
     awareness,
     bundle::{self, Notice, PdfReady},

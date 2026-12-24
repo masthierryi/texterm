@@ -1,3 +1,10 @@
+//! As cores do texto e o desenho das linhas que aparecem.
+//!
+//! Ideia central: só se mede o que está na janela, mais uma folga. Cada linha medida
+//! fica guardada até ela mudar; digitar refaz uma. A cor vem de um leitor simples de
+//! uma linha por vez, que não precisa do documento inteiro para acertar.
+//!
+//! Entra: o documento e a parte visível. Sai: o texto medido e colorido (`Galley`).
 use std::sync::LazyLock;
 
 use egui::{FontId, TextFormat, text::LayoutJob};

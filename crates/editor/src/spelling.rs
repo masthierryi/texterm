@@ -1,4 +1,11 @@
-//! Offline spell check with Hunspell dictionaries, several languages at once.
+//! Corretor ortográfico, sem rede, em várias línguas ao mesmo tempo.
+//!
+//! Ideia central: usar os dicionários do Hunspell, que existem para quase toda língua,
+//! com um leitor próprio: as palavras prontas em uma tabela e as regras de sufixo
+//! aplicadas só na hora da dúvida. Uma palavra está certa se uma das línguas ligadas a
+//! aceita. Só o texto corrido é conferido: comandos, fórmulas e código ficam de fora.
+//!
+//! Entra: o texto e os dicionários. Sai: as palavras estranhas e o que propor.
 use crate::{
     compiler::alignment::words_of,
     files::folders::config_dir,

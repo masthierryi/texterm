@@ -1,4 +1,8 @@
-//! Questions and dialogs that wait for an answer.
+//! As perguntas que param o que se ia fazer.
+//!
+//! Ideia central: fechar, abrir ou trocar com algo não salvo vira uma pendência; a
+//! pergunta aparece, e só a resposta a cumpre. Uma por vez, na ordem de quem pode
+//! perder algo. Entra: a pendência. Sai: ela cumprida ou esquecida.
 use super::*;
 use crate::i18n::tr;
 

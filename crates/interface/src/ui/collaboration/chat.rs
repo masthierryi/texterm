@@ -1,4 +1,8 @@
-//! The conversation of a session. New comments are announced here too.
+//! A conversa de uma sessão.
+//!
+//! Ideia central: é o lugar em que se fica sabendo; os comentários novos na margem
+//! também são anunciados aqui, com um link para a linha. Entra: mensagens. Sai: a lista
+//! e quantas não foram lidas.
 use super::Collaboration;
 use crate::{
     collab::awareness::{CHAT_LENGTH, mentions},

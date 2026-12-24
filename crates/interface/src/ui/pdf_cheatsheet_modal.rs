@@ -1,3 +1,7 @@
+//! A folha de atalhos do leitor de PDF.
+//!
+//! Ideia central: as teclas do leitor só valem com ele em foco, por isso têm uma página
+//! própria, aberta de dentro dele. Entra: os atalhos em uso. Sai: a página.
 use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{
     editor::keymap::Action::*,

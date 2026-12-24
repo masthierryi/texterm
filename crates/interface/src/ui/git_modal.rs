@@ -1,3 +1,8 @@
+//! A janela do Git.
+//!
+//! Ideia central: o que mudou à esquerda, a mensagem embaixo e um botão que diz o que
+//! vai acontecer; o que é raro fica no menu do cabeçalho. As palavras são as de quem
+//! escreve, não as do manual do Git. Entra: `Repository`. Sai: um `Job`.
 use super::{
     dialogs::{badge, modal_callout},
     help_modals, widgets,

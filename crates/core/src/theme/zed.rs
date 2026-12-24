@@ -1,4 +1,7 @@
-//! Reads Zed theme files: https://zed.dev/schema/themes/v0.2.0.json
+//! Lê os arquivos de tema do Zed (https://zed.dev/schema/themes/v0.2.0.json).
+//!
+//! Ideia central: há centenas deles prontos, e o formato é público; traduzem-se só as
+//! chaves que a nossa `Palette` tem. Entra: o JSON. Sai: um tema por variante.
 use super::{C, Palette, color};
 use serde_json::Value;
 use std::{path::Path, sync::OnceLock};

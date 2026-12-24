@@ -1,4 +1,8 @@
-//! Windows only: window messages that egui does not handle.
+//! Só no Windows: mensagens da janela de que o egui não cuida.
+//!
+//! Ideia central: ouvir a janela antes dele e responder só ao que falta, como o Alt
+//! sozinho, que abriria um menu que não existe. Entra: mensagens do sistema. Sai: a
+//! resposta, ou a mensagem adiante.
 use super::*;
 
 thread_local! {

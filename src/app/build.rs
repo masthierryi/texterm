@@ -1,4 +1,9 @@
-//! Compiling and what comes out of it.
+//! Mandar compilar e receber o que sai.
+//!
+//! Ideia central: salvar, escolher o documento principal, rodar fora da tela e, no fim,
+//! trocar o PDF sem mudar a página em que se está. Um pedido durante uma compilação não
+//! se perde: espera a vez, e vale o texto mais novo. Entra: um pedido ou um salvamento.
+//! Sai: o PDF novo, os problemas e, se pedido, um som.
 use super::*;
 use crate::sounds::Sound;
 

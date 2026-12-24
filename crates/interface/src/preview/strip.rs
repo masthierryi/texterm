@@ -1,3 +1,8 @@
+//! A faixa que mostra a fórmula ou a tabela em que se está escrevendo.
+//!
+//! Ideia central: o editor mostra código e a faixa mostra só aquele bloco, desenhado
+//! pelo modo Fast a cada letra; não há nada para compilar nem outra janela para olhar.
+//! Entra: o texto e o cursor. Sai: a altura que ela quer e o desenho.
 use super::renderer::{Card, Preview, Style};
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use ropey::Rope;

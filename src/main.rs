@@ -1,4 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+//! O começo do programa: lê os argumentos e as configurações e abre a janela.
+//!
+//! Ideia central: nada demorado antes da primeira tela. As fontes do sistema e a
+//! limpeza do cache começam em outra linha de execução, e um arquivo de configuração
+//! com erro vira um aviso com o valor de fábrica, nunca um programa que não abre.
 
 use texterm_interface::*;
 

@@ -1,4 +1,8 @@
-//! Virtual editor tabs. Resolution drafts never enter a DocumentBuffer.
+//! A aba que compara duas versões de um arquivo, lado a lado ou em uma coluna.
+//!
+//! Ideia central: é uma aba do editor que não é um documento; as escolhas de um
+//! conflito ficam nela até serem aplicadas, e fechar sem aplicar não muda nada. Entra:
+//! um `DiffDocument`. Sai: o texto resolvido, ou o trecho a preparar no Git.
 use super::{history_modal, widgets};
 use crate::i18n::tr;
 use crate::{

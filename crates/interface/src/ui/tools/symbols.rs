@@ -1,4 +1,8 @@
-//! Every symbol of `core/data/symbols.txt`, searched by name or by meaning.
+//! A paleta de símbolos.
+//!
+//! Ideia central: procura-se pelo nome ou pelo sentido ("não igual", "somatório") na
+//! mesma tabela que o completar usa, e cada símbolo aparece desenhado. Entra: a busca.
+//! Sai: o comando e o pacote de que ele precisa.
 use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula};
 use crate::{
     format::Format,

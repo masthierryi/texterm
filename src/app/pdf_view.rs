@@ -1,4 +1,8 @@
-//! The PDF pane.
+//! O painel do PDF, preso à janela ou na sua própria.
+//!
+//! Ideia central: uma cena só, desenhada nos dois lugares; soltar o painel não abre o
+//! arquivo de novo nem perde a página. Entra: o leitor e a sua barra. Sai: os
+//! acontecimentos dele, cumpridos.
 use super::*;
 use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
 

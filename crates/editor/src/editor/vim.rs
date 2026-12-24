@@ -1,4 +1,11 @@
-//! Vim emulation for the editor.
+//! O modo Vim.
+//!
+//! Ideia central: um comando do Vim é uma frase, `d2w`: verbo, quantidade e alvo. As
+//! teclas se juntam até a frase estar completa; o alvo vira um trecho, e o verbo age
+//! nele. Assim um movimento novo já serve a todos os verbos. Um comando `:` devolve
+//! uma `Action`, a mesma do menu.
+//!
+//! Entra: teclas. Sai: o texto mudado, o cursor e o modo.
 use crate::modules::Module;
 use egui::{Event, ImeEvent, Key};
 use std::ops::Range;

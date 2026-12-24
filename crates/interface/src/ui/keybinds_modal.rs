@@ -1,5 +1,7 @@
-//! A folha de atalhos: um cartão por categoria do `keybinds.toml`, só com os
-//! comandos que têm tecla e cujo módulo está acordado.
+//! A folha de atalhos.
+//!
+//! Ideia central: um cartão por categoria do `keybinds.toml`, só com os comandos que
+//! têm tecla e cujo módulo está acordado. Entra: os atalhos em uso. Sai: a página.
 use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{
     i18n::{Strings, tr},

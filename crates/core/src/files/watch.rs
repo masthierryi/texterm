@@ -1,4 +1,8 @@
-//! Reports file changes made by any program.
+//! Avisa quando outro programa muda um arquivo do projeto.
+//!
+//! Ideia central: o sistema já sabe; pergunta-se a ele em vez de reler as pastas.
+//! Uma rajada de avisos vira um só, porque um `git checkout` mexe em mil arquivos.
+//! Entra: a pasta. Sai: um sinal, na próxima vez em que a tela perguntar.
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     path::{Path, PathBuf},

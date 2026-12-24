@@ -1,3 +1,7 @@
+//! Os serviços que o editor usa, um por arquivo.
+//!
+//! `background` é o jeito único de fazer algo demorado: uma linha de execução, um
+//! canal e um pedido de redesenho quando a resposta chega.
 pub mod ai;
 pub mod copilot;
 pub mod dictionaries;

@@ -1,3 +1,8 @@
+//! A lista que aparece ao escrever: comandos, ambientes, rótulos, citações, arquivos.
+//!
+//! Ideia central: o que vem antes do cursor diz o que se quer (dentro de `\cite{`, uma
+//! citação); procura-se só ali, por começo e depois por letras em ordem. Entra: o
+//! texto, o cursor e os nomes do projeto. Sai: as opções, e a troca que cada uma faz.
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;

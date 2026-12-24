@@ -1,3 +1,9 @@
+//! Desenha fórmulas de LaTeX, sem TeX.
+//!
+//! Ideia central: uma fórmula é a mesma até o texto dela mudar. O desenho fica guardado
+//! pelo texto, com um limite, e uma tela cheia delas não custa nada para rolar. Uma
+//! fórmula errada mostra o código, e não um erro. Entra: a fórmula, a cor e o tamanho.
+//! Sai: as formas para a tela.
 use egui::{Color32, Pos2, Shape, Vec2, emath::TSTransform};
 use latex_rust::{Color, Dim, EguiOptions, MathFont, MathStyle};
 use std::{

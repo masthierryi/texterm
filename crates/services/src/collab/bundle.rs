@@ -1,5 +1,9 @@
-//! Immutable build inputs and content-addressed transfers. Never execute a
-//! collaborator's live directory after approving a different snapshot.
+//! Compila um projeto da sessão e distribui o resultado.
+//!
+//! Ideia central: o que se compila é uma cópia congelada, e é essa que foi aprovada; a
+//! pasta viva pode mudar entre o sim e o TeX. Os arquivos vão pela rede com o seu
+//! SHA-256 por nome, e quem já tem um não o pede. Entra: o pedido de alguém. Sai: o PDF
+//! e o mapa, para todos.
 use super::{
     Frame, FrameKind, Project, Server, boundary,
     storage::{BundleKind, Storage},

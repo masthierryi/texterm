@@ -1,3 +1,8 @@
+//! As peças de toda janela que se abre sobre o editor.
+//!
+//! Ideia central: cabeçalho, conteúdo e rodapé são sempre os mesmos, com Esc e Enter
+//! fazendo o de sempre; uma janela nova só escreve o seu conteúdo. A que precisa de
+//! resposta não tem o X. Entra: o título e quem desenha. Sai: a escolha.
 use super::{styles, widgets};
 use crate::i18n::tr;
 use crate::{config::Config, theme};

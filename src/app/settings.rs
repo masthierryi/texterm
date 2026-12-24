@@ -1,4 +1,8 @@
-//! Applying, saving and reloading settings.
+//! Aplicar, salvar e reler as configurações.
+//!
+//! Ideia central: uma `Config` nova é comparada com a de antes, e só se refaz o que
+//! mudou: as fontes, o tema, os módulos que acordam ou dormem. Um arquivo mudado por
+//! fora passa pelo mesmo caminho. Entra: uma `Config`. Sai: o programa com ela.
 use super::*;
 use crate::modules::Modules;
 

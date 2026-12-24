@@ -1,5 +1,9 @@
-//! One live text replica per connected buffer. The buffer owns the replica,
-//! so changing its path cannot change identity, undo history or anchors.
+//! A cópia de um documento que participa de uma sessão.
+//!
+//! Ideia central: o documento é dono da réplica, então trocar o nome do arquivo não
+//! troca a identidade dele, nem o que se desfaz, nem os comentários. Uma edição local
+//! vira uma operação do Yrs; uma que chega vira uma edição comum, sem mexer no cursor.
+//! Entra: edições de um lado. Sai: as mesmas, do outro.
 use super::{DocumentBuffer, LineEnding, MutationOrigin, Replacement};
 use crate::editor::heights::HeightMap;
 use crate::line_endings::{OffsetMap, normalize_source_lf};
