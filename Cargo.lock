@@ -1601,6 +1601,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png 0.18.1",
  "skrifa 0.44.0",
  "smallvec",
  "vello_common",
@@ -4089,11 +4090,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "similar",
+ "skrifa 0.44.0",
  "tempfile",
  "texterm-services",
  "tokio",
  "toml",
  "unicode-normalization",
+ "vello_cpu",
  "windows-sys 0.61.2",
 ]
 
@@ -4550,6 +4553,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png 0.18.1",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -4563,6 +4567,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown 0.17.2",
+ "png 0.18.1",
  "vello_common",
 ]
 

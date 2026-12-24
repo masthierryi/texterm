@@ -13,9 +13,9 @@
 - [x] Graphical style with main toolbar, tool window bars and rounded panes
 - [x] Windows 10/11 Acrylic/Mica backdrops
 - [x] TUI-style and Modern GUI rendered through egui
-- [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
-- [ ] Color emoji in the editor (egui draws them in one color)
-- [ ] Interface sounds
+- [x] More interface styles, with neutral names; a TOML file adds another
+- [x] Color emoji in every text, drawn with the emoji font of the system
+- [x] Interface sounds, synthesized; off by default
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -30,7 +30,7 @@
 - [x] Several pictures in one figure, all citation commands, declared theorems, contents of multi-file projects
 - [x] Resizable live preview strip
 - [x] Equation numbering from `\label`
-- [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
+- [x] Fast Mode "Page View": on a sheet in place of the code or beside it, with the page and column breaks of the text and no line numbers
 - [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
 - [x] Markdown in Fast Mode: headings, lists, tasks, quotes, tables, code, formulas, notes and citations
 
@@ -78,14 +78,12 @@
 - [x] AI inline completion: several lines, Tab, word by word, following word wrap. Tested against a mock server only
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
-- [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
 - [x] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
 - [x] At-mention in comments and chat; new comments and replies are announced
-- [ ] SQLite persistence for collaboration sessions
+- [x] SQLite persistence for collaboration sessions
 - [x] Zotero search (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3). Tested against a mock server only
-- [ ] Zotero library sync
+- [x] Zotero library sync: one generated `zotero.bib`, asked again only when the library changes. Tested against a mock server only
 - [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
-- [ ] Semantic Scholar search
 - [x] Templates gallery with covers (11 of LaTeX, 4 of Typst, 3 of Markdown; a file or folder in `templates` adds one)
 - [x] Typst PDF compiler (external `typst`), with best-effort word jumps. No FAST mode by design: it compiles almost at once, so its own PDF is the preview
 - [x] Markdown PDF compiler (external `pandoc`), with GitHub and academic styles or your own, and best-effort word jumps

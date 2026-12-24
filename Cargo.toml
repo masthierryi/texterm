@@ -25,6 +25,8 @@ pdfium-render = "0.9.6"
 raw-window-handle = "0.6"
 regex = "1"
 resvg = { version = "0.44", default-features = false }
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+vello_cpu = { version = "0.1", default-features = false, features = ["png", "std", "text", "u8_pipeline"] }
 rfd = "0.15"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 ropey = "1.6.1"
