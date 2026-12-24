@@ -263,19 +263,10 @@ fn session(seed: u64, steps: usize) {
     assert_eq!(buffer.rope().to_string(), last);
 }
 
-/// Em um processo à parte: o macaco liga e desliga módulos e troca o tema, e isso vale
-/// para o programa inteiro, inclusive para os testes que correm ao lado.
+/// O macaco liga e desliga módulos e troca o tema, e isso vale para o programa inteiro.
 #[test]
 fn a_monkey_does_not_break_it() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "app::tests::monkey::the_monkey", "--ignored"])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && said.contains("1 passed"),
-        "{said}"
-    );
+    apart("app::tests::monkey::the_monkey");
 }
 
 #[test]

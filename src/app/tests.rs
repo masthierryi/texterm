@@ -11,7 +11,22 @@ fn collaboration_host_child() -> io::Result<()> {
     ui::collaboration::test_host_child()
 }
 
+mod failures;
 mod monkey;
+
+/// Roda um teste em um processo próprio, para o que mexe no que é do programa inteiro e
+/// atrapalharia os testes que correm ao lado.
+fn apart(test: &str) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+}
 
 /// Uma tela simples para medir: o estilo TUI, sem abas, árvore ou menu.
 fn plain() -> Config {
