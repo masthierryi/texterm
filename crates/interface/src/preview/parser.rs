@@ -95,7 +95,7 @@ pub enum InlineSpan {
         command: String,
         key: String,
     },
-    /// Commands that are not drawn, shown as in the normal editor.
+    /// Os comandos que não são desenhados aparecem como no editor comum.
     Source(String),
     Link(String, String),
     Note {
@@ -114,7 +114,7 @@ pub enum ColAlign {
 pub struct ListItem {
     pub line: usize,
     pub last: usize,
-    // End of this item including nested lists. A continuation has no new marker.
+    // O fim deste item, com as listas de dentro. Uma continuação não tem marca nova.
     pub item_end: Option<usize>,
     pub depth: usize,
     pub label: Option<Vec<InlineSpan>>,
@@ -221,7 +221,7 @@ pub struct Parser {
     previous: Option<Rope>,
     blocks: Vec<Block>,
     cache: HashMap<String, Arc<Kind>>,
-    /// The theorems declared when `cache` was filled.
+    /// Os teoremas declarados quando `cache` foi preenchido.
     theorems: BTreeMap<String, String>,
     sources: SourceCache,
     pub labels: HashMap<String, LabelTarget>,
@@ -310,8 +310,8 @@ pub fn inline(s: &str) -> Vec<InlineSpan> {
     parse_inline(s, 0)
 }
 
-// Each emitted glyph retains its original character span. Byte boundaries
-// come only from the UTF-8 iterator, never from a galley cursor.
+// Cada letra desenhada guarda o seu trecho original em caracteres. As fronteiras em
+// bytes vêm só do iterador de UTF-8, nunca de um cursor do texto medido.
 pub(super) fn projected_chars(
     s: &str,
 ) -> impl Iterator<Item = (char, std::ops::Range<usize>)> + '_ {
@@ -330,7 +330,7 @@ pub(super) fn projected_chars(
         Some((glyph, start..index))
     })
 }
-/// What TeX prints for the first characters, and how many they are.
+/// O que o TeX imprime dos primeiros caracteres, e quantos são.
 fn ligature(s: &str) -> Option<(char, usize)> {
     [
         ("---", '—'),
@@ -352,7 +352,7 @@ fn prose(mut s: &str) -> String {
     }
     text
 }
-/// Space on the page and between pages.
+/// Espaço na página e entre páginas.
 fn is_spacing(command: &str) -> bool {
     matches!(
         command,
@@ -386,7 +386,7 @@ fn is_spacing(command: &str) -> bool {
             | "doublespacing"
     )
 }
-/// Whole commands and characters that print something else.
+/// Comandos inteiros e caracteres que imprimem outra coisa.
 fn symbol(command: &str) -> Option<&'static str> {
     Some(match command {
         "ldots" | "dots" | "textellipsis" => "…",
@@ -418,7 +418,7 @@ fn symbol(command: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// Families of commands with one drawing: `\textcite`, `\citeonline`...
+/// Famílias de comandos com um desenho só: `\textcite`, `\citeonline`...
 pub(super) fn is_citation(command: &str) -> bool {
     let command = command.to_ascii_lowercase();
     !command.starts_with("no")
@@ -426,7 +426,7 @@ pub(super) fn is_citation(command: &str) -> bool {
         && !command.ends_with("text")
         && command.contains("cite")
 }
-/// `\command[options]{arguments}`: where it ends.
+/// `\comando[opções]{argumentos}`: onde termina.
 fn command_end(s: &str) -> usize {
     let name = s[1..].bytes().take_while(u8::is_ascii_alphabetic).count();
     let mut rest = &s[1 + name.max(1).min(s.len() - 1)..];
@@ -438,7 +438,7 @@ fn command_end(s: &str) -> usize {
     }
     s.len() - rest.len()
 }
-/// `{\bfseries text}`: the style of a group and what it holds.
+/// `{\bfseries texto}`: o estilo de um grupo e o que ele tem.
 fn group_style(mut inside: &str) -> (Vec<&'static str>, &str) {
     let mut styles = vec![];
     while let Some(rest) = inside.trim_start().strip_prefix('\\') {
@@ -583,7 +583,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                         key: value.trim().into(),
                     },
                     _ if is_citation(cmd) => {
-                        // The last of the options is the page: `\cite[see][p. 3]{key}`.
+                        // A última das opções é a página: `\cite[ver][p. 3]{chave}`.
                         let note = if second.is_empty() { first } else { second };
                         let mut key = value.trim().to_owned();
                         if !note.trim().is_empty() {
@@ -678,7 +678,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     }
     spans
 }
-/// The columns of a table: `l|p{3cm}|*{2}{c}`.
+/// As colunas de uma tabela: `l|p{3cm}|*{2}{c}`.
 fn columns(mut spec: &str) -> Vec<ColAlign> {
     let mut columns = vec![];
     while let Some(c) = spec.chars().next() {
@@ -718,7 +718,7 @@ fn columns(mut spec: &str) -> Vec<ColAlign> {
     }
     columns
 }
-/// A cell that takes several columns leaves the others empty.
+/// Uma célula que ocupa várias colunas deixa as outras vazias.
 fn cells(source: &str) -> Vec<Vec<InlineSpan>> {
     let mut source = source.trim();
     while let Some(rest) = [
@@ -815,7 +815,7 @@ fn table(s: &str) -> Option<Kind> {
     }
     Some(Kind::TabularBlock { alignments, rows })
 }
-/// Every picture of a figure, alone or in the parts that packages offer.
+/// Cada imagem de uma figura, sozinha ou nas partes que os pacotes oferecem.
 fn figure(mut s: &str) -> Kind {
     const PARTS: [&str; 5] = [
         r"\begin{subfigure}",
@@ -869,7 +869,7 @@ fn figure(mut s: &str) -> Kind {
         let Kind::FigureBlock { images: found, .. } = figure(body) else {
             break;
         };
-        // One letter and one caption for each part, even with several pictures.
+        // Uma letra e uma legenda para cada parte, mesmo com várias imagens.
         images.extend(found.into_iter().enumerate().map(|(i, image)| Picture {
             sub: i == 0,
             caption: if i == 0 { caption.clone() } else { None },
@@ -906,8 +906,8 @@ fn list_tokens(body: &str) -> impl Iterator<Item = (usize, &'static str)> + '_ {
     })
 }
 
-// Multiple items may share one physical row. Keep pointer and edit positions
-// identical by replacing hidden control words with zero-width padding.
+// Vários itens podem dividir uma linha. Os comandos escondidos viram enchimento de
+// largura zero, e as posições do ponteiro e da edição continuam iguais.
 pub(super) fn shared_list_row(
     line: &str,
     column: usize,
@@ -1159,7 +1159,7 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
         _ => return None,
     })
 }
-/// The environments that `environment` draws, besides equations.
+/// Os ambientes que `environment` desenha, além das equações.
 const BLOCKS: &[&str] = &[
     "figure",
     "wrapfigure",
@@ -1214,10 +1214,10 @@ const BLOCKS: &[&str] = &[
     "enumerate",
     "description",
 ];
-/// Their text is not LaTeX: a `%` in it is no comment.
+/// O texto deles não é LaTeX: um `%` ali não é comentário.
 const CODE: [&str; 5] = ["lstlisting", "verbatim", "Verbatim", "alltt", "minted"];
 
-/// The name that a document gives to an environment: `\newtheorem{teo}{Teorema}`.
+/// O nome que um documento dá a um ambiente: `\newtheorem{teo}{Teorema}`.
 fn theorem_names(lines: &[&str]) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for line in lines {
@@ -1325,7 +1325,7 @@ fn preamble(lines: &[&str]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-/// A block of LaTeX inside of another format.
+/// Um bloco de LaTeX dentro de outro formato.
 pub(super) fn latex_kind(text: &str, count: usize) -> Option<Kind> {
     parse_kind(text, count)
 }
@@ -1562,7 +1562,7 @@ fn clean_equation(row: &str) -> String {
         .into()
 }
 
-// Ignore separators in nested environments, grouped text and escaped commands.
+// Ignora separadores em ambientes aninhados, texto agrupado e comandos com barra.
 pub(super) fn split_math(source: &str, alignment: bool) -> Vec<&str> {
     let mut parts = vec![];
     let (mut start, mut i, mut depth, mut braces) = (0, 0, 0usize, 0usize);
@@ -1813,7 +1813,7 @@ fn index_labels(
     labels
 }
 
-/// Project files already read, so typing never reads an unchanged file again.
+/// Os arquivos do projeto já lidos, para que digitar nunca releia um que não mudou.
 #[derive(Default)]
 struct SourceCache(HashMap<PathBuf, (std::time::SystemTime, u64, Arc<str>)>);
 
@@ -1833,12 +1833,12 @@ impl SourceCache {
     }
 }
 
-/// The table of contents of the document and of the files that it includes.
+/// O sumário do documento e dos arquivos que ele inclui.
 struct Outline<'a> {
     sources: &'a mut SourceCache,
-    /// Files outside this folder are not read.
+    /// Os arquivos fora desta pasta não são lidos.
     root: &'a Path,
-    /// The folder of the main document: LaTeX searches files from it.
+    /// A pasta do documento principal: o LaTeX procura arquivos a partir dela.
     base: &'a Path,
     entries: Vec<(usize, u8, Vec<InlineSpan>)>,
     files: Vec<Option<PathBuf>>,
@@ -1847,7 +1847,7 @@ struct Outline<'a> {
     is_appendix: bool,
 }
 impl Outline<'_> {
-    /// `2.1  `, as the document will have it.
+    /// `2.1  `, como o documento o terá.
     fn number(&mut self, level: usize) -> String {
         self.numbers[level] += 1;
         self.numbers[level + 1..].fill(0);
@@ -1871,7 +1871,7 @@ impl Outline<'_> {
         self.entries.push((line, level, title));
         self.files.push(file.map(Path::to_owned));
     }
-    /// The file of an `\input`, `\include`, `\subfile` or `\import`.
+    /// O arquivo de um `\input`, `\include`, `\subfile` ou `\import`.
     fn included(&self, command: &str, path: &Path) -> Option<PathBuf> {
         let name = command.bytes().take_while(u8::is_ascii_alphabetic).count();
         let (name, rest) = command.split_at(name);
@@ -1892,7 +1892,7 @@ impl Outline<'_> {
             _ => return None,
         };
         let file = file.trim().trim_matches('"');
-        // A document that was never saved has no folder.
+        // Um documento que nunca foi salvo não tem pasta.
         let is_saved = !self.base.as_os_str().is_empty();
         if !is_saved
             || file.is_empty()
@@ -1902,7 +1902,7 @@ impl Outline<'_> {
             return None;
         }
         let folder = path.parent().unwrap_or(self.base);
-        // `chapter.1` is the file `chapter.1.tex`.
+        // `chapter.1` é o arquivo `chapter.1.tex`.
         [format!("{file}.tex"), file.to_owned()]
             .iter()
             .flat_map(|name| [folder.join(name), self.base.join(name)])
@@ -1939,7 +1939,7 @@ impl Outline<'_> {
                 }
                 let command = &text[offset..];
                 if let Some((level, tail)) = heading(command) {
-                    // A long title goes on in the next lines.
+                    // Um título longo continua nas linhas seguintes.
                     let long: String;
                     let tail = if arg(options(tail).1).is_none() {
                         let next = lines[line + 1..].iter().take(4).map(|l| clean(l).trim());
@@ -2000,7 +2000,7 @@ impl Parser {
         true
     }
 
-    /// Returns whether the blocks must be read again.
+    /// Devolve se os blocos precisam ser lidos de novo.
     pub(super) fn set_format(&mut self, format: Format) -> bool {
         if self.format.replace(format).unwrap_or(Format::Latex) == format {
             return false;
@@ -2010,7 +2010,7 @@ impl Parser {
         true
     }
 
-    /// Markdown has the same blocks as LaTeX, with other marks.
+    /// O Markdown tem os mesmos blocos do LaTeX, com outras marcas.
     fn read_markdown(&mut self, lines: &[&str]) {
         use super::markdown;
         let notes = markdown::notes(lines);
@@ -2020,7 +2020,7 @@ impl Parser {
             if range.start == 0 {
                 key.insert(0, '\u{feff}');
             }
-            // The text of a note is drawn where it is called.
+            // O texto de uma nota é desenhado onde ela é chamada.
             for (name, body) in &notes {
                 if key.contains(&format!("[^{name}]")) {
                     key.push_str(body);
@@ -2057,7 +2057,8 @@ impl Parser {
         self.cache = cache;
     }
 
-    // Rope clones retain the revision identity. Only changed block bodies need new spans.
+    // As cópias da corda mantêm a identidade da revisão. Só os blocos que mudaram
+    // precisam de trechos novos.
     pub fn parse(&mut self, rope: &Rope) -> &[Block] {
         if self
             .previous
@@ -2235,7 +2236,7 @@ impl Parser {
                     }
                     i += end + 1;
                 }
-                // Prose stays line-local so editing one line never exposes its neighbors.
+                // O texto corrido fica linha a linha, e editar uma nunca abre as vizinhas.
                 if matches!(env, Some(("minipage", _))) {
                     while let Some((_, after)) = cleaned[i - 1].rsplit_once(r"\begin{minipage}")
                         && !after.contains(r"\end{minipage}")
@@ -2271,7 +2272,7 @@ impl Parser {
                     .cloned()
                     .or_else(|| {
                         let mut kind = parse_kind(&key, i - start);
-                        // The name that the document chose comes first.
+                        // O nome que o documento escolheu vem primeiro.
                         if let Some((name, body)) = env
                             && let Some(printed) = theorems.get(name)
                         {

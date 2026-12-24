@@ -24,7 +24,7 @@ pub(super) fn theorem<'a>(kind: &'a str, s: &'a Strings) -> &'a str {
         "problem" => &s.block_problem,
         "solution" => &s.block_solution,
         "theorem" => &s.block_theorem,
-        // A name that the document declared.
+        // Um nome que o documento declarou.
         _ => kind,
     }
 }

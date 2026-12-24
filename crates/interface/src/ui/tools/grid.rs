@@ -1,6 +1,6 @@
-//! The grid of the table window. It works like a spreadsheet: type over a
-//! cell, move with the arrows, Tab and Enter, select by dragging, by the
-//! headers or with Shift, copy, paste and undo.
+//! A grade da janela de tabela. Funciona como uma planilha: digita-se sobre uma célula,
+//! anda-se com as setas, Tab e Enter, seleciona-se arrastando, pelos cabeçalhos ou com
+//! Shift, copia-se, cola-se e desfaz-se.
 use super::{
     paint_formula,
     table::{COLORS, Cell, LIMIT, Lines, Mode, Table, plain},
@@ -18,17 +18,17 @@ use egui::{
 
 const GRID: &str = "table_grid";
 const FIELD: &str = "table_cell";
-/// The strip with a `+` after the last column and the last row.
+/// A faixa com um `+` depois da última coluna e da última linha.
 const PLUS: f32 = 20.;
 
-/// A cell whose text is being typed.
+/// Uma célula cujo texto está sendo digitado.
 pub(super) struct Typing {
     before: String,
-    /// Started by typing over the cell: the arrows leave it, as in a spreadsheet.
+    /// Começou digitando sobre a célula: as setas saem dela, como em uma planilha.
     is_quick: bool,
 }
 
-/// What the pointer holds since it was pressed.
+/// O que o ponteiro segura desde que foi apertado.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Held {
     Cells,
@@ -36,12 +36,12 @@ pub(super) enum Held {
     Columns,
 }
 
-/// Where everything is on the screen.
+/// Onde está cada coisa na tela.
 struct Places {
-    /// Left edge of each column, and the right edge of the last.
+    /// A borda esquerda de cada coluna, e a direita da última.
     x: Vec<f32>,
     y: Vec<f32>,
-    /// Where the headers end. They stay in view while the cells scroll.
+    /// Onde terminam os cabeçalhos. Eles ficam à vista enquanto as células rolam.
     head: Pos2,
     head_size: Vec2,
 }
@@ -52,7 +52,7 @@ impl Places {
             pos2(self.x[columns.end], self.y[rows.end]),
         )
     }
-    /// The row and the column nearest to a point.
+    /// A linha e a coluna mais próximas de um ponto.
     fn cell(&self, at: Pos2) -> (usize, usize) {
         let find = |edges: &[f32], v: f32| {
             let after = edges.partition_point(|edge| *edge <= v);
@@ -62,7 +62,7 @@ impl Places {
     }
 }
 
-/// `A`, `B`… `Z`, `AA`: the name of a column.
+/// `A`, `B`… `Z`, `AA`: o nome de uma coluna.
 pub(super) fn column_name(mut index: usize) -> String {
     let mut name = String::new();
     loop {
@@ -75,7 +75,7 @@ pub(super) fn column_name(mut index: usize) -> String {
 }
 
 impl Table {
-    /// Keeps the table as it is now, for Ctrl+Z.
+    /// Guarda a tabela como está agora, para o Ctrl+Z.
     pub(super) fn keep(&mut self) {
         if self.undo.len() == 100 {
             self.undo.remove(0);
@@ -109,7 +109,7 @@ impl Table {
         &mut self.cells[r][c]
     }
 
-    /// Opens the selected cell. `text` takes the place of what it had.
+    /// Abre a célula escolhida. `text` toma o lugar do que ela tinha.
     pub(super) fn enter(&mut self, text: Option<&str>) {
         self.leave(false);
         self.keep();
@@ -126,7 +126,7 @@ impl Table {
         });
     }
 
-    /// Closes the field of the cell, with what it had before when `is_undone`.
+    /// Fecha o campo da célula, com o que ela tinha antes quando `is_undone`.
     pub(super) fn leave(&mut self, is_undone: bool) {
         let Some(typing) = self.typing.take() else {
             return;
@@ -140,7 +140,7 @@ impl Table {
         self.wants_focus = true;
     }
 
-    /// Moves the selection, or only its end.
+    /// Move a seleção, ou só o fim dela.
     fn step(&mut self, down: isize, right: isize, extends: bool) {
         self.row_start = None;
         let (r, c) = self.selected[usize::from(extends)];
@@ -148,7 +148,7 @@ impl Table {
         if !extends {
             let (top, left) = self.owner(r, c);
             let cell = &self.cells[top][left];
-            // Over a merged cell, one step leaves all of it.
+            // Sobre uma célula mesclada, um passo sai dela inteira.
             place = (
                 if down > 0 { top + cell.rows - 1 } else { top },
                 if right > 0 {
@@ -176,7 +176,7 @@ impl Table {
         self.wants_view = true;
     }
 
-    /// Tab goes on in the next row; after the last cell there is a new one.
+    /// O Tab continua na linha seguinte; depois da última célula há uma nova.
     fn next_cell(&mut self) {
         let (r, c) = self.selected[0];
         let start = self.row_start.unwrap_or(c);
@@ -190,7 +190,7 @@ impl Table {
         self.selected = [self.owner(self.selected[0].0, 0); 2];
     }
 
-    /// Goes down, to a new row after the last one, where the Tabs began.
+    /// Desce, para uma linha nova depois da última, onde os Tabs começaram.
     fn start_row(&mut self) {
         let (r, c) = self.selected[0];
         if r + self.cells[r][c].rows == self.cells.len() && self.cells.len() < LIMIT {
@@ -204,7 +204,7 @@ impl Table {
         }
     }
 
-    /// The selection as rows of a spreadsheet.
+    /// A seleção em linhas de planilha.
     fn copy(&self) -> String {
         let (rows, columns) = self.area();
         let line = |r: usize| {
@@ -226,8 +226,8 @@ impl Table {
         }
     }
 
-    /// Turns bold, italic or underline on in every selected cell, or off when
-    /// all of them have it.
+    /// Liga negrito, itálico ou sublinhado em todas as células escolhidas, ou desliga
+    /// quando todas já o têm.
     pub(super) fn restyle(&mut self, style: usize) {
         self.leave(false);
         self.keep();
@@ -242,7 +242,7 @@ impl Table {
         }
     }
 
-    /// Whether this key closes the open cell.
+    /// Se esta tecla fecha a célula aberta.
     fn closes(&self, event: &Event) -> bool {
         let Some(typing) = &self.typing else {
             return false;
@@ -260,8 +260,8 @@ impl Table {
         matches!(key, Key::Escape | Key::Enter | Key::Tab) || typing.is_quick && is_arrow
     }
 
-    /// Puts text in the open cell when its field cannot: keys that arrive
-    /// together, such as a letter and Tab, are handled in their order.
+    /// Põe texto na célula aberta quando o campo dela não pode: teclas que chegam
+    /// juntas, como uma letra e Tab, são tratadas na ordem.
     fn write(&mut self, ctx: &egui::Context, typed: &str) {
         let id = Id::new(FIELD);
         let cursor = ctx
@@ -274,7 +274,7 @@ impl Table {
         text.insert_str(place.map_or(text.len(), |(at, _)| at), typed);
     }
 
-    /// Handles one event. False leaves it to others.
+    /// Trata um evento. Falso o deixa para os outros.
     fn press(&mut self, event: &Event, ctx: &egui::Context) -> bool {
         if self.typing.is_some() {
             if let Event::Text(text) = event {
@@ -308,7 +308,7 @@ impl Table {
                 }
                 return true;
             }
-            // Tab and the arrows go on as without a field.
+            // O Tab e as setas continuam como sem um campo.
         }
         let (key, modifiers) = match event {
             Event::Text(text) if !text.trim().is_empty() => {
@@ -387,7 +387,7 @@ impl Table {
     fn places(&self, ui: &Ui, font: &FontId) -> (Places, Vec2) {
         let text = ui.text_style_height(&egui::TextStyle::Body);
         let is_matrix = self.mode != Mode::Table;
-        // A formula needs more room than a word.
+        // Uma fórmula precisa de mais espaço que uma palavra.
         let row = if is_matrix { text * 1.6 } else { text } + 10.;
         let head = vec2(34., ((text + 10.) * 0.85).round());
         let least = if self.mode == Mode::Table { 72. } else { 52. };
@@ -404,7 +404,7 @@ impl Table {
                 }
             }
         }
-        // A small table uses the whole window.
+        // Uma tabela pequena usa a janela inteira.
         let free = ui.available_width() - head.x - PLUS - widths.iter().sum::<f32>();
         let extra = (free / widths.len() as f32).clamp(0., 240.);
         let edges = |start: f32, sizes: &mut dyn Iterator<Item = f32>| {
@@ -449,7 +449,7 @@ impl Table {
         if (is_focused || self.typing.is_some() || self.wants_focus) && !is_field_enough {
             let mut events = ui.input_mut(|i| std::mem::take(&mut i.events));
             events.retain(|event| !self.press(event, &ctx));
-            // What came during the frame goes after what was not used.
+            // O que chegou durante o quadro vai depois do que não foi usado.
             ui.input_mut(|i| {
                 events.append(&mut i.events);
                 i.events = events;
@@ -473,7 +473,7 @@ impl Table {
         let size = (self.cells.len(), self.columns.len());
         self.point(ui, &response, &places);
         if size != (self.cells.len(), self.columns.len()) {
-            // `places` has no room for the new row or column: measure again.
+            // `places` não tem espaço para a linha ou coluna nova: mede de novo.
             ui.ctx().request_discard("the table has another size");
             return;
         }
@@ -491,7 +491,7 @@ impl Table {
         response.context_menu(|ui| self.menu(ui));
     }
 
-    /// Follows the pointer: selects, opens a cell, adds rows and columns.
+    /// Segue o ponteiro: seleciona, abre uma célula, acrescenta linhas e colunas.
     fn point(&mut self, ui: &Ui, response: &egui::Response, places: &Places) {
         let last = (self.cells.len() - 1, self.columns.len() - 1);
         let (right, bottom) = (places.x[last.1 + 1], places.y[last.0 + 1]);
@@ -635,7 +635,7 @@ impl Table {
         let chosen = self.outline(places);
         cells.rect_stroke(chosen, 1., (2., p.accent), egui::StrokeKind::Middle);
 
-        // `+` after the last column and the last row.
+        // O `+` depois da última coluna e da última linha.
         let hover = ui.input(|i| i.pointer.hover_pos());
         for strip in [
             Rect::from_min_max(all.right_top(), pos2(all.right() + PLUS, all.bottom())),
@@ -656,7 +656,7 @@ impl Table {
             );
         }
 
-        // The headers, over what scrolled under them.
+        // Os cabeçalhos, sobre o que rolou embaixo deles.
         let small = FontId::new(font.size * 0.85, font.family.clone());
         let label = |rect: Rect, text: String, is_on: bool| {
             let fill = if is_on {
@@ -726,7 +726,7 @@ impl Table {
         }
         let formula = match (self.mode, self.format) {
             (Mode::Matrix(_), _) => Some(text),
-            // Only formulas of LaTeX can be drawn here.
+            // Só fórmulas de LaTeX podem ser desenhadas aqui.
             (_, crate::format::Format::Typst) => None,
             _ => {
                 let inside = text.strip_prefix('$').and_then(|t| t.strip_suffix('$'));
@@ -773,7 +773,7 @@ impl Table {
         }
     }
 
-    /// The text field over the open cell.
+    /// O campo de texto sobre a célula aberta.
     fn field(&mut self, ui: &mut Ui, places: &Places, font: &FontId) {
         if self.typing.is_none() {
             return;
@@ -787,7 +787,7 @@ impl Table {
             .layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE)
             .size()
             .x;
-        // A long text gets room to be read.
+        // Um texto longo ganha espaço para ser lido.
         rect.max.x = rect.max.x.max(rect.min.x + (width + 24.).min(380.));
         let id = Id::new(FIELD);
         let is_open = ui.memory(|m| m.has_focus(id));
@@ -812,7 +812,7 @@ impl Table {
 
     pub(super) fn menu(&mut self, ui: &mut Ui) {
         use widgets::{divider, row};
-        /// What an entry does to the rows (`true`) or to the columns.
+        /// O que uma entrada faz às linhas (`true`) ou às colunas.
         enum Act {
             Insert(bool, bool),
             Duplicate(bool),
@@ -954,7 +954,7 @@ mod tests {
         table.press(&Event::Text("ç".into()), &ctx);
         table.press(&Event::Text("ã 🙂".into()), &ctx);
         assert!(table.typing.is_some());
-        // Tab closes the cell and goes on, even in the same frame.
+        // O Tab fecha a célula e continua, também no mesmo quadro.
         press(&mut table, Key::Tab, Modifiers::NONE);
         assert_eq!(table.cells[0][0].text, "çã 🙂");
         assert_eq!(table.selected[0], (0, 1));
@@ -974,13 +974,13 @@ mod tests {
         press(&mut table, Key::Z, Modifiers::COMMAND);
         press(&mut table, Key::Z, Modifiers::COMMAND);
         assert_eq!(table.cells[1][2].text, "");
-        // Enter goes back to where the Tabs began.
+        // O Enter volta para onde os Tabs começaram.
         table.selected = [(0, 1); 2];
         press(&mut table, Key::Tab, Modifiers::NONE);
         press(&mut table, Key::F2, Modifiers::NONE);
         press(&mut table, Key::Enter, Modifiers::NONE);
         assert_eq!(table.selected[0], (1, 1));
-        // After the last cell comes a new row.
+        // Depois da última célula vem uma linha nova.
         table.selected = [(2, 2); 2];
         press(&mut table, Key::Tab, Modifiers::NONE);
         assert_eq!((table.cells.len(), table.selected[0]), (4, (3, 0)));

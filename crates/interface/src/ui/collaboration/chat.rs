@@ -22,24 +22,24 @@ use std::{collections::HashMap, path::PathBuf};
 #[derive(Default)]
 pub struct Chat {
     pub open: bool,
-    /// Puts the keyboard in the field.
+    /// Põe o teclado no campo.
     pub focus: bool,
     draft: String,
-    /// The row picked in the list that `@` opens.
+    /// A linha escolhida na lista que o `@` abre.
     choice: usize,
-    /// When the note of a new message goes away, its author and its text.
+    /// Quando o aviso de uma mensagem nova some, quem a escreveu e o texto.
     arrived: Option<(f64, String, String)>,
     announced: usize,
-    /// Messages already seen in each comment thread.
+    /// As mensagens já vistas em cada conversa de comentário.
     seen: HashMap<String, usize>,
     revisions: HashMap<std::path::PathBuf, u64>,
-    /// Author, file and text of comments that arrived during the session.
+    /// Quem, em que arquivo e o texto dos comentários que chegaram durante a sessão.
     pub news: Vec<(String, String, String)>,
     pub unread_news: usize,
 }
 
 impl Chat {
-    /// Notices comments and replies written by other people.
+    /// Percebe comentários e respostas escritos pelos outros.
     pub fn watch(&mut self, buffers: &[DocumentBuffer], me: &str) {
         let mut found = Vec::new();
         for buffer in buffers.iter().filter(|b| b.shared_id().is_some()) {
@@ -51,7 +51,7 @@ impl Chat {
             }
             for thread in buffer.reviews() {
                 let seen = self.seen.insert(thread.id.clone(), thread.messages.len());
-                // What a file already had when it was opened is not news.
+                // O que um arquivo já tinha quando foi aberto não é novidade.
                 if is_new_file {
                     continue;
                 }
@@ -69,8 +69,8 @@ impl Chat {
         self.news.drain(..extra);
     }
 
-    /// Draws the conversation, or a note of what arrived while it is closed.
-    /// Returns a file that was clicked in a message.
+    /// Desenha a conversa, ou um aviso do que chegou com ela fechada. Devolve um
+    /// arquivo clicado em uma mensagem.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -137,7 +137,7 @@ impl Chat {
                     });
                 });
                 widgets::divider(ui);
-                // The field and what goes with it, then the messages above.
+                // O campo e o que vai com ele, depois as mensagens acima.
                 egui::Panel::bottom("chat_field")
                     .frame(egui::Frame::NONE)
                     .show_separator_line(false)
@@ -192,7 +192,7 @@ impl Chat {
         places.clicked
     }
 
-    /// Where one writes. Returns the text to send.
+    /// Onde se escreve. Devolve o texto a enviar.
     fn field(&mut self, ui: &mut Ui, c: &Config, places: &Places) -> Option<String> {
         let id = Id::new("session_chat_field");
         let mut wants_focus = std::mem::take(&mut self.focus);
@@ -223,7 +223,7 @@ impl Chat {
             }
         }
         if let Some(row) = picked {
-            // `@ma` becomes `@Maria `.
+            // `@ma` vira `@Maria `.
             let start = self.draft.rfind('@').unwrap_or(0);
             self.draft.truncate(start);
             self.draft += &format!("@{} ", found[row]);
@@ -252,7 +252,7 @@ impl Chat {
                 .clicked();
         });
         if wants_focus || clicked {
-            // Typing goes on at the end, whatever was clicked.
+            // Continua-se a digitar no fim, seja o que for que se clicou.
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             let end = egui::text::CCursor::new(self.draft.chars().count());
             let end = egui::text::CCursorRange::one(end);
@@ -264,14 +264,14 @@ impl Chat {
         is_sent.then(|| std::mem::take(&mut self.draft))
     }
 
-    /// The name being typed after an `@`, at the end of the text.
+    /// O nome que se digita depois de um `@`, no fim do texto.
     fn calling(&self) -> Option<String> {
         let (before, call) = self.draft.rsplit_once('@')?;
         let is_start = before.chars().last().is_none_or(char::is_whitespace);
         (is_start && !call.contains(char::is_whitespace)).then(|| call.to_owned())
     }
 
-    /// What arrived, for some seconds, near the corner of the window.
+    /// O que chegou, por alguns segundos, perto do canto da janela.
     fn note(&mut self, ctx: &egui::Context, c: &Config, me: &str) {
         let Some((until, author, text)) = &self.arrived else {
             return;
@@ -310,10 +310,10 @@ impl Chat {
     }
 }
 
-/// How long a note of a new message stays, in seconds.
+/// Quanto tempo o aviso de uma mensagem nova fica, em segundos.
 const NOTE_TIME: f64 = 7.;
 
-/// Who and what a message can point to with `@`.
+/// Quem e o que uma mensagem pode apontar com `@`.
 struct Places {
     names: Vec<String>,
     files: Vec<(String, PathBuf)>,
@@ -366,7 +366,7 @@ impl Places {
     }
 }
 
-/// One message: mine at the right, the others with their name at the left.
+/// Uma mensagem: a minha à direita, as dos outros à esquerda com o nome.
 fn bubble(
     ui: &mut Ui,
     c: &Config,
@@ -382,7 +382,7 @@ fn bubble(
     } else {
         egui::Layout::left_to_right(egui::Align::Min)
     };
-    // As wide as its longest line, up to most of the panel.
+    // Tão larga quanto a maior linha, até quase todo o painel.
     let font = egui::TextStyle::Body.resolve(ui.style());
     let measure = |line: &str| {
         let text = line.replace("%20", " ");
@@ -422,7 +422,7 @@ fn bubble(
     });
 }
 
-/// A line of a message, with the files and people it points to in color.
+/// Uma linha de uma mensagem, com os arquivos e as pessoas que aponta em cor.
 fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
@@ -459,7 +459,7 @@ fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
     });
 }
 
-/// A long text in messages of at most `limit` characters, cut between words.
+/// Um texto longo em mensagens de até `limit` caracteres, cortado entre palavras.
 fn parts(text: &str, limit: usize) -> Vec<String> {
     let mut parts = vec![String::new()];
     for word in text.trim().split_inclusive(char::is_whitespace) {

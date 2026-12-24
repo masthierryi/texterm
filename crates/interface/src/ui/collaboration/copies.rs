@@ -272,8 +272,8 @@ impl Collaboration {
             .collect()
     }
     pub fn take_applied(&mut self) -> Option<(String, bool)> {
-        // The Git panel is reset when returning from a copy to the original.
-        // Deliver the final result to the original project's panel.
+        // O painel do Git recomeça ao voltar da cópia para o original. O resultado
+        // final é entregue ao painel do projeto original.
         if self.copies.review.is_none() && self.copies.reopen.is_some() {
             return None;
         }

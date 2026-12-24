@@ -36,7 +36,7 @@ macro_rules! shipped {
         ),)*)*]
     };
 }
-/// The first lines are comments with `name: …` and `about: …`.
+/// As primeiras linhas são comentários com `name: …` e `about: …`.
 const SHIPPED: &[(&str, Format, &str, &[u8])] = shipped![
     Latex "tex": "article", "report", "abnt", "ieee", "beamer", "book", "letter", "resume",
         "exam", "poster", "notes";
@@ -45,7 +45,7 @@ const SHIPPED: &[(&str, Format, &str, &[u8])] = shipped![
 ];
 const REFERENCES: &str = "@book{knuth1984texbook,\n  author    = {Knuth, Donald E.},\n  title     = {The {\\TeX}book},\n  publisher = {Addison-Wesley},\n  address   = {Reading},\n  year      = {1984},\n}\n";
 
-/// The value of `% name: value`, in the comments of any format.
+/// O valor de `% nome: valor`, nos comentários de qualquer formato.
 fn described<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let line = line.trim_start_matches(['%', '/', '<', '!', '-', ' ']);
     let value = line.strip_prefix(name)?.strip_prefix(':')?;
@@ -116,7 +116,7 @@ impl Template {
         })
     }
 
-    /// Writes the project into an empty or new folder and returns its main file.
+    /// Grava o projeto em uma pasta vazia ou nova e devolve o arquivo principal.
     pub fn create(&self, folder: &Path) -> io::Result<PathBuf> {
         let main = folder.join("main").with_extension(self.format.extension());
         if main.exists() {
@@ -126,7 +126,7 @@ impl Template {
         }
         std::fs::create_dir_all(folder)?;
         if self.path.is_dir() {
-            // The cover and the compiled document belong to the template.
+            // A capa e o documento compilado são do modelo.
             copy_folder(&self.path, folder, &["cover.png", "main.pdf"])?;
         }
         let text = std::fs::read_to_string(&self.main)?;
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(main).unwrap(), "= Olá\n");
     }
 
-    /// With TEXTERM_COVERS, writes the pictures of `data/templates/covers`.
+    /// Com TEXTERM_COVERS, grava as imagens de `data/templates/covers`.
     #[test]
     #[ignore = "Requires LuaLaTeX, abntex2, IEEEtran, beamer, Typst and Pandoc"]
     fn shipped_templates_compile() {

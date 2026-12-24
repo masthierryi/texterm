@@ -75,7 +75,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
 
 const OPEN_FIRST: &str = "open_first_menu";
 
-/// The next frame that shows the menu opens its first group.
+/// O próximo quadro que mostrar o menu abre o primeiro grupo dele.
 pub fn open_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(OPEN_FIRST.into(), true));
 }
@@ -214,7 +214,8 @@ pub fn show(
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
-            // Use natural label widths so the extra menu fits narrow windows.
+            // Usa a largura natural dos nomes, e o menu a mais cabe em janelas
+            // estreitas.
             ui.spacing_mut().item_spacing.x = 4.;
 
             let ids: Vec<_> = groups

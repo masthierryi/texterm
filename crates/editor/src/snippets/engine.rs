@@ -646,9 +646,9 @@ mod tests {
         assert_eq!(b.rope().slice(b.selected()), "x^2");
         assert!(stops.advance(&mut b));
         assert_eq!(b.rope().slice(b.selected()), "β");
-        assert!(stops.advance(&mut b)); // Leave the fraction.
+        assert!(stops.advance(&mut b)); // Sai da fração.
         assert_eq!(b.rope().char(b.cursor), '$');
-        assert!(stops.advance(&mut b)); // Leave inline math.
+        assert!(stops.advance(&mut b)); // Sai da fórmula.
         assert_eq!(b.rope().char(b.cursor), ']');
         assert!(stops.advance(&mut b));
         type_in(&store, &mut b, &mut session, "δ");

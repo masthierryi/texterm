@@ -14,7 +14,7 @@ pub(super) struct Glyph {
     bounds: Rect,
 }
 
-/// A `hyperref` link: `\\ref`, `\\cite`, `\\url` or a line of the contents.
+/// Um link do `hyperref`: `\\ref`, `\\cite`, `\\url` ou uma linha do sumário.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Link {
     pub bounds: Rect,
@@ -59,7 +59,7 @@ impl LinkTarget {
         }
     }
 }
-/// Time left for the second click of a double click, which asks for the source.
+/// O tempo que resta para o segundo clique de um duplo, que pede o código.
 const LINK_DELAY: f64 = 0.3;
 
 pub(super) type PageText = (Vec<Glyph>, Vec<Link>);
@@ -67,7 +67,7 @@ pub(super) type PageText = (Vec<Glyph>, Vec<Link>);
 pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, PdfiumError> {
     let page = doc.pages().get(index as PdfPageIndex)?;
     let text = page.text()?;
-    // Sample the PDF-to-device transform once, including crop and rotation.
+    // Amostra a transformação do PDF para a tela uma vez, com corte e rotação.
     let config = PdfRenderConfig::new().set_target_width(4096);
     let device = |x, y| -> Result<Vec2, PdfiumError> {
         let (x, y) = page.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)?;
@@ -112,7 +112,7 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
                             normalized(r.right(), r.top()),
                         )
                     });
-            // Slides hide what comes later by setting it outside the paper.
+            // Um slide esconde o que vem depois pondo-o fora do papel.
             let is_hidden = bounds.is_positive() && !bounds.intersects(sheet);
             (!is_hidden).then_some(Glyph { ch, bounds })
         })
@@ -120,7 +120,7 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
     Ok((glyphs, links))
 }
 
-/// A PDF may come from anyone: `file:` and custom schemes stay closed.
+/// Um PDF pode vir de qualquer um: `file:` e protocolos próprios ficam fechados.
 fn is_safe_address(address: &str) -> bool {
     ["https://", "http://", "mailto:"].iter().any(|scheme| {
         address
@@ -162,8 +162,8 @@ fn bands(glyphs: &[Glyph], page: usize, start: TextPoint, end: TextPoint) -> Vec
     lines
 }
 
-/// The words of a page in points, cut the way the source is: subscripts apart,
-/// accents typed as separate marks joined, hyphens at line ends noted.
+/// As palavras de uma página em pontos, cortadas como as do código: índices à parte,
+/// acentos escritos como marcas separadas juntados, hifens de fim de linha anotados.
 pub(super) fn printed_words(glyphs: &[Glyph], size: Vec2) -> Vec<PrintedWord> {
     use crate::compiler::alignment::{is_sign, is_word_letter};
     let to_points = |r: Rect| {
@@ -184,7 +184,8 @@ pub(super) fn printed_words(glyphs: &[Glyph], size: Vec2) -> Vec<PrintedWord> {
     for (i, glyph) in glyphs.iter().enumerate() {
         let (c, bounds) = (glyph.ch, to_points(glyph.bounds));
         if is_accent(c) {
-            // Keep the word open over the mark and a space PDFium may add.
+            // Mantém a palavra aberta sobre a marca e o espaço que a PDFium pode
+            // acrescentar.
             accented = true;
             if !open && glyphs.get(i + 1).is_some_and(|g| g.ch.is_alphabetic()) {
                 words.push(PrintedWord {
@@ -322,8 +323,8 @@ impl PdfView {
             .find(|link| link.bounds.contains(relative))
     }
 
-    /// Shows where the link under the pointer leads and follows a clicked one.
-    /// Alt+Left returns to the page the reader came from.
+    /// Mostra aonde leva o link sob o ponteiro e segue o que foi clicado. Alt+Esquerda
+    /// volta à página de onde se veio.
     pub(super) fn links(&mut self, ui: &Ui, r: &Response) {
         if let Some(pos) = r.hover_pos()
             && self.press.is_none()
@@ -457,7 +458,7 @@ impl PdfView {
                             self.selection = word.map(|(start, length)| {
                                 ((target.page, start), (target.page, start + length - 1))
                             });
-                            // The same glow as in the text it leads to.
+                            // O mesmo brilho do texto a que leva.
                             self.pulse = word.and_then(|(start, length)| {
                                 let glyphs = self.text.get(&target.page)?;
                                 let word = glyphs[start..start + length].iter();
@@ -619,7 +620,7 @@ impl PdfView {
         }
     }
 
-    /// The point under the pointer and, when a word is there, its characters.
+    /// O ponto sob o ponteiro e, quando há uma palavra ali, os caracteres dela.
     fn clicked_word(&self, pos: Pos2) -> Option<(Destination, Option<(usize, usize)>)> {
         let (rect, _, page) = self
             .displayed
@@ -656,7 +657,7 @@ impl PdfView {
         self.sync_message = None;
         self.jump = Some(target);
     }
-    /// The step of this frame towards the place of a jump.
+    /// O passo deste quadro em direção ao lugar de um salto.
     pub(super) fn center_word(&mut self, ui: &Ui, area: Rect, continuous: bool) -> Vec2 {
         let Some(target) = &self.jump else {
             return Vec2::ZERO;
@@ -677,7 +678,7 @@ impl PdfView {
         ui.ctx().request_repaint();
         let zoom = self.position.zoom;
         if zoom <= 0. {
-            // Not laid out yet.
+            // Ainda não disposta.
             return Vec2::ZERO;
         }
         if !continuous && self.position.page != target.page {
@@ -692,8 +693,8 @@ impl PdfView {
         };
         let max_pan = ((width * zoom - area.width()) * 0.5).max(0.);
         let height = area.height();
-        // The same limits as the layout: a place it never reaches would keep
-        // the page moving.
+        // Os mesmos limites da disposição: um lugar que ela nunca alcança manteria a
+        // página em movimento.
         let (low, high) = self.scroll_range(page, zoom, height, continuous);
         let x = ((bounds.center().x - 0.5) * size.x * zoom).clamp(-max_pan, max_pan);
         let y = self.page_top(target.page, zoom, continuous) + bounds.center().y * size.y * zoom
@@ -708,7 +709,7 @@ impl PdfView {
         }
         let mut step = delta * (1. - (-19. * ui.input(|i| i.stable_dt)).exp());
         if delta.y.abs() > height {
-            // A long way starts half a pane from its end.
+            // Um caminho longo começa a meio painel do fim.
             step.y = delta.y - height * 0.5 * delta.y.signum();
         }
         step
@@ -793,7 +794,7 @@ fn bands_fill_gaps_and_words_use_page_coordinates() {
     let texts: Vec<_> = words.iter().map(|w| w.text.as_str()).collect();
     assert_eq!(texts, ["one", "two", "three"]);
     assert!(words[1].bounds.contains(target.point));
-    // Outside every word the point alone is still a destination.
+    // Fora de qualquer palavra, o ponto sozinho ainda é um destino.
     assert_eq!(view.clicked_word(pos2(300., 400.)).unwrap().1, None);
 }
 
@@ -975,7 +976,7 @@ fn copy_spans_pages_and_keeps_unicode() {
     assert_eq!(view.selected_text((0, 1), (1, 1)), "bc\nα\nβc");
 }
 
-/// Reads the words of a page of a real document.
+/// Lê as palavras de uma página de um documento de verdade.
 pub fn read_words(doc: &PdfDocument<'_>, page: usize) -> Arc<[PrintedWord]> {
     let size = doc.pages().get(page as PdfPageIndex).unwrap().page_size();
     let size = vec2(size.width().value, size.height().value);

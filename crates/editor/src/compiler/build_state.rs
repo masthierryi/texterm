@@ -383,9 +383,9 @@ fn remove_pair(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
-// Publication needs a complete gzip stream and trailer, not a full node
-// index. Input names can use the engine's native encoding on Windows.
-/// Read only a complete, bounded pair from the private host job directory.
+// Publicar pede um gzip completo, com o seu fim, e não um índice inteiro. No
+// Windows, os nomes podem vir na codificação do motor.
+/// Lê só um par completo e limitado da pasta privada de quem hospeda.
 pub fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     checked_pair(
         output.with_extension("pdf"),

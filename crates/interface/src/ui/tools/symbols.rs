@@ -24,7 +24,7 @@ impl Symbols {
 }
 
 pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
-    // Typst reads the character itself, in text and in math.
+    // O Typst lê o próprio caractere, no texto e na matemática.
     if matches!(format, Format::Typst | Format::Plain) {
         return Insertion {
             text: symbol.character.to_string(),
@@ -33,7 +33,7 @@ pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
     }
     let is_text = symbol.group == "Text";
     Insertion {
-        // A space keeps `\alpha` apart from the next letter.
+        // Um espaço separa `\alpha` da próxima letra.
         text: format!("{} ", symbol.command),
         packages: symbol
             .package

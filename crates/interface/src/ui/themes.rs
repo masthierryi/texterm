@@ -32,7 +32,7 @@ pub struct Selector {
     before: Choice,
     themes: Vec<(String, Palette)>,
     selected: usize,
-    /// Brings the selected row into view.
+    /// Traz para a vista a linha escolhida.
     reveal: bool,
 }
 
@@ -64,8 +64,8 @@ impl Selector {
         found.into_iter().map(|(_, index)| index).collect()
     }
 
-    /// Changes `c` while the selection moves. `Some(true)` keeps the theme;
-    /// `Some(false)` put back the one from before.
+    /// Muda `c` enquanto a seleção anda. `Some(true)` mantém o tema; `Some(false)`
+    /// devolveu o de antes.
     pub fn show(&mut self, ctx: &egui::Context, c: &mut Config) -> Option<bool> {
         let (up, down, enter) = ctx.input_mut(|i| {
             (
@@ -83,7 +83,7 @@ impl Selector {
             self.reveal = true;
         }
         let mut done = enter.then_some(true);
-        // Nothing darkens the window: the point is to see it.
+        // Nada escurece a janela: o objetivo é vê-la.
         let modal = egui::Modal::new("theme_selector".into())
             .area(
                 egui::Modal::default_area("theme_selector".into())
@@ -179,7 +179,7 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
         egui::TextStyle::Button.resolve(ui.style()),
         active.fg,
     );
-    // A strip in the colors of the theme.
+    // Uma faixa com as cores do tema.
     let strip = Rect::from_center_size(rect.right_center() - vec2(58., 0.), vec2(100., 16.));
     ui.painter().rect_filled(strip, 5., p.bg);
     ui.painter()
@@ -195,7 +195,7 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
     response
 }
 
-/// A small picture of the program with the colors of a theme.
+/// Uma pequena imagem do programa com as cores de um tema.
 fn thumbnail(ui: &Ui, rect: Rect, p: &Palette) {
     let paint = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     paint.rect_filled(rect, 7., p.frame);
@@ -237,8 +237,8 @@ fn thumbnail(ui: &Ui, rect: Rect, p: &Palette) {
     }
 }
 
-/// Light, dark or as the system says; then the theme in use, which opens the
-/// pictures of the others of its kind.
+/// Claro, escuro ou como o sistema diz; depois o tema em uso, que abre as imagens dos
+/// outros do mesmo tipo.
 pub fn gallery(ui: &mut Ui, c: &mut Config) {
     let is_system = c.theme_mode == "system";
     let is_dark = theme::palette(c).is_dark();
@@ -289,7 +289,7 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         let id = ui.id().with(("themes", is_dark));
         let is_open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         let row = theme_row(ui, name, palette, false);
-        // The strip of colors leaves this corner free.
+        // A faixa de cores deixa este canto livre.
         let arrow = row.rect.right_center() - vec2(122., 0.);
         let place = Rect::from_center_size(arrow, vec2(16., 16.));
         let icon = if is_open { "up" } else { "down" };
@@ -312,7 +312,7 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
     )));
 }
 
-/// Themes as pictures. Returns the one clicked.
+/// Os temas em imagens. Devolve o clicado.
 fn pictures(
     ui: &mut Ui,
     c: &Config,
@@ -467,7 +467,7 @@ mod tests {
                 .filter(|(t, _)| all.iter().any(|(n, _)| n == t));
             named.count()
         };
-        // Closed: only the theme in use.
+        // Fechado: só o tema em uso.
         assert_eq!(count(&shown), 1);
         let press = |label: &str, shown: &[(String, egui::Pos2)]| {
             let pos = shown.iter().find(|(t, _)| t.contains(label)).unwrap().1 + vec2(3., 3.);

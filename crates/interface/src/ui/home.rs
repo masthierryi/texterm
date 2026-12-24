@@ -948,8 +948,6 @@ fn paint_window(painter: &egui::Painter, rect: Rect, p: Palette, radius: f32) {
     }
 }
 
-// ------------------------------------------------------------------- capas
-
 /// A largura de uma capa em pixels: o dobro do que um cartão mostra.
 const COVER: u32 = 560;
 

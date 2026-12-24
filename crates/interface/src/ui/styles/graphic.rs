@@ -128,7 +128,7 @@ fn star(center: Pos2, radius: f32) -> Vec<Pos2> {
     (0..10).map(point).collect()
 }
 
-/// Black or white, whichever reads better on `fill`.
+/// Preto ou branco, o que se ler melhor sobre `fill`.
 fn contrast(fill: Color32) -> Color32 {
     let [r, g, b, _] = fill.to_array();
     let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
@@ -162,11 +162,12 @@ fn checkmark(painter: &Painter, left: Pos2, color: Color32) {
     crate::ui::icons::paint(painter, place, "check", 16., color);
 }
 
-/// A borderless clickable status bar item with a hover highlight.
+/// Um item clicável da linha de estado, sem borda e com realce sob o ponteiro.
 fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response {
     let p = crate::theme::palette(c);
     let font = egui::TextStyle::Small.resolve(ui.style());
-    // Narrow bars ellipsize the label instead of overflowing its neighbours.
+    // Em uma barra estreita, o nome é cortado com reticências em vez de invadir os
+    // vizinhos.
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 14.).max(0.));
     let galley = ui.painter().layout_job(job);
@@ -197,7 +198,7 @@ impl UiStyle for Graphic {
             ("tab_width_ch", Value::Integer(18)),
             ("scrollbar_behavior", Value::String("hover".into())),
             ("scrollbar_width", Value::Float(8.)),
-            // Fixed: hairline dividers, edge-to-edge panels and vector toolbar icons.
+            // Fixo: divisores finos, painéis até a borda e ícones desenhados.
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),
             ("padding_border", Value::Boolean(false)),
@@ -425,7 +426,7 @@ impl UiStyle for Graphic {
             .corner_radius(style.visuals.window_corner_radius)
             .shadow(style.visuals.window_shadow)
     }
-    /// Identical to the menu bar's dropdowns (egui's menu frame from `visuals`).
+    /// Igual aos menus da barra (a moldura de menu do egui, feita por `visuals`).
     fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
         egui::Frame::menu(style)
     }
@@ -441,7 +442,7 @@ impl UiStyle for Graphic {
             column: "",
         }
     }
-    /// Rounded hover row with a checkmark column for the active item.
+    /// Uma linha arredondada sob o ponteiro, com uma coluna de marca para o item ativo.
     fn paint_row(
         &self,
         painter: &Painter,
@@ -614,7 +615,8 @@ impl UiStyle for Graphic {
                     painter.line_segment([center - d, center + d], stroke);
                 }
             }
-            // What is open points down, and what is folded points right.
+            // O que está aberto aponta para baixo, e o que está dobrado, para a
+            // direita.
             Marker::Minus | Marker::Plus => {
                 let turn = |x: f32, y: f32| {
                     if kind == Marker::Minus {
@@ -628,7 +630,7 @@ impl UiStyle for Graphic {
             }
         }
     }
-    /// An info glyph instead of bracketed `[?]` text.
+    /// Um símbolo de informação em vez do texto `[?]`.
     fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool) {
         let color = if hovered { p.accent } else { p.soft };
         let center = rect.center();
@@ -640,7 +642,7 @@ impl UiStyle for Graphic {
             Stroke::new(1.4, color),
         );
     }
-    /// Explorer row: rounded highlight, faint guides and a vector chevron.
+    /// Linha da árvore: realce arredondado, guias fracas e uma seta desenhada.
     fn paint_tree_row(
         &self,
         painter: &Painter,
@@ -699,7 +701,7 @@ impl UiStyle for Graphic {
         Some(p.fg.gamma_multiply(0.04))
     }
     fn pane_frame(&self, c: &Config, p: Palette) -> Option<PaneFrame> {
-        // A translucent window keeps translucent panes.
+        // Uma janela translúcida mantém os painéis translúcidos.
         let alpha = c.window_opacity.clamp(0., 1.);
         let contrast = (c.panel_elevation * 2.).clamp(0., 1.);
         Some(PaneFrame {
@@ -866,7 +868,7 @@ fn status_items_ellipsize_instead_of_overlapping() {
     output.textures_delta.clear();
     assert!(rects[0].width() <= 120.5, "{rects:?}");
     assert!(rects[1].left() >= rects[0].right() - 0.5, "{rects:?}");
-    // The long label was cut with an ellipsis.
+    // O nome longo foi cortado com reticências.
     assert!(output.shapes.iter().any(|s| matches!(
         &s.shape,
         egui::Shape::Text(t) if t.galley.elided

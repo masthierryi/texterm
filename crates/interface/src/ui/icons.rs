@@ -43,13 +43,13 @@ fn texture(ctx: &Context, name: &str, size: f32) -> Option<egui::TextureHandle> 
     Some(texture)
 }
 
-/// Draws an icon in the middle of `rect`.
+/// Desenha um ícone no meio de `rect`.
 pub fn paint(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
     let Some(texture) = texture(painter.ctx(), name, size) else {
         debug_assert!(false, "no icon called {name}");
         return;
     };
-    // Whole pixels keep the thin lines sharp.
+    // Pixels inteiros mantêm nítidas as linhas finas.
     let scale = painter.ctx().pixels_per_point();
     let snap = |v: f32| (v * scale).round() / scale;
     let corner = rect.center() - Vec2::splat(size / 2.);

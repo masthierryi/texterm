@@ -211,8 +211,8 @@ impl Collaboration {
         self.review.as_ref().is_some_and(|panel| panel.confirm)
     }
 
-    // Run before the editor and tab strip, including frames where another
-    // view replaces the editor. A pending decision always owns the draft.
+    // Roda antes do editor e das abas, também nos quadros em que outra vista ocupa o
+    // lugar. Uma decisão pendente é sempre dona do rascunho.
     pub fn review_guard(&mut self, ctx: &Context, c: &Config) -> Option<String> {
         let panel = self.review.as_mut()?;
         if !panel.confirm
@@ -266,7 +266,8 @@ impl Collaboration {
         };
         let max_height = ctx.content_rect().height() * 0.4;
         let Some(panel) = &mut self.review else {
-            // No draft, actions, focus request or interactive area on hover.
+            // Só com o ponteiro em cima não há rascunho, ação, pedido de foco nem área
+            // clicável.
             if let Some((row, pos)) = preview {
                 let threads: Vec<_> = b
                     .reviews()
@@ -296,7 +297,7 @@ impl Collaboration {
             return;
         }
         let mut threads = b.reviews();
-        // Follow the selected thread's current StickyIndex after concurrent edits.
+        // Segue o lugar atual do comentário escolhido depois de edições simultâneas.
         if let Some(t) = threads.iter().find(|t| Some(&t.id) == panel.reply.as_ref()) {
             panel.row = row_of(t);
         }
@@ -322,7 +323,7 @@ impl Collaboration {
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     let current = Some(&t.id) == panel.reply.as_ref();
-                                    // With one thread, the button below replies to it.
+                                    // Com uma conversa só, o botão de baixo responde a ela.
                                     if threads.len() > 1
                                         && ui
                                             .add_enabled_ui(

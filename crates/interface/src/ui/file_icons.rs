@@ -27,7 +27,8 @@ pub enum Kind {
     Other,
 }
 
-/// The icon of a tree entry. `build` marks intermediate build files.
+/// O ícone de uma entrada da árvore. `build` marca os arquivos intermediários da
+/// compilação.
 pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     if dir {
         return if expanded {
@@ -71,7 +72,7 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     }
 }
 
-/// The icon look from `icon_style`, following the interface style on `match`.
+/// A feição dos ícones em `icon_style`; com `match`, a do estilo da interface.
 pub fn resolve(c: &Config) -> IconStyle {
     match c.icon_style.as_str() {
         "vector" => IconStyle::Vector,
@@ -143,7 +144,7 @@ fn symbol(s: &Strings, kind: Kind) -> &str {
     }
 }
 
-/// Width of the icon column: 16 pt glyphs, or three cells of `font`.
+/// A largura da coluna dos ícones: 16 pt, ou três células de `font`.
 pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) -> f32 {
     match style {
         IconStyle::Ascii => painter
@@ -155,7 +156,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
     }
 }
 
-/// Paints the icon of `kind` with its left edge at `left`, centered vertically.
+/// Pinta o ícone de `kind` com a borda esquerda em `left`, centrado na altura.
 pub fn paint(
     painter: &Painter,
     left: Pos2,

@@ -13,7 +13,7 @@ pub fn tab(ui: &mut Ui, palette: crate::theme::Palette, label: &str, active: boo
     tab_with_layout(ui, palette, label, active, |ui, button| ui.add(button))
 }
 
-/// A row of tabs on a track drawn by the active style.
+/// Uma linha de abas sobre a faixa que o estilo ativo desenha.
 pub fn tab_bar<R>(
     ui: &mut Ui,
     palette: crate::theme::Palette,
@@ -36,7 +36,7 @@ pub fn tab_bar<R>(
 
 const ACTIVE_TAB: &str = "active_tab_rect";
 
-/// The rect of the open tab laid out since the last call, if any.
+/// O retângulo da aba aberta disposta desde a última chamada, se houve uma.
 pub fn take_active_tab(ctx: &egui::Context) -> Option<egui::Rect> {
     let id = egui::Id::new(ACTIVE_TAB);
     ctx.data_mut(|d| {
@@ -61,7 +61,7 @@ pub fn tab_with_layout(
         .stroke(Stroke::NONE)
         .corner_radius(0)
         .min_size(vec2(0., row_height(ui)));
-    // The style paints the tab surface; the button only lays out its label.
+    // O estilo pinta a aba; o botão só dispõe o nome.
     let behind = ui.painter().add(Shape::Noop);
     let saved_widgets = ui.visuals().widgets.clone();
     let mut resting = saved_widgets.inactive;
@@ -98,7 +98,7 @@ const ROW_HEIGHT: &str = "active_row_height";
 
 type ActiveStyle = (std::sync::Arc<super::styles::Style>, crate::theme::Palette);
 
-/// Publishes the active style once per frame for widgets that get no `Config`.
+/// Publica o estilo ativo uma vez por quadro para as peças que não recebem `Config`.
 pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
     let style = super::styles::active(c);
     let row = style.row_height(c);
@@ -109,8 +109,8 @@ pub fn sync_style(ctx: &egui::Context, c: &crate::config::Config) {
     });
 }
 
-/// The one row height of the active style: menu bar, tabs, tree, status
-/// bar, buttons, dropdowns, list items and Settings rows.
+/// A altura única de linha do estilo ativo: menu, abas, árvore, linha de estado,
+/// botões, listas e configurações.
 pub fn row_height(ui: &Ui) -> f32 {
     row_height_in(ui.ctx())
 }
@@ -140,13 +140,13 @@ pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Pal
         .line_segment(edge, Stroke::new(width, palette.border));
 }
 
-/// A small on/off indicator inside a toolbar button whose left edge is
-/// near `center`; returns the x where the indicator ends.
+/// Um pequeno indicador de ligado dentro de um botão, com a borda esquerda perto de
+/// `center`; devolve onde ele termina.
 pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
     let color = ui.visuals().selection.stroke.color;
     let (style, palette) = active_style(ui);
     if style.terminal_labels() {
-        // The same compact `[x]` / `[ ]` text as Settings checkboxes and menus.
+        // O mesmo `[x]` / `[ ]` das configurações e dos menus.
         let look = style.row_look(palette, false, false, Some(state));
         let rect = ui.painter().text(
             center - vec2(4., 0.),
@@ -173,7 +173,7 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
     }
     center.x + 4.5
 }
-/// A labelled boolean drawn by the active style (`[x]` or a sliding switch).
+/// Um sim ou não com nome, desenhado pelo estilo ativo (`[x]` ou uma chave).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     let (style, palette) = active_style(ui);
     if style.toggle(ui, palette, tr(label), *value) {
@@ -452,7 +452,7 @@ pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Respons
     choice_button(ui, c, label, false)
 }
 
-/// The main action of a dialog (`Save`, `Send`, `Confirm`).
+/// A ação principal de uma janela (`Salvar`, `Enviar`, `Confirmar`).
 pub fn primary(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
     text_button(ui, c, label, ButtonKind::Primary, false, None)
 }
@@ -640,12 +640,12 @@ fn row_font(ui: &Ui) -> egui::FontId {
     egui::TextStyle::Body.resolve(ui.style())
 }
 
-/// Right padding of list rows, after the shortcut column.
+/// A folga à direita das linhas de lista, depois da coluna do atalho.
 const ROW_RIGHT: f32 = 8.;
-/// Minimum gap between a row's label and its shortcut.
+/// O menor espaço entre o nome de uma linha e o atalho dela.
 const CHORD_GAP: f32 = 24.;
 
-/// Draws a row's indicator and label; returns the label's left x.
+/// Desenha o indicador e o nome de uma linha; devolve onde o nome começa.
 fn paint_row_text(
     ui: &Ui,
     rect: egui::Rect,
@@ -670,7 +670,7 @@ fn paint_row_text(
         );
     }
     let x = left + measure(look.column);
-    // The theme forces one text color, which vanishes on a highlighted row.
+    // O tema força uma cor de texto, que sumiria em uma linha realçada.
     let label = match label {
         egui::WidgetText::Text(text) => egui::RichText::new(text).color(look.text).into(),
         colored => colored,
@@ -688,8 +688,8 @@ fn paint_row_text(
     );
 }
 
-/// Width a list row needs to show `label` and `chord` without collisions:
-/// indicator column, label, gap, shortcut and padding.
+/// A largura de que uma linha precisa para mostrar `label` e `chord` sem se tocarem:
+/// indicador, nome, espaço, atalho e folga.
 pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
     let label = tr(label);
     let (style, palette) = active_style(ui);
@@ -709,7 +709,7 @@ pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
     (look.inset + measure(look.column) + measure(label) + chord + ROW_RIGHT + 6.).ceil()
 }
 
-/// The widest of `labels` as list rows (see `row_width`).
+/// A maior de `labels` como linhas de lista (veja `row_width`).
 pub fn rows_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
     labels
         .into_iter()
@@ -722,9 +722,9 @@ fn row_rect(ui: &mut Ui) -> (egui::Rect, Response) {
     ui.allocate_exact_size(size, egui::Sense::click())
 }
 
-/// One dropdown option; `selected` marks the current value. `highlighted`
-/// is the keyboard cursor (`None`: follow the mouse). `family` renders the
-/// label in another font (font pickers).
+/// Uma opção de menu; `selected` marca o valor atual. `highlighted` é o cursor do
+/// teclado (`None`: segue o mouse). `family` escreve o nome em outra fonte, para
+/// escolher fontes.
 pub fn option_row(
     ui: &mut Ui,
     label: &str,
@@ -777,8 +777,8 @@ pub fn described_row(
     r.on_hover_text(label)
 }
 
-/// A dropdown list drawn by the active style for `button`, navigable with the
-/// mouse and with Up/Down/Enter. Returns the chosen index.
+/// Um menu desenhado pelo estilo ativo para `button`, que se percorre com o mouse e com
+/// as setas e Enter. Devolve o índice escolhido.
 pub fn options_popup(
     button: &Response,
     labels: &[&str],
@@ -859,7 +859,7 @@ pub fn options_popup(
         ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
     });
     match popup {
-        // Keys belong to the list while it is open, not to the button.
+        // As teclas são da lista enquanto ela está aberta, e não do botão.
         Some(_) => ctx.memory_mut(|m| m.surrender_focus(button.id)),
         None => ctx.data_mut(|d| {
             d.remove::<usize>(cursor_id);
@@ -882,7 +882,7 @@ pub fn label_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, padding: 
         .fold(0., f32::max)
         .ceil()
 }
-/// Sizes a context menu to its widest row; rows sit on contiguous lines.
+/// Dá a um menu a largura da maior linha dele; as linhas ficam encostadas.
 pub fn popup_width(ui: &mut Ui, labels: &[&str]) {
     ui.spacing_mut().item_spacing.y = 0.;
     ui.set_width(rows_width(ui, labels.iter().copied()));
@@ -1115,8 +1115,8 @@ impl Models {
     }
 }
 
-/// How strong the mark of a jump is, some seconds after it: whole for a
-/// moment, so the eye finds it, then fading.
+/// A força da marca de um salto, alguns segundos depois dele: inteira por um instante,
+/// para o olho achá-la, e depois sumindo.
 pub fn jump_glow(seconds: f64) -> Option<f32> {
     let glow = 1. - ((seconds - 0.7) / 1.5).max(0.) as f32;
     (glow > 0.).then_some(glow)
@@ -1135,10 +1135,9 @@ pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
     scroll.interact_handle_opacity = 1.;
 }
 
-// Paint each background pixel once, leaving the vertically ordered cutouts transparent.
-/// Fills the area between each selected corner of `rect` (`[nw, ne, se,
-/// sw]`) and its rounded arc of `radius`, so square content inside a rounded
-/// pane gets rounded corners.
+// Pinta cada pixel do fundo uma vez e deixa os recortes transparentes, em ordem.
+/// Preenche o espaço entre cada canto escolhido de `rect` (`[nw, ne, se, sw]`) e o seu
+/// arco de raio `radius`, para um conteúdo quadrado ganhar cantos redondos.
 pub fn corner_masks(
     rect: egui::Rect,
     radius: f32,
@@ -1176,7 +1175,7 @@ pub fn corner_masks(
     Shape::mesh(mesh)
 }
 
-/// Paints `area` in rectangles that leave the holes out.
+/// Pinta `area` em retângulos que deixam os buracos de fora.
 pub fn background_regions(
     area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
@@ -1272,12 +1271,12 @@ fn every_row_family_shares_the_style_row_height() {
         })
         .textures_delta
         .clear();
-        // Independent of the editor font size; one grid line everywhere.
+        // Não depende do tamanho da fonte do editor; uma linha da grade em toda parte.
         assert!(
             heights.iter().all(|h| (h - expected).abs() < 0.5),
             "{style}: {heights:?} vs {expected}"
         );
-        // The shortcut column adds room instead of overlapping the label.
+        // A coluna do atalho acrescenta espaço em vez de cobrir o nome.
         assert!(widths.0 > widths.1 + 24., "{widths:?}");
     }
 }

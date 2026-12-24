@@ -20,8 +20,8 @@ pub struct Strip {
     current: Option<(usize, Card)>,
 }
 
-// All delimiters are ASCII. Scan character offsets directly, without a
-// document-sized String or any per-environment allocations.
+// Todos os delimitadores são ASCII. Percorre as posições direto, sem um texto do
+// tamanho do documento nem nada novo por ambiente.
 fn blocks(
     text: ropey::RopeSlice<'_>,
     has_comments: bool,
@@ -57,8 +57,8 @@ fn blocks(
                 text.get_slice(at..at + token.len())
                     .is_some_and(|s| s == token)
             };
-            // Recover at a fresh display after an incomplete formula. A table
-            // containing tabular still owns the entire nested range.
+            // Depois de uma fórmula incompleta, retoma em uma nova. Uma tabela com um
+            // tabular dentro continua dona do trecho todo.
             if (ch == '\\' || ch == '$' && matches("$$"))
                 && open.is_some_and(|(_, close)| !close.contains("tab"))
                 && (PAIRS.iter().any(|(token, _)| matches(token))
@@ -122,8 +122,8 @@ impl Strip {
         }
         let has_comments = b.is_latex();
         if self.source.as_ref().is_none_or(|old| !b.same_revision(old)) {
-            // Retain the old drawing while typing only if the same block
-            // still encloses the cursor, even when its length changes.
+            // Mantém o desenho antigo ao digitar só se o mesmo bloco ainda contém o
+            // cursor, mesmo que o tamanho dele mude.
             if let (Some((id, _)), Some(old)) = (&self.current, &self.source) {
                 let range = &mut self.ranges[*id];
                 let end = range

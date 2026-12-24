@@ -20,7 +20,7 @@ pub fn toolbar_height(c: &Config) -> f32 {
     unit(c, 52.)
 }
 
-/// Width of the bars at the sides.
+/// A largura das barras dos lados.
 pub fn side_width(c: &Config) -> f32 {
     unit(c, 48.)
 }
@@ -30,7 +30,7 @@ fn button_size(c: &Config) -> f32 {
     unit(c, 32.)
 }
 
-/// A square button with an icon. `lit` says that what it opens is open.
+/// Um botão quadrado com um ícone. `lit` diz que o que ele abre está aberto.
 pub fn icon_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     let size = button_size(c).min(ui.available_height().max(22.));
     square_button(ui, c, icon, tip, lit, size)
@@ -103,7 +103,7 @@ pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: b
     response.on_hover_text(tip)
 }
 
-/// A name in the toolbar that opens a menu: project, branch, recipe.
+/// Um nome na barra que abre um menu: projeto, ramo, receita.
 pub fn name_button(
     ui: &mut Ui,
     c: &Config,
@@ -355,15 +355,15 @@ pub fn alert_dot(ui: &Ui, button: &Response, color: Color32, c: &Config) {
     ui.painter().circle_filled(at, 3., color);
 }
 
-/// One button of a side bar.
+/// Um botão de uma barra lateral.
 pub struct Tool<'a> {
     pub icon: &'static str,
     pub label: &'a str,
     pub action: Action,
     pub is_open: bool,
-    /// Something to look at there, such as an error.
+    /// Algo para ver ali, como um erro.
     pub alert: Option<Color32>,
-    /// Why it does nothing here.
+    /// Por que não faz nada aqui.
     pub misfit: Option<String>,
 }
 
@@ -385,8 +385,8 @@ impl<'a> Tool<'a> {
     }
 }
 
-/// Buttons down a side of the window: `top` ones, a gap, and `bottom` ones.
-/// `None` is a line between two groups.
+/// Botões ao longo de um lado da janela: os de `top`, um vão e os de `bottom`. `None` é
+/// um traço entre dois grupos.
 pub fn side_bar(
     ui: &mut Ui,
     c: &Config,
@@ -400,7 +400,7 @@ pub fn side_bar(
         ui.spacing_mut().item_spacing.y = 4.;
         ui.add_space(8.);
         for tool in tools {
-            // Short windows show what fits.
+            // Uma janela baixa mostra o que cabe.
             if ui.available_height() < button_size(c) {
                 break;
             }
@@ -438,7 +438,7 @@ pub fn side_bar(
     chosen
 }
 
-/// The first row of a tool window: its title and buttons at the right.
+/// A primeira linha de uma janela de ferramenta: o título e os botões à direita.
 pub fn pane_title<R>(
     ui: &mut Ui,
     c: &Config,
@@ -475,7 +475,7 @@ pub fn pane_title<R>(
     (title, result)
 }
 
-/// A small icon button in the title of a tool window.
+/// Um botão pequeno de ícone no título de uma janela de ferramenta.
 pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     square_button(ui, c, icon, tip, lit, unit(c, 28.))
 }
@@ -497,7 +497,7 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
     super::widgets::choice_button(ui, c, word, lit).on_hover_text(tr(name))
 }
 
-/// `project > chapters > intro.tex`, where the last part is the one open.
+/// `projeto > capitulos > intro.tex`, em que a última parte é a aberta.
 pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
     let p = theme::palette(c);
     let font: FontId = egui::TextStyle::Small.resolve(ui.style());
