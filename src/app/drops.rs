@@ -44,7 +44,10 @@ impl Texterm {
         };
         let format = self.active().format();
         let mut pieces = Vec::new();
-        for path in paths.iter().filter(|p| p.is_file()) {
+        // Com o módulo de imagens dormindo, nada se copia para o projeto.
+        let copies = self.config.has(Module::Images);
+        let is_used = |path: &&PathBuf| path.is_file() && (copies || self.is_in_project(path));
+        for path in paths.iter().filter(is_used) {
             let used = if self.is_in_project(path) || path.starts_with(&root) {
                 Ok(path.clone())
             } else {

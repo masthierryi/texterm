@@ -368,7 +368,11 @@ impl Texterm {
         self.collaboration
             .poll(ctx, self.project.project_root.as_deref());
         if let Some((_, me)) = self.collaboration.conversation() {
+            let before = self.session_chat.unread_news;
             self.session_chat.watch(&self.buffers, &me);
+            if self.session_chat.unread_news > before {
+                self.sound(crate::sounds::Sound::News);
+            }
         }
         let file =
             self.session_chat

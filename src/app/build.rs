@@ -1,5 +1,6 @@
 //! Compiling and what comes out of it.
 use super::*;
+use crate::sounds::Sound;
 
 impl Texterm {
     /// The format of the document on the screen. A file of settings has none,
@@ -288,6 +289,14 @@ impl Texterm {
                     self.build_status =
                         Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
+                    // O que se compila sozinho enquanto se escreve fica calado.
+                    if !finished.automatic {
+                        self.sound(if matches!(result, Ok(true)) {
+                            Sound::Done
+                        } else {
+                            Sound::Failed
+                        });
+                    }
                     if matches!(result, Ok(true)) {
                         let viewing_build = self.viewer.selected.is_none() || !finished.automatic;
                         if viewing_build {
@@ -357,6 +366,12 @@ impl Texterm {
             runner::clean_build(&main, self.project.project_root.as_deref())?;
         }
         Ok(())
+    }
+
+    pub(super) fn sound(&self, sound: Sound) {
+        if self.config.has(Module::Sounds) {
+            crate::sounds::play(sound);
+        }
     }
 
     /// Rebuilds the list of problems only when one of its sources changed.
