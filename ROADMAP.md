@@ -92,14 +92,18 @@
 ## Platform and distribution
 
 - [x] Windows x64 tested
-- [ ] Linux verified matrix (all TeX tests but one passed on Ubuntu 24.04 with TeX Live 2023; no manual test on a real desktop)
+- [x] Installer for Windows and script for Linux, with the programs that are missing; tested in Wine and on Ubuntu 24.04
+- [x] `SHA256SUMS.txt` and packages with the same bytes for the same commit and program
+- [x] Offline mode, privacy and threat model documented
+- [x] CI on Windows and Linux with real TeX (written; it has not run on GitHub yet)
+- [ ] The Windows installer on a clean, real machine
+- [ ] Linux on a real desktop, X11 and Wayland
 - [ ] macOS verified matrix
-- [ ] Code signing (SmartScreen)
+- [ ] Code signing (SmartScreen) and MSIX
+- [ ] AI and Zotero with real models and accounts
+- [ ] Track changes ([why not yet](docs/escopo.md))
 
 ## Bug hunting / Detailed testing
 
-Waiting for the complex features to be implemented. I will probably ask AI to make like:
-
-- a 500 items list of things to test manually for workflow and daily things 
-- another big list of things to try to break and improve
-- an AI-driven bug-hunting 
+- [x] A monkey that presses keys and clicks at random over the whole program, and tests with broken settings, a full disk and broken PDFs
+- [ ] A long list of daily tasks, followed by hand on each system 

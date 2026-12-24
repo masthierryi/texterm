@@ -13,6 +13,9 @@ use crate::{
     theme::Palette,
 };
 
+/// Por quanto tempo o cursor pisca depois da última tecla, como no GTK.
+const BLINK_SECONDS: f64 = 10.;
+
 struct Caret {
     rect: Rect,
     color: egui::Color32,
@@ -657,8 +660,13 @@ impl Texterm {
                                 (page, text.to_owned())
                             });
                         }
-                        let phase = (now - self.caret_steady_until).max(0.) % 1.;
-                        let blink = self.config.cursor_blink && ui.input(|i| i.focused);
+                        // Quem parou de escrever não procura o cursor: depois de dez segundos
+                        // ele fica aceso, e o programa parado não desenha nada.
+                        let still = (now - self.caret_steady_until).max(0.);
+                        let phase = still % 1.;
+                        let blink = self.config.cursor_blink
+                            && still < BLINK_SECONDS
+                            && ui.input(|i| i.focused);
                         if blink {
                             let delay = (self.caret_steady_until - now).max(0.)
                                 + if phase < 0.5 { 0.5 - phase } else { 1. - phase };

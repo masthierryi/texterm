@@ -23,13 +23,15 @@ impl FileWatch {
         wanted: impl Fn(&Event) -> bool + Send + 'static,
     ) -> notify::Result<Self> {
         let (send, changes) = mpsc::channel();
+        // Quem pediu pode ser a janela do PDF: é ela que acorda, e não a principal.
+        let window = wake.viewport_id();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
             if let Ok(event) = event
                 && !event.kind.is_access()
                 && wanted(&event)
             {
                 let _ = send.send(event.paths);
-                wake.request_repaint();
+                wake.request_repaint_of(window);
             }
         })?;
         watcher.watch(folder, mode)?;

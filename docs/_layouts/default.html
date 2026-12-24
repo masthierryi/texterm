@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="{{ site.lang }}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if page.title %}{{ page.title }} · {% endif %}texterm</title>
+<meta name="description" content="{{ site.description }}">
+<style>
+  /* A mesma escala do programa: cinza neutro, grade de 4, a cor só para o que tem significado. */
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #1e1e1e); --panel: light-dark(#f5f5f5, #262626);
+    --line: light-dark(#e0e0e0, #383838); --fg: light-dark(#1c1c1c, #e6e6e6);
+    --soft: light-dark(#5c5c5c, #a3a3a3); --accent: light-dark(#204dcc, #7ea2ff);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 Inter, system-ui, sans-serif; }
+  header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; min-height: 64px; }
+  header b { margin-right: auto; }
+  header a, footer a { color: var(--soft); text-decoration: none; }
+  header a:hover, footer a:hover { color: var(--fg); }
+  main { padding-bottom: 64px; }
+  a { color: var(--accent); }
+  h1 { font-size: 32px; line-height: 1.2; margin: 40px 0 16px; letter-spacing: -.01em; }
+  h2 { font-size: 21px; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin: 28px 0 8px; }
+  img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+  table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 14.5px; margin: 16px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 16px 8px 0; border-bottom: 1px solid var(--line); }
+  th { color: var(--soft); font-weight: 500; }
+  code { font: 13.5px/1.5 "JetBrains Mono", ui-monospace, monospace; background: var(--panel); padding: 2px 6px; border-radius: 4px; }
+  pre { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  pre code { background: none; padding: 0; }
+  .lead { font-size: 19px; color: var(--soft); max-width: 44em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 40px; }
+  .actions a { padding: 8px 20px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: var(--fg); }
+  .actions a:first-child { background: #3067f0; border-color: #3067f0; color: #fff; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px 32px; margin: 40px 0; }
+  .grid h3 { margin: 0 0 4px; }
+  .grid p { margin: 0; color: var(--soft); }
+  footer { border-top: 1px solid var(--line); padding-top: 16px; padding-bottom: 32px; font-size: 14px; color: var(--soft); }
+</style>
+<header>
+  <b><a href="{{ '/' | relative_url }}" style="color:inherit">texterm</a></b>
+  <a href="{{ '/tutorial.html' | relative_url }}">Tutorial</a>
+  <a href="{{ '/recursos.html' | relative_url }}">Recursos</a>
+  <a href="{{ '/configuracao.html' | relative_url }}">Configuração</a>
+  <a href="{{ '/problemas.html' | relative_url }}">Problemas</a>
+  <a href="{{ '/arquitetura.html' | relative_url }}">Arquitetura</a>
+  <a href="https://github.com/masthierryi/texterm">Código</a>
+</header>
+<main>{{ content }}</main>
+<footer>Licença MIT ou Apache 2.0. Este site não usa cookies nem conta visitas.</footer>
+<script type="module">
+  // O GitHub desenha os diagramas no repositório; aqui é preciso pedir.
+  const blocks = document.querySelectorAll("code.language-mermaid");
+  if (blocks.length) {
+    const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+    for (const code of blocks) {
+      const drawing = Object.assign(document.createElement("div"), { className: "mermaid", textContent: code.textContent });
+      code.closest("pre").replaceWith(drawing);
+    }
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral" });
+    await mermaid.run();
+  }
+</script>
+</html>

@@ -58,7 +58,8 @@ jobs:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
         run: |
           cargo test --locked --workspace --no-fail-fast -- --ignored \
-            --skip speed --skip dictionaries --skip every_engine --skip readme
+            --skip speed --skip dictionaries --skip every_engine --skip readme \
+            --skip the_monkey --skip with_broken_settings
       - name: Five minutes open
         env:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
