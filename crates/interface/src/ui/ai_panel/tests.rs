@@ -78,27 +78,25 @@ fn inline_pill_changes_real_setting_in_both_styles() {
         };
         crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
         let mut panel = Panel::default();
-        for label in [
-            "@ Attach file",
-            "context",
-            "Questions about the project",
-            "Shift",
-        ] {
-            draw(&ctx, &mut panel, &c, 202., vec![], label);
-        }
-        let pos = draw(&ctx, &mut panel, &c, 202., vec![], "Inline completion: Off");
-        draw(&ctx, &mut panel, &c, 202., click(pos), "Send");
-        let changed = panel.config_change(&c).unwrap();
-        assert!(changed.ghost_text_enabled);
-        assert!(panel.config_change(&changed).is_none());
         draw(
             &ctx,
             &mut panel,
-            &changed,
-            410.,
+            &c,
+            202.,
             vec![],
-            "Inline completion: On",
+            "Questions about the project",
         );
+        // O menu da conversa abre pelo botão, que no estilo gráfico é um ícone.
+        draw(&ctx, &mut panel, &c, 202., vec![], "Send");
+        let more = ctx.read_response(ctx.data(|d| d.get_temp("chat_more".into())).unwrap());
+        let more = more.unwrap().rect.center();
+        draw(&ctx, &mut panel, &c, 202., click(more), "Send");
+        let label = "Inline completion";
+        let pos = draw(&ctx, &mut panel, &c, 410., vec![], label);
+        draw(&ctx, &mut panel, &c, 410., click(pos), "Send");
+        let changed = panel.config_change(&c).unwrap();
+        assert!(changed.ghost_text_enabled);
+        assert!(panel.config_change(&changed).is_none());
     }
 }
 
@@ -239,8 +237,10 @@ fn clear_history_requires_confirmation_and_preserves_unsubmitted_prompt() {
         .messages
         .push(Message::new("user", "hello".into()));
     panel.tabs[0].draft.prompt = "ç ã é 🙂".into();
-    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "[del]");
-    draw(&ctx, &mut panel, &c, 410., click(pos), "[del]");
+    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "[...]");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
+    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "Clear History");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
     assert!(panel.confirming_clear());
     assert_eq!(panel.tabs[0].history.messages.len(), 1);
     let confirm = draw(&ctx, &mut panel, &c, 410., vec![], "[Clear History]");

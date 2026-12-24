@@ -361,8 +361,8 @@ impl Home {
             .filter(|format| self.templates.iter().any(|t| t.format == *format))
             .collect();
         if formats.len() > 1 {
-            let mut names = vec!["All"];
-            names.extend(formats.iter().map(|format| format.name()));
+            let mut names = vec![("All", "")];
+            names.extend(formats.iter().map(|format| (format.name(), "")));
             let now = self
                 .format
                 .and_then(|f| formats.iter().position(|o| *o == f));
@@ -743,7 +743,14 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
                 let now = usize::from(c.editor_mode == "vim");
                 let height = unit(c, 28.);
                 let look = c.clone();
-                if let Some(i) = segmented(ui, &look, "mode", &["Standard", "Vim"], now, height) {
+                if let Some(i) = segmented(
+                    ui,
+                    &look,
+                    "mode",
+                    &[("Standard", ""), ("Vim", "")],
+                    now,
+                    height,
+                ) {
                     c.editor_mode = ["standard", "vim"][i].into();
                 }
                 settings_modal::theme_picker(ui, c, s);

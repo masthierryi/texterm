@@ -189,7 +189,11 @@ impl Texterm {
         let style = ui::styles::active(&self.config);
         let terminal = style.terminal_labels();
         let modes = self.mode_name();
-        let workflow = if self.is_fast() { "FAST" } else { "COMPILER" };
+        let workflow = if self.is_fast() {
+            "FAST"
+        } else {
+            tr("COMPILER")
+        };
         let workflow = if terminal {
             format!("[{workflow}]")
         } else {

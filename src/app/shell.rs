@@ -254,7 +254,13 @@ impl Texterm {
         });
         // No meio da janela, ou do que sobrou entre os dois lados.
         if !show_menu && is_document && c.has(Module::Fast) && width > ROOM_FOR_MODES {
-            let modes = ["Source", "Fast"];
+            let modes = [
+                ("Source", "The text of the file, with its code"),
+                (
+                    "Fast",
+                    "The document in blocks, drawn as they print; click one to edit it",
+                ),
+            ];
             let half = 105.;
             let least = left_edge + half + 12.;
             let most = right_edge - half - 12.;
@@ -393,6 +399,11 @@ impl Texterm {
                 "●" => (p.accent, "Build in progress"),
                 "■" => return (p.warning, tr("Build canceled").into()),
                 _ => return (p.warning, status.clone()),
+            };
+            // Quantos passos rodaram fica no registro da compilação.
+            let time = match mark {
+                "✓" => time.rsplit(" · ").next().unwrap_or(time),
+                _ => time,
             };
             return (color, format!("{}  ·  {time}", tr(name)));
         }

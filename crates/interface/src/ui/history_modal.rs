@@ -1,4 +1,4 @@
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_message};
 use crate::{
     config::Config,
     editor::buffer::DocumentBuffer,
@@ -12,14 +12,13 @@ use std::{
 
 fn badge(version: &Snapshot) -> &'static str {
     match version.trigger {
-        Trigger::Checkpoint => "Checkpoint",
+        Trigger::Checkpoint => "Saved version",
         Trigger::Session => "Session",
-        Trigger::Auto20m => "Auto 20m",
-        Trigger::PreRestore => "Pre-Restore",
+        Trigger::Auto20m => "Automatic",
+        Trigger::PreRestore => "Before a restore",
     }
 }
 
-// Gregorian calendar, splitting Unix days into 400-year cycles starting in March.
 fn line_stats(old: &[u8], current: &[u8]) -> Option<String> {
     if old == current {
         return None;
@@ -287,66 +286,48 @@ impl Timeline {
         )
     }
 
+    /// As versões, da mais nova à mais antiga: o nome em cima, quando e por quê
+    /// embaixo.
     fn timeline_rows(&mut self, ui: &mut egui::Ui, config: &Config) {
-        let mut last = None;
+        let p = crate::theme::palette(config);
+        let style = super::styles::active(config);
+        ui.spacing_mut().item_spacing.y = 2.;
         for (i, v) in self.versions.iter().enumerate().rev() {
             let seconds = v.timestamp / 1000;
-            let date = seconds / 86400;
-            if last != Some(date) {
-                ui.strong(format!("{} UTC", crate::calendar::date(date)));
-                last = Some(date);
+            let when = crate::calendar::ago(seconds);
+            let reason = tr(badge(v));
+            let label = v.label.as_deref().filter(|label| !label.is_empty());
+            let pin = if v.pinned { tr(" · Pinned") } else { "" };
+            let detail = match label {
+                Some(_) => format!("{when} · {reason}{pin}"),
+                None => format!("{when}{pin}"),
+            };
+            let line = ui.text_style_height(&egui::TextStyle::Body);
+            let size = egui::vec2(ui.available_width(), line * 2. + 18.);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            let is_on = i == self.selected;
+            if is_on || response.hovered() {
+                let fill = p.panel.lerp_to_gamma(p.fg, if is_on { 0.12 } else { 0.06 });
+                ui.painter()
+                    .rect_filled(rect, style.button_radius(config).min(6), fill);
             }
-            let pin = if v.pinned { " · Pinned" } else { "" };
-            let time = format!(
-                "{:02}:{:02} · {}{pin}",
-                seconds / 3600 % 24,
-                seconds / 60 % 60,
-                badge(v)
-            );
-            let label = v
-                .label
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| badge(v));
-            let mut clicked = false;
-            let p = crate::theme::palette(config);
-            let modern = super::styles::active(config).has_shell();
-            egui::Frame::new()
-                .fill(if modern { p.surface } else { p.bg })
-                .corner_radius(if modern { 8 } else { 0 })
-                .stroke((
-                    1.,
-                    if i == self.selected {
-                        p.accent
-                    } else {
-                        p.border
-                    },
-                ))
-                .inner_margin(8.)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 3.;
-                    clicked = ui
-                        .add(
-                            egui::Button::selectable(
-                                i == self.selected,
-                                egui::RichText::new(label).strong(),
-                            )
-                            .truncate()
-                            .min_size(egui::vec2(ui.available_width(), 0.)),
-                        )
-                        .on_hover_text(label)
-                        .clicked();
-                    clicked |= ui
-                        .add(
-                            egui::Label::new(egui::RichText::new(&time).small())
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_text(&time)
-                        .clicked();
-                });
-            if clicked && i != self.selected {
+            let text = |text: &str, look: egui::TextStyle, color| {
+                let font = look.resolve(ui.style());
+                let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.);
+                ui.painter().layout_job(job)
+            };
+            let name = text(label.unwrap_or(reason), egui::TextStyle::Body, p.fg);
+            let detail = text(&detail, egui::TextStyle::Small, p.soft);
+            let at = rect.min + egui::vec2(10., 8.);
+            ui.painter().galley(at, name, p.fg);
+            let at = rect.min + egui::vec2(10., 10. + line);
+            ui.painter().galley(at, detail, p.soft);
+            let date = crate::calendar::date(seconds / 86400);
+            let (hour, minute) = (seconds / 3600 % 24, seconds / 60 % 60);
+            let exact = format!("{date} {hour:02}:{minute:02} UTC");
+            let name = label.unwrap_or(reason);
+            if response.on_hover_text(format!("{name}\n{exact}")).clicked() && !is_on {
                 self.selected = i;
                 self.rows = None;
                 self.preview = None;
@@ -398,9 +379,9 @@ impl Timeline {
         close: &mut bool,
         restore: &mut Option<bool>,
     ) {
-        ui.horizontal(|ui| {
-            ui.heading(tr("Version History"));
-            if super::widgets::tool_text(ui, config, "Refresh").clicked() {
+        super::dialogs::modal_head(ui, config, "Version History", |ui| {
+            let again = super::shell::head_button(ui, config, "restart", "Refresh", false);
+            if again.clicked() {
                 match self.history.snapshots() {
                     Ok(versions) => {
                         let id = self.versions.get(self.selected).map(|v| v.id);
@@ -418,10 +399,8 @@ impl Timeline {
             }
         });
         if self.versions.is_empty() {
-            ui.label(tr(
-                "No versions available. Use File → Save Version... to create one.",
-            ));
-            *close = super::widgets::tool_text(ui, config, "Close").clicked();
+            let why = "The program saves one when a session opens and closes. Use File → Save Version... to add your own.";
+            super::dialogs::nothing_yet(ui, config, "history", "No versions available", why, "");
             return;
         }
         let width = ui.available_width();
@@ -457,20 +436,22 @@ impl Timeline {
                     .show(&mut pane, |ui| self.details(ui, config, buffers));
             }
         }
-        let message = self
-            .error
-            .as_deref()
-            .unwrap_or("Restore backs up files and unsaved edits. Other files stay in place.");
-        let mut text = egui::RichText::new(message);
+        let message = &self.error.as_deref().map_or_else(
+            || tr("The current files are saved as a version before a restore.").to_owned(),
+            |e| tr_message(e),
+        );
+        let mut text = egui::RichText::new(message).color(ui.visuals().weak_text_color());
         if self.error.is_some() {
             text = text.color(ui.visuals().error_fg_color);
         }
         ui.add(egui::Label::new(text).truncate())
             .on_hover_text(message);
+        let size = egui::vec2(ui.available_width(), super::widgets::row_height(ui));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
         let actions = ui
-            .horizontal_wrapped(|ui| {
+            .allocate_ui_with_layout(size, layout, |ui| {
                 if !self.versions[self.selected].files.is_empty()
-                    && super::widgets::tool_text(ui, config, "Restore Full Snapshot").clicked()
+                    && super::widgets::primary(ui, config, "Restore Full Snapshot").clicked()
                 {
                     *restore = Some(true);
                 }
@@ -630,7 +611,7 @@ mod tests {
         let version = h
             .snapshot(Trigger::Checkpoint, Some("label".into()), false)
             .unwrap();
-        assert_eq!(badge(&version), "Checkpoint");
+        assert_eq!(badge(&version), "Saved version");
         assert!(version.pinned);
         let mut timeline = Timeline::open(dir.path()).unwrap();
         let ctx = egui::Context::default();

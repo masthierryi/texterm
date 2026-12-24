@@ -462,7 +462,7 @@ impl Texterm {
             return;
         };
 
-        let decision = modal_shell(
+        let decision = must_answer(
             ctx,
             &self.config,
             "recovery",
@@ -698,7 +698,6 @@ impl Texterm {
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
         let id = Id::new("cheatsheets");
         let mut switch = None;
-        let mut dismiss = false;
         let modal = ui::help_modals::modal(id)
             .frame(
                 ui::styles::active(&self.config)
@@ -708,20 +707,7 @@ impl Texterm {
                 ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
                 {
                     let palette = crate::theme::palette(&self.config);
-                    ui.horizontal(|ui| {
-                        ui.heading(&self.strings.cheatsheets);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (_, close) =
-                                ui.allocate_exact_size(vec2(17., 17.), egui::Sense::click());
-                            ui::widgets::marker(
-                                ui.painter(),
-                                &close,
-                                &self.config,
-                                ui::widgets::Marker::Close,
-                            );
-                            dismiss = close.on_hover_text(&self.strings.close).clicked();
-                        });
-                    });
+                    ui::dialogs::modal_head(ui, &self.config, &self.strings.cheatsheets, |_| ());
                     ui::widgets::tab_bar(ui, palette, |ui| {
                         for (tab, label) in [
                             (Action::SnippetRef, &self.strings.snippets_tab),
@@ -768,7 +754,7 @@ impl Texterm {
         if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
-        } else if dismiss || modal.should_close() {
+        } else if modal.should_close() {
             self.info = None;
             ui::help_modals::forget_search(ctx);
             self.focus_editor = !self.restore_pdf_focus;
@@ -936,7 +922,7 @@ impl Texterm {
                 ui.label(tr("Pin a checkpoint of the project files saved on disk."));
             });
             let input = ui.add(
-                egui::TextEdit::singleline(label)
+                ui::widgets::field(ui, label)
                     .id(Id::new("version_label"))
                     .hint_text(tr("Optional label")),
             );

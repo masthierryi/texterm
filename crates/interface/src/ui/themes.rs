@@ -92,7 +92,7 @@ impl Selector {
             .show(ctx, |ui| {
                 ui.set_width((c.ui_font_size * 32.).min(ctx.content_rect().width() - 40.));
                 let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    widgets::field(ui, &mut self.query)
                         .id("theme_query".into())
                         .hint_text(tr("Search themes"))
                         .desired_width(f32::INFINITY),
@@ -246,7 +246,7 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         _ => 0,
     };
     let look = c.clone();
-    let names = ["Light", "Dark", "As the system"];
+    let names = [("Light", ""), ("Dark", ""), ("As the system", "")];
     let height = widgets::row_height(ui);
     if let Some(index) = super::shell::segmented(ui, &look, "theme_mode", &names, mode, height) {
         if index == 2 {
