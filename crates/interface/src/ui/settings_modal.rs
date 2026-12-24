@@ -24,12 +24,59 @@ fn query(ui: &Ui) -> String {
         .unwrap_or_default()
 }
 
+/// Uma busca que nada encontra e anota o nome de cada ajuste por onde passa.
+const LISTING: &str = "\u{0}";
+
+/// O nome de todos os ajustes, para a paleta de comandos. Percorre as páginas
+/// sem tela, com a mesma função que as desenha: um ajuste novo aparece na
+/// paleta sem ninguém cadastrar.
+pub fn labels(c: &Config, s: &Strings) -> Vec<String> {
+    let ctx = Context::default();
+    let mut c = c.clone();
+    ctx.data_mut(|d| d.insert_temp(Id::new(QUERY), LISTING.to_owned()));
+    ctx.run_ui(Default::default(), |ui| {
+        general(ui, &mut c, s, &mut None);
+        editor(ui, &mut c, s);
+        appearance(ui, &mut c, s, &mut None);
+        layout_page::show(ui, &mut c);
+        if c.has(Module::Latex) {
+            latex(ui, &mut c, s);
+        }
+        typst_and_markdown(ui, &mut c);
+        if c.has(Module::Pdf) {
+            pdf(ui, &mut c, s);
+        }
+    })
+    .textures_delta
+    .clear();
+    let found = ctx.data_mut(|d| d.remove_temp::<Vec<String>>(Id::new(LISTING)));
+    let mut names = found.unwrap_or_default();
+    names.retain(|name| !name.starts_with('['));
+    let mut known = std::collections::HashSet::new();
+    names.retain(|name| known.insert(name.clone()));
+    names
+}
+
+/// Abre a janela já com este ajuste procurado.
+pub fn look_for(ctx: &Context, label: &str) {
+    let id = Id::new("settings_search_text");
+    ctx.data_mut(|d| d.insert_temp(id, label.to_owned()));
+}
+
 /// Whether a setting labelled `label` passes the search filter. While searching,
 /// the first match of a section prints that section's heading.
 fn visible(ui: &mut Ui, label: &str) -> bool {
     let q = query(ui);
     if q.is_empty() {
         return true;
+    }
+    if q == LISTING {
+        let label = tr(label).to_owned();
+        ui.data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<String>>(Id::new(LISTING))
+                .push(label)
+        });
+        return false;
     }
     let hit = [label, tr(label)]
         .iter()
@@ -47,8 +94,9 @@ fn advanced(ui: &Ui, c: &Config) -> bool {
 
 fn heading(ui: &mut Ui, title: &str) {
     ui.add_space(6.);
-    let color = ui.visuals().selection.stroke.color;
-    ui.label(egui::RichText::new(tr(title)).strong().color(color));
+    let color = super::widgets::active_style(ui).1.muted;
+    let title = egui::RichText::new(tr(title)).small().color(color);
+    ui.label(title);
     ui.add_space(2.);
 }
 
@@ -116,7 +164,7 @@ fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
             egui::vec2(label_w, ui.spacing().interact_size.y),
-            egui::Layout::top_down(egui::Align::Min),
+            egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_width(label_w);
                 ui.add(egui::Label::new(label).wrap());
@@ -148,32 +196,10 @@ fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     }
 }
 
-/// Dense checkbox groups in two columns.
 fn toggles(ui: &mut Ui, items: Vec<(&str, &mut bool)>) {
-    let shown: Vec<_> = items
-        .into_iter()
-        .filter(|(label, _)| visible(ui, label))
-        .collect();
-    if shown.is_empty() {
-        return;
+    for (label, value) in items {
+        toggle(ui, label, value);
     }
-    if ui.available_width() < 460. {
-        for (label, value) in shown {
-            super::widgets::toggle(ui, label, value);
-        }
-        return;
-    }
-    let half = shown.len().div_ceil(2);
-    let mut shown = shown;
-    let right = shown.split_off(half);
-    ui.columns(2, |cols| {
-        for (label, value) in shown {
-            super::widgets::toggle(&mut cols[0], label, value);
-        }
-        for (label, value) in right {
-            super::widgets::toggle(&mut cols[1], label, value);
-        }
-    });
 }
 
 fn slider<T: egui::emath::Numeric>(
@@ -185,8 +211,8 @@ fn slider<T: egui::emath::Numeric>(
     let numeric_w = (ui.text_style_height(&egui::TextStyle::Button) * 3.).min(control_w * 0.55);
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|ui| {
-        ui.spacing_mut().slider_width = control_w - numeric_w - ui.spacing().item_spacing.x;
-        let track = ui.add(egui::Slider::new(value, range.clone()).show_value(false));
+        let track_w = control_w - numeric_w - ui.spacing().item_spacing.x;
+        let track = super::widgets::slider(ui, value, range.clone(), track_w);
         let number = ui.add_sized(
             [numeric_w, height],
             egui::DragValue::new(value)
@@ -446,7 +472,9 @@ fn theme_color(
                 *value = Some(rgba);
                 follow = false;
             }
-            if ui.checkbox(&mut follow, &s.follow_theme).changed() {
+            let was = follow;
+            super::widgets::toggle(ui, &s.follow_theme, &mut follow);
+            if follow != was {
                 *value = (!follow).then_some(rgba);
             }
         });
@@ -535,7 +563,7 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
         toggle(ui, &s.ai_inline, &mut c.ghost_text_enabled);
         if c.ghost_text_enabled {
             ui.weak(tr(
-                "Tab takes the suggestion, Ctrl+Right takes one word and Esc closes it",
+                "Tab accepts the suggestion, Ctrl+Right accepts one word, Esc dismisses it",
             ));
         }
         toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
@@ -863,7 +891,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     card(ui, &p, "Settings", |ui| {
         toggle(ui, "Show advanced settings", &mut c.advanced_settings);
         if visible(ui, "Show advanced settings") {
-            ui.weak(tr("For every tab of this window."));
+            ui.weak(tr("Applies to every page of the settings."));
         }
     });
     card(ui, &p, &s.file_menu, |ui| {
@@ -1114,7 +1142,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             |i| match super::styles::look(&items[i].0) {
                 Some(look) => tr(look.about).into(),
                 None if items[i].0 == super::styles::TUI => {
-                    tr("Square borders and compact monospace controls").into()
+                    tr("Terminal grid with monospace text").into()
                 }
                 None => message("Apply the {style} interface style.", "style", items[i].1),
             },
@@ -1708,7 +1736,12 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
             if visible(ui, "Typst program") {
                 typst_program(ui, c);
             }
-            text_row(ui, "Typst program", &mut c.typst_program, "Found by itself");
+            text_row(
+                ui,
+                "Typst program",
+                &mut c.typst_program,
+                "Detected automatically",
+            );
             text_row(
                 ui,
                 "Fonts folder (--font-path)",
@@ -1735,7 +1768,7 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
             );
             text_row(ui, "Features (--features)", &mut c.typst_features, "None");
             if query(ui).is_empty() {
-                ui.weak(tr("Typst has no fast mode here: with compiling on save, its own PDF is the preview."));
+                ui.weak(tr("Fast Mode is not available for Typst; with compilation on save, its PDF serves as the preview."));
             }
         });
     }
@@ -1750,24 +1783,19 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
             ui,
             "Pandoc program",
             &mut c.pandoc_program,
-            "Found by itself",
+            "Detected automatically",
         );
         let mut engines = vec![("auto", tr("Automatic"))];
         engines.extend(markup::ENGINES.map(|engine| (engine, engine)));
-        choice(ui, "What writes the PDF", &mut c.markdown_engine, &engines);
+        choice(ui, "PDF engine", &mut c.markdown_engine, &engines);
         choice(
             ui,
             "Style of the document",
             &mut c.markdown_style,
             &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
         );
-        text_row(
-            ui,
-            "Your own style file",
-            &mut c.markdown_style_file,
-            "None",
-        );
-        if visible(ui, "Your own style file") {
+        text_row(ui, "Custom style file", &mut c.markdown_style_file, "None");
+        if visible(ui, "Custom style file") {
             let engine = match c.markdown_engine.as_str() {
                 "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
                 engine => engine,
@@ -1777,7 +1805,7 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                     Backend::Typst => "This engine is Typst: it reads a .typ file with set and show rules. CSS works only with weasyprint and wkhtmltopdf.",
                     Backend::Html => "This engine reads HTML: use a .css file.",
                 }));
-            ui.weak(tr("A .yaml file with settings of Pandoc works with all of them, and the header of the document wins over everything."));
+            ui.weak(tr("A .yaml file with Pandoc settings is accepted by every engine. The document header takes precedence."));
         }
     });
 }
@@ -1863,7 +1891,7 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                                 ui.add_enabled_ui(!*follow, |ui| {
                                     ui.color_edit_button_srgba_unmultiplied(color);
                                 });
-                                ui.checkbox(follow, &s.match_theme);
+                                super::widgets::toggle(ui, &s.match_theme, follow);
                             });
                         })
                     });
@@ -1890,26 +1918,23 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// VS Code-style category rail; returns the clicked category.
-fn rail(ui: &mut Ui, c: &Config, tabs: &[(Tab, &str)], tab: Tab, searching: bool) -> Option<Tab> {
-    let p = theme::palette(c);
-    let mut clicked = None;
-    for (own, label) in tabs {
-        let active = *own == tab && !searching;
-        let response = super::widgets::row(ui, label, "", None);
-        if active {
-            let r = response.rect;
-            let radius = super::styles::active(c).button_radius(c).min(4);
-            ui.painter()
-                .rect_filled(r, radius, p.accent.gamma_multiply(0.14));
-            ui.painter()
-                .vline(r.left() + 1., r.y_range(), (2., p.accent));
-        }
-        if response.clicked() {
-            clicked = Some(*own);
-        }
-    }
-    clicked
+/// O campo de busca no alto da coluna. Devolve o que se procura, em minúsculas.
+fn search_field(ui: &mut Ui, s: &Strings) -> String {
+    let id = Id::new("settings_search_text");
+    let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    ui.add(
+        egui::TextEdit::singleline(&mut search)
+            .id("settings_search".into())
+            .hint_text(&s.settings_search)
+            .margin(egui::vec2(10., 6.))
+            .desired_width(f32::INFINITY),
+    );
+    let q = search.trim().to_lowercase();
+    ui.data_mut(|d| {
+        d.insert_temp(id, search);
+        d.insert_temp(Id::new(QUERY), q.clone());
+    });
+    q
 }
 
 /// As abas. As de um módulo que dorme não aparecem.
@@ -1930,25 +1955,31 @@ pub enum Tab {
     Collaboration,
 }
 
-fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'a str)> {
+/// Cada aba: o ícone, o nome e se o módulo dela está acordado.
+fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
     let has_markup = c.has(Module::Typst) || c.has(Module::MarkdownPdf);
     let all = [
-        (Tab::General, s.general.as_str(), true),
-        (Tab::Modules, "Modules", true),
-        (Tab::Editor, &s.editor_tab, true),
-        (Tab::Appearance, &s.appearance_tab, true),
-        (Tab::Layout, "Layout", true),
-        (Tab::Compilation, &s.compile_tab, true),
-        (Tab::Latex, "LaTeX", c.has(Module::Latex)),
-        (Tab::Markup, "Typst and Markdown", has_markup),
-        (Tab::Pdf, &s.pdf_viewer_tab, c.has(Module::Pdf)),
-        (Tab::Git, "Git", c.has(Module::Git)),
-        (Tab::Ai, &s.ai_assistant, c.has(Module::Ai)),
-        (Tab::Collaboration, "Collaboration", c.has(Module::Collab)),
+        (Tab::General, "sliders", s.general.as_str(), true),
+        (Tab::Modules, "modules", "Modules", true),
+        (Tab::Editor, "code", &s.editor_tab, true),
+        (Tab::Appearance, "palette", &s.appearance_tab, true),
+        (Tab::Layout, "panel_left", "Layout", true),
+        (Tab::Compilation, "play", &s.compile_tab, true),
+        (Tab::Latex, "tex", "LaTeX", c.has(Module::Latex)),
+        (Tab::Markup, "markdown", "Typst and Markdown", has_markup),
+        (Tab::Pdf, "pdf", &s.pdf_viewer_tab, c.has(Module::Pdf)),
+        (Tab::Git, "branch", "Git", c.has(Module::Git)),
+        (Tab::Ai, "ai", &s.ai_assistant, c.has(Module::Ai)),
+        (
+            Tab::Collaboration,
+            "people",
+            "Collaboration",
+            c.has(Module::Collab),
+        ),
     ];
     all.into_iter()
         .filter(|(.., on)| *on)
-        .map(|(tab, name, _)| (tab, name))
+        .map(|(tab, icon, name, _)| (tab, icon, name))
         .collect()
 }
 
@@ -1964,135 +1995,144 @@ pub fn show(
     let mut result = None;
     let available_rect = ctx.content_rect();
     let p = theme::palette(c);
-    let frame = super::styles::active(c).modal_frame(&ctx.global_style(), p);
-    let height = (available_rect.height() - 32. - frame.total_margin().sum().y).max(0.);
+    let style = super::styles::active(c);
+    let has_shell = style.has_shell();
+    let mut frame = style.modal_frame(&ctx.global_style(), p);
+    let margin = if has_shell { 24. } else { 0. };
+    if has_shell {
+        // A coluna das abas vai até a borda da janela.
+        frame.inner_margin = egui::Margin::ZERO;
+    }
+    let room = available_rect.size() - frame.total_margin().sum() - egui::vec2(32., 32.);
+    let size = room.min(if has_shell {
+        egui::vec2(920., (room.y * 0.8).max(720.))
+    } else {
+        egui::vec2(760., f32::INFINITY)
+    });
+    let size = size.max(egui::Vec2::ZERO);
     let modal = egui::Modal::new("settings".into())
         .area(egui::Modal::default_area("settings".into()).fade_in(false))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_max_height(height);
-            let width =
-                (available_rect.width() - 32. - frame.total_margin().sum().x).clamp(0., 760.);
-            ui.set_width(width);
-            let has_shell = super::styles::active(c).has_shell();
+            ui.set_max_height(size.y);
+            ui.set_width(size.x);
             ui.visuals_mut().weak_text_color = Some(if has_shell { p.soft } else { p.muted });
-            if let Some((rest, hover)) = super::styles::active(c).field_stroke(p) {
-                // Search box, text inputs, number fields and dropdowns.
-                let w = &mut ui.visuals_mut().widgets;
-                w.inactive.bg_stroke = rest;
-                w.hovered.bg_stroke = hover;
-            }
-            let mut search = ui
-                .data(|d| d.get_temp::<String>(Id::new("settings_search_text")))
-                .unwrap_or_default();
-            ui.add(
-                egui::TextEdit::singleline(&mut search)
-                    .id_salt("settings_search")
-                    .hint_text(&s.settings_search)
-                    .margin(egui::vec2(8., 5.))
-                    .desired_width(f32::INFINITY),
-            );
-            let q = search.trim().to_lowercase();
-            ui.data_mut(|d| {
-                d.insert_temp(Id::new("settings_search_text"), search);
-                d.insert_temp(Id::new(QUERY), q.clone());
-            });
-            let searching = !q.is_empty();
-            let row = super::styles::active(c).row_height(c);
-            let footer = row.ceil() + ui.spacing().item_spacing.y;
-            let body_height = (ui.available_height() - footer).max(0.);
             let tabs = tabs(c, s);
-            if tabs.iter().all(|(own, _)| own != tab) {
+            if tabs.iter().all(|(own, ..)| own != tab) {
                 *tab = Tab::Modules;
             }
-            // Sized from the widest rendered category so no name is clipped.
-            let rail_width = (super::widgets::rows_width(ui, tabs.iter().map(|(_, name)| *name))
-                + 8.)
-                .min(ui.available_width() * 0.45);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(rail_width, body_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(rail_width);
-                        egui::ScrollArea::vertical()
-                            .id_salt("settings_rail")
-                            .max_height(body_height)
-                            .show(ui, |ui| {
-                                if let Some(index) = rail(ui, c, &tabs, *tab, searching) {
-                                    *tab = index;
-                                    ui.data_mut(|d| {
-                                        d.remove_temp::<String>(Id::new("settings_search_text"))
-                                    });
-                                }
-                            });
-                    },
-                );
-                let x = ui.cursor().left() - ui.spacing().item_spacing.x * 0.5;
-                ui.painter().vline(
-                    x,
-                    ui.min_rect().top()..=ui.min_rect().top() + body_height,
-                    (1., p.border),
-                );
-                ui.vertical(|ui| {
-                    let width = ui.available_width();
-                    ui.set_width(width);
-                    super::widgets::hover_scrollbar(ui, c.scrollbar_width);
-                    let scroll_id = Id::new(("settings_offset", *tab, searching));
-                    let offset = ui
-                        .data(|d| d.get_temp::<f32>(scroll_id))
-                        .unwrap_or_default();
-                    let body = egui::ScrollArea::vertical()
-                        .vertical_scroll_offset(offset)
-                        .id_salt(("settings_body", *tab, searching))
-                        .min_scrolled_height(0.)
-                        .max_height(body_height)
-                        .auto_shrink([false, false])
+            let (whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let names = tabs.iter().map(|(.., name)| *name);
+            let rail_width = (super::widgets::rows_width(ui, names) + 28.)
+                .max(if has_shell { 212. } else { 150. })
+                .min(size.x * 0.4);
+            let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
+            if has_shell {
+                let radius = frame.corner_radius;
+                let radius = egui::CornerRadius {
+                    ne: 0,
+                    se: 0,
+                    ..radius
+                };
+                ui.painter().rect_filled(rail, radius, p.frame);
+            }
+            ui.painter()
+                .vline(rail.right(), rail.y_range(), (1., p.border));
+            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+            let pad = if has_shell { 12. } else { 0. };
+            let column = rail
+                .shrink2(egui::vec2(pad, pad))
+                .with_max_x(rail.right() - pad.max(6.));
+            let q = ui
+                .scope_builder(inside(column), |ui| {
+                    let q = search_field(ui, s);
+                    ui.add_space(8.);
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings_rail")
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width().min(width));
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            if !searching && *tab != Tab::Collaboration {
-                                ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
-                            }
-                            for (page, _) in tabs.iter().filter(|(own, _)| searching || own == tab)
-                            {
-                                match page {
-                                    Tab::General => general(ui, c, s, &mut result),
-                                    Tab::Modules => modules_page::show(ui, c),
-                                    Tab::Editor => editor(ui, c, s),
-                                    Tab::Appearance => appearance(ui, c, s, &mut result),
-                                    Tab::Layout => layout_page::show(ui, c),
-                                    Tab::Compilation => compilation(ui, ctx, c, s, &mut result),
-                                    Tab::Latex => latex(ui, c, s),
-                                    Tab::Markup => typst_and_markdown(ui, c),
-                                    Tab::Pdf => pdf(ui, c, s),
-                                    Tab::Git => git_settings(ui, c, collab),
-                                    Tab::Ai => integrations(ui, c, s, models),
-                                    Tab::Collaboration => collaboration(ui, c, collab, &mut result),
+                            ui.spacing_mut().item_spacing.y = if has_shell { 4. } else { 0. };
+                            for (own, icon, name) in &tabs {
+                                let is_on = own == tab && q.is_empty();
+                                if super::shell::nav_row(ui, c, icon, name, is_on).clicked() {
+                                    *tab = *own;
+                                    let text = Id::new("settings_search_text");
+                                    ui.data_mut(|d| d.remove_temp::<String>(text));
                                 }
                             }
                         });
-                    ui.data_mut(|d| d.insert_temp(scroll_id, body.state.offset.y));
-                });
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !valid_port(ctx, c) {
-                    ui.colored_label(ui.visuals().error_fg_color, "Check Collaboration port");
-                } else if !c.valid_width() {
-                    ui.label(&s.width_error);
+                    q
+                })
+                .inner;
+            let searching = !q.is_empty();
+            let left = if has_shell { margin + 4. } else { 10. };
+            let page = egui::Rect::from_min_max(
+                page.min + egui::vec2(left, margin),
+                page.max - egui::vec2(margin, margin * 0.75),
+            );
+            let row = style.row_height(c);
+            let footer = row.ceil() + if has_shell { 14. } else { 6. };
+            let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
+            ui.scope_builder(inside(body), |ui| {
+                if has_shell {
+                    let name = tabs.iter().find(|(own, ..)| own == tab);
+                    let name = name.map_or("", |(.., name)| *name);
+                    let title = if searching { "Search results" } else { name };
+                    let font = super::fonts::strong(ui.ctx(), c.ui_font_size * 22. / 13.);
+                    ui.label(egui::RichText::new(tr(title)).font(font));
+                    ui.add_space(2.);
                 }
-                if ui
-                    .add_enabled_ui(c.valid_width() && valid_port(ctx, c), |ui| {
-                        super::widgets::primary(ui, c, &s.save)
-                    })
-                    .inner
-                    .clicked()
-                    || (shortcut && c.valid_width() && valid_port(ctx, c))
-                {
+                let width = ui.available_width();
+                super::widgets::hover_scrollbar(ui, c.scrollbar_width);
+                let scroll_id = Id::new(("settings_offset", *tab, searching));
+                let offset = ui
+                    .data(|d| d.get_temp::<f32>(scroll_id))
+                    .unwrap_or_default();
+                let scrolled = egui::ScrollArea::vertical()
+                    .vertical_scroll_offset(offset)
+                    .id_salt(("settings_body", *tab, searching))
+                    .min_scrolled_height(0.)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width().min(width));
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                        if !searching && *tab != Tab::Collaboration {
+                            ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
+                        }
+                        for (page, ..) in tabs.iter().filter(|(own, ..)| searching || own == tab) {
+                            match page {
+                                Tab::General => general(ui, c, s, &mut result),
+                                Tab::Modules => modules_page::show(ui, c),
+                                Tab::Editor => editor(ui, c, s),
+                                Tab::Appearance => appearance(ui, c, s, &mut result),
+                                Tab::Layout => layout_page::show(ui, c),
+                                Tab::Compilation => compilation(ui, ctx, c, s, &mut result),
+                                Tab::Latex => latex(ui, c, s),
+                                Tab::Markup => typst_and_markdown(ui, c),
+                                Tab::Pdf => pdf(ui, c, s),
+                                Tab::Git => git_settings(ui, c, collab),
+                                Tab::Ai => integrations(ui, c, s, models),
+                                Tab::Collaboration => collaboration(ui, c, collab, &mut result),
+                            }
+                        }
+                    });
+                ui.data_mut(|d| d.insert_temp(scroll_id, scrolled.state.offset.y));
+            });
+            let bottom = egui::Layout::right_to_left(egui::Align::Max);
+            ui.scope_builder(inside(foot).layout(bottom), |ui| {
+                let is_port_valid = valid_port(ctx, c);
+                let can_save = c.valid_width() && is_port_valid;
+                let save =
+                    ui.add_enabled_ui(can_save, |ui| super::widgets::primary(ui, c, &s.save));
+                if save.inner.clicked() || (shortcut && can_save) {
                     result = Some(SettingsAction::Save)
                 }
                 if super::widgets::tool_text(ui, c, &s.cancel).clicked() {
                     result = Some(SettingsAction::Cancel)
+                }
+                if !is_port_valid {
+                    ui.colored_label(ui.visuals().error_fg_color, "Check Collaboration port");
+                } else if !c.valid_width() {
+                    ui.label(&s.width_error);
                 }
             });
         });
@@ -2133,6 +2173,32 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
         theme::choose(c, &chosen);
     }
 }
+/// A pasta do primeiro motor de TeX encontrado, conforme a distribuição.
+pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
+    let folders = if c.tex_distribution == "Custom" {
+        vec![c.tex_custom_bin_dir.trim().into()]
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect()
+    };
+    let is_program = |path: &std::path::Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let data = path.metadata();
+            data.is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        path.is_file()
+    };
+    folders.into_iter().find(|folder| {
+        let engines = ["lualatex", "pdflatex", "xelatex", "tectonic"];
+        !folder.as_os_str().is_empty()
+            && engines.iter().any(|name| {
+                is_program(&folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+            })
+    })
+}
+
 /// Which TeX programs compile, and where they are.
 pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     choice(

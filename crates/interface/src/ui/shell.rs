@@ -1,78 +1,106 @@
-//! What is around the panes in the graphical style: the parts of the main
-//! toolbar, of the bars of tool window buttons and of the status bar.
-use super::{fonts, icons, styles::graphic::hover_fill, widgets};
-use crate::{config::Config, editor::keymap::Action, theme};
-use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Ui, pos2, vec2};
-
-const ICON: f32 = 16.;
+//! O que fica em volta dos painéis na interface gráfica: as peças da barra de
+//! cima, das barras de ícones dos lados e da linha de estado.
+//!
+//! São funções que recebem um `Ui` e desenham uma peça com as medidas do padrão
+//! (`unit`: barra 52, botão 32, ícone 18). Nenhuma guarda estado: quem chama
+//! diz o que está ligado e recebe a `Response` ou a escolha.
+use super::{
+    fonts,
+    icons::{self, SIZE},
+    styles::{
+        ButtonKind,
+        graphic::{hover_fill, press_fill, unit},
+    },
+    widgets,
+};
+use crate::{config::Config, editor::keymap::Action, i18n::tr, theme};
+use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, StrokeKind, Ui, pos2, vec2};
 
 pub fn toolbar_height(c: &Config) -> f32 {
-    (c.ui_font_size * 3.).round().max(36.)
+    unit(c, 52.)
 }
 
 /// Width of the bars at the sides.
 pub fn side_width(c: &Config) -> f32 {
-    toolbar_height(c)
+    unit(c, 48.)
 }
 
+/// O lado de um botão de ícone e a altura do que fica na barra de cima.
 fn button_size(c: &Config) -> f32 {
-    (toolbar_height(c) * 0.75).round()
+    unit(c, 32.)
 }
 
 /// A square button with an icon. `lit` says that what it opens is open.
 pub fn icon_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     let size = button_size(c).min(ui.available_height().max(22.));
-    tinted_button(ui, c, icon, tip, lit, size, None)
+    square_button(ui, c, icon, tip, lit, size)
 }
 
-fn tinted_button(
-    ui: &mut Ui,
-    c: &Config,
-    icon: &str,
-    tip: &str,
-    lit: bool,
-    size: f32,
-    tint: Option<Color32>,
-) -> Response {
+fn square_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool, size: f32) -> Response {
     let p = theme::palette(c);
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let is_hot = response.hovered() || response.has_focus();
     if lit || is_hot {
-        let fill = if lit {
-            p.accent.gamma_multiply(0.24)
-        } else {
-            hover_fill(p)
-        };
-        ui.painter().rect_filled(rect, 7., fill);
+        let fill = if lit { press_fill(p) } else { hover_fill(p) };
+        ui.painter().rect_filled(rect, 6., fill);
     }
-    let color = tint.unwrap_or(if lit || is_hot { p.fg } else { p.soft });
+    let color = if lit || is_hot { p.fg } else { p.soft };
     let color = if ui.is_enabled() {
         color
     } else {
         color.gamma_multiply(0.4)
     };
-    icons::paint(ui.painter(), rect, icon, ICON, color);
+    icons::paint(ui.painter(), rect, icon, SIZE.min(size - 6.), color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
 }
 
-/// The button that runs or stops the compiler.
-pub fn run_button(ui: &mut Ui, c: &Config, tip: &str, is_running: bool) -> Response {
+/// A ação principal da janela: a única pílula cheia da barra. Enquanto compila,
+/// ela para a compilação e diz isso.
+pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: bool) -> Response {
     let p = theme::palette(c);
-    let (icon, color) = if is_running {
-        ("stop", p.error)
+    let style = super::styles::active(c);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let kind = if is_running {
+        ButtonKind::Secondary
     } else {
-        ("play", p.success)
+        ButtonKind::Primary
     };
-    let button = tinted_button(ui, c, icon, tip, false, button_size(c), Some(color));
-    if is_running {
-        let spinner = Rect::from_center_size(button.rect.center(), vec2(24., 24.));
-        egui::Spinner::new()
-            .size(24.)
-            .color(color.gamma_multiply(0.7))
-            .paint_at(ui, spinner);
+    let ink = if is_running {
+        p.fg
+    } else {
+        style.button_text(p, kind)
+    };
+    let ink = if ui.is_enabled() {
+        ink
+    } else {
+        ink.gamma_multiply(0.45)
+    };
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    let inside = SIZE + 6. + text.size().x;
+    let size = vec2(inside + 30., button_size(c));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    if ui.is_enabled() || is_running {
+        style.paint_button(painter, rect, p, c, kind, response.hovered(), false);
+    } else {
+        let faded = p.accent.gamma_multiply(0.45);
+        painter.rect_filled(rect, rect.height() / 2., faded);
     }
-    button
+    let left = rect.center().x - inside / 2.;
+    let mark = Rect::from_center_size(pos2(left + SIZE / 2., rect.center().y), vec2(SIZE, SIZE));
+    if is_running {
+        egui::Spinner::new()
+            .size(15.)
+            .color(p.soft)
+            .paint_at(ui, mark.shrink(1.5));
+    } else {
+        icons::paint(painter, mark, "play", 15., ink);
+    }
+    let at = pos2(mark.right() + 6., rect.center().y - text.size().y / 2.);
+    ui.painter().galley(at, text, ink);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    response.on_hover_text(tip)
 }
 
 /// A name in the toolbar that opens a menu: project, branch, recipe.
@@ -88,62 +116,222 @@ pub fn name_button(
     let font = if is_title {
         fonts::strong(ui.ctx(), c.ui_font_size)
     } else {
-        egui::TextStyle::Button.resolve(ui.style())
+        egui::TextStyle::Body.resolve(ui.style())
     };
-    let before = if icon.is_some() { 28. } else { 8. };
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, p.fg);
-    let room = max_width.min(ui.available_width()) - before - 22.;
+    let ink = if is_title { p.fg } else { p.soft };
+    let before = if icon.is_some() { 32. } else { 10. };
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+    let room = max_width.min(ui.available_width()) - before - 24.;
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.));
     let galley = ui.painter().layout_job(job);
-    let size = vec2(before + galley.size().x + 22., button_size(c));
+    let size = vec2(before + galley.size().x + 24., button_size(c));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if response.hovered() || egui::Popup::is_id_open(ui.ctx(), response.id.with("popup")) {
-        ui.painter().rect_filled(rect, 7., hover_fill(p));
+        ui.painter().rect_filled(rect, 6., hover_fill(p));
     }
     if let Some(icon) = icon {
-        let place = Rect::from_center_size(rect.left_center() + vec2(16., 0.), vec2(16., 16.));
-        if icon == "project" {
-            project_badge(ui, place.expand(1.), text, p);
-        } else {
-            icons::paint(ui.painter(), place, icon, ICON, p.soft);
-        }
+        let place = Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(SIZE, SIZE));
+        icons::paint(ui.painter(), place, icon, SIZE, p.soft);
     }
     let at = rect.left_center() + vec2(before, -galley.size().y / 2.);
-    ui.painter().galley(at, galley, p.fg);
-    let arrow = Rect::from_center_size(rect.right_center() - vec2(12., 0.), vec2(12., 12.));
-    icons::paint(ui.painter(), arrow, "chevron", 12., p.soft);
+    ui.painter().galley(at, galley, ink);
+    let arrow = Rect::from_center_size(rect.right_center() - vec2(13., 0.), vec2(14., 14.));
+    icons::paint(ui.painter(), arrow, "down", 14., p.muted);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     response
 }
 
-/// A small square with the initial of the project, in a color of its own.
-fn project_badge(ui: &Ui, rect: Rect, name: &str, p: theme::Palette) {
-    let colors = [
-        p.accent,
-        p.keyword,
-        p.environment,
-        p.number,
-        p.string,
-        p.error,
-    ];
-    let sum = name
-        .chars()
-        .fold(7usize, |sum, c| sum * 31 % 9973 + c as usize);
-    let color = colors[sum % colors.len()].lerp_to_gamma(Color32::BLACK, 0.12);
-    ui.painter().rect_filled(rect, 5., color);
-    let initial = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('T');
-    let ink = if color.intensity() > 0.6 {
-        Color32::from_gray(20)
+/// Uma página de uma coluna de navegação: ícone e nome.
+pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) -> Response {
+    let p = theme::palette(c);
+    if super::styles::active(c).terminal_labels() {
+        let row = widgets::row(ui, label, "", None);
+        if is_on {
+            let fill = p.accent.gamma_multiply(0.14);
+            ui.painter().rect_filled(row.rect, 0., fill);
+            ui.painter()
+                .vline(row.rect.left() + 1., row.rect.y_range(), (2., p.accent));
+        }
+        return row;
+    }
+    let size = vec2(ui.available_width(), unit(c, 34.));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if is_on || response.hovered() || response.has_focus() {
+        let fill = if is_on { press_fill(p) } else { hover_fill(p) };
+        ui.painter().rect_filled(rect, 8., fill);
+    }
+    let place = Rect::from_center_size(rect.left_center() + vec2(20., 0.), vec2(SIZE, SIZE));
+    let ink = if is_on { p.fg } else { p.soft };
+    icons::paint(ui.painter(), place, icon, SIZE, ink);
+    let text = if is_on {
+        egui::TextStyle::Button
     } else {
-        Color32::WHITE
+        egui::TextStyle::Body
     };
+    let font = text.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple_singleline(tr(label).into(), font, p.fg);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 46.);
+    let galley = ui.painter().layout_job(job);
+    let at = rect.left_center() + vec2(38., -galley.size().y / 2.);
+    ui.painter().galley(at, galley, p.fg);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, tr(label))
+    });
+    response
+}
+
+/// A ação principal de uma página, da largura da coluna.
+pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
+    let p = theme::palette(c);
+    let style = super::styles::active(c);
+    let size = vec2(ui.available_width(), unit(c, 32.));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let kind = ButtonKind::Primary;
+    style.paint_button(ui.painter(), rect, p, c, kind, response.hovered(), false);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = style.button_label(tr(label));
+    let middle = egui::Align2::CENTER_CENTER;
     ui.painter().text(
         rect.center(),
-        egui::Align2::CENTER_CENTER,
-        initial.to_uppercase(),
-        fonts::strong(ui.ctx(), 11.),
-        ink,
+        middle,
+        text,
+        font,
+        style.button_text(p, kind),
     );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(label)));
+    response
+}
+
+/// O símbolo do programa, que abre o menu: `\t` desenhado com as peças da
+/// janela, um bloco de texto e o cursor azul depois dele.
+pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
+    let p = theme::palette(c);
+    let height = button_size(c);
+    let (rect, response) = ui.allocate_exact_size(vec2(height + 20., height), Sense::click());
+    if lit || response.hovered() {
+        let fill = if lit { press_fill(p) } else { hover_fill(p) };
+        ui.painter().rect_filled(rect, 6., fill);
+    }
+    symbol(ui.painter(), rect.left_center() + vec2(18., 0.), 22., p);
+    let arrow = Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(14., 14.));
+    icons::paint(ui.painter(), arrow, "down", 14., p.soft);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    response.on_hover_text(tip)
+}
+
+/// O símbolo do programa em volta de `center`: um T de duas hastes e, no lugar
+/// do ponto, o cursor de um terminal.
+pub fn symbol(painter: &egui::Painter, center: egui::Pos2, size: f32, p: theme::Palette) {
+    let at = |x: f32, y: f32| center + vec2(x - 0.5, y - 0.5) * size;
+    let bar = |x0: f32, y0: f32, x1: f32, y1: f32, color| {
+        painter.rect_filled(
+            Rect::from_min_max(at(x0, y0), at(x1, y1)),
+            size * 0.04,
+            color,
+        );
+    };
+    bar(0.06, 0.1, 0.94, 0.25, p.fg);
+    bar(0.3, 0.1, 0.46, 0.9, p.fg);
+    bar(0.6, 0.42, 0.88, 0.9, p.hot);
+}
+
+/// Opções lado a lado das quais uma vale: o trilho é um campo e a escolhida, uma
+/// peça clara que desliza. Devolve a nova, se mudou.
+pub fn segmented(
+    ui: &mut Ui,
+    c: &Config,
+    id: &str,
+    options: &[&str],
+    current: usize,
+    height: f32,
+) -> Option<usize> {
+    let p = theme::palette(c);
+    let [body, strong] = [egui::TextStyle::Body, egui::TextStyle::Button];
+    let measure = |text: &str| {
+        let font = strong.resolve(ui.style());
+        let galley = ui.painter().layout_no_wrap(tr(text).into(), font, p.fg);
+        galley.size().x + 32.
+    };
+    let widths: Vec<f32> = options.iter().map(|text| measure(text)).collect();
+    let total = widths.iter().sum::<f32>();
+    // Em um painel estreito as opções dividem o que há.
+    let shrink = (ui.available_width() / total).min(1.);
+    let (rect, _) = ui.allocate_exact_size(vec2(total * shrink, height), Sense::hover());
+    let (track, knob) = if p.is_dark() {
+        (p.bg, p.raised)
+    } else {
+        (p.raised, p.bg)
+    };
+    ui.painter().rect_filled(rect, 6., track);
+    let key = ui.id().with(id);
+    let start: f32 = widths[..current].iter().sum::<f32>() * shrink;
+    let ctx = ui.ctx();
+    let left = ctx.animate_value_with_time(key.with("x"), start, 0.12);
+    let wide = ctx.animate_value_with_time(key.with("w"), widths[current] * shrink, 0.12);
+    let place = Rect::from_min_size(rect.min + vec2(left, 0.), vec2(wide, height));
+    ui.painter().rect_filled(place.shrink(2.), 5., knob);
+    let mut chosen = None;
+    let mut x = rect.left();
+    for (i, text) in options.iter().enumerate() {
+        let width = widths[i] * shrink;
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, height));
+        x += width;
+        let response = ui.interact(cell, key.with(i), Sense::click());
+        let is_on = i == current;
+        let ink = if is_on || response.hovered() {
+            p.fg
+        } else {
+            p.soft
+        };
+        let font = if is_on { &strong } else { &body }.resolve(ui.style());
+        let mut job = egui::text::LayoutJob::simple_singleline(tr(text).into(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width - 8.);
+        let galley = ui.painter().layout_job(job);
+        ui.painter()
+            .galley(cell.center() - galley.size() / 2., galley, ink);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, tr(text))
+        });
+        if response.clicked() && !is_on {
+            chosen = Some(i);
+        }
+    }
+    chosen
+}
+
+/// O que parece um campo de busca e abre a paleta de comandos.
+pub fn search_box(ui: &mut Ui, c: &Config, width: f32, chord: &str, tip: &str) -> Response {
+    let p = theme::palette(c);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, button_size(c)), Sense::click());
+    let painter = ui.painter();
+    let line = if response.hovered() {
+        p.muted
+    } else {
+        p.border
+    };
+    painter.rect(rect, 6., p.bg, (1., line), StrokeKind::Inside);
+    let place = Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(SIZE, SIZE));
+    icons::paint(painter, place, "search", SIZE, p.soft);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let keys = painter.layout_no_wrap(chord.to_owned(), small, p.muted);
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let text = painter.layout_no_wrap(tr("Search").into(), body, p.muted);
+    let free = rect.width() - 34. - text.size().x - 12.;
+    let at = pos2(rect.left() + 34., rect.center().y - text.size().y / 2.);
+    painter.galley(at, text, p.muted);
+    if keys.size().x < free {
+        let at = rect.right_center() - vec2(12. + keys.size().x, keys.size().y / 2.);
+        painter.galley(at, keys, p.muted);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    response.on_hover_text(tip)
+}
+
+/// Um ponto no canto de um botão: há algo para ver ali.
+pub fn alert_dot(ui: &Ui, button: &Response, color: Color32, c: &Config) {
+    let at = button.rect.right_top() + vec2(-7., 7.);
+    ui.painter().circle_filled(at, 4.5, theme::palette(c).frame);
+    ui.painter().circle_filled(at, 3., color);
 }
 
 /// One button of a side bar.
@@ -189,16 +377,16 @@ pub fn side_bar(
     let mut chosen = None;
     let mut show = |ui: &mut Ui, tools: &mut dyn Iterator<Item = &Option<Tool>>| {
         ui.spacing_mut().item_spacing.y = 4.;
-        ui.add_space(4.);
+        ui.add_space(8.);
         for tool in tools {
             // Short windows show what fits.
             if ui.available_height() < button_size(c) {
                 break;
             }
             let Some(tool) = tool else {
-                let (line, _) = ui.allocate_exact_size(vec2(18., 5.), Sense::hover());
+                let (line, _) = ui.allocate_exact_size(vec2(18., 9.), Sense::hover());
                 ui.painter()
-                    .hline(line.x_range(), line.center().y, (1., p.border));
+                    .hline(line.x_range(), line.center().y, (1., p.strong));
                 continue;
             };
             let tip = tip(tool.action, tool.label);
@@ -213,9 +401,7 @@ pub fn side_bar(
                 continue;
             }
             if let Some(color) = tool.alert {
-                let at = button.rect.right_top() + vec2(-7., 7.);
-                ui.painter().circle_filled(at, 4.5, p.frame);
-                ui.painter().circle_filled(at, 3., color);
+                alert_dot(ui, &button, color, c);
             }
             if button.clicked() {
                 chosen = Some(tool.action);
@@ -246,8 +432,14 @@ pub fn pane_title<R>(
             .layout(Layout::right_to_left(Align::Center)),
     );
     inside.spacing_mut().item_spacing.x = 1.;
+    // O mesmo fio que passa sob as abas do editor, na mesma altura.
+    if super::styles::active(c).has_rules() {
+        let p = theme::palette(c);
+        ui.painter()
+            .hline(row.x_range(), row.bottom() - 0.5, (1., p.border));
+    }
     let result = buttons(&mut inside);
-    let font = fonts::strong(ui.ctx(), c.ui_font_size);
+    let font = fonts::medium(ui.ctx(), c.ui_font_size);
     let title = inside
         .with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add_space(6.);
@@ -263,22 +455,19 @@ pub fn pane_title<R>(
 }
 
 /// A small icon button in the title of a tool window.
-pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str) -> Response {
-    tinted_button(ui, c, icon, tip, false, 24., None)
+pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
+    square_button(ui, c, icon, tip, lit, unit(c, 28.))
 }
 
 /// `project > chapters > intro.tex`, where the last part is the one open.
 pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
     let p = theme::palette(c);
-    let font = FontId::new(
-        c.ui_font_size * 0.92,
-        egui::TextStyle::Body.resolve(ui.style()).family,
-    );
+    let font: FontId = egui::TextStyle::Small.resolve(ui.style());
     ui.spacing_mut().item_spacing.x = 1.;
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
             let (arrow, _) = ui.allocate_exact_size(vec2(12., 12.), Sense::hover());
-            icons::paint(ui.painter(), arrow, "crumb", 12., p.soft);
+            icons::paint(ui.painter(), arrow, "right", 12., p.soft);
         }
         let color = if i + 1 == parts.len() { p.fg } else { p.soft };
         let text = egui::RichText::new(part).font(font.clone()).color(color);
@@ -286,49 +475,26 @@ pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
     }
 }
 
-/// Errors and warnings, or a check when there are none.
-pub fn problem_counts(ui: &mut Ui, c: &Config, errors: usize, warnings: usize) -> Response {
+/// O estado do documento: um ponto da cor do que há e o texto.
+pub fn state_label(ui: &mut Ui, c: &Config, color: Color32, text: &str, tip: &str) -> Response {
     let p = theme::palette(c);
-    let font = FontId::new(
-        c.ui_font_size * 0.92,
-        egui::TextStyle::Body.resolve(ui.style()).family,
-    );
-    let mut parts = vec![];
-    if errors > 0 {
-        parts.push(("problems", p.error, errors.to_string()));
-    }
-    if warnings > 0 {
-        parts.push(("problems", p.warning, warnings.to_string()));
-    }
-    if parts.is_empty() {
-        parts.push(("check", p.success, String::new()));
-    }
-    let parts: Vec<_> = parts
-        .into_iter()
-        .map(|(icon, color, n)| {
-            (
-                icon,
-                color,
-                ui.painter().layout_no_wrap(n, font.clone(), p.fg),
-            )
-        })
-        .collect();
-    let width: f32 = parts.iter().map(|(_, _, n)| n.size().x + 21.).sum();
-    let height = widgets::row_height(ui) - 2.;
-    let (rect, response) = ui.allocate_exact_size(vec2(width + 8., height), Sense::click());
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, p.soft);
+    let room = (ui.available_width() - 30.).max(20.);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let galley = ui.painter().layout_job(job);
+    let size = vec2(galley.size().x + 24., ui.available_height());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 5., hover_fill(p));
+        let place = rect.shrink2(vec2(0., 3.));
+        ui.painter().rect_filled(place, 6., hover_fill(p));
     }
-    let mut x = rect.left() + 6.;
-    for (icon, color, number) in parts {
-        let place = Rect::from_center_size(pos2(x + 7., rect.center().y), vec2(14., 14.));
-        icons::paint(ui.painter(), place, icon, 14., color);
-        let width = number.size().x;
-        let at = pos2(x + 17., rect.center().y - number.size().y / 2.);
-        ui.painter().galley(at, number, p.fg);
-        x += width + 21.;
-    }
-    response
+    let dot = rect.left_center() + vec2(9.5, 0.);
+    ui.painter().circle_filled(dot, 3.5, color);
+    let at = rect.left_center() + vec2(18., -galley.size().y / 2.);
+    ui.painter().galley(at, galley, p.soft);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    response.on_hover_text(tip)
 }
 
 #[test]
@@ -355,12 +521,12 @@ fn side_bars_and_titles_fit_short_and_narrow_windows() {
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(room));
         let long = "Um título de painel muito comprido 🎨";
         let (title, _) = pane_title(&mut row, &c, long, |ui| {
-            title_button(ui, &c, "hide", "Hide");
-            title_button(ui, &c, "filter", "Filter");
+            title_button(ui, &c, "hide", "Hide", false);
+            title_button(ui, &c, "filter", "Filter", false);
         });
         assert!(title.rect.right() <= 230. - 50., "{:?}", title.rect);
 
-        let name = name_button(ui, &c, Some("project"), long, true, 120.);
+        let name = name_button(ui, &c, Some("folder"), long, true, 120.);
         assert!(name.rect.width() <= 121., "{:?}", name.rect);
     });
     out.textures_delta.clear();

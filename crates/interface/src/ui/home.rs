@@ -1,0 +1,1032 @@
+//! A tela inicial: projetos, documento novo, primeiros passos.
+//!
+//! Cobre a janela, e o projeto aberto continua atrás: voltar a ele não relê
+//! nada. À esquerda, as páginas; à direita, a escolhida. `Home` guarda o que a
+//! pessoa digitou enquanto a tela está aberta e nada mais; `show` desenha e
+//! devolve o que ela pediu (`Go`), que o programa executa.
+//!
+//! As capas (a primeira página do PDF de um projeto, ou `cover.png`) são lidas
+//! em outra thread, uma por vez, na ordem em que aparecem.
+use super::{
+    fonts, icons, settings_modal,
+    shell::{nav_row, segmented, symbol},
+    styles::{
+        self,
+        graphic::{hover_fill, unit},
+    },
+    tools::templates::{self, Template},
+    widgets,
+};
+use crate::{
+    calendar::ago,
+    config::Config,
+    editor::keymap::Action,
+    format::Format,
+    i18n::{Strings, tr},
+    keybinds::Bindings,
+    modules::Module,
+    recent::{self, Recent},
+    theme::{self, Palette},
+};
+use egui::{
+    Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, StrokeKind, Ui, UiBuilder, Vec2,
+    pos2, vec2,
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Projects,
+    New,
+    Start,
+}
+
+/// O que a pessoa pediu.
+pub enum Go {
+    Back,
+    Settings,
+    OpenFolder,
+    OpenFile,
+    Project(PathBuf),
+    Create(Template, PathBuf),
+}
+
+pub struct Home {
+    pub page: Page,
+    recent: Vec<Recent>,
+    filter: String,
+    templates: Vec<Template>,
+    chosen: usize,
+    /// Só os modelos deste formato.
+    format: Option<Format>,
+    name: String,
+    place: PathBuf,
+    error: String,
+    covers: Covers,
+}
+
+impl Home {
+    pub fn new(page: Page) -> Self {
+        let written = templates::install();
+        let mut home = Self {
+            page,
+            recent: recent::load(),
+            filter: String::new(),
+            templates: Template::all(),
+            chosen: 0,
+            format: None,
+            name: String::new(),
+            place: documents(),
+            error: written.err().map(|e| e.to_string()).unwrap_or_default(),
+            covers: Covers::default(),
+        };
+        home.name = home.free_name();
+        home
+    }
+
+    /// O primeiro "projeto-N" que ainda não existe no lugar escolhido.
+    fn free_name(&self) -> String {
+        let names = (1..).map(|n| format!("{}-{n}", tr("project")));
+        let mut free = names.filter(|name| !self.place.join(name).exists());
+        free.next().unwrap_or_default()
+    }
+
+    /// `has_work` diz se há um documento atrás da tela para onde voltar.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Config,
+        s: &Strings,
+        keys: &Bindings,
+        has_work: bool,
+    ) -> Option<Go> {
+        self.covers.collect(ctx);
+        let screen = ctx.content_rect();
+        let mut go = None;
+        egui::Area::new("home".into())
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (whole, back) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                // O alto da tela move a janela, como a barra de título.
+                let is_top = back
+                    .interact_pointer_pos()
+                    .is_some_and(|at| at.y < whole.top() + unit(c, 52.));
+                if is_top && back.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                let p = theme::palette(c);
+                let side = unit(c, 236.).min(whole.width() * 0.36);
+                let (left, right) = whole.split_left_right_at_x(whole.left() + side);
+                ui.painter().rect_filled(whole, 0., p.panel.to_opaque());
+                ui.painter().rect_filled(left, 0., p.frame.to_opaque());
+                ui.painter()
+                    .vline(left.right(), left.y_range(), (1., p.border));
+                let inside = UiBuilder::new().max_rect(left.shrink(12.));
+                go = ui
+                    .scope_builder(inside, |ui| self.side(ui, c, has_work))
+                    .inner;
+                let width = (right.width() - 64.).min(1020.);
+                let top = if whole.height() < 640. { 28. } else { 44. };
+                let page = Rect::from_min_size(
+                    pos2(right.center().x - width / 2., right.top() + top),
+                    vec2(width, right.height() - top - 16.),
+                );
+                let own = ui
+                    .scope_builder(UiBuilder::new().max_rect(page), |ui| match self.page {
+                        Page::Projects => self.projects(ui, c),
+                        Page::New => self.new_project(ui, c),
+                        Page::Start => {
+                            start(ui, c, s, keys);
+                            None
+                        }
+                    })
+                    .inner;
+                go = go.take().or(own);
+            });
+        let is_covered = ctx.memory(|m| m.top_modal_layer().is_some());
+        let is_free = !is_covered && !egui::Popup::is_any_open(ctx) && !ctx.text_edit_focused();
+        if has_work && is_free && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            go = Some(Go::Back);
+        }
+        go
+    }
+
+    /// O nome do programa, as páginas e, embaixo, a volta e o que há instalado.
+    fn side(&mut self, ui: &mut Ui, c: &Config, has_work: bool) -> Option<Go> {
+        let p = theme::palette(c);
+        let mut go = None;
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.), Sense::hover());
+        symbol(ui.painter(), head.left_center() + vec2(28., 2.), 32., p);
+        let at = head.left_center() + vec2(56., 0.);
+        let title = fonts::strong(ui.ctx(), c.ui_font_size * 17. / 13.);
+        ui.painter().text(
+            at + vec2(0., -8.),
+            Align2::LEFT_CENTER,
+            "texterm",
+            title,
+            p.fg,
+        );
+        let version = format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"));
+        let small = egui::TextStyle::Small.resolve(ui.style());
+        ui.painter().text(
+            at + vec2(0., 11.),
+            Align2::LEFT_CENTER,
+            version,
+            small,
+            p.muted,
+        );
+        ui.add_space(20.);
+        ui.spacing_mut().item_spacing.y = 4.;
+        for (page, icon, name) in [
+            (Page::Projects, "folder", "Projects"),
+            (Page::New, "plus", "New project"),
+            (Page::Start, "book", "Getting started"),
+        ] {
+            if nav_row(ui, c, icon, name, self.page == page).clicked() {
+                self.page = page;
+                self.error.clear();
+            }
+        }
+        if nav_row(ui, c, "settings", "Settings", false).clicked() {
+            go = Some(Go::Settings);
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            for (name, _) in programs(c).collect::<Vec<_>>().into_iter().rev() {
+                let is_there = found(ui, name, c).is_some();
+                let state = tr(if is_there { "available" } else { "not found" });
+                let line = RichText::new(format!("{name}: {state}")).small();
+                ui.label(line.color(p.muted));
+            }
+            ui.add_space(10.);
+            if has_work && widgets::tool_text(ui, c, "Back to the document").clicked() {
+                go = Some(Go::Back);
+            }
+        });
+        go
+    }
+
+    fn projects(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
+        let mut go = None;
+        headline(ui, c, "Projects");
+        if self.recent.is_empty() {
+            return self.first_time(ui, c);
+        }
+        ui.horizontal(|ui| {
+            let buttons = ["Open folder", "Open file"].map(|text| widgets::tool_width(ui, c, text));
+            let new = widgets::tool_width(ui, c, "New project");
+            let used = buttons.iter().sum::<f32>() + new + 4. * ui.spacing().item_spacing.x;
+            let field = egui::TextEdit::singleline(&mut self.filter)
+                .id_salt("home_filter")
+                .hint_text(tr("Filter by name or folder"))
+                .margin(vec2(10., 6.))
+                .desired_width((ui.available_width() - used - 20.).max(80.));
+            ui.add(field);
+            if widgets::tool_text(ui, c, "Open folder").clicked() {
+                go = Some(Go::OpenFolder);
+            }
+            if widgets::tool_text(ui, c, "Open file").clicked() {
+                go = Some(Go::OpenFile);
+            }
+            if widgets::primary(ui, c, "New project").clicked() {
+                self.page = Page::New;
+            }
+        });
+        ui.add_space(12.);
+        let wanted = self.filter.to_lowercase();
+        let mut removed = None;
+        let mut count = 0;
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.;
+                for own in &self.recent {
+                    let path = own.path.display().to_string();
+                    if !path.to_lowercase().contains(&wanted) {
+                        continue;
+                    }
+                    count += 1;
+                    match project_row(ui, c, own, &mut self.covers) {
+                        Some(Row::Open) => go = Some(Go::Project(own.path.clone())),
+                        Some(Row::Remove) => removed = Some(own.path.clone()),
+                        None => {}
+                    }
+                }
+                if count == 0 {
+                    ui.add_space(24.);
+                    ui.weak(tr("No project matches the filter."));
+                }
+            });
+        if let Some(path) = removed {
+            self.recent.retain(|own| own.path != path);
+            if let Err(error) = recent::remove(&path) {
+                self.error = error.to_string();
+            }
+        }
+        go
+    }
+
+    /// Sem nenhum projeto ainda: três caminhos, do tamanho da mão.
+    fn first_time(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
+        let p = theme::palette(c);
+        let mut go = None;
+        ui.weak(tr(
+            "Create a project from a template, or open an existing folder or file.",
+        ));
+        ui.add_space(24.);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.;
+            for (index, (icon, name)) in [
+                ("plus", "New project"),
+                ("folder", "Open folder"),
+                ("file", "Open file"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (rect, response) = ui.allocate_exact_size(vec2(148., 112.), Sense::click());
+                let radius = card_radius(c);
+                let fill = if response.hovered() {
+                    p.raised
+                } else {
+                    p.frame
+                };
+                ui.painter()
+                    .rect(rect, radius, fill, (1., p.border), StrokeKind::Inside);
+                let place = Rect::from_center_size(rect.center() - vec2(0., 14.), Vec2::splat(28.));
+                let color = if index == 0 { p.hot } else { p.fg };
+                icons::paint(ui.painter(), place, icon, 28., color);
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let at = rect.center_bottom() - vec2(0., 24.);
+                ui.painter()
+                    .text(at, Align2::CENTER_CENTER, tr(name), font, p.fg);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(name))
+                });
+                if response.clicked() {
+                    match index {
+                        0 => self.page = Page::New,
+                        1 => go = Some(Go::OpenFolder),
+                        _ => go = Some(Go::OpenFile),
+                    }
+                }
+            }
+        });
+        go
+    }
+
+    /// Os modelos à esquerda; à direita, o nome e o lugar do escolhido.
+    fn new_project(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
+        headline(ui, c, "New project");
+        let area = ui.available_rect_before_wrap();
+        let is_wide = area.width() > 700.;
+        let form = 292_f32.min(area.width());
+        let (grid, side) = if is_wide {
+            let edge = area.right() - form;
+            let (grid, side) = area.split_left_right_at_x(edge - 16.);
+            (grid.with_max_x(edge - 32.), side.with_min_x(edge))
+        } else {
+            let edge = area.bottom() - 250.;
+            area.split_top_bottom_at_y(edge)
+        };
+        let is_back = ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
+        if is_back {
+            // A pessoa pode ter mexido na pasta de modelos.
+            self.templates = Template::all();
+        }
+        let create = ui
+            .scope_builder(UiBuilder::new().max_rect(grid), |ui| self.gallery(ui, c))
+            .inner;
+        let accepted = ui
+            .scope_builder(UiBuilder::new().max_rect(side), |ui| self.form(ui, c))
+            .inner;
+        let template = self.templates.get(self.chosen)?;
+        if !create && !accepted {
+            return None;
+        }
+        let name = self.name.trim();
+        if name.is_empty() || name.contains(['/', '\\']) {
+            self.error = tr("Enter a project name without slashes.").into();
+            return None;
+        }
+        Some(Go::Create(template.clone(), self.place.join(name)))
+    }
+
+    fn gallery(&mut self, ui: &mut Ui, c: &Config) -> bool {
+        let formats: Vec<Format> = Format::all_awake()
+            .filter(|format| self.templates.iter().any(|t| t.format == *format))
+            .collect();
+        if formats.len() > 1 {
+            let mut names = vec!["All"];
+            names.extend(formats.iter().map(|format| format.name()));
+            let now = self
+                .format
+                .and_then(|f| formats.iter().position(|o| *o == f));
+            let now = now.map_or(0, |i| i + 1);
+            let height = unit(c, 28.);
+            if let Some(i) = segmented(ui, c, "formats", &names, now, height) {
+                self.format = i.checked_sub(1).map(|i| formats[i]);
+            }
+            ui.add_space(12.);
+        }
+        let shown: Vec<usize> = (0..self.templates.len())
+            .filter(|i| self.format.is_none_or(|f| self.templates[*i].format == f))
+            .collect();
+        if !shown.contains(&self.chosen) {
+            self.chosen = shown.first().copied().unwrap_or(0);
+        }
+        if shown.is_empty() {
+            ui.weak(tr(
+                "The templates folder has no template of an active format.",
+            ));
+        }
+        let mut create = false;
+        egui::ScrollArea::vertical()
+            .id_salt(("gallery", self.format.map(|f| f as u8)))
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let gap = 14.;
+                ui.spacing_mut().item_spacing = Vec2::splat(gap);
+                let room = ui.available_width() - 10.;
+                let columns = (((room + gap) / 196.) as usize).max(2);
+                let width = ((room + gap) / columns as f32 - gap).floor();
+                for row in shown.chunks(columns) {
+                    ui.horizontal(|ui| {
+                        for &i in row {
+                            let template = &self.templates[i];
+                            let cover = self.covers.get(&template.path);
+                            let is_on = i == self.chosen;
+                            let card = template_card(ui, c, template, cover, width, is_on);
+                            if card.clicked() {
+                                self.chosen = i;
+                                self.error.clear();
+                            }
+                            create |= card.double_clicked();
+                        }
+                    });
+                }
+                if widgets::tool_text(ui, c, "Open the templates folder").clicked() {
+                    let folder = templates::folder();
+                    let opened = std::fs::create_dir_all(&folder)
+                        .and_then(|()| crate::desktop::open(&folder));
+                    if let Err(error) = opened {
+                        self.error = error.to_string();
+                    }
+                }
+            });
+        create
+    }
+
+    fn form(&mut self, ui: &mut Ui, c: &Config) -> bool {
+        let Some(template) = self.templates.get(self.chosen).cloned() else {
+            return false;
+        };
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.heading(tr(&template.name));
+        let extension = template.format.extension();
+        ui.weak(tr(&template.about));
+        ui.add_space(14.);
+        ui.label(
+            RichText::new(tr("Name"))
+                .small()
+                .color(theme::palette(c).soft),
+        );
+        let margin = vec2(10., 7.);
+        let name = egui::TextEdit::singleline(&mut self.name)
+            .id_salt("project_name")
+            .margin(margin)
+            .desired_width(f32::INFINITY);
+        let name = ui.add(name);
+        let is_enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(8.);
+        ui.label(
+            RichText::new(tr("Location"))
+                .small()
+                .color(theme::palette(c).soft),
+        );
+        ui.horizontal(|ui| {
+            let mut place = self.place.display().to_string();
+            let width = ui.available_width() - unit(c, 32.) - 8.;
+            let edit = egui::TextEdit::singleline(&mut place)
+                .id_salt("project_place")
+                .margin(margin)
+                .desired_width(width);
+            if ui.add(edit).changed() {
+                self.place = place.into();
+            }
+            if super::shell::icon_button(ui, c, "folder", tr("Select folder"), false).clicked()
+                && let Some(folder) = crate::desktop::file_dialog()
+                    .set_directory(&self.place)
+                    .pick_folder()
+            {
+                self.place = folder;
+                self.name = self.free_name();
+            }
+        });
+        let main = Path::new("main").with_extension(extension);
+        let main = self.place.join(self.name.trim()).join(main);
+        let path = RichText::new(main.display().to_string());
+        ui.label(path.small().color(theme::palette(c).muted));
+        if !self.error.is_empty() {
+            super::dialogs::modal_callout(ui, c, true, |ui| {
+                ui.label(&self.error);
+            });
+        }
+        ui.add_space(8.);
+        super::shell::wide_button(ui, c, "Create project").clicked() || is_enter
+    }
+
+    /// Diz por que o que se pediu não deu certo.
+    pub fn fail(&mut self, error: String) {
+        self.error = error;
+    }
+}
+
+/// A pasta onde nasce um projeto: Documentos, ou a pessoal.
+fn documents() -> PathBuf {
+    let base = dirs::document_dir().or_else(dirs::home_dir);
+    base.unwrap_or_default().join("texterm")
+}
+
+fn headline(ui: &mut Ui, c: &Config, text: &str) {
+    let font = fonts::strong(ui.ctx(), c.ui_font_size * 25. / 13.);
+    ui.label(RichText::new(tr(text)).font(font));
+    ui.add_space(12.);
+}
+
+fn card_radius(c: &Config) -> f32 {
+    f32::from(styles::active(c).button_radius(c)) * 10. / 6.
+}
+
+/// Onde está um programa. Olha de novo a cada poucos segundos: a pessoa pode
+/// estar instalando um agora.
+fn found(ui: &Ui, name: &str, c: &Config) -> Option<PathBuf> {
+    let find = |name: &str| match name {
+        "LaTeX" => settings_modal::tex_folder(c),
+        "Typst" => crate::programs::find("typst", &c.typst_program),
+        _ => crate::programs::find("pandoc", &c.pandoc_program),
+    };
+    let id = egui::Id::new(("home_found", name));
+    let now = ui.input(|i| i.time);
+    let known = ui.data(|d| d.get_temp::<(f64, Option<PathBuf>)>(id));
+    if let Some((time, path)) = known
+        && now - time < 10.
+    {
+        return path;
+    }
+    let path = find(name);
+    ui.data_mut(|d| d.insert_temp(id, (now, path.clone())));
+    path
+}
+
+/// Os programas que fazem o PDF dos formatos ligados, e de onde vêm.
+fn programs(c: &Config) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        (Module::Latex, "LaTeX", "https://tug.org/texlive"),
+        (Module::Typst, "Typst", "https://typst.app/open-source"),
+        (
+            Module::MarkdownPdf,
+            "Pandoc",
+            "https://pandoc.org/installing.html",
+        ),
+    ]
+    .into_iter()
+    .filter(|(module, ..)| c.has(*module))
+    .map(|(_, name, url)| (name, url))
+}
+
+enum Row {
+    Open,
+    Remove,
+}
+
+fn project_row(ui: &mut Ui, c: &Config, own: &Recent, covers: &mut Covers) -> Option<Row> {
+    let p = theme::palette(c);
+    let height = unit(c, 72.);
+    let width = ui.available_width() - 10.;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    let is_there = own.path.exists();
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 8., hover_fill(p));
+    }
+    let picture = Rect::from_min_size(rect.min + vec2(8., 8.), vec2(82., height - 16.));
+    paint_cover(ui, c, picture, covers.get(&own.path), "folder", 6.);
+    let left = picture.right() + 16.;
+    let right = rect.right() - 48.;
+    let middle = rect.center().y;
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let since = ui.painter().text(
+        pos2(right, middle - 9.),
+        Align2::RIGHT_CENTER,
+        ago(own.opened),
+        small.clone(),
+        p.soft,
+    );
+    let name = own.path.file_name().unwrap_or(own.path.as_os_str());
+    let title = fonts::medium(ui.ctx(), c.ui_font_size * 14. / 13.);
+    let ink = if is_there { p.fg } else { p.muted };
+    let room = since.left() - left - 16.;
+    line(
+        ui,
+        pos2(left, middle - 9.),
+        &name.to_string_lossy(),
+        title,
+        ink,
+        room,
+    );
+    let folder = own.path.display().to_string();
+    let folder = if is_there {
+        folder
+    } else {
+        format!("{}: {folder}", tr("Folder not found"))
+    };
+    line(
+        ui,
+        pos2(left, middle + 11.),
+        &folder,
+        small,
+        p.muted,
+        right - left,
+    );
+    let place = Rect::from_center_size(rect.right_center() - vec2(24., 0.), Vec2::splat(28.));
+    let mut more = ui.new_child(UiBuilder::new().max_rect(place));
+    let more = super::shell::title_button(&mut more, c, "more", tr("More options"), false);
+    let mut chosen = (response.clicked() && is_there).then_some(Row::Open);
+    let labels = [
+        "Open",
+        "Show in the file manager",
+        "Copy path",
+        "Remove from the list",
+    ];
+    let mut menu = |ui: &mut Ui| {
+        widgets::popup_width(ui, &labels);
+        for (i, label) in labels.into_iter().enumerate() {
+            let needs_folder = i < 2;
+            let row = ui.add_enabled_ui(is_there || !needs_folder, |ui| widgets::item(ui, label));
+            if !row.inner.clicked() {
+                continue;
+            }
+            match i {
+                0 => chosen = Some(Row::Open),
+                1 => drop(crate::desktop::reveal(&own.path)),
+                2 => ui.ctx().copy_text(own.path.display().to_string()),
+                _ => chosen = Some(Row::Remove),
+            }
+            ui.close();
+        }
+    };
+    widgets::dropdown(&more).show(|ui| menu(ui));
+    response.context_menu(|ui| menu(ui));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.to_string_lossy())
+    });
+    chosen
+}
+
+/// Um texto de uma linha centrado em `at`, com reticências se não couber.
+fn line(ui: &Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32, width: f32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.));
+    let galley = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(at - vec2(0., galley.size().y / 2.), galley, color);
+}
+
+/// A capa no retângulo, com o alto da página à vista, ou um ícone.
+fn paint_cover(
+    ui: &Ui,
+    c: &Config,
+    space: Rect,
+    cover: Option<egui::TextureHandle>,
+    icon: &str,
+    radius: f32,
+) {
+    let p = theme::palette(c);
+    let ground = p.bg.to_opaque().lerp_to_gamma(p.fg, 0.06);
+    ui.painter().rect_filled(space, radius, ground);
+    let Some(cover) = cover else {
+        icons::paint(ui.painter(), space, icon, 24., p.muted);
+        return;
+    };
+    let size = cover.size_vec2();
+    let margin = space.width() * 0.1;
+    let page = size * ((space.width() - 2. * margin) / size.x);
+    let top = ((space.height() - page.y) / 2.).max(margin * 0.8);
+    let corner = space.min + vec2(margin, top);
+    let clip = space.shrink2(vec2(0., 1.)).intersect(ui.clip_rect());
+    let whole = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+    ui.painter().with_clip_rect(clip).image(
+        cover.id(),
+        Rect::from_min_size(corner, page),
+        whole,
+        Color32::WHITE,
+    );
+}
+
+fn template_card(
+    ui: &mut Ui,
+    c: &Config,
+    template: &Template,
+    cover: Option<egui::TextureHandle>,
+    width: f32,
+    is_on: bool,
+) -> egui::Response {
+    let p = theme::palette(c);
+    let caption = unit(c, 38.);
+    let picture = (width * 0.72).round();
+    let size = vec2(width, picture + caption);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let radius = card_radius(c);
+    let is_hot = response.hovered() || response.has_focus();
+    ui.painter().rect_filled(rect, radius, p.frame);
+    if is_hot {
+        ui.painter().rect_filled(rect, radius, hover_fill(p));
+    }
+    let space = Rect::from_min_size(rect.min, vec2(width, picture)).shrink(1.);
+    let icon = match template.format {
+        Format::Latex => "tex",
+        Format::Typst => "typst",
+        _ => "markdown",
+    };
+    paint_cover(ui, c, space, cover, icon, radius - 1.);
+    let base = rect.left_bottom() + vec2(12., -caption / 2.);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let format = ui.painter().text(
+        base + vec2(width - 24., 0.),
+        Align2::RIGHT_CENTER,
+        template.format.name(),
+        small,
+        p.muted,
+    );
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let room = format.left() - base.x - 8.;
+    line(ui, base, tr(&template.name), font, p.fg, room);
+    let ring = match (is_on, is_hot) {
+        (true, _) => (2., p.hot),
+        (_, true) => (1., p.strong),
+        _ => (1., p.border),
+    };
+    ui.painter()
+        .rect_stroke(rect, radius, ring, StrokeKind::Inside);
+    response.widget_info(|| {
+        let name = tr(&template.name);
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, name)
+    });
+    response
+}
+
+/// Primeiros passos: o estilo, o modo de edição, os programas, os módulos e os
+/// atalhos que valem a pena saber no primeiro dia.
+fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
+    headline(ui, c, "Getting started");
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width() - 12.).min(720.));
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            let look = c.clone();
+            let part = |ui: &mut Ui, title: &str, body: &mut dyn FnMut(&mut Ui)| {
+                styles::active(&look).section(ui, &look, tr(title), body);
+            };
+            part(ui, "Interface style", &mut |ui| style_cards(ui, c));
+            part(ui, "Editing", &mut |ui| {
+                let now = usize::from(c.editor_mode == "vim");
+                let height = unit(c, 28.);
+                let look = c.clone();
+                if let Some(i) = segmented(ui, &look, "mode", &["Standard", "Vim"], now, height) {
+                    c.editor_mode = ["standard", "vim"][i].into();
+                }
+                settings_modal::theme_picker(ui, c, s);
+            });
+            part(ui, "Programs that produce the PDF", &mut |ui| {
+                for (name, url) in programs(c) {
+                    program(ui, c, name, found(ui, name, c), url);
+                }
+            });
+            part(ui, "Modules", &mut |ui| {
+                for module in [
+                    Module::Latex,
+                    Module::Typst,
+                    Module::Markdown,
+                    Module::Git,
+                    Module::Ai,
+                    Module::Collab,
+                ] {
+                    settings_modal::module_toggle(ui, c, module);
+                }
+                ui.weak(tr(
+                    "An inactive module uses no memory. The full list is in Settings > Modules.",
+                ));
+            });
+            part(ui, "Main shortcuts", &mut |ui| {
+                for action in [
+                    Action::Compile,
+                    Action::TogglePreview,
+                    Action::Palette,
+                    Action::Quick,
+                    Action::Tree,
+                    Action::TogglePdf,
+                    Action::SaveVersion,
+                    Action::Settings,
+                    Action::Cheatsheets,
+                ] {
+                    let chord = keys.active_chord(action, c.inline_preview);
+                    let chord = chord.split('|').next().unwrap_or_default().trim();
+                    if action.is_awake(c.modules) && !chord.is_empty() {
+                        shortcut(ui, c, action.label(s), chord);
+                    }
+                }
+            });
+            part(ui, "Startup", &mut |ui| {
+                let text = "Show this screen when no document is open";
+                widgets::toggle(ui, text, &mut c.show_hints_on_startup);
+            });
+        });
+}
+
+/// Um programa: onde está, ou de onde vem.
+fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &str) {
+    let p = theme::palette(c);
+    let height = ui.spacing().interact_size.y;
+    ui.horizontal(|ui| {
+        ui.set_min_height(height);
+        let (dot, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+        let color = if found.is_some() {
+            p.success
+        } else {
+            p.warning
+        };
+        ui.painter().circle_filled(dot.center(), 3.5, color);
+        ui.label(name);
+        if let Some(path) = found {
+            let path = RichText::new(path.display().to_string()).small();
+            ui.add(egui::Label::new(path.color(p.muted)).truncate());
+        } else {
+            ui.label(RichText::new(tr("Not installed")).color(p.soft));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::tool_text(ui, c, "Official download page").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
+        }
+    });
+}
+
+fn shortcut(ui: &mut Ui, c: &Config, label: &str, chord: &str) {
+    let p = theme::palette(c);
+    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let label = tr(label).trim_end_matches("...");
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    line(
+        ui,
+        rect.left_center(),
+        label,
+        font.clone(),
+        p.fg,
+        rect.width() * 0.6,
+    );
+    let at = rect.right_center();
+    ui.painter()
+        .text(at, Align2::RIGHT_CENTER, chord, font, p.soft);
+}
+
+/// Os estilos como miniaturas da janela, cada uma nas cores do seu tema.
+fn style_cards(ui: &mut Ui, c: &mut Config) {
+    let p = theme::palette(c);
+    let is_dark = p.is_dark();
+    let names = styles::names();
+    let gap = 12.;
+    let columns = (((ui.available_width() + gap) / 160.) as usize).clamp(2, 6);
+    let width = ((ui.available_width() + gap) / columns as f32 - gap).floor();
+    let mut chosen = None;
+    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+    for row in names.chunks(columns) {
+        ui.horizontal(|ui| {
+            for id in row {
+                let look = styles::look(id);
+                let name = look.map_or_else(|| id.to_uppercase(), |look| look.name.into());
+                let themes = look.and_then(|look| look.themes);
+                let colors = themes
+                    .and_then(|pair| theme::find(pair[usize::from(!is_dark)]))
+                    .unwrap_or(p);
+                let picture = width * 0.56;
+                let size = vec2(width, picture + unit(c, 28.));
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let space = Rect::from_min_size(rect.min, vec2(width, picture));
+                paint_window(ui.painter(), space, colors, card_radius(c));
+                let is_on = c.ui_style == *id;
+                let ring = match (is_on, response.hovered()) {
+                    (true, _) => (2., p.hot),
+                    (_, true) => (1., p.muted),
+                    _ => (1., p.border),
+                };
+                ui.painter()
+                    .rect_stroke(space, card_radius(c), ring, StrokeKind::Inside);
+                let style = if is_on {
+                    egui::TextStyle::Button
+                } else {
+                    egui::TextStyle::Body
+                };
+                let at = rect.center_bottom() - vec2(0., unit(c, 11.));
+                let font = style.resolve(ui.style());
+                ui.painter()
+                    .text(at, Align2::CENTER_CENTER, &name, font, p.fg);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, &name)
+                });
+                if response.clicked() && !is_on {
+                    chosen = Some(id.clone());
+                }
+            }
+        });
+    }
+    if let Some(id) = chosen {
+        let old = std::mem::replace(&mut c.ui_style, id);
+        styles::switch(c, &old);
+    }
+}
+
+/// A janela em miniatura: a barra, a árvore e o texto nas cores do tema.
+fn paint_window(painter: &egui::Painter, rect: Rect, p: Palette, radius: f32) {
+    painter.rect_filled(rect, radius, p.frame);
+    let bar = rect.height() * 0.2;
+    let body = Rect::from_min_max(rect.min + vec2(0., bar), rect.max).shrink(1.);
+    let split = body.left() + body.width() * 0.3;
+    let tree = body.with_max_x(split - 0.5);
+    let text = body.with_min_x(split + 0.5);
+    let corner = radius as u8;
+    let round = |sw, se| egui::CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw,
+        se,
+    };
+    painter.rect_filled(tree, round(corner, 0), p.panel);
+    painter.rect_filled(text, round(0, corner), p.bg);
+    let pill = Rect::from_center_size(
+        pos2(rect.right() - 20., rect.top() + bar / 2.),
+        vec2(22., bar * 0.44),
+    );
+    painter.rect_filled(pill, bar * 0.22, p.accent);
+    let stripe = |x: f32, y: f32, width: f32, color| {
+        let line = Rect::from_min_size(pos2(x, y), vec2(width, 2.5));
+        painter.rect_filled(line, 1., color);
+    };
+    let step = body.height() / 6.;
+    for (i, share) in [0.55, 0.7, 0.45].into_iter().enumerate() {
+        let y = tree.top() + step * (i as f32 + 0.8);
+        stripe(tree.left() + 6., y, tree.width() * share, p.soft);
+    }
+    let lines = [
+        (0.3, p.command),
+        (0.62, p.fg),
+        (0.5, p.fg),
+        (0.26, p.keyword),
+        (0.56, p.fg),
+    ];
+    for (i, (share, color)) in lines.into_iter().enumerate() {
+        let y = text.top() + step * (i as f32 + 0.8);
+        stripe(text.left() + 8., y, text.width() * share, color);
+    }
+}
+
+// ------------------------------------------------------------------- capas
+
+/// A largura de uma capa em pixels: o dobro do que um cartão mostra.
+const COVER: u32 = 560;
+
+/// As capas já lidas e a thread que lê as outras.
+#[derive(Default)]
+struct Covers {
+    /// `None` está na fila, ou não tem capa.
+    ready: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    worker: Option<(mpsc::Sender<PathBuf>, mpsc::Receiver<Read>)>,
+}
+type Read = (PathBuf, Option<egui::ColorImage>);
+
+impl Covers {
+    fn get(&mut self, path: &Path) -> Option<egui::TextureHandle> {
+        if let Some(known) = self.ready.get(path) {
+            return known.clone();
+        }
+        self.ready.insert(path.to_owned(), None);
+        let (ask, _) = self.worker.get_or_insert_with(|| {
+            let (ask, asked) = mpsc::channel::<PathBuf>();
+            let (answer, answers) = mpsc::channel();
+            std::thread::spawn(move || {
+                for path in asked {
+                    let picture = cover(&path);
+                    if answer.send((path, picture)).is_err() {
+                        break;
+                    }
+                }
+            });
+            (ask, answers)
+        });
+        let _ = ask.send(path.to_owned());
+        None
+    }
+
+    fn collect(&mut self, ctx: &egui::Context) {
+        let Some((_, answers)) = &self.worker else {
+            return;
+        };
+        for (path, picture) in answers.try_iter().collect::<Vec<_>>() {
+            let options = egui::TextureOptions::LINEAR.with_mipmap_mode(None);
+            let name = path.display().to_string();
+            let texture = picture.map(|picture| ctx.load_texture(name, picture, options));
+            self.ready.insert(path, texture);
+        }
+        // Quem lê não conhece a janela: ela volta a olhar enquanto a tela está
+        // aberta e falta alguma.
+        if self.ready.values().any(Option::is_none) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+    }
+}
+
+/// A figura de uma pasta (`cover.png`, ou a primeira página do PDF principal)
+/// ou de um arquivo solto (a figura ou o PDF de mesmo nome).
+pub fn cover(path: &Path) -> Option<egui::ColorImage> {
+    let is_folder = path.is_dir();
+    let pictures = if is_folder {
+        ["cover.png", "cover.jpg", "cover.jpeg"].map(|name| path.join(name))
+    } else {
+        ["png", "jpg", "jpeg"].map(|extension| path.with_extension(extension))
+    };
+    if let Some(image) = pictures.iter().find_map(|file| image::open(file).ok()) {
+        let height = COVER * image.height() / image.width().max(1);
+        let image = match image.width() > COVER {
+            true => image.thumbnail(COVER, height.max(1)),
+            false => image,
+        };
+        let pixels = image.to_rgba8();
+        let size = [pixels.width() as usize, pixels.height() as usize];
+        return Some(egui::ColorImage::from_rgba_unmultiplied(size, &pixels));
+    }
+    let pdf = if is_folder {
+        let main = crate::project::Project::open(path.to_owned())
+            .ok()?
+            .main_tex?;
+        main.with_extension("pdf")
+    } else {
+        path.with_extension("pdf")
+    };
+    let pdf = crate::pdf_viewer::load(&pdf).ok()?;
+    let mut page = crate::pdf_viewer::render(&pdf, 0, COVER as i32, None).ok()?;
+    for pixel in &mut page.pixels {
+        *pixel = Color32::WHITE.blend(*pixel);
+    }
+    Some(page)
+}

@@ -252,8 +252,8 @@ impl DiffDocument {
             Some(mine.as_bytes()),
             false,
         );
-        doc.left_label = "File on disk";
-        doc.right_label = "Your text in texterm".into();
+        doc.left_label = "Disk version";
+        doc.right_label = "Editor version".into();
         for hunk in &mut doc.hunks {
             if hunk.base.as_ref() == Some(&hunk.left) {
                 hunk.resolution = Resolution::UseRemote;

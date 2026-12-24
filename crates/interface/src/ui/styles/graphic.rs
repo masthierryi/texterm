@@ -1,16 +1,17 @@
-//! Os estilos gráficos: painéis com moldura, barra de ferramentas e barras
-//! de botões dos lados. São cinco, e um só código desenha todos.
+//! Os estilos gráficos: painéis encostados, uma barra em cima, ícones dos
+//! lados e uma linha de estado. São cinco, e um só código desenha todos.
 //!
-//! Ideia central: `Look` é uma tabela de dados (fonte, raio, espaço, cores
-//! sugeridas) e `Face` diz como se pinta uma peça: botão, aba, chave, linha e
-//! moldura. As medidas e os textos são iguais em todos, então um estilo novo
-//! é uma linha em `LOOKS` e, se quiser peças próprias, um caso em `Face`.
+//! O de sempre segue o padrão de design do fea. As regras: o documento é o que
+//! tem cor, a moldura é cinza neutro; azul é seleção e ação; o que se aperta é
+//! pílula, o que se preenche ou alterna tem canto de 6; só uma ação cheia por
+//! painel. As medidas saem de uma grade de 4 com a letra em 13: linha e campo
+//! 28, barra 52, abas 40, ícone 18, e crescem com a letra (`unit`).
 //!
-//! Entram a paleta do tema e o retângulo; saem formas do egui. Nenhuma cor
-//! nasce aqui: o rosa do `doll` vem do tema que ele sugere.
-//!
-//! Os desenhos são nossos: lembram o jeito de um tipo de programa, sem copiar
-//! marca, ícone nem fonte de ninguém.
+//! `Look` é uma linha de tabela (fonte, raio, espaço, temas) e `Face` diz como
+//! se pinta uma peça. Um estilo novo é uma linha em `LOOKS` e, se quiser peças
+//! próprias, um caso em `Face`. Entram a paleta e o retângulo, saem formas do
+//! egui. Os desenhos dos outros quatro são nossos: lembram um tipo de programa
+//! sem copiar marca, ícone nem fonte de ninguém.
 use super::{
     ButtonKind, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, RowLook, StyleParamSpec,
     UiStyle, table, unbracket,
@@ -25,7 +26,7 @@ use toml::Value;
 /// Como se pinta uma peça.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Face {
-    /// Sem relevo: só a cor de quem está sob o mouse.
+    /// O padrão: sem relevo, pílulas, aba com um traço embaixo.
     Flat,
     /// Macio: peças claras com uma sombra fina, chave larga, abas num trilho.
     Soft,
@@ -51,28 +52,25 @@ pub struct Look {
 
 #[rustfmt::skip]
 pub static LOOKS: [Look; 5] = [
-    Look { id: MODERN, name: "Modern GUI", about: "Rounded panes over a darker frame",
-        themes: None, font: crate::ui::fonts::INTER, radius: 10, gap: 6., face: Face::Flat },
-    Look { id: "orchard", name: "Orchard", about: "Soft and airy, as the apps of a Mac",
-        themes: Some(["Orchard Dark", "Orchard Light"]), font: crate::ui::fonts::INTER, radius: 12, gap: 8., face: Face::Soft },
-    Look { id: "studio", name: "Studio", about: "Straight and compact, as a big development tool",
-        themes: Some(["Studio Dark", "Studio Light"]), font: crate::ui::fonts::INTER, radius: 2, gap: 4., face: Face::Square },
-    Look { id: "blocks", name: "Blocks", about: "Pixels and blocks, as a building game",
+    Look { id: MODERN, name: "Modern", about: "Neutral gray and thin rules; color is reserved for meaning",
+        themes: Some(["Graphite Dark", "Graphite Light"]), font: crate::ui::fonts::SCREEN, radius: 10, gap: 0., face: Face::Flat },
+    Look { id: "orchard", name: "Orchard", about: "Soft surfaces and generous spacing",
+        themes: Some(["Orchard Dark", "Orchard Light"]), font: crate::ui::fonts::SCREEN, radius: 12, gap: 8., face: Face::Soft },
+    Look { id: "studio", name: "Studio", about: "Straight edges and compact spacing",
+        themes: Some(["Studio Dark", "Studio Light"]), font: crate::ui::fonts::SCREEN, radius: 2, gap: 4., face: Face::Square },
+    Look { id: "blocks", name: "Blocks", about: "Pixel lettering and beveled blocks",
         themes: Some(["Blocks Night", "Blocks Day"]), font: crate::ui::fonts::PIXEL, radius: 0, gap: 4., face: Face::Block },
-    Look { id: "doll", name: "Doll", about: "Pink, round and shiny, as a doll house",
+    Look { id: "doll", name: "Doll", about: "Pink palette with rounded, glossy controls",
         themes: Some(["Doll Night", "Doll Day"]), font: crate::ui::fonts::ROUND, radius: 12, gap: 8., face: Face::Candy },
 ];
 
-/// Os temas (escuro e claro) que acompanham a troca para o estilo `id`: os
-/// dele, ou os de sempre quando o tema em uso era de outro estilo. `None`
-/// mantém o que a pessoa escolheu.
+/// Os temas (escuro e claro) que acompanham a troca para o estilo `id`. Um tema
+/// que a pessoa escolheu fora destes fica: `None`.
 pub fn themes_for(id: &str, now: &str) -> Option<[&'static str; 2]> {
-    let is_borrowed = LOOKS
-        .iter()
-        .any(|look| look.themes.is_some_and(|t| t.contains(&now)));
-    look(id)
-        .and_then(|look| look.themes)
-        .or(is_borrowed.then_some(["One Dark", "One Light"]))
+    let mut own = LOOKS.iter().filter_map(|look| look.themes);
+    let is_from_a_style = own.any(|themes| themes.contains(&now));
+    let themes = look(id).map_or(LOOKS[0].themes, |look| look.themes);
+    themes.filter(|_| is_from_a_style)
 }
 
 pub fn look(id: &str) -> Option<&'static Look> {
@@ -80,6 +78,11 @@ pub fn look(id: &str) -> Option<&'static Look> {
 }
 
 pub struct Graphic(pub &'static Look);
+
+/// As medidas do padrão valem para a letra de 13 e crescem com ela.
+pub fn unit(c: &Config, at_13: f32) -> f32 {
+    (at_13 * c.ui_font_size / 13.).round()
+}
 
 /// Luz em cima e à esquerda, sombra embaixo e à direita: a peça parece alta,
 /// ou funda quando `is_sunken`. São dois pontos, para se ver que é pixel.
@@ -132,57 +135,43 @@ fn contrast(fill: Color32) -> Color32 {
     }
 }
 
-/// Over buttons and rows under the pointer.
+/// O que está sob o mouse, e o que está ligado ou aberto.
 pub fn hover_fill(p: Palette) -> Color32 {
-    p.fg.gamma_multiply(0.08)
+    p.fg.gamma_multiply(0.07)
 }
-
-/// Text inputs and dropdown fields.
-fn field_fill(p: Palette) -> Color32 {
-    if p.is_dark() {
-        p.bg.lerp_to_gamma(Color32::BLACK, 0.12)
-    } else {
-        p.bg.lerp_to_gamma(Color32::WHITE, 0.6)
-    }
-}
-
-fn dialog_fill(p: Palette) -> Color32 {
-    p.panel.to_opaque()
+pub fn press_fill(p: Palette) -> Color32 {
+    p.fg.gamma_multiply(0.12)
 }
 
 fn shadow(blur: u8, alpha: u8) -> egui::Shadow {
     egui::Shadow {
-        offset: [0, 4],
+        offset: [0, 6],
         blur,
         spread: 0,
         color: Color32::from_black_alpha(alpha),
     }
 }
 
-/// A checkmark in the 26 pt check column starting at `left`.
+/// A marca de um item escolhido, na coluna que começa em `left`.
 fn checkmark(painter: &Painter, left: Pos2, color: Color32) {
-    let at = |x: f32, y: f32| left + vec2(x, y);
-    painter.add(Shape::line(
-        vec![at(8., 0.), at(11.5, 3.5), at(18., -4.)],
-        Stroke::new(1.6, color),
-    ));
+    let place = Rect::from_center_size(left + vec2(16., 0.), vec2(16., 16.));
+    crate::ui::icons::paint(painter, place, "check", 16., color);
 }
 
 /// A borderless clickable status bar item with a hover highlight.
 fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response {
     let p = crate::theme::palette(c);
-    let family = egui::TextStyle::Body.resolve(ui.style()).family;
-    let font = egui::FontId::new(c.ui_font_size * 0.92, family);
+    let font = egui::TextStyle::Small.resolve(ui.style());
     // Narrow bars ellipsize the label instead of overflowing its neighbours.
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.).max(0.));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 14.).max(0.));
     let galley = ui.painter().layout_job(job);
     let height = ui.available_height().max(galley.size().y + 4.);
-    let width = (galley.size().x + 20.).min(ui.available_width().max(0.));
+    let width = (galley.size().x + 14.).min(ui.available_width().max(0.));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.hovered() {
         ui.painter()
-            .rect_filled(rect.shrink2(vec2(0., 2.)), 5., hover_fill(p));
+            .rect_filled(rect.shrink2(vec2(0., 2.)), 6., hover_fill(p));
     }
     ui.painter()
         .galley(rect.center() - galley.size() * 0.5, galley, color);
@@ -222,18 +211,17 @@ impl UiStyle for Graphic {
     fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
         let radius = egui::CornerRadius::same(self.button_radius(c));
         style.spacing.interact_size.y = self.row_height(c);
-        style.spacing.button_padding = vec2(8., 3.);
-        style.spacing.menu_margin = egui::Margin::same(5);
+        style.spacing.button_padding = vec2(10., 4.);
+        style.spacing.menu_margin = egui::Margin::same(6);
         let v = &mut style.visuals;
         v.window_corner_radius = egui::CornerRadius::same(c.corner_radius.min(12));
-        v.menu_corner_radius = egui::CornerRadius::same(c.corner_radius.min(8));
-        v.window_shadow = shadow(32, 90);
-        v.popup_shadow = shadow(18, 70);
-        v.window_stroke = Stroke::new(1., p.border);
+        v.menu_corner_radius = v.window_corner_radius;
+        v.window_shadow = shadow(40, 110);
+        v.popup_shadow = shadow(24, 110);
+        v.window_stroke = Stroke::new(1., p.strong);
         v.panel_fill = Color32::TRANSPARENT;
-        // Menus and every other popup share this surface.
         v.window_fill = p.surface.to_opaque();
-        v.extreme_bg_color = field_fill(p);
+        v.extreme_bg_color = p.bg.to_opaque();
         v.slider_trailing_fill = true;
         v.weak_text_color = Some(p.soft);
         for w in [
@@ -241,23 +229,24 @@ impl UiStyle for Graphic {
             &mut v.widgets.inactive,
             &mut v.widgets.hovered,
             &mut v.widgets.open,
+            &mut v.widgets.active,
         ] {
             w.corner_radius = radius;
             w.bg_stroke = Stroke::NONE;
             w.expansion = 0.;
         }
-        // Slider rails and check boxes stand out; fields sink in.
-        v.widgets.inactive.bg_fill = p.surface.lerp_to_gamma(p.fg, 0.22);
-        v.widgets.inactive.weak_bg_fill = field_fill(p);
+        // O campo é um poço com contorno; quem tem o foco ganha o anel azul.
+        v.widgets.inactive.weak_bg_fill = p.bg.to_opaque();
+        v.widgets.inactive.bg_fill = p.strong;
         v.widgets.inactive.fg_stroke.color = p.fg;
-        v.widgets.hovered.weak_bg_fill = hover_fill(p);
-        v.widgets.open.weak_bg_fill = hover_fill(p);
-        v.widgets.hovered.bg_fill = p.fg.gamma_multiply(0.8);
-        v.widgets.active.bg_fill = p.accent;
-        v.widgets.active.corner_radius = radius;
-        // Only what has the focus gets a ring.
-        v.widgets.active.bg_stroke = Stroke::new(1.5, p.accent);
-        v.selection.stroke = Stroke::new(1.5, p.accent);
+        v.widgets.hovered.weak_bg_fill = p.bg.lerp_to_gamma(p.fg, 0.04).to_opaque();
+        v.widgets.hovered.bg_fill = p.fg;
+        v.widgets.open.weak_bg_fill = v.widgets.hovered.weak_bg_fill;
+        v.widgets.inactive.bg_stroke = Stroke::new(1., p.strong);
+        v.widgets.hovered.bg_stroke = Stroke::new(1., p.muted);
+        v.widgets.active.bg_fill = p.hot;
+        v.widgets.active.bg_stroke = Stroke::new(2., p.hot);
+        v.selection.stroke = Stroke::new(2., p.hot);
     }
     fn paint_button(
         &self,
@@ -320,22 +309,27 @@ impl UiStyle for Graphic {
             _ => {}
         }
         let fill = match kind {
-            ButtonKind::Primary if hovered => p.accent.lerp_to_gamma(p.fg, 0.16),
+            ButtonKind::Primary if hovered => p.accent.lerp_to_gamma(p.hot, 0.6),
             ButtonKind::Primary => p.accent,
-            _ if selected => p.accent.gamma_multiply(0.26),
+            _ if selected => press_fill(p),
             _ if hovered => hover_fill(p),
             _ => Color32::TRANSPARENT,
         };
+        // O que se aperta e tem nome é pílula; o ícone sozinho tem canto de 6.
+        let is_pill = self.0.face == Face::Flat && !is_flat && radius > 0;
+        let radius = if is_pill {
+            rect.height() / 2.
+        } else {
+            f32::from(radius)
+        };
         painter.rect_filled(rect, radius, fill);
         if kind == ButtonKind::Secondary {
-            let color = if selected {
-                p.accent
-            } else {
-                p.border
-                    .lerp_to_gamma(p.fg, if hovered { 0.3 } else { 0.12 })
-            };
+            let color = if selected { p.soft } else { p.strong };
             painter.rect_stroke(rect, radius, (1., color), StrokeKind::Inside);
         }
+    }
+    fn button_margin(&self) -> f32 {
+        26.
     }
     fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
         match kind {
@@ -355,66 +349,75 @@ impl UiStyle for Graphic {
         let p = crate::theme::palette(c);
         status_item(ui, c, text, self.quiet(p))
     }
+    /// O nome à esquerda e a chave na borda direita; em uma linha com outras
+    /// coisas não há borda, e a chave vem antes do nome.
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.;
-            let size = match self.0.face {
-                Face::Soft => vec2(32., 19.),
-                Face::Square => vec2(16., 16.),
-                _ => vec2(28., 16.),
-            };
-            let (rect, switch) = ui.allocate_exact_size(size, Sense::click());
-            let on = ui.ctx().animate_bool(switch.id, value);
-            let off = p.surface.lerp_to_gamma(p.fg, 0.22);
-            self.paint_switch(
-                ui.painter(),
-                rect,
-                on,
-                if value { p.accent } else { off },
-                p,
+        let size = match self.0.face {
+            Face::Soft => vec2(32., 19.),
+            Face::Square => vec2(16., 16.),
+            _ => vec2(28., 16.),
+        };
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let is_inline = ui.layout().is_horizontal();
+        let room = ui.available_width();
+        let widest = (room - size.x - 10.).max(20.);
+        let text = ui.painter().layout(label.to_owned(), font, p.fg, widest);
+        let height = text.size().y.max(size.y).max(ui.spacing().interact_size.y);
+        let width = if is_inline {
+            text.size().x + size.x + 10.
+        } else {
+            room
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+        let on = ui.ctx().animate_bool(response.id, value);
+        let left = if is_inline {
+            rect.left()
+        } else {
+            rect.right() - size.x
+        };
+        let place = Rect::from_min_size(pos2(left, rect.center().y - size.y / 2.), size);
+        self.paint_switch(ui.painter(), place, on, p);
+        let x = if is_inline {
+            place.right() + 10.
+        } else {
+            rect.left()
+        };
+        let at = pos2(x, rect.center().y - text.size().y / 2.);
+        ui.painter().galley(at, text, p.fg);
+        if response.has_focus() {
+            let ring = Stroke::new(1.5, p.hot);
+            ui.painter().rect_stroke(
+                place.expand(2.),
+                size.y / 2. + 2.,
+                ring,
+                StrokeKind::Outside,
             );
-            switch.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label)
-            });
-            let text = ui.add(
-                egui::Label::new(label)
-                    .selectable(false)
-                    .sense(Sense::click()),
-            );
-            switch.clicked() || text.clicked()
-        })
-        .inner
+        }
+        response.widget_info(|| {
+            let is_enabled = ui.is_enabled();
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, is_enabled, value, label)
+        });
+        response.clicked()
     }
-    /// A title with a line to the right, and the controls set in below it.
+    /// Um nome pequeno e apagado, e embaixo dele os controles, sem recuo.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
         let p = crate::theme::palette(c);
         ui.add_space(14.);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.;
-            let font = crate::ui::fonts::strong(ui.ctx(), c.ui_font_size);
-            ui.label(egui::RichText::new(title).font(font).color(p.fg));
-            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.), Sense::hover());
-            ui.painter()
-                .hline(line.x_range(), line.center().y, (1., p.border));
+        let font = crate::ui::fonts::medium(ui.ctx(), c.ui_font_size * 12. / 13.);
+        ui.label(egui::RichText::new(title).font(font).color(p.muted));
+        ui.add_space(6.);
+        ui.scope(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.;
+            body(ui);
         });
-        egui::Frame::new()
-            .inner_margin(egui::Margin {
-                left: 14,
-                right: 4,
-                top: 8,
-                bottom: 6,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 10.;
-                body(ui);
-            });
+        ui.add_space(6.);
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         egui::Frame::popup(style)
-            .fill(dialog_fill(p))
-            .inner_margin(16)
-            .stroke(Stroke::new(1., p.border))
+            .fill(p.panel.to_opaque())
+            .inner_margin(20)
+            .stroke(Stroke::new(1., p.strong))
             .corner_radius(style.visuals.window_corner_radius)
             .shadow(style.visuals.window_shadow)
     }
@@ -423,12 +426,12 @@ impl UiStyle for Graphic {
         egui::Frame::menu(style)
     }
     fn row_height(&self, c: &Config) -> f32 {
-        (c.ui_font_size * 1.75).round().max(20.)
+        unit(c, 28.).max(20.)
     }
     fn row_look(&self, p: Palette, _: bool, _: bool, _: Option<Option<bool>>) -> RowLook {
         RowLook {
             text: p.fg,
-            inset: 26.,
+            inset: 30.,
             mark: "",
             mark_color: p.accent,
             column: "",
@@ -454,17 +457,17 @@ impl UiStyle for Graphic {
                     painter.rect_filled(rect, rect.height() / 2., p.selection);
                 }
                 _ => {
-                    painter.rect_filled(rect, 5., p.selection);
+                    painter.rect_filled(rect, 6., press_fill(p));
                 }
             }
         }
         let at = |x: f32, y: f32| rect.left_center() + vec2(x, y);
         match check {
-            Some(Some(true)) => checkmark(painter, at(0., 0.), p.accent),
+            Some(Some(true)) => checkmark(painter, at(0., 0.), p.fg),
             Some(None) => {
-                painter.circle_filled(at(13., 0.), 2.5, p.accent);
+                painter.circle_filled(at(16., 0.), 2.5, p.fg);
             }
-            _ if selected => checkmark(painter, at(0., 0.), p.accent),
+            _ if selected => checkmark(painter, at(0., 0.), p.fg),
             _ => {}
         }
     }
@@ -486,7 +489,7 @@ impl UiStyle for Graphic {
     fn terminal_labels(&self) -> bool {
         false
     }
-    /// Só o macio tem trilho: um fundo rebaixado onde a aba aberta desliza.
+    /// O fio sob as abas, ou o trilho rebaixado do estilo macio.
     fn paint_tab_track(
         &self,
         painter: &Painter,
@@ -504,7 +507,7 @@ impl UiStyle for Graphic {
                     Shape::rect_filled(track, 8., p.fg.gamma_multiply(0.06)),
                 );
             }
-            Face::Square => {
+            Face::Square | Face::Flat => {
                 painter.hline(rect.x_range(), rect.bottom() - 0.5, (1., p.border));
             }
             _ => {}
@@ -525,13 +528,12 @@ impl UiStyle for Graphic {
         let pill = rect.shrink2(vec2(0., (rect.height() * 0.12).round()));
         let quiet = hover_fill(p);
         let shape = match self.0.face {
+            // O traço embaixo da aba aberta é da cor do texto: azul é seleção.
             Face::Flat => {
-                let line = Stroke::new(1., p.accent.gamma_multiply(0.45));
-                let (fill, stroke) = match active {
-                    true => (p.accent.gamma_multiply(0.16), line),
-                    false => (quiet, Stroke::NONE),
-                };
-                egui::epaint::RectShape::new(pill, 6., fill, stroke, StrokeKind::Inside).into()
+                let mut line = rect.shrink2(vec2(8., 0.));
+                line.min.y = line.max.y - 2.;
+                let color = if active { p.fg } else { Color32::TRANSPARENT };
+                Shape::rect_filled(line, 0., color)
             }
             Face::Soft => {
                 let knob = pill.shrink2(vec2(2., 1.));
@@ -645,25 +647,19 @@ impl UiStyle for Graphic {
         highlighted: bool,
     ) -> f32 {
         if highlighted {
-            painter.rect_filled(
-                rect.shrink2(vec2(4., 0.)),
-                5.,
-                p.accent.gamma_multiply(0.18),
-            );
+            let row = rect.shrink2(vec2(6., 0.));
+            painter.rect_filled(row, 6., p.accent.gamma_multiply(0.24));
         }
         for level in 0..depth {
             let x = (rect.left() + 16. + level as f32 * 13.).round() + 0.5;
             painter.vline(x, rect.y_range(), (1., p.border.gamma_multiply(0.6)));
         }
         let indent = depth as f32 * 13.;
-        if let Some(expanded) = folder {
-            let c = rect.left_center() + vec2(indent + 16., 0.);
-            let points = if expanded {
-                vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)]
-            } else {
-                vec![c + vec2(-1.5, -3.5), c + vec2(2., 0.), c + vec2(-1.5, 3.5)]
-            };
-            painter.add(Shape::line(points, Stroke::new(1.3, p.soft)));
+        if let Some(is_open) = folder {
+            let center = rect.left_center() + vec2(indent + 18., 0.);
+            let place = Rect::from_center_size(center, vec2(16., 16.));
+            let arrow = if is_open { "down" } else { "right" };
+            crate::ui::icons::paint(painter, place, arrow, 16., p.muted);
         }
         indent + 34.
     }
@@ -671,16 +667,19 @@ impl UiStyle for Graphic {
         true
     }
     fn tab_height(&self, c: &Config) -> f32 {
-        let rows = if self.0.face == Face::Square {
-            2.1
+        let height = if self.0.face == Face::Square {
+            32.
         } else {
-            2.6
+            40.
         };
-        (c.ui_font_size * rows).round().max(26.)
+        unit(c, height).max(26.)
     }
     fn status_fill(&self, p: Palette) -> Option<Color32> {
         let tint = if p.is_dark() { 0.42 } else { 0.24 };
         (self.0.face == Face::Square).then(|| p.frame.lerp_to_gamma(p.accent, tint).to_opaque())
+    }
+    fn has_rules(&self) -> bool {
+        matches!(self.0.face, Face::Flat | Face::Square)
     }
     fn window_controls(&self) -> &'static str {
         if self.0.face == Face::Soft {
@@ -692,13 +691,6 @@ impl UiStyle for Graphic {
     fn window_fill(&self, p: Palette) -> Color32 {
         p.frame
     }
-    /// Recessed fields keep a crisp hairline that brightens on hover.
-    fn field_stroke(&self, p: Palette) -> Option<(Stroke, Stroke)> {
-        Some((
-            Stroke::new(1., p.border),
-            Stroke::new(1., p.border.lerp_to_gamma(p.fg, 0.35)),
-        ))
-    }
     fn setting_row_hover(&self, p: Palette) -> Option<Color32> {
         Some(p.fg.gamma_multiply(0.04))
     }
@@ -709,6 +701,7 @@ impl UiStyle for Graphic {
         Some(PaneFrame {
             gap: self.0.gap,
             radius: match self.0.face {
+                _ if self.0.gap == 0. => 0.,
                 Face::Block => 0.,
                 _ => f32::from(c.corner_radius.min(12)),
             },
@@ -719,6 +712,8 @@ impl UiStyle for Graphic {
                 .to_opaque()
                 .gamma_multiply(alpha),
             stroke: match self.0.face {
+                // Encostados: quem separa os painéis é a divisa entre eles.
+                _ if self.0.gap == 0. => Stroke::NONE,
                 Face::Block => Stroke::new(2., p.bg.lerp_to_gamma(Color32::BLACK, 0.5)),
                 Face::Candy => Stroke::new(1.5, p.accent.gamma_multiply(0.55)),
                 _ => Stroke::new(1., p.border.gamma_multiply(0.7)),
@@ -732,20 +727,25 @@ impl Graphic {
     fn quiet(&self, p: Palette) -> Color32 {
         self.status_fill(p).map_or(p.soft, |_| p.fg)
     }
-    /// A chave de ligar. `on` vai de 0 a 1 enquanto ela anda.
-    fn paint_switch(&self, painter: &Painter, rect: Rect, on: f32, track: Color32, p: Palette) {
+    /// A chave de ligar. `on` vai de 0 a 1 enquanto ela anda. Desligada é só
+    /// contorno, com o botão miúdo; ligada é cheia, com o botão grande.
+    fn paint_switch(&self, painter: &Painter, rect: Rect, on: f32, p: Palette) {
         let half = rect.height() / 2.;
         let x = egui::lerp(rect.left() + half..=rect.right() - half, on);
         let center = pos2(x, rect.center().y);
-        let knob = if on > 0.5 {
-            contrast(p.accent)
-        } else {
-            contrast(p.fg).lerp_to_gamma(p.fg, if p.is_dark() { 0.75 } else { 0. })
-        };
+        let is_on = on > 0.5;
+        let knob = if is_on { contrast(p.accent) } else { p.soft };
+        let track = if is_on { p.accent } else { p.raised };
         match self.0.face {
             Face::Flat => {
-                painter.rect_filled(rect, half, track);
-                painter.circle_filled(center, half - 2.5, knob);
+                painter.rect_filled(rect, half, p.accent.gamma_multiply(on));
+                let line = p.muted.gamma_multiply(1. - on);
+                painter.rect_stroke(rect, half, (1., line), StrokeKind::Inside);
+                painter.circle_filled(
+                    center,
+                    4. + 1.6 * on,
+                    p.soft.lerp_to_gamma(contrast(p.accent), on),
+                );
             }
             Face::Soft => {
                 painter.rect_filled(rect, half, track);
@@ -760,12 +760,12 @@ impl Graphic {
                 painter.rect(
                     rect,
                     2.,
-                    if on > 0.5 { track } else { p.bg },
+                    if is_on { track } else { p.bg },
                     (1., track),
                     StrokeKind::Inside,
                 );
-                if on > 0.5 {
-                    checkmark(painter, rect.left_center() + vec2(-5., 0.), knob);
+                if is_on {
+                    checkmark(painter, rect.left_center() + vec2(-8., 0.), knob);
                 }
             }
             Face::Block => {
@@ -791,7 +791,7 @@ impl Graphic {
 }
 
 #[test]
-fn only_the_open_tab_is_a_pill() {
+fn only_the_open_tab_is_underlined() {
     let ctx = egui::Context::default();
     let c = Config {
         ui_style: MODERN.into(),
@@ -808,16 +808,16 @@ fn only_the_open_tab_is_a_pill() {
         });
     });
     output.textures_delta.clear();
-    let outlined: Vec<_> = output
+    let lines: Vec<_> = output
         .shapes
         .iter()
         .filter_map(|item| match &item.shape {
-            Shape::Rect(rect) if rect.stroke.width > 0. => Some(rect.rect),
+            Shape::Rect(rect) if rect.fill == p.fg => Some(rect.rect),
             _ => None,
         })
         .collect();
-    assert_eq!(outlined.len(), 1);
-    assert!(open.contains_rect(outlined[0]));
+    assert_eq!(lines.len(), 1);
+    assert!(open.contains_rect(lines[0]) && lines[0].height() == 2.);
 }
 
 #[test]

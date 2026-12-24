@@ -132,12 +132,12 @@ impl Selector {
                             }
                         }
                         if matches.is_empty() {
-                            ui.weak(tr("No theme has this name"));
+                            ui.weak(tr("No matching theme"));
                         }
                     });
                 ui.add_space(4.);
                 widgets::divider(ui);
-                let help = tr("↑ ↓ show a theme · Enter keeps it · Esc goes back");
+                let help = tr("↑ ↓ preview · Enter apply · Esc cancel");
                 ui.label(egui::RichText::new(help).color(theme::palette(c).soft));
             });
         if std::mem::replace(&mut self.selected, selected) != selected {
@@ -246,25 +246,21 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         _ => 0,
     };
     let look = c.clone();
-    ui.horizontal(|ui| {
-        for (index, label) in ["Light", "Dark", "As the system"].into_iter().enumerate() {
-            if widgets::choice_button(ui, &look, tr(label), mode == index).clicked()
-                && mode != index
-            {
-                if index == 2 {
-                    c.theme_mode = "system".into();
-                } else {
-                    let theme = if index == 1 {
-                        &c.theme_dark
-                    } else {
-                        &c.theme_light
-                    };
-                    theme::choose(c, &theme.clone());
-                    c.theme_mode = "single".into();
-                }
-            }
+    let names = ["Light", "Dark", "As the system"];
+    let height = widgets::row_height(ui);
+    if let Some(index) = super::shell::segmented(ui, &look, "theme_mode", &names, mode, height) {
+        if index == 2 {
+            c.theme_mode = "system".into();
+        } else {
+            let theme = if index == 1 {
+                &c.theme_dark
+            } else {
+                &c.theme_light
+            };
+            theme::choose(c, &theme.clone());
+            c.theme_mode = "single".into();
         }
-    });
+    }
     let themes = theme::all();
     let kinds = if is_system {
         &[false, true][..]
@@ -293,16 +289,11 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         let row = theme_row(ui, name, palette, false);
         // The strip of colors leaves this corner free.
         let arrow = row.rect.right_center() - vec2(122., 0.);
-        let turn = if is_open { -3. } else { 3. };
-        ui.painter().add(egui::Shape::line(
-            vec![
-                arrow + vec2(-4., -turn / 2.),
-                arrow + vec2(0., turn / 2.),
-                arrow + vec2(4., -turn / 2.),
-            ],
-            (1.5, theme::palette(c).soft),
-        ));
-        let row = row.on_hover_text(tr("Shows the other themes"));
+        let place = Rect::from_center_size(arrow, vec2(16., 16.));
+        let icon = if is_open { "up" } else { "down" };
+        let color = theme::palette(c).soft;
+        super::icons::paint(ui.painter(), place, icon, 16., color);
+        let row = row.on_hover_text(tr("Show other themes"));
         if row.clicked() {
             ui.data_mut(|d| d.insert_temp(id, !is_open));
         }
@@ -314,7 +305,7 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
         theme::choose(c, &name);
     }
     ui.weak(crate::i18n::tr_message(&format!(
-        "Zed themes work here: put their .json files in {}.",
+        "Zed themes are supported: place the .json files in {}.",
         theme::folder().display()
     )));
 }

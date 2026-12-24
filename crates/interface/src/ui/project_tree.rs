@@ -409,12 +409,12 @@ impl Tree {
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
         let (title, _) = pane_title(ui, &look, &name, |ui| {
-            if title_button(ui, &look, "hide", &s.close).clicked() {
+            if title_button(ui, &look, "hide", &s.close, false).clicked() {
                 c.show_project_tree = false;
             }
-            let filter = title_button(ui, &look, "filter", tr("Project tree filters"));
+            let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
             self.filters(&filter, c);
-            if title_button(ui, &look, "reveal", &s.reveal_file).clicked() {
+            if title_button(ui, &look, "reveal", &s.reveal_file, false).clicked() {
                 *request = Some(Request::Reveal(self.reveal_target(p, root)));
             }
             for (op, icon, label) in [
@@ -423,7 +423,7 @@ impl Tree {
             ] {
                 let is_enabled = !(self.offline || self.hosting && op == Operation::Folder);
                 let button =
-                    ui.add_enabled_ui(is_enabled, |ui| title_button(ui, &look, icon, label));
+                    ui.add_enabled_ui(is_enabled, |ui| title_button(ui, &look, icon, label, false));
                 if button.inner.clicked() {
                     self.begin(op, root, String::new());
                 }
@@ -573,7 +573,7 @@ impl Tree {
             }
             let look = c.clone();
             super::shell::pane_title(ui, &look, &s.tree, |ui| {
-                if super::shell::title_button(ui, &look, "hide", &s.close).clicked() {
+                if super::shell::title_button(ui, &look, "hide", &s.close, false).clicked() {
                     c.show_project_tree = false;
                 }
             });

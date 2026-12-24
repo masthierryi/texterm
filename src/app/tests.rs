@@ -159,10 +159,12 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
             out.textures_delta.clear();
             out
         };
-        run(vec![]);
-        run(vec![]);
-        let modal = ctx.memory(|m| m.area_rect("settings")).unwrap();
-        let pos = modal.center_top() + vec2(0., 21.);
+        // A janela se mede num quadro e se centra no outro.
+        for _ in 0..3 {
+            run(vec![]);
+        }
+        let search = ctx.read_response("settings_search".into()).unwrap();
+        let pos = search.rect.center();
         let click = |pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -2153,7 +2155,7 @@ fn all_dividers_commit_on_release_at_800x600() {
             );
             out.textures_delta.clear();
             let guide = app.split_drag.map(|_| {
-                let accent = crate::theme::palette(&app.config).accent;
+                let accent = crate::theme::palette(&app.config).hot;
                 out.shapes
                     .iter()
                     .rev()
@@ -2272,14 +2274,11 @@ fn problems_splitter_stays_inside_the_editor_column() {
         let palette = crate::theme::palette(&app.config);
         let highlighted = app.split_drag.is_some()
             || output.platform_output.cursor_icon == CursorIcon::ResizeVertical;
-        let border = egui::Stroke::new(
-            1.,
-            if highlighted {
-                palette.accent
-            } else {
-                palette.border
-            },
-        );
+        let border = if highlighted {
+            egui::Stroke::new(2., palette.hot)
+        } else {
+            egui::Stroke::new(1., palette.border)
+        };
         let separators = output.shapes.iter().filter(|item| {
             matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
                     if *stroke == border && points[0].y == points[1].y
@@ -4412,7 +4411,11 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
         );
         // Every pane is one translucent layer: the canvas, the status strip
         // and the editor let the same light through.
-        for y in [canvas.top() + 10., canvas.center().y, canvas.bottom() + 8.] {
+        let mut heights = vec![canvas.top() + 10., canvas.center().y];
+        if style == "tui" {
+            heights.push(canvas.bottom() + 8.);
+        }
+        for y in heights {
             let left = sample(&output, pos2(canvas.left() + 12., y));
             let right = sample(&output, pos2(canvas.right() - 12., y));
             assert_eq!(left, right, "{style} at y={y}");
@@ -4421,8 +4424,13 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
             sample(&output, canvas.center()),
             sample(&output, app.editor_rect.center())
         );
-        let strip = sample(&output, canvas.center_bottom() + vec2(0., 8.));
-        assert_eq!(strip, vec![89], "{style} PDF status strip");
+        // A linha de estado do PDF no terminal, e os controles em cima no resto.
+        let row = if style == "tui" {
+            canvas.center_bottom() + vec2(0., 8.)
+        } else {
+            canvas.center_top() - vec2(0., 8.)
+        };
+        assert_eq!(sample(&output, row), vec![89], "{style} PDF controls");
         let status = pos2(app.editor_rect.center().x, canvas.bottom() + 8.);
         assert_eq!(
             sample(&output, status),

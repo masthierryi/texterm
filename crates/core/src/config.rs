@@ -48,11 +48,11 @@ ai_base_url = "http://localhost:11434/v1"
 ai_model = "llama3.2"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
-theme = "One Dark"
+theme = "Graphite Dark"
 # single: always `theme`. system: `theme_light` or `theme_dark`, as the system asks
 theme_mode = "single"
-theme_light = "One Light"
-theme_dark = "One Dark"
+theme_light = "Graphite Light"
+theme_dark = "Graphite Dark"
 relative_line_numbers = false
 tab_sizing = "fit_text"
 tab_width_ch = 18

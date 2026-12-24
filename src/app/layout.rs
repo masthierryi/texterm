@@ -103,7 +103,8 @@ impl Panes {
         let radius = frame.radius as u8;
         let mut shapes = vec![];
         for &(mut rect, fill) in &self.rects {
-            let is_viewer = rect.intersects(self.canvas);
+            // Painéis encostados têm a borda em comum: o do PDF contém o meio dele.
+            let is_viewer = rect.contains(self.canvas.center());
             if is_viewer {
                 // The viewer paints the rest: only its tabs are left.
                 rect.max.y = self.canvas.top();
@@ -261,7 +262,7 @@ impl Texterm {
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
                 // Rounded corners need some air.
-                let inside = if has_shell { 6 } else { 0 };
+                let inside = if panes.gap > 0. { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
@@ -319,8 +320,11 @@ impl Texterm {
             && self.settings.is_none()
             && self.info.is_none()
             && !ctx.memory(|m| m.top_modal_layer().is_some());
+        let has_gap = panes.gap > 0.;
         for divider in panes.dividers {
-            if let Some(drag) = divider.show(ui, palette, enabled && self.split_drag.is_none()) {
+            if let Some(drag) =
+                divider.show(ui, palette, enabled && self.split_drag.is_none(), has_gap)
+            {
                 self.split_drag = Some(drag);
             }
         }
@@ -424,7 +428,7 @@ impl Texterm {
             if height.is_some() {
                 self.live_strip.paint(ui, &self.config);
             } else {
-                ui.weak(tr("Put the cursor in a formula or table to see it here."));
+                ui.weak(tr("The formula or table at the cursor is displayed here."));
             }
         });
     }

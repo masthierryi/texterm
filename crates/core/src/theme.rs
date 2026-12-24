@@ -86,10 +86,42 @@ const OF_STYLES: [(&str, [u32; 6]); 8] = [
 ];
 
 fn of_styles() -> impl Iterator<Item = (String, Palette)> {
-    OF_STYLES
-        .iter()
-        .map(|(name, colors)| (name.to_string(), mix(*colors)))
+    let mixed = OF_STYLES.iter().map(|(name, colors)| (*name, mix(*colors)));
+    let all = GRAPHITE.iter().map(|(name, p)| (*name, *p)).chain(mixed);
+    all.map(|(name, palette)| (name.to_owned(), palette))
 }
+
+const fn rgb(v: u32) -> C {
+    C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// O tema de sempre, com as cores do fea (`theme.h`). A moldura é cinza neutro
+/// para não puxar a cor do documento. Azul é seleção e ação, verde é certo,
+/// âmbar é cuidado e vermelho é erro. No texto do editor as cores são as das
+/// séries de gráfico, na mesma claridade.
+#[rustfmt::skip]
+const GRAPHITE: [(&str, Palette); 2] = [
+    ("Graphite Dark", Palette {
+        bg: rgb(0x1d1d1d), fg: rgb(0xe4e4e4), accent: rgb(0x3f72f5), surface: rgb(0x272727),
+        border: rgb(0x363636), muted: rgb(0x878787), line: rgb(0x252525), selection: rgb(0x2c437e),
+        cursor: rgb(0xe4e4e4), keyword: rgb(0xa88ff8), command: rgb(0x5b8bff),
+        environment: rgb(0x2fc9b6), brace: rgb(0xb0b0b0), math: rgb(0xe8c84c),
+        comment: rgb(0x878787), string: rgb(0x3fc07c), number: rgb(0xff8f42),
+        error: rgb(0xf76d67), warning: rgb(0xeba534), frame: rgb(0x1f1f1f), panel: rgb(0x272727),
+        soft: rgb(0xb0b0b0), success: rgb(0x3fc07c), raised: rgb(0x3b3b3b), strong: rgb(0x4b4b4b),
+        hot: rgb(0x5b8bff),
+    }),
+    ("Graphite Light", Palette {
+        bg: rgb(0xffffff), fg: rgb(0x222222), accent: rgb(0x2f5fe8), surface: rgb(0xf9f9f9),
+        border: rgb(0xe0e0e0), muted: rgb(0x7a7a7a), line: rgb(0xf4f4f4), selection: rgb(0xc0cff8),
+        cursor: rgb(0x222222), keyword: rgb(0x6d4fd6), command: rgb(0x2f5fe8),
+        environment: rgb(0x0a8074), brace: rgb(0x545454), math: rgb(0x9c7a00),
+        comment: rgb(0x7a7a7a), string: rgb(0x137a40), number: rgb(0xcf560c),
+        error: rgb(0xc92a25), warning: rgb(0x9a6100), frame: rgb(0xf0f0f0), panel: rgb(0xf9f9f9),
+        soft: rgb(0x545454), success: rgb(0x137a40), raised: rgb(0xe6e6e6), strong: rgb(0xc7c7c7),
+        hot: rgb(0x204dcc),
+    }),
+];
 
 /// The colors of a theme, and how `themes.toml` writes them. A file may leave
 /// out the ones after `;`: they are then derived from the others.
@@ -135,8 +167,9 @@ macro_rules! palette {
 palette! {
     bg fg accent surface border muted line selection cursor
     keyword command environment brace math comment string number error warning;
-    // Behind the panes, tool windows, secondary text, and "it worked".
-    frame panel soft success
+    // A moldura, os painéis, o texto apagado e "deu certo"; depois o fundo do
+    // que se escolhe ou alterna, a linha forte e o destaque como tinta.
+    frame panel soft success raised strong hot
 }
 
 impl Palette {
@@ -145,12 +178,16 @@ impl Palette {
         0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.
     }
 
+    /// As cores que um tema pode não dizer, tiradas das que ele diz.
     fn derive(&mut self) {
         let (bg, fg) = (self.bg, self.fg);
         self.frame = bg.lerp_to_gamma(fg, if self.is_dark() { 0.11 } else { 0.13 });
         self.panel = bg.lerp_to_gamma(fg, if self.is_dark() { 0.035 } else { 0.045 });
         self.soft = fg.lerp_to_gamma(bg, 0.35);
         self.success = self.environment;
+        self.raised = self.panel.lerp_to_gamma(fg, 0.11);
+        self.strong = self.border.lerp_to_gamma(fg, 0.12);
+        self.hot = self.accent.lerp_to_gamma(fg, 0.14);
     }
 }
 
@@ -186,6 +223,9 @@ fn mix(colors: [u32; 6]) -> Palette {
         panel: bg,
         soft: fg,
         success: green,
+        raised: bg,
+        strong: fg,
+        hot: accent,
     };
     palette.derive();
     palette

@@ -6,13 +6,12 @@ mod references;
 mod symbols;
 mod table;
 mod table_code;
-mod templates;
+pub mod templates;
 
 use crate::{
     bibtex::Entry, config::Config, editor::keymap::Tool, format::Format, i18n::Strings,
     preview::math::MathCache,
 };
-pub use templates::Template;
 
 /// Code to put at the cursor.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -33,7 +32,6 @@ pub enum Answer {
     InsertAnother(Insertion),
     /// Saves the reference in the project and cites it.
     Cite(Entry),
-    Create(Template),
     /// Says what went wrong and leaves the window open.
     Failed(String),
 }
@@ -66,7 +64,6 @@ pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
         Tool::Equation => Box::new(equation::Equation::open(selection, format)),
         Tool::Table => Box::new(table::Table::open(selection, format)),
         Tool::References => Box::new(references::References::default()),
-        Tool::Templates => Box::new(templates::Templates::new(format)),
     }
 }
 
@@ -167,7 +164,7 @@ fn formula_area(ui: &mut egui::Ui, desk: &mut Desk<'_>, latex: &str, hint: &str)
     let (text, color) = if is_empty {
         (hint, ui.visuals().weak_text_color())
     } else {
-        let text = crate::i18n::tr("The formula is not complete yet");
+        let text = crate::i18n::tr("Incomplete formula");
         (text, ui.visuals().warn_fg_color)
     };
     let font = egui::TextStyle::Body.resolve(ui.style());

@@ -100,7 +100,7 @@ impl Panel for Symbols {
                     if let Some(package) = package {
                         ui.weak(format!("\\usepackage{{{package}}}"));
                     }
-                    ui.weak(tr("Shift+click keeps this window open"));
+                    ui.weak(tr("Shift+click inserts without closing the window"));
                 }
                 None => {
                     ui.weak(&desk.strings.finder_empty);

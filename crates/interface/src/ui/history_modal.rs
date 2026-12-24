@@ -419,7 +419,7 @@ impl Timeline {
         });
         if self.versions.is_empty() {
             ui.label(tr(
-                "No versions yet. Use File → Save Version... to create a checkpoint.",
+                "No versions available. Use File → Save Version... to create one.",
             ));
             *close = super::widgets::tool_text(ui, config, "Close").clicked();
             return;

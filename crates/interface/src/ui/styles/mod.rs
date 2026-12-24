@@ -295,6 +295,10 @@ pub trait UiStyle: Send + Sync {
     }
     /// Button caption as this style spells it (`[Save]` vs `Save`).
     fn button_label(&self, label: &str) -> String;
+    /// O que um botão tem de largura além do nome.
+    fn button_margin(&self) -> f32 {
+        14.
+    }
     /// A clickable status bar badge such as the workflow.
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response;
     /// The editor mode at the far left of the status bar.
@@ -414,10 +418,6 @@ pub trait UiStyle: Send + Sync {
     fn window_fill(&self, p: Palette) -> Color32 {
         p.bg
     }
-    /// Outline of text inputs and dropdown fields, at rest and hovered.
-    fn field_stroke(&self, _p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
-        None
-    }
     /// Background of a Settings row under the pointer.
     fn setting_row_hover(&self, _p: Palette) -> Option<Color32> {
         None
@@ -426,6 +426,10 @@ pub trait UiStyle: Send + Sync {
     /// with splitter lines.
     fn pane_frame(&self, _c: &Config, _p: Palette) -> Option<PaneFrame> {
         None
+    }
+    /// Se um fio separa o título de um painel do resto dele.
+    fn has_rules(&self) -> bool {
+        false
     }
     /// O fundo da barra de estado, quando não é o da janela.
     fn status_fill(&self, _p: Palette) -> Option<Color32> {
@@ -658,9 +662,10 @@ fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
 pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     let p = crate::theme::palette(c);
     let ui_style = active(c);
-    let title = ui_style
-        .has_shell()
-        .then(|| crate::ui::fonts::strong(ctx, c.ui_font_size * 1.1));
+    let strong = ui_style.has_shell().then(|| {
+        let title = crate::ui::fonts::strong(ctx, c.ui_font_size * 15. / 13.);
+        [title, crate::ui::fonts::medium(ctx, c.ui_font_size)]
+    });
     ctx.all_styles_mut(|style| {
         let v = &mut style.visuals;
         v.dark_mode = p.bg.r() < 128;
@@ -707,10 +712,13 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         for f in style.text_styles.values_mut() {
             *f = egui::FontId::new(c.ui_font_size, font.clone())
         }
-        if let Some(title) = &title {
-            style
-                .text_styles
-                .insert(egui::TextStyle::Heading, title.clone());
+        // O terminal tem uma letra só; a interface gráfica usa peso e tamanho.
+        if let Some([title, button]) = &strong {
+            let small = egui::FontId::new(c.ui_font_size * 12. / 13., font.clone());
+            let styles = &mut style.text_styles;
+            styles.insert(egui::TextStyle::Heading, title.clone());
+            styles.insert(egui::TextStyle::Button, button.clone());
+            styles.insert(egui::TextStyle::Small, small);
         }
         // Radii, shadows and outlines belong to the interface style.
         ui_style.visuals(style, p, c);

@@ -311,7 +311,7 @@ fn settings_tabs_fit_short_windows() {
         let mut state = Collaboration::default();
         state.status = Some(crate::collab::tailscale::Status::Stopped);
         let strings = Strings::default();
-        for (mut tab, _) in tabs(&config.clone(), &strings) {
+        for (mut tab, ..) in tabs(&config.clone(), &strings) {
             for (width, height) in [(800., 600.), (640., 640.), (640., 240.), (640., 240.)] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -395,7 +395,7 @@ fn a_sleeping_module_leaves_only_its_switch() {
     let strings = Strings::default();
     let left: Vec<Tab> = tabs(&config, &strings)
         .into_iter()
-        .map(|(tab, _)| tab)
+        .map(|(tab, ..)| tab)
         .collect();
     let always = [
         Tab::General,
@@ -423,7 +423,41 @@ fn the_layout_page_lists_only_awake_panels() {
         page.contains("PDF viewer") && !page.contains("AI chat"),
         "{page}"
     );
-    assert!(page.contains("Everything on the left"), "{page}");
+    assert!(page.contains("Left side"), "{page}");
     config.modules.set(Module::Ai, true);
     assert!(texts(&mut config, Tab::Layout).contains("AI chat"));
+}
+
+#[test]
+fn the_tex_folder_is_the_one_with_an_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Config {
+        tex_distribution: "Custom".into(),
+        tex_custom_bin_dir: dir.path().display().to_string(),
+        ..Default::default()
+    };
+    assert_eq!(tex_folder(&c), None);
+    let name = format!("lualatex{}", std::env::consts::EXE_SUFFIX);
+    let program = dir.path().join(name);
+    std::fs::write(&program, b"").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(tex_folder(&c), None);
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&program, mode).unwrap();
+    }
+    assert_eq!(tex_folder(&c), Some(dir.path().into()));
+    c.tex_custom_bin_dir.clear();
+    assert_eq!(tex_folder(&c), None);
+}
+
+#[test]
+fn every_page_gives_its_settings_to_the_palette() {
+    let c = Config::default();
+    let names = labels(&c, &Strings::default());
+    for name in ["Auto-Save", "Theme", "Font size", "PDF engine", "F1"] {
+        assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
+    }
+    assert!(names.len() > 60, "{}", names.len());
 }

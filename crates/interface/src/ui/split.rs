@@ -112,7 +112,9 @@ impl Divider {
         }
     }
 
-    pub fn show(self, ui: &Ui, palette: Palette, enabled: bool) -> Option<Drag> {
+    /// Pinta a divisa e diz se começou a ser arrastada. Entre painéis com uma
+    /// folga (`has_gap`) não há fio.
+    pub fn show(self, ui: &Ui, palette: Palette, enabled: bool, has_gap: bool) -> Option<Drag> {
         let edge = self.edge();
         let grip = Rect::from_two_pos(edge[0], edge[1])
             .expand(4.)
@@ -143,16 +145,13 @@ impl Divider {
                 });
             }
         }
-        // Painéis com moldura já têm espaço entre eles.
-        if !hovered && super::widgets::active_style(ui).0.has_shell() {
-            return None;
+        if hovered {
+            ui.painter()
+                .line_segment(edge, Stroke::new(2., palette.hot));
+        } else if !has_gap {
+            ui.painter()
+                .line_segment(edge, Stroke::new(1., palette.border));
         }
-        let color = if hovered {
-            palette.accent
-        } else {
-            palette.border
-        };
-        ui.painter().line_segment(edge, Stroke::new(1., color));
         None
     }
 }
@@ -179,7 +178,7 @@ impl Drag {
         let d = self.at(pos);
         ui.ctx().set_cursor_icon(d.cursor());
         ui.painter()
-            .line_segment(d.edge(), Stroke::new(1., palette.accent));
+            .line_segment(d.edge(), Stroke::new(2., palette.hot));
     }
 
     /// Guarda o tamanho novo; diz se mudou.

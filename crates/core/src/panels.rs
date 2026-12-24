@@ -35,7 +35,6 @@ pub enum Panel {
     Tabs,
     Status,
     LeftBar,
-    RightBar,
 }
 
 const SIDES: [(Side, &str); 4] = [
@@ -46,7 +45,7 @@ const SIDES: [(Side, &str); 4] = [
 ];
 
 /// O nome no arquivo e o lugar de fábrica; `None` é `auto`.
-const PANELS: [(Panel, &str, Option<Side>); 10] = [
+const PANELS: [(Panel, &str, Option<Side>); 9] = [
     (Panel::Tree, "tree", Some(Side::Left)),
     (Panel::Chat, "chat", None),
     (Panel::Pdf, "pdf", None),
@@ -56,7 +55,6 @@ const PANELS: [(Panel, &str, Option<Side>); 10] = [
     (Panel::Tabs, "tabs", Some(Side::Top)),
     (Panel::Status, "status", Some(Side::Bottom)),
     (Panel::LeftBar, "left_bar", Some(Side::Left)),
-    (Panel::RightBar, "right_bar", Some(Side::Right)),
 ];
 pub const MOVABLE: usize = 5;
 
@@ -84,7 +82,6 @@ impl Panel {
             Self::Tabs => "Tabs",
             Self::Status => "Status bar",
             Self::LeftBar => "Left button bar",
-            Self::RightBar => "Right button bar",
         }
     }
 }

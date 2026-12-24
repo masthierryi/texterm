@@ -107,7 +107,7 @@ impl Texterm {
 
     /// Opens the file or folder given on the command line.
     pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
-        self.hints = false;
+        self.home = None;
         self.focus_editor = true;
         if path.is_dir() {
             self.open_folder(path, false);
@@ -181,19 +181,6 @@ impl Texterm {
             Answer::Failed(reason) => self.notices = Some(reason),
             Answer::Insert(insertion) | Answer::InsertAnother(insertion) => self.insert(insertion),
             Answer::Cite(entry) => self.cite(entry),
-            Answer::Create(template) => {
-                let Some(folder) = crate::desktop::file_dialog().pick_folder() else {
-                    return;
-                };
-                match template.create(&folder) {
-                    // Opens it as any folder, after asking about unsaved text.
-                    Ok(_) => {
-                        self.tools.new_project = Some(folder);
-                        self.request(Pending::Folder, ctx);
-                    }
-                    Err(error) => self.report(&self.strings.save_error.clone(), &error.to_string()),
-                }
-            }
         }
     }
 

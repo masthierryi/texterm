@@ -218,7 +218,7 @@ impl Panel for Equation {
                 }
                 _ => self.latex.clone(),
             };
-            let hint = tr("Pick a structure, or type below as in LaTeX");
+            let hint = tr("Select a structure or enter LaTeX below");
             formula_area(ui, desk, &latex, hint);
             ui.add(
                 egui::TextEdit::multiline(&mut self.latex)
@@ -228,7 +228,7 @@ impl Panel for Equation {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );
-            ui.weak(tr("Tab goes to the next □"));
+            ui.weak(tr("Tab moves to the next □"));
             let side = config.ui_font_size * 3.6;
             let room = (ctx.content_rect().height() * 0.19).clamp(2. * side + 6., 4. * side + 12.);
             egui::ScrollArea::vertical()

@@ -16,6 +16,7 @@ pub mod names;
 pub mod panels;
 pub mod programs;
 pub mod project;
+pub mod recent;
 pub mod recipes;
 pub mod symbols;
 pub mod tex_paths;

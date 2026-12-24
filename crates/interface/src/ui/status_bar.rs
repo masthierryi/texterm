@@ -168,7 +168,7 @@ pub fn way_label(c: &Config, format: Format) -> String {
 pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
     ("github", "GitHub"),
     ("academic", "Academic"),
-    ("plain", "Pandoc's own"),
+    ("plain", "Pandoc default"),
 ];
 
 /// The engines and styles of Markdown.
@@ -191,7 +191,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
         }
     };
     ui.data_mut(|d| d.insert_temp(id, (frame, found.clone())));
-    ui.weak(tr("What writes the PDF"));
+    ui.weak(tr("PDF engine"));
     for engine in ["auto"].into_iter().chain(markup::ENGINES) {
         let is_here = if engine == "auto" {
             !found.is_empty()
@@ -276,7 +276,7 @@ pub fn recipe_menu(
                         _ => {
                             // Out of the menu's justified layout, which spreads the words.
                             ui.vertical(|ui| {
-                                ui.weak(tr("Typst needs no recipe: `typst compile` does it all."))
+                                ui.weak(tr("Typst requires no recipe; `typst compile` performs the complete build."))
                             });
                             return;
                         }

@@ -9,10 +9,10 @@ use egui::{Rect, vec2};
 
 pub(super) fn show(ui: &mut Ui, c: &mut Config) {
     let p = c.clone();
-    card(ui, &p, "Place of the panels", |ui| {
+    card(ui, &p, "Panel positions", |ui| {
         if query(ui).is_empty() {
             ui.weak(tr(
-                "From the edge of the window to the middle. The editor takes the rest.",
+                "Ordered from the window edge to the center. The editor occupies the remaining area.",
             ));
             miniature(ui, c);
         }
@@ -49,8 +49,8 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                         c.panels.0[at].1 = items[i].0;
                     }
                     for (inward, sign, tip) in [
-                        (false, "⏶", "Closer to the edge"),
-                        (true, "⏷", "Closer to the middle"),
+                        (false, "⏶", "Move toward the edge"),
+                        (true, "⏷", "Move toward the center"),
                     ] {
                         let is_end = if inward {
                             index + 1 == sides.len()
@@ -70,14 +70,14 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                 });
             });
         }
-        if c.panels != Places::default() && buttons(ui, &p, &["Factory layout"]).is_some() {
+        if c.panels != Places::default() && buttons(ui, &p, &["Restore default layout"]).is_some() {
             c.panels = Places::default();
         }
     });
-    card(ui, &p, "What F1 to F4 hide", |ui| {
+    card(ui, &p, "Function keys F1 to F4", |ui| {
         if query(ui).is_empty() {
             ui.weak(tr(
-                "As h, j, k and l in Vim. A whole side never takes the PDF or the live preview strip. The same key shows it again.",
+                "Each key toggles one side of the window or one panel. The PDF and the preview strip are not affected by a side.",
             ));
         }
         let choices: Vec<(Hide, &str)> = Hide::all()
@@ -95,10 +95,10 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
 
 fn hide_name(hide: Hide) -> &'static str {
     match hide {
-        Hide::Side(Side::Left) => "Everything on the left",
-        Hide::Side(Side::Bottom) => "Everything at the bottom",
-        Hide::Side(Side::Top) => "Everything at the top",
-        Hide::Side(Side::Right) => "Everything on the right",
+        Hide::Side(Side::Left) => "Left side",
+        Hide::Side(Side::Bottom) => "Bottom side",
+        Hide::Side(Side::Top) => "Top side",
+        Hide::Side(Side::Right) => "Right side",
         Hide::Panel(panel) => panel.name(),
     }
 }

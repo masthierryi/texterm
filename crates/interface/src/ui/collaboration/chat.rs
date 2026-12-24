@@ -146,13 +146,13 @@ impl Chat {
                         ui.spacing_mut().item_spacing.y = 5.;
                         if lines.is_empty() && self.news.is_empty() {
                             ui.weak(tr(
-                                "Nothing here is saved. @ calls a person or points to a file.",
+                                "Messages are not stored. Use @ to mention a participant or a file.",
                             ));
                             if let Some(invite) = &invite
                                 && places.names.is_empty()
                             {
                                 ui.add_space(6.);
-                                ui.label(tr("Nobody else is here yet."));
+                                ui.label(tr("No other participants."));
                                 if widgets::primary(ui, c, "Copy Invite Link").clicked() {
                                     ui.ctx().copy_text(invite.clone());
                                 }
@@ -239,12 +239,12 @@ impl Chat {
             let field = egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .desired_rows(rows)
-                .hint_text(tr("Write to everyone"))
+                .hint_text(tr("Message to all participants"))
                 .desired_width(ui.available_width() - send - 8.);
             ui.add(field);
             let button = widgets::primary(ui, c, styles::active(c).symbol("↑", "^"));
             clicked = button
-                .on_hover_text(tr("Send (Enter) · Shift+Enter breaks the line"))
+                .on_hover_text(tr("Send (Enter) · New line (Shift+Enter)"))
                 .clicked();
         });
         if wants_focus || clicked {

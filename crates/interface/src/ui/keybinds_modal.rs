@@ -11,11 +11,11 @@ use egui::Ui;
 fn title(group: &str) -> &'static str {
     match group {
         "file" => "Files and tabs",
-        "build" => "Compiling and the PDF",
+        "build" => "Build and PDF",
         "view" => "Panels and bars",
         "editor" => "Text",
-        "format" => "Formatting and inserting",
-        _ => "Windows and tools",
+        "format" => "Formatting and insertion",
+        _ => "Tools and windows",
     }
 }
 
