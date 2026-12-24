@@ -854,11 +854,19 @@ fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) 
     let mut frame = eframe::Frame::_new_kittest();
     let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
     output.textures_delta.clear();
-    let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) => Some(text.galley.text().to_owned() + "\n"),
-        _ => None,
-    });
-    texts.collect()
+    fn read(shape: &egui::Shape, texts: &mut String) {
+        match shape {
+            egui::Shape::Text(text) => *texts += &format!("{}\n", text.galley.text()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| read(shape, texts)),
+            _ => {}
+        }
+    }
+    let mut texts = String::new();
+    output
+        .shapes
+        .iter()
+        .for_each(|shape| read(&shape.shape, &mut texts));
+    texts
 }
 
 #[test]

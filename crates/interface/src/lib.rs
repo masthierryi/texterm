@@ -2,6 +2,7 @@
 
 pub use texterm_services::*;
 
+pub mod emoji;
 pub mod pdf_viewer;
 pub mod preview;
 pub mod ui;

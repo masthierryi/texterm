@@ -258,6 +258,7 @@ impl Texterm {
         let ctx = &context.egui_ctx;
         ctx.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(ctx);
+        ctx.add_plugin(crate::emoji::Emoji::default());
         let watch = ConfigWatch::new(ctx.clone());
         let notices = notice.or_else(|| {
             watch
