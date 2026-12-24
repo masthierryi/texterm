@@ -49,8 +49,9 @@ fn move_overwrite_delete_restart_and_comments() -> io::Result<()> {
     let seq = server.project.lock().unwrap().meta.seq;
     drop(server);
     let data = root.join(".texterm");
-    let json = fs::read_to_string(data.join("collab_meta.json"))?;
-    assert!(!json.contains("token") && !json.contains("texterm://"));
+    let written = fs::read(data.join("session.db"))?;
+    let written = String::from_utf8_lossy(&written);
+    assert!(!written.contains("token") && !written.contains("texterm://"));
     let server = host(root, false, false)?;
     {
         let p = server.project.lock().unwrap();
