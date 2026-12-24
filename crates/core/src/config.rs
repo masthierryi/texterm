@@ -63,6 +63,10 @@ fast_blocks_inherit = true
 fast_blocks_opacity = 0.5
 pdf_transparency = true
 undo_grouping = "smart"
+# \left( and \right) in the math of LaTeX and Markdown.
+# smart: around a selection, and around what was typed when it has a fraction, a sum or alike;
+# always: also when the bracket is typed; plain: never
+math_delimiters = "smart"
 cursor_width = 2.0
 enable_editor_tabs = true
 enable_viewer_tabs = false
@@ -239,6 +243,16 @@ pub enum UndoGrouping {
     Character,
 }
 
+/// Quando um colchete em uma fórmula cresce com o que tem dentro.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathDelimiters {
+    #[default]
+    Smart,
+    Always,
+    Plain,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowBackdrop {
@@ -339,6 +353,7 @@ pub struct Config {
     pub fast_blocks_opacity: f32,
     pub pdf_transparency: bool,
     pub undo_grouping: UndoGrouping,
+    pub math_delimiters: MathDelimiters,
     pub tab_width_ch: u16,
     pub cursor_width: f32,
     pub tab_sizing: TabSizing,
