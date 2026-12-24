@@ -1,6 +1,9 @@
 //! Keys, commands and what they do.
 use super::*;
-use crate::panels::{Hide, Panel};
+use crate::{
+    config::PageView,
+    panels::{Hide, Panel},
+};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 impl Texterm {
@@ -387,6 +390,13 @@ impl Texterm {
             }
             Action::ToggleLight => crate::theme::toggle_light(&mut config),
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
+            Action::Sheet(view) => {
+                // De novo, a mesma escolha volta ao texto comum.
+                let is_on = config.inline_preview && config.page_view == view;
+                config.page_view = if is_on { PageView::Off } else { view };
+                config.inline_preview = true;
+                config.fast_render_enabled = true;
+            }
             Action::Problems => {
                 config.show_problems_panel = !config.show_problems_panel;
                 if config.show_problems_panel {

@@ -494,7 +494,7 @@ impl Texterm {
                     self.diff_pane(ui);
                 } else {
                     self.conflict_banner(ui);
-                    self.editor(ui);
+                    self.editor_and_page(ui);
                 }
             });
         let mut whole = central.response.rect;

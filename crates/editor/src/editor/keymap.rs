@@ -6,7 +6,7 @@ use super::buffer::BufferKind;
 pub use super::vim::{VimKeyHandler, VimMode};
 use super::{buffer::DocumentBuffer, syntax::Style};
 use crate::{
-    config::Config,
+    config::{Config, PageView},
     format::Format,
     i18n::Strings,
     modules::{Module, Modules},
@@ -40,6 +40,8 @@ pub enum Action {
     ChooseTheme,
     ToggleLight,
     LiveStrip,
+    /// O texto como página: no lugar do código ou ao lado dele.
+    Sheet(PageView),
     TogglePreview,
     Snippets,
     Dictionary,
@@ -179,6 +181,8 @@ pub const COMMANDS: &[Action] = &[
     Action::TogglePreview,
     Action::ToggleRender,
     Action::LiveStrip,
+    Action::Sheet(PageView::Single),
+    Action::Sheet(PageView::Beside),
     Action::Status(None),
     Action::Wrap,
     Action::LineNumbers,
@@ -248,6 +252,8 @@ impl Action {
             Self::ChooseTheme => "Color theme...",
             Self::ToggleLight => "Switch between light and dark",
             Self::LiveStrip => "Live preview strip",
+            Self::Sheet(PageView::Beside) => "Page beside the code",
+            Self::Sheet(_) => "Page view",
             Self::TogglePreview => &strings.toggle_preview,
             Self::Snippets => &strings.edit_snippets,
             Self::Dictionary => "Edit dictionary",
@@ -335,7 +341,9 @@ impl Action {
             Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
             Self::TogglePdf | Self::PdfWindow | Self::PdfRef | Self::JumpToPdf => Module::Pdf,
             Self::Complete => Module::Autocomplete,
-            Self::LiveStrip | Self::TogglePreview | Self::ToggleRender => Module::Fast,
+            Self::LiveStrip | Self::Sheet(_) | Self::TogglePreview | Self::ToggleRender => {
+                Module::Fast
+            }
             Self::Snippets | Self::SnippetRef => Module::Snippets,
             Self::SaveVersion | Self::VersionHistory => Module::History,
             Self::PasteImage => Module::Images,
@@ -360,7 +368,9 @@ impl Action {
             | Self::SetMain
             | Self::ClearMain => format.compiles(),
             Self::DraftRun | Self::SmartIndent => format == Format::Latex,
-            Self::TogglePreview | Self::ToggleRender | Self::LiveStrip => format.has_fast_mode(),
+            Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {
+                format.has_fast_mode()
+            }
             Self::TextColor => matches!(format, Format::Latex | Format::Typst),
             Self::Bold
             | Self::Italic

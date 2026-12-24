@@ -1,7 +1,7 @@
 //! Reads Markdown for the fast mode. The syntax is the one of Pandoc, which
 //! writes the PDF. As in LaTeX, each line of a paragraph stays a line of its
 //! own, so that editing one never exposes its neighbors.
-use super::parser::{ColAlign, InlineSpan, Kind, ListItem, Picture, TabularRow};
+use super::parser::{ColAlign, Cut, InlineSpan, Kind, ListItem, Picture, TabularRow};
 use regex::Regex;
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
 
@@ -308,7 +308,10 @@ pub(super) fn kind(lines: &[&str], start: usize, notes: &Notes) -> Kind {
         return title(name.trim(), if under.starts_with('=') { 1 } else { 2 });
     }
     if is_rule(first) {
-        return Kind::Divider { column: false };
+        return Kind::Divider(Cut::Rule);
+    }
+    if let Some(cut) = Cut::of(first, false) {
+        return Kind::Divider(cut);
     }
     if item_mark(first).is_some() {
         return list(lines, notes);

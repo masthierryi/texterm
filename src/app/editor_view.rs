@@ -1,7 +1,17 @@
-//! The text editor pane.
+//! O editor de texto: linhas, cursor, seleção, dobras e os cartões do modo Fast.
+//!
+//! Ideia central: só as linhas visíveis viram desenho. `Viewport` guarda a
+//! altura de todas e mede as que aparecem; os cartões do modo Fast ocupam as
+//! linhas do trecho que desenham. Entra: o documento ativo e o ponteiro. Sai: o
+//! desenho, e as mudanças de cursor e de texto feitas nele.
 use super::*;
 use crate::i18n::tr;
-use crate::{editor::folding::Projection, preview::renderer::Style, theme::Palette};
+use crate::{
+    config::PageView,
+    editor::folding::Projection,
+    preview::{renderer::Style, sheet},
+    theme::Palette,
+};
 
 struct Caret {
     rect: Rect,
@@ -13,6 +23,8 @@ struct Caret {
 impl Texterm {
     pub(super) fn editor(&mut self, ui: &mut Ui) {
         let interactive = !self.collaboration.merging() && !self.modal_open();
+        let page_view = self.page_view();
+        let is_page = page_view == PageView::Single;
         let id = self.editor_id();
         let mut sync_click = None;
         let mut menu_action = None;
@@ -54,7 +66,7 @@ impl Texterm {
         let foreground = crate::theme::palette(&self.config).fg;
         let font = FontId::new(self.config.editor_font_size, self.font.clone());
         let mut view = Projection::new(buffer);
-        let show_numbers = self.config.line_numbers;
+        let show_numbers = self.config.line_numbers && !is_page;
         let gutter = if show_numbers {
             ui.painter()
                 .layout_no_wrap(
@@ -95,6 +107,16 @@ impl Texterm {
             .floor()
             .max(1.)
             * pixel;
+        // Na página o texto fica no meio, com a medida escolhida.
+        // Os controles da margem vão com ele.
+        let (number_width, gutter, width) = if is_page {
+            let whole = content.width() - bar;
+            let width = page_view::column(ui, &self.config, &font, whole);
+            let start = gutter.max(((whole - width) * 0.5).floor());
+            (start - gutter - 3., start, width)
+        } else {
+            (number_width, gutter, width)
+        };
         let style = preview_style(
             &self.config,
             &self.project,
@@ -105,6 +127,7 @@ impl Texterm {
         let cards = if self.config.has(Module::Fast)
             && self.config.inline_preview
             && self.config.fast_render_enabled
+            && page_view != PageView::Beside
         {
             self.fast_preview.get_or_insert_default().project_cards(
                 buffer,
@@ -115,9 +138,10 @@ impl Texterm {
         } else {
             Default::default()
         };
-        let wrap = self.config.word_wrap;
+        let wrap = self.config.word_wrap || is_page;
         let cache = &mut self.layout_cache;
         cache.comment_opacity = Some(self.config.fast_comment_opacity);
+        cache.is_tight = is_page;
         let mut offset = cache.prepare(
             ui,
             buffer,
@@ -126,7 +150,6 @@ impl Texterm {
             &font,
             palette,
         );
-        let show_numbers = self.config.line_numbers;
         let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
         // ScrollArea owns the offset. Apply key repeats once, after prepare has
         // restored the HeightMap anchor and before selecting the visible rows.
@@ -244,6 +267,14 @@ impl Texterm {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.set_clip_rect(clip);
                 let left = ui.cursor().left();
+                if is_page {
+                    let top = origin.y - correction;
+                    let at = pos2(left + gutter, top);
+                    let text = Rect::from_min_size(at, vec2(width, cache.height()));
+                    let breaks = page_view::breaks(&visible_cards, &view, cache, top);
+                    ui.painter()
+                        .add(sheet::shapes(text, &breaks, clip, &self.config));
+                }
                 let line_shape = ui.painter().add(egui::Shape::Noop);
                 let guide = self
                     .config
@@ -582,6 +613,11 @@ impl Texterm {
                 let mut caret_paint = None;
                 row.min.y = caret.top();
                 row.max.y = caret.bottom();
+                if is_page {
+                    let at = output.galley_pos.x;
+                    row.min.x = row.min.x.max(at - sheet::MARGIN + 1.);
+                    row.max.x = row.max.x.min(at + width + sheet::MARGIN - 1.);
+                }
                 if view.contains(buffer.cursor) {
                     ui.painter()
                         .set(line_shape, egui::Shape::rect_filled(row, 0., palette.line));
@@ -1255,7 +1291,7 @@ fn offset_to_reveal(
 }
 
 /// How the FAST preview draws this document.
-fn preview_style<'a>(
+pub(super) fn preview_style<'a>(
     config: &'a Config,
     project: &'a Project,
     strings: &'a Strings,
@@ -1276,7 +1312,8 @@ fn preview_style<'a>(
         files: &project.entries,
         palette: crate::theme::palette(config),
         font: font.clone(),
-        wrap: config.word_wrap,
+        wrap: config.word_wrap || config.page_view != PageView::Off,
+        is_page: config.page_view != PageView::Off,
         strings,
         root: project
             .main_tex

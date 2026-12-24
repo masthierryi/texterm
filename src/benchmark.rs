@@ -142,6 +142,7 @@ pub fn layout(source: &str, report: bool) {
         root: None,
         parent: None,
         wrap: true,
+        is_page: false,
         comment_opacity: 0.5,
         project_revision: 0,
         files: &[],
@@ -155,7 +156,7 @@ pub fn layout(source: &str, report: bool) {
             for card in &cards {
                 let start = view.display_line(card.start);
                 let end = view.display_line(card.end);
-                heights.set(end, heights.block_line(end, start, end, card.height));
+                heights.set(end, heights.block_line(end, start, end, card.height, false));
             }
             heights.commit();
         });

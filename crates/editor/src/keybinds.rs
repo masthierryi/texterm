@@ -9,6 +9,7 @@
 //! ação. `problems` confere o que a pessoa escreveu: nomes que não existem,
 //! teclas que não existem e a mesma tecla em dois comandos.
 use crate::{
+    config::PageView,
     editor::keymap::{Action, Tool, matches_chord},
     files::schema,
 };
@@ -163,6 +164,8 @@ const KEYS: &[Key] = &[
     app("view", "toggle_line_numbers", "", "", Action::LineNumbers),
     app("view", "toggle_relative_numbers", "", "numbers counted from the cursor, for Vim", Action::ToggleRelative),
     app("view", "toggle_live_strip", "", "the formula under the cursor, below the text", Action::LiveStrip),
+    app("view", "page_view", "", "Fast Mode on a sheet of paper", Action::Sheet(PageView::Single)),
+    app("view", "page_beside", "", "the sheet to the right of the code", Action::Sheet(PageView::Beside)),
     app("view", "always_on_top", "", "", Action::AlwaysOnTop),
 
     app("editor", "find", "Ctrl+F", "", Action::Find),

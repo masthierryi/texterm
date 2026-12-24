@@ -2,7 +2,7 @@ pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
 use super::{
     math::{Formula, MathCache},
-    parser::{ColAlign, InlineSpan, Kind, Parser, TabularRow, inline},
+    parser::{ColAlign, Cut, InlineSpan, Kind, Parser, TabularRow, inline},
 };
 use crate::{
     editor::{
@@ -36,11 +36,14 @@ struct DrawingKey {
     font: FontId,
     palette: Palette,
     wrap: bool,
+    is_page: bool,
     root: Option<PathBuf>,
     parent: Option<PathBuf>,
 }
 #[derive(Default)]
 pub struct Preview {
+    /// Só para ler: nenhuma linha mostra o código por estar sob o cursor.
+    pub is_reading: bool,
     parser: Parser,
     bibliography: HashMap<Vec<String>, Vec<String>>,
     projection: Option<PreviewProjection>,
@@ -75,6 +78,8 @@ pub struct Style<'a> {
     pub root: Option<&'a Path>,
     pub parent: Option<PathBuf>,
     pub wrap: bool,
+    /// Sobre folhas, com as quebras de página entre elas.
+    pub is_page: bool,
     pub comment_opacity: f32,
     pub project_revision: u64,
     pub files: &'a [PathBuf],
@@ -114,6 +119,10 @@ impl Preview {
         let selection = b.selected();
         let first = b.rope().char_to_line(selection.start);
         let last = b.rope().char_to_line(selection.end);
+        let (first, last) = match self.is_reading {
+            true => (usize::MAX, usize::MAX),
+            false => (first, last),
+        };
         if let Some(cache) = &self.projection
             && b.same_revision(&cache.source)
             && cache.selected_lines == (first, last)
@@ -264,6 +273,7 @@ impl Preview {
             font: style.font.clone(),
             palette: style.palette,
             wrap: style.wrap,
+            is_page: style.is_page,
             root: style.root.map(Path::to_owned),
             parent: style.parent.clone(),
         };
@@ -325,7 +335,7 @@ impl Preview {
                         )
                     })
             });
-            card.height = if drawing.size.y <= base {
+            card.height = if drawing.size.y <= base && !style.is_page {
                 base
             } else {
                 (drawing.size.y * ppp).ceil() / ppp
@@ -357,6 +367,10 @@ impl Card {
             .links
             .iter()
             .find_map(|(range, line)| range.contains(&y).then_some(self.start + line))
+    }
+    /// Se aqui uma folha acaba e outra começa.
+    pub fn ends_page(&self) -> bool {
+        matches!(&*self.kind, Kind::Divider(Cut::Page))
     }
     pub fn width(&self) -> f32 {
         self.drawing.as_ref().map_or(0., |d| d.size.x)
@@ -863,10 +877,21 @@ impl Builder<'_> {
         bold: bool,
         heading: bool,
     ) -> Drawing {
+        self.flow_in(self.style.font.clone(), spans, width, color, bold, heading)
+    }
+    fn flow_in(
+        &mut self,
+        font: FontId,
+        spans: &[InlineSpan],
+        width: f32,
+        color: C,
+        bold: bool,
+        heading: bool,
+    ) -> Drawing {
         let mut runs = vec![];
         self.runs(
             spans,
-            &TextFormat::simple(self.style.font.clone(), color),
+            &TextFormat::simple(font, color),
             bold,
             heading,
             width,
@@ -1006,6 +1031,14 @@ impl Builder<'_> {
                     }
                 }
             }
+            // Na folha, um título se conhece pelo tamanho.
+            Kind::Section { level, title, .. } if self.style.is_page => {
+                let grown = [1.7, 1.7, 1.4, 1.2, 1.][usize::from(*level).min(4)];
+                let mut font = self.style.font.clone();
+                font.size = (font.size * grown).round();
+                d.place(self.flow_in(font, title, width, p.fg, true, false), 0., 0.);
+                d.size.y += self.base * 0.3;
+            }
             Kind::Section { level, title, .. } => {
                 let prefix = match level {
                     0 | 1 => &s.part_prefix,
@@ -1018,6 +1051,11 @@ impl Builder<'_> {
                 d.place(mark, 0., 0.);
                 d.place(self.flow(title, f32::INFINITY, p.accent, true, true), x, 0.);
                 d.size.y = self.base;
+            }
+            Kind::TextParagraph { spans }
+                if self.style.is_page && matches!(spans.as_slice(), [InlineSpan::Marker]) =>
+            {
+                d.size = vec2(1., px);
             }
             Kind::TextParagraph { spans } if matches!(spans.as_slice(), [InlineSpan::Marker]) => {
                 let radius = self.style.font.size * 0.15;
@@ -1493,6 +1531,7 @@ mod tests {
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut builder = Builder {
@@ -1544,7 +1583,7 @@ let raw = r"$\frac{1}{";
                 for c in cards.iter() {
                     let start = view.display_line(c.start);
                     let end = view.display_line(c.end);
-                    map.set(end, map.block_line(end, start, end, 54.));
+                    map.set(end, map.block_line(end, start, end, 54., false));
                     assert!(start <= end);
                     assert!(!(c.start..=c.end).contains(&b.line()));
                 }
@@ -1646,6 +1685,7 @@ after child
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         egui::Context::default().run_ui(Default::default(), |ui| {
             let width = 210.;
@@ -1724,6 +1764,7 @@ next",
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut view = Projection::new(&mut b);
@@ -1799,6 +1840,7 @@ next",
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(),|ui|{
             preview.measure(ui,&mut cards,&style,780.,18.);
@@ -1847,6 +1889,7 @@ next",
             root: Some(root.path()),
             parent: None,
             wrap: false,
+            is_page: false,
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1926,6 +1969,7 @@ fn pictures_are_decoded_in_the_background() {
         root: Some(folder.path()),
         parent: None,
         wrap: false,
+        is_page: false,
     };
     let ctx = egui::Context::default();
     assert!(Picture::open(&ctx, &style, "../maçã.png").is_none());

@@ -7,7 +7,7 @@ pub(super) use modules_page::module_toggle;
 
 use crate::i18n::{message, tr};
 use crate::{
-    config::{Config, GitMode, PinIndicator, WindowBackdrop},
+    config::{Config, GitMode, PageView, PinIndicator, WindowBackdrop},
     editor::keymap::Action,
     i18n::Strings,
     modules::Module,
@@ -241,6 +241,15 @@ impl SettingOption for crate::config::CollabBindMode {
         match self {
             Self::Localhost => "Listen only on this computer.",
             Self::Tailscale => "Listen on the Tailscale network.",
+        }
+    }
+}
+impl SettingOption for PageView {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Off => "The text fills the editor.",
+            Self::Single => "The text on a sheet, with page breaks and without line numbers.",
+            Self::Beside => "The code on the left and the sheet on the right.",
         }
     }
 }
@@ -1633,6 +1642,21 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.toggle_preview, |ui| {
         toggle(ui, &s.render, &mut c.fast_render_enabled);
+        pick(
+            ui,
+            "Page view",
+            &mut c.page_view,
+            &[
+                (PageView::Off, "Off"),
+                (PageView::Single, "Single page"),
+                (PageView::Beside, "Page beside the code"),
+            ],
+        );
+        if c.page_view != PageView::Off {
+            row(ui, "Characters per line", |ui| {
+                ui.add(egui::DragValue::new(&mut c.page_columns).range(40..=200));
+            });
+        }
         if !advanced(ui, &p) {
             return;
         }
