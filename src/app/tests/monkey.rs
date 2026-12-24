@@ -263,17 +263,28 @@ fn session(seed: u64, steps: usize) {
     assert_eq!(buffer.rope().to_string(), last);
 }
 
+/// Em um processo à parte: o macaco liga e desliga módulos e troca o tema, e isso vale
+/// para o programa inteiro, inclusive para os testes que correm ao lado.
 #[test]
 fn a_monkey_does_not_break_it() {
-    let steps = std::env::var("MONKEY").ok().and_then(|n| n.parse().ok());
-    let seeds = std::env::var("MONKEY_SEED")
-        .ok()
-        .and_then(|n| n.parse().ok());
-    let first = seeds.unwrap_or(1);
-    for seed in first..first + 3 {
-        session(seed, steps.unwrap_or(300));
-        if seeds.is_some() {
-            break;
-        }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "app::tests::monkey::the_monkey", "--ignored"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+}
+
+#[test]
+#[ignore = "a_monkey_does_not_break_it runs it"]
+fn the_monkey() {
+    let number = |name| std::env::var(name).ok().and_then(|n| n.parse().ok());
+    let steps = number("MONKEY").unwrap_or(300) as usize;
+    match number("MONKEY_SEED") {
+        Some(seed) => session(seed, steps),
+        None => (1..4).for_each(|seed| session(seed, steps)),
     }
 }
