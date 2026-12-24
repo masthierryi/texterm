@@ -39,6 +39,20 @@ ShowInstDetails show
 !define MUI_FINISHPAGE_RUN "$INSTDIR\texterm.exe"
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 
+; Os textos que vêm com o NSIS em português são de conversa ("pra", "seu").
+!define MUI_WELCOMEPAGE_TITLE "texterm ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "$(WELCOME)"
+!define MUI_LICENSEPAGE_TEXT_TOP " "
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "$(LICENSE)"
+!define MUI_COMPONENTSPAGE_TEXT_TOP "$(COMPONENTS)"
+!define MUI_COMPONENTSPAGE_TEXT_COMPLIST "$(COMPONENTS_LIST)"
+!define MUI_COMPONENTSPAGE_TEXT_DESCRIPTION_INFO "$(COMPONENTS)"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(FOLDER)"
+!define MUI_FINISHPAGE_TITLE "$(FINISHED)"
+!define MUI_FINISHPAGE_TEXT "$(FINISHED_HELP)"
+!define MUI_FINISHPAGE_RUN_TEXT "$(RUN)"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(REMOVE)"
+
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${DIST}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -64,6 +78,15 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "MIT OR Apache-2.0"
   LangString ${name} ${LANG_ENGLISH} "${english}"
   LangString ${name} ${LANG_PORTUGUESEBR} "${portuguese}"
 !macroend
+!insertmacro TEXT WELCOME "Editor of LaTeX, Typst and Markdown.$\r$\n$\r$\nThe installation is for the current user and does not require an administrator. The next steps select the components and the folder." "Editor de LaTeX, Typst e Markdown.$\r$\n$\r$\nA instalação é feita para o usuário atual e não exige administrador. As próximas etapas selecionam os componentes e a pasta."
+!insertmacro TEXT LICENSE "The program is free software. Select I Agree to continue." "O programa é software livre. Selecione Eu Concordo para continuar."
+!insertmacro TEXT COMPONENTS "Select the components to install. Hover over an item to read its description." "Selecione os componentes a instalar. Posicione o ponteiro sobre um item para ler a descrição."
+!insertmacro TEXT COMPONENTS_LIST "Components:" "Componentes:"
+!insertmacro TEXT FOLDER "Select the installation folder." "Selecione a pasta de instalação."
+!insertmacro TEXT FINISHED "Installation complete" "Instalação concluída"
+!insertmacro TEXT FINISHED_HELP "texterm is in the Start menu.$\r$\n$\r$\nIf the TeX Live installer was selected, it continues in its own window." "O texterm está no menu Iniciar.$\r$\n$\r$\nSe o TeX Live foi selecionado, o instalador dele continua em janela própria."
+!insertmacro TEXT RUN "Open texterm" "Abrir o texterm"
+!insertmacro TEXT REMOVE "texterm will be removed from the folder below. The documents are not affected." "O texterm será removido da pasta abaixo. Os documentos não são afetados."
 !insertmacro TEXT PROGRAM "texterm (required)" "texterm (obrigatório)"
 !insertmacro TEXT PROGRAM_HELP "The program and the PDF library (PDFium)." "O programa e a biblioteca de PDF (PDFium)."
 !insertmacro TEXT MENU "Start menu shortcut" "Atalho no menu Iniciar"
@@ -101,6 +124,7 @@ Section "$(PROGRAM)" SEC_PROGRAM
   File "${DIST}\LICENSE"
   File "${DIST}\LICENSE-APACHE"
   File "${DIST}\THIRD_PARTY_NOTICES.md"
+  RMDir /r "$INSTDIR\licenses"
   File /r "${DIST}\licenses"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "texterm"

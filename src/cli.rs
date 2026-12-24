@@ -22,7 +22,7 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "serve",
-        takes: "[OPTIONS] FOLDER",
+        takes: "[OPTIONS]",
         help: "Hosts a shared editing session (serve --help lists the options)",
         run: |args| collab::run(args).map_err(|error| error.to_string()),
     },
