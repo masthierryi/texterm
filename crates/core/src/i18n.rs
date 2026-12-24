@@ -847,11 +847,10 @@ interface_texts! {
     dirty_marker = "●";
     help_button = "[?]";
     snippets_help = concat!(
-                "Use snippet trigger \"Description\" flags, then a body and endsnippet. Press Tab to expand a trigger or move to the next stop. ",
-                "Flags include b (line start), i (in-word), w (word boundary), r (regex), and A (automatic).\n",
-                "Combine math(), env('name'), tabular(), and comment() with and, or, not inside a quoted context. ",
-                "Use $1 or ${1:default} for a field. Repeat its number to mirror edits. Shift+Tab goes back, $0 finishes, and ${VISUAL} inserts the selection. In Vim Visual mode, press Tab, type the trigger, then press Tab again. # starts a comment outside a body."
-            );
+        "One table for each format: [tex], [typ] and [md]. In each line, \"on\" is what is typed and \"to\" is what appears: ",
+        "$1 and $2 are the fields that Tab visits, $0 is the end and ${VISUAL} is the selected text. ",
+        "The first lines of the file explain the options.",
+    );
     hints_title = "Getting Started";
     pdf_external = "Open PDF in the system viewer";
     pdf_missing = "File not found on disk";

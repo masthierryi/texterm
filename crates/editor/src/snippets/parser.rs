@@ -1,8 +1,40 @@
+//! Um snippet: o que se digita, onde vale e o que aparece. Aqui ele se lê, do
+//! TOML ou de um arquivo do UltiSnips, e se compara com o que está antes do
+//! cursor. Nenhum código de snippet é executado: o que uma expressão regular
+//! captura entra como texto.
 use super::context::eval_context;
 use crate::format::Format;
 use regex::{Captures, Regex};
 use ropey::Rope;
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
+
+/// Uma linha do TOML.
+#[derive(Default)]
+pub(super) struct Entry {
+    pub on: String,
+    pub to: String,
+    pub about: String,
+    pub options: String,
+    pub when: String,
+}
+impl Entry {
+    /// Nada quando falta `on` ou `to`, ou quando há um nome desconhecido.
+    pub fn read(table: &toml_edit::InlineTable) -> Option<Self> {
+        let mut entry = Self::default();
+        for (key, value) in table {
+            let field = match key {
+                "on" => &mut entry.on,
+                "to" => &mut entry.to,
+                "about" => &mut entry.about,
+                "options" => &mut entry.options,
+                "when" => &mut entry.when,
+                _ => return None,
+            };
+            value.as_str()?.clone_into(field);
+        }
+        (!entry.on.is_empty() && table.contains_key("to")).then_some(entry)
+    }
+}
 
 pub(super) struct Definition {
     pub format: Format,
@@ -103,13 +135,14 @@ fn template(body: &str) -> Vec<Part> {
     parts
 }
 
-pub(super) fn parse(source: &str) -> Vec<Definition> {
+/// Os snippets de um arquivo do UltiSnips, com a categoria de cada um.
+pub(super) fn ultisnips(source: &str) -> Vec<(String, Entry)> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r#"^snippet\s+(?:"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'|(\S+))\s+"((?:\\.|[^"\\])*)"(?:\s+["']?([A-Za-z!]*)["']?)?\s*$"#
     ).unwrap()
     });
-    let mut definitions = Vec::new();
+    let mut entries = Vec::new();
     let mut context = String::new();
     let mut category = String::new();
     let mut lines = source.trim_start_matches('\u{feff}').lines();
@@ -165,39 +198,41 @@ pub(super) fn parse(source: &str) -> Vec<Definition> {
         if !ended {
             break;
         }
-        let trigger = (1..=3)
-            .find_map(|i| header.get(i))
-            .unwrap()
-            .as_str()
-            .replace("\\\"", "\"");
-        let flags = header.get(5).map_or("", |m| m.as_str());
-        let pattern = if flags.contains('r') {
-            let Ok(regex) = Regex::new(&format!(r"(?:{trigger})\z")) else {
-                continue;
-            };
-            Some(regex)
-        } else {
-            None
+        let on = (1..=3).find_map(|i| header.get(i)).unwrap().as_str();
+        let entry = Entry {
+            on: on.replace("\\\"", "\""),
+            to: body.join("\n"),
+            about: header[4].replace("\\\"", "\""),
+            options: header.get(5).map_or("", |m| m.as_str()).to_owned(),
+            when: expression,
         };
-        let body = body.join("\n");
-        definitions.push(Definition {
-            format: Format::Latex,
-            trigger,
-            category: category.clone(),
-            description: header[4].replace("\\\"", "\""),
-            automatic: flags.contains('A'),
-            line_start: flags.contains('b'),
-            boundary: flags.contains('w') || (!flags.contains('i') && pattern.is_none()),
-            pattern,
-            context: expression,
-            parts: template(&body),
-            body,
-        });
+        entries.push((category.clone(), entry));
     }
-    definitions
+    entries
 }
 
 impl Definition {
+    pub fn new(format: Format, category: &str, entry: Entry) -> Result<Self, String> {
+        let has = |option: char| entry.options.contains(option);
+        let pattern = has('r')
+            .then(|| Regex::new(&format!(r"(?:{})\z", entry.on)))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            format,
+            category: category.to_owned(),
+            automatic: has('A'),
+            line_start: has('b'),
+            boundary: has('w') || !has('i') && pattern.is_none(),
+            pattern,
+            parts: template(&entry.to),
+            trigger: entry.on,
+            description: entry.about,
+            context: entry.when,
+            body: entry.to,
+        })
+    }
+
     /// What someone types and what comes out, for the cheatsheet. Patterns
     /// are shown as something they match: `x2` instead of `([A-Za-z])(\\d)`.
     pub fn sample(&self) -> (String, String) {
@@ -230,10 +265,6 @@ impl Definition {
         }
         let text: String = chars.into_iter().collect();
         (typed.clone(), text)
-    }
-    pub fn use_body(&mut self, body: &str) {
-        self.body = body.to_owned();
-        self.parts = template(body);
     }
     pub fn matches<'a>(
         &self,
@@ -306,10 +337,11 @@ impl Definition {
 
 #[test]
 fn samples_show_what_to_type() {
-    let all = parse(super::store::DEFAULT);
+    let all = super::store::SnippetStore::shipped();
     let sample = |description: &str| {
-        let found = all.iter().find(|d| d.description == description);
-        found.unwrap().sample()
+        let found = all.reference().find(|d| d.description == description);
+        let found = found.unwrap();
+        (found.typed, found.result)
     };
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
     assert_eq!(sample("Single digit subscript"), pair("x2", "x_2"));
@@ -320,12 +352,12 @@ fn samples_show_what_to_type() {
     assert_eq!(sample("Fraction"), pair("//", "\\frac{…}{…}"));
     assert_eq!(sample("Fraction with preceding numerator").0, "x^2/");
     // No pattern is left for the reader to decipher.
-    assert!(all.iter().all(|d| !d.sample().0.contains("\\d")));
+    assert!(all.reference().all(|d| !d.typed.contains("\\d")));
 }
 
 #[test]
 fn categories_apply_to_following_definitions_but_ignore_body_comments() {
-    let snippets = parse(
+    let snippets = ultisnips(
         r#"
 # Introductory prose
 snippet a "First"
@@ -342,27 +374,23 @@ snippet bf "Bold"
 endsnippet
 "#,
     );
-    assert_eq!(snippets[0].category, "");
-    assert_eq!(snippets[1].category, "Operators");
-    assert_eq!(snippets[1].context, "math()");
-    assert_eq!(snippets[1].trigger, "==");
-    assert_eq!(snippets[2].category, "Text Formatting");
+    assert_eq!(snippets[0].0, "");
+    assert_eq!(snippets[1].0, "Operators");
+    assert_eq!(snippets[1].1.when, "math()");
+    assert_eq!(snippets[1].1.on, "==");
+    assert_eq!(snippets[2].0, "Text Formatting");
 }
 
 #[test]
 fn regex_captures_remain_literal_and_latex_defaults_are_balanced() {
-    let definitions = parse(
+    let mut entries = ultisnips(
         r#"context "env(\"align\") && math()"
 # Header comments do not clear the context.
 snippet "(.*)go" "Insert a captured value" rA
 `!p snip.rv = match.group(1)` ^{2} ${1:\mathbf{A}}/$1
-endsnippet
-snippet "(" "Invalid expression" rA
-bad
 endsnippet"#,
     );
-    assert_eq!(definitions.len(), 1);
-    let d = &definitions[0];
+    let d = Definition::new(Format::Latex, "", entries.remove(0).1).unwrap();
     let rope = Rope::from_str("\\begin{align}\n$2go");
     let (start, captures) = d
         .matches("$2go", &rope, rope.line_to_char(1), None)

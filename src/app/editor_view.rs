@@ -38,7 +38,10 @@ impl Texterm {
                 BufferKind::Recipes => &self.strings.recipes_help,
                 BufferKind::Themes => &self.strings.themes_help,
                 BufferKind::Keybinds => &self.strings.keys_help,
-                _ => &self.strings.snippets_help,
+                BufferKind::Dictionary => {
+                    tr("One line for each language. Every word is accepted in all of them.")
+                }
+                _ => self.strings.snippets_help.as_str(),
             };
             self.help_banner_expanded =
                 ui::widgets::info_badge(ui, &self.config, &self.strings.help_button, help);
@@ -648,13 +651,12 @@ impl Texterm {
                     galley: output.galley.clone(),
                     view: view.clone(),
                 });
-                spelling::paint_wrong(
-                    ui.painter(),
-                    &output,
-                    &self.spelling.wrong,
-                    |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at)),
-                    palette.error,
-                );
+                let place = |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at));
+                let found = &self.spelling.found;
+                let words = found.words.iter();
+                spelling::paint_wrong(ui.painter(), &output, words, place, palette.error);
+                let mistakes = found.mistakes.iter().map(|mistake| &mistake.chars);
+                spelling::paint_wrong(ui.painter(), &output, mistakes, place, palette.hot);
                 let has_pdf = self.config.has(Module::Pdf);
                 let place = |pointer: Pos2| {
                     let local = pointer - output.galley_pos;

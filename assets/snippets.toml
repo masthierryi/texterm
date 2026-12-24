@@ -1,0 +1,250 @@
+# Snippets: textos curtos que se transformam em textos longos.
+#
+# Cada formato tem a sua tabela: [tex], [typ] e [md]. Só valem as do arquivo
+# aberto; dentro de uma fórmula de Markdown valem também as de [tex]. Dentro da
+# tabela, cada nome é uma categoria da referência rápida (F11).
+#
+#   on       o que se digita
+#   to       o que aparece. $1, $2... são os campos: Tab vai ao próximo, $0 é
+#            onde o cursor termina, ${1:texto} já vem preenchido e repetir um
+#            número repete o que se escreve. ${VISUAL} é o texto selecionado.
+#   about    a descrição
+#   options  A expande sem Tab · b só no começo da linha · i também dentro de
+#            uma palavra · w só depois de um espaço ou sinal · r "on" é uma
+#            expressão regular, e `!p snip.rv = match.group(1)` é o grupo 1
+#   when     onde vale: text() é fora de fórmula e de comentário; há também math(),
+#            comment(), env("align") e tabular(), com and, or e not
+#
+# De dois iguais vale o que está mais acima. Salve para recarregar.
+schema_version = 1
+
+[tex]
+Delimiters = [
+{ on = "mk", to = "$${1:${VISUAL}}$$0", about = "Inline math", options = "iA", when = "text()" },
+{ on = "dm", about = "Display math", options = "wA", when = "text()", to = '''
+\[
+	${1:${VISUAL}}
+\]$0''' },
+]
+Environments = [
+{ on = "beg", about = "Named environment", options = "bA", when = "text()", to = '''
+\begin{$1}
+	${2:${VISUAL}}
+\end{$1}$0''' },
+{ on = "sec", about = "Insert a section", options = "b", when = "text()", to = '''
+\section{${1:Title}}
+$0''' },
+{ on = "ssec", about = "Insert a subsection", options = "b", when = "text()", to = '''
+\subsection{${1:Title}}
+$0''' },
+{ on = "sssec", about = "Insert a subsubsection", options = "b", when = "text()", to = '''
+\subsubsection{${1:Title}}
+$0''' },
+{ on = "enum", about = "Numbered list", options = "b", when = "text()", to = '''
+\begin{enumerate}
+	\item $1
+\end{enumerate}$0''' },
+{ on = "item", about = "Bulleted list", options = "b", when = "text()", to = '''
+\begin{itemize}
+	\item $1
+\end{itemize}$0''' },
+{ on = "desc", about = "Description list", options = "b", when = "text()", to = '''
+\begin{description}
+	\item[$1] $2
+\end{description}$0''' },
+{ on = "ali", about = "Aligned equations", options = "b", when = "text()", to = '''
+\begin{align*}
+	$1
+\end{align*}$0''' },
+{ on = "eq", about = "Numbered equation", options = "b", when = "text()", to = '''
+\begin{equation}
+	$1
+\end{equation}$0''' },
+{ on = "tab", about = "Table grid", options = "b", when = "text()", to = '''
+\begin{tabular}{$1}
+	$2
+\end{tabular}$0''' },
+{ on = "img", about = "Image with editable label", options = "b", when = "text()", to = '''
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=${2:0.8}\linewidth]{${1:images/image.png}}
+	\caption{$3}
+	\label{fig:${4:image}}
+\end{figure}$0''' },
+{ on = "fig", about = "Figure with caption", options = "b", when = "text()", to = '''
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=${2:0.8}\linewidth]{${1:images/image.png}}
+	\caption{$3}
+	\label{fig:${4:image}}
+\end{figure}$0''' },
+{ on = "pac", to = '\usepackage{$1}$0', about = "Load a package", options = "b", when = "text()" },
+]
+"Text Formatting" = [
+{ on = "tt", to = '\texttt{${1:${VISUAL}}}$0', about = "Monospaced text", options = "w", when = "text()" },
+{ on = "bf", to = '\textbf{${1:${VISUAL}}}$0', about = "Bold text", options = "w", when = "text()" },
+{ on = "it", to = '\textit{${1:${VISUAL}}}$0', about = "Italic text", options = "w", when = "text()" },
+]
+"Calculus & Operators" = [
+{ on = "//", to = '\frac{${1:${VISUAL}}}{$2}$0', about = "Fraction", options = "iA", when = "math() and not comment()" },
+{ on = "ff", to = '\frac{$1}{$2}$0', about = "Fraction with Tab", options = "i", when = "math() and not comment()" },
+{ on = '((\d+)|(\d*)(\\)?([A-Za-z]+)((\^|_)(\{\d+\}|\d))*)/', to = '\frac{`!p snip.rv = match.group(1)`}{$1}$0', about = "Fraction with preceding numerator", options = "rA", when = "math() and not comment()" },
+{ on = "sq", to = '\sqrt{${1:${VISUAL}}}$0', about = "Square root", options = "iA", when = "math() and not comment()" },
+{ on = "sq", to = '\sqrt{${1:${VISUAL}}}$0', about = "Wrap in a square root", options = "i", when = "not comment()" },
+{ on = "==", to = "&= ", about = "Alignment equality", options = "iA", when = "math() and not comment()" },
+{ on = "!=", to = '\neq ', about = "Not equal", options = "iA", when = "math() and not comment()" },
+{ on = "<=", to = '\le ', about = "Less than or equal", options = "iA", when = "math() and not comment()" },
+{ on = ">=", to = '\ge ', about = "Greater than or equal", options = "iA", when = "math() and not comment()" },
+{ on = "=>", to = '\implies ', about = "Implies", options = "iA", when = "math() and not comment()" },
+{ on = "=<", to = '\impliedby ', about = "Implied by", options = "iA", when = "math() and not comment()" },
+{ on = "->", to = '\to ', about = "Right arrow", options = "iA", when = "math() and not comment()" },
+{ on = "<->", to = '\leftrightarrow ', about = "Bidirectional arrow", options = "iA", when = "math() and not comment()" },
+{ on = "iff", to = '\iff ', about = "If and only if", options = "iA", when = "math() and not comment()" },
+{ on = "lim", to = '\lim_{${1:n} \to ${2:\infty}} $0', about = "Limit", options = "iA", when = "math() and not comment()" },
+{ on = "sum", to = '\sum_{${1:i=1}}^{${2:\infty}} $0', about = "Sum", options = "iA", when = "math() and not comment()" },
+{ on = "prod", to = '\prod_{${1:i=1}}^{${2:\infty}} $0', about = "Product", options = "iA", when = "math() and not comment()" },
+{ on = "int", to = '\int $1\,d${2:x}$0', about = "Integral", options = "iA", when = "math() and not comment()" },
+{ on = "dint", to = '\int_{${1:a}}^{${2:b}} $3\,d${4:x}$0', about = "Definite integral", options = "iA", when = "math() and not comment()" },
+{ on = "part", to = '\frac{\partial $1}{\partial $2}$0', about = "Partial derivative", options = "iA", when = "math() and not comment()" },
+{ on = "ooo", to = '\infty', about = "Infinity", options = "iA", when = "math() and not comment()" },
+{ on = "xx", to = '\times ', about = "Multiplication", options = "iA", when = "math() and not comment()" },
+{ on = "**", to = '\cdot ', about = "Dot product", options = "iA", when = "math() and not comment()" },
+{ on = "nabl", to = '\nabla ', about = "Gradient", options = "iA", when = "math() and not comment()" },
+]
+"Powers & Subscripts" = [
+{ on = "([A-Za-z])_", to = "`!p snip.rv = match.group(1)`_{$1}$0", about = "Editable subscript", options = "rA", when = "math() and not comment()" },
+{ on = '([A-Za-z])(\d)', to = "`!p snip.rv = match.group(1)`_`!p snip.rv = match.group(2)`", about = "Single digit subscript", options = "rA", when = "math() and not comment()" },
+{ on = '([A-Za-z])_(\d\d)', to = "`!p snip.rv = match.group(1)`_{`!p snip.rv = match.group(2)`}", about = "Two digit subscript", options = "rA", when = "math() and not comment()" },
+{ on = "sr", to = "^2", about = "Square", options = "iA", when = "math() and not comment()" },
+{ on = "cb", to = "^3", about = "Cube", options = "iA", when = "math() and not comment()" },
+{ on = "invs", to = "^{-1}", about = "Inverse", options = "iA", when = "math() and not comment()" },
+{ on = "td", to = "^{$1}$0", about = "Exponent", options = "iA", when = "math() and not comment()" },
+{ on = "__", to = "_{$1}$0", about = "Subscript", options = "iA", when = "math() and not comment()" },
+]
+"Sets & Logic" = [
+{ on = "cc", to = '\subset ', about = "Subset", options = "iA", when = "math() and not comment()" },
+{ on = "notin", to = '\not\in ', about = "Not an element of", options = "iA", when = "math() and not comment()" },
+{ on = "inn", to = '\in ', about = "Element of", options = "iA", when = "math() and not comment()" },
+{ on = "UU", to = '\cup ', about = "Union", options = "iA", when = "math() and not comment()" },
+{ on = "Nn", to = '\cap ', about = "Intersection", options = "iA", when = "math() and not comment()" },
+{ on = "OO", to = '\emptyset', about = "Empty set", options = "iA", when = "math() and not comment()" },
+{ on = "set", to = '\{$1\}$0', about = "Set braces", options = "iA", when = "math() and not comment()" },
+{ on = "RR", to = '\mathbb{R}', about = "Real numbers", options = "iA", when = "math() and not comment()" },
+{ on = "ZZ", to = '\mathbb{Z}', about = "Integers", options = "iA", when = "math() and not comment()" },
+{ on = "QQ", to = '\mathbb{Q}', about = "Rational numbers", options = "iA", when = "math() and not comment()" },
+{ on = "NN", to = '\mathbb{N}', about = "Natural numbers", options = "iA", when = "math() and not comment()" },
+{ on = "CC", to = '\mathbb{C}', about = "Complex numbers", options = "iA", when = "math() and not comment()" },
+]
+"Accents & Fonts" = [
+{ on = "mcal", to = '\mathcal{$1}$0', about = "Calligraphic letters", options = "iA", when = "math() and not comment()" },
+{ on = "mbb", to = '\mathbb{$1}$0', about = "Blackboard bold letters", options = "iA", when = "math() and not comment()" },
+{ on = "([a-zA-Z])bar", to = '\overline{`!p snip.rv = match.group(1)`}', about = "Overline over preceding letter", options = "rA", when = "math() and not comment()" },
+{ on = "bar", to = '\overline{$1}$0', about = "Overline accent", options = "wA", when = "math() and not comment()" },
+{ on = "([a-zA-Z])hat", to = '\hat{`!p snip.rv = match.group(1)`}', about = "Hat over preceding letter", options = "rA", when = "math() and not comment()" },
+{ on = "hat", to = '\hat{$1}$0', about = "Hat accent", options = "wA", when = "math() and not comment()" },
+{ on = "([a-zA-Z])vec", to = '\vec{`!p snip.rv = match.group(1)`}', about = "Vector over preceding letter", options = "rA", when = "math() and not comment()" },
+{ on = "vec", to = '\vec{$1}$0', about = "Vector accent", options = "wA", when = "math() and not comment()" },
+{ on = "([a-zA-Z])dot", to = '\dot{`!p snip.rv = match.group(1)`}', about = "Dot over preceding letter", options = "rA", when = "math() and not comment()" },
+{ on = "dot", to = '\dot{$1}$0', about = "Dot accent", options = "wA", when = "math() and not comment()" },
+{ on = "([a-zA-Z])ddot", to = '\ddot{`!p snip.rv = match.group(1)`}', about = "Double dot over preceding letter", options = "rA", when = "math() and not comment()" },
+{ on = "ddot", to = '\ddot{$1}$0', about = "Double dot accent", options = "wA", when = "math() and not comment()" },
+]
+Matrices = [
+{ on = "pmat", about = "Parenthesized matrix", options = "iA", when = "math() and not comment()", to = '''
+\begin{pmatrix}
+	$1
+\end{pmatrix}$0''' },
+{ on = "bmat", about = "Bracketed matrix", options = "iA", when = "math() and not comment()", to = '''
+\begin{bmatrix}
+	$1
+\end{bmatrix}$0''' },
+{ on = "case", about = "Piecewise cases", options = "iA", when = "math() and not comment()", to = '''
+\begin{cases}
+	$1
+\end{cases}$0''' },
+]
+
+[typ]
+Math = [
+{ on = "mk", to = "$${1:${VISUAL}}$$0", about = "Inline math", options = "wA" },
+{ on = "dm", to = "$ ${1:${VISUAL}} $$0", about = "Display math", options = "wA" },
+]
+Blocks = [
+{ on = "fig", about = "Figure", options = "b", to = '''
+#figure(
+	image("${1:image.png}", width: ${2:80%}),
+	caption: [${3:Caption}],
+) <fig:${4:name}>
+$0''' },
+{ on = "tab", about = "Table", options = "b", to = '''
+#figure(
+	table(
+		columns: ${1:2},
+		[${2:A}], [${3:B}],
+		$4
+	),
+	caption: [${5:Caption}],
+) <tab:${6:name}>
+$0''' },
+{ on = "code", about = "Block of code", options = "b", to = '''
+```${1:python}
+${2:${VISUAL}}
+```
+$0''' },
+{ on = "quote", about = "Quote with its author", options = "b", to = '''
+#quote(block: true, attribution: [${1:Author}])[${2:${VISUAL}}]
+$0''' },
+{ on = "bib", about = "Bibliography", options = "b", to = '''
+#bibliography("${1:references.bib}")
+$0''' },
+]
+Document = [
+{ on = "head", about = "Page, text and language", options = "b", to = '''
+#set page(paper: "a4", margin: ${1:2.5cm})
+#set text(lang: "${2:pt}", size: ${3:12pt})
+#set par(justify: true)
+$0''' },
+{ on = "toc", about = "Contents", options = "b", to = '''
+#outline()
+$0''' },
+{ on = "fn", to = "#footnote[${1:${VISUAL}}]$0", about = "Footnote", options = "i" },
+]
+
+[md]
+Math = [
+{ on = "mk", to = "$${1:${VISUAL}}$$0", about = "Inline math", options = "wA", when = "!math()" },
+{ on = "dm", about = "Display math", options = "wA", when = "!math()", to = '''
+$$
+${1:${VISUAL}}
+$$
+$0''' },
+]
+Blocks = [
+{ on = "fig", about = "Picture", options = "b", when = "!math()", to = '''
+![${1:Caption}](${2:image.png}){width=${3:80%}}
+$0''' },
+{ on = "tab", about = "Table", options = "b", when = "!math()", to = '''
+| ${1:A} | ${2:B} |
+|---|---|
+| ${3} | ${4} |
+$0''' },
+{ on = "code", about = "Block of code", options = "b", when = "!math()", to = '''
+```${1:python}
+${2:${VISUAL}}
+```
+$0''' },
+{ on = "todo", to = "- [ ] $0", about = "Task", options = "b", when = "!math()" },
+]
+Document = [
+{ on = "head", about = "Header of the document", options = "b", to = '''
+---
+title: ${1:Title}
+author: ${2:Author}
+date: ${3:Date}
+lang: ${4:pt-BR}
+---
+
+$0''' },
+{ on = "link", to = "[${1:${VISUAL}}](${2:https://})$0", about = "Link", options = "i", when = "!math()" },
+{ on = "fn", to = "^[${1:${VISUAL}}]$0", about = "Footnote", options = "i", when = "!math()" },
+]

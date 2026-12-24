@@ -1,0 +1,169 @@
+# As regras da revisão gramatical: idioma | o que se escreve | o que se propõe | motivo.
+#
+# Uma palavra pode ter alternativas (a/b) ou só o fim (*ção). No que se propõe,
+# $1 é a primeira palavra encontrada e *ções troca o fim da palavra do mesmo
+# lugar. Uma regra só entra aqui se quase nunca acusa um texto certo: uma
+# revisão que erra ensina a ignorar a revisão.
+#
+# "marca" lista palavras curtas e comuns que dizem em que idioma está o parágrafo.
+pt | marca | de que não uma com para os do da em ao pela pelo são é também nas nos mais como se dos das | |
+en | marca | the of and to in is that for with this are we by from which be it an was can not on as | |
+es | marca | el los las del y en que una con por para es se como no al son más esta pero su lo | |
+
+# Haver e fazer impessoais
+pt | haviam muitos/muitas/vários/várias/diversos/diversas/alguns/algumas/poucos/poucas/dois/duas/três | havia $2 | Impersonal verb
+pt | houveram | houve | Impersonal verb
+pt | haverão/haveriam muitos/muitas/vários/várias/diversos/diversas/alguns/algumas | haverá $2 | Impersonal verb
+pt | fazem dois/duas/três/quatro/cinco/seis/sete/oito/nove/dez/muitos/alguns/vários anos/dias/meses/séculos | faz $2 $3 | Impersonal verb
+pt | fazem duas/três/quatro/cinco/muitas/algumas/várias semanas/horas/décadas | faz $2 $3 | Impersonal verb
+pt | tratam-se de | trata-se de | Impersonal verb
+pt | precisam-se de | precisa-se de | Impersonal verb
+pt | necessitam-se de | necessita-se de | Impersonal verb
+pt | a dois/duas/três/quatro/cinco/dez/muitos/alguns/poucos/vários anos/dias/meses/séculos atrás | há $2 $3 | Impersonal verb
+pt | a muito tempo atrás | há muito tempo | Impersonal verb
+pt | a pouco tempo atrás | há pouco tempo | Impersonal verb
+
+# Concordância
+pt | a gente vamos | a gente vai | Agreement
+pt | a gente fomos | a gente foi | Agreement
+pt | a gente somos | a gente é | Agreement
+pt | a gente estamos | a gente está | Agreement
+pt | a gente temos | a gente tem | Agreement
+pt | a gente fizemos | a gente fez | Agreement
+pt | um *dade | uma *dade | Agreement
+pt | um equação/função/solução/relação/condição/definição/aplicação/avaliação/seção/distribuição/população | uma $2 | Agreement
+pt | o equação/função/solução/relação/condição/definição/aplicação/avaliação/seção/distribuição/população | a $2 | Agreement
+pt | do equação/função/solução/relação/condição/definição/aplicação/avaliação/seção/distribuição/população | da $2 | Agreement
+pt | no equação/função/solução/relação/condição/definição/aplicação/avaliação/seção/distribuição/população | na $2 | Agreement
+pt | este equação/função/solução/relação/condição/definição/aplicação/avaliação/seção/distribuição/população | esta $2 | Agreement
+pt | uma problema/sistema/teorema/lema/esquema/tema/diagrama/programa/algoritmo/método/modelo/resultado/valor | um $2 | Agreement
+pt | da problema/sistema/teorema/lema/esquema/diagrama/programa/algoritmo/método/modelo/resultado/valor | do $2 | Agreement
+pt | na problema/sistema/teorema/lema/esquema/diagrama/programa/algoritmo/método/modelo/resultado/valor | no $2 | Agreement
+pt | esta problema/sistema/teorema/lema/esquema/diagrama/programa/algoritmo/método/modelo/resultado/valor | este $2 | Agreement
+pt | uma/cada/esta/essa/aquela/nossa *ções | $1 *ção | Agreement
+pt | da/na/pela *ções | $1s *ções | Agreement
+pt | estas/essas/aquelas/várias/muitas/algumas/diversas/nossas/das/nas/duas/três *ção | $1 *ções | Agreement
+pt | estas/essas/aquelas/várias/muitas/algumas/diversas/nossas/das/nas/duas/três *dade | $1 *dades | Agreement
+pt | estes/esses/aqueles/vários/muitos/alguns/diversos/nossos/dos/nos/dois/três *mento | $1 *mentos | Agreement
+pt | este/esse/aquele/nosso/cada/um/do/no *mentos | $1 *mento | Agreement
+pt | os dados mostra/indica/sugere/confirma/apresenta | os dados $3m | Agreement
+pt | os resultados mostra/indica/sugere/confirma/apresenta/aponta | os resultados $3m | Agreement
+pt | os autores mostra/apresenta/propõe/utiliza/sugere/afirma | os autores $3m | Agreement
+pt | menas | menos | Agreement
+pt | meio-dia e meio | meio-dia e meia | Agreement
+pt | meia boa/cansada/confusa/complicada | meio $2 | Agreement
+
+# Crase
+pt | à partir de/do/da/dos/das | a partir $3 | Accent on the preposition
+pt | à cerca de | acerca de | Accent on the preposition
+pt | à nível de | em nível de | Accent on the preposition
+pt | à pé | a pé | Accent on the preposition
+pt | à prazo | a prazo | Accent on the preposition
+pt | à seguir | a seguir | Accent on the preposition
+pt | à princípio | a princípio | Accent on the preposition
+pt | à respeito de/do/da/dos/das | a respeito $3 | Accent on the preposition
+pt | a medida que | à medida que | Accent on the preposition
+pt | a proporção que | à proporção que | Accent on the preposition
+
+# Palavras trocadas
+pt | afim de | a fim de | Usual form
+pt | haja visto | haja vista | Usual form
+pt | em baixo de/do/da/dos/das | embaixo $3 | Usual form
+pt | entre eu e | entre mim e | Usual form
+pt | a grosso modo | grosso modo | Usual form
+pt | de forma que que | de forma que | Repeated word
+pt | mal exemplo/uso/desempenho/resultado/funcionamento/tempo/sinal/comportamento/ajuste/condicionamento | mau $2 | Usual form
+pt | mau definido/definida/condicionado/condicionada/calculado/calculada/feito/feita/formado/formada/posto/posta | mal $2 | Usual form
+pt | interviu | interveio | Usual form
+pt | interviram | intervieram | Usual form
+pt | de o qual | do qual | Usual form
+pt | em o qual | no qual | Usual form
+pt | em anexo segue | segue anexo | Usual form
+pt | maiores informações | mais informações | Usual form
+pt | maiores detalhes | mais detalhes | Usual form
+pt | seje | seja | Usual form
+pt | esteje | esteja | Usual form
+pt | não obstante a isso | não obstante isso | Usual form
+pt | com relação a a | com relação à | Usual form
+pt | em relação a a | em relação à | Usual form
+pt | devido a a | devido à | Usual form
+pt | referente a a | referente à | Usual form
+
+# Repetição de sentido
+pt | mais melhor/maior/menor/pior | $2 | Redundant
+pt | há dois/duas/três/quatro/cinco/dez/muitos/alguns/poucos/vários anos/dias/meses/séculos atrás | há $2 $3 | Redundant
+pt | elo de ligação | elo | Redundant
+pt | encarar de frente | encarar | Redundant
+pt | subir para cima | subir | Redundant
+pt | descer para baixo | descer | Redundant
+pt | entrar para dentro | entrar | Redundant
+pt | sair para fora | sair | Redundant
+pt | repetir de novo | repetir | Redundant
+pt | mas porém | porém | Redundant
+pt | mas entretanto | entretanto | Redundant
+pt | todos foram unânimes | foram unânimes | Redundant
+pt | consenso geral | consenso | Redundant
+pt | há muito tempo atrás | há muito tempo | Redundant
+
+# Inglês
+en | could/should/would/must/might/may of | $1 have | Usual form
+en | alot | a lot | Usual form
+en | irregardless | regardless | Usual form
+en | it's own | its own | Usual form
+en | its a/an/not/been | it's $2 | Usual form
+en | their is/are/was/were | there $2 | Usual form
+en | there own | their own | Usual form
+en | your welcome | you're welcome | Usual form
+en | more/less/better/worse/larger/smaller/greater/higher/lower/faster/slower/fewer/rather/other/bigger/longer/shorter then | $1 than | Usual form
+en | he/she/it don't | $1 doesn't | Agreement
+en | they/we/you was | $1 were | Agreement
+en | there is many/several/two/three/four/five/few | there are $3 | Agreement
+en | there was many/several/two/three/four/five/few | there were $3 | Agreement
+en | this are | these are | Agreement
+en | these/those is | $1 are | Agreement
+en | these/those was | $1 were | Agreement
+en | the results shows | the results show | Agreement
+en | the results indicates | the results indicate | Agreement
+en | the results suggests | the results suggest | Agreement
+en | informations | information | Agreement
+en | equipments | equipment | Agreement
+en | softwares | software | Agreement
+en | advices | advice | Agreement
+en | according with | according to | Usual form
+en | depend/depends/depending of | $1 on | Usual form
+en | consist/consists/consisted on | $1 of | Usual form
+en | discuss/discusses/discussed/discussing about | $1 | Usual form
+en | in the other hand | on the other hand | Usual form
+en | by the other hand | on the other hand | Usual form
+en | independent on | independent of | Usual form
+en | interested on | interested in | Usual form
+en | capable to | capable of | Usual form
+en | more easier/better/faster/larger/smaller/higher/lower/simpler/stronger | $2 | Redundant
+en | most easiest/fastest/largest/smallest/highest/lowest/simplest/strongest | the $2 | Redundant
+en | in order to to | in order to | Repeated word
+en | the reason is because | the reason is that | Usual form
+en | since from | since | Redundant
+en | revert back | revert | Redundant
+en | repeat again | repeat | Redundant
+en | return back | return | Redundant
+
+# Espanhol
+es | habían muchos/muchas/varios/varias/algunos/algunas/pocos/pocas/dos/tres | había $2 | Impersonal verb
+es | hubieron | hubo | Impersonal verb
+es | hacen dos/tres/cuatro/cinco/diez/muchos/varios/algunos años/días/meses/siglos | hace $2 $3 | Impersonal verb
+es | más mejor/mayor/menor/peor | $2 | Redundant
+es | a el | al | Usual form
+es | de el | del | Usual form
+es | haber si | a ver si | Usual form
+es | detrás mío | detrás de mí | Usual form
+es | pienso/creo/opino/considero de que | $1 que | Usual form
+es | un ecuación/función/solución/relación/condición/definición/aplicación/evaluación/sección | una $2 | Agreement
+es | el ecuación/función/solución/relación/condición/definición/aplicación/evaluación/sección | la $2 | Agreement
+es | la problema/sistema/teorema/lema/esquema/diagrama/programa/algoritmo/método/modelo/resultado | el $2 | Agreement
+es | una problema/sistema/teorema/lema/esquema/diagrama/programa/algoritmo/método/modelo/resultado | un $2 | Agreement
+es | una/cada/esta/esa/nuestra *ciones | $1 *ción | Agreement
+es | las/estas/esas/varias/muchas/algunas/nuestras/dos/tres *ción | $1 *ciones | Agreement
+es | los/estos/esos/varios/muchos/algunos/nuestros/dos/tres *miento | $1 *mientos | Agreement
+es | subir para arriba | subir | Redundant
+es | bajar para abajo | bajar | Redundant
+es | hace dos/tres/cuatro/cinco/diez/muchos/varios/algunos años/días/meses/siglos atrás | hace $2 $3 | Redundant

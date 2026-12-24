@@ -160,7 +160,7 @@ fn search_filters_rows_and_prints_section_headings_once() {
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         ui.set_width(480.);
         ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "relative".to_owned()));
-        editor(ui, &mut config, &strings);
+        editor(ui, &mut config, &strings, &mut None);
         ui.data_mut(|d| d.insert_temp(Id::new(QUERY), "zzz-none".to_owned()));
         let before = ui.min_rect().height();
         pdf(ui, &mut config, &strings);

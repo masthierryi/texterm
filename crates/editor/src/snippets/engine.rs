@@ -309,10 +309,9 @@ pub(super) fn expand(
         let before_name = prefix.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         let is_command = before_name.len() < prefix.len() && before_name.ends_with('\\');
         let name = first + before_name.chars().count();
-        // Prefer the longest suffix, then the most recently loaded definition.
+        // Prefer the longest suffix, then the one written first.
         let (start, def, groups) = defs
             .iter()
-            .rev()
             .filter(|d| !auto || d.automatic)
             .filter(|d| {
                 d.format == format
@@ -569,7 +568,7 @@ mod tests {
         keymap::{StandardKeyHandler, VimKeyHandler, VimMode},
         snippets::handle,
     };
-    use crate::snippets::store::{DEFAULT, SnippetStore};
+    use crate::snippets::store::SnippetStore;
 
     fn buffer(text: &str) -> DocumentBuffer {
         let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
@@ -593,12 +592,12 @@ mod tests {
     }
     #[test]
     fn default_pack_expands_literals_regex_and_postfix_commands() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         assert_eq!(
             store.reference().count(),
-            DEFAULT
+            crate::snippets::store::DEFAULT
                 .lines()
-                .filter(|l| l.starts_with("snippet "))
+                .filter(|l| l.starts_with("{ on = "))
                 .count()
         );
         for (input, expected) in [
@@ -624,9 +623,11 @@ mod tests {
     }
     #[test]
     fn nested_fields_and_parent_mirrors_track_unicode_and_reverse_navigation() {
-        let store = SnippetStore::parse(&format!(
-            "{DEFAULT}\nsnippet wrap \"Outer\" bA\n[$1] $1 ($2)$0\nendsnippet"
-        ));
+        let store = super::super::store::DEFAULT.replace(
+            "[tex]\n",
+            "[tex]\nMine = [{ on = 'wrap', options = 'bA', to = '[$1] $1 ($2)$0' }]\n",
+        );
+        let store = SnippetStore::parse(&store).unwrap();
         let mut b = buffer("");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "wrapmk//xsr");
@@ -655,7 +656,7 @@ mod tests {
     }
     #[test]
     fn balanced_fraction_is_a_single_undo_transaction() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         let mut b = buffer("$λ + (a + (b + c))");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "/");
@@ -672,11 +673,9 @@ mod tests {
     #[test]
     fn visual_defaults_mirrors_and_quoted_flags() {
         let store = SnippetStore::parse(
-            r#"# outside
-snippet "wrap" "Wrap text" "w"
-# ${VISUAL} ${1:été}/$1/$0
-endsnippet"#,
-        );
+            "[tex]\nx = [{ on = 'wrap', options = 'w', to = '# ${VISUAL} ${1:été}/$1/$0' }]",
+        )
+        .unwrap();
         let mut b = buffer("wrapαβ");
         let changes = b.trace_mutations();
         b.move_to(4, true);
@@ -705,7 +704,7 @@ endsnippet"#,
     }
     #[test]
     fn vim_insert_and_escape_and_disabled_snippets() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         let mut vim = VimKeyHandler::default();
         let mut b = buffer("");
         let mut session = None;
@@ -759,7 +758,7 @@ endsnippet"#,
     #[test]
     fn image_path_initializes_an_editable_label() {
         let mut b = buffer("img");
-        let mut session = SnippetStore::parse(DEFAULT).expand(&mut b, false).unwrap();
+        let mut session = SnippetStore::shipped().expand(&mut b, false).unwrap();
         assert_eq!(b.rope().slice(b.selected()), "images/image.png");
         b.replace(b.selected(), "images/plot.png");
         for _ in 0..3 {

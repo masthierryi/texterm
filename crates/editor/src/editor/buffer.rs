@@ -15,6 +15,7 @@ pub enum BufferKind {
     Keybinds,
     Themes,
     Recipes,
+    Dictionary,
 }
 
 pub use crate::line_endings::LineEnding;

@@ -4,6 +4,7 @@ use crate::{
     files::folders::config_dir,
     format::Format,
     latex::{accent, display_math},
+    personal,
     symbols::fold,
 };
 use std::{
@@ -28,9 +29,6 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 
 pub fn folder() -> PathBuf {
     config_dir().join("dictionaries")
-}
-fn personal_file() -> PathBuf {
-    folder().join("personal.txt")
 }
 
 /// Ends of words, or beginnings, that a dictionary entry accepts.
@@ -315,6 +313,8 @@ impl Dictionary {
 #[derive(Default)]
 pub struct Speller {
     dictionaries: Vec<Dictionary>,
+    /// The first chosen language: where a new word is written.
+    language: String,
     /// A chosen language has no dictionary yet.
     lacks_language: bool,
     personal: Mutex<HashSet<String>>,
@@ -332,8 +332,9 @@ impl Speller {
                 speller.lacks_language = true;
             }
         }
-        if let Ok(words) = std::fs::read_to_string(personal_file()) {
-            let words = words.lines().map(|w| w.trim().to_owned()).collect();
+        speller.language = languages.first().map_or("en", String::as_str).to_owned();
+        // Um erro de digitação no arquivo não desliga o corretor.
+        if let Ok(words) = personal::words(&personal::open(&speller.language)?) {
             speller.personal = Mutex::new(words);
         }
         Ok(speller)
@@ -357,13 +358,9 @@ impl Speller {
 
     /// Adds a word to the user's own dictionary.
     pub fn learn(&self, word: &str) -> io::Result<()> {
-        let mut personal = self.personal.lock().unwrap();
-        personal.insert(word.to_owned());
+        self.personal.lock().unwrap().insert(word.to_owned());
         self.checked.lock().unwrap().clear();
-        let mut words: Vec<_> = personal.iter().map(String::as_str).collect();
-        words.sort_unstable();
-        std::fs::create_dir_all(folder())?;
-        std::fs::write(personal_file(), words.join("\n") + "\n")
+        personal::learn(&self.language, word)
     }
 
     /// Up to seven corrections, the likeliest first.
@@ -493,31 +490,11 @@ impl Speller {
     }
 
     fn unknown_words(&self, text: &str, format: Format) -> Vec<Range<usize>> {
-        let chars: Vec<char> = text.chars().collect();
-        let skipped = match format {
-            Format::Latex | Format::Plain => unchecked_ranges(&chars),
-            _ => crate::editor::syntax::not_prose(&chars, format),
-        };
+        let (chars, words) = prose(text, format);
         let is_quote = |i: usize| matches!(chars.get(i), Some('\'' | '’'));
-        let words = words_of(text, format);
         let mut wrong = Vec::new();
-        let mut skip = 0;
-        for (i, word) in words.iter().enumerate() {
-            let range = word.chars.clone();
-            while skipped.get(skip).is_some_and(|s| s.end <= range.start) {
-                skip += 1;
-            }
-            if skipped.get(skip).is_some_and(|s| s.start < range.end) {
-                continue;
-            }
-            // `width=`, `user@site`, `a/b.tex` and `x_1` are not prose.
-            let glued = |c: Option<&char>| {
-                c.is_some_and(|c| matches!(c, '=' | '@' | '/' | '_' | '^' | '#' | '&'))
-            };
-            let before = range.start.checked_sub(1).and_then(|i| chars.get(i));
-            if glued(before) || glued(chars.get(range.end)) && chars.get(range.end) != Some(&'&') {
-                continue;
-            }
+        for (i, range) in words.iter().enumerate() {
+            let range = range.clone();
             let written = decode(&chars[range.clone()]);
             let letters = written.chars().count();
             let is_acronym = letters > 1 && written.chars().all(|c| !c.is_lowercase());
@@ -531,11 +508,11 @@ impl Speller {
             let with_next = is_quote(range.end)
                 .then(|| words.get(i + 1))
                 .flatten()
-                .filter(|next| next.chars.start == range.end + 1);
+                .filter(|next| next.start == range.end + 1);
             let with_last = (range.start > 1 && is_quote(range.start - 1))
                 .then(|| i.checked_sub(1).map(|i| &words[i]))
                 .flatten()
-                .filter(|last| last.chars.end + 1 == range.start);
+                .filter(|last| last.end + 1 == range.start);
             let joined = |a: &Range<usize>, b: &Range<usize>| {
                 format!(
                     "{}'{}",
@@ -544,14 +521,41 @@ impl Speller {
                 )
             };
             let is_right = self.is_right(&written)
-                || with_next.is_some_and(|next| self.is_right(&joined(&range, &next.chars)))
-                || with_last.is_some_and(|last| self.is_right(&joined(&last.chars, &range)));
+                || with_next.is_some_and(|next| self.is_right(&joined(&range, next)))
+                || with_last.is_some_and(|last| self.is_right(&joined(last, &range)));
             if !is_right {
                 wrong.push(range);
             }
         }
         wrong
     }
+}
+
+/// Os caracteres do texto e, neles, as palavras que são prosa: nem fórmula, nem
+/// código, nem `width=`, `user@site`, `a/b.tex` ou `x_1`.
+pub fn prose(text: &str, format: Format) -> (Vec<char>, Vec<Range<usize>>) {
+    let chars: Vec<char> = text.chars().collect();
+    let skipped = match format {
+        Format::Latex | Format::Plain => unchecked_ranges(&chars),
+        _ => crate::editor::syntax::not_prose(&chars, format),
+    };
+    let glued =
+        |c: Option<&char>| c.is_some_and(|c| matches!(c, '=' | '@' | '/' | '_' | '^' | '#' | '&'));
+    let mut skip = 0;
+    let mut words = Vec::new();
+    for word in words_of(text, format) {
+        let range = word.chars;
+        while skipped.get(skip).is_some_and(|s| s.end <= range.start) {
+            skip += 1;
+        }
+        let is_skipped = skipped.get(skip).is_some_and(|s| s.start < range.end);
+        let before = range.start.checked_sub(1).and_then(|i| chars.get(i));
+        let after = chars.get(range.end);
+        if !is_skipped && !glued(before) && (!glued(after) || after == Some(&'&')) {
+            words.push(range);
+        }
+    }
+    (chars, words)
 }
 
 /// The word a piece of source prints, accents included.

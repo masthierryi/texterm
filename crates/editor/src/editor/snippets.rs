@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn a_command_being_typed_is_not_a_snippet() {
-        let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
+        let snippets = SnippetStore::shipped();
         for (text, expands) in [("ç\nsec", true), ("ç\n\\sec", false), ("$a\\sq", false)] {
             let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
             buffer.move_to(buffer.len(), false);
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn expanded_tabstops_follow_edits_in_crlf_documents() {
-        let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
+        let snippets = SnippetStore::shipped();
         let mut buffer = DocumentBuffer::new(None, BufferKind::Document, "Text\r\n  sec");
         buffer.move_to(buffer.len(), false);
         let mut stops = snippets.expand(&mut buffer, false).unwrap();

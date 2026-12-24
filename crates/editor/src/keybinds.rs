@@ -207,6 +207,7 @@ const KEYS: &[Key] = &[
     app("tools", "open_snippets", "", "the list, not the file", Action::SnippetRef),
     app("tools", "open_keybinds", "", "the list, not the file", Action::KeyRef),
     app("tools", "edit_snippets", "", "opens the file", Action::Snippets),
+    app("tools", "edit_dictionary", "", "your own words", Action::Dictionary),
     app("tools", "edit_keybinds", "", "opens this file", Action::Keybinds),
     app("tools", "edit_recipes", "", "", Action::Recipes),
     app("tools", "edit_themes", "", "", Action::Themes),

@@ -257,7 +257,7 @@ pub fn run(path: &Path) -> io::Result<()> {
         crate::theme::Catalog::parse(&theme)?.install();
         let snippets = fs::read_to_string(crate::snippets::store::path())
             .unwrap_or_else(|_| crate::snippets::store::DEFAULT.into());
-        std::hint::black_box(crate::snippets::store::SnippetStore::parse(&snippets));
+        std::hint::black_box(crate::snippets::store::SnippetStore::parse(&snippets)?);
         Ok(())
     })?;
     println!("| Config + theme + snippet load | {load:.3} ms |");

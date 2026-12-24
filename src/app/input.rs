@@ -294,6 +294,10 @@ impl Texterm {
                 self.help_banner_expanded = false;
                 self.open_auxiliary(BufferKind::Snippets);
             }
+            Action::Dictionary => {
+                self.help_banner_expanded = false;
+                self.open_auxiliary(BufferKind::Dictionary);
+            }
             Action::Settings => {
                 self.settings = Some(self.config.clone());
             }
