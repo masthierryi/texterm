@@ -18,6 +18,7 @@ pub mod programs;
 pub mod project;
 pub mod recent;
 pub mod recipes;
+pub mod sounds;
 pub mod symbols;
 pub mod tex_paths;
 pub mod theme;
