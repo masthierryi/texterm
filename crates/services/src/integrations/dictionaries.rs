@@ -1,5 +1,10 @@
-//! Downloads spelling dictionaries. They are not part of the app: each one
-//! has its own license, kept beside it.
+//! Baixa os dicionários de ortografia.
+//!
+//! Eles não vêm com o programa: cada um tem a sua licença, que fica gravada ao
+//! lado. Ideia central: três arquivos por idioma, e a lista de palavras por
+//! último, porque é ela que diz que o dicionário existe; um pedido cortado no
+//! meio não deixa um dicionário pela metade. Entra: o idioma. Sai: os arquivos
+//! na pasta do corretor e, na tela, o estado do pedido.
 use crate::{integrations::background, spelling::folder};
 use std::{
     collections::HashMap,
@@ -35,12 +40,17 @@ pub fn download(ctx: &egui::Context, language: &str) {
         return;
     }
     let _ = background(ctx, move || {
-        let end = match fetch(SOURCE, &language) {
+        let end = match install(&language) {
             Ok(()) => Download::Done,
             Err(reason) => Download::Failed(reason),
         };
         STATE.lock().unwrap().insert(language, end);
     });
+}
+
+/// Baixa e espera; a janela faz isto em outra linha de execução.
+pub fn install(language: &str) -> Result<(), String> {
+    fetch(SOURCE, language)
 }
 
 fn fetch(source: &str, language: &str) -> Result<(), String> {

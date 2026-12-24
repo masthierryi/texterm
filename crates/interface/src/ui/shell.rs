@@ -202,8 +202,7 @@ pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
     response
 }
 
-/// O símbolo do programa, que abre o menu: `\t` desenhado com as peças da
-/// janela, um bloco de texto e o cursor azul depois dele.
+/// O símbolo do programa, que abre o menu.
 pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     let p = theme::palette(c);
     let height = button_size(c);
@@ -219,20 +218,26 @@ pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     response.on_hover_text(tip)
 }
 
-/// O símbolo do programa em volta de `center`: um T de duas hastes e, no lugar
-/// do ponto, o cursor de um terminal.
+/// O símbolo do programa em volta de `center`, o mesmo de `assets/logo`: uma
+/// integral dentro de um quadrado e, depois dela, o cursor de um terminal.
 pub fn symbol(painter: &egui::Painter, center: egui::Pos2, size: f32, p: theme::Palette) {
     let at = |x: f32, y: f32| center + vec2(x - 0.5, y - 0.5) * size;
-    let bar = |x0: f32, y0: f32, x1: f32, y1: f32, color| {
-        painter.rect_filled(
-            Rect::from_min_max(at(x0, y0), at(x1, y1)),
-            size * 0.04,
-            color,
-        );
-    };
-    bar(0.06, 0.1, 0.94, 0.25, p.fg);
-    bar(0.3, 0.1, 0.46, 0.9, p.fg);
-    bar(0.6, 0.42, 0.88, 0.9, p.hot);
+    let line = |width: f32| egui::Stroke::new(size * width, p.fg);
+    let frame = Rect::from_min_max(at(0.04, 0.04), at(0.96, 0.96));
+    let radius = size * 0.2;
+    painter.rect_stroke(frame, radius, line(0.075), egui::StrokeKind::Inside);
+    let curves = [
+        [at(0.24, 0.66), at(0.27, 0.84), at(0.38, 0.8), at(0.43, 0.5)],
+        [at(0.43, 0.5), at(0.48, 0.2), at(0.59, 0.16), at(0.62, 0.34)],
+    ];
+    for points in curves {
+        let clear = egui::Color32::TRANSPARENT;
+        let curve =
+            egui::epaint::CubicBezierShape::from_points_stroke(points, false, clear, line(0.09));
+        painter.add(curve);
+    }
+    let cursor = Rect::from_min_max(at(0.56, 0.7), at(0.8, 0.79));
+    painter.rect_filled(cursor, 0., p.accent);
 }
 
 /// Opções lado a lado das quais uma vale: o trilho é um campo e a escolhida, uma

@@ -270,6 +270,7 @@ fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    crate::network::confine(&mut cmd);
     if !allow_rc {
         cmd.arg("-norc");
     }

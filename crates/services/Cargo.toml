@@ -3,6 +3,7 @@ name = "texterm-services"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
+publish.workspace = true
 
 [features]
 # Test helpers and temporary folders for the tests of the crates above.

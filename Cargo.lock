@@ -4007,7 +4007,7 @@ dependencies = [
 
 [[package]]
 name = "texterm"
-version = "0.4.0-alpha.1"
+version = "0.6.0-alpha.1"
 dependencies = [
  "arboard",
  "eframe",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "texterm-core"
-version = "0.4.0-alpha.1"
+version = "0.6.0-alpha.1"
 dependencies = [
  "dirs",
  "egui",
@@ -4049,7 +4049,7 @@ dependencies = [
 
 [[package]]
 name = "texterm-editor"
-version = "0.4.0-alpha.1"
+version = "0.6.0-alpha.1"
 dependencies = [
  "arboard",
  "egui",
@@ -4072,7 +4072,7 @@ dependencies = [
 
 [[package]]
 name = "texterm-interface"
-version = "0.4.0-alpha.1"
+version = "0.6.0-alpha.1"
 dependencies = [
  "dirs",
  "eframe",
@@ -4102,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "texterm-services"
-version = "0.4.0-alpha.1"
+version = "0.6.0-alpha.1"
 dependencies = [
  "dirs",
  "egui",

@@ -19,7 +19,7 @@ use std::{
     io::{self, BufRead, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use storage::Project;
@@ -72,11 +72,7 @@ struct Options {
     policy: Policy,
 }
 
-pub fn redact(message: &str) -> String {
-    static SECRET: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)authorization[^\r\n]*|#[^\s]*").unwrap());
-    SECRET.replace_all(message, "[REDACTED]").into_owned()
-}
+pub use crate::privacy::redact;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, redact(message))

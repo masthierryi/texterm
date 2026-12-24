@@ -15,6 +15,7 @@ pub mod modules;
 pub mod names;
 pub mod network;
 pub mod panels;
+pub mod privacy;
 pub mod programs;
 pub mod project;
 pub mod recent;
