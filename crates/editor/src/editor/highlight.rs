@@ -93,7 +93,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 continue;
             }
             if token.name("text").is_some() && !line.contains(['#', '(', ':']) {
-                // Quotes in prose are quotes, not a text of code.
+                // Aspas em um texto corrido são aspas, e não um texto de código.
                 tail = matched.start();
                 continue;
             }
@@ -117,7 +117,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
             let mut format = format(color);
             format.italics = token.name("emphasis").is_some();
             if token.name("strong").is_some() {
-                // egui has no bold: strong text takes a color.
+                // O egui não tem negrito: o texto forte leva uma cor.
                 format.color = p.environment;
             }
             job.append(matched.as_str(), 0.0, format);
@@ -178,7 +178,7 @@ struct LayoutKey {
 
 use super::heights::{CoveredLines, HeightMap};
 
-// Unmeasured lines occupy one row. Shape only the visible window and overscan.
+// Uma linha não medida ocupa uma. Só se compõe o que está na janela, com uma folga.
 #[derive(Default)]
 pub struct Viewport {
     inline_item: Option<(usize, Arc<str>)>,
@@ -193,15 +193,15 @@ pub struct Viewport {
     row: f32,
     map: HeightMap,
     layouts: HashMap<usize, Arc<Galley>>,
-    /// Lines between ``` marks: a mark above changes the lines below.
+    /// As linhas entre marcas ```: uma marca acima muda as linhas de baixo.
     code: Vec<Range<usize>>,
     window: Option<(Range<usize>, Arc<Galley>)>,
     pub extent: f32,
     pub scroll: f32,
 }
 impl Viewport {
-    // Replacing egui's font atlas invalidates glyph UVs even if the editor
-    // family and size are unchanged. Keep the map to recover the scroll anchor.
+    // Trocar o atlas de fontes do egui invalida os desenhos ainda que a família e o
+    // tamanho sejam os mesmos. O mapa fica, para recuperar a rolagem.
     pub fn fonts_reloaded(&mut self) {
         self.key = None;
         self.layouts.clear();
@@ -255,8 +255,8 @@ impl Viewport {
         if same_style && same_source && self.gaps == view.gaps {
             return None;
         }
-        // A line split and its undo are inverse edits. Keep the measured
-        // prefix and suffix in both directions, even outside the viewport.
+        // Dividir uma linha e desfazer isso são edições inversas. As medidas do começo
+        // e do fim valem nos dois sentidos, também fora da janela.
         let first = previous_line.min(self.active_line);
         let removed = previous_line - first;
         let inserted = self.active_line - first;
@@ -276,8 +276,8 @@ impl Viewport {
                 self.lines = lines;
             }
         }
-        // Character offsets can shift without moving the displayed rows. Keep
-        // measured heights as estimates until those rows are visible again.
+        // As posições podem andar sem que as linhas da tela se movam. As alturas
+        // medidas ficam como estimativa até as linhas voltarem a aparecer.
         if same_style && self.lines == lines {
             self.source = Some(b.rope().clone());
             self.gaps.clone_from(&view.gaps);
@@ -352,8 +352,8 @@ impl Viewport {
             let height = self
                 .map
                 .block_line(end, start, end, card.height, self.is_tight);
-            // A long block may enter the viewport halfway through. Discard
-            // wrapped source heights across its entire span on first entry.
+            // Um bloco longo pode entrar na janela pela metade. Ao entrar, as alturas
+            // de código quebrado de toda a extensão dele são esquecidas.
             if self
                 .window
                 .as_ref()
@@ -444,7 +444,8 @@ impl Viewport {
                     if text.is_empty() {
                         job.append("", 0., TextFormat::simple(font.clone(), palette.fg));
                     }
-                    // Keep wrapped baselines stable when syntax spans and fallback glyphs change.
+                    // Mantém as linhas de base no lugar quando as cores ou as letras de reserva
+                    // mudam.
                     for section in &mut job.sections {
                         section.format.line_height = Some(height.unwrap_or(self.row));
                         if height.is_some() {

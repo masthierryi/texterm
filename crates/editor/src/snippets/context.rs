@@ -31,7 +31,7 @@ impl Context {
         let mut groups = Vec::new();
         let mut delimiters = Vec::new();
         let mut env_modes = Vec::new();
-        // Process complete lines separately to avoid allocating the entire document prefix.
+        // Lê linha por linha, sem copiar todo o começo do documento.
         for line in rope.slice(..cursor.min(rope.len_chars())).lines() {
             state.comment = false;
             let text = std::borrow::Cow::from(line);

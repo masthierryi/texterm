@@ -51,8 +51,8 @@ pub struct Thread {
 }
 
 impl FileDoc {
-    // Immutable entries keep concurrent replies and competing status writes.
-    // Folding in timestamp order implements LWW independent of Y.Map key conflicts.
+    // Entradas que não mudam mantêm respostas simultâneas e estados em disputa. Lê-las
+    // na ordem do tempo faz valer o último, sem depender dos conflitos do Y.Map.
     fn events(&self) -> Vec<Event> {
         let txn = self.doc.transact();
         let mut events: Vec<Event> = self

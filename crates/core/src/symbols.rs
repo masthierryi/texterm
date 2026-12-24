@@ -43,12 +43,12 @@ pub static SYMBOLS: LazyLock<Vec<Symbol>> = LazyLock::new(|| {
 static BY_COMMAND: LazyLock<HashMap<&str, char>> =
     LazyLock::new(|| SYMBOLS.iter().map(|s| (s.command, s.character)).collect());
 
-/// The character printed by a command such as `\alpha`.
+/// O caractere que um comando como `\alpha` imprime.
 pub fn character(command: &str) -> Option<char> {
     BY_COMMAND.get(command).copied()
 }
 
-/// Lower case without accents or ligatures, so `Equações` matches `equac¸o˜es`.
+/// Minúsculas sem acentos nem ligaduras, para `Equações` casar com `equac¸o˜es`.
 pub fn fold(text: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     text.nfkd()
@@ -57,7 +57,7 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
-/// Every symbol matching all the words of `query`, best first.
+/// Os símbolos que têm todas as palavras de `query`, o melhor primeiro.
 pub fn search(query: &str) -> Vec<&'static Symbol> {
     let query = fold(query);
     let terms: Vec<_> = query.split_whitespace().collect();
@@ -71,7 +71,7 @@ pub fn search(query: &str) -> Vec<&'static Symbol> {
             } else if name.starts_with(term) {
                 1
             } else if symbol.words.iter().any(|w| w == term)
-                // `inte` is on the way from `\int` to "integral".
+                // `inte` está no caminho de `\int` até "integral".
                 || name.len() > 2 && term.starts_with(&name)
             {
                 2

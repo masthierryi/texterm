@@ -7,8 +7,8 @@ use super::*;
 
 impl Texterm {
     pub(super) fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
-        // Restored input is untrusted. Never enter either preview renderer
-        // before the user has had a chance to inspect and save the source.
+        // O que se recupera não é de confiança. Nunca entra em nenhuma das prévias
+        // antes de a pessoa poder olhar e salvar o texto.
         self.config.inline_preview = false;
         self.config.live_preview_strip = false;
         self.fast_preview = None;
@@ -161,8 +161,8 @@ impl Texterm {
                 crate::project::resolve_main_tex(path, self.project.project_root.as_deref(), chosen)
             };
             if crate::project::compiles(&main) {
-                // Only completed writes reach this point. A later save
-                // replaces the one pending deadline, even during cleanup.
+                // Só gravações completas chegam aqui. Um salvamento posterior toma o lugar do
+                // único prazo pendente, mesmo durante a limpeza.
                 if let Some(build) = &self.build
                     && build.automatic
                 {
@@ -194,7 +194,7 @@ impl Texterm {
             format => format,
         };
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            // The format of the document comes first in the list.
+            // O formato do documento vem primeiro na lista.
             let mut formats: Vec<_> = Format::all_awake().collect();
             formats.sort_by_key(|other| *other != format);
             let dialog = crate::desktop::file_dialog();
@@ -308,7 +308,7 @@ impl Texterm {
         true
     }
 
-    /// Why a file was not saved, and the way out.
+    /// Por que um arquivo não foi salvo, e a saída.
     fn save_problem(&self, index: usize, error: &io::Error) -> String {
         let mut text = message(&self.strings.save_error, "error", &error.to_string());
         if let Some(path) = &self.buffers[index].path {
@@ -323,9 +323,9 @@ impl Texterm {
         text
     }
 
-    /// Saving without being asked failed. It is said once in a window, then in
-    /// the status bar, and the same text is not tried again: a window that
-    /// comes back at every pause would lock the program.
+    /// Salvar sem ninguém pedir falhou. Diz-se uma vez em uma janela, depois na linha
+    /// de estado, e o mesmo texto não é tentado de novo: uma janela que volta a cada
+    /// pausa travaria o programa.
     fn autosave_failed(&mut self, index: usize, error: &io::Error) {
         let Some(path) = self.buffers[index].path.clone() else {
             return;
@@ -402,7 +402,8 @@ impl Texterm {
             .any(|b| b.dirty && b.path.as_ref().is_some_and(|p| p.starts_with(path)))
     }
 
-    /// Closes every buffer of a deleted file or folder. Slot 0 always holds a document.
+    /// Fecha todos os documentos de um arquivo ou pasta apagado. A posição 0 sempre tem
+    /// um documento.
     pub(super) fn close_buffers_under(&mut self, path: &Path) {
         self.buffers
             .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
@@ -448,8 +449,8 @@ impl Texterm {
             return;
         }
         if self.collaboration.owns(&path) {
-            // The host is the sole project writer. Wait for its SAVE ack
-            // before marking the buffer clean and queuing a build.
+            // Quem hospeda é o único que grava o projeto. Espera a confirmação de SAVE
+            // antes de marcar o documento como salvo e pôr uma compilação na fila.
             if b.shared_id().is_some() {
                 self.save(0);
             }
@@ -502,7 +503,8 @@ impl Texterm {
             if self.collaboration.owns(&job.path) {
                 continue;
             }
-            // Only publish if the same revision is still dirty, even after tab reordering.
+            // Só publica se a mesma revisão ainda não foi salva, também depois de as
+            // abas mudarem de lugar.
             let Some(index) = self.buffers.iter().position(|b| {
                 b.dirty
                     && !b.review_snapshot

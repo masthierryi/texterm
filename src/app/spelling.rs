@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Typing goes on this long before the text is checked again.
+/// Digita-se por este tempo antes de o texto ser conferido de novo.
 const PAUSE: Duration = Duration::from_millis(400);
 
 /// O que uma revisão achou, em caracteres do texto.
@@ -39,11 +39,12 @@ pub(super) struct Clicked {
 
 #[derive(Default)]
 pub(super) struct Spelling {
-    /// The languages of `speller`.
+    /// Os idiomas de `speller`.
     languages: Vec<String>,
     speller: Option<Arc<Speller>>,
     loading: Option<Receiver<Arc<Speller>>>,
-    /// The text last seen, and its wrong words, moved along with each edit.
+    /// O texto visto por último e as palavras erradas dele, levadas junto com cada
+    /// edição.
     text: Option<Rope>,
     pub found: Found,
     /// O que estava ligado na última revisão.
@@ -55,13 +56,13 @@ pub(super) struct Spelling {
 }
 
 impl Spelling {
-    /// Reads the dictionaries again, after a download for example.
+    /// Lê os dicionários de novo, por exemplo depois de baixar um.
     pub fn reload(&mut self) {
         *self = Self::default();
     }
 
     pub fn update(&mut self, ctx: &Context, config: &Config, buffer: &DocumentBuffer) {
-        // Logs and data files are not prose.
+        // Registros e arquivos de dados não são texto corrido.
         let is_prose = buffer.kind == BufferKind::Document
             && buffer
                 .path
@@ -146,7 +147,7 @@ impl Spelling {
         }));
     }
 
-    /// Follows an edit that ended at the cursor until the next check.
+    /// Segue uma edição que terminou no cursor até a próxima conferência.
     fn shift(&mut self, cursor: usize, grown: isize) {
         let start = cursor.saturating_sub(grown.max(0) as usize);
         let follow = |range: &mut Range<usize>| {
@@ -208,7 +209,7 @@ pub(super) enum EditorMenu {
     All,
 }
 
-/// The menu of the right button. Returns what was chosen.
+/// O menu do botão direito. Devolve o que foi escolhido.
 pub(super) fn editor_menu(
     response: &egui::Response,
     spelling: &mut Spelling,
@@ -363,13 +364,13 @@ fn wrong_words_move_with_the_text_until_the_next_check() {
         },
         ..Default::default()
     };
-    // Three characters typed at 8.
+    // Três caracteres digitados em 8.
     spelling.shift(11, 3);
     assert_eq!(spelling.found.words, [2..5, 13..17, 23..27]);
-    // Typing inside a word forgets it.
+    // Digitar dentro de uma palavra a esquece.
     spelling.shift(15, 1);
     assert_eq!(spelling.found.words, [2..5, 24..28]);
-    // Two characters deleted before the last one.
+    // Dois caracteres apagados antes do último.
     spelling.shift(20, -2);
     assert_eq!(spelling.found.words, [2..5, 22..26]);
 }

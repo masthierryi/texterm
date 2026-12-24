@@ -12,7 +12,7 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-/// Drops `.` and resolves `..` without touching the disk.
+/// Tira os `.` e resolve os `..` sem ir ao disco.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for part in path.components() {
@@ -26,7 +26,7 @@ pub fn normalize(path: &Path) -> PathBuf {
     }
     result
 }
-/// For comparisons only. Never reconstruct an OS filename from a lookup key.
+/// Só para comparar. Nunca se faz um nome de arquivo a partir da chave.
 pub fn lookup_key(path: &Path) -> io::Result<String> {
     let name = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
     let drive = name.as_bytes().get(1) == Some(&b':')
@@ -44,8 +44,8 @@ pub fn lookup_key(path: &Path) -> io::Result<String> {
     Ok(key.nfc().collect())
 }
 
-/// Resolve existing sources physically, including links. Containment uses real
-/// path components, never a case-folded or Unicode-normalized string prefix.
+/// Resolve fisicamente as fontes que existem, com os links. Estar dentro de uma pasta
+/// se decide pelas partes do caminho, nunca por um começo de texto igual.
 pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     let root = root.canonicalize()?;
     let resolved = root.join(path).canonicalize()?;
@@ -55,8 +55,8 @@ pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
-/// Collaboration never follows links, including Windows junctions. The
-/// final component may be absent, but its physical parent must exist.
+/// A colaboração nunca segue links, nem as junções do Windows. A última parte pode não
+/// existir, mas a pasta dela precisa.
 pub fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let mut path = root.to_owned();
     let mut parts = relative.components().peekable();
@@ -91,7 +91,7 @@ pub fn same_source(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The path as seen from a folder, with `..` where needed.
+/// O caminho visto de uma pasta, com `..` onde for preciso.
 pub fn relative_to(path: &Path, folder: &Path) -> PathBuf {
     let [path, folder] = [path, folder].map(|p| p.canonicalize().unwrap_or_else(|_| p.to_owned()));
     let shared = path
@@ -109,7 +109,7 @@ pub fn relative_to(path: &Path, folder: &Path) -> PathBuf {
     up.chain(path.iter().skip(shared)).collect()
 }
 
-/// The `C:/Users/JOHNDO~1` form of an existing folder, when Windows keeps one.
+/// A forma `C:/Users/JOHNDO~1` de uma pasta que existe, se o Windows a guarda.
 #[cfg(windows)]
 pub fn short_path(path: &Path) -> Option<PathBuf> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -167,7 +167,7 @@ mod tests {
         #[cfg(windows)]
         fn symlink(target: &Path, link: &Path) -> io::Result<()> {
             match std::os::windows::fs::symlink_dir(target, link) {
-                // Standard Windows accounts may only create junctions.
+                // Uma conta comum do Windows só pode criar junções.
                 Err(e) if e.raw_os_error() == Some(1314) => {
                     let output = std::process::Command::new("powershell.exe")
                         .args(["-NoProfile", "-NonInteractive", "-Command",

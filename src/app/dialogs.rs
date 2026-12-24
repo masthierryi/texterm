@@ -21,7 +21,7 @@ impl Texterm {
         }
     }
 
-    /// Whether the document would be lost by the pending action.
+    /// Se a ação pendente faria perder o documento.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
         match pending {
             Pending::Open => index == 0,
@@ -483,8 +483,8 @@ impl Texterm {
         )
         .inner;
         if let Some(restore) = decision {
-            // Resolve into a staging copy so even a partially decoded
-            // recovery cannot replace the current editor on failure.
+            // Resolve em uma cópia, e uma recuperação lida pela metade não troca o
+            // editor atual se falhar.
             let mut buffers = self.buffers.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 recovery.resolve(&mut buffers, restore)
@@ -737,7 +737,7 @@ impl Texterm {
                     .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // A search looks in every sheet, whichever is open.
+                        // Uma busca olha todas as folhas, seja qual for a aberta.
                         let is_search = !ui::help_modals::query(ui).is_empty();
                         let is_shown = |tab| is_search || action == tab;
                         let top = ui.cursor().top();
@@ -1089,7 +1089,7 @@ impl Texterm {
         }
     }
 
-    /// Any window that must keep typing and scrolling away from the editor.
+    /// Uma janela que precisa manter o teclado e a rolagem longe do editor.
     pub(super) fn modal_open(&self) -> bool {
         self.settings.is_some()
             || self.info.is_some()

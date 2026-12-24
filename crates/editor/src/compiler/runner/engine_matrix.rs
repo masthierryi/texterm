@@ -199,8 +199,8 @@ fn engine_matrix_latexmk_auto() {
 #[test]
 #[ignore = "Requires LuaLaTeX and BibTeX"]
 fn engine_matrix_thesis_benchmark() {
-    // Keep the published PDF in the temporary copy. Resolve the benchmark's
-    // unmodified chapters and refs via TEXINPUTS and BIBINPUTS.
+    // Mantém o PDF publicado na cópia temporária. Os capítulos e as referências
+    // intactos são achados por TEXINPUTS e BIBINPUTS.
     let mut project = Project::new(
         "main.tex",
         include_str!("../../../../../examples/thesis_benchmark/main.tex"),
@@ -294,7 +294,7 @@ fn engine_matrix_switch_and_edit() {
     let mut builtin = Config::default();
     assert_eq!(builtin.selected_recipe().steps.len(), 1);
     builtin.active_recipe = builtin.recipes[1].name.clone();
-    // The Biber recipe runs BibTeX when that is what the document uses.
+    // A receita do Biber roda o BibTeX quando é ele que o documento usa.
     let (ok, report) = project.build(&builtin).unwrap();
     assert!(ok && report.log.contains("needs bibtex"), "{}", report.log);
     project.check(&classic, true);
@@ -349,7 +349,7 @@ fn engine_matrix_halts_on_errors() {
     }
 }
 
-/// A recipe made for another document, and none at all.
+/// Uma receita feita para outro documento, e nenhuma.
 #[test]
 #[ignore = "Requires pdfLaTeX, LuaLaTeX, BibTeX, biblatex and Biber"]
 fn engine_matrix_any_recipe_follows_the_document() {

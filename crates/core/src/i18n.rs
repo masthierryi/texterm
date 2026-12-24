@@ -1,9 +1,9 @@
-//! Interface texts. English lives in the code; a language file overrides it.
+//! Os textos da interface. O inglês fica no código; um arquivo de idioma o substitui.
 //!
-//! Texts of the menus and settings have a name (`interface_texts!`). Any other
-//! text is its own key: write it in English and show it through `tr`.
-//! Languages in `crates/core/locales` ship with the app, and a file with the
-//! same name in the user's `locales` folder replaces single texts of them.
+//! Os textos dos menus e das configurações têm nome (`interface_texts!`). Qualquer
+//! outro é a própria chave: escreve-se em inglês e mostra-se com `tr`. Os idiomas de
+//! `crates/core/locales` vêm com o programa, e um arquivo de mesmo nome na pasta
+//! `locales` da pessoa troca textos avulsos deles.
 use std::{
     collections::HashMap,
     fs,
@@ -12,7 +12,7 @@ use std::{
 
 use crate::files::folders::config_dir;
 
-/// Declares every text once: its name and its English default.
+/// Declara cada texto uma vez: o nome e o inglês de fábrica.
 macro_rules! interface_texts {
     ($($name:ident = $english:expr;)*) => {
         #[derive(Clone)]
@@ -41,7 +41,7 @@ macro_rules! interface_texts {
 }
 
 impl Strings {
-    /// `auto` follows the system.
+    /// `auto` segue o sistema.
     pub fn load(language: &str) -> Self {
         let language = if language == "auto" {
             system_language()
@@ -69,7 +69,7 @@ impl Strings {
         strings
     }
 
-    /// Makes `tr` answer in the language of these strings.
+    /// Faz `tr` responder no idioma destes textos.
     pub fn activate(&self) {
         *TEXTS.write().unwrap() = Box::leak(Box::new(self.texts.clone()));
     }
@@ -85,7 +85,8 @@ impl Strings {
                 self.texts.extend(texts);
                 continue;
             }
-            // Files written before the rename still call the app termtex.
+            // Arquivos gravados antes da mudança de nome ainda chamam o programa de
+            // termtex.
             if let toml::Value::String(text) = text
                 && !text.contains("termtex")
             {
@@ -95,14 +96,14 @@ impl Strings {
     }
 }
 
-/// Languages shipped with the app: file name, name in the language, texts.
+/// Os idiomas que vêm com o programa: nome do arquivo, nome no próprio idioma, textos.
 const SHIPPED: &[(&str, &str, &str)] = &[(
     "pt-BR",
     "Português (BR)",
     include_str!("../locales/pt-BR.toml"),
 )];
 
-/// The language called by its own name, or its file name.
+/// O idioma chamado pelo próprio nome, ou pelo nome do arquivo.
 pub fn language_name(language: &str) -> &str {
     if language == "en" {
         return "English";
@@ -115,7 +116,7 @@ pub fn shipped_languages() -> impl Iterator<Item = &'static str> {
     std::iter::once("en").chain(SHIPPED.iter().map(|l| l.0))
 }
 
-/// The shipped language of the system, for the first run.
+/// O idioma do sistema entre os que vêm com o programa, para a primeira vez.
 pub fn system_language() -> &'static str {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -155,14 +156,14 @@ type Texts = HashMap<String, String>;
 static TEXTS: LazyLock<RwLock<&'static Texts>> =
     LazyLock::new(|| RwLock::new(Box::leak(Box::default())));
 
-/// The text in the current language, or itself when it has no translation.
+/// O texto no idioma em uso, ou ele mesmo se não tem tradução.
 pub fn tr(english: &str) -> &str {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     texts.get(english).map_or(english, String::as_str)
 }
 
-/// `tr` for messages built with values: `Could not read a.tex` is translated
-/// by the entry `Could not read {}`.
+/// O `tr` das mensagens montadas com valores: `Could not read a.tex` é traduzida pela
+/// entrada `Could not read {}`.
 pub fn tr_message(english: &str) -> String {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     translate_message(texts, english)
@@ -205,7 +206,7 @@ fn translate_message(texts: &Texts, english: &str) -> String {
     result
 }
 
-/// Keeps a current list of the English texts for translators to copy.
+/// Mantém em dia uma lista dos textos em inglês, para quem traduz copiar.
 fn write_template(directory: &std::path::Path) {
     let english: toml::Table = Strings::ENGLISH
         .iter()
@@ -217,7 +218,7 @@ fn write_template(directory: &std::path::Path) {
     if fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return;
     }
-    // Only a convenience: the app works without it.
+    // É só uma comodidade: o programa funciona sem ela.
     let _ = crate::files::write_data_file(&path, |file| {
         std::io::Write::write_all(file, text.as_bytes())
     });
@@ -922,7 +923,7 @@ fn shipped_languages_are_complete() {
             .iter()
             .filter_map(|n| n.as_str())
             .collect();
-        // Symbols and abbreviations need no translation.
+        // Símbolos e abreviações não precisam de tradução.
         let is_word = |text: &str| {
             text.split(|c: char| !c.is_alphabetic())
                 .any(|w| w.len() > 3)

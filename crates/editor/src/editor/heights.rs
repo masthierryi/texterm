@@ -5,7 +5,7 @@
 //! quadro. Uma linha ainda não medida vale uma. Entra: alturas medidas. Sai: a
 //! posição de cada linha.
 
-/// Source lines hidden behind a preview drawn in their place.
+/// As linhas do código escondidas atrás do desenho que está no lugar delas.
 pub struct CoveredLines {
     pub start: usize,
     pub end: usize,
@@ -13,8 +13,8 @@ pub struct CoveredLines {
     pub height: f32,
 }
 
-// Offsets include a sentinel for the bottom edge of the last projected line.
-// Batch measurements before updating the affected suffix, once per window.
+// As posições têm uma a mais, para a borda de baixo da última linha. As medidas são
+// juntadas antes de refazer o que vem depois, uma vez por janela.
 #[derive(Default)]
 pub struct HeightMap {
     line_heights: Vec<f32>,
@@ -53,7 +53,8 @@ impl HeightMap {
         self.dirty = self.dirty.min(at);
         self.commit();
     }
-    /// Structural edits can also change the projection of later rows.
+    /// Uma edição que muda a estrutura também pode mudar a projeção das linhas
+    /// seguintes.
     pub fn invalidate_from(&mut self, first: usize, lines: usize) {
         let at = first.min(self.line_heights.len()).min(lines);
         self.replace_rows(at, self.line_heights.len() - at, lines - at);

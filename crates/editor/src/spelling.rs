@@ -22,7 +22,7 @@ use std::{
     sync::Mutex,
 };
 
-/// Languages that can be downloaded: code, name, and where they come from.
+/// Os idiomas que podem ser baixados: código, nome e de onde vêm.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("pt", "Português (Brasil)"),
     ("pt-PT", "Português (Portugal)"),
@@ -38,21 +38,21 @@ pub fn folder() -> PathBuf {
     config_dir().join("dictionaries")
 }
 
-/// Ends of words, or beginnings, that a dictionary entry accepts.
+/// Finais de palavra, ou começos, que uma entrada do dicionário aceita.
 struct Rule {
     flag: u32,
     is_suffix: bool,
-    /// May be joined with one of the other end of the word.
+    /// Pode se juntar com um da outra ponta da palavra.
     crosses: bool,
     strip: String,
     add: String,
     condition: Vec<(bool, String)>,
-    /// Flags the word has once this is added.
+    /// As marcas que a palavra tem depois de isto ser acrescentado.
     next: Vec<u32>,
 }
 
 impl Rule {
-    /// The word without this ending or beginning.
+    /// A palavra sem este final ou começo.
     fn undo(&self, word: &str) -> Option<String> {
         let stem = if self.is_suffix {
             format!("{}{}", word.strip_suffix(self.add.as_str())?, self.strip)
@@ -77,10 +77,10 @@ impl Rule {
 pub struct Dictionary {
     words: HashMap<Box<str>, Box<[u32]>>,
     rules: Vec<Rule>,
-    /// Rules by the last letter they add, or the first for beginnings.
+    /// As regras pela última letra que acrescentam, ou pela primeira nos começos.
     suffixes: HashMap<Option<char>, Vec<usize>>,
     prefixes: HashMap<Option<char>, Vec<usize>>,
-    /// Common mistakes and what was meant.
+    /// Erros comuns e o que se queria.
     replacements: Vec<(String, String)>,
     letters: Vec<char>,
     needs_affix: Option<u32>,
@@ -133,7 +133,7 @@ fn condition(text: &str) -> Vec<(bool, String)> {
 impl Dictionary {
     pub fn load(path: &Path) -> io::Result<Self> {
         let rules = std::fs::read(path.with_extension("aff"))?;
-        // Old dictionaries are in Latin-1.
+        // Os dicionários antigos estão em Latin-1.
         let is_latin =
             String::from_utf8_lossy(&rules[..rules.len().min(4096)]).contains("ISO8859-1");
         let decode = |bytes: Vec<u8>| {
@@ -243,7 +243,7 @@ impl Dictionary {
         with_letter.chain(empty).map(|i| &self.rules[*i])
     }
 
-    /// Exactly this spelling, capitals included.
+    /// Exatamente esta grafia, com as maiúsculas.
     fn has(&self, word: &str) -> bool {
         if let Some(flags) = self.words.get(word) {
             let has = |flag: Option<u32>| flag.is_some_and(|f| flags.contains(&f));
@@ -268,7 +268,7 @@ impl Dictionary {
             if accepts(&stem, &[suffix.flag]) {
                 return true;
             }
-            // Two endings, one after the other.
+            // Dois finais, um depois do outro.
             for inner in self.rules_for(&self.suffixes, last(&stem)) {
                 if inner.next.contains(&suffix.flag)
                     && inner
@@ -305,7 +305,7 @@ impl Dictionary {
             return true;
         }
         let lower = word.to_lowercase();
-        // `casa` allows `Casa` and `CASA`, but `Brasil` does not allow `brasil`.
+        // `casa` permite `Casa` e `CASA`, mas `Brasil` não permite `brasil`.
         lower != word && {
             let mut letters = lower.chars();
             let title: String = letters
@@ -320,16 +320,16 @@ impl Dictionary {
 #[derive(Default)]
 pub struct Speller {
     dictionaries: Vec<Dictionary>,
-    /// The first chosen language: where a new word is written.
+    /// O primeiro idioma escolhido: onde uma palavra nova é gravada.
     language: String,
-    /// A chosen language has no dictionary yet.
+    /// Um idioma escolhido ainda não tem dicionário.
     lacks_language: bool,
     personal: Mutex<HashSet<String>>,
     checked: Mutex<HashMap<String, bool>>,
 }
 
 impl Speller {
-    /// Loads the installed dictionaries among these languages.
+    /// Carrega os dicionários instalados entre estes idiomas.
     pub fn load(languages: &[String]) -> io::Result<Self> {
         let mut speller = Self::default();
         for language in languages {
@@ -363,14 +363,14 @@ impl Speller {
         known
     }
 
-    /// Adds a word to the user's own dictionary.
+    /// Acrescenta uma palavra ao dicionário da pessoa.
     pub fn learn(&self, word: &str) -> io::Result<()> {
         self.personal.lock().unwrap().insert(word.to_owned());
         self.checked.lock().unwrap().clear();
         personal::learn(&self.language, word)
     }
 
-    /// Up to seven corrections, the likeliest first.
+    /// Até sete correções, a mais provável primeiro.
     pub fn suggest(&self, word: &str) -> Vec<String> {
         const ACCENTS: &[&str] = &[
             "aáàãâäå",
@@ -407,7 +407,7 @@ impl Speller {
                 .find(|set| set.contains(c))
                 .map_or("", |set| *set)
         };
-        // Missing or wrong accents come first: `acao` is `ação`.
+        // Acentos que faltam ou sobram vêm primeiro: `acao` é `ação`.
         for i in 0..letters.len() {
             for a in accents(letters[i]).chars() {
                 keep(with(i, a).into_iter().collect());
@@ -467,7 +467,7 @@ impl Speller {
                     .unwrap_or_default();
             }
         }
-        // Same letters without accents: surely the same word.
+        // As mesmas letras sem acento: com certeza a mesma palavra.
         found.sort_by_key(|candidate| fold(candidate) != fold(word));
         found
     }
@@ -476,12 +476,12 @@ impl Speller {
         self.dictionaries.iter().any(|d| d.knows(word))
     }
 
-    /// The misspelled words of a document, in characters.
+    /// As palavras erradas de um documento, em caracteres.
     pub fn check(&self, text: &str, format: Format) -> Vec<Range<usize>> {
         let mut wrong = self.unknown_words(text, format);
         if self.lacks_language {
-            // A line where a third of the words is unknown is not misspelled:
-            // it is in the language whose dictionary is missing.
+            // Uma linha em que um terço das palavras é desconhecido não está errada:
+            // está no idioma cujo dicionário falta.
             let mut start = 0;
             for line in text.split_inclusive('\n') {
                 let end = start + line.chars().count();
@@ -511,7 +511,7 @@ impl Speller {
             {
                 continue;
             }
-            // `don't` is one word; in `l'eau` only the second part is checked.
+            // `don't` é uma palavra só; em `l'eau`, só a segunda parte é conferida.
             let with_next = is_quote(range.end)
                 .then(|| words.get(i + 1))
                 .flatten()
@@ -565,7 +565,7 @@ pub fn prose(text: &str, format: Format) -> (Vec<char>, Vec<Range<usize>>) {
     (chars, words)
 }
 
-/// The word a piece of source prints, accents included.
+/// A palavra que um pedaço do código imprime, com os acentos.
 pub fn decode(chars: &[char]) -> String {
     let mut text = String::new();
     let mut i = 0;
@@ -583,7 +583,7 @@ pub fn decode(chars: &[char]) -> String {
     text
 }
 
-/// Math, code and the preamble, in order.
+/// A matemática, o código e o preâmbulo, em ordem.
 fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let starts_with = |at: usize, text: &str| {
         text.chars()
@@ -637,7 +637,7 @@ fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
             close.chars().count()
         };
         while i < chars.len() && !starts_with(i, &close) {
-            // `\$` does not close, and an unclosed `$` ends with its paragraph.
+            // `\$` não fecha, e um `$` aberto termina com o parágrafo.
             if chars[i] == '\\' && close.starts_with('$') {
                 i += 1;
             } else if close == "$" && starts_with(i, "\n\n") {
@@ -651,7 +651,7 @@ fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
     ranges
 }
 
-/// The `.dic` of a language: the user's, or one the system has.
+/// O `.dic` de um idioma: o da pessoa, ou um que o sistema tem.
 pub fn installed(language: &str) -> Option<PathBuf> {
     let own = folder().join(format!("{language}.dic"));
     let names: &[&str] = match language {
@@ -721,7 +721,7 @@ mod tests {
             .collect();
         assert_eq!(wrong, ["eror", "casaz"]);
         let found = |text, format| speller().check(text, format).len();
-        // A `%` is only a comment in LaTeX.
+        // Um `%` só é comentário no LaTeX.
         assert_eq!(found("10% casaz `eror`", Format::Markdown), 1);
         assert_eq!(found("#set eror(casaz: 1)\ncasas casaz", Format::Typst), 1);
         let labels = "$ x $ <eror:casaz>\nação 🙂 @eror:casaz: casas @casaz";
@@ -740,7 +740,7 @@ mod tests {
         assert!(speller.check(text, Format::Latex).len() > 4);
     }
 
-    /// `TEXTERM_DICTIONARIES` is a folder with `pt.dic` and `en.dic`.
+    /// `TEXTERM_DICTIONARIES` é uma pasta com `pt.dic` e `en.dic`.
     #[test]
     #[ignore = "Requires the Portuguese and English dictionaries"]
     fn real_dictionaries_know_common_words() {

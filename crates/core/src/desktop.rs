@@ -5,8 +5,11 @@
 //! Sai: o programa do sistema aberto, ou a janela de arquivos com o dono certo.
 use std::{io, path::Path, process::Command};
 
-/// Opens a file in its default application.
+/// Abre um arquivo no programa padrão dele.
 pub fn open(path: &Path) -> io::Result<()> {
+    if cfg!(any(test, feature = "testing")) {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -14,7 +17,7 @@ pub fn open(path: &Path) -> io::Result<()> {
             UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL,
         };
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // The filename buffer is null-terminated and lives through the shell call.
+        // O nome termina em zero e vive até o fim da chamada.
         let result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -36,8 +39,11 @@ pub fn open(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Shows a file in the system file manager.
+/// Mostra um arquivo no gerenciador do sistema.
 pub fn reveal(path: &Path) -> io::Result<()> {
+    if cfg!(any(test, feature = "testing")) {
+        return Ok(());
+    }
     #[cfg(windows)]
     Command::new("explorer.exe")
         .arg("/select,")
@@ -45,7 +51,7 @@ pub fn reveal(path: &Path) -> io::Result<()> {
         .spawn()?;
     #[cfg(target_os = "macos")]
     Command::new("open").arg("-R").arg(path).spawn()?;
-    // Linux has no common way to select a file, so open its folder.
+    // O Linux não tem um jeito comum de selecionar um arquivo; abre-se a pasta.
     #[cfg(not(any(windows, target_os = "macos")))]
     Command::new("xdg-open")
         .arg(if path.is_dir() {
@@ -57,7 +63,7 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// System file picker, kept above the main window.
+/// O seletor de arquivos do sistema, sempre sobre a janela principal.
 pub fn file_dialog() -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new();
     #[cfg(windows)]
@@ -83,7 +89,7 @@ impl raw_window_handle::HasWindowHandle for DialogOwner {
     fn window_handle(
         &self,
     ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        // Only used on the window thread, between subclass installation and WM_NCDESTROY.
+        // Só na linha da janela, entre a instalação da subclasse e o WM_NCDESTROY.
         Ok(unsafe {
             raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
                 self.0,

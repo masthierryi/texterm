@@ -6,8 +6,8 @@ use super::{C, Palette, color};
 use serde_json::Value;
 use std::{path::Path, sync::OnceLock};
 
-/// From Zed's `assets/themes`, only with the colors texterm uses. MIT; the
-/// licenses are beside the files.
+/// De `assets/themes` do Zed, só com as cores que o texterm usa. MIT; as licenças estão
+/// ao lado dos arquivos.
 const SHIPPED: [&str; 3] = [
     include_str!("../../data/themes/one.json"),
     include_str!("../../data/themes/ayu.json"),
@@ -27,7 +27,7 @@ pub fn shipped() -> Vec<(String, Palette)> {
         .clone()
 }
 
-/// The themes in every `.json` of a folder. A broken file is skipped.
+/// Os temas de cada `.json` de uma pasta. Um arquivo com defeito é pulado.
 pub fn installed(folder: &Path) -> Vec<(String, Palette)> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return vec![];
@@ -60,8 +60,8 @@ pub fn parse(text: &str) -> Vec<(String, Palette)> {
         .collect()
 }
 
-/// `text` without comments and commas before a closing bracket: Zed accepts
-/// both, and JSON does not.
+/// `text` sem comentários e sem vírgula antes de um colchete que fecha: o Zed aceita os
+/// dois, e o JSON não.
 fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -105,7 +105,7 @@ fn plain_json(text: &str) -> String {
 
 fn read(style: &Value, is_dark: bool) -> Palette {
     let parse = |value: &Value| value.as_str().and_then(|text| color(text).ok());
-    // The first color the theme has. Seen through ones are laid over the editor.
+    // A primeira cor que o tema tem. As transparentes são postas sobre a do editor.
     let over = |back: C, names: &[&str]| {
         let found = names
             .iter()

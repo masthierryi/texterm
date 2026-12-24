@@ -61,7 +61,8 @@ pub(super) struct Expansion {
     pub fields: Vec<(u32, Range<usize>)>,
 }
 
-// Defaults often contain grouped LaTeX commands. Escaped braces are literal.
+// Os valores de fábrica costumam ter comandos com grupos. Uma chave com barra é uma
+// letra.
 fn default_value(source: &str) -> Option<&str> {
     let mut depth = 0;
     let mut escaped = false;
@@ -81,7 +82,7 @@ fn default_value(source: &str) -> Option<&str> {
     None
 }
 
-// Capture values are inserted as literal text. No snippet code is executed.
+// O que foi capturado entra como texto literal. Nenhum código de snippet é executado.
 fn template(body: &str) -> Vec<Part> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -233,8 +234,8 @@ impl Definition {
         })
     }
 
-    /// What someone types and what comes out, for the cheatsheet. Patterns
-    /// are shown as something they match: `x2` instead of `([A-Za-z])(\\d)`.
+    /// O que se digita e o que sai, para a folha. Um padrão é mostrado como algo que
+    /// casa com ele: `x2` em vez de `([A-Za-z])(\\d)`.
     pub fn sample(&self) -> (String, String) {
         let mut typed = self.trigger.clone();
         let mut groups = None;
@@ -256,7 +257,7 @@ impl Definition {
             groups = pattern.captures(&typed);
         }
         let result = self.render(groups.as_ref(), "", "\n", 0);
-        // A mark where one goes on typing.
+        // Uma marca de onde se continua a digitar.
         let mut chars: Vec<char> = result.text.chars().collect();
         for (number, place) in result.fields.iter().rev() {
             if *number > 0 && place.is_empty() {
@@ -271,7 +272,7 @@ impl Definition {
         prefix: &'a str,
         rope: &Rope,
         line_start: usize,
-        // What the context reads when the document is not LaTeX.
+        // O que o contexto lê quando o documento não é LaTeX.
         other: Option<&Rope>,
     ) -> Option<(usize, Option<Captures<'a>>)> {
         let (before, groups) = if let Some(pattern) = &self.pattern {
@@ -283,8 +284,8 @@ impl Definition {
         if before.len() == prefix.len() {
             return None;
         }
-        // Nested matches may only consume the active field. Their boundary
-        // conditions still refer to the actual text before that field.
+        // Um gatilho aninhado só pode usar o campo ativo. As condições de borda ainda
+        // olham o texto que está antes dele.
         let start = line_start + before.chars().count();
         if self.boundary
             && start > 0
@@ -351,7 +352,7 @@ fn samples_show_what_to_type() {
     );
     assert_eq!(sample("Fraction"), pair("//", "\\frac{…}{…}"));
     assert_eq!(sample("Fraction with preceding numerator").0, "x^2/");
-    // No pattern is left for the reader to decipher.
+    // Nenhum padrão fica para o leitor decifrar.
     assert!(all.reference().all(|d| !d.typed.contains("\\d")));
 }
 

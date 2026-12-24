@@ -67,7 +67,7 @@ pub fn peak_rss_mb() -> Option<f64> {
         cb: std::mem::size_of::<Counters>() as u32,
         ..Default::default()
     };
-    // The API writes exactly cb bytes to this correctly sized C structure.
+    // A função grava exatamente cb bytes nesta estrutura do C, do tamanho certo.
     (unsafe {
         GetProcessMemoryInfo(
             GetCurrentProcess(),
@@ -94,7 +94,7 @@ pub fn peak_rss_mb() -> Option<f64> {
 #[cfg(target_os = "macos")]
 pub fn peak_rss_mb() -> Option<f64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // getrusage initializes the structure on success; Darwin reports bytes.
+    // O getrusage preenche a estrutura quando dá certo; o Darwin responde em bytes.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
         Some(unsafe { usage.assume_init() }.ru_maxrss as f64 / 1_048_576.0)
     } else {
@@ -132,7 +132,7 @@ pub fn layout(source: &str, report: bool) {
         preview::renderer::{Preview, Style},
     };
     let mut buffer = DocumentBuffer::new(None, BufferKind::Document, source);
-    // Leave the final empty line active so the first line can be an outline.
+    // Deixa ativa a última linha, vazia, para a primeira poder ser um sumário.
     buffer.move_to(buffer.len(), false);
     let mut view = Projection::new(&mut buffer);
     let mut preview = Preview::default();

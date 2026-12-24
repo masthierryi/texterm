@@ -11,6 +11,8 @@ fn collaboration_host_child() -> io::Result<()> {
     ui::collaboration::test_host_child()
 }
 
+mod monkey;
+
 /// Uma tela simples para medir: o estilo TUI, sem abas, árvore ou menu.
 fn plain() -> Config {
     Config {
@@ -113,7 +115,7 @@ fn ctrl_arrows_scroll_real_viewport_until_cursor_moves() {
 }
 
 fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
-    // On macOS Ctrl is reserved for Emacs-style cursor movement.
+    // No macOS, o Ctrl é dos movimentos de cursor à moda do Emacs.
     let mac = os == egui::os::OperatingSystem::Mac;
     Modifiers {
         command: true,
@@ -415,7 +417,7 @@ fn notify_reload_only_updates_clean_changed_sources() {
     assert_eq!(app.active().newline(), "\r\n");
     app.reload_sources(&paths);
     assert!(changes.try_recv().is_err());
-    // What was here a moment ago is one undo away.
+    // O que estava aqui há um instante está a um desfazer.
     app.buffers[0].undo();
     assert_eq!(app.active().rope().to_string(), "original");
     assert!(app.active().dirty);
@@ -427,7 +429,7 @@ fn notify_reload_only_updates_clean_changed_sources() {
     app.reload_sources(&paths);
     assert_eq!(app.active().rope().to_string(), "🙂\r\nç ã é 🙂\r\nfim");
     assert!(app.active().dirty);
-    // Unsaved text on one side, a new file on the other: it asks.
+    // Texto não salvo de um lado, um arquivo novo do outro: pergunta-se.
     assert!(app.disk_conflict.take().is_some_and(|c| !c.overwrite));
     app.buffers[0].undo();
     assert!(!app.active().dirty);
@@ -511,7 +513,7 @@ fn a_file_that_cannot_be_saved_does_not_ask_forever() {
     );
     app.notices = None;
     let root = tempfile::tempdir().unwrap();
-    // The folder is gone, so every save fails, for any user.
+    // A pasta sumiu, e todo salvamento falha, para qualquer usuário.
     let path = root.path().join("sumiu").join("ç ã é 🙂.tex");
     app.buffers[0] = DocumentBuffer::new(Some(path), BufferKind::Document, "");
     app.buffers[0].insert("texto ç", 7);
@@ -733,7 +735,7 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
                     .save_buffer(&mirror_root.join("main.tex"), &remote[0])
                     .is_err()
             );
-            // A message shows a note while the conversation is closed.
+            // Uma mensagem mostra um aviso enquanto a conversa está fechada.
             guest.say("veja a ação\nsegunda linha 🙂");
             let until = Instant::now() + Duration::from_secs(12);
             let mut texts = String::new();
@@ -1494,7 +1496,7 @@ fn sync_highlight_paints_only_selected_glyphs_across_wraps() {
                         painted.push(r.rect.intersect(shape.clip_rect));
                     }
                     egui::Shape::Text(t) if t.galley.text() == source => {
-                        // Build an independent oracle from the rendered glyph cells.
+                        // Faz uma conta independente a partir das letras desenhadas.
                         let mut index = 0;
                         for row in &t.galley.rows {
                             let mut cells = Rect::NOTHING;
@@ -1978,7 +1980,7 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
     assert!(app.layout_cache.scroll > 0.);
     assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
 }
-/// What any text editor does with a mouse and the page keys.
+/// O que qualquer editor de texto faz com o mouse e as teclas de página.
 #[test]
 fn mouse_and_page_keys_do_what_every_editor_does() {
     for style in ["tui", "modern_gui"] {
@@ -2036,7 +2038,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         });
         let place = |line: f32, column: f32| area.min + vec2(column * cell, (line + 0.5) * row);
 
-        // Below the text, dragging up: from the end of the text.
+        // Abaixo do texto, arrastando para cima: a partir do fim do texto.
         let (below, first) = (place(9., 2.), place(0., 3.));
         run(
             &mut app,
@@ -2049,7 +2051,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         );
         assert_eq!(app.active().selected(), 3..text.chars().count(), "{style}");
 
-        // The right button keeps what is selected under it.
+        // O botão direito mantém o que está selecionado embaixo dele.
         let inside = place(1., 2.);
         let secondary = PointerButton::Secondary;
         run(
@@ -2061,7 +2063,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         egui::Popup::close_all(&ctx);
         run(&mut app, vec![]);
 
-        // Two clicks take a word, and dragging from there takes more words.
+        // Dois cliques tomam uma palavra, e arrastar dali toma mais palavras.
         for _ in 0..12 {
             run(&mut app, vec![]);
         }
@@ -2085,7 +2087,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         );
         assert_eq!(selected(&app), "ação aqui", "{style}");
 
-        // A line number takes its line.
+        // Um número de linha toma a sua linha.
         for _ in 0..12 {
             run(&mut app, vec![]);
         }
@@ -2141,14 +2143,14 @@ fn all_dividers_commit_on_release_at_800x600() {
             None,
             false,
         );
-        // Another test may save its own settings meanwhile.
+        // Outro teste pode salvar as próprias configurações enquanto isso.
         app.watch = None;
         app.notices = None;
         app.project = Project::open(root.path().to_owned()).unwrap();
         app.project.restore(&mut app.config).unwrap();
         app.show_pdf = true;
         app.chat.as_mut().unwrap().open = true;
-        // The side bars of the graphical style take their own room.
+        // As barras laterais do estilo gráfico ocupam o próprio espaço.
         let bars = if style == "tui" { 0. } else { 100. };
         let size = vec2(800. + bars, 600.);
         let mut frame = eframe::Frame::_new_kittest();
@@ -2779,7 +2781,7 @@ fn alt_z_consumes_matching_text_without_inserting() {
     press(&mut app, vec![key, Event::Text("z".into())]);
     assert!(app.config.word_wrap);
     assert_eq!(app.active().rope().to_string(), before);
-    // A letter that comes by itself, or with another key, is still text.
+    // Uma letra que vem sozinha, ou com outra tecla, ainda é texto.
     let common = Event::Key {
         key: Key::Z,
         physical_key: None,
@@ -3331,7 +3333,7 @@ fn isolated_main_conflict_preserves_both_revisions() -> io::Result<()> {
         );
         app.poll_diffs(&ctx);
         assert!(app.diffs.active.is_some());
-        // Exercise the actual editor pane at the minimum window size.
+        // Usa o painel do editor de verdade no menor tamanho de janela.
         let mut render = |events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3557,8 +3559,8 @@ fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {
                 let b = &mut app.buffers[0];
                 b.replace(SOURCE.chars().count()..b.len(), "");
                 b.move_to(b.len(), false);
-                // Exercise the paired brace across frames. Batch the other
-                // keystrokes to stay within the host's frame rate limit.
+                // Usa a chave que se fecha sozinha entre quadros. As outras teclas vão juntas,
+                // para caber no limite de mensagens de quem hospeda.
                 if input == r"\begin{doc}" {
                     for event in typing(input) {
                         run(&mut app, vec![event]);
@@ -3603,7 +3605,7 @@ fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {
                     assert!(app.tabstops.is_none());
                 }
             }
-            // A sleeping autocomplete closes the menu that was on screen.
+            // Um completar que dorme fecha a lista que estava na tela.
             let mut config = app.config.clone();
             config.modules.set(Module::Snippets, false);
             config.modules.set(Module::Autocomplete, false);
@@ -3711,7 +3713,7 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     for mode in [VimMode::Normal, VimMode::Insert] {
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "words");
         app.vim.mode = mode;
-        // Not the second click of the round before.
+        // Não é o segundo clique da volta anterior.
         app.clicks = (f64::NEG_INFINITY, Pos2::ZERO, 0);
         run(&mut app, vec![]);
         let start = ctx.read_response(app.editor_id()).unwrap().rect.min + vec2(1., 6.);
@@ -3975,14 +3977,14 @@ fn chat_dock_focus_and_git_modal_lifecycle() {
     render(&mut app, vec![]);
     render(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(app.info.is_none());
-    // A second press of F10 or F9 closes what the first one opened, even
-    // while the modal or the chat prompt holds the keyboard.
+    // Apertar F10 ou F9 de novo fecha o que a primeira vez abriu, mesmo com a janela ou
+    // a conversa dona do teclado.
     let tap = |k| {
         let mut release = key(k, Modifiers::NONE);
         if let Event::Key { pressed, .. } = &mut release {
             *pressed = false;
         }
-        // Release first: the earlier presses above were never released.
+        // Solta primeiro: as teclas de antes nunca foram soltas.
         vec![release.clone(), key(k, Modifiers::NONE), release]
     };
     render(&mut app, tap(Key::F10));
@@ -4417,8 +4419,8 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
                 .any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.text() == "main.pdf" && t.pos.y < canvas.top()))
         );
-        // Every pane is one translucent layer: the canvas, the status strip
-        // and the editor let the same light through.
+        // Cada painel é uma camada translúcida: a mesa, a linha de estado e o editor
+        // deixam passar a mesma luz.
         let mut heights = vec![canvas.top() + 10., canvas.center().y];
         if style == "tui" {
             heights.push(canvas.bottom() + 8.);
@@ -4600,7 +4602,7 @@ fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_colum
     };
     run(&mut app, vec![]);
     let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
-    // PDF is on the left, Editor in the middle, Project Tree on the right.
+    // O PDF à esquerda, o editor no meio e a árvore à direita.
     assert!(pdf.right() <= app.editor_rect.left() + 1.0);
     assert!(app.editor_rect.right() < rect.right() - 180.0);
 
@@ -4689,7 +4691,7 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     );
     let saved = fs::read_to_string(folder.path().join("references.bib")).unwrap();
     assert_eq!(crate::bibtex::parse(&saved).len(), 2);
-    // The table around the cursor opens in the editor.
+    // A tabela em volta do cursor se abre na janela.
     let at = place(&app, "{l}\r\n");
     app.buffers[0].move_to(at, false);
     app.open_tool(crate::editor::keymap::Tool::Table, &ctx);

@@ -12,8 +12,8 @@ pub use crate::snippets::engine::Tabstops;
 use crate::{config::Config, format::Format, snippets::store::SnippetStore};
 use egui::Event;
 
-// A platform text event can contain several keystrokes, including a Vim
-// transition into Insert. Only user input passes through the trigger matcher.
+// Um evento de texto do sistema pode trazer várias teclas, também a que passa o Vim
+// para a inserção. Só o que a pessoa digitou passa pelos gatilhos.
 pub fn handle(
     handler: &mut dyn KeyHandler,
     event: &Event,

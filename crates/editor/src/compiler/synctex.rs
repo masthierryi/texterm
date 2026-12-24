@@ -22,25 +22,25 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// A spot on a page, in points from the top left corner.
+/// Um ponto de uma página, em pontos a partir do canto de cima à esquerda.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Destination {
     pub page: usize,
     pub point: Pos2,
-    /// The word found there, when one was.
+    /// A palavra achada ali, quando havia uma.
     pub bounds: Option<Rect>,
 }
 
-/// A source file as it was compiled.
+/// Um arquivo de código como foi compilado.
 pub struct Document {
     pub path: PathBuf,
     pub snapshot: Snapshot,
-    /// The text comes from the build, not from the file as it is today.
+    /// O texto vem da compilação, e não do arquivo como está hoje.
     pub is_pinned: bool,
     words: Vec<SourceWord>,
 }
 
-/// A page's words with the source of each one.
+/// As palavras de uma página com a origem de cada uma.
 struct PairedPage {
     printed: Arc<[PrintedWord]>,
     places: Vec<Option<Place>>,
@@ -73,7 +73,7 @@ fn same(a: &Path, b: &Path) -> bool {
                 .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
-// Build a fallback list only once, and only for stale or relocated input paths.
+// Faz a lista de reserva uma vez só, e só para caminhos antigos ou mudados de lugar.
 pub(super) fn tex_files(parent: &Path, root: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = vec![parent.to_owned()];
     if let Some(root) = root {
@@ -124,7 +124,7 @@ fn suffix_match(input: &Path, parent: &Path, files: &[PathBuf]) -> Option<PathBu
             score = rank;
             best = Some(file.clone());
         } else if rank == score {
-            // An ambiguous basename alone cannot identify a source buffer.
+            // Um nome de arquivo repetido, sozinho, não identifica um documento.
             best = None;
         }
     }
@@ -143,7 +143,7 @@ impl Index {
     ) -> io::Result<Self> {
         let file = revision.dir.join("synctex.gz");
         let stream = BufReader::new(GzDecoder::new(std::fs::File::open(&file)?));
-        // Inputs name the compiler's working directory, not the immutable pair.
+        // As entradas citam a pasta de trabalho do compilador, e não o par publicado.
         let alias = revision
             .root()
             .join(revision.main.file_name().unwrap())
@@ -296,7 +296,8 @@ impl Index {
                 continue;
             };
             last_y = Some(y);
-            // SyncTeX coordinates are TeX scaled points from the top left.
+            // As coordenadas do SyncTeX são pontos escalados do TeX, a partir do canto
+            // de cima à esquerda.
             let point = ((egui::vec2(x, y) * unit + offset) * (mag / 1000. * 72. / 72.27 / 65536.))
                 .to_pos2();
             if number > 0 && point.is_finite() {
@@ -310,14 +311,14 @@ impl Index {
             }
         }
         if index.files.is_empty() {
-            // An empty map: the text of the document alone finds the words.
+            // Um mapa vazio: só o texto do documento acha as palavras.
             index.files.insert(1, main.to_owned());
         }
         index.nodes.retain(|n| index.files.contains_key(&n.tag));
         Ok(index)
     }
 
-    /// Pairs words with sources that have no SyncTeX map.
+    /// Casa palavras com fontes que não têm mapa do SyncTeX.
     pub fn without_map(files: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
         let documents = files
             .into_iter()
@@ -459,8 +460,8 @@ impl Index {
         paired
     }
 
-    /// PDF to source: the characters behind a point of a page. An empty range
-    /// means "around here": nothing was printed there, or a macro made it.
+    /// Do PDF ao código: os caracteres por trás de um ponto da página. Um trecho vazio
+    /// quer dizer "por aqui": nada foi impresso ali, ou foi uma macro que o fez.
     pub fn source_at(
         &self,
         page: usize,
@@ -482,8 +483,8 @@ impl Index {
         if let Some(place) = clicked.and_then(|i| paired.places[i].as_ref()) {
             return Some((&documents[place.document], place.chars.clone()));
         }
-        // The closest paired word on the same printed line beats SyncTeX,
-        // which only knows whole source lines.
+        // A palavra casada mais próxima na mesma linha impressa vale mais que o
+        // SyncTeX, que só conhece linhas inteiras.
         let beside = printed
             .iter()
             .zip(&paired.places)
@@ -526,7 +527,8 @@ impl Index {
             .collect()
     }
 
-    /// Pages where a source line, or the closest one that printed, may be.
+    /// As páginas em que uma linha do código, ou a mais próxima que imprimiu algo, pode
+    /// estar.
     pub fn pages_for(&self, path: &Path, line: usize) -> Vec<usize> {
         let tags = self.tags_of(path);
         let line = self
@@ -545,7 +547,7 @@ impl Index {
         pages
     }
 
-    /// Source to PDF: where a character of a compiled file was printed.
+    /// Do código ao PDF: onde um caractere de um arquivo compilado foi impresso.
     pub fn print_of(
         &self,
         path: &Path,
@@ -582,9 +584,9 @@ impl Index {
                     .nodes
                     .iter()
                     .filter(|n| n.page == *page && n.line == line);
-                // On a slide shown in steps, the first one with the word.
+                // Em um slide mostrado em etapas, a primeira que tem a palavra.
                 let distance = if is_hit && self.nodes.is_empty() {
-                    // Without a map, the copy among the words around it.
+                    // Sem mapa, a cópia que está entre as palavras em volta.
                     let around = i.saturating_sub(4)..(i + 5).min(printed.len());
                     let around = paired.places[around].iter().flatten();
                     let is_near = |p: &&alignment::Place| {
@@ -612,7 +614,7 @@ impl Index {
                 }
             }
         }
-        // Nothing was paired nearby: a figure, or a page with no text.
+        // Nada foi casado por perto: uma figura, ou uma página sem texto.
         if best
             .as_ref()
             .is_none_or(|((missed, away, _), _)| *missed && *away > 400)
@@ -645,14 +647,14 @@ impl Document {
         }
     }
 
-    /// The line whose boxes hold what is written at `line`.
+    /// A linha cujas caixas têm o que está escrito em `line`.
     fn boxes_at(&self, line: usize) -> usize {
         let word = self.words.partition_point(|w| w.line < line);
         let word = self.words.get(word).filter(|w| w.boxes_at > w.line);
         word.map_or(line, |w| w.boxes_at)
     }
 
-    /// The first printed character of a line, or its start.
+    /// O primeiro caractere impresso de uma linha, ou o começo dela.
     fn first_word(&self, line: usize) -> usize {
         let word = self.words.partition_point(|w| w.line < line);
         match self.words.get(word) {
@@ -711,7 +713,7 @@ fn compressed_records_work_without_page_text() {
     assert_eq!(index.pages_for(&path, 9), [1]);
     let point = index.nodes[0].point;
     assert!((point - egui::pos2(169.69, 134.76)).length() < 0.1);
-    // Nothing is printed at this point, so the map alone answers.
+    // Nada está impresso neste ponto, e só o mapa responde.
     let (document, chars) = index.source_at(1, point, &Vec::new().into()).unwrap();
     assert_eq!((&document.path, chars), (&path, 9..9));
     let target = index.print_of(&path, 9, &[]).unwrap();

@@ -19,8 +19,8 @@ pub struct Snapshot {
     sha256: String,
 }
 
-/// A source sequence is scoped to the host session. Snapshots remain tied
-/// to the exact build even when edits arrive during the two downloads.
+/// Um número de sequência vale dentro da sessão de quem hospeda. As cópias continuam
+/// presas à compilação exata, ainda que cheguem edições entre as duas descidas.
 #[derive(Clone, Copy, Default)]
 pub struct GuestRevision {
     pub build_version: u64,
@@ -139,8 +139,8 @@ impl Remap {
     }
 
     fn translate(&self, from: usize, span: Range<usize>) -> Mapped {
-        // Right affinity at a start, left affinity at an exclusive end.
-        // An inserted word has no counterpart. Never search for another copy.
+        // No começo, prende-se à direita; no fim, que não se inclui, à esquerda. Uma
+        // palavra inserida não tem par, e nunca se procura outra cópia dela.
         let boundary = |pos: usize, end: bool| {
             let count = self.edits.partition_point(|pair| {
                 let a = &pair[from];

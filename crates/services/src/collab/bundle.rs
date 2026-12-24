@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-// Virtual prefix keeps host paths out of the SyncTeX bundle.
+// Um começo virtual tira os caminhos do anfitrião do mapa do SyncTeX.
 pub const SAVED_ROOT: &str = "/texterm-saved";
 
 #[derive(Clone)]
@@ -219,8 +219,8 @@ impl Job {
     }
 
     fn run(self, version: u64, policy: super::Policy) -> io::Result<Published> {
-        // Preserve the allowlisted, immutable compile snapshot. An isolated
-        // host keeps even this scratch work on the session volume.
+        // Mantém congelada a cópia permitida que se compila. Um anfitrião isolado deixa
+        // até esse rascunho no volume da sessão.
         let dir = if let Some(workspace) = self.workspace {
             let scratch =
                 crate::files::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
@@ -328,10 +328,10 @@ impl Server {
         }
     }
 
-    // Each session can have just one request queued. The permit survives the
-    // connection and stays with the worker until the process tree has exited.
-    // Only the GUI parent's private pipe can announce a local generation.
-    // Never take a cache path, command or source payload from the network.
+    // Cada sessão só pode ter um pedido na fila. A vez sobrevive à conexão e fica com
+    // quem compila até os processos terminarem. Só o canal privado da janela que
+    // hospeda pode anunciar uma geração local. Nunca vem da rede um caminho de cache,
+    // um comando ou um código a compilar.
     pub async fn publish_saved(
         self: Arc<Self>,
         main: std::path::PathBuf,
@@ -392,7 +392,7 @@ impl Server {
         };
         let needs_rc =
             !job.rc.is_empty() && self.compiles.lock().unwrap().approved.as_ref() != Some(&job.rc);
-        // Retain the existing interactive policy for ordinary GUI requests.
+        // Mantém a regra interativa que já existia para os pedidos comuns da janela.
         if (needs_rc || self.policy.stdio && !self.policy.allow_latexmkrc)
             && !self.approve(needs_rc).await?
         {
@@ -427,8 +427,8 @@ impl super::Policy {
     }
 }
 
-// One frame per select turn. Round-robin between outstanding transfer IDs.
-// No bundle chunks ever occupy the CRDT broadcast queue.
+// Um quadro por volta, alternando entre as transferências. Nenhum pedaço de arquivo
+// ocupa a fila de edições.
 #[derive(Default)]
 pub struct Transfers(VecDeque<(u64, Arc<Vec<u8>>, Option<usize>)>);
 impl Transfers {

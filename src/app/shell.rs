@@ -26,7 +26,7 @@ impl Texterm {
         }
     }
 
-    /// Lays out everything around the panes.
+    /// Dispõe tudo o que está em volta dos painéis.
     pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) {
         let config = self.seen_config();
         let bar = |panel: egui::Panel, size: f32| {
@@ -140,7 +140,7 @@ impl Texterm {
         let config = self.config.clone();
         let c = &config;
         let bar = ui.max_rect();
-        // What has no button moves the window, as a title bar does.
+        // O que não tem botão move a janela, como faz uma barra de título.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
         if drag.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -305,7 +305,7 @@ impl Texterm {
         }
     }
 
-    /// The project and its branch.
+    /// O projeto e o ramo dele.
     fn project_names(&self, ui: &mut Ui, width: f32) -> Option<Action> {
         let c = &self.config;
         let s = &self.strings;
@@ -364,7 +364,7 @@ impl Texterm {
         chosen
     }
 
-    /// Where the open file is, from the project down.
+    /// Onde está o arquivo aberto, do projeto para baixo.
     fn file_trail(&self) -> Vec<String> {
         let name = |path: &Path| {
             path.file_name()

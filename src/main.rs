@@ -27,8 +27,8 @@ static WINDOW_ICON: std::sync::LazyLock<std::sync::Arc<egui::IconData>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(window_icon()));
 
 const TRANSPARENT_VIEWPORT: bool = true;
-// Match the original transparent viewport. Let eframe choose the native
-// presentation backend and configure its surface at window creation.
+// Uma janela transparente desde o começo. O eframe escolhe como o sistema a apresenta e
+// configura a superfície ao criá-la.
 fn window_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         multisampling: 4,
@@ -96,7 +96,7 @@ fn main() -> eframe::Result {
             context
                 .egui_ctx
                 .tessellation_options_mut(|options| options.feathering = true);
-            // Font definitions become available at the beginning of the first pass.
+            // As fontes ficam disponíveis no começo do primeiro quadro.
             let warm = std::sync::Once::new();
             let key_size = config.ui_font_size;
             context.egui_ctx.on_begin_pass(

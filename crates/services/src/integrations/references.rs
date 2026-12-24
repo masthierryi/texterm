@@ -14,11 +14,11 @@ use std::{sync::LazyLock, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Library {
-    /// The `.bib` files of the project.
+    /// Os arquivos `.bib` do projeto.
     Project,
     Crossref,
     Arxiv,
-    /// The Zotero running on this computer, or zotero.org with a key.
+    /// O Zotero deste computador, ou o zotero.org com uma chave.
     Zotero,
 }
 
@@ -195,7 +195,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
         let name = |person: &Value| {
             let (family, given) = (text(&person["family"]), text(&person["given"]));
             match (family.is_empty(), given.is_empty()) {
-                // An institution; braces keep it whole.
+                // Uma instituição; as chaves a mantêm inteira.
                 (true, _) => format!("{{{}}}", text(&person["name"])),
                 (false, true) => family,
                 (false, false) => format!("{family}, {given}"),
@@ -251,7 +251,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
     ))
 }
 
-/// Characters with a meaning in LaTeX, as they come in titles.
+/// Caracteres com significado no LaTeX, como vêm nos títulos.
 fn escape(text: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[A-Za-z:]+[^>]*>").unwrap());
     let text = TAG
@@ -321,8 +321,8 @@ fn arxiv(xml: &str) -> Vec<Entry> {
     entries
 }
 
-/// Adds an entry to the text of a `.bib` file. Returns the text, unless the
-/// work is already there, and the key to cite.
+/// Acrescenta uma entrada ao texto de um `.bib`. Devolve o texto, a menos que a obra já
+/// esteja lá, e a chave a citar.
 pub fn add_to(text: &str, mut entry: Entry) -> (Option<String>, String) {
     let known = bibtex::parse(text);
     if let Some(same) = known.iter().find(|e| e.is_same_work(&entry)) {

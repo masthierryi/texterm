@@ -63,8 +63,8 @@ impl Cursor {
         let mut c = self.clone();
         if let Some(relative) = &self.relative {
             let file = b.file_doc()?;
-            // An unknown item may still be in flight. Never project a newer
-            // document's absolute offset onto the older receiver text.
+            // Um item desconhecido pode estar a caminho. A posição absoluta de um texto
+            // mais novo nunca é aplicada ao mais velho de quem recebe.
             c.cursor = file.cursor_scalar(&relative.head)?;
             c.selection = relative
                 .anchor
@@ -76,25 +76,25 @@ impl Cursor {
     }
 }
 
-/// A line of the session chat. It travels as presence does: never saved, not
-/// part of any document, and skipped by versions that do not know it.
+/// Uma linha do chat da sessão. Viaja como a presença: nunca é gravada, não é parte de
+/// nenhum documento, e as versões que não a conhecem a pulam.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ChatLine {
     pub chat: String,
     pub display_name: String,
     pub accent: [u8; 3],
-    /// Written here, or by another person.
+    /// Escrita aqui, ou por outra pessoa.
     #[serde(skip)]
     pub is_mine: bool,
 }
 
-/// Characters of one line, and lines kept.
+/// Os caracteres de uma linha e as linhas guardadas.
 pub const CHAT_LENGTH: usize = 220;
 const CHAT_LINES: usize = 300;
 
 impl ChatLine {
     fn clean(mut self) -> Option<Self> {
-        // Lines stay apart; what is around them does not.
+        // As linhas ficam separadas; o que há em volta delas, não.
         let lines = self.chat.lines().map(|line| {
             let words = line.split_whitespace();
             words.collect::<Vec<_>>().join(" ")
@@ -111,7 +111,7 @@ impl ChatLine {
     }
 }
 
-/// Whether a text calls someone: `@Ana` or `@ana.souza` for Ana Souza.
+/// Se um texto chama alguém: `@Ana` ou `@ana.souza` para Ana Souza.
 pub fn mentions(text: &str, name: &str) -> bool {
     use crate::symbols::fold;
     let name = fold(name);
@@ -161,7 +161,7 @@ pub struct Presence {
     last: Option<(Instant, Cursor)>,
     peers: HashMap<u64, (Instant, Cursor)>,
     pub chat: Vec<ChatLine>,
-    /// Lines of other people since the chat was last on screen.
+    /// As linhas dos outros desde que o chat esteve na tela.
     pub unread: usize,
 }
 impl Presence {
@@ -177,7 +177,7 @@ impl Presence {
         }) {
             return None;
         }
-        // Only walk the Yrs sequence at publish time, not on every UI pass.
+        // Percorre a sequência do Yrs só ao publicar, e não a cada quadro.
         cursor.relative = cursor.relative(b);
         let payload = serde_json::to_vec(&cursor).ok()?;
         cursor.relative = None;
@@ -202,7 +202,7 @@ impl Presence {
             self.peers.insert(id, (now, c));
         }
     }
-    /// The frame that sends a line to everyone else.
+    /// O quadro que leva uma linha a todos os outros.
     pub fn say(&mut self, text: &str, profile: &(String, [u8; 3])) -> Option<Frame> {
         let line = ChatLine {
             chat: text.to_owned(),
@@ -225,12 +225,12 @@ impl Presence {
         }
         self.chat.push(line);
     }
-    /// After a reconnection the people return, and the conversation stays.
+    /// Depois de reconectar as pessoas voltam, e a conversa fica.
     pub fn forget_peers(&mut self) {
         self.peers.clear();
         self.last = None;
     }
-    /// The names to call with `@`.
+    /// Os nomes que se podem chamar com `@`.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = self
             .peers
@@ -300,7 +300,7 @@ fn two_guests_keep_independent_cursors_across_interleaved_text_and_presence() {
     send(&mut peers, 1, &b, 0);
     assert_eq!(positions(&peers, &host), [(2, None), (11, Some(9))]);
 
-    // A's edit reaches the host first. B is still moving on the old replica.
+    // A edição de A chega primeiro ao anfitrião. B ainda se move na réplica velha.
     a.replace(0..0, "é🙂");
     a.move_to(4, false);
     host.merge_shared_text(&full(&a), &mut None).unwrap();
@@ -356,7 +356,7 @@ fn chat_lines_are_cleaned_relayed_and_not_confused_with_cursors() {
     assert!(ana.say(" \n ", &profile).is_none());
     let long = format!("olá\n@José 😀 {}", "ã".repeat(900));
     let frame = ana.say(&long, &profile).unwrap();
-    // The host accepts presence frames up to 1 KiB.
+    // O anfitrião aceita quadros de presença de até 1 KiB.
     assert!(frame.payload.len() <= 1024, "{}", frame.payload.len());
     let mut jose = Presence::default();
     jose.receive(Instant::now(), relay(7, frame).unwrap());

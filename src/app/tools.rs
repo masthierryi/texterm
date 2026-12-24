@@ -23,16 +23,16 @@ pub(super) struct Tools {
     pub references: Vec<bibtex::Entry>,
     reading: Option<Receiver<(Names, Vec<bibtex::Entry>)>>,
     read_at: Option<Instant>,
-    /// A folder just made from a template, waiting to be opened.
+    /// Uma pasta recém-feita de um modelo, à espera de ser aberta.
     pub new_project: Option<PathBuf>,
 }
 
-/// Names are read again when needed after this long.
+/// Os nomes são lidos de novo, quando preciso, depois deste tempo.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Texterm {
-    /// Reads labels, citations and commands of the whole project in a thread.
-    /// Text not saved yet counts.
+    /// Lê em outra linha os rótulos, as citações e os comandos do projeto inteiro. O
+    /// texto ainda não salvo conta.
     pub(super) fn read_names(&mut self, ctx: &Context) {
         let is_fresh = self.tools.read_at.is_some_and(|at| at.elapsed() < FRESH);
         if is_fresh || self.tools.reading.is_some() {
@@ -109,7 +109,7 @@ impl Texterm {
         }
     }
 
-    /// Opens the file or folder given on the command line.
+    /// Abre o arquivo ou a pasta dada na linha de comando.
     pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
         self.home = None;
         self.focus_editor = true;
@@ -128,7 +128,7 @@ impl Texterm {
             BufferKind::Document => buffer.format(),
             _ => Format::Latex,
         };
-        // With nothing selected, the table or equation around the cursor opens.
+        // Sem nada selecionado, abre-se a tabela ou a fórmula em volta do cursor.
         if buffer.selected().is_empty() && matches!(tool, Tool::Table | Tool::Equation) {
             let text = buffer.rope().to_string();
             let at = buffer.rope().char_to_byte(buffer.cursor);
@@ -200,7 +200,7 @@ impl Texterm {
         }
     }
 
-    /// Puts code over the selection, with the packages it needs.
+    /// Põe o código sobre a seleção, com os pacotes de que precisa.
     pub(super) fn insert(&mut self, insertion: Insertion) {
         let buffer = &mut self.buffers[self.active];
         let mut range = buffer.selected();
@@ -221,7 +221,7 @@ impl Texterm {
                 .take_while(|c| matches!(c, ' ' | '\t'))
                 .collect();
             text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
-            // A block starts on a line of its own.
+            // Um bloco começa em uma linha própria.
             if !before.trim().is_empty() {
                 text = format!("{}{indent}{text}", buffer.newline());
             }
@@ -236,7 +236,7 @@ impl Texterm {
         }
     }
 
-    /// Adds a `\\usepackage` to the document that has the preamble.
+    /// Acrescenta um `\\usepackage` ao documento que tem o preâmbulo.
     fn require_package(&mut self, package: &str) {
         let has_preamble = |b: &DocumentBuffer| b.rope().to_string().contains("\\documentclass");
         let main = self.build_path();
@@ -275,7 +275,7 @@ impl Texterm {
         buffer.move_to(cursor, false);
     }
 
-    /// Saves a reference in the project's bibliography and cites it here.
+    /// Grava uma referência na bibliografia do projeto e a cita aqui.
     pub(super) fn cite(&mut self, entry: bibtex::Entry) {
         let folder = self
             .build_path()
@@ -334,7 +334,7 @@ impl Texterm {
         });
     }
 
-    /// Draws the character of a symbol in the autocomplete list.
+    /// Desenha o caractere de um símbolo na lista de completar.
     pub(super) fn draw_sign(math: &mut MathCache, ui: &egui::Ui, area: Rect, character: char) {
         let text = character.to_string();
         let size = ui.text_style_height(&egui::TextStyle::Body);

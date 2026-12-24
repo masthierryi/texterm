@@ -257,7 +257,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .block_on(serve(address, opts.policy, host, root))?;
     drop(copy_writer);
     drop(writer);
-    // The owning GUI handles comparison and resolution after child exit.
+    // A janela dona cuida da comparação e das escolhas depois que o processo termina.
     if opts.isolated && !opts.policy.stdio {
         resolve_console(&copy, false)?;
     }
@@ -320,7 +320,8 @@ fn reply(line: &str) -> io::Result<()> {
 fn control_input(enabled: bool) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel(16);
     if enabled {
-        // A blocking Tokio stdin task would prevent runtime shutdown on Ctrl+C.
+        // Uma tarefa parada na entrada padrão impediria o programa de fechar com
+        // Ctrl+C.
         std::thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
                 let stop = line.trim() == "SHUTDOWN";
@@ -446,7 +447,8 @@ async fn serve(
             }
             command = commands.recv(), if policy.stdio => {
                 let Some(command) = command else { break };
-                // Only the parent process has this pipe. Never accept disk paths from peers.
+                // Só o processo pai tem este canal. Nunca se aceita um caminho de disco vindo
+                // dos outros.
                 if let Some(data) = command.strip_prefix("OPEN ") {
                     let path: PathBuf = serde_json::from_str(data)?;
                     match server.open_text(&root, &path) {
@@ -519,8 +521,8 @@ enum Action<'a> {
     Confirm(u64, bool),
 }
 
-// Classify once, before touching a document, starting a transfer or publishing.
-// Viewers can initiate a state-vector exchange but never submit diffs.
+// Classifica uma vez, antes de tocar um documento, começar uma transferência ou
+// publicar. Quem só lê pode pedir o estado, mas nunca mandar diferenças.
 fn authorize(role: Role, frame: &Frame) -> Action<'_> {
     use Action::*;
     let writer = matches!(role, Role::Editor | Role::Host);
@@ -574,7 +576,7 @@ async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<
     let (mut socket, grant) =
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();
-    // Cover the whole session, including slow peers, bundle writes and approvals.
+    // Vale para a sessão inteira, com participantes lentos, gravações e aprovações.
     let mut visible = false;
     let result = tokio::select! {
         biased;

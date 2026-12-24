@@ -26,8 +26,8 @@ fn bibdata(aux: &str) -> bool {
         .any(|line| line.trim_start().starts_with(r"\bibdata{"))
 }
 
-// BibTeX also follows \@input entries written by \include. Resolve them
-// relative to the job directory, never outside it or in a cycle.
+// O BibTeX também segue os \@input que o \include grava. São resolvidos a partir da
+// pasta do trabalho, nunca fora dela nem em círculo.
 fn has_bibdata(aux: &Path) -> io::Result<bool> {
     let directory = aux.parent().unwrap_or(Path::new("."));
     let mut pending = vec![aux.to_owned()];
@@ -57,8 +57,8 @@ fn has_bibdata(aux: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-// An incompatible .aux or .bbl can abort the very first TeX pass, before
-// the new backend gets a chance to replace it. Only touch this cached job.
+// Um .aux ou .bbl de outro programa pode parar a primeira passada do TeX, antes que o
+// novo o troque. Só se mexe neste trabalho do cache.
 pub(super) fn prepare(output: &Path, inputs: &Inputs, direct_tex: bool) -> io::Result<()> {
     let aux = read(&output.with_extension("aux"))?;
     let bbl = read(&output.with_extension("bbl"))?;
@@ -76,8 +76,8 @@ pub(super) fn prepare(output: &Path, inputs: &Inputs, direct_tex: bool) -> io::R
             }
         }
     }
-    // A direct TeX pass recreates the control file. latexmk tracks its own
-    // dependencies and may legitimately reuse it without running TeX.
+    // Uma passada direta do TeX recria o arquivo de controle. O latexmk cuida das
+    // próprias dependências e pode reaproveitá-lo sem rodar o TeX.
     let bcf = output.with_extension("bcf");
     if (changed || direct_tex) && bcf.try_exists()? {
         fs::remove_file(bcf)?;
@@ -85,9 +85,9 @@ pub(super) fn prepare(output: &Path, inputs: &Inputs, direct_tex: bool) -> io::R
     Ok(())
 }
 
-/// The first pass of a new cache would read a `.bbl` left in the project by
-/// another program, maybe years ago. An empty one in the cache hides it until
-/// the bibliography step writes the real one.
+/// A primeira passada de um cache novo leria um `.bbl` deixado no projeto por outro
+/// programa, talvez há anos. Um vazio no cache o esconde até que o passo da
+/// bibliografia grave o verdadeiro.
 pub(super) fn hide_project_copy(output: &Path, inputs: &Inputs, source: &Path) -> io::Result<()> {
     let bbl = output.with_extension("bbl");
     if (inputs.biblatex || inputs.bibliography)
@@ -99,8 +99,8 @@ pub(super) fn hide_project_copy(output: &Path, inputs: &Inputs, source: &Path) -
     Ok(())
 }
 
-/// The program this document needs, whatever the recipe says. `None` when it
-/// has no bibliography.
+/// O programa de que este documento precisa, diga a receita o que disser. `None` quando
+/// ele não tem bibliografia.
 pub(super) fn backend(output: &Path) -> io::Result<Option<&'static str>> {
     if output.with_extension("bcf").is_file() {
         return Ok(Some("biber"));
@@ -109,8 +109,8 @@ pub(super) fn backend(output: &Path) -> io::Result<Option<&'static str>> {
     Ok(has_data.then_some("bibtex"))
 }
 
-// A .bcf records the names of databases, not their contents. Reuse only a
-// successful Biber result with unchanged local inputs and unchanged output.
+// O .bcf guarda os nomes dos bancos, não o conteúdo. Só se reaproveita um resultado bom
+// do Biber com as entradas locais e a saída sem mudança.
 pub(super) fn fingerprint(cache: &Cache) -> io::Result<Option<String>> {
     static SOURCE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"<bcf:datasource\b[^>]*>([^<]+)</bcf:datasource>").unwrap()
