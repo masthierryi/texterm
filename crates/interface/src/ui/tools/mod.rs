@@ -16,44 +16,44 @@ use crate::{
     preview::math::MathCache,
 };
 
-/// Code to put at the cursor.
+/// O código a pôr no cursor.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Insertion {
     pub text: String,
-    /// Characters from the start of `text` where the cursor should stop.
+    /// Quantos caracteres do começo de `text` até onde o cursor deve parar.
     pub cursor: Option<usize>,
-    /// Added to the preamble when missing.
+    /// Acrescentado ao preâmbulo quando falta.
     pub packages: Vec<&'static str>,
-    /// Wrapped in `$` outside of math.
+    /// Fica entre `$` fora da matemática.
     pub is_math: bool,
 }
 
 pub enum Answer {
     Close,
     Insert(Insertion),
-    /// Inserts and leaves the window open.
+    /// Insere e deixa a janela aberta.
     InsertAnother(Insertion),
-    /// Saves the reference in the project and cites it.
+    /// Grava a referência no projeto e a cita.
     Cite(Entry),
-    /// The `.bib` files changed: reads them again and leaves the window open.
+    /// Os arquivos `.bib` mudaram: lê-os de novo e deixa a janela aberta.
     Reread,
-    /// Says what went wrong and leaves the window open.
+    /// Diz o que deu errado e deixa a janela aberta.
     Failed(String),
 }
 
-/// What a window may read while it draws.
+/// O que uma janela pode ler enquanto se desenha.
 pub struct Desk<'a> {
     pub config: &'a mut Config,
     pub strings: &'a Strings,
     pub math: &'a mut MathCache,
-    /// References of the project's `.bib` files.
+    /// As referências dos arquivos `.bib` do projeto.
     pub references: &'a [Entry],
-    /// The folder of the project, when one is open.
+    /// A pasta do projeto, quando há uma aberta.
     pub root: Option<&'a std::path::Path>,
 }
 
-/// The range of the table around a byte of the text, when the table window
-/// can read it.
+/// O trecho da tabela em volta de um byte do texto, quando a janela de tabela sabe
+/// lê-la.
 pub fn table_around(text: &str, at: usize, format: Format) -> Option<std::ops::Range<usize>> {
     let range = table_code::around(text, at, format)?;
     let is_known = table::Table::read(&text[range.clone()], format).is_some();
@@ -64,7 +64,7 @@ pub trait Panel {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer>;
 }
 
-/// `selection` is the selected text, which the table and equation editors open.
+/// `selection` é o texto selecionado, que as janelas de tabela e de fórmula abrem.
 pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
     match tool {
         Tool::Symbols => Box::new(symbols::Symbols::new(format)),
@@ -74,7 +74,7 @@ pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
     }
 }
 
-/// Everything that these windows write in Typst, read by Typst itself.
+/// Tudo o que estas janelas escrevem em Typst, lido pelo próprio Typst.
 #[test]
 #[ignore = "Requires Typst"]
 fn typst_reads_what_the_windows_write() {
@@ -107,8 +107,8 @@ fn typst_reads_what_the_windows_write() {
     }
 }
 
-/// A button that says what it does: an icon where the style draws icons, and
-/// its name in the terminal style.
+/// Um botão que diz o que faz: um ícone onde o estilo desenha ícones, e o nome no
+/// estilo de terminal.
 fn tool_button(
     ui: &mut egui::Ui,
     config: &Config,
@@ -126,8 +126,8 @@ fn tool_button(
     }
 }
 
-/// Draws a formula in the middle of `area`, smaller when it does not fit.
-/// Returns false when the formula is not valid.
+/// Desenha uma fórmula no meio de `area`, menor quando não cabe. Falso quando a fórmula
+/// não é válida.
 pub fn paint_formula(
     ui: &egui::Ui,
     math: &mut MathCache,
@@ -156,7 +156,7 @@ pub fn paint_formula(
     true
 }
 
-/// The formula as large as it fits, or `hint` when there is none yet.
+/// A fórmula do maior tamanho que couber, ou `hint` quando ainda não há uma.
 fn formula_area(ui: &mut egui::Ui, desk: &mut Desk<'_>, latex: &str, hint: &str) {
     let screen = ui.ctx().content_rect().height();
     let size = egui::vec2(ui.available_width(), (screen * 0.26).clamp(110., 220.));
@@ -179,7 +179,7 @@ fn formula_area(ui: &mut egui::Ui, desk: &mut Desk<'_>, latex: &str, hint: &str)
     ui.painter().text(area.center(), middle, text, font, color);
 }
 
-/// A square button with a formula, for symbols and structures.
+/// Um botão quadrado com uma fórmula, para símbolos e estruturas.
 fn formula_button(
     ui: &mut egui::Ui,
     math: &mut MathCache,

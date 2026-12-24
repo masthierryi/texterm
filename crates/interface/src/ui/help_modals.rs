@@ -7,7 +7,7 @@ use crate::i18n::{Strings, tr};
 use egui::{Frame, RichText, Ui};
 const QUERY: &str = "cheatsheet_query";
 
-/// The field that filters every sheet.
+/// O campo que filtra todas as folhas.
 pub fn search(ui: &mut Ui) {
     let mut query = ui
         .data(|d| d.get_temp::<String>(QUERY.into()))
@@ -23,19 +23,19 @@ pub fn search(ui: &mut Ui) {
     ui.data_mut(|d| d.insert_temp(QUERY.into(), query));
 }
 
-/// What is being searched, without accents and capitals.
+/// O que se procura, sem acentos nem maiúsculas.
 pub fn query(ui: &Ui) -> String {
     let query = ui.data(|d| d.get_temp::<String>(QUERY.into()));
     super::finder::plain(query.unwrap_or_default().trim())
 }
 
-/// For when the sheets close.
+/// Para quando as folhas se fecham.
 pub fn forget_search(ctx: &egui::Context) {
     ctx.memory_mut(|m| m.surrender_focus("cheatsheet_field".into()));
     ctx.data_mut(|d| d.remove::<String>(QUERY.into()));
 }
 
-/// Whether a line of a sheet has every word of the search.
+/// Se uma linha de uma folha tem todas as palavras da busca.
 pub fn is_wanted(query: &str, texts: &[&str]) -> bool {
     let line = super::finder::plain(&texts.join(" "));
     query.split_whitespace().all(|word| line.contains(word))
@@ -43,7 +43,7 @@ pub fn is_wanted(query: &str, texts: &[&str]) -> bool {
 
 pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
-        // Only the lines found, one after the other.
+        // Só as linhas achadas, uma depois da outra.
         return body(ui);
     }
     Frame::new()
@@ -82,7 +82,7 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
         (1., ui.visuals().window_stroke.color),
         egui::StrokeKind::Inside,
     );
-    // Separate shaping runs keep literal operators intact in every font.
+    // Trechos separados mantêm os operadores literais inteiros em qualquer fonte.
     for (i, ch) in text.chars().enumerate() {
         let offset = egui::vec2(
             cell * (i % columns) as f32 + 7.,

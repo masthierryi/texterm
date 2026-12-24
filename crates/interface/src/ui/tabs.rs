@@ -19,7 +19,7 @@ pub struct Tab<'a> {
     pub caption: Option<String>,
 }
 
-/// Room for the icon of the file.
+/// O espaço do ícone do arquivo.
 const ICON_ROOM: egui::Vec2 = egui::vec2(16., 16.);
 
 pub enum Action {
@@ -116,7 +116,7 @@ pub fn strip(
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            // The same row height as the rest of the interface.
+            // A mesma altura de linha do resto da interface.
             let style = super::styles::active(config);
             let height = style.tab_height(config);
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
@@ -197,8 +197,8 @@ pub fn strip(
         .response
         .rect
     });
-    // A horizontal ScrollArea's inner rect may include the entire PDF pane.
-    // Only the actual row belongs to the recessed track and its divider.
+    // O retângulo interno de uma rolagem horizontal pode incluir o painel do PDF
+    // inteiro. Só a linha de fato é da faixa e do seu divisor.
     let bar = egui::Rect::from_x_y_ranges(line, scroll.inner.y_range());
     let open = widgets::take_active_tab(ui.ctx());
     super::styles::active(config).paint_tab_track(
@@ -341,7 +341,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // TUI bufferline: one `│` separator per tab, all on the same row.
+        // As abas do TUI: um separador `│` por aba, todos na mesma linha.
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
         let accents: Vec<_> = output
@@ -356,10 +356,10 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // Only the active buffer has the indicator: a top line.
+        // Só a aba ativa tem o indicador: um traço em cima.
         assert_eq!(accents.len(), 1, "{accents:?}");
         assert!(accents[0] <= rows[0].0 + 2., "{accents:?} {rows:?}");
-        // Inactive tabs are transparent: no filled tab backgrounds.
+        // As abas inativas são transparentes, sem fundo.
         assert!(!output.shapes.iter().any(|item| matches!(&item.shape,
             egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT
                 && (r.fill == palette.selection || r.fill == palette.accent))));
@@ -375,7 +375,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // One continuous rule spans the whole bar under the tabs.
+        // Um fio contínuo cruza a barra inteira embaixo das abas.
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
             lines[0].0 >= rows[0].1 - 1. && lines[0].1 >= 600.,

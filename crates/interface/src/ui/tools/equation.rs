@@ -12,10 +12,10 @@ use crate::{
     ui::{dialogs::*, shell, widgets},
 };
 
-/// A hole to fill in; Tab goes to the next one.
+/// Um lugar vazio a preencher; o Tab vai ao próximo.
 const HOLE: char = '□';
 
-/// What the button shows and what it inserts.
+/// O que o botão mostra e o que ele insere.
 pub(super) const STRUCTURES: &[&str] = &[
     r"\frac{□}{□}",
     r"\sqrt{□}",
@@ -150,7 +150,7 @@ impl Equation {
         if latex.contains("\\mathbb") {
             packages.push("amssymb");
         }
-        // Pandoc brings the packages that a Markdown document needs.
+        // O Pandoc traz os pacotes de que um documento em Markdown precisa.
         if is_markdown {
             packages.clear();
         }
@@ -163,8 +163,8 @@ impl Equation {
 }
 
 impl Equation {
-    /// The formula stays in LaTeX in this window, which draws it, and goes to
-    /// the document as Typst.
+    /// A fórmula fica em LaTeX nesta janela, que a desenha, e vai para o documento em
+    /// Typst.
     fn typst_code(&self) -> String {
         let latex = match self.place {
             Place::Aligned => format!("\\begin{{aligned}}{}\\end{{aligned}}", self.latex),
@@ -180,7 +180,8 @@ impl Equation {
     }
 }
 
-/// Puts `piece` over the selection. A selected text fills its first hole.
+/// Põe `piece` sobre a seleção. Um texto selecionado preenche o primeiro lugar vazio
+/// dela.
 fn insert(text: &mut String, range: std::ops::Range<usize>, piece: &str) -> std::ops::Range<usize> {
     let chars: Vec<char> = text.chars().collect();
     let range = range.start.min(chars.len())..range.end.min(chars.len());
@@ -253,7 +254,7 @@ impl Panel for Equation {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
                         for piece in STRUCTURES {
-                            // Letter styles are told apart by a letter.
+                            // Os estilos de letra se distinguem por uma letra.
                             let is_style =
                                 piece.starts_with(r"\math") || piece.starts_with(r"\text");
                             let sample = if is_style { "A" } else { r"\square " };

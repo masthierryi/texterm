@@ -29,7 +29,7 @@ pub fn panel(
     items: &[Diagnostic],
     s: &Strings,
     config: &crate::config::Config,
-    // The compiler's tab is open; its log hides the name of the user.
+    // A aba do compilador está aberta; o registro dela esconde o nome da pessoa.
     (compiler, hide_user): (&mut bool, &mut bool),
     output: (&str, &str),
     base: Option<&std::path::Path>,
@@ -207,8 +207,8 @@ fn row(
     response.on_hover_text(words).clicked()
 }
 
-/// The log as a text field that nobody writes in: it selects, copies with
-/// Ctrl+C and has its own menu, like any other text.
+/// O registro como um campo em que ninguém escreve: seleciona, copia com Ctrl+C e tem o
+/// próprio menu, como qualquer texto.
 fn output_text(ui: &mut Ui, log: &str, config: &crate::config::Config) {
     use egui::{Id, TextEdit, text::LayoutJob};
     let id = Id::new("compiler_output");
@@ -236,7 +236,7 @@ fn output_text(ui: &mut Ui, log: &str, config: &crate::config::Config) {
         state.cursor.set_char_range(range);
         state.store(ui.ctx(), id);
     };
-    // The right button opens the menu and leaves the selection as it was.
+    // O botão direito abre o menu e deixa a seleção como estava.
     if field.contains_pointer() && ui.input(|i| i.pointer.secondary_down()) {
         select(ui, before);
     }
@@ -330,7 +330,7 @@ pub fn paint(
     }
 }
 
-// Keep the last painted content fixed while the divider guide moves.
+// Mantém parado o último conteúdo pintado enquanto a guia do divisor anda.
 #[derive(Default)]
 pub struct PaneCache {
     shapes: Vec<egui::epaint::ClippedShape>,

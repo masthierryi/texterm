@@ -25,7 +25,7 @@ use crate::{
 use egui::{Context, Id, Ui};
 
 const QUERY: &str = "settings_query";
-/// The last page with advanced options.
+/// A última página com opções avançadas.
 const PENDING: &str = "settings_pending_heading";
 
 fn query(ui: &Ui) -> String {
@@ -72,8 +72,8 @@ pub fn look_for(ctx: &Context, label: &str) {
     ctx.data_mut(|d| d.insert_temp(id, label.to_owned()));
 }
 
-/// Whether a setting labelled `label` passes the search filter. While searching,
-/// the first match of a section prints that section's heading.
+/// Se uma opção chamada `label` passa pela busca. Ao procurar, o primeiro achado de uma
+/// seção imprime o título dela.
 fn visible(ui: &mut Ui, label: &str) -> bool {
     let q = query(ui);
     if q.is_empty() {
@@ -96,7 +96,7 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     hit
 }
 
-/// Whether options few people need are listed. A search always finds them.
+/// Se as opções de que poucos precisam aparecem. Uma busca sempre as acha.
 fn advanced(ui: &Ui, c: &Config) -> bool {
     c.advanced_settings || !query(ui).is_empty()
 }
@@ -109,15 +109,15 @@ fn heading(ui: &mut Ui, title: &str) {
     ui.add_space(2.);
 }
 
-/// A titled section framed by one `theme.border` pixel. While searching, sections
-/// collapse into a flat list of matches.
+/// Uma seção com título e uma moldura de um pixel. Ao procurar, as seções viram uma
+/// lista dos achados.
 fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
         let matched = [title, tr(title)]
             .iter()
             .any(|text| text.to_lowercase().contains(&query(ui)));
         if matched {
-            // A matching section title reveals the whole section.
+            // Um título de seção que casa mostra a seção inteira.
             heading(ui, title);
             let saved = query(ui);
             ui.data_mut(|d| d.remove_temp::<String>(Id::new(QUERY)));
@@ -138,8 +138,8 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Runs `body` and tints its area while the pointer is over it, when the
-/// active style highlights Settings rows.
+/// Desenha `body` e tinge a área dele com o ponteiro em cima, quando o estilo realça as
+/// linhas das configurações.
 fn hover_row(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let (style, p) = super::widgets::active_style(ui);
     let behind = ui.painter().add(egui::Shape::Noop);
@@ -330,7 +330,7 @@ fn picker<T: PartialEq + Clone>(
     });
 }
 
-/// The first item is the default, as in `Config::parse`.
+/// O primeiro item é o de fábrica, como em `Config::parse`.
 fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
     let items: Vec<(String, &str)> = items.iter().map(|(id, n)| (id.to_string(), *n)).collect();
     picker(ui, label, value, &items, Some(0), |i| {
@@ -359,9 +359,9 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
     });
 }
 
-/// A dropdown with a filter box. `list` runs once when the popup opens, so a
-/// slow source (a disk scan) is not repeated every frame. With `typefaces`,
-/// each entry renders in its own font.
+/// Um menu com um campo de busca. `list` roda uma vez ao abrir, e uma origem lenta (ler
+/// o disco) não se repete a cada quadro. Com `typefaces`, cada entrada aparece na
+/// própria fonte.
 fn searchable(
     ui: &mut Ui,
     s: &Strings,
@@ -373,8 +373,8 @@ fn searchable(
     searchable_with_default(ui, s, label, value, typefaces, None, list)
 }
 
-/// `searchable` with an optional first entry that stores an empty value
-/// (`default` is its caption, e.g. "Style default (Segoe UI)").
+/// O `searchable` com uma primeira entrada opcional que grava um valor vazio (`default`
+/// é o texto dela, como "Do estilo (Segoe UI)").
 fn searchable_with_default(
     ui: &mut Ui,
     s: &Strings,
@@ -529,7 +529,7 @@ fn buttons(ui: &mut Ui, c: &Config, labels: &[&str]) -> Option<usize> {
     clicked
 }
 
-/// The languages to choose from: file name and name shown.
+/// Os idiomas a escolher: o nome do arquivo e o nome mostrado.
 fn languages() -> Vec<(String, String)> {
     use crate::i18n::{language_name, shipped_languages, system_language};
     let mut codes: Vec<String> = shipped_languages().map(str::to_owned).collect();
@@ -910,7 +910,7 @@ pub enum SettingsAction {
     Save,
     Cancel,
     ClearProject,
-    /// Forget remembered workspace layouts: `true` for every project.
+    /// Esquece a disposição guardada das janelas: `true` para todos os projetos.
     ClearState(bool),
     /// Salva e segue para um arquivo que se edita como texto.
     Then(Action),
@@ -1236,7 +1236,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             },
         );
         if c.ui_style != old {
-            // Each style keeps its own options; show the new style's set.
+            // Cada estilo guarda as próprias opções; mostra as do novo.
             super::styles::switch(c, &old);
         }
         if visible(ui, &s.save_style) {
@@ -1273,7 +1273,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                     if super::widgets::tool_text(ui, &p, &s.save).clicked() || enter {
                         match super::styles::save_as(text, c) {
                             Ok(()) => {
-                                // The new style starts with the current options, so no reload.
+                                // O estilo novo começa com as opções atuais, sem reler nada.
                                 c.ui_style = text.trim().to_owned();
                                 name = None;
                             }
@@ -1340,7 +1340,8 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             } else if matches!(mode, WindowBackdrop::PlainAlpha | WindowBackdrop::Acrylic)
                 && c.window_opacity == 1.
             {
-                // Off resets opacity to 100%. Keep the alpha fallback visible if native blur fails.
+                // Desligar volta a opacidade a 100%. Mantém à vista a transparência simples se
+                // o vidro do sistema falhar.
                 c.window_opacity = 0.85;
             }
         }
@@ -1460,7 +1461,8 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
     card(ui, &p, &title, |ui| style_options(ui, c, s));
 }
 
-/// Controls declared by the active style's `schema()`; saved to `styles/<id>.toml`.
+/// Os controles que o estilo ativo declara em `schema()`; gravados em
+/// `styles/<id>.toml`.
 fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     use super::styles::{ParamKind, option_label, param_label, read, write};
     let style = super::styles::active(c);
@@ -1536,7 +1538,7 @@ fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// What every format has: when to compile, the cache, images and fast mode.
+/// O que todo formato tem: quando compilar, o cache, as imagens e o modo Fast.
 fn compilation(
     ui: &mut Ui,
     ctx: &Context,
@@ -1688,7 +1690,7 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
 }
 
-/// What only TeX has.
+/// O que só o TeX tem.
 fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.compiler_mode, |ui| {
@@ -1754,7 +1756,7 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
 }
 
-/// Where a program is, or how to get it. Looks again every few seconds.
+/// Onde está um programa, ou como obtê-lo. Procura de novo a cada poucos segundos.
 pub(super) fn program_status(
     ui: &mut Ui,
     c: &Config,
@@ -1784,7 +1786,7 @@ pub(super) fn program_status(
         }
     });
 }
-/// A field for a path or a flag, with what it is when empty.
+/// Um campo para um caminho ou uma opção, com o que ele vale quando vazio.
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
     row(ui, label, |ui| {
         ui.add(
@@ -1807,7 +1809,7 @@ pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
     let key = ("typst", &c.typst_program);
     program_status(ui, c, key, "https://typst.app/open-source", find);
 }
-/// Pandoc and what it writes the PDF with.
+/// O Pandoc e com que ele grava o PDF.
 pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     use crate::compiler::runner::markup;
     let pandoc = || {
@@ -2302,7 +2304,7 @@ pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
     })
 }
 
-/// Which TeX programs compile, and where they are.
+/// Que programas do TeX compilam, e onde estão.
 pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     choice(
         ui,

@@ -25,7 +25,7 @@ type Synced = Result<Option<usize>, String>;
 pub struct References {
     library: Library,
     query: String,
-    /// What `found` answers.
+    /// O que `found` responde.
     asked: String,
     found: Found,
     waiting: Option<Receiver<Found>>,

@@ -74,7 +74,7 @@ impl Texterm {
         if matches!(key, Key::PageUp | Key::PageDown) && !modifiers.command && !modifiers.alt {
             // Duas linhas ficam na tela, para não se perder o lugar.
             let shown = self.editor_rect.height() / self.layout_cache.base_height().max(1.);
-            let lines = (shown as isize - 2).max(1);
+            let lines = (shown as isize).saturating_sub(2).max(1);
             let offset = if *key == Key::PageUp { -lines } else { lines };
             self.buffers[self.active].vertical(offset, modifiers.shift);
             self.scroll_rows += offset as i32;

@@ -10,10 +10,10 @@ use crate::{
 };
 use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 
-/// Width of one control and height of the row: a main toolbar has more room.
+/// A largura de um controle e a altura da linha: uma barra principal tem mais espaço.
 fn size(c: &Config) -> egui::Vec2 {
     if super::styles::active(c).has_shell() {
-        // The toolbar starts after the border of the window.
+        // A barra começa depois da borda da janela.
         let border = 2. * c.border_width.round();
         vec2(32., super::shell::toolbar_height(c) + 2. * border)
     } else {
@@ -21,12 +21,12 @@ fn size(c: &Config) -> egui::Vec2 {
     }
 }
 
-/// The space the controls take from the top row.
+/// O espaço que os controles tomam da linha de cima.
 pub fn width(c: &Config) -> f32 {
     4. * size(c).x
 }
 
-/// The height of the top row.
+/// A altura da linha de cima.
 pub fn height(c: &Config) -> f32 {
     size(c).y
 }
@@ -118,14 +118,14 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
         response.on_hover_text(name);
     }
-    // Each window has its own controls.
+    // Cada janela tem os seus controles.
     let id = |name: &str| egui::Id::new((name, ctx.viewport_id()));
     let ui_style = super::styles::active(c);
     let pinned = ui_style.pinned_window_controls(c);
     let reveal_t =
         ctx.animate_bool_with_time(id("controls_hover"), pinned || active.is_some(), 0.15);
-    // Hit testing already identifies the control. Hover animations must not
-    // delay an intentional click.
+    // O controle sob o ponteiro já é conhecido. A animação não pode atrasar um clique
+    // de propósito.
     let ready = [true; 4];
     ctx.data_mut(|data| data.insert_temp("window_controls_ready".into(), ready));
     if !c.always_on_top && reveal_t <= 0. {
@@ -158,15 +158,15 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     }
 }
 
-/// One control as it is in the corner of the window, for texts about it.
+/// Um controle como ele é no canto da janela, para os textos que falam dele.
 pub fn example(ui: &mut egui::Ui, c: &Config, s: &Strings, index: usize) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24., 24.), egui::Sense::hover());
     paint_control(ui.painter(), c, s, index, rect.center(), [0., 1.], false);
     response
 }
 
-/// Pin, minimize, maximize and close, from 0 to 3. `amounts` are how lit by the
-/// pointer and how visible it is.
+/// Fixar, minimizar, maximizar e fechar, de 0 a 3. `amounts` é o quanto o ponteiro o
+/// acende e o quanto ele se vê.
 fn paint_control(
     painter: &egui::Painter,
     c: &Config,
@@ -203,7 +203,7 @@ fn paint_control(
         _ => &s.close_symbol,
     };
     let scale = 0.85 + 0.15 * opacity;
-    // Custom styles may ship their own SVG icons for the window controls.
+    // Um estilo próprio pode trazer os seus ícones em SVG para os botões da janela.
     let name = ["pin", "minimize", "maximize", "close"][i];
     if let Some(icon) = super::styles::icon(ctx, c, name, 14.) {
         painter.image(
@@ -427,7 +427,7 @@ mod tests {
         assert!((rest_x - slot_x(zone(rect, &c), 3)).abs() < 0.5);
 
         let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
-        // 1 circle stroke + 4 control dots.
+        // 1 círculo e 4 pontos.
         assert_eq!(hovered.len(), 5);
     }
 }

@@ -358,7 +358,8 @@ fn a_text_keeps_its_place_and_gains_the_figure() {
     assert!(area.contains_rect(shapes[at].shape.visual_bounding_rect()));
 }
 
-/// Medida: `cargo test --release -p texterm-interface emoji_speed -- --ignored --nocapture`.
+/// Medida: `cargo test --release -p texterm-interface emoji_speed -- --ignored
+/// --nocapture`.
 #[test]
 #[ignore]
 fn emoji_speed() {

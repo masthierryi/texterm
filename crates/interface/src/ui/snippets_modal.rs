@@ -84,7 +84,7 @@ pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
     });
 }
 
-/// `[x2] → x_2`, and what it is.
+/// `[x2] → x_2`, e o que é.
 fn row(ui: &mut Ui, s: &Strings, entry: &Reference<'_>) {
     let line = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.;

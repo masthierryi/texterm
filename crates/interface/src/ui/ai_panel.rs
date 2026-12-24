@@ -90,7 +90,7 @@ impl AttachmentEstimate {
     }
 }
 
-// Build a canonical, project-scoped list only when a mention opens or the index changes.
+// Monta a lista canônica do projeto só quando uma menção se abre ou o índice muda.
 #[derive(Default)]
 struct Candidates {
     revision: Option<u64>,
@@ -693,8 +693,8 @@ impl Composer<'_> {
     }
 }
 
-// Plain layout jobs only: assistant markup cannot request remote images
-// or open links. Fenced snippets keep their original text.
+// Só texto simples: a resposta do modelo não pode pedir imagens da rede nem abrir
+// links. Os blocos de código mantêm o texto original.
 #[derive(Debug, PartialEq)]
 enum Markdown<'a> {
     Line(&'a str),
@@ -1259,7 +1259,7 @@ fn prompt(
                 .open(true)
                 .align(egui::RectAlign::TOP_START)
                 .width(output.response.rect.width())
-                // The style's popup frame, as in every other dropdown.
+                // A moldura do menu do estilo, como em todos os outros.
                 .frame(egui::Frame::menu(&ui.ctx().global_style()))
                 .show(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;

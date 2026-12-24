@@ -175,8 +175,8 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
 
 const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used or auto and at least one step with balanced quotes. Options can contain either optimized or draft.";
 
-// Preset names are also stable identifiers in existing configuration files.
-/// Not a recipe: the document is read before each build to make one.
+// Os nomes das receitas de fábrica também são chaves em configurações que já existem.
+/// Não é uma receita: o documento é lido antes de cada compilação para fazer uma.
 pub const AUTO_RECIPE: &str = "auto";
 pub const LUA_RECIPE: &str = "LuaLaTeX";
 const BIBER_RECIPE: &str = "LuaLaTeX + Biber";

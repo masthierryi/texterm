@@ -61,7 +61,7 @@ fn family(
     family_or(definitions, database, family, FontFamily::Monospace)
 }
 
-/// Registers installed `family`, or returns `fallback` when it is missing.
+/// Registra a `family` instalada, ou devolve `fallback` quando ela não existe.
 fn family_or(
     definitions: &mut egui::FontDefinitions,
     database: &fontdb::Database,
@@ -118,7 +118,7 @@ fn register_cheatsheet(defs: &mut egui::FontDefinitions) {
 }
 
 fn database() -> &'static fontdb::Database {
-    // Scanning the font folders is slow; do it once per process.
+    // Percorrer as pastas de fontes é lento; faz-se uma vez por processo.
     static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -127,12 +127,12 @@ fn database() -> &'static fontdb::Database {
     })
 }
 
-/// Starts the scan early, so it is over by the time the window needs a font.
+/// Começa a leitura cedo, para ter acabado quando a janela precisar de uma fonte.
 pub fn scan_in_background() {
     std::thread::spawn(database);
 }
 
-/// Installed family names, sorted and deduplicated.
+/// Os nomes das famílias instaladas, em ordem e sem repetição.
 pub fn families() -> Vec<String> {
     let mut names: Vec<String> = database()
         .faces()
@@ -144,8 +144,8 @@ pub fn families() -> Vec<String> {
     names
 }
 
-/// A family that renders `name` in its own typeface, or `None` until the face is
-/// registered at the start of the next pass.
+/// Uma família que desenha `name` na própria letra, ou `None` até ela ser registrada no
+/// começo do próximo quadro.
 pub fn preview(ctx: &Context, name: &str) -> Option<FontFamily> {
     let key = format!("preview:{name}");
     let named = FontFamily::Name(key.as_str().into());

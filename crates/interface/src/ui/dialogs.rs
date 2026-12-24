@@ -109,7 +109,7 @@ pub fn must_answer<R>(
     })
 }
 
-/// `width` is the most that the window takes.
+/// `width` é o máximo que a janela ocupa.
 pub fn sized_modal<R>(
     ctx: &Context,
     c: &Config,
@@ -196,7 +196,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
     if style.has_shell() && !warning {
-        // A plain card: color is for what needs attention.
+        // Um cartão simples: a cor é para o que pede atenção.
         egui::Frame::new()
             .fill(p.bg)
             .stroke((1., p.border))
@@ -219,7 +219,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
-/// Names one below the other. A long list ends in how many are left.
+/// Nomes um embaixo do outro. Uma lista longa termina em quantos faltam.
 pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     const SHOWN: usize = 12;
     let rest = names.len().saturating_sub(SHOWN);
@@ -231,8 +231,8 @@ pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     }
 }
 
-/// An answer that says what it does. For questions where a wrong click costs
-/// text, a short button is not enough.
+/// Uma resposta que diz o que faz. Para perguntas em que um clique errado custa texto,
+/// um botão curto não basta.
 pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {
     let p = theme::palette(c);
     let style = styles::active(c);
@@ -304,7 +304,7 @@ pub fn tag(
     response
 }
 
-/// Consume plain Enter before TextEdit sees it. Shift+Enter stays with the editor.
+/// Consome o Enter antes de o TextEdit o ver. Shift+Enter fica com o editor.
 pub fn submit_enter(ui: &Ui, id: Id) -> bool {
     ui.is_enabled()
         && ui.memory(|m| m.has_focus(id))

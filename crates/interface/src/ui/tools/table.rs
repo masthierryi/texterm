@@ -1,6 +1,6 @@
-//! Edits a table or a matrix as a grid, merged cells included. `grid.rs`
-//! draws the cells and follows the keyboard and the pointer; `table_code.rs`
-//! reads and writes the code.
+//! Edita uma tabela ou uma matriz como uma grade, com células mescladas. `grid.rs`
+//! desenha as células e segue o teclado e o ponteiro; `table_code.rs` lê e escreve o
+//! código.
 use super::{Answer, Desk, Panel, formula_area, formula_button, tool_button};
 use crate::{
     config::Config,
@@ -13,15 +13,15 @@ use std::ops::{Range, RangeInclusive};
 
 pub(super) use super::table_code::{COLORS, plain};
 
-/// Bold, italic and underlined.
+/// Negrito, itálico e sublinhado.
 pub(super) const STYLES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Cell {
-    /// In the language of the document.
+    /// Na linguagem do documento.
     pub text: String,
     pub styles: [bool; STYLES],
-    /// One of `COLORS`.
+    /// Um de `COLORS`.
     pub fill: Option<usize>,
     pub columns: usize,
     pub rows: usize,
@@ -41,31 +41,31 @@ impl Default for Cell {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Mode {
     Table,
-    /// One of `MATRICES`.
+    /// Um de `MATRICES`.
     Matrix(usize),
 }
-/// The environments of `amsmath`, by what is around the numbers.
+/// Os ambientes do `amsmath`, pelo que há em volta dos números.
 pub(super) const MATRICES: [&str; 7] = [
     "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "matrix", "cases",
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Lines {
-    /// `booktabs`: a rule above, below and under the header.
+    /// `booktabs`: um fio acima, um abaixo e um sob o cabeçalho.
     Books,
     All,
-    /// Between the rows only.
+    /// Só entre as linhas.
     Rows,
     None,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Width {
-    /// As wide as the text of the cells.
+    /// Da largura do texto das células.
     Natural,
-    /// The whole line, with cells that wrap.
+    /// A linha inteira, com células que quebram.
     Line,
-    /// Goes on in the next page.
+    /// Continua na página seguinte.
     Pages,
 }
 
@@ -75,7 +75,7 @@ pub struct Table {
     pub(super) format: Format,
     pub(super) mode: Mode,
     pub(super) cells: Vec<Vec<Cell>>,
-    /// `l`, `c` or `r`.
+    /// `l`, `c` ou `r`.
     pub(super) columns: Vec<char>,
     pub(super) lines: Lines,
     pub(super) width: Width,
@@ -84,23 +84,23 @@ pub struct Table {
     pub(super) is_caption_below: bool,
     pub(super) caption: String,
     pub(super) label: String,
-    /// Where the selection started and where it is now: row, column.
+    /// Onde a seleção começou e onde está agora: linha, coluna.
     pub(super) selected: [(usize, usize); 2],
     pub(super) typing: Option<super::grid::Typing>,
     pub(super) held: Option<super::grid::Held>,
     pub(super) undo: Vec<Sheet>,
     pub(super) redo: Vec<Sheet>,
-    /// Where a run of Tabs began: Enter goes back to this column.
+    /// Onde uma série de Tabs começou: o Enter volta a esta coluna.
     pub(super) row_start: Option<usize>,
-    /// The grid takes the keyboard in the next frame.
+    /// A grade toma o teclado no próximo quadro.
     pub(super) wants_focus: bool,
-    /// The selection moved and must be on the screen.
+    /// A seleção andou e precisa estar na tela.
     pub(super) wants_view: bool,
-    /// What the text bar had is already in `undo`.
+    /// O que a barra de texto tinha já está em `undo`.
     is_bar_kept: bool,
 }
 
-/// The most a grid holds; larger tables belong in a file.
+/// O máximo que uma grade guarda; uma tabela maior é de um arquivo.
 pub(super) const LIMIT: usize = 60;
 
 impl Table {
@@ -129,7 +129,7 @@ impl Table {
         }
     }
 
-    /// Opens the table selected in the editor, or pasted rows, or an empty one.
+    /// Abre a tabela selecionada no editor, ou linhas coladas, ou uma vazia.
     pub fn open(selection: &str, format: Format) -> Self {
         Self::read(selection, format)
             .or_else(|| Self::from_rows(selection, format))
@@ -141,7 +141,7 @@ impl Table {
         (a.0.min(b.0)..=a.0.max(b.0), a.1.min(b.1)..=a.1.max(b.1))
     }
 
-    /// The cell that covers a position. Merged cells cover their neighbors.
+    /// A célula que cobre uma posição. As mescladas cobrem as vizinhas.
     pub(super) fn owner(&self, row: usize, column: usize) -> (usize, usize) {
         for r in 0..=row {
             for c in 0..=column {
@@ -168,7 +168,7 @@ impl Table {
         }
     }
 
-    /// Markdown has no merged cells.
+    /// O Markdown não tem células mescladas.
     pub(super) fn split_all(&mut self) {
         for cell in self.cells.iter_mut().flatten() {
             (cell.rows, cell.columns) = (1, 1);
@@ -198,7 +198,7 @@ impl Table {
         self.selected = [corner; 2];
     }
 
-    /// Splits what the change would cut, then changes the size.
+    /// Divide o que a mudança cortaria, e então muda o tamanho.
     pub(super) fn resize(&mut self, rows: usize, columns: usize) {
         let (rows, columns) = (rows.clamp(1, LIMIT), columns.clamp(1, LIMIT));
         for (r, row) in self.cells.iter_mut().enumerate() {
@@ -241,7 +241,7 @@ impl Table {
         self.columns.insert(at, align);
     }
 
-    /// Splits the merged cells that cross the edges of these rows or columns.
+    /// Divide as células mescladas que cruzam as bordas destas linhas ou colunas.
     fn cut(&mut self, range: &Range<usize>, is_row: bool) {
         for (r, row) in self.cells.iter_mut().enumerate() {
             for (c, cell) in row.iter_mut().enumerate() {
@@ -259,7 +259,7 @@ impl Table {
         }
     }
 
-    /// The selected rows or columns, and how many there are.
+    /// As linhas ou colunas escolhidas, e quantas são.
     fn chosen(&self, is_row: bool) -> (Range<usize>, usize) {
         let (rows, columns) = self.area();
         let (range, count) = if is_row {
@@ -287,7 +287,7 @@ impl Table {
         self.resize(self.cells.len(), self.columns.len());
     }
 
-    /// Changes places with the row or column before or after.
+    /// Troca de lugar com a linha ou coluna de antes ou de depois.
     pub(super) fn shift(&mut self, is_row: bool, is_forward: bool) {
         let (range, count) = self.chosen(is_row);
         if if is_forward {
@@ -319,7 +319,7 @@ impl Table {
         }
     }
 
-    /// Repeats the selected rows or columns after them.
+    /// Repete as linhas ou colunas escolhidas depois delas.
     pub(super) fn duplicate(&mut self, is_row: bool) {
         let (range, count) = self.chosen(is_row);
         if count + range.len() > LIMIT {
@@ -355,8 +355,8 @@ impl Table {
         self.selected = self.selected.map(|(r, c)| (c, r));
     }
 
-    /// Sorts the rows by the selected column. The header stays. Numbers go by
-    /// their value, before the words.
+    /// Ordena as linhas pela coluna escolhida. O cabeçalho fica. Os números vão pelo
+    /// valor, antes das palavras.
     pub(super) fn sort(&mut self, is_reversed: bool) {
         let column = self.selected[0].1;
         let first = usize::from(self.has_header && self.mode == Mode::Table);
@@ -386,8 +386,8 @@ impl Table {
         });
     }
 
-    /// Puts what was copied from anywhere at the selected cell. The code of a
-    /// table takes the place of all cells.
+    /// Põe na célula escolhida o que foi copiado de qualquer lugar. O código de uma
+    /// tabela toma o lugar de todas as células.
     pub(super) fn paste_over(&mut self, text: &str) {
         if let Some(table) = Self::read(text, self.format) {
             let (undo, redo) = (
@@ -421,7 +421,7 @@ impl Table {
         self.selected = [place, last];
     }
 
-    /// A table from a spreadsheet or CSV; `None` for a common text.
+    /// Uma tabela de planilha ou CSV; `None` para um texto comum.
     fn from_rows(text: &str, format: Format) -> Option<Self> {
         let rows = split_rows(text, format);
         let width = rows.iter().map(Vec::len).max()?;
@@ -434,7 +434,7 @@ impl Table {
         Some(table)
     }
 
-    /// Reads a file of a spreadsheet, or a document with a table.
+    /// Lê um arquivo de planilha, ou um documento com uma tabela.
     fn import(&mut self) -> std::io::Result<()> {
         let file = crate::desktop::file_dialog()
             .add_filter(
@@ -452,8 +452,8 @@ impl Table {
     }
 }
 
-/// The rows and cells of copied text: a spreadsheet, CSV or lines with `|`.
-/// Commas make columns only when every line has as many of them.
+/// As linhas e células de um texto copiado: planilha, CSV ou linhas com `|`. Vírgulas
+/// só fazem colunas quando toda linha tem o mesmo número delas.
 fn split_rows(text: &str, format: Format) -> Vec<Vec<String>> {
     let lines: Vec<&str> = text.trim_end().lines().collect();
     let count = |mark: char| lines.iter().map(move |line| fields(line, mark).len());
@@ -477,7 +477,7 @@ fn split_rows(text: &str, format: Format) -> Vec<Vec<String>> {
         Some(mark) => fields(line, mark).iter().map(|cell| clean(cell)).collect(),
         None => vec![clean(line)],
     });
-    // The `|---|---|` line of Markdown.
+    // A linha `|---|---|` do Markdown.
     let is_rule = |row: &Vec<String>| {
         row.len() > 1
             && row
@@ -487,7 +487,7 @@ fn split_rows(text: &str, format: Format) -> Vec<Vec<String>> {
     rows.filter(|row| !is_rule(row)).collect()
 }
 
-/// The parts of a line of CSV. A mark between quotes is text.
+/// As partes de uma linha de CSV. Um separador entre aspas é texto.
 fn fields(line: &str, mark: char) -> Vec<String> {
     let line = match mark {
         '|' => line.trim().trim_matches('|'),
@@ -516,7 +516,7 @@ fn fields(line: &str, mark: char) -> Vec<String> {
 }
 
 impl Table {
-    /// Buttons that change the selected cells.
+    /// Os botões que mudam as células escolhidas.
     fn tools(&mut self, ui: &mut egui::Ui, config: &Config) {
         let (rows, columns) = self.area();
         let many = rows.clone().count() * columns.clone().count() > 1;
@@ -529,7 +529,7 @@ impl Table {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             let mut button = |ui: &mut egui::Ui, icon, name, tip, is_enabled, is_on| {
-                // A disabled part does not go to the next line by itself.
+                // Uma parte apagada não passa sozinha para a linha de baixo.
                 if ui.available_size_before_wrap().x < widgets::tool_width(ui, config, name) {
                     ui.end_row();
                 }
@@ -667,7 +667,7 @@ impl Table {
         });
     }
 
-    /// `3 × 4`: points at the size on a sheet of squares.
+    /// `3 × 4`: aponta-se o tamanho em uma folha quadriculada.
     fn size_picker(&mut self, ui: &mut egui::Ui, config: &Config) {
         const SHOWN: (usize, usize) = (10, 12);
         const SIDE: f32 = 19.;
@@ -725,7 +725,7 @@ impl Table {
         }
     }
 
-    /// The name of the selected cell and all of its text, as in a spreadsheet.
+    /// O nome da célula escolhida e todo o texto dela, como em uma planilha.
     fn text_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let (r, c) = self.owner(self.selected[0].0, self.selected[0].1);
@@ -733,7 +733,8 @@ impl Table {
             let size = egui::vec2(40., ui.spacing().interact_size.y);
             ui.add_sized(size, egui::Label::new(egui::RichText::new(name).strong()));
             let before = (self.cells.clone(), self.columns.clone());
-            // A matrix is drawn from LaTeX, in a document of any format.
+            // Uma matriz é desenhada a partir do LaTeX, em um documento de qualquer
+            // formato.
             let language = match self.mode {
                 Mode::Table => self.format.name(),
                 Mode::Matrix(_) => Format::Latex.name(),
@@ -752,7 +753,7 @@ impl Table {
                 self.typing = None;
             }
             if field.changed() && self.typing.is_none() {
-                // One step back for each visit to the field.
+                // Um passo de volta para cada visita ao campo.
                 if !self.is_bar_kept {
                     self.undo.push(before);
                     self.redo.clear();
@@ -884,7 +885,7 @@ impl Table {
         formula_area(ui, desk, &latex, "");
     }
 
-    /// Fills the selected cells, or all of them when only one is selected.
+    /// Preenche as células escolhidas, ou todas quando só uma está escolhida.
     fn fill(&mut self, name: &str) {
         self.leave(false);
         self.keep();
@@ -904,7 +905,7 @@ impl Table {
         }
     }
 
-    /// The code, always in view, to read, select and copy.
+    /// O código, sempre à vista, para ler, selecionar e copiar.
     fn code_panel(&self, ui: &mut egui::Ui, config: &Config, height: f32) {
         use crate::editor::{highlight, syntax::Syntax};
         let p = crate::theme::palette(config);
@@ -942,7 +943,7 @@ impl Table {
 impl Panel for Table {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer> {
         let config = desk.config.clone();
-        // A paste with several cells fills the grid instead of one field.
+        // Colar várias células preenche a grade em vez de um campo.
         let pasted = self.typing.is_some().then(|| {
             ctx.input_mut(|i| {
                 let at = i.events.iter().position(|e| {
@@ -961,7 +962,7 @@ impl Panel for Table {
         }
         let screen = ctx.content_rect().size();
         let width = (screen.x - 60.).min(1120.);
-        // The code goes beside the grid where both fit.
+        // O código fica ao lado da grade onde os dois cabem.
         let is_wide = width >= 900.;
         let mut failed = None;
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
@@ -1064,7 +1065,7 @@ mod tests {
         )
     }
 
-    /// Tables with every option of Typst.
+    /// Tabelas com todas as opções do Typst.
     fn samples(format: Format) -> Vec<Table> {
         let mut all = Vec::new();
         for lines in [Lines::Books, Lines::All, Lines::Rows, Lines::None] {
@@ -1108,7 +1109,7 @@ mod tests {
             let read = Table::open(&text, Format::Typst);
             assert_eq!(read.cells, table.cells, "{text}");
             assert_eq!(read.insertion().text, text);
-            // The cursor in any part of it opens all of it.
+            // O cursor em qualquer parte dela a abre inteira.
             let document = format!("Olá ção\n\n{text}\n\nFim (a).");
             let start = document.find("#figure").unwrap();
             for word in ["columns", "Soure", "Marés do", "<tab"] {
@@ -1121,7 +1122,7 @@ mod tests {
                 None
             );
         }
-        // Code that makes cells cannot be opened, so it is left alone.
+        // Código que gera células não pode ser aberto, e fica como está.
         let text = "#table(columns: 2, ..rows.map(r => [#r]))";
         assert_eq!(super::super::table_around(text, 9, Format::Typst), None);
         let table = Table::open(

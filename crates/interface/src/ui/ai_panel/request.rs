@@ -36,8 +36,8 @@ pub(super) fn context_label(b: &DocumentBuffer, span: &Range<usize>) -> String {
 
 type Answer = Result<(Vec<String>, String), String>;
 
-// A request owns its own channels. Closing a tab, changing project, clearing
-// or stopping all drop the receiver, so even late completions cannot commit.
+// Um pedido é dono dos próprios canais. Fechar a aba, trocar de projeto, limpar ou
+// parar larga quem recebe, e nem uma resposta atrasada entra.
 pub(super) struct Pending {
     pub user: Message,
     pub partial: String,

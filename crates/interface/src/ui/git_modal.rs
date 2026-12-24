@@ -504,8 +504,8 @@ pub fn show(
                 1080.
             };
             ui.set_width((ctx.content_rect().width() - 70.).clamp(270., width));
-            // A modal remembers its previous size. Recompute the viewport on resize
-            // so the scroll area cannot inherit the old, smaller available height.
+            // Uma janela lembra o tamanho anterior. Refaz a conta ao redimensionar,
+            // para a rolagem não herdar a altura antiga e menor.
             ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
             super::dialogs::modal_head(ui, c, "Git Panel", |ui| {
                 ui.add_enabled_ui(!busy, |ui| {

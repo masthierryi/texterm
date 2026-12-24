@@ -25,13 +25,13 @@ use std::{
 };
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-/// Rows drawn at most. Typing one more letter beats scrolling past these.
+/// O máximo de linhas desenhadas. Digitar mais uma letra é melhor que rolar além delas.
 const SHOWN: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Goal {
     File(PathBuf),
-    /// A line of a file, or of the current document when it has no name yet.
+    /// Uma linha de um arquivo, ou do documento atual quando ele ainda não tem nome.
     Line(Option<PathBuf>, usize),
     Command(Action),
     ChooseFolder,
@@ -40,10 +40,10 @@ pub enum Goal {
 }
 
 struct Entry {
-    /// `>`, `#` or `@`; files have none.
+    /// `>`, `#` ou `@`; os arquivos não têm um.
     filter: Option<char>,
     text: String,
-    /// What the search compares: lowercase, without accents.
+    /// O que a busca compara: minúsculas, sem acento.
     plain: String,
     detail: String,
     goal: Goal,
@@ -82,16 +82,16 @@ pub struct Finder {
     query: String,
     entries: Vec<Entry>,
     places: Option<Receiver<Vec<Entry>>>,
-    /// Indices of the entries that match, best first.
+    /// Os índices das entradas que casam, a melhor primeiro.
     matches: Vec<usize>,
     selected: usize,
-    /// The document on screen, for `:120`.
+    /// O documento na tela, para `:120`.
     current: Option<PathBuf>,
 }
 
 impl Finder {
-    /// Sections and labels arrive later, from a thread that reads the project.
-    /// Open documents win over their files, so unsaved text is found too.
+    /// Os títulos e rótulos chegam depois, de uma linha que lê o projeto. Um documento
+    /// aberto vale mais que o seu arquivo, e o texto não salvo também é achado.
     pub fn open(
         ctx: &egui::Context,
         config: &Config,
@@ -215,7 +215,7 @@ impl Finder {
         self.selected = 0;
     }
 
-    /// `Some(None)` closes it without going anywhere.
+    /// `Some(None)` fecha sem ir a lugar nenhum.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -273,7 +273,7 @@ impl Finder {
                 }
                 field.request_focus();
                 if self.query == ":" {
-                    // The colon stays; typing goes after it.
+                    // Os dois-pontos ficam; digita-se depois deles.
                     let mut state =
                         egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
                     let end = egui::text::CCursor::new(1);
@@ -337,7 +337,7 @@ impl Finder {
     }
 }
 
-/// `Introdução` becomes `introducao`, so it is found with or without accents.
+/// `Introdução` vira `introducao`, e é achada com ou sem acento.
 pub(super) fn plain(text: &str) -> String {
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -345,8 +345,8 @@ pub(super) fn plain(text: &str) -> String {
         .collect()
 }
 
-/// Higher is better. Whole pieces beat scattered letters, and matches at the
-/// start of a word beat those inside one.
+/// Maior é melhor. Um pedaço inteiro vence letras espalhadas, e o começo de uma palavra
+/// vence o meio.
 pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     let shorter_is_better = |base: i32| base - text.len().min(200) as i32;
     if let Some(at) = text.find(word) {

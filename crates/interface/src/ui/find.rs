@@ -14,12 +14,12 @@ pub struct Find {
     replacement: String,
     focused: bool,
     starts_replacing: bool,
-    /// Every place where the text was found, in characters.
+    /// Todos os lugares em que o texto foi achado, em caracteres.
     matches: Vec<Range<usize>>,
     searched: Option<(ropey::Rope, String)>,
 }
 
-/// Small letters find capitals too. One capital makes the search exact.
+/// Minúsculas também acham maiúsculas. Uma maiúscula torna a busca exata.
 fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
     let is_exact = query.chars().any(char::is_uppercase);
     let fold = |c: char| match is_exact {
@@ -71,7 +71,7 @@ impl Find {
         self
     }
 
-    /// Starts with what is selected, when it is part of one line.
+    /// Começa com o que está selecionado, quando é parte de uma linha.
     pub fn open(buffer: &DocumentBuffer) -> Self {
         let selected = buffer.rope().slice(buffer.selected()).to_string();
         let is_short = selected.chars().count() < 200 && !selected.contains('\n');
@@ -88,7 +88,7 @@ impl Find {
         })
     }
 
-    /// The places inside a range of characters, to be painted.
+    /// Os lugares dentro de um trecho, para serem pintados.
     pub fn matches_in(&self, window: Range<usize>) -> &[Range<usize>] {
         let first = self.matches.partition_point(|m| m.end <= window.start);
         let last = self.matches.partition_point(|m| m.start < window.end);
@@ -106,7 +106,7 @@ impl Find {
         }
     }
 
-    /// Selects the next place from a position, going around at the ends.
+    /// Seleciona o próximo lugar a partir de uma posição, dando a volta no fim.
     fn go(&self, b: &mut DocumentBuffer, from: usize, back: bool) -> bool {
         let next = if back {
             self.matches.iter().rev().find(|m| m.end <= from)
@@ -194,7 +194,7 @@ impl Find {
                     self.search(b);
                 }
                 let from = if previous || query.changed() {
-                    // While typing, the search stays where it began.
+                    // Enquanto se digita, a busca fica onde começou.
                     b.selected().start
                 } else {
                     b.selected().end

@@ -175,7 +175,7 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     let mut i = 2;
     let mut base = chars.next()?;
     if command.is_ascii_alphabetic() && base.is_ascii_alphabetic() {
-        return None; // e.g. \chapter
+        return None; // como \chapter
     }
     while matches!(base, ' ' | '\t') {
         i += 1;

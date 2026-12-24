@@ -297,8 +297,8 @@ impl Server {
                         .insert(path.clone(), ClientFile::new(key.clone()));
                     self.opening.remove(path);
                 } else {
-                    // A file can be opened before its FileOp arrives. Retry guest
-                    // lookup next frame rather than marking it permanently pending.
+                    // Um arquivo pode ser aberto antes de a operação dele chegar. Tenta de novo
+                    // no próximo quadro em vez de marcá-lo como pendente para sempre.
                     if !self.guest && path.is_file() && self.opening.insert(path.clone()) {
                         self.requests
                             .send(Request::Open(path.clone()))
@@ -358,14 +358,14 @@ impl Server {
         let (lines, mut stdout) = channel::channel(32);
         thread::spawn(move || {
             let lines_out = io::BufReader::new(output).lines().map_while(Result::ok);
-            // The child in the loopback test also prints a libtest banner.
+            // O filho do teste local também imprime um cabeçalho do libtest.
             #[cfg(any(test, feature = "testing"))]
             let lines_out = lines_out.skip_while(|s| {
                 !s.starts_with("READY ") && !s.starts_with("PREFLIGHT ") && s != "RECOVERY"
             });
             for line in lines_out {
-                // Drain through EOF so the child can flush OK SHUTDOWN even
-                // after the session has stopped consuming responses.
+                // Esvazia até o fim, para o filho poder gravar OK SHUTDOWN mesmo depois de a
+                // sessão ter parado de ler.
                 let _ = lines.blocking_send(line);
             }
         });
@@ -485,8 +485,8 @@ async fn connect(
     Ok((host.to_owned(), editor.to_owned()))
 }
 
-// Establish the authoritative baseline before enabling any edits. Earlier
-// broadcasts on this socket are already reflected in that baseline.
+// Estabelece a base que vale antes de permitir edições. Os avisos anteriores nesta
+// conexão já estão nela.
 async fn session(
     input: &mut impl Write,
     lines: &mut Lines,
@@ -556,7 +556,7 @@ async fn session(
                                 match notice{
                                     Notice::PdfReady(ready) if ready.build_version>latest=>{
                                         latest=ready.build_version;
-                                        // The host already holds this exact local generation.
+                                        // O anfitrião já tem exatamente esta geração local.
                                         if guest_link.is_some() || ready.root_prefix != bundle::SAVED_ROOT {
                                             let _=downloads.send(Download::Build(ready));
                                         }
@@ -707,8 +707,8 @@ pub struct Collaboration {
 }
 
 impl Collaboration {
-    /// Start the guest transport for an empty, caller-owned project mirror.
-    /// The worker materializes project files before announcing the first listing.
+    /// Começa a conexão de um convidado com um espelho vazio, que é de quem chama. A
+    /// linha de trabalho cria os arquivos antes de anunciar a primeira lista.
     pub fn connect_guest(&mut self, root: &Path, link: &str) -> io::Result<()> {
         crate::network::allow_session().map_err(io::Error::other)?;
         parse_invite(link)?;
@@ -800,7 +800,7 @@ impl Collaboration {
             .filter(|_| self.tree_online())
             .map(|s| s.presence.count())
     }
-    /// The conversation of the session, when there is one.
+    /// A conversa da sessão, quando há uma.
     pub fn conversation(&mut self) -> Option<(&mut awareness::Presence, String)> {
         let server = self.server.as_mut().filter(|s| s.link.is_some())?;
         Some((&mut server.presence, server.profile.0.clone()))
@@ -1080,8 +1080,8 @@ impl Collaboration {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
-                    // Keep an established session offline until the user stops it.
-                    // Never silently fall back to local tree edits after a crash.
+                    // Uma sessão que caiu fica sem conexão até a pessoa encerrá-la. Nunca se
+                    // volta sozinho a editar a árvore local depois de uma queda.
                     server.link = None;
                     server.presence.forget_peers();
                     if !server.guest && server.invite.is_none() {
@@ -1187,7 +1187,7 @@ impl Collaboration {
             },
             Operation::Folder => return Err(io::ErrorKind::Unsupported.into()),
         };
-        // This channel belongs to exactly one socket. Nothing survives a disconnect.
+        // Este canal é de uma conexão só. Nada sobrevive a uma queda.
         let frame = Frame {
             kind: FrameKind::FileOp,
             transfer_id: None,
@@ -1218,7 +1218,8 @@ impl Collaboration {
         };
         self.review = None;
         self.error = None;
-        // A successful child exit acknowledges the final Yrs flush and releases the writer lease.
+        // O fim normal do filho confirma a última gravação do Yrs e solta a trava de
+        // escrita.
         server.shutdown()()
     }
 
@@ -1306,12 +1307,12 @@ impl Collaboration {
     }
 }
 
-/// The project that `test_host_child` must host.
+/// O projeto que `test_host_child` deve hospedar.
 #[cfg(any(test, feature = "testing"))]
 const CHILD: &str = "TEXTERM_TEST_COLLAB_CHILD";
 
-/// Hosts a project when `Collaboration::test_host` started this process.
-/// Every test program that uses it needs a test named `collaboration_host_child`.
+/// Hospeda um projeto quando `Collaboration::test_host` começou este processo. Todo
+/// programa de teste que a usa precisa de um teste chamado `collaboration_host_child`.
 #[cfg(any(test, feature = "testing"))]
 pub fn test_host_child() -> io::Result<()> {
     if let Some(root) = std::env::var_os(CHILD) {

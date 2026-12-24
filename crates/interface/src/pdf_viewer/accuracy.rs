@@ -1,7 +1,9 @@
-//! Measures the jumps against real programs. `.typ` and `.md` have no map: there
-//! only the text of the pages tells where a word came from. Each document is compiled twice: as it
-//! is, and with every source word painted in a color of its own. The colors in
-//! the second PDF tell which source word is behind each word of the first one.
+//! Mede os saltos contra programas de verdade.
+//!
+//! O `.typ` e o `.md` não têm mapa: neles só o texto das páginas diz de onde veio uma
+//! palavra. Cada documento é compilado duas vezes: como é, e com cada palavra do código
+//! pintada de uma cor própria. As cores do segundo PDF dizem qual palavra do código
+//! está por trás de cada palavra do primeiro.
 use super::{pdfium, selection::read_words};
 use crate::compiler::{
     alignment::{PrintedWord, source_words, words_of},
@@ -11,7 +13,7 @@ use crate::format::Format;
 use pdfium_render::prelude::*;
 use std::{collections::HashMap, ops::Range, path::Path, process::Command, sync::Arc};
 
-/// Words that can be wrapped in a color command without changing the page.
+/// Palavras que podem ganhar um comando de cor sem mudar a página.
 fn paintable(text: &str, format: Format) -> Vec<Range<usize>> {
     let chars: Vec<char> = text.chars().collect();
     if format != Format::Latex {
@@ -72,7 +74,7 @@ fn paintable(text: &str, format: Format) -> Vec<Range<usize>> {
         .map(|w| w.chars)
         .filter(|r| r.start > begin && chars[r.start].is_alphabetic() && !in_math[r.start])
         .filter(|r| !skipped.iter().any(|s| s.contains(&r.start)))
-        // Color moves the chapter titles of memoir and abntex2.
+        // A cor desloca os títulos de capítulo do memoir e do abntex2.
         .filter(|r| {
             let line = chars[..r.start]
                 .iter()
@@ -81,7 +83,7 @@ fn paintable(text: &str, format: Format) -> Vec<Range<usize>> {
             let line: String = chars[line..r.start].iter().collect();
             !line.starts_with("\\chapter")
         })
-        // Arguments such as lengths and keys are glued to these signs.
+        // Argumentos como medidas e chaves vêm colados nestes sinais.
         .filter(|r| {
             !matches!(
                 chars[r.start - 1],
@@ -222,7 +224,7 @@ fn jumps_find_the_exact_word() {
         let pages: Vec<(usize, Arc<[PrintedWord]>)> = (0..plain_pdf.pages().len() as usize)
             .map(|page| (page, read_words(&plain_pdf, page)))
             .collect();
-        // Which source word each printed word came from.
+        // De que palavra do código veio cada palavra impressa.
         let mut truth: HashMap<(usize, usize), usize> = HashMap::new();
         for (page, printed) in &pages {
             let sheet = painted_pdf.pages().get(*page as PdfPageIndex).unwrap();
@@ -245,7 +247,7 @@ fn jumps_find_the_exact_word() {
                 }
             }
         }
-        // A painted page that came out different proves nothing.
+        // Uma página pintada que saiu diferente não prova nada.
         truth.retain(|&(page, i), id| {
             use crate::symbols::fold;
             let body: String = chars[words[*id].clone()].iter().collect();
@@ -306,7 +308,7 @@ fn jumps_find_the_exact_word() {
             let wanted = index.pages_for(&main, line_of(word.start));
             let read: Vec<_> = pages
                 .iter()
-                // Without a map, any page may have it.
+                // Sem mapa, qualquer página pode tê-la.
                 .filter(|p| wanted.is_empty() || wanted.contains(&p.0))
                 .cloned()
                 .collect();
@@ -401,7 +403,7 @@ fn words_are_paired_without_any_map() {
     let (mut right, mut all) = (0, 0);
     for page in 0..pdf.pages().len() as usize {
         let printed = read_words(&pdf, page);
-        // Nothing is generated in this document, so the order is the truth.
+        // Nada é gerado neste documento, então a ordem é a verdade.
         for word in printed.iter() {
             let found = index.source_at(page, word.bounds.center(), &printed);
             right += usize::from(found.is_some_and(|(_, at)| at == words[next].chars));

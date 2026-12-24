@@ -19,12 +19,12 @@ pub enum Source {
     Git(Box<git::Revision>),
     GitSnapshot(bool),
     Session,
-    /// Another program changed a file that has unsaved edits here.
+    /// Outro programa mudou um arquivo com edições não salvas aqui.
     Disk,
 }
 
 impl Source {
-    /// What the two sides are called in the buttons.
+    /// Como os dois lados são chamados nos botões.
     fn sides(&self) -> [&'static str; 2] {
         match self {
             Self::Disk => ["Use disk version", "Use editor version"],
@@ -128,7 +128,7 @@ impl Tabs {
             stale: false,
         });
         self.active = Some(self.views.len() - 1);
-        // What changed is what one opens it for, not the top of the file.
+        // Abre-se para ver o que mudou, e não o alto do arquivo.
         self.views.last_mut().unwrap().edge(true);
     }
 
@@ -586,7 +586,7 @@ impl Rows {
         let mut y = start.y;
         let clip = ui.clip_rect();
         let painter = ui.painter();
-        // Batch the allocation. Only visible short lines need a galley.
+        // Reserva tudo de uma vez. Só as linhas curtas à vista precisam ser compostas.
         for line in text.split_inclusive('\n') {
             let last = !line.ends_with('\n');
             let line = line.strip_suffix('\n').unwrap_or(line);

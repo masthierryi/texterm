@@ -44,8 +44,8 @@ impl Steps {
         }
     }
 }
-/// How many people are in the session and how many messages wait. `true` when
-/// clicked, which opens the conversation.
+/// Quantas pessoas estão na sessão e quantas mensagens esperam. `true` quando clicado,
+/// o que abre a conversa.
 pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Config) -> bool {
     let Some(count) = count else {
         return false;
@@ -154,14 +154,14 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
-/// How to compile, chosen beside the run button.
+/// Como compilar, escolhido ao lado do botão.
 pub enum Way {
     Recipe(String),
-    /// What writes the PDF for Pandoc.
+    /// O que grava o PDF para o Pandoc.
     Engine(String),
     MarkdownStyle(String),
 }
-/// What the run button is going to use.
+/// O que o botão de compilar vai usar.
 pub fn way_label(c: &Config, format: Format) -> String {
     match format {
         Format::Typst => "Typst".into(),
@@ -176,11 +176,11 @@ pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
     ("plain", "Pandoc default"),
 ];
 
-/// The engines and styles of Markdown.
+/// Os motores e os estilos do Markdown.
 fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     use crate::compiler::runner::markup;
     let mut way = None;
-    // Looking for programs reads many folders: once each time it opens.
+    // Procurar programas lê muitas pastas: uma vez a cada abertura.
     let id = egui::Id::new("markdown_engines");
     let frame = ui.ctx().cumulative_frame_nr();
     let known = ui.data(|d| d.get_temp::<(u64, Vec<&'static str>)>(id));
@@ -233,7 +233,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     way
 }
 
-/// The recipes, and compiling on save. Returns also whether it is open.
+/// As receitas, e compilar ao salvar. Devolve também se está aberto.
 pub fn recipe_menu(
     button: &egui::Response,
     s: &Strings,
@@ -279,7 +279,7 @@ pub fn recipe_menu(
                             return;
                         }
                         _ => {
-                            // Out of the menu's justified layout, which spreads the words.
+                            // Fora da disposição justificada do menu, que espalha as palavras.
                             ui.vertical(|ui| {
                                 ui.weak(tr("Typst requires no recipe; `typst compile` performs the complete build."))
                             });
@@ -352,7 +352,7 @@ pub fn actions(
     if c.inline_preview && !running {
         let terminal = super::styles::active(c).terminal_labels();
         let width = if terminal {
-            // `[x]` and then the label, or an icon two cells wide.
+            // `[x]` e depois o nome, ou um ícone da largura de duas células.
             let label = if c.toolbar_style == "ascii" {
                 s.render_ascii.chars().count()
             } else {
@@ -413,7 +413,8 @@ pub fn actions(
                 continue;
             }
             let (rect, response) = if action == Compile && running {
-                // Match the combined run and recipe controls, which have zero spacing.
+                // Casa com os controles juntos de compilar e receita, que não têm espaço entre
+                // si.
                 let width = tool_width(size * 2.05)
                     + tool_width(size * 1.35)
                     + super::styles::active(c).icon_padding();
