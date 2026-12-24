@@ -1,6 +1,59 @@
 # Changelog
 
-## Unreleased
+## 0.6.0-alpha.1
+
+Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and color themes are converted, and each old file keeps a copy beside it (`config.toml.v0.bak`). A notice lists the copies.
+
+### Added
+
+- **Modules that sleep.** Twenty-five parts of the program, from Typst to the PDF viewer, turn off and on while it runs. A sleeping module opens no thread, watches no file, loads no dictionary and leaves no button. At least one format stays awake.
+- **Panels on any side.** Project tree, chat, PDF, preview strip and problems go left, right, top or bottom, in **Settings > Layout**. `F1` to `F4` hide the left, bottom, top and right sides, as `h j k l` in Vim.
+- **Five graphic styles** next to the TUI, each with its own fonts, icons and themes. They share one table of measures, and a TOML file adds another.
+- **Fast Mode as pages:** a sheet in place of the code or beside it, with the page and column breaks of the text.
+- **HTML and CSS inside Markdown,** as in a README on GitHub, in Fast Mode and in the PDF of every engine. Scripts never run, and files outside the project are refused.
+- **Typst stays open between builds.** From saving to the PDF on the screen: 750 ms before, about 130 ms now.
+- **Grammar check,** offline, in Portuguese, English and Spanish.
+- **Offline mode.** One switch refuses every request that would leave the computer. Settings list what uses the network, when and for what.
+- **Zotero library** mirrored in `zotero.bib`, asked again only when it changes.
+- **Color emoji** in every text, with the emoji font of the system.
+- **Interface sounds,** synthesized; off by default.
+- **Installers** for Windows and Linux. They offer TeX Live, MiKTeX, Typst, Pandoc and dictionaries, each from its author, and say what they are about to run.
+- A command line with `--help`, `--version` and `--install-dictionary`.
+- `docs/`: tutorial, features, configuration, troubleshooting, architecture, measurements, privacy and threat model, in Portuguese.
+
+### Changed
+
+- **One design for every surface.** Windows, panels, menus, the start page and the PDF header share one grid, one set of icons and one type scale. The texts of the interface are formal.
+- **Shortcuts come from one table,** which also makes the menus, the palette and the cheatsheet. `Ctrl+Shift+P` runs any command; Fast Mode moved to `Ctrl+Shift+V`. The theme selector moved to `Alt+Shift+T`, and light and dark to `Alt+Shift+L`, because `Ctrl+Alt` types characters on some keyboards.
+- **Snippets of every format live in one `snippets.toml`,** with a table for each. Your own words live in one `dictionary.toml`, whatever the dictionaries installed.
+- **Templates are files** in the `templates` folder. Change them, delete some or all: they do not come back.
+- In a formula, brackets grow with what is typed inside them.
+- Errors mark the command that TeX rejected, and are explained in the language of the interface.
+- Collaboration sessions are kept in SQLite, one row for each file. Old sessions are converted when opened.
+- The AI and Zotero keys, passwords, invites and network addresses are masked in every log.
+- Files that say their format version: `config.toml`, `keybinds.toml`, `recipes.toml`, `snippets.toml`, `themes.toml` and `dictionary.toml`.
+- `HANDOFF.md`, `NETWORK.md` and `docs/collab.md` were replaced by `docs/arquitetura.md`, `docs/privacidade.md`, `docs/seguranca.md` and `docs/colaboracao.md`. Older notes are in `docs/arquivo`.
+
+### Fixed
+
+- Undo no longer spends a key on a step that changes nothing.
+- Settings files with errors, a full disk and broken PDFs show a message and leave the window open.
+
+### Faster
+
+| What | Before | Now |
+| --- | ---: | ---: |
+| Typst, from saving to the PDF | 750 ms | 130 ms |
+| Jump in a 129-page Typst document | 331 s | 55 ms |
+| Jump in a 175-page LaTeX document | 558 ms | 74 ms |
+| A letter in Fast Mode, 20,401 lines | 7.6 ms | 4.4 ms |
+| A letter in the editor, 681 lines | 1.07 ms | 0.44 ms |
+| Structure check of 1 MB | 28.7 ms | 3.8 ms |
+| Saving a session revision, 40 files | 27 ms | 3 ms |
+
+How each one was measured: `docs/desempenho.md`.
+
+## 0.5.0-alpha.1
 
 ### Added
 

@@ -101,9 +101,10 @@ struct Position {
 }
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
+use crate::files::watch::FileWatch;
 use crate::format::Format;
 use crate::i18n::tr;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 pub enum ViewerEvent {
     Action(PdfAction),
     Reload,
@@ -125,6 +126,8 @@ pub struct PdfView {
     menu: Option<egui::Pos2>,
     image: Option<egui::TextureHandle>,
     next_check: Option<std::time::Instant>,
+    /// Quem avisa que o arquivo mudou, de qual arquivo e para qual janela.
+    watch: Option<(PathBuf, egui::ViewportId, FileWatch)>,
     missing: bool,
     /// A versão do arquivo na tela, e a de uma mais nova que ainda está sendo gravada.
     shown: Option<FileVersion>,
@@ -449,7 +452,7 @@ pub fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
 const GAP: f32 = 12.;
 fn status_notice<'a>(
     sync_message: Option<&'a str>,
-    error: bool,
+    error: Option<&'a str>,
     host: Option<&'a str>,
 ) -> Option<&'a str> {
     if let Some(message) = sync_message {
@@ -460,10 +463,8 @@ fn status_notice<'a>(
         } else {
             tr(message)
         })
-    } else if error {
-        Some(tr("warning"))
     } else {
-        host.map(|text| {
+        error.or(host).map(|text| {
             if text.contains("stale") {
                 tr("stale")
             } else if text.contains("Host-compiled") {
@@ -476,18 +477,18 @@ fn status_notice<'a>(
 }
 
 #[test]
-fn narrow_status_keeps_warning_ahead_of_host() {
+fn narrow_status_keeps_error_ahead_of_host() {
     let host = Some("PDF: Host-compiled");
     assert_eq!(
-        status_notice(Some("No match in the source"), false, host),
+        status_notice(Some("No match in the source"), None, host),
         Some("no match")
     );
-    assert_eq!(status_notice(None, true, host), Some("warning"));
+    assert_eq!(status_notice(None, Some("Page 3"), host), Some("Page 3"));
     assert_eq!(
-        status_notice(None, false, Some("Host-compiled · stale PDF")),
+        status_notice(None, None, Some("Host-compiled · stale PDF")),
         Some("stale")
     );
-    assert_eq!(status_notice(None, false, host), Some("host compiled"));
+    assert_eq!(status_notice(None, None, host), Some("host compiled"));
 }
 const ZOOM_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
 fn window_tip(c: &Config) -> &'static str {
@@ -1027,7 +1028,21 @@ impl PdfView {
         self.set_source(source);
         if !resizing && let Some(path) = path {
             let now = std::time::Instant::now();
-            let interval = std::time::Duration::from_secs(1);
+            let window = ui.ctx().viewport_id();
+            let is_watched = |watch: &(PathBuf, _, _)| watch.0 == path && watch.1 == window;
+            if !self.watch.as_ref().is_some_and(is_watched) {
+                let watch = FileWatch::file(path, ui.ctx().clone()).ok();
+                self.watch = watch.map(|watch| (path.to_owned(), window, watch));
+                self.next_check = None;
+            }
+            if self
+                .watch
+                .as_ref()
+                .is_some_and(|(.., watch)| watch.changed())
+                && self.writing.is_none()
+            {
+                self.next_check = None;
+            }
             if self.next_check.is_none_or(|next| next <= now) {
                 self.reload_rebuilt(path);
                 if !path.is_file() {
@@ -1052,7 +1067,14 @@ impl PdfView {
                         }
                     });
                 }
-                self.next_check = Some(now + interval);
+                // Perguntar a cada segundo redesenhava a janela inteira para nada: sem um
+                // aviso, só se olha de novo enquanto o arquivo ainda está sendo gravado.
+                let is_settled = self.missing || file_version(path) == self.shown;
+                if is_settled {
+                    self.writing = None;
+                }
+                let is_quiet = is_settled && self.watch.is_some();
+                self.next_check = Some(now + Duration::from_secs(if is_quiet { 3600 } else { 1 }));
             }
             ui.ctx()
                 .request_repaint_after(self.next_check.unwrap().saturating_duration_since(now));
@@ -1464,7 +1486,8 @@ impl PdfView {
         );
         let notice = status_notice(
             self.sync_message.as_deref(),
-            self.error.is_some(),
+            // Sem nenhuma página na tela, o erro já ocupa o meio dela.
+            self.error.as_deref().filter(|_| !self.displayed.is_empty()),
             self.host_status.as_deref(),
         )
         .map(str::to_owned);

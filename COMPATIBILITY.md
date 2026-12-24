@@ -1,39 +1,47 @@
-# texterm platform compatibility
+# Compatibility
 
-| Platform | Status | Verification |
+What was tried, where, and what was not. "Tested" means that somebody ran it, not that it should work.
+
+## Systems
+
+| System | Status | What was done for `0.6.0-alpha.1` |
 | --- | --- | --- |
-| Windows | Tested | Primary development platform |
-| macOS | Experimental | Not yet verified on real hardware |
-| Ubuntu (Linux) | Experimental | Not yet verified on real hardware |
+| Windows 10 and 11, x64 | Main platform | Earlier alphas are used daily on it. This version was built for Windows and its installer was run in Wine 9: install, launch, install over, `--version`, uninstall. It was not yet run on a real Windows machine by the authors of this change |
+| Ubuntu 24.04, x64 | Experimental | The whole test suite, the TeX, Typst and Pandoc suites, and the window in a virtual X11 display with software rendering. Not tried on a real desktop, nor on Wayland |
+| Other Linux distributions | Untested | Needs glibc 2.39 or later, or a build from source |
+| macOS | Not verified | No binary. The code that handles it has never run on a Mac |
+| ARM, any system | Untested | |
 
-## Window appearance
+## Engines
 
-Windows uses DWM for Mica and Acrylic where available. If the system disables transparency or the effect is unavailable, try plain alpha or a solid background. Settings and popup backgrounds stay opaque.
+The tests that need real programs, run on Ubuntu 24.04 with TeX Live 2023, Typst 0.15 and Pandoc 3.1:
 
-On macOS, check the alpha of the Metal view (`MTKView`) and its backing layer. Native vibrancy requires a separate visual effect view. Treat it as unverified. On Ubuntu, X11 transparency requires a compositor. Wayland behavior depends on the compositor and client-side decorations (CSD). Check NVIDIA driver and compositor combinations for opaque areas or flicker.
-
-Grain is a reusable noise texture drawn over translucent surfaces. It works independently of native backdrop effects and requires no blur shader.
-
-## TeX tools and Stop
-
-Check that the launching environment can find `pdflatex`, `lualatex`, `xelatex`, `latexmk`, `biber` and `bibtex` as required by the chosen recipe. A macOS GUI launch may have a different `PATH` from a terminal. Check `/Library/TeX/texbin` and `/opt/homebrew/bin` or configure absolute executable paths. On case-sensitive Linux filesystems, match the spelling and case of input, bibliography and graphics filenames.
-
-Stop targets the Windows Job Object with a process-tree fallback. On POSIX systems it targets the process group. A tool that detaches from the group may outlive the build.
-
-## PDFium
-
-Use a native library matching the running process architecture. Place it beside the executable and check system loader paths if loading fails.
-
-| Platform | Library | Checks |
+| | Compiles | Jumps by word |
 | --- | --- | --- |
-| Windows | `pdfium.dll` | Match the executable architecture and install required runtimes. |
-| macOS | `libpdfium.dylib` | Match Intel or ARM, including when using Rosetta. Check dependent libraries, `@rpath`, code signing and Gatekeeper. |
-| Ubuntu | `libpdfium.so` | Match x86_64 or arm64. Check glibc compatibility and dependent library lookup via rpath or the system loader. |
+| pdfLaTeX, XeLaTeX, LuaLaTeX | yes | exact |
+| BibTeX, Biber, MakeIndex | yes, run only when needed | |
+| `latexmk` recipes | yes; needs Perl | exact |
+| Beamer, memoir, abnTeX2, IEEEtran | yes | exact |
+| Typst | yes | best effort |
+| Pandoc with pdfLaTeX, XeLaTeX, LuaLaTeX, Typst, WeasyPrint, wkhtmltopdf | yes | best effort |
+| ConTeXt, plain TeX, pTeX | only through a recipe of your own, untested | |
 
-## Input, dialogs and window controls
+An earlier matrix of 16 tests also passed on Windows with TeX Live 2026. MiKTeX is supported (packages are installed on first use) and is not part of the automated tests.
 
-Check Cmd shortcuts on macOS against Ctrl bindings on Windows and Linux. Test Option combinations with an accent-producing keyboard layout. Verify native file dialogs on Windows and macOS, and XDG Desktop Portal or GTK dialogs on Ubuntu. Check custom titlebar hit areas around macOS traffic lights and Wayland CSD, especially after display scaling changes.
+## What the system must have
 
-## SyncTeX
+| Need | Windows | Linux |
+| --- | --- | --- |
+| A driver with OpenGL 3, Vulkan or DirectX 12 | with the graphics driver | Mesa is enough; without a card, `LIBGL_ALWAYS_SOFTWARE=1` |
+| PDFium | comes in the package, `pdfium.dll` | comes in the package, `libpdfium.so` |
+| File dialogs | the system's | XDG Desktop Portal or GTK 3 |
+| Transparency | DWM: Mica on Windows 11, Acrylic on 10 and 11 | a compositor |
+| Color emoji | Segoe UI Emoji | Noto Color Emoji, or another color font |
 
-In-app jumps require the built-in PDF viewer. Literal UTF-8 accents such as `ç ã é` work. TeX escapes such as `\'a` and `\c{c}` rely on normalized matching within ±4 lines. If no reliable match is found, the cursor may remain on the approximate line.
+PDFium must have the architecture of the program. `TEXTERM_PDFIUM_PATH` points to another copy.
+
+## Differences to expect
+
+- **Case of names.** A figure called `Fig.PNG` and written `fig.png` compiles on Windows and not on Linux.
+- **Stop** ends the whole Job Object on Windows and the process group on Linux. A program that leaves its group survives.
+- **Accents typed as commands** (`\'a`, `\c{c}`) are matched to the letters of the PDF by their normalized form.

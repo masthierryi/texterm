@@ -4,7 +4,7 @@ O que o texterm protege, de quem, e o que ele não protege.
 
 ## Abrir e compilar um projeto de outra pessoa
 
-Um documento TeX é um programa. O texterm não o executa ao abrir; o modo Fast lê
+Um documento TeX é um programa. O texterm não o executa ao abrir; o Modo Rápido lê
 o texto com um leitor próprio, sem TeX. **Compilar** é que roda código.
 
 | Risco | Proteção | O que resta |
@@ -52,4 +52,4 @@ por quem escreve; `.git` e `.texterm` ficam de fora.
 
 ## Relatar uma falha
 
-Veja [SECURITY.md](../SECURITY.md).
+Veja [SECURITY.md](https://github.com/masthierryi/texterm/blob/main/SECURITY.md).
