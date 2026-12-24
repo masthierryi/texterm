@@ -26,6 +26,36 @@ fn resolve(main: &Path, root: Option<&Path>, name: &str) -> PathBuf {
     local
 }
 
+/// O TeX escreve `l.12 texto lido` até onde parou: o último comando ou palavra
+/// é o que ele não entendeu. Marca esse pedaço em vez do começo da linha.
+fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
+    let start = match read.rfind('\\') {
+        Some(at) if read[at + 1..].chars().all(char::is_alphanumeric) => at,
+        _ => read.rfind(char::is_whitespace).map_or(0, |at| at + 1),
+    };
+    let token = &read[start..];
+    if token.is_empty() || token.starts_with("...") {
+        return;
+    }
+    if problem.message.starts_with("Undefined control sequence") && token.starts_with('\\') {
+        problem.message = format!("Undefined control sequence: {token}");
+    }
+    // O começo de uma linha comprida vira "...": o resto se acha no arquivo.
+    let before = match read.strip_prefix("...") {
+        None => Some(read[..start].chars().count()),
+        Some(tail) => problem.path.as_ref().and_then(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let line = text.lines().nth(problem.line - 1)?;
+            let at = line.find(tail)? + start - "...".len();
+            Some(line.get(..at)?.chars().count())
+        }),
+    };
+    if let Some(before) = before {
+        problem.column = before + 1;
+        problem.length = token.chars().count();
+    }
+}
+
 pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
     let mut result = Vec::<Diagnostic>::new();
     let mut pending: Option<usize> = None;
@@ -80,6 +110,8 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
                 && let Some(c) = LINE.captures(line)
             {
                 result[i].line = c[1].parse().unwrap_or(1);
+                let read = line[c[0].len()..].trim_start();
+                point_at_last_token(&mut result[i], read);
             }
             continue;
         }
@@ -93,7 +125,8 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
         let mut column = 1;
         let (number, message) = if let Some(c) = LOCATION.captures(line) {
             file = Some(resolve(path, root, &c[2]));
-            pending = None;
+            let is_error = !warning && c.get(4).is_none();
+            pending = is_error.then_some(result.len());
             column = c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
             (c[3].parse().unwrap_or(1), c[5].to_owned())
         } else if let Some(msg) = line.strip_prefix('!') {
@@ -157,6 +190,18 @@ fn file_and_log_positions() {
     assert_eq!((d[0].line, d[0].column), (7, 3));
     assert_eq!(d[1].line, 21);
     assert!(d[2].warning);
+}
+
+#[test]
+fn an_error_marks_the_command_that_tex_did_not_know() {
+    let log = "! Undefined control sequence.\nl.12 \\input{ação}\\foo\n              \nx\n./main.tex:3: Undefined control sequence.\nl.3 ...çã 🙂 \\bar\n";
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    std::fs::write(&main, "a\nb\nção maçã 🙂 \\bar fim\n").unwrap();
+    let found = parse(&main, None, log);
+    let marks: Vec<_> = found.iter().map(|d| (d.line, d.column, d.length)).collect();
+    assert_eq!(marks, [(12, 13, 4), (3, 12, 4)]);
+    assert_eq!(found[0].message, "Undefined control sequence: \\foo");
 }
 
 #[test]

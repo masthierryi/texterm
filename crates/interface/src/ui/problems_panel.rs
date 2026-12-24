@@ -208,7 +208,8 @@ fn row(
     let right = rect.right() - 8. - place.size().x;
     let at = pos2(right, middle - place.size().y / 2.);
     ui.painter().galley(at, place, p.muted);
-    let message = cut(d.message.clone(), p.fg, right - left - 12.);
+    let words = crate::i18n::tr_message(&d.message);
+    let message = cut(words.clone(), p.fg, right - left - 12.);
     let at = pos2(left, middle - message.size().y / 2.);
     ui.painter().galley(at, message, p.fg);
     let full = d.formatted(s, base);
@@ -221,7 +222,7 @@ fn row(
         }
     });
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text(&d.message).clicked()
+    response.on_hover_text(words).clicked()
 }
 
 /// The log as a text field that nobody writes in: it selects, copies with
@@ -339,7 +340,8 @@ pub fn paint(
                     r,
                 )
                 .show(|ui| {
-                    ui.label(format!("{} {}", d.source(s), d.message));
+                    let message = crate::i18n::tr_message(&d.message);
+                    ui.label(format!("{} {message}", d.source(s)));
                 });
             }
         }

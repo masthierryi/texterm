@@ -62,16 +62,12 @@ fn changes(
             }
             for file in files {
                 ui.horizontal(|ui| {
-                    let button =
-                        widgets::tool_text(ui, c, if staged { &s.git_minus } else { &s.key_plus });
-                    if button
-                        .on_hover_text(if staged {
-                            &s.git_unstage_file
-                        } else {
-                            &s.git_stage_file
-                        })
-                        .clicked()
-                    {
+                    let (icon, tip) = if staged {
+                        ("minus", &s.git_unstage_file)
+                    } else {
+                        ("plus", &s.git_stage_file)
+                    };
+                    if super::shell::head_button(ui, c, icon, tip, false).clicked() {
                         *job = Some(if staged {
                             Job::Unstage(Some(file.clone()))
                         } else {
@@ -181,7 +177,7 @@ fn history(ui: &mut Ui, git: &Git, c: &Config, s: &Strings, job: &mut Option<Job
                         if i == 0 && repo.branch != s.git_detached {
                             ref_badge(ui, c, &format!("HEAD -> {}", repo.branch));
                         }
-                        ui.weak(&commit.age);
+                        ui.weak(crate::calendar::ago(commit.when));
                     });
                     if link(ui, &commit.subject) {
                         *job = Some(Job::History(commit.hash.clone(), None));
