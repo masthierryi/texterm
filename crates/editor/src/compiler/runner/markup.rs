@@ -210,7 +210,7 @@ fn pandoc(
     }
     cmd.arg(format!("--pdf-engine={}", path.display()));
     add_style(&mut cmd, cache, config, backend(engine), emit)?;
-    add_html(&mut cmd, cache, config)?;
+    add_html(&mut cmd, cache)?;
     if text.contains("<style") && backend(engine) != Backend::Html {
         emit(Progress::Line(
             crate::i18n::tr(
@@ -232,7 +232,7 @@ fn pandoc(
 
 /// O filtro que entende o HTML dentro do texto e não deixa passar um arquivo de
 /// fora do projeto. Vem antes das citações, que ele guarda como estão.
-fn add_html(cmd: &mut Command, cache: &Cache, config: &Config) -> io::Result<()> {
+fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
     let filter = cache.output().with_file_name("html.lua");
     fs::write(&filter, include_str!("../../../data/markdown/html.lua"))?;
     cmd.arg("--lua-filter").arg(filter);
@@ -249,7 +249,11 @@ fn add_html(cmd: &mut Command, cache: &Cache, config: &Config) -> io::Result<()>
     cmd.env("TEXTERM_DEPTH", depth.to_string());
     cmd.env(
         "TEXTERM_OFFLINE",
-        if config.is_online() { "0" } else { "1" },
+        if crate::network::is_offline() {
+            "1"
+        } else {
+            "0"
+        },
     );
     cmd.env("TEXTERM_BLOCKED", crate::i18n::tr("Image blocked"));
     Ok(())

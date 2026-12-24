@@ -13,6 +13,7 @@ pub mod latex;
 pub mod line_endings;
 pub mod modules;
 pub mod names;
+pub mod network;
 pub mod panels;
 pub mod programs;
 pub mod project;

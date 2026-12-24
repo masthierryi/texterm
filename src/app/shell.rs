@@ -461,6 +461,9 @@ impl Texterm {
             if buffer.kind == BufferKind::Document {
                 item(ui, tr(self.format().name()), None);
             }
+            if c.offline {
+                item(ui, tr("Offline"), Some(Action::Settings));
+            }
             let news = self.collaboration.unread() + self.session_chat.unread_news;
             open_chat = ui::status_bar::collaborators(ui, self.collaboration.count(), news, c);
             if is_vim && let Some(command) = self.vim.pending_command() {

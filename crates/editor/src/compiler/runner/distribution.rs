@@ -77,7 +77,13 @@ impl Tools {
             }
         }
         if self.installer(program) {
-            cmd.arg("--enable-installer");
+            // Sem rede, o MiKTeX diz o pacote que falta em vez de esperar.
+            let is_offline = crate::network::is_offline();
+            cmd.arg(if is_offline {
+                "--disable-installer"
+            } else {
+                "--enable-installer"
+            });
         }
         #[cfg(windows)]
         {
