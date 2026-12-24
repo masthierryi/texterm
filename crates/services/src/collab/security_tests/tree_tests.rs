@@ -182,7 +182,7 @@ fn strict_portable_names_and_limits() -> io::Result<()> {
         assert!(!boundary::allowed(name, true), "{name}");
         assert!(s.file_op(create(name)).is_err(), "{name}");
     }
-    // A PDF that no document includes is nobody's figure.
+    // Um PDF que nenhum documento inclui não é figura de ninguém.
     assert!(s.file_op(create("output.pdf")).is_err());
     for name in ["latexmkrc", ".latexmkrc"] {
         assert!(!boundary::allowed(name, false));

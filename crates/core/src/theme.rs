@@ -127,8 +127,8 @@ const GRAPHITE: [(&str, Palette); 2] = [
     }),
 ];
 
-/// The colors of a theme, and how `themes.toml` writes them. A file may leave
-/// out the ones after `;`: they are then derived from the others.
+/// As cores de um tema e como `themes.toml` as escreve. Um arquivo pode omitir as que
+/// vêm depois do `;`: elas são derivadas das outras.
 macro_rules! palette {
     ($($name:ident)*; $($extra:ident)*) => {
         #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,7 +236,7 @@ fn mix(colors: [u32; 6]) -> Palette {
 }
 
 static LOADED: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
-/// Whether the system asks for light windows.
+/// Se o sistema pede janelas claras.
 static SYSTEM_IS_LIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize)]
@@ -252,7 +252,7 @@ fn hex(c: C) -> String {
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("themes.toml")
 }
-/// Zed themes put here are listed with the others.
+/// Os temas do Zed postos aqui entram na lista com os outros.
 pub fn folder() -> PathBuf {
     crate::files::folders::config_dir().join("themes")
 }
@@ -297,8 +297,8 @@ impl Catalog {
         Ok(Self(themes))
     }
 
-    /// Lists these themes, then the user's Zed themes, then the shipped ones.
-    /// The first of a name wins.
+    /// Lista estes temas, depois os do Zed da pessoa e depois os que vêm com o
+    /// programa. De nomes iguais, vale o primeiro.
     pub fn install(self) {
         let mut all = self.0;
         for (name, palette) in zed::installed(&folder()).into_iter().chain(zed::shipped()) {
@@ -316,7 +316,7 @@ pub fn reload() -> io::Result<String> {
     Ok(text)
 }
 
-/// Every theme, dark ones first, by name.
+/// Todos os temas, os escuros primeiro, por nome.
 pub fn all() -> Vec<(String, Palette)> {
     let mut all = LOADED.read().unwrap().clone();
     if all.is_empty() {
@@ -334,7 +334,7 @@ pub fn set_system_light(is_light: bool) {
     SYSTEM_IS_LIGHT.store(is_light, Ordering::Relaxed);
 }
 
-/// The name of the theme in use now.
+/// O nome do tema em uso.
 pub fn current(c: &Config) -> &str {
     if c.theme_mode != "system" {
         &c.theme
@@ -345,7 +345,7 @@ pub fn current(c: &Config) -> &str {
     }
 }
 
-/// Uses a theme, and remembers it as the light or the dark one.
+/// Usa um tema e o guarda como o claro ou o escuro.
 pub fn choose(c: &mut Config, name: &str) {
     let is_dark = find(name).is_none_or(|p| p.is_dark());
     let slot = if is_dark {
@@ -355,13 +355,13 @@ pub fn choose(c: &mut Config, name: &str) {
     };
     *slot = name.to_owned();
     if current(c) != name {
-        // A light theme on a dark system, or the other way around.
+        // Um tema claro em um sistema escuro, ou o contrário.
         c.theme_mode = "single".into();
     }
     c.theme = name.to_owned();
 }
 
-/// Goes from the dark theme to the light one, or back.
+/// Vai do tema escuro ao claro, ou volta.
 pub fn toggle_light(c: &mut Config) {
     let next = if find(current(c)).is_none_or(|p| p.is_dark()) {
         c.theme_light.clone()
@@ -439,7 +439,7 @@ fn themes_follow_the_system_only_when_asked() {
     assert_eq!(current(&c), c.theme_dark);
     choose(&mut c, "Ayu Dark");
     assert_eq!((current(&c), c.theme_mode.as_str()), ("Ayu Dark", "system"));
-    // The system is dark: a light theme can only show by itself.
+    // O sistema é escuro: um tema claro só aparece sozinho.
     choose(&mut c, "Ayu Light");
     assert_eq!(
         (current(&c), c.theme_mode.as_str()),

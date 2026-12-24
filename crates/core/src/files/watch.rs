@@ -15,7 +15,7 @@ pub struct FileWatch {
 }
 
 impl FileWatch {
-    /// Watches every folder under `folder`, or only itself.
+    /// Observa todas as pastas dentro de `folder`, ou só ela.
     pub fn folder(
         folder: &Path,
         mode: RecursiveMode,
@@ -39,7 +39,7 @@ impl FileWatch {
         })
     }
 
-    /// Watches one file through its folder, since saving often replaces the file.
+    /// Observa um arquivo pela pasta dele, porque salvar costuma trocar o arquivo.
     pub fn file(path: &Path, wake: egui::Context) -> notify::Result<Self> {
         let folder = path.parent().unwrap_or(Path::new("."));
         let name = path.file_name().map(ToOwned::to_owned);
@@ -48,12 +48,12 @@ impl FileWatch {
         })
     }
 
-    /// Whether anything changed since the last call.
+    /// Se algo mudou desde a última pergunta.
     pub fn changed(&self) -> bool {
         self.changes.try_iter().count() > 0
     }
 
-    /// Everything that changed since the last call.
+    /// Tudo o que mudou desde a última pergunta.
     pub fn changed_paths(&self) -> impl Iterator<Item = PathBuf> {
         self.changes.try_iter().flatten()
     }

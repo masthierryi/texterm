@@ -38,7 +38,8 @@ impl Tools {
         }
         let mut checked = HashSet::new();
         for step in steps {
-            // Biber, latexmk and Tectonic have independent command-line parsers.
+            // O Biber, o latexmk e o Tectonic leem a linha de comando cada um do seu
+            // jeito.
             if !(engine(step) || matches!(program(step).as_str(), "bibtex" | "makeindex"))
                 || !checked.insert(&step.program)
             {

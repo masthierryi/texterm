@@ -92,7 +92,7 @@ struct PendingSave {
     since: std::time::Instant,
     result: Receiver<std::io::Result<crate::files::StagedDocument>>,
 }
-/// A save stopped because another program changed the file.
+/// Um salvamento que parou porque outro programa mudou o arquivo.
 struct DiskConflict {
     path: PathBuf,
     overwrite: bool,
@@ -127,7 +127,7 @@ pub struct Texterm {
     snippets: Snippets,
     image_conflict: Option<crate::editor::clipboard_image::Conflict>,
     disk_conflict: Option<DiskConflict>,
-    /// The text that could not be saved by itself, not to insist on it.
+    /// O texto que não pôde ser salvo sozinho, para não insistir nele.
     unsaved: Option<(PathBuf, ropey::Rope)>,
     figure: Option<crate::snippets::engine::Figure>,
     tabstops: Option<Tabstops>,
@@ -185,7 +185,7 @@ pub struct Texterm {
     themes: Option<ui::themes::Selector>,
     tools: tools::Tools,
     session_chat: ui::collaboration::Chat,
-    /// Asked in the settings, which close when the server is ready.
+    /// Pedido nas configurações, que fecham quando o servidor está pronto.
     server_starting: bool,
     rows: Option<rows::Rows>,
     row_goal: Option<f32>,
@@ -196,14 +196,14 @@ pub struct Texterm {
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
     issues_revision: (u64, u64),
-    /// Where the compiler part of `issues` begins.
+    /// Onde começa a parte do compilador em `issues`.
     first_compiler_issue: usize,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
     saving: Vec<PendingSave>,
     focus_away: bool,
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
-    /// Holds `pdf` and `viewer` between two frames of the editor.
+    /// Guarda `pdf` e `viewer` entre dois quadros do editor.
     pdf_window: pdf_window::PdfWindow,
     restore_pdf_focus: bool,
     pdf: Option<PdfView>,
@@ -234,9 +234,10 @@ pub struct Texterm {
     focus_editor: bool,
     last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
-    /// The word or line a double or triple click began on; `true` for a line.
+    /// A palavra ou linha em que começou um duplo ou triplo clique; `true` para uma
+    /// linha.
     drag_unit: Option<(std::ops::Range<usize>, bool)>,
-    /// When and where the last click was, and how many in a row.
+    /// Quando e onde foi o último clique, e quantos seguidos.
     clicks: (f64, Pos2, u8),
     reveal_cursor: bool,
     scroll_rows: i32,
@@ -275,7 +276,8 @@ impl Texterm {
         apply_window_level(ctx, config.always_on_top);
         if !cfg!(test) {
             ui::styles::refresh();
-            // Style options live in styles/<id>.toml; the first start migrates config values.
+            // As opções de estilo ficam em styles/<id>.toml; na primeira vez, os
+            // valores vêm da configuração.
             ui::styles::load(&mut config, true);
         }
         ui::styles::backdrop::preload(ctx);
@@ -471,8 +473,8 @@ impl Texterm {
         &self.buffers[self.active]
     }
 
-    // The document is itself a TextEdit with a custom keymap. All other
-    // TextEdits own their input, including fields created by egui controls.
+    // O documento é ele mesmo um TextEdit com um teclado próprio. Todos os outros são
+    // donos do que se digita neles, inclusive os campos que o egui cria.
     fn field_focused(&self, ctx: &Context) -> bool {
         !ctx.memory(|m| m.has_focus(self.editor_id())) && ctx.text_edit_focused()
     }
@@ -682,13 +684,13 @@ impl Texterm {
             self.settings.as_ref().unwrap_or(&self.config),
             self.ui_font.clone(),
         );
-        // Keep popup backgrounds opaque throughout the first visible frame.
+        // O fundo de um menu fica opaco desde o primeiro quadro em que aparece.
         let animation_time = ctx.global_style().animation_time;
         ctx.global_style_mut(|style| style.animation_time = 0.);
         ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         self.poll_services(&ctx);
-        // The editor takes Escape for itself, so menus are closed first.
+        // O editor toma o Escape para si, então os menus são fechados antes.
         if self.menu_expanded || egui::Popup::is_any_open(&ctx) {
             let is_escape = ctx.input_mut(|i| i.consume_key(Default::default(), Key::Escape));
             if is_escape {
@@ -742,7 +744,7 @@ impl Texterm {
 }
 
 impl Texterm {
-    /// Takes in what other programs changed on disk.
+    /// Recebe o que outros programas mudaram no disco.
     fn poll_files(&mut self, ctx: &Context) {
         self.reload(ctx);
         let revision = self.project.revision;
@@ -765,7 +767,7 @@ impl Texterm {
         }
     }
 
-    /// Takes in what Git, the AI and the reviews finished.
+    /// Recebe o que o Git, a IA e os comentários terminaram.
     fn poll_services(&mut self, ctx: &Context) {
         if !self.config.show_project_tree {
             self.tree.edit = None;
@@ -812,7 +814,7 @@ impl Texterm {
         }
     }
 
-    /// Looks for problems and suggestions after an edit.
+    /// Procura problemas e sugestões depois de uma edição.
     fn analyze(&mut self, ctx: &Context) {
         if !self.inline_ready(ctx) {
             if let Some(copilot) = &mut self.copilot {

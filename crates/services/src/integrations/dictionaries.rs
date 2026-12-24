@@ -14,7 +14,7 @@ use std::{
 };
 
 const SOURCE: &str = "https://raw.githubusercontent.com/wooorm/dictionaries/main/dictionaries";
-/// Larger than any of them.
+/// Maior que qualquer um deles.
 const LIMIT: u64 = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -59,7 +59,8 @@ fn fetch(source: &str, language: &str) -> Result<(), String> {
         .timeout(Duration::from_secs(120))
         .build();
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
-    // The word list goes last: it is what makes the dictionary count as installed.
+    // A lista de palavras vai por último: é ela que faz o dicionário contar como
+    // instalado.
     for (remote, local) in [
         ("license", "license"),
         ("index.aff", "aff"),

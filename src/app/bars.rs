@@ -6,7 +6,7 @@
 use super::*;
 
 impl Texterm {
-    /// Whether the menu shows now: always, while open, or under the pointer.
+    /// Se o menu aparece agora: sempre, enquanto aberto ou sob o ponteiro.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
             return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
@@ -23,7 +23,7 @@ impl Texterm {
         self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
     }
 
-    /// Tells how to bring the hidden menu back.
+    /// Diz como trazer de volta o menu escondido.
     pub(super) fn menu_hint(&mut self, ctx: &Context, show_menu: bool) {
         if let Some(end) = self.menu_tip_until {
             let remaining = end - ctx.input(|i| i.time);
@@ -138,8 +138,8 @@ impl Texterm {
         }
     }
 
-    /// lualine speaks `NORMAL` and `12:4`; editors with menus speak
-    /// `Vim: Normal` and `Ln 12, Col 4`.
+    /// O lualine diz `NORMAL` e `12:4`; os editores com menus dizem `Vim: Normal` e `Ln
+    /// 12, Col 4`.
     pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
         let terminal = ui::styles::active(&self.config).terminal_labels();
@@ -367,8 +367,8 @@ impl Texterm {
                 );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                // Left items get only the room the right items left over and
-                // are clipped there, so they never draw over `Ln X, Col Y`.
+                // Os itens da esquerda só têm o espaço que os da direita deixaram e são
+                // cortados nele, e nunca passam por cima de `Ln X, Col Y`.
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 chosen = badges(ui).or(chosen);
                 if !self.config.enable_editor_tabs {

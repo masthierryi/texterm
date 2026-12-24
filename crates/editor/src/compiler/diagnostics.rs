@@ -73,7 +73,7 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
         Regex::new(r"^(?:\([\w.-]+\)\s+|on (?:input )?line |(?:input )?line \d|(?:on page )?\d+ )")
             .unwrap()
     });
-    // TeX wraps paths at max_print_line (normally 79 bytes).
+    // O TeX quebra os caminhos em max_print_line, que costuma ser 79 bytes.
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
         let mut joined = std::borrow::Cow::Borrowed(raw);
@@ -248,16 +248,16 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-/// Disk diagnostics are refreshed off the UI thread. Open ropes always win,
-/// including unsaved edits that remove the last issue in a file.
+/// Os diagnósticos do disco são refeitos fora da tela. Um documento aberto sempre vale
+/// mais, inclusive uma edição não salva que tira o último erro de um arquivo.
 #[derive(Default)]
 pub struct Live {
     folder: Option<PathBuf>,
-    /// Only for folders outside the open project, which has its own.
+    /// Só para pastas fora do projeto aberto, que tem a sua própria.
     watch: Option<FileWatch>,
-    /// Some file on disk changed since the last scan.
+    /// Algum arquivo do disco mudou desde a última leitura.
     stale: bool,
-    /// Grows whenever the issues may have changed.
+    /// Cresce sempre que os problemas podem ter mudado.
     pub revision: u64,
     active: usize,
     open_paths: Vec<Option<PathBuf>>,
@@ -273,7 +273,7 @@ fn syntax(buffer: &DocumentBuffer, strings: &Strings) -> Vec<Diagnostic> {
 }
 
 impl Live {
-    /// Reads the project files again, after something outside changed them.
+    /// Lê de novo os arquivos do projeto, depois que algo de fora os mudou.
     pub fn rescan(&mut self) {
         self.stale = true;
     }
@@ -324,7 +324,7 @@ impl Live {
                     self.revision += 1;
                     self.pending = None;
                 }
-                // The scan died. Allow the next change to start another one.
+                // A leitura morreu. Deixa a próxima mudança começar outra.
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -373,7 +373,7 @@ impl Live {
         }
     }
 
-    /// Issues of every project file except the active one.
+    /// Os problemas de todos os arquivos do projeto, menos o ativo.
     pub fn issues(&self) -> impl Iterator<Item = &Diagnostic> {
         let active = self.open_paths.get(self.active).and_then(Option::as_ref);
         let open = self

@@ -17,7 +17,7 @@ use std::{
     sync::LazyLock,
 };
 
-/// Packages and classes that stop with an error in the other engines.
+/// Pacotes e classes que param com erro nos outros motores.
 const LUA_ONLY: &[&str] = &[
     "fontspec",
     "unicode-math",
@@ -45,7 +45,7 @@ pub struct Needs {
     pub has_index: bool,
 }
 
-/// The document and every local file it loads: chapters, classes, packages.
+/// O documento e cada arquivo local que ele carrega: capítulos, classes, pacotes.
 fn sources(main: &Path, text: String) -> Vec<String> {
     static LOADED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}")
@@ -83,8 +83,8 @@ fn sources(main: &Path, text: String) -> Vec<String> {
     texts
 }
 
-/// `% !TeX program = xelatex` and `% !BIB program = biber`, as other editors
-/// write them.
+/// `% !TeX program = xelatex` e `% !BIB program = biber`, como outros editores os
+/// escrevem.
 fn asked_for(text: &str, what: &str) -> Option<String> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -102,7 +102,7 @@ fn known<'a>(name: &str, list: &[&'a str]) -> Option<&'a str> {
     list.iter().find(|known| **known == name).copied()
 }
 
-/// Letters pdfLaTeX has no fonts for: emoji, and scripts of Asia.
+/// Letras para as quais o pdfLaTeX não tem fonte: emoji e escritas da Ásia.
 fn is_beyond_pdftex(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{109f}' | '\u{2e80}'..='\u{a4ff}' | '\u{ac00}'..='\u{d7ff}')
         || c >= '\u{1f000}'
@@ -161,12 +161,12 @@ pub fn read(main: &Path) -> Needs {
     Needs {
         engine,
         bibliography,
-        // imakeidx runs makeindex by itself.
+        // O imakeidx roda o makeindex sozinho.
         has_index: has("\\makeindex") && !names.contains("imakeidx"),
     }
 }
 
-/// Replaces the automatic recipe with the steps this document needs.
+/// Troca a receita automática pelos passos de que este documento precisa.
 pub fn settle(config: &mut Config, main: &Path) {
     if config.active_recipe != AUTO_RECIPE {
         return;
@@ -233,14 +233,14 @@ fn the_document_says_what_it_needs() {
         needs("\\usepackage[style=alphabetic, backend = bibtex]{biblatex}"),
         ("pdflatex", Some("bibtex"), false)
     );
-    // Comments do not count, except the ones made for this.
+    // Os comentários não contam, a não ser os feitos para isto.
     assert_eq!(needs("% \\usepackage{fontspec}\nx").0, "pdflatex");
     assert_eq!(
         needs("% !TeX program = xelatex\n%!BIB program = biber\nx"),
         ("xelatex", Some("biber"), false)
     );
     assert_eq!(needs("% !TEX TS-program = LuaLaTeX\nx").0, "lualatex");
-    // A chapter with an emoji, a class of the project with its own fonts.
+    // Um capítulo com emoji, uma classe do projeto com fontes próprias.
     assert_eq!(needs("\\input{caps/um}").0, "lualatex");
     assert_eq!(needs("\\documentclass{minha}").0, "lualatex");
     assert_eq!(needs("\\usepackage{amsmath, xeCJK}").0, "xelatex");

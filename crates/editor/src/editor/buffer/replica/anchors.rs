@@ -22,8 +22,8 @@ impl FileDoc {
     }
 }
 
-// A deleted relative item may still resolve to its old gap. Remember the
-// pre-edit extent as well, so we can distinguish that gap from a live field.
+// Um item apagado ainda pode levar ao vão em que estava. Guarda também o trecho de
+// antes da edição, para distinguir esse vão de um campo vivo.
 struct Field {
     bytes: Range<usize>,
     start: StickyIndex,
@@ -44,8 +44,8 @@ impl Anchors {
         let byte = |pos| Some(file.lf.char_to_byte(map.source(pos)?));
         let field = |range: &Range<usize>| {
             let bytes = byte(range.start)?..byte(range.end)?;
-            // Right association follows the next scalar. An empty stop moves
-            // past concurrent inserts at the same gap (including EOF).
+            // A ligação à direita segue o próximo caractere. Uma parada vazia passa
+            // adiante do que os outros inserem no mesmo vão, também no fim do arquivo.
             let start = file
                 .text
                 .sticky_index(&txn, bytes.start.try_into().ok()?, Assoc::After)?;

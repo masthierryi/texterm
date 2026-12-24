@@ -26,7 +26,7 @@ pub use reviews::Thread;
 #[cfg(test)]
 mod tests;
 
-/// A name shown to other people: short, and without control characters.
+/// Um nome mostrado aos outros: curto e sem caracteres de controle.
 pub fn author_name(name: &str) -> String {
     let text: String = name
         .chars()
@@ -44,19 +44,19 @@ const LOCAL_TEXT_ORIGIN: &str = "texterm.local.text";
 const REMOTE_ORIGIN: &str = "texterm.remote";
 const BASELINE_ORIGIN: &str = "texterm.baseline";
 
-/// A random 128-bit UUID, assigned once by the writer.
+/// Um UUID sorteado de 128 bits, dado uma vez por quem escreve.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FileId(yrs::Uuid);
 
-/// Only FileDoc::diff produces updates in this in-memory protocol. Keep the
-/// file key and plain-text payload together when routing between replicas.
+/// Neste protocolo em memória, só FileDoc::diff produz atualizações. A chave do arquivo
+/// e o texto andam juntos ao passar entre réplicas.
 pub struct FileUpdate {
     file_id: FileId,
     bytes: Vec<u8>,
 }
 
-/// Normalization only ever removes scalars (BOM and the CR of CRLF).
-/// Equal lengths therefore imply identical indices, even for non-ASCII text.
+/// A normalização só tira caracteres (o BOM e o CR do CRLF). Tamanhos iguais querem
+/// dizer posições iguais, também fora do ASCII.
 pub(super) struct Positions {
     map: Option<OffsetMap>,
     len: usize,
@@ -78,7 +78,7 @@ impl Positions {
     }
 }
 
-// Reject even a random collision between live replicas in this process.
+// Recusa até uma coincidência sorteada entre réplicas vivas deste processo.
 static CLIENTS: LazyLock<Mutex<HashSet<ClientID>>> = LazyLock::new(Mutex::default);
 struct LiveClient(ClientID);
 impl LiveClient {
@@ -101,8 +101,8 @@ impl Drop for LiveClient {
 #[derive(Default)]
 pub(super) struct Binding(pub(super) Option<Box<FileDoc>>);
 
-// Provisional figure edits and rollback snapshots clone the buffer. A
-// snapshot must never have a second route into the live document.
+// Uma figura provisória e as cópias para voltar atrás clonam o documento. Uma cópia
+// nunca pode ter outro caminho até o documento vivo.
 impl Clone for Binding {
     fn clone(&self) -> Self {
         Self::default()
@@ -112,7 +112,7 @@ impl Clone for Binding {
 pub struct FileDoc {
     file_id: FileId,
     ending: LineEnding,
-    // LF scalar <-> UTF-8 byte index for the text root.
+    // Posição em caracteres com LF <-> byte em UTF-8 na raiz do texto.
     lf: Rope,
     undo: UndoManager,
     pending: Arc<Mutex<Vec<Vec<Delta>>>>,
@@ -124,8 +124,8 @@ pub struct FileDoc {
 }
 
 impl FileDoc {
-    /// Server/writer only. Peers must hydrate from a diff, even if they
-    /// happen to have a copy of the same file on disk.
+    /// Só para quem hospeda ou escreve. Os outros nascem de uma diferença, ainda que
+    /// tenham o mesmo arquivo no disco.
     #[cfg(any(test, feature = "testing"))]
     pub fn from_disk_seed(buffer: &DocumentBuffer) -> Self {
         Self::seed(buffer, FileId(yrs::uuid_v4()))
@@ -157,7 +157,7 @@ impl FileDoc {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let queue = pending.clone();
         text.observe("texterm.buffer", move |txn, event| {
-            // Never re-enter the doc or touch the editor from an observer.
+            // Quem observa nunca volta ao documento nem toca no editor.
             if txn.origin() != Some(&LOCAL_TEXT_ORIGIN.into())
                 && txn.origin() != Some(&BASELINE_ORIGIN.into())
             {
@@ -254,8 +254,8 @@ impl FileDoc {
     }
 }
 
-/// Coalesce adjacent insert/delete operations into replacements in the
-/// pre-transaction byte space. Apply right to left to preserve coordinates.
+/// Junta inserções e exclusões vizinhas em trocas, nas posições de antes da transação.
+/// Aplica da direita para a esquerda, e as posições continuam valendo.
 #[derive(Default)]
 struct Splice {
     bytes: Range<usize>,
@@ -329,8 +329,8 @@ impl DocumentBuffer {
         self.binding.0 = None;
     }
 
-    // Hydrate an empty replica before binding an already-open editor. Never
-    // seed a second CRDT from the local copy, even in the host process.
+    // Enche uma réplica vazia antes de ligá-la a um editor aberto. Nunca se semeia um
+    // segundo CRDT com a cópia local, nem no processo que hospeda.
     pub fn join_shared_text(&mut self, guid: &str, crlf: bool, bytes: &[u8]) -> io::Result<()> {
         let mut peer = Self::new(None, super::BufferKind::Document, "");
         let ending = if crlf {
@@ -359,7 +359,7 @@ impl DocumentBuffer {
         if let Some(local) = local {
             let seed = normalize_source_lf(&seed).0;
             if seed != local {
-                // Preserve shared anchors outside the locally changed span.
+                // Mantém as âncoras compartilhadas fora do trecho mudado aqui.
                 let start = seed
                     .chars()
                     .zip(local.chars())
@@ -424,7 +424,7 @@ impl DocumentBuffer {
         self.binding.0.as_deref()
     }
 
-    /// Apply a v1 diff from another FileDoc with the same identity.
+    /// Aplica uma diferença v1 de outro FileDoc com a mesma identidade.
     pub fn apply_remote(
         &mut self,
         update: &FileUpdate,

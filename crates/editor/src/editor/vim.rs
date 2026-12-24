@@ -45,7 +45,7 @@ pub struct VimKeyHandler {
     pub(super) register: String,
     register_linewise: bool,
     last_search: String,
-    /// Events of the command being typed, and of the last one that changed text.
+    /// Os eventos do comando que se digita, e os do último que mudou o texto.
     recording: Vec<Event>,
     last_change: Vec<Event>,
     changed: bool,
@@ -228,7 +228,7 @@ impl VimKeyHandler {
         }
     }
 
-    /// One-key edits, plus the replacement character that `r` waits for.
+    /// Edições de uma tecla, mais o caractere que o `r` espera.
     fn quick_edit(&mut self, character: char, buffer: &mut DocumentBuffer) -> bool {
         if self.mode == VimMode::Visual {
             return false;
@@ -601,7 +601,7 @@ impl KeyHandler for VimKeyHandler {
         self.mode == VimMode::Insert
     }
 
-    /// Runs the event and remembers it, so `.` can replay the last change.
+    /// Faz o evento e o guarda, para o `.` repetir a última mudança.
     fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
         let idle = |vim: &Self| vim.mode == VimMode::Normal && vim.showcmd.is_empty();
         let text = match event {
@@ -822,7 +822,7 @@ impl VimKeyHandler {
     }
 }
 
-/// First character of a line that is not indentation.
+/// O primeiro caractere de uma linha que não é recuo.
 fn first_text(buffer: &DocumentBuffer, line: usize) -> usize {
     let start = buffer.rope().line_to_char(line);
     let end = buffer.line_end(line);
@@ -831,7 +831,7 @@ fn first_text(buffer: &DocumentBuffer, line: usize) -> usize {
         .unwrap_or(end)
 }
 
-/// Next match from the cursor, wrapping around the document.
+/// A próxima ocorrência a partir do cursor, dando a volta no documento.
 fn search(buffer: &DocumentBuffer, query: &str, forward: bool) -> Option<usize> {
     if query.is_empty() {
         return None;
@@ -852,7 +852,7 @@ fn search(buffer: &DocumentBuffer, query: &str, forward: bool) -> Option<usize> 
     found.map(|index| buffer.rope().byte_to_char(index))
 }
 
-/// The blank line that ends the paragraph in the given direction.
+/// A linha em branco que termina o parágrafo na direção dada.
 fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
     let blank = |line: &usize| first_text(buffer, *line) == buffer.line_end(*line);
     let line = buffer.line();
@@ -869,7 +869,7 @@ fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
     }
 }
 
-/// The partner of the first bracket at or after the cursor on this line.
+/// O par do primeiro colchete a partir do cursor nesta linha.
 fn matching_bracket(buffer: &DocumentBuffer) -> Option<usize> {
     const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
     let rope = buffer.rope();
@@ -973,7 +973,7 @@ mod tests {
     use super::*;
     use crate::editor::buffer::BufferKind;
 
-    /// Types `keys`, where `<` stands for Escape, and marks the cursor with `|`.
+    /// Digita `keys`, em que `<` vale por Escape, e marca o cursor com `|`.
     fn after(text: &str, keys: &str) -> String {
         let config = Config::default();
         let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);

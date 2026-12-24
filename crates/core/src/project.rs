@@ -108,20 +108,21 @@ pub struct Project {
     changed_sources: HashSet<PathBuf>,
 }
 const TRASH: &str = ".texterm-trash";
-/// Never shown or searched. The last one comes from releases named termtex.
+/// Nunca se mostra nem se procura nelas. A última vem de versões que se chamavam
+/// termtex.
 pub const IGNORED_FOLDERS: [&str; 3] = [".git", TRASH, ".termtex-trash"];
 
 pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
-/// Anything that compiles to a PDF.
+/// O que compila para um PDF.
 pub fn compiles(p: &Path) -> bool {
     let format = Format::of(p);
     format.compiles() && (format != Format::Latex || tex(p))
 }
-/// The document that `path`, which is not LaTeX, belongs to: the main file
-/// that the person chose when it has the same format, or itself.
+/// O documento a que `path`, que não é LaTeX, pertence: o principal escolhido, se é do
+/// mesmo formato, ou ele próprio.
 pub fn main_document(path: &Path, chosen: Option<&Path>) -> PathBuf {
     let format = Format::of(path);
     chosen
@@ -130,7 +131,7 @@ pub fn main_document(path: &Path, chosen: Option<&Path>) -> PathBuf {
         .to_owned()
 }
 
-/// The document that made `pdf`, by its name.
+/// O documento que gerou `pdf`, pelo nome.
 pub fn source_of(pdf: &Path) -> PathBuf {
     ["tex", "typ", "md", "markdown"]
         .map(|extension| pdf.with_extension(extension))
@@ -208,7 +209,7 @@ pub fn resolve_source(
                                 .to_string_lossy()
                                 .eq_ignore_ascii_case(&active.to_string_lossy())
                 });
-                // Outside a project, folders above may hold unrelated documents.
+                // Fora de um projeto, as pastas acima podem ter documentos sem relação.
                 if !includes && project_root.is_none() && dir != parent {
                     continue;
                 }
@@ -238,7 +239,7 @@ fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) 
         entries.push(path.clone());
         if ty.is_dir() {
             dirs.insert(path.clone());
-            // One unreadable folder must not hide the rest of the project.
+            // Uma pasta que não se consegue ler não esconde o resto do projeto.
             let _ = collect(&path, entries, dirs);
         }
     }
@@ -257,8 +258,8 @@ impl Project {
             .iter()
             .filter(|p| compiles(p) && !project.dirs.contains(*p))
             .collect();
-        // LaTeX says which file is the document. In the others the name does,
-        // and a README is not one.
+        // O LaTeX diz qual arquivo é o documento. Nos outros quem diz é o nome, e um
+        // README não é um.
         candidates.sort_by_cached_key(|p| {
             let is_named = |name: &str| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(name));
             (
@@ -327,7 +328,7 @@ impl Project {
             return Ok(());
         }
         Self::write_states(path, &remaining)?;
-        // Suppress automatic recreation until this workspace actually changes.
+        // Não recria sozinho até que esta pasta mude de fato.
         let mut current = Workspace::capture(c, self.main_tex.clone());
         current.manual_main_tex = self.manual_main_tex.clone();
         self.last = Some(current);
@@ -435,7 +436,7 @@ impl Project {
         let backup = self.change_into(Operation::Delete, &target, "", None)?;
         let result = self.change_into(op, base, name, None);
         if result.is_err() {
-            // Restore the old entry unless a concurrent creator took its place.
+            // Devolve a entrada antiga, a menos que alguém tenha criado outra no lugar.
             if target.try_exists()? || target.is_symlink() {
                 return result;
             }

@@ -371,13 +371,14 @@ fn emoji_speed() {
         ("with", format!("{line}🌊🎉 e 🇧🇷\n").repeat(30)),
     ] {
         let mut shapes = Vec::new();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             let font = egui::FontId::monospace(14.);
             let galley = ui
                 .painter()
                 .layout_no_wrap(text.clone(), font, Color32::WHITE);
             shapes.push(Shape::galley(egui::Pos2::ZERO, galley, Color32::WHITE));
         });
+        output.textures_delta.clear();
         let mut figures = Vec::new();
         emoji.color(&ctx, &mut shapes[0].clone(), &mut figures);
         let mut total = std::time::Duration::ZERO;

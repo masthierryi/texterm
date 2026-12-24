@@ -37,7 +37,7 @@ pub struct Metadata {
     pub main_id: Option<String>,
     pub files: BTreeMap<String, PathBuf>,
     pub comments: Vec<Comment>,
-    // Full Yrs updates preserve the item IDs referenced by StickyIndex.
+    // Uma atualização completa do Yrs mantém as identidades que o StickyIndex cita.
     #[serde(default)]
     pub reviews: BTreeMap<String, Vec<u8>>,
 }
@@ -72,7 +72,7 @@ impl Metadata {
     }
 }
 
-/// All mutable project state lives behind the same lock as command sequencing.
+/// Todo estado do projeto que muda está atrás da mesma trava que ordena os comandos.
 pub struct Project {
     pub id: String,
     pub isolated: bool,
@@ -114,8 +114,9 @@ impl Project {
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
-        // A migration is a flat map of current files, never a replay of local history.
-        // Match exact portable paths first. Never infer identity solely from equal contents.
+        // Uma migração é uma lista dos arquivos de agora, nunca a repetição do
+        // histórico local. Casa primeiro os caminhos iguais. Conteúdo igual, sozinho,
+        // nunca diz que é o mesmo arquivo.
         let dormant = |path: &Path| {
             !rc && path.file_name().is_some_and(|n| {
                 n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
@@ -241,8 +242,8 @@ fn project_id(root: &Path) -> io::Result<String> {
     ))
 }
 
-/// Called only while holding the original project's exclusive lease. Reviews
-/// live in Metadata. Bundles are the only separate objects in this format.
+/// Só é chamada com a trava exclusiva do projeto original. Os comentários ficam em
+/// Metadata; os pacotes são os únicos objetos à parte deste formato.
 pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     use crate::files::paths::confined_path;
     if let Some(dir) = explicit {

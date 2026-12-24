@@ -16,7 +16,7 @@ pub mod replica;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BufferKind {
-    /// A file of the project, in any `Format`.
+    /// Um arquivo do projeto, em qualquer `Format`.
     #[serde(alias = "Tex")]
     Document,
     Snippets,
@@ -40,12 +40,14 @@ pub enum MutationOrigin {
     Recovery,
 }
 
-/// Origin, post-edit revision, pre-edit LF scalar range, LF replacement.
+/// Origem, revisão depois da edição, trecho de antes em caracteres com LF, texto novo
+/// com LF.
 type MutationHook = std::sync::Arc<dyn Fn(MutationOrigin, u64, Range<usize>, &str) + Send + Sync>;
 
 enum Replacement<'a> {
     Text(&'a str),
-    // Keep structural sharing and exact disk bytes for whole-buffer snapshots.
+    // Mantém a estrutura compartilhada e os bytes exatos do disco nas cópias do
+    // documento inteiro.
     Snapshot(Rope),
 }
 
@@ -202,16 +204,16 @@ impl DocumentBuffer {
         self.finish_save(path)
     }
 
-    /// The file holds text that this buffer neither read nor wrote.
+    /// O arquivo tem um texto que este documento não leu nem gravou.
     pub fn changed_on_disk(&self) -> bool {
         let Some(path) = &self.path else { return false };
-        // A deleted file has nothing to lose. Saving reports any other error.
+        // Um arquivo apagado não tem nada a perder. Salvar diz qualquer outro erro.
         fs::read(path).is_ok_and(|bytes| {
             std::str::from_utf8(&bytes).map_or(true, |on_disk| self.saved != on_disk)
         })
     }
 
-    /// Drop the unsaved edits in favor of the file. Undo brings them back.
+    /// Larga as edições não salvas em favor do arquivo. Desfazer as traz de volta.
     pub fn use_disk_version(&mut self) -> io::Result<()> {
         let path = self.path.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let text = fs::read_to_string(path)?;
@@ -230,7 +232,7 @@ impl DocumentBuffer {
         Ok(())
     }
 
-    /// Takes the text agreed on after another program changed the file.
+    /// Toma o texto combinado depois que outro programa mudou o arquivo.
     pub fn merge_disk(&mut self, disk: &str, merged: &str) {
         self.checkpoint();
         self.saved = Rope::from_str(disk);
@@ -275,7 +277,7 @@ impl DocumentBuffer {
         self.line_ending
     }
 
-    /// The language it is written in. Configuration files have none.
+    /// A linguagem em que está escrito. Os arquivos de configuração não têm uma.
     pub fn format(&self) -> Format {
         match (&self.kind, &self.path) {
             (BufferKind::Document, Some(path)) => Format::of(path),
@@ -303,7 +305,8 @@ impl DocumentBuffer {
         self.rope.line_to_char(line)..self.rope.line_to_char(line + 1)
     }
 
-    // Rope clones share an immutable root until the next edit, including undo/redo.
+    // As cópias de uma corda dividem a mesma raiz até a próxima edição, também ao
+    // desfazer e refazer.
     pub fn same_revision(&self, source: &Rope) -> bool {
         self.rope.is_instance(source)
     }
@@ -401,10 +404,20 @@ impl DocumentBuffer {
         self.collapsed = state.collapsed;
     }
 
+    /// O próximo passo que muda o texto: um que o deixou igual não gasta uma tecla.
+    fn step(states: &mut Vec<Snapshot>, now: &ropey::Rope) -> Option<Snapshot> {
+        while let Some(state) = states.pop() {
+            if state.rope != *now {
+                return Some(state);
+            }
+        }
+        None
+    }
+
     pub fn undo(&mut self) {
         if self.binding.0.is_some() {
             self.replay_history(MutationOrigin::Undo);
-        } else if let Some(state) = self.undo_stack.pop() {
+        } else if let Some(state) = Self::step(&mut self.undo_stack, &self.rope) {
             self.redo_stack.push(self.snapshot());
             self.restore(state, MutationOrigin::Undo);
         }
@@ -413,14 +426,14 @@ impl DocumentBuffer {
     pub fn redo(&mut self) {
         if self.binding.0.is_some() {
             self.replay_history(MutationOrigin::Redo);
-        } else if let Some(state) = self.redo_stack.pop() {
+        } else if let Some(state) = Self::step(&mut self.redo_stack, &self.rope) {
             self.undo_stack.push(self.snapshot());
             self.restore(state, MutationOrigin::Redo);
         }
     }
 
-    /// Cancel a provisional figure or reject a filename edit without rewinding
-    /// the live revision, detaching the observer or adding an undo step.
+    /// Cancela uma figura provisória ou recusa um nome de arquivo sem voltar a revisão
+    /// viva, soltar quem ouve nem criar um passo de desfazer.
     pub fn rollback(&mut self, before: Self) {
         if !self.same_revision(&before.rope) {
             self.restore(before.snapshot(), MutationOrigin::Rollback);
@@ -438,8 +451,8 @@ impl DocumentBuffer {
         at > 0 && self.rope.get_char(at) == Some('\n') && self.rope.char(at - 1) == '\r'
     }
 
-    /// The only write to the live rope. Callers own undo grouping and any
-    /// selection policy other than placing the caret after the replacement.
+    /// A única escrita na corda viva. Quem chama cuida dos grupos de desfazer e de
+    /// qualquer regra de seleção além de pôr o cursor depois do texto novo.
     fn apply_edit(
         &mut self,
         mut range: Range<usize>,
@@ -447,8 +460,8 @@ impl DocumentBuffer {
         origin: MutationOrigin,
     ) {
         assert!(range.start <= range.end && range.end <= self.len());
-        // A caret inside CRLF belongs before it. A deletion touching either
-        // half consumes both so the file and LF transaction cannot diverge.
+        // Um cursor dentro de um CRLF fica antes dele. Uma exclusão que toca uma metade
+        // leva as duas, para o arquivo e a transação em LF não divergirem.
         if self.splits_crlf(range.end) {
             if range.is_empty() {
                 range.end -= 1;
@@ -466,7 +479,8 @@ impl DocumentBuffer {
             }
             (self.revision, self.len())
         };
-        // Avoid building a document-wide offset map when there is no subscriber.
+        // Não monta o mapa de posições do documento inteiro quando ninguém está
+        // ouvindo.
         let publish = self.binding.0.is_some()
             && !matches!(
                 origin,
@@ -542,8 +556,8 @@ impl DocumentBuffer {
         if let Some(mut span) = transaction {
             let mut text = self.rope.slice(range.start..self.cursor).to_string();
             if range.start == 0 {
-                // A leading BOM is outside source coordinates. If a splice
-                // exposes or displaces it, include that scalar in the change.
+                // Um BOM no começo está fora das coordenadas do texto. Se uma edição o expõe ou
+                // desloca, ele entra na mudança.
                 if self.rope.get_char(self.cursor) == Some('\u{feff}') {
                     span.end += usize::from(range.end != 0);
                     text.push('\u{feff}');
@@ -562,7 +576,7 @@ impl DocumentBuffer {
         }
     }
 
-    /// Join an existing undo group (typing, mirrored fields, indentation).
+    /// Junta-se a um grupo de desfazer que já existe (digitação, espelhos, recuo).
     pub fn edit(&mut self, range: Range<usize>, text: &str) {
         self.apply_edit(range, Replacement::Text(text), MutationOrigin::LocalUser);
     }
@@ -578,8 +592,8 @@ impl DocumentBuffer {
         self.review_snapshot = self.dirty;
     }
 
-    /// History has already persisted the exact blob. Watchers likewise supply
-    /// disk text, so both must adopt its EOL and reset the saved baseline.
+    /// O histórico já gravou o conteúdo exato, e quem observa também traz o texto do
+    /// disco. Os dois adotam o fim de linha dele e passam a ser o que está salvo.
     fn load_disk_text(&mut self, text: &str, origin: MutationOrigin, cursor: usize) {
         self.line_ending = LineEnding::detect(text).unwrap_or(self.line_ending);
         self.apply_edit(
@@ -598,8 +612,8 @@ impl DocumentBuffer {
         self.move_to(cursor, false);
     }
 
-    /// Follows a file that another program changed. Undo brings back the text
-    /// from before: it may have been written here a moment ago.
+    /// Segue um arquivo que outro programa mudou. Desfazer traz o texto de antes: ele
+    /// pode ter sido escrito aqui há um instante.
     pub fn reload_external(&mut self, text: &str) -> bool {
         if self.dirty || self.rope == text {
             return false;
@@ -739,8 +753,8 @@ impl DocumentBuffer {
         let word = config.undo_grouping == crate::config::UndoGrouping::Smart
             && text.chars().count() == 1
             && text.chars().all(|c| c.is_alphanumeric() || c == '_');
-        // Replacing a selection starts a new undo step. Let the rest of
-        // that word join it, keeping ordinary Vim insertion per character.
+        // Trocar uma seleção começa um passo novo de desfazer. O resto da palavra se
+        // junta a ele, e a inserção comum do Vim continua letra a letra.
         let replacing = !self.selected().is_empty();
         let now = std::time::Instant::now();
         let join = word
@@ -843,7 +857,7 @@ impl DocumentBuffer {
             "[" | "]" => ("[", "]"),
             "{" | "}" => ("{", "}"),
             "$" => ("$", "$"),
-            // Over a selection these are marks, not letters.
+            // Sobre uma seleção, estas são marcas, e não letras.
             "*" | "_" | "`" if !self.is_latex() => (typed, typed),
             _ => return false,
         };
@@ -901,7 +915,7 @@ impl DocumentBuffer {
         };
         let (a, b) = self.selected_lines();
         let is_blank = |i| self.rope.line(i).chars().all(char::is_whitespace);
-        // Blank lines stay blank, unless there is nothing else.
+        // As linhas em branco continuam em branco, a não ser que não haja mais nada.
         let lines: Vec<usize> = (a..=b).filter(|&i| a == b || !is_blank(i)).collect();
         let remove = lines
             .iter()
@@ -989,7 +1003,7 @@ impl DocumentBuffer {
         self.cursor = cursor.saturating_add_signed(shift).min(self.len());
         self.selection = anchor.map(|p| p.saturating_add_signed(shift).min(self.len()));
     }
-    /// Copies the lines of the selection below themselves and goes there.
+    /// Copia as linhas da seleção para baixo delas e vai para lá.
     pub fn duplicate_lines(&mut self) {
         let (a, b) = self.selected_lines();
         let end = self.line_end(b);
@@ -1005,7 +1019,7 @@ impl DocumentBuffer {
         let (a, b) = self.selected_lines();
         let mut range = self.line_range(a).start..self.line_range(b).end;
         if b + 1 == self.rope.len_lines() && a > 0 {
-            // The last line takes the break before it.
+            // A última linha leva a quebra que vem antes dela.
             range.start = self.line_end(a - 1);
         }
         self.replace(range, "");
@@ -1046,7 +1060,7 @@ impl DocumentBuffer {
             && !code().iter().any(|lines| lines.contains(&line))
         {
             if item.is_empty() {
-                // Enter on an item without text ends the list.
+                // Enter em um item sem texto termina a lista.
                 let start = self.rope.line_to_char(line);
                 self.replace(start..range.end, "");
                 return;
@@ -1062,7 +1076,7 @@ impl DocumentBuffer {
             state.advance(&prefix);
             let after = state.depth("");
             if state.nesting.last().is_some_and(is_list) {
-                // Keep the actual row indentation, including tabs and custom list spacing.
+                // Mantém o recuo da linha como é, com tabulações e espaços próprios da lista.
                 if list_item {
                     indent.push_str(r"\item ");
                 }

@@ -99,7 +99,7 @@ impl Texterm {
         }
     }
 
-    /// The viewer beside the text.
+    /// O leitor ao lado do texto.
     pub(super) fn pdf_pane(&mut self, ui: &mut Ui, row_height: f32) -> Rect {
         let resizing = self.split_drag.is_some()
             || self.resize_until.is_some()
@@ -145,15 +145,15 @@ impl Texterm {
     }
 }
 
-/// What the viewer shows, wherever it is.
+/// O que o leitor mostra, esteja onde estiver.
 #[derive(Clone, PartialEq)]
 pub(super) struct Scene {
     main: Option<PathBuf>,
-    /// The PDF of `main` on screen: of the last build, or beside it.
+    /// O PDF de `main` na tela: o da última compilação, ou o que está ao lado dele.
     built: Option<PathBuf>,
-    /// The PDF of the first tab.
+    /// O PDF da primeira aba.
     compiled: Option<PathBuf>,
-    /// What the session says about the compiled PDF.
+    /// O que a sessão diz do PDF compilado.
     overlay: Option<String>,
     row_height: f32,
 }
@@ -164,7 +164,7 @@ impl Scene {
         name.to_string_lossy().into_owned()
     }
 
-    /// Where the pages are, or `None` when the last tab was closed.
+    /// Onde estão as páginas, ou `None` quando a última aba foi fechada.
     #[expect(
         clippy::too_many_arguments,
         reason = "Drawn by two windows that keep them apart"

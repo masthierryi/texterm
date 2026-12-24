@@ -8,8 +8,8 @@ use super::*;
 use crate::sounds::Sound;
 
 impl Texterm {
-    /// The format of the document on the screen. A file of settings has none,
-    /// so there the open document counts.
+    /// O formato do documento que está na tela. Um arquivo de configuração não tem um;
+    /// nele vale o do documento aberto.
     pub(super) fn format(&self) -> Format {
         let active = self.active();
         if active.kind == BufferKind::Document {
@@ -19,12 +19,12 @@ impl Texterm {
         }
     }
 
-    /// Whether the text is drawn by the fast mode now.
+    /// Se o texto é desenhado agora pelo modo Fast.
     pub(super) fn is_fast(&self) -> bool {
         self.config.inline_preview && self.format().has_fast_mode()
     }
 
-    /// The settings as the bars show them: no fast mode where there is none.
+    /// As configurações como as barras as mostram: sem modo Fast onde não há um.
     pub(super) fn shown_config(&self) -> Config {
         Config {
             inline_preview: self.is_fast(),
@@ -32,7 +32,7 @@ impl Texterm {
         }
     }
 
-    /// Compiles in the way chosen in the menu, which stays for the next time.
+    /// Compila do jeito escolhido no menu, que fica para a próxima vez.
     pub(super) fn build_as(&mut self, ctx: &Context, way: ui::status_bar::Way) {
         use ui::status_bar::Way;
         let mut config = self.config.clone();
@@ -61,8 +61,8 @@ impl Texterm {
                 return;
             }
         }
-        // Named buffers are compiled from disk. Only an untitled document
-        // requires an explicit Save As dialog before it can be built.
+        // Um documento com nome é compilado a partir do disco. Só um sem nome pede para
+        // ser salvo antes.
         if self.buffers[0].path.is_none() && !self.write_buffer(0, true) {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
@@ -78,12 +78,12 @@ impl Texterm {
         self.run_recipe(ctx, path, mode, recipe, false);
     }
 
-    /// Writes every edited file of the project before compiling it. `false`
-    /// when one of them needs an answer first.
+    /// Grava todos os arquivos editados do projeto antes de compilar. `false` quando um
+    /// deles precisa de uma resposta antes.
     fn save_all(&mut self) -> bool {
         for index in 0..self.buffers.len() {
             let buffer = &self.buffers[index];
-            // The host of a session writes the shared files by itself.
+            // Quem hospeda uma sessão grava sozinho os arquivos dela.
             let is_mine = buffer
                 .path
                 .as_deref()
@@ -199,7 +199,7 @@ impl Texterm {
         self.build_summary.clear();
         let is_latex = Format::of(&path) == Format::Latex;
         if let Some(name) = recipe.filter(|_| is_latex) {
-            // Picking a recipe also makes it the one of the next runs.
+            // Escolher uma receita também a faz valer nas próximas vezes.
             let mut config = self.config.clone();
             config.choose_recipe(&name);
             if let Some(draft) = &mut self.settings {
@@ -398,7 +398,7 @@ impl Texterm {
         }
     }
 
-    /// Rebuilds the list of problems only when one of its sources changed.
+    /// Refaz a lista de problemas só quando uma das origens dela mudou.
     pub(super) fn collect_issues(&mut self) {
         let revision = (self.analyzer.revision, self.live.revision);
         if self.issues_revision == revision

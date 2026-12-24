@@ -31,7 +31,7 @@ const FORMATS: [(&str, Format); 3] = [
     ("md", Format::Markdown),
 ];
 
-/// A snippet as the cheatsheet explains it.
+/// Um snippet como a folha o explica.
 pub struct Reference<'a> {
     pub format: Format,
     pub typed: String,

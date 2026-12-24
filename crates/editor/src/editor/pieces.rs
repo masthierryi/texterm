@@ -5,7 +5,7 @@
 use crate::{config::Config, format::Format, i18n::Strings};
 use std::{ops::Range, path::Path};
 
-/// A figure, with where its parts are, in characters.
+/// Uma figura, com o lugar das partes dela, em caracteres.
 pub struct FigureCode {
     pub text: String,
     pub path: Range<usize>,
@@ -14,7 +14,7 @@ pub struct FigureCode {
     pub label: Option<Range<usize>>,
 }
 
-/// `0.5` of the line is `50%` in Typst and in Markdown. A length stays.
+/// `0.5` da linha é `50%` no Typst e no Markdown. Uma medida fica como é.
 fn width_for(format: Format, width: &str) -> String {
     match width.trim().parse::<f32>() {
         Ok(part) if format != Format::Latex => format!("{}%", (part * 100.).round()),
@@ -22,7 +22,7 @@ fn width_for(format: Format, width: &str) -> String {
     }
 }
 
-/// Letters that a label may have in every format.
+/// As letras que um rótulo pode ter em todos os formatos.
 pub fn label_for(name: &str) -> String {
     name.chars()
         .map(|c| {
@@ -42,7 +42,7 @@ pub fn figure(format: Format, path: &str, c: &Config, s: &Strings) -> FigureCode
     let tab = " ".repeat(c.indent_width);
     let (has_caption, has_label) = (c.image_include_caption, c.image_include_label);
     let when = |on: bool, text: &str| if on { text.to_owned() } else { String::new() };
-    // «names» are the parts that the person edits.
+    // «nomes» são as partes que a pessoa edita.
     let plan = match format {
         Format::Typst => {
             let caption = when(has_caption, &format!("{tab}caption: [«caption»],\n"));
@@ -98,7 +98,7 @@ pub fn figure(format: Format, path: &str, c: &Config, s: &Strings) -> FigureCode
     code
 }
 
-/// The picture alone, with no caption around it.
+/// Só a imagem, sem legenda em volta.
 pub fn picture(format: Format, path: &str, c: &Config) -> String {
     let width = width_for(format, &c.image_default_width);
     match format {
@@ -109,8 +109,8 @@ pub fn picture(format: Format, path: &str, c: &Config) -> String {
     }
 }
 
-/// Brings in another document of the project, or its references. `None` for a
-/// file that the format cannot read.
+/// Traz outro documento do projeto, ou as referências dele. `None` para um arquivo que
+/// o formato não lê.
 pub fn include(format: Format, path: &str) -> Option<String> {
     let file = Path::new(path);
     let is_references = file
@@ -136,8 +136,8 @@ pub fn include(format: Format, path: &str) -> Option<String> {
     })
 }
 
-/// Cites `key`. Inside a list of keys, `before` being what the line has up to
-/// the cursor, only the key is added.
+/// Cita `key`. Dentro de uma lista de chaves, sendo `before` o que a linha tem até o
+/// cursor, só a chave é acrescentada.
 pub fn citation(format: Format, key: &str, before: &str) -> String {
     let open = match format {
         Format::Latex => before

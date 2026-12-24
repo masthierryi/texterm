@@ -19,7 +19,7 @@ use crate::{
     modules::{Module, Modules},
 };
 
-/// The windows of the Insert menu.
+/// As janelas do menu Inserir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Symbols,
@@ -130,7 +130,7 @@ pub enum Action {
     Cheatsheets,
 }
 
-/// Everything that makes sense to run by name.
+/// Tudo o que faz sentido rodar pelo nome.
 pub const COMMANDS: &[Action] = &[
     Action::Compile,
     Action::DraftRun,
@@ -365,8 +365,8 @@ impl Action {
         self.module().is_none_or(|module| modules.has(module))
     }
 
-    /// Whether it does anything in a document of this format. Menus and
-    /// buttons show the others disabled.
+    /// Se faz algo em um documento deste formato. Os menus e os botões mostram os
+    /// outros apagados.
     pub fn fits(self, format: Format) -> bool {
         match self {
             Self::Compile
@@ -390,7 +390,7 @@ impl Action {
         }
     }
 
-    /// Why it is disabled.
+    /// Por que está apagado.
     pub fn misfit(self, format: Format) -> String {
         use crate::i18n::tr;
         if format == Format::Typst && self == Self::TogglePreview {
@@ -500,7 +500,7 @@ pub(super) fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
 }
 
 thread_local! {
-    /// The last line copied without a selection.
+    /// A última linha copiada sem seleção.
     static COPIED_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -508,7 +508,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
     match event {
         Event::Text(text) => buffer.type_text(text, config),
         Event::Paste(text) if COPIED_LINE.with_borrow(|line| line == text) => {
-            // A line copied whole goes above this one, not into its middle.
+            // Uma linha copiada inteira entra acima desta, e não no meio dela.
             let (cursor, line) = (buffer.cursor, buffer.line());
             let start = buffer.rope().line_to_char(line);
             buffer.replace(start..start, text);
@@ -578,7 +578,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
                 Key::ArrowUp => buffer.vertical(-1, extend),
                 Key::ArrowDown => buffer.vertical(1, extend),
                 Key::Home if !control => {
-                    // First to the text of the line, then to its margin.
+                    // Primeiro ao texto da linha, depois à margem.
                     let line = buffer.line_range(buffer.line());
                     let indent = buffer.rope().slice(line.clone()).chars();
                     let indent = indent.take_while(|c| matches!(c, ' ' | '\t')).count();
@@ -666,7 +666,7 @@ pub(super) fn word_class(character: char) -> u8 {
     }
 }
 
-/// The word a double click is on. Between a word and a space, the word.
+/// A palavra em que está um duplo clique. Entre uma palavra e um espaço, a palavra.
 pub fn word_around(buffer: &DocumentBuffer, position: usize) -> Range<usize> {
     let class = |i: usize| buffer.rope().get_char(i).map_or(0, word_class);
     let mut start = position.min(buffer.len());
@@ -760,7 +760,7 @@ pub fn format(
         .and_then(std::path::Path::extension)
         .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
     if action == Action::SmartIndent && is_bibliography {
-        // A `.bib` file is tidied whole: fields aligned and in the usual order.
+        // Um arquivo `.bib` é arrumado inteiro: campos alinhados e na ordem de costume.
         let text = buffer.rope().to_string().replace("\r\n", "\n");
         let tidy = crate::bibtex::format(&text);
         if tidy != text {
@@ -1025,7 +1025,7 @@ mod tests {
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("dw".into()), &mut b, &config);
         assert_eq!(changes.try_recv().unwrap().0, LocalUser);
-        // This keymap has no dot-repeat binding. Command text is separate.
+        // Este teclado não repete com o ponto. O texto dos comandos é à parte.
         vim.handle(&Event::Text(".:w".into()), &mut b, &config);
         assert!(matches!(vim.submit(&mut b), Outcome::Action(Action::Save)));
         assert!(changes.try_recv().is_err());

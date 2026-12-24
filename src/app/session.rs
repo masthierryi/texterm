@@ -194,8 +194,8 @@ impl Texterm {
             return;
         }
         if let Some(original) = self.collaboration.take_reopen() {
-            // Only shared documents belong to the server flush. Carry other drafts
-            // across the copy-to-original project switch without writing them.
+            // Só os documentos compartilhados são do servidor. Os outros rascunhos
+            // passam pela troca da cópia para o original sem serem gravados.
             let mut drafts = Vec::new();
             if self.sync_after_copy.is_some() {
                 for b in &mut self.buffers {
@@ -250,8 +250,8 @@ impl Texterm {
             }
             let entered = root.is_some_and(|p| self.collaboration.is_copy(p));
             if entered && !std::mem::take(&mut self.discard_on_stop) {
-                // Drain queued Yrs state first. Wait for a SAVE acknowledgement
-                // for each open replica before shutting down its transport.
+                // Primeiro esvazia o que o Yrs tem na fila. Espera a confirmação de SAVE de
+                // cada réplica aberta antes de fechar a conexão dela.
                 self.collaboration
                     .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
                 for index in 0..self.buffers.len() {
@@ -317,7 +317,8 @@ impl Texterm {
             "Recovered {count} file{plural} from the isolated session"
         ));
         for relative in recovered.sources {
-            // Revalidate after any unsaved-buffer prompt. Never follow a replacement link.
+            // Confere de novo depois de qualquer pergunta sobre texto não salvo. Nunca
+            // segue um link posto no lugar.
             if let Ok(path) = crate::files::paths::confined_path(&root, &relative)
                 && path.is_file()
                 && self.tex_buffer_index(&path).is_none()
@@ -360,7 +361,7 @@ impl Texterm {
         ctx.request_repaint();
     }
 
-    /// Applies what the collaboration session sent.
+    /// Aplica o que a sessão mandou.
     pub(super) fn poll_session(&mut self, ctx: &Context) {
         if !self.config.has(Module::Collab) {
             self.collaboration.stop();
@@ -384,8 +385,7 @@ impl Texterm {
         if let Some(path) = file {
             self.project_request(Request::Open(path));
         }
-        // The server is up: the settings are done, and the conversation holds
-        // the invite.
+        // O servidor está de pé: as configurações acabaram, e a conversa tem o convite.
         self.server_starting &= self.collaboration.running();
         if self.server_starting && self.collaboration.invite().is_some() {
             self.server_starting = false;

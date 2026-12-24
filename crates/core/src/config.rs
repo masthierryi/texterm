@@ -348,18 +348,18 @@ pub struct Config {
     pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
-    /// `single`, or `system` to follow its light and dark modes.
+    /// `single`, ou `system` para seguir o claro e o escuro dele.
     pub theme_mode: String,
     pub theme_light: String,
     pub theme_dark: String,
     pub relative_line_numbers: bool,
     pub ui_style: String,
-    /// Per-style options (saved in `styles/<id>.toml`, mirrored here at runtime).
+    /// As opções de cada estilo: gravadas em `styles/<id>.toml` e copiadas aqui.
     pub padding_border: bool,
-    /// Keep the window controls visible instead of revealing them on hover.
+    /// Os botões da janela sempre à vista, e não só com o ponteiro perto.
     pub pin_window_controls: bool,
     pub panel_elevation: f32,
-    /// Unsaved option sets of styles the Settings draft switched away from.
+    /// As opções não salvas dos estilos por que o rascunho já passou.
     #[serde(skip)]
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
@@ -376,7 +376,7 @@ pub struct Config {
     pub enable_viewer_tabs: bool,
     pub hide_build_files: bool,
     pub image_default_dir: String,
-    /// A dropped image comes inside a figure, with caption and label.
+    /// Uma imagem solta entra em uma figura, com legenda e rótulo.
     pub image_drop_figure: bool,
     pub image_placement: String,
     pub image_default_width: String,
@@ -415,9 +415,9 @@ pub struct Config {
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
-    /// Interface font; empty means the active interface style's default.
+    /// A fonte da interface; vazio é a do estilo em uso.
     pub interface_font: String,
-    /// Project tree icons: `match`, `vector`, `ascii` or `symbols`.
+    /// Os ícones da árvore: `match`, `vector`, `ascii` ou `symbols`.
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
@@ -463,7 +463,7 @@ pub struct Config {
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
     pub synctex_focus_pdf: bool,
-    /// The mark of a jump, in the text and in the PDF.
+    /// A marca de um salto, no texto e no PDF.
     pub synctex_color: [u8; 4],
     pub pdf_scrollbar: String,
     pub pdf_invert_colors: bool,
@@ -694,7 +694,7 @@ impl Config {
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
         config.page_columns = config.page_columns.clamp(40, 200);
-        // An unknown choice becomes the first one.
+        // Uma escolha desconhecida vira a primeira.
         for (value, choices) in [
             (
                 &mut config.window_controls_style,
@@ -719,7 +719,7 @@ impl Config {
                 *value = choices[0].into();
             }
         }
-        // A value that is not a number falls back to the last column.
+        // Um valor que não é número volta ao da última coluna.
         for (value, range, fallback) in [
             (&mut config.backdrop_noise, 0.0..=1., 0.),
             (&mut config.cursor_width, 1.0..=8., 2.),
@@ -763,7 +763,7 @@ impl Config {
             .or_else(|| self.recipes.iter().find(|r| r.name == LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
-    /// Runs with this recipe from now on.
+    /// Roda com esta receita daqui em diante.
     pub fn choose_recipe(&mut self, name: &str) {
         if self.active_recipe == "last_used" && name != AUTO_RECIPE {
             self.last_used_recipe = name.into();
@@ -771,7 +771,7 @@ impl Config {
             self.active_recipe = name.into();
         }
     }
-    /// What the run button says it will use.
+    /// O que o botão de compilar diz que vai usar.
     pub fn recipe_label(&self) -> &str {
         if self.active_recipe == AUTO_RECIPE {
             crate::i18n::tr("Automatic")

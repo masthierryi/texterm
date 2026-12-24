@@ -17,7 +17,7 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
-/// A problem found while typing or by the compiler.
+/// Um problema achado ao digitar ou pelo compilador.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub path: Option<PathBuf>,
@@ -96,7 +96,7 @@ impl Diagnostic {
 type Span = Range<usize>;
 #[derive(Default)]
 pub struct Analyzer {
-    /// Grows whenever the issues may have changed.
+    /// Cresce sempre que os problemas podem ter mudado.
     pub revision: u64,
     source: Option<ropey::Rope>,
     due: Option<Instant>,
@@ -150,8 +150,9 @@ impl Analyzer {
         let text = b.rope().to_string();
         let mut environments: Vec<(&str, Span)> = Vec::new();
         let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
-        // Resume tokenization *after* each literal. Filtering captures from a
-        // whole-document iterator lets '%' inside \verb consume the real close.
+        // Continua a leitura *depois* de cada trecho literal. Filtrar as capturas do
+        // documento inteiro deixaria um '%' dentro de \verb engolir o fechamento
+        // verdadeiro.
         let mut cursor = 0;
         while let Some(cap) = TOKENS.captures_at(&text, cursor) {
             let m = cap.get(0).unwrap();

@@ -1,12 +1,13 @@
-//! Finds programs that other people install: Pandoc, Typst and PDF engines.
-//! A program that opened before the installer finished has an old PATH, and a
-//! Mac app never gets the one of the terminal, so the usual folders count too.
+//! Acha os programas que a pessoa instala: Pandoc, Typst e motores de PDF.
+//!
+//! Um programa aberto antes de o instalador terminar tem o PATH antigo, e no Mac um
+//! aplicativo nunca recebe o do terminal; por isso as pastas de costume também contam.
 use std::{
     env,
     path::{Path, PathBuf},
 };
 
-/// `chosen` is what Settings says: a program, its folder, or nothing.
+/// `chosen` é o que as configurações dizem: um programa, a pasta dele ou nada.
 pub fn find(name: &str, chosen: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", env::consts::EXE_SUFFIX);
     let chosen = chosen.trim();
@@ -49,7 +50,8 @@ fn usual_folders(name: &str) -> Vec<PathBuf> {
         }
     };
     if cfg!(windows) {
-        // Pandoc installs for one person or for all; the others are package managers.
+        // O Pandoc se instala para um ou para todos; os outros são gerenciadores de
+        // pacotes.
         add("LOCALAPPDATA", &["Pandoc", "Microsoft\\WinGet\\Links"]);
         add("LOCALAPPDATA", &["Programs", "Programs\\Typst"]);
         for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
@@ -72,7 +74,7 @@ fn usual_folders(name: &str) -> Vec<PathBuf> {
     folders
 }
 
-/// The PATH that Windows gives to programs opened from now on.
+/// O PATH que o Windows dá aos programas abertos daqui em diante.
 #[cfg(windows)]
 fn new_path() -> Vec<PathBuf> {
     use std::os::windows::process::CommandExt;
@@ -95,7 +97,7 @@ fn new_path() -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// Reads `    Path    REG_EXPAND_SZ    %USERPROFILE%\bin;C:\b`.
+/// Lê `    Path    REG_EXPAND_SZ    %USERPROFILE%\bin;C:\b`.
 #[cfg(any(windows, test))]
 fn registry_folders(text: &str, variable: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let value = text.lines().find_map(|line| {

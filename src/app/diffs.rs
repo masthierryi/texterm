@@ -8,7 +8,7 @@ use crate::integrations::git::{Comparison, Job, Visit};
 use ui::diff_view::{Action as DiffAction, Source};
 
 impl Texterm {
-    /// Opens the unsaved text of a buffer against its file.
+    /// Abre o texto não salvo de um documento contra o arquivo dele.
     pub(super) fn compare_with_disk(&mut self, index: usize) {
         let buffer = &self.buffers[index];
         let Some(path) = buffer.path.clone() else {
@@ -19,7 +19,7 @@ impl Texterm {
             Err(e) => return self.report(&self.strings.open_error.clone(), &e.to_string()),
         };
         let name = path.to_string_lossy();
-        // The source tells one state of the file from another.
+        // A origem distingue um estado do arquivo de outro.
         let source = format!("disk {}", crate::files::sha256_hex(&disk));
         let document = crate::diff::DiffDocument::disk(
             &name,
@@ -33,7 +33,7 @@ impl Texterm {
         self.diffs.open(document, Source::Disk);
     }
 
-    /// Writes what was agreed on in a comparison with the disk.
+    /// Grava o que se combinou em uma comparação com o disco.
     pub(super) fn join_with_disk(&mut self, view: usize) {
         let document = &self.diffs.views[view].document;
         let path = PathBuf::from(&document.relative_path);
@@ -50,7 +50,7 @@ impl Texterm {
         };
         let source = format!("disk {}", crate::files::sha256_hex(disk.as_bytes()));
         if source != document.source_ref {
-            // It changed once more while the comparison was open.
+            // Mudou mais uma vez enquanto a comparação estava aberta.
             self.compare_with_disk(index);
             self.notices = Some("The file changed again. Here is the new comparison.".into());
             return;

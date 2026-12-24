@@ -13,11 +13,11 @@ use std::ops::Range;
 pub struct Entry {
     pub kind: String,
     pub key: String,
-    /// Name in lower case and value without its outer braces or quotes.
+    /// O nome em minúsculas e o valor sem as chaves ou aspas de fora.
     pub fields: Vec<(String, String)>,
-    /// Bytes of the whole entry in the text it was read from.
+    /// Os bytes da entrada inteira no texto de onde foi lida.
     pub span: Range<usize>,
-    /// Joined strings such as `jan # "~1"` must be written back as they were.
+    /// Valores emendados, como `jan # "~1"`, precisam voltar como eram.
     raw: Vec<String>,
 }
 
@@ -42,7 +42,7 @@ impl Entry {
         found.map_or("", |(_, value)| value)
     }
 
-    /// `Souza, Costa (2024). Marés`: one line to recognize the entry by.
+    /// `Souza, Costa (2024). Marés`: uma linha para reconhecer a entrada.
     pub fn summary(&self) -> String {
         let people = [self.field("author"), self.field("editor")];
         let people = people.into_iter().find(|p| !p.is_empty()).unwrap_or("");
@@ -67,7 +67,7 @@ impl Entry {
         }
     }
 
-    /// Fields in the usual order, one per line, aligned.
+    /// Os campos na ordem de costume, um por linha, alinhados.
     pub fn format(&self) -> String {
         const ORDER: &[&str] = &[
             "author",
@@ -111,7 +111,7 @@ impl Entry {
         text + "}"
     }
 
-    /// The same work, even when the keys differ.
+    /// A mesma obra, ainda que as chaves sejam outras.
     pub fn is_same_work(&self, other: &Self) -> bool {
         let doi = |e: &Self| {
             fold(e.field("doi"))
@@ -141,7 +141,7 @@ fn last_name(person: &str) -> String {
     }
 }
 
-/// `souza2024mares`: author, year and first long word of the title.
+/// `souza2024mares`: autor, ano e a primeira palavra longa do título.
 pub fn suggest_key(authors: &str, year: &str, title: &str) -> String {
     let word = |text: &str| -> String {
         fold(text)
@@ -164,7 +164,7 @@ pub fn suggest_key(authors: &str, year: &str, title: &str) -> String {
     }
 }
 
-/// Text without braces and with accents decoded.
+/// O texto sem chaves e com os acentos decodificados.
 fn plain(value: &str) -> String {
     let chars: Vec<char> = value.chars().collect();
     let mut text = String::new();
@@ -185,7 +185,7 @@ fn plain(value: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The end of a value that starts at `at`, right before `,` or the closing brace.
+/// O fim do valor que começa em `at`, logo antes da `,` ou da chave que fecha.
 fn value_end(bytes: &[u8], mut at: usize) -> Option<usize> {
     let (mut depth, mut quoted) = (0usize, false);
     while let Some(byte) = bytes.get(at) {
@@ -202,7 +202,7 @@ fn value_end(bytes: &[u8], mut at: usize) -> Option<usize> {
     None
 }
 
-/// Every complete entry. `@comment`, `@string` and `@preamble` are left out.
+/// Toda entrada completa. `@comment`, `@string` e `@preamble` ficam de fora.
 pub fn parse(text: &str) -> Vec<Entry> {
     let bytes = text.as_bytes();
     let mut entries = Vec::new();
@@ -263,7 +263,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
     entries
 }
 
-/// Tidies the entries and leaves everything between them alone.
+/// Arruma as entradas e não toca no que há entre elas.
 pub fn format(text: &str) -> String {
     let mut result = String::new();
     let mut last = 0;

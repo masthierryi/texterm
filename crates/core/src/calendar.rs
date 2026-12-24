@@ -29,7 +29,7 @@ pub fn today() -> String {
     date(now() / 86400)
 }
 
-/// Year, month and day, as in `2000-02-29`.
+/// Ano, mês e dia, como em `2000-02-29`.
 pub fn date(days: u64) -> String {
     let z = days + 719468;
     let era = z / 146097;

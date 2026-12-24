@@ -33,7 +33,7 @@ pub enum Trigger {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Snapshot {
     pub id: u64,
-    /// Milliseconds since the Unix epoch.
+    /// Milissegundos desde 1970.
     pub timestamp: u64,
     pub trigger: Trigger,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,8 +45,9 @@ pub struct Snapshot {
 use crate::files::sha256_hex;
 
 impl Snapshot {
-    // BTreeMap order, length-prefixed UTF-8 paths and fixed-width hashes of raw bytes.
-    // Deriving this from the manifest works for old snapshots without reading blobs.
+    // Na ordem do BTreeMap, caminhos em UTF-8 com o tamanho na frente e resumos de
+    // largura fixa. Como sai do manifesto, serve às versões antigas sem ler os
+    // conteúdos.
     fn aggregate(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         for (name, hash) in &self.files {
@@ -130,7 +131,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    // Explicitly reopening the same folder also starts a new session.
+    // Reabrir a mesma pasta de propósito também começa uma sessão nova.
     pub fn reset_project(&mut self) {
         self.active = None;
     }
@@ -237,15 +238,15 @@ impl History {
             true,
             usize::MAX,
         )?;
-        // A previously stored blob may have been damaged since its first capture.
+        // Um conteúdo guardado pode ter se estragado desde a primeira vez.
         for name in saved.files.keys() {
             self.contents(&saved, name)?;
         }
         Ok(())
     }
 
-    /// Keep the ordinary timeline text-only. Preserve assets and sources
-    /// outside its size/type filters alongside the pre-merge snapshot.
+    /// A linha do tempo comum só tem texto. As figuras e o que passa dos filtros de
+    /// tamanho e tipo ficam junto da versão de antes da junção.
     pub fn before_session_merge(&self, originals: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
         let saved = self.snapshot(
             Trigger::PreRestore,
@@ -260,7 +261,7 @@ impl History {
                 }
             } else {
                 self.path(name)?;
-                // A repeated text snapshot may still have different excluded assets.
+                // Uma versão com o mesmo texto ainda pode ter outras figuras de fora.
                 let mut path = extra.join(name);
                 if path.try_exists()? && fs::read(&path)? != *bytes {
                     path = extra.join(sha256_hex(bytes)).join(name);
@@ -297,7 +298,7 @@ impl History {
     fn writer_lock(&self) -> io::Result<File> {
         let blobs = self.dir.join("blobs");
         fs::create_dir_all(&blobs)?;
-        // Serialize writers across windows even when the manifest is replaced.
+        // Uma janela por vez grava, mesmo com o manifesto sendo trocado.
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -465,7 +466,8 @@ impl History {
             }
             changed |= backup.append(&mut manifest, true);
         }
-        // An existing content-addressed blob can be corrupt even after a successful capture.
+        // Um conteúdo que já existe pode estar estragado mesmo depois de gravado com
+        // sucesso.
         for (name, _, _) in &planned {
             for saved in &manifest[disk_index..] {
                 if saved.files.contains_key(*name) {
@@ -533,7 +535,7 @@ impl History {
             false
         });
         self.publish(&manifest)?;
-        // Publish the manifest first, keeping the writer lock through garbage collection.
+        // Publica o manifesto primeiro e mantém a trava até o fim da limpeza.
         let live: HashSet<_> = manifest
             .iter()
             .flat_map(|s| s.files.values().map(String::as_str))

@@ -90,7 +90,7 @@ fn directory(name: &str) -> bool {
         )
 }
 
-/// Names that may be shared. For a PDF the folder also has a say: see
+/// Os nomes que podem ser compartilhados. Em um PDF a pasta também conta: veja
 /// `Boundary::file`.
 pub fn allowed(relative: &str, rc: bool) -> bool {
     let lower = relative.to_lowercase();
@@ -134,7 +134,7 @@ pub fn allowed(relative: &str, rc: bool) -> bool {
     }
 }
 
-/// Folders whose PDFs are figures, whoever uses them.
+/// Pastas cujos PDFs são figuras, use quem usar.
 fn is_figure_folder(name: &str) -> bool {
     matches!(
         name,
@@ -151,7 +151,7 @@ fn is_figure_folder(name: &str) -> bool {
     )
 }
 
-/// The PDFs that the documents of a folder include, and when they were read.
+/// Os PDFs que os documentos de uma pasta incluem, e quando foram lidos.
 type Figures = Option<(std::time::Instant, std::collections::HashSet<String>)>;
 
 pub struct Boundary {
@@ -193,8 +193,8 @@ impl Boundary {
         }
     }
 
-    /// A PDF is shared when it is a figure of the work: it is in a folder of
-    /// figures, or some document includes it. Others stay private.
+    /// Um PDF é compartilhado quando é uma figura do trabalho: está em uma pasta de
+    /// figuras, ou algum documento o inclui. Os outros ficam privados.
     fn is_figure(&self, relative: &Path) -> io::Result<bool> {
         let mut folders = relative.parent().into_iter().flatten();
         if folders.any(|name| is_figure_folder(&name.to_string_lossy().to_lowercase())) {
@@ -214,7 +214,7 @@ impl Boundary {
         Ok(is_known)
     }
 
-    /// What `\\includegraphics` and `\\includepdf` name in every document.
+    /// O que `\\includegraphics` e `\\includepdf` citam em cada documento.
     fn included_pdfs(&self) -> std::collections::HashSet<String> {
         static INCLUDED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
             regex::Regex::new(concat!(
@@ -275,8 +275,8 @@ impl Boundary {
 
     fn resolve(&self, relative: &Path) -> io::Result<PathBuf> {
         let path = paths::confined_path(&self.root, relative)?;
-        // Reject alternate filesystem spellings (including Windows short
-        // names) that resolve to a different path than the one checked.
+        // Recusa outras grafias do sistema (como os nomes curtos do Windows) que levam
+        // a um caminho diferente do conferido.
         let expected = self.root.join(relative.components().collect::<PathBuf>());
         if path != expected || self.excluded.iter().any(|dir| path.starts_with(dir)) {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -315,7 +315,7 @@ impl Boundary {
         Ok(path)
     }
 
-    // Check every directory level, including names not currently shared.
+    // Confere cada nível de pasta, também os nomes que não são compartilhados.
     pub fn destination(&self, relative: &Path) -> io::Result<PathBuf> {
         let path = self.file(relative)?;
         let mut parent = self.root.clone();
@@ -336,8 +336,8 @@ impl Boundary {
         self.scan_with_exclusions(|_, _| {})
     }
 
-    /// Report skipped regular files without traversing excluded directories,
-    /// links, metadata or app data. The same scan decides what can be shared.
+    /// Diz quais arquivos foram pulados sem entrar em pastas excluídas, links,
+    /// metadados ou dados do programa. O mesmo passeio decide o que se compartilha.
     pub fn scan_with_exclusions(
         &self,
         mut skipped: impl FnMut(&Path, u64),

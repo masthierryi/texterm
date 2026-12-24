@@ -388,7 +388,7 @@ impl Texterm {
             }
             Action::ChooseTheme => {
                 egui::Popup::close_all(ctx);
-                // New files in the themes folder are found here.
+                // Um arquivo novo na pasta de temas é achado aqui.
                 let _ = crate::theme::reload();
                 self.themes = Some(ui::themes::Selector::open(&config));
                 return;
@@ -639,15 +639,15 @@ impl Texterm {
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// Focused fields only allow the explicit close shortcut of their own panel.
+    /// Um campo em foco só deixa passar o atalho que fecha o próprio painel.
     pub(super) fn global_toggles(&mut self, ctx: &Context, field: bool) -> bool {
         let prompt = self
             .chat
             .as_ref()
             .is_some_and(|chat| chat.prompt_focused(ctx));
         let settings = self.settings.is_some();
-        // A newly opened modal makes egui rerun the pass with the same input;
-        // acting again there would close what the first pass opened.
+        // Uma janela recém-aberta faz o egui repetir o quadro com os mesmos eventos;
+        // agir de novo ali fecharia o que a primeira vez abriu.
         let first_pass = ctx.current_pass_index() == 0;
         let mut hits = Vec::new();
         ctx.input_mut(|input| {
@@ -722,7 +722,7 @@ impl Texterm {
         closed
     }
 
-    /// Whether an action opened something that takes over the keyboard.
+    /// Se uma ação abriu algo que toma o teclado.
     fn dialog_opened(&self) -> bool {
         self.version_label.is_some()
             || self.versions.is_some()
@@ -735,9 +735,9 @@ impl Texterm {
             || self.notices.is_some()
     }
 
-    /// The system sends Alt+T as a key and also as the text "t", which would be
-    /// typed into the window that the shortcut opens. On macOS the Option key
-    /// does write (`ã`, `†`), so there only the shortcuts lose their text.
+    /// O sistema manda Alt+T como tecla e também como o texto "t", que seria escrito na
+    /// janela que o atalho abre. No macOS a tecla Option escreve de fato (`ã`, `†`), e
+    /// ali só os atalhos perdem o texto.
     pub(super) fn drop_shortcut_letters(&self, events: &mut Vec<Event>) {
         let mut is_shortcut = false;
         events.retain(|event| {
@@ -749,7 +749,7 @@ impl Texterm {
         });
     }
 
-    /// The command bound to a key. Undo and redo also answer while held down.
+    /// O comando ligado a uma tecla. Desfazer e refazer também respondem com ela presa.
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
         self.bindings
@@ -785,7 +785,7 @@ impl Texterm {
                 .iter()
                 .find_map(|event| match self.bindings.shortcut(event, false) {
                     Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
-                    // The unified cheatsheet key closes whichever tab is open.
+                    // A tecla das folhas de atalhos fecha qualquer uma que esteja aberta.
                     Some(Action::Cheatsheets) => Some(action),
                     _ => (self.bindings.pdf_shortcut(
                         event,
@@ -831,15 +831,15 @@ impl Texterm {
         }
     }
 
-    /// Decides who owns the keyboard in this frame. Returns true when it is
-    /// neither the editor nor the PDF.
+    /// Decide de quem é o teclado neste quadro. Verdadeiro quando não é nem do editor
+    /// nem do PDF.
     fn keyboard_is_taken(&mut self, ctx: &Context) -> bool {
         if self.collaboration.confirming_review()
             || self.chat.as_ref().is_some_and(|p| p.confirming_clear())
         {
             return true;
         }
-        // Escape can surrender focus in egui's begin_pass, before dispatch.
+        // O Escape pode soltar o foco no begin_pass do egui, antes de ser tratado.
         if ctx.input(|i| i.key_pressed(Key::Escape))
             && self.last_field.is_some_and(|id| {
                 ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(id))
@@ -851,15 +851,15 @@ impl Texterm {
             }
             return true;
         }
-        // The search field of the cheatsheets leaves the keys that switch and
-        // close them.
+        // O campo de busca das folhas deixa passar as teclas que trocam e fecham as
+        // folhas.
         let is_in_sheet = matches!(
             self.info,
             Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
         );
         if self.field_focused(ctx) && !is_in_sheet {
-            // egui installs the arrow lock one pass after focus is acquired.
-            // Cancel spatial focus movement on that first keystroke as well.
+            // O egui prende as setas um quadro depois de receber o foco. Cancela o
+            // movimento de foco também nessa primeira tecla.
             if ctx.input(|i| {
                 [
                     Key::ArrowLeft,
@@ -899,7 +899,7 @@ impl Texterm {
             self.focus_editor = false;
         }
         if self.pending.is_none() && self.global_toggles(ctx, false) {
-            // A closed modal hands focus back on the next frame.
+            // Uma janela que fecha devolve o foco no quadro seguinte.
             return true;
         }
         if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
@@ -971,7 +971,7 @@ impl Texterm {
             });
         }
         if focused && ctx.input(|i| i.key_pressed(Key::Tab)) {
-            // Tab belongs to editor indentation, completions, and snippet fields.
+            // O Tab é do recuo, do completar e das paradas de snippet.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         self.vim.page_rows =
@@ -996,8 +996,8 @@ impl Texterm {
         });
     }
 
-    /// Handles one event and tells whether it was used. `Break` leaves the
-    /// remaining events to the dialog that this one opened.
+    /// Trata um evento e diz se foi usado. `Break` deixa os seguintes para a janela que
+    /// este abriu.
     fn handle_event(
         &mut self,
         event: &Event,
@@ -1006,8 +1006,8 @@ impl Texterm {
         pdf_focused: bool,
     ) -> ControlFlow<bool, bool> {
         let mut consumed = false;
-        // Text selected in the log or in a message: egui copies it by itself.
-        // Going back to typing forgets that selection.
+        // O texto selecionado no registro ou em uma mensagem o egui copia sozinho.
+        // Voltar a digitar esquece essa seleção.
         let labels = ctx.plugin::<egui::text_selection::LabelSelectionState>();
         let mut labels = labels.lock();
         if labels.has_selection() {
@@ -1076,7 +1076,7 @@ impl Texterm {
             && let Some(copilot) = &mut self.copilot
             && copilot.is_showing(&self.buffers[self.active])
         {
-            // As in other editors: Tab takes it all, Ctrl+Right a word.
+            // Como em outros editores: Tab aceita tudo; Ctrl+Direita, uma palavra.
             let buffer = &mut self.buffers[self.active];
             let is_used = match key {
                 Key::Tab => modifiers.is_none() && copilot.accept(buffer),
@@ -1087,7 +1087,7 @@ impl Texterm {
                 return Continue(true);
             }
         }
-        // Whatever else is typed ends it. Moving away only hides it.
+        // Qualquer outra coisa digitada a encerra. Sair do lugar só a esconde.
         let ends = match event {
             Event::Text(text) => !self.copilot.as_ref().is_some_and(|c| c.expects(text)),
             Event::Key { key, pressed, .. } => *key == Key::Escape && *pressed,
@@ -1287,7 +1287,8 @@ impl Texterm {
             &mut self.tabstops,
         ) {
             Outcome::Ignored => {
-                // Native text input is handled here so the widget only manages pointer selection.
+                // O texto do sistema é tratado aqui; o widget cuida só da seleção com o
+                // ponteiro.
                 consumed = matches!(
                     event,
                     Event::Key { .. }
@@ -1394,7 +1395,8 @@ impl Texterm {
                 return;
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
-            // The receiver fences cleanup. A newer save still owns its deadline.
+            // Quem recebe protege a limpeza. Um salvamento mais novo ainda é dono do
+            // seu prazo.
             self.build_status = Some("■ cancel".into());
             self.compiler_issues.clear();
             ctx.request_repaint();

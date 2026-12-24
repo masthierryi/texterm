@@ -183,7 +183,7 @@ pub async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing>
         fs::write(path, bytes)?;
     }
     for (path, digest) in assets {
-        // Keep unused assets discoverable. Opening one requests its contents.
+        // Uma figura que não se usa ainda aparece na lista. Abri-la pede o conteúdo.
         if !texts.contains(path.file_stem().unwrap().to_string_lossy().as_ref()) {
             fs::write(path, [])?;
         } else if let Some(existing) = cache.get(&digest) {
@@ -199,8 +199,8 @@ pub async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing>
     Ok(tree)
 }
 
-// Run on the session worker before notifying the UI. Only touch names from the
-// previous validated listing. A move preserves the exact bytes and lazy assets.
+// Roda na linha da sessão antes de avisar a tela. Só mexe em nomes da última lista
+// conferida. Mover mantém os bytes exatos e o que ainda não desceu.
 pub async fn apply_change(
     link: &str,
     root: &Path,
@@ -249,7 +249,7 @@ pub async fn apply_change(
     Ok(())
 }
 
-// A listing may have advanced during the initial download or a disconnect.
+// A lista pode ter avançado durante a primeira descida ou uma queda.
 pub async fn reconcile(
     link: &str,
     root: &Path,
@@ -291,8 +291,8 @@ pub async fn reconcile(
 }
 
 pub async fn asset(link: &str, root: &Path, name: &str, digest: &str) -> io::Result<()> {
-    // Keep a handle to the placeholder. A concurrent rename or deletion must
-    // never recreate the old path after a slow asset download.
+    // Segura o arquivo reservado. Se ele for renomeado ou apagado enquanto a figura
+    // desce devagar, o caminho antigo não é criado de novo.
     let path = checked(root, name)?;
     let mut file = fs::OpenOptions::new().write(true).open(path)?;
     if file.metadata()?.len() != 0 {
@@ -341,9 +341,9 @@ fn rebase(
                         .trim_start_matches(r"\\?\")
                         .replace('\\', "/")
                 )?,
-                // SyncTeX also lists the compiler's aux files, TeX Live
-                // packages and generated inputs. Only warn about sources
-                // used in this build and shared in its project manifest.
+                // O SyncTeX também lista os auxiliares, os pacotes do TeX Live e os arquivos
+                // gerados. Só se avisa das fontes usadas nesta compilação e compartilhadas no
+                // projeto.
                 Err(e) if e.kind() == io::ErrorKind::NotFound && missing.len() < 3 => {
                     let relative = tex_paths::guest_relative(root, main, prefix, name)?;
                     let name = boundary::portable(&relative)?;
@@ -388,8 +388,8 @@ pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Ins
         .get("GET_PDF", &ready.synctex_hash, boundary::SNAPSHOT_LIMIT)
         .await?;
     let mut missing = vec![];
-    // checked() returned a physical path, including the Windows verbatim
-    // prefix. Relative SyncTeX inputs need the same spelling for the root.
+    // checked() devolve um caminho físico, com o prefixo literal do Windows. As
+    // entradas relativas do SyncTeX precisam da mesma grafia para a raiz.
     let map = rebase(
         &root.canonicalize()?,
         &main,
@@ -401,8 +401,8 @@ pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Ins
     d.remaining = boundary::SNAPSHOT_LIMIT;
     let mut sources = Sources::default();
     for (name, digest) in manifest.sources {
-        // Manifest names are root-relative, including when the main document
-        // is nested. Only SyncTeX records are relative to the main directory.
+        // Os nomes do manifesto partem da raiz, mesmo com o documento principal em uma
+        // subpasta. Só os registros do SyncTeX partem da pasta dele.
         let Some(path) = paths::confined_path(root, Path::new(&name))
             .ok()
             .filter(|p| boundary::allowed(&name, false) && crate::project::tex(p) && p.is_file())

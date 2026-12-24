@@ -12,11 +12,11 @@ use std::{borrow::Cow, ops::Range, path::Path, sync::LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Format {
-    /// Also `.bib`, `.sty` and the like.
+    /// Também `.bib`, `.sty` e parecidos.
     Latex,
     Typst,
     Markdown,
-    /// Any other text, or a format whose module is off.
+    /// Qualquer outro texto, ou um formato cujo módulo dorme.
     Plain,
 }
 
@@ -35,7 +35,7 @@ impl Format {
             .filter(|format| format.is_awake())
     }
 
-    /// The language of a document that has no name yet.
+    /// A linguagem de um documento que ainda não tem nome.
     pub fn untitled() -> Self {
         Self::all_awake().next().unwrap_or(Self::Plain)
     }
@@ -50,7 +50,7 @@ impl Format {
         modules::awake().has_format(module)
     }
 
-    /// The same, with every module on.
+    /// O mesmo, com todos os módulos acordados.
     pub fn by_name(path: &Path) -> Self {
         let extension = path.extension().map(|e| e.to_ascii_lowercase());
         match extension.as_deref().and_then(|e| e.to_str()) {
@@ -64,7 +64,7 @@ impl Format {
         }
     }
 
-    /// Whether it becomes a PDF.
+    /// Se vira um PDF.
     pub fn compiles(self) -> bool {
         match self {
             Self::Latex | Self::Typst => self.is_awake(),
@@ -73,8 +73,8 @@ impl Format {
         }
     }
 
-    /// Whether the fast mode draws it. Typst compiles so fast that its own
-    /// PDF is the preview.
+    /// Se o modo Fast o desenha. O Typst compila tão depressa que o próprio PDF é a
+    /// prévia.
     pub fn has_fast_mode(self) -> bool {
         let awake = modules::awake();
         match self {
@@ -84,7 +84,7 @@ impl Format {
         }
     }
 
-    /// Text for people, even where it does not compile.
+    /// Texto para pessoas, ainda que não compile.
     pub fn is_prose(self) -> bool {
         matches!(self, Self::Typst | Self::Markdown)
     }
@@ -98,7 +98,7 @@ impl Format {
         }
     }
 
-    /// The name of a new document.
+    /// O nome de um documento novo.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Latex => "tex",
@@ -108,7 +108,7 @@ impl Format {
         }
     }
 
-    /// Starts and ends of a commented line.
+    /// O começo e o fim de uma linha comentada.
     pub fn comment(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Latex => Some(("%", "")),
@@ -118,13 +118,13 @@ impl Format {
         }
     }
 
-    /// Whether what is between `$` is LaTeX.
+    /// Se o que está entre `$` é LaTeX.
     pub fn has_latex_math(self) -> bool {
         matches!(self, Self::Latex | Self::Markdown)
     }
 }
 
-/// The lines between ``` marks, marks included, and a YAML header.
+/// As linhas entre marcas ```, com elas, e um cabeçalho YAML.
 pub fn code_lines<'a>(
     lines: impl Iterator<Item = Cow<'a, str>>,
     format: Format,
@@ -155,7 +155,7 @@ pub fn code_lines<'a>(
             continue;
         }
         let mark: String = text.chars().take_while(|c| text.starts_with(*c)).collect();
-        // ```one line``` closes itself.
+        // ```uma linha``` se fecha sozinha.
         let is_open = mark.len() > 2 && !text[mark.len()..].contains(&mark);
         if is_open && (mark.starts_with(['`', '~']) || is_header && text == "---") {
             open = Some((line, mark));
@@ -169,7 +169,7 @@ pub fn code_lines<'a>(
     found
 }
 
-/// `= Title` and `# Title`: how deep a heading is.
+/// `= Título` e `# Título`: a profundidade de um título.
 pub fn heading(line: &str, format: Format) -> Option<usize> {
     let sign = match format {
         Format::Markdown => '#',
@@ -182,7 +182,7 @@ pub fn heading(line: &str, format: Format) -> Option<usize> {
     (depth > 0 && (format == Format::Typst || depth < 7) && has_text).then_some(depth)
 }
 
-/// Titles and labels of a file, with their lines.
+/// Os títulos e os rótulos de um arquivo, com as linhas.
 pub fn landmarks(format: Format, text: &str) -> Vec<(usize, Landmark, String)> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([\w:.-]+)>").unwrap());
     if format == Format::Latex {

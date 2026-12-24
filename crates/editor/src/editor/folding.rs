@@ -22,7 +22,8 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 fn literal_ends(text: &str, end: &str) -> bool {
-    // A percent sign is literal in listings, but comments out a TikZ closer.
+    // Um sinal de porcentagem é uma letra em uma listagem, mas comenta o que fecha um
+    // TikZ.
     let Some((before, _)) = text.split_once(end) else {
         return false;
     };
@@ -225,8 +226,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    /// Headings of Markdown and Typst, down to the next one as high, and
-    /// blocks of code.
+    /// Os títulos do Markdown e do Typst, até o próximo da mesma altura, e os blocos de
+    /// código.
     fn heading_folds(&self) -> BTreeMap<usize, usize> {
         let format = self.format();
         let mut ranges = BTreeMap::new();
@@ -251,7 +252,7 @@ impl DocumentBuffer {
                         ranges.insert(start, last);
                     }
                 }
-                // `#` is a section, as in the levels of LaTeX.
+                // `#` é uma seção, como nos níveis do LaTeX.
                 let level = (depth + 1).min(6);
                 if self.fold_options.levels[level] {
                     stack.push((line, depth));
@@ -266,8 +267,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    // Ordinary prose edits cannot change the fold stack or separator placement.
-    // Be conservative with blank lines, banners and literal environment closers.
+    // Editar um texto comum não muda as dobras nem os separadores. Cuidado com linhas
+    // em branco, faixas de comentário e o fim de ambientes literais.
     pub(super) fn ordinary_line(&self, line: usize) -> bool {
         let text = std::borrow::Cow::from(self.rope().line(line));
         let body = text.trim_start();
@@ -310,7 +311,7 @@ impl DocumentBuffer {
         }
     }
 }
-// At a collapsed heading, the last visible character precedes the hidden body.
+// Em um título dobrado, o último caractere à vista vem antes do corpo escondido.
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Gap {
@@ -324,7 +325,8 @@ pub struct Gap {
 }
 #[derive(Clone)]
 pub struct Projection {
-    // Mixed raw/preview list row. Its character count matches the source row.
+    // Uma linha de lista meio código, meio desenho. Tem tantos caracteres quanto a do
+    // texto.
     pub inline_item: Option<(usize, Arc<str>)>,
     pub folds: Arc<BTreeMap<usize, usize>>,
     pub gaps: Arc<Vec<Gap>>,
@@ -381,8 +383,8 @@ impl Projection {
             .get(self.gaps.partition_point(|g| g.last < first))
             .is_some_and(|g| g.line <= last)
     }
-    // Only folded ranges and the preamble remove newlines. All other preview
-    // rows retain a separate cursor position, even in the middle of a block.
+    // Só as dobras e o preâmbulo tiram quebras de linha. As outras linhas desenhadas
+    // mantêm a sua posição de cursor, mesmo no meio de um bloco.
     pub fn reserve(
         &mut self,
         bounds: &[(usize, usize)],

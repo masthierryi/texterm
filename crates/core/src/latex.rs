@@ -6,7 +6,7 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Environments whose body is text, not LaTeX.
+/// Ambientes cujo conteúdo é texto, e não LaTeX.
 pub const LITERAL_ENVIRONMENTS: [&str; 7] = [
     "lstlisting",
     "lstlisting*",
@@ -17,11 +17,11 @@ pub const LITERAL_ENVIRONMENTS: [&str; 7] = [
     "comment",
 ];
 
-/// Commands whose argument may hold `%` as an ordinary character.
+/// Comandos cujo argumento pode ter `%` como uma letra comum.
 const URL_COMMANDS: [&str; 4] = ["url", "href", "path", "nolinkurl"];
 
-/// Given text that starts at a backslash, the length of `\url{...}` and
-/// friends up to the brace that closes the address.
+/// De um texto que começa em uma barra invertida, o tamanho de `\url{...}` e parentes
+/// até a chave que fecha o endereço.
 pub fn url_length(text: &str) -> Option<usize> {
     let name = text.strip_prefix('\\')?;
     let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic())?];
@@ -48,7 +48,7 @@ pub fn url_length(text: &str) -> Option<usize> {
     None
 }
 
-/// Keeps the line count, so line numbers still match the source.
+/// Mantém o número de linhas, para que ainda correspondam às do arquivo.
 pub fn strip_comments(text: &str) -> String {
     let mut code = String::new();
     for line in text.lines() {
@@ -65,7 +65,7 @@ pub fn strip_comments(text: &str) -> String {
     code
 }
 
-/// A complete document, rather than a file meant to be included.
+/// Um documento completo, e não um arquivo feito para ser incluído.
 pub fn standalone(text: &str) -> bool {
     static CLASS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap());
@@ -74,14 +74,14 @@ pub fn standalone(text: &str) -> bool {
         .is_some_and(|c| c[1].trim() != "subfiles")
 }
 
-/// A place worth jumping to.
+/// Um lugar para onde vale a pena ir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landmark {
     Section,
     Label,
 }
 
-/// Every section title and label, with its line. Comments do not count.
+/// Cada título e cada rótulo, com a linha. Os comentados não contam.
 pub fn landmarks(text: &str) -> Vec<(usize, Landmark, String)> {
     static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:(part|chapter|(?:sub){0,2}section|label)\*?)\s*(?:\[[^\]]*\])?\s*\{")
@@ -110,7 +110,7 @@ pub fn landmarks(text: &str) -> Vec<(usize, Landmark, String)> {
     found
 }
 
-/// File names given to `\input` and `\include`, in order. Expects code without comments.
+/// Os nomes dados a `\input` e `\include`, em ordem. Espera o código sem comentários.
 pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:input|include)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap()
@@ -121,7 +121,7 @@ pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Main file named by a `% !TeX root = main.tex` or `%%% TeX-master: "main"` comment.
+/// O arquivo principal dito por `% !TeX root = main.tex` ou `%%% TeX-master: "main"`.
 pub fn root_directive(text: &str) -> Option<&str> {
     static ROOT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)^[ \t]*%+[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(.+?)[ \t]*\r?$").unwrap()
@@ -155,7 +155,7 @@ pub fn display_math(name: &str) -> bool {
     )
 }
 
-/// Decodes one TeX accent, retaining the number of source characters it occupied.
+/// Decodifica um acento do TeX e diz quantos caracteres do código ele ocupava.
 pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     if chars.next()? != '\\' {
         return None;
@@ -196,7 +196,7 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     Some((value, i + 1))
 }
 
-/// Whether the preamble loads a package, alone or in a list.
+/// Se o preâmbulo carrega um pacote, sozinho ou em uma lista.
 pub fn has_package(text: &str, name: &str) -> bool {
     static LOAD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}")
@@ -207,8 +207,8 @@ pub fn has_package(text: &str, name: &str) -> bool {
         .any(|found| found[1].split(',').any(|package| package.trim() == name))
 }
 
-/// The byte where a new `\\usepackage` line goes: after the last one, or after
-/// the class. `None` when the text has no preamble.
+/// O byte em que entra uma linha `\\usepackage` nova: depois da última, ou depois da
+/// classe. `None` quando o texto não tem preâmbulo.
 pub fn package_position(text: &str) -> Option<usize> {
     let end = text.find("\\begin{document}").unwrap_or(text.len());
     let preamble = &text[..end];
@@ -222,13 +222,13 @@ pub fn package_position(text: &str) -> Option<usize> {
             !preamble[line..*at].contains('%')
         })
         .last();
-    // Options may take several lines, up to the closing brace of the name.
+    // As opções podem ocupar várias linhas, até a chave que fecha o nome.
     let start = last.unwrap_or(class);
     let close = text[start..].find('}').map_or(start, |n| start + n);
     Some(after_line(close))
 }
 
-/// The bytes of the innermost of these environments around a position.
+/// Os bytes do mais interno destes ambientes em volta de uma posição.
 pub fn enclosing(text: &str, at: usize, environments: &[&str]) -> Option<std::ops::Range<usize>> {
     let ranges = environments.iter().filter_map(|name| {
         let (open, close) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));

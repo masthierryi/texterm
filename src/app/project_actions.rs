@@ -6,7 +6,7 @@
 use super::*;
 
 impl Texterm {
-    /// Goes where the finder pointed.
+    /// Vai para onde a busca apontou.
     pub(super) fn go_to(&mut self, goal: ui::finder::Goal, ctx: &Context) {
         use ui::finder::Goal;
         match goal {
@@ -27,7 +27,7 @@ impl Texterm {
         }
     }
 
-    /// Shows a position of the current document and gives it the keyboard.
+    /// Mostra uma posição do documento atual e lhe dá o teclado.
     pub(super) fn jump_to(&mut self, position: usize, ctx: &Context) {
         self.buffers[self.active].reveal_position(position);
         self.reveal_cursor = true;

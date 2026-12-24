@@ -55,7 +55,7 @@ pub fn local_dir() -> PathBuf {
         .join("texterm")
 }
 
-/// A missing profile must never turn a persistent session into temporary data.
+/// Um perfil que não existe nunca pode transformar uma sessão em dado temporário.
 pub fn collaboration_dir() -> io::Result<PathBuf> {
     #[cfg(any(test, feature = "testing"))]
     {
@@ -79,8 +79,8 @@ pub fn project_hash(source: &Path) -> io::Result<String> {
     canonical_project_hash(&path)
 }
 
-/// Ancestors of a physical directory are already canonical. Opening them
-/// again may require permissions that a user of the project doesn't have.
+/// Os pais de uma pasta física já estão na forma canônica. Abri-los de novo pode pedir
+/// uma permissão que quem usa o projeto não tem.
 pub fn canonical_project_hash(path: &Path) -> io::Result<String> {
     let hash = sha256_hex(lookup_key(path)?.as_bytes());
     Ok(hash.chars().take(24).collect())

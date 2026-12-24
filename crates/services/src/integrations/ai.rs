@@ -47,7 +47,7 @@ pub struct Message {
     pub truncated: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    // Display-only history. payload() sends only role and content.
+    // O histórico é só para a tela. payload() envia apenas o papel e o conteúdo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,8 +199,8 @@ impl Client {
         self.request(s, CHAT, self.payload(messages, inline), None)
     }
 
-    /// Fills the hole between two texts, with a model made for it. `None` when
-    /// it is not one of them.
+    /// Preenche o vão entre dois textos, com um modelo feito para isso. `None` quando
+    /// não é um deles.
     pub fn fill(&self, s: &Strings, before: &str, after: &str) -> Option<Result<String, String>> {
         const MODELS: [&str; 8] = [
             "coder",
@@ -216,7 +216,8 @@ impl Client {
         if !MODELS.iter().any(|name| model.contains(name)) {
             return None;
         }
-        // Ollama, DeepSeek and others follow OpenAI; Mistral has its own path.
+        // O Ollama, o DeepSeek e outros seguem a OpenAI; a Mistral tem o seu próprio
+        // caminho.
         let path = if self.url.contains("mistral.ai") {
             "/fim/completions"
         } else {
@@ -246,7 +247,7 @@ impl Client {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::AgentBuilder::new()
                 .redirects(0)
-                // Limits silence, not length: a slow answer may stream for minutes.
+                // Limita o silêncio, não o tamanho: uma resposta lenta pode chegar por minutos.
                 .timeout_connect(Duration::from_secs(15))
                 .timeout_read(Duration::from_secs(90))
                 .build()
@@ -269,8 +270,8 @@ impl Client {
         let header = |key| response.header(key).and_then(|v| v.parse::<u64>().ok());
         let remaining = header("x-ratelimit-remaining-requests");
         let limit = header("x-ratelimit-limit-requests");
-        // Some local OpenAI-compatible providers return one JSON object even
-        // when streaming is requested.
+        // Alguns servidores locais no formato da OpenAI devolvem um objeto JSON só,
+        // mesmo quando se pede a resposta aos pedaços.
         let data: Value = if status < 300
             && response.content_type() == "text/event-stream"
             && let Some(emit) = emit
@@ -349,7 +350,7 @@ impl Client {
     }
 
     fn payload(&self, messages: &[Message], inline: bool) -> Value {
-        // The examples of an inline suggestion are not a conversation.
+        // Os exemplos de uma sugestão não são uma conversa.
         let first = match inline {
             true => 0,
             false => messages.len().saturating_sub(MAX_HISTORY_TURNS),
@@ -365,8 +366,8 @@ impl Client {
 
 type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
 
-// Stop reading (and drop the HTTP body) as soon as the tab cancels.
-// EOF without a finish marker is a broken stream, never a completed turn.
+// Para de ler, e larga a resposta, assim que a aba cancela. Um fim sem a marca de
+// término é uma resposta partida, nunca uma completa.
 fn read_stream(
     reader: impl BufRead,
     s: &Strings,

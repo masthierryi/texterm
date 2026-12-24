@@ -35,7 +35,7 @@ pub struct DiffHunk {
     pub base: Option<String>,
     pub left: String,
     pub right: String,
-    // Zero-based half-open line ranges in each displayed version.
+    // Trechos de linhas a partir de zero, sem o fim, em cada versão mostrada.
     pub old: Range<usize>,
     pub new: Range<usize>,
     pub resolution: Resolution,
@@ -103,7 +103,8 @@ struct Edit {
     new: Range<usize>,
 }
 
-// Trim before budgeting Myers, including insertions where the product alone is zero.
+// Corta o que é igual antes de contar o orçamento, também quando só há inserções e o
+// produto é zero.
 fn edits(a: &[&str], b: &[&str]) -> (Vec<Edit>, bool) {
     let p = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let s = a[p..]
@@ -249,8 +250,8 @@ impl DiffDocument {
         doc
     }
 
-    /// The file as another program left it, against the unsaved text. What
-    /// only one side changed is already settled.
+    /// O arquivo como outro programa o deixou, contra o texto não salvo. O que só um
+    /// lado mudou já vem resolvido.
     pub fn disk(path: &str, source: String, base: &str, disk: &[u8], mine: &str) -> Self {
         let mut doc = Self::session(
             path,
@@ -270,8 +271,8 @@ impl DiffDocument {
         doc
     }
 
-    // Group only overlapping baseline intervals. External-only edits become
-    // protected context, so even Accept All Remote leaves them in place.
+    // Junta só os trechos da base que se tocam. O que mudou apenas por fora vira
+    // contexto protegido, e nem Aceitar tudo o tira do lugar.
     fn align(&mut self, base: &str, a: &str, b: &str) {
         if base == b || a == b {
             self.tail = a.into();
@@ -298,9 +299,9 @@ impl DiffDocument {
             self.tail = a[a.len() - suffix..].concat();
             return;
         }
-        // Split a one-to-one external replacement at session edit boundaries.
-        // Otherwise an adjacent external line would be offered for replacement
-        // even though the session never touched it.
+        // Divide uma troca de fora, de uma linha por uma, nas bordas do que a sessão
+        // editou. Sem isso, uma linha vizinha seria oferecida para troca sem que a
+        // sessão tivesse tocado nela.
         let cuts: Vec<_> = theirs
             .iter()
             .flat_map(|e| [e.old.start, e.old.end])
@@ -408,8 +409,8 @@ impl DiffDocument {
         doc
     }
 
-    // Standard markers lack an ancestor. Only attach unambiguous matching
-    // stage edits. Never replace context or widen the working-tree conflict.
+    // As marcas comuns não têm o ancestral. Só se ligam às edições preparadas quando
+    // não há dúvida; o contexto nunca é trocado nem o conflito aumentado.
     fn attach_base(&mut self, base: &str, local: &str, remote: &str) {
         if self.hunks.iter().all(|h| h.base.is_some()) {
             return;
@@ -581,7 +582,7 @@ mod tests {
         let disk = "UM\ndois\ntrês\nquatro 🎨\ncinco\n";
         let mine = "um\ndois\ntrês ç\nquatro ã\ncinco\nseis\n";
         let mut doc = DiffDocument::disk("a.tex", "x".into(), base, disk.as_bytes(), mine);
-        // Only the line both changed waits for an answer.
+        // Só a linha que os dois mudaram espera uma resposta.
         assert_eq!(doc.pending(), 1);
         for hunk in &mut doc.hunks {
             if hunk.resolution == Resolution::Pending {
