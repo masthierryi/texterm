@@ -10,12 +10,15 @@
 //!
 //! Ideia central: o arquivo é da pessoa. Uma palavra nova entra no texto que
 //! já está lá, sem escrever o resto de novo, e comentários e ordem ficam.
-use crate::files::{folders::config_dir, write_data_file};
+use crate::{
+    files::{folders::config_dir, write_data_file},
+    i18n::tr_comments,
+};
 use std::{collections::HashSet, fs, io, path::PathBuf};
 
 const HEADER: &str = "\
-# Palavras aceitas pelo corretor ortográfico, em qualquer idioma.
-# Uma linha para cada idioma: pt = [\"palavra\", \"outra\"]
+# Words that the spell checker accepts, whatever the language of the text.
+# One line for each language, as in: pt = [\"palavra\", \"outra\"]
 schema_version = 1
 ";
 
@@ -29,7 +32,7 @@ pub fn open(language: &str) -> io::Result<String> {
     let old = config_dir().join("dictionaries/personal.txt");
     let mut text = match fs::read_to_string(path()) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => HEADER.to_owned(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => tr_comments(HEADER),
         Err(error) => return Err(error),
     };
     if let Ok(words) = fs::read_to_string(&old) {
@@ -84,6 +87,17 @@ fn with(text: &str, language: &str, word: &str) -> String {
         "\n"
     };
     format!("{text}{end}{language} = [{word}]\n")
+}
+
+#[test]
+fn settings_files_of_the_editor_explain_themselves_in_portuguese() {
+    use crate::{i18n::untranslated_comments, keybinds, snippets::store};
+    for file in [HEADER, keybinds::template()] {
+        assert_eq!(untranslated_comments(file), [""; 0]);
+    }
+    // Um título de Markdown dentro de um snippet também começa com `# `.
+    let (header, _) = store::DEFAULT.split_once("[tex]\nDelimiters").unwrap();
+    assert_eq!(untranslated_comments(header), [""; 0]);
 }
 
 #[test]

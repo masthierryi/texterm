@@ -55,6 +55,8 @@ fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
         }
         Err(error) => errors.push(error),
     }
+    let strings = i18n::Strings::load(&config.language);
+    strings.activate();
     for result in [
         config.initialize_recipes(),
         keybinds::initialize(),
@@ -65,8 +67,6 @@ fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
             Err(error) => errors.push(error),
         }
     }
-    let strings = i18n::Strings::load(&config.language);
-    strings.activate();
     let mut notice: Vec<String> = errors
         .iter()
         .map(|error| i18n::message(&strings.config_error, "error", &error.to_string()))

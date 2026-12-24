@@ -65,7 +65,7 @@ pub fn open(
         fs::copy(path, &free)?;
         backup = Some(free);
     }
-    let text = write(old.as_deref());
+    let text = crate::i18n::tr_comments(&write(old.as_deref()));
     write_data_file(path, |file| io::Write::write_all(file, text.as_bytes()))?;
     Ok(Opened {
         text,

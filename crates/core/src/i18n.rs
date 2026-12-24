@@ -162,6 +162,36 @@ pub fn tr(english: &str) -> &str {
     texts.get(english).map_or(english, String::as_str)
 }
 
+/// Onde começa a nota de uma linha de ajustes, depois de `# `. Uma opção desligada
+/// (`# nome = "" # nota`) tem dois sinais, e a nota vem no último.
+fn note_at(line: &str) -> Option<usize> {
+    let at = line.rfind(" # ").map(|at| at + 3);
+    at.or_else(|| line.starts_with("# ").then_some(2))
+}
+
+/// Um arquivo de ajustes novo, com os comentários no idioma em uso.
+pub fn tr_comments(text: &str) -> String {
+    let translated = |line: &str| {
+        let (code, note) = line.split_at(note_at(line).unwrap_or(line.len()));
+        format!("{code}{}\n", tr(note))
+    };
+    text.lines().map(translated).collect()
+}
+
+/// As notas sem tradução para o português. Uma linha com `=` é um exemplo.
+#[cfg(any(test, feature = "testing"))]
+pub fn untranslated_comments(text: &str) -> Vec<&str> {
+    let portuguese: toml::Table = SHIPPED[0].2.parse().unwrap();
+    let texts = portuguese["texts"].as_table().unwrap();
+    let notes = text
+        .lines()
+        .filter_map(|line| Some(&line[note_at(line)?..]));
+    let is_example = |note: &str| note.contains(" = ") || note.starts_with(['[', '-']);
+    notes
+        .filter(|note| !is_example(note) && !texts.contains_key(*note))
+        .collect()
+}
+
 /// O `tr` das mensagens montadas com valores: `Could not read a.tex` é traduzida pela
 /// entrada `Could not read {}`.
 pub fn tr_message(english: &str) -> String {
@@ -960,6 +990,19 @@ fn shipped_languages_are_complete() {
             assert!(known, "{language} translates {name}, which is gone");
         }
     }
+}
+
+/// Quem abre um arquivo de ajustes lê os comentários no idioma da interface.
+#[test]
+fn settings_files_explain_themselves_in_portuguese() {
+    let recipes = crate::recipes::recipe_template(&crate::recipes::recipe_presets());
+    for file in [crate::config::template(), recipes, crate::theme::template()] {
+        assert_eq!(untranslated_comments(&file), [""; 0]);
+        let table = |text: &str| text.parse::<toml::Table>().unwrap();
+        assert_eq!(table(&file), table(&tr_comments(&file)));
+    }
+    assert_eq!(note_at("a = \"#fff\""), None);
+    assert_eq!(note_at("# a = \"\" # nota 🙂"), Some(11));
 }
 
 #[test]

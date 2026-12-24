@@ -257,7 +257,7 @@ pub fn template() -> &'static str {
             };
             text.extend(own(true).map(line));
             if own(false).next().is_some() {
-                text.push_str("# Without a key. Take the # off and write one.\n");
+                text.push_str("# Without a key. Remove the first sign and write one.\n");
             }
             text.extend(own(false).map(|key| format!("# {}", line(key))));
         }

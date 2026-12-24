@@ -794,9 +794,14 @@ impl Config {
     /// Lê o arquivo, ou escreve o da primeira vez. Diz se é a primeira vez e
     /// onde ficou a cópia de um arquivo de outra versão.
     pub fn load() -> io::Result<(Self, bool, Option<PathBuf>)> {
-        let file = schema::open(&config_path(), SCHEMA, |old| match old {
-            Some(old) => Self::salvage(old),
-            None => template(),
+        let file = schema::open(&config_path(), SCHEMA, |old| {
+            // O idioma ainda não foi lido, e os comentários já saem nele.
+            let old_table = old.and_then(|old| old.parse::<toml::Table>().ok());
+            let language = old_table
+                .as_ref()
+                .and_then(|table| table.get("language")?.as_str());
+            crate::i18n::Strings::load(language.unwrap_or("auto")).activate();
+            old.map_or_else(template, Self::salvage)
         })?;
         let config = Self::parse(&file.text).map_err(io::Error::other)?;
         Ok((config.with_secrets(), file.is_new, file.backup))
