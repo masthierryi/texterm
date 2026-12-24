@@ -541,7 +541,13 @@ impl Publication {
             .prefix("pair-")
             .tempdir_in(&state)?;
         let dir = generation.path();
-        fs::copy(pdf, dir.join("document.pdf"))?;
+        // O LaTeX lê o próprio PDF na próxima vez; os outros escrevem um novo, e
+        // mudar o nome poupa o disco de uma cópia a cada compilação.
+        let kept = dir.join("document.pdf");
+        let is_spare = crate::format::Format::of(source) != crate::format::Format::Latex;
+        if !is_spare || fs::rename(&pdf, &kept).is_err() {
+            fs::copy(pdf, kept)?;
+        }
         if has_no_map {
             // The PDF is worth showing anyway.
             let file = fs::File::create(dir.join("synctex.gz"))?;

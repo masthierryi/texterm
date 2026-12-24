@@ -51,6 +51,8 @@ pub struct Cache {
     pub root: Option<PathBuf>,
     source: PathBuf,
     mode: BuildMode,
+    /// Um Typst aberto que compila o que foi salvo nesta hora.
+    pub live: Option<(typst_live::Live, std::time::Instant)>,
 }
 
 pub fn build_directory(source: &Path) -> io::Result<PathBuf> {
@@ -232,6 +234,7 @@ impl Cache {
             root: None,
             source,
             mode,
+            live: None,
         })
     }
 
@@ -1364,6 +1367,7 @@ fn run_steps(
 mod engine_matrix;
 pub mod markup;
 mod preamble;
+pub mod typst_live;
 
 #[cfg(any(test, feature = "testing"))]
 pub fn run(ctx: &egui::Context, config: &Config, cache: Cache) -> Receiver<Progress> {
@@ -1609,6 +1613,7 @@ fn failed_recipe_halts_and_reports_progress() {
             source: tmp.path().join("test.tex"),
             root: None,
             mode: BuildMode::Full,
+            live: None,
         },
     );
     let mut steps = Vec::new();
@@ -1692,6 +1697,7 @@ fn draft_command_and_cache_flags_keep_paths_intact() {
         source: "book/a b.tex".into(),
         root: Some("book".into()),
         mode: BuildMode::Draft,
+        live: None,
     };
     let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
     step.args.insert(0, "--output-directory=outside".into());
@@ -1743,6 +1749,7 @@ fn format_arguments_preload_latex_and_use_the_cached_stem() {
         source: "book/main.tex".into(),
         root: None,
         mode: BuildMode::Full,
+        live: None,
     };
     let input = cache.directory.join("preamble_abc.tex");
     let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
@@ -1776,6 +1783,7 @@ fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
         source: dir.path().join("main.tex"),
         root: None,
         mode: BuildMode::Full,
+        live: None,
     };
     let parts = dir.path().join("parts");
     fs::create_dir(&parts).unwrap();

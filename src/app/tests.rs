@@ -611,7 +611,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
     assert!(app.queued_compile.is_some());
     app.collaboration.test_guest(dir.path());
     app.poll_compile(&ctx, due);
-    app.after_save(0);
+    app.after_save(0, std::time::Instant::now());
     assert!(app.queued_compile.is_none() && app.build.is_none());
     runner::clean_build(&main, None).unwrap();
 }

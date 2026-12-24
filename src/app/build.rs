@@ -91,6 +91,16 @@ impl Texterm {
     }
 
     pub(super) fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
+        // O Typst aberto sai com o documento dele ou com a compilação automática.
+        if self.typst.is_some()
+            && !(self.config.auto_compile_on_save
+                && self.config.has(Module::Typst)
+                && self
+                    .build_path()
+                    .is_some_and(|p| Format::of(&p) == Format::Typst))
+        {
+            self.typst = None;
+        }
         if !self.config.auto_compile_on_save || self.collaboration.guest() {
             self.queued_compile = None;
             return;
@@ -201,6 +211,10 @@ impl Texterm {
         cache.root = self.project.project_root.clone();
         if automatic && self.collaboration.running() {
             cache.restrict_host();
+        }
+        if automatic && Format::of(&path) == Format::Typst {
+            let since = self.queued_since.unwrap_or_else(std::time::Instant::now);
+            cache.live = Some((self.typst.get_or_insert_default().clone(), since));
         }
         let control = runner::Control::default();
         let started = std::time::Instant::now();
@@ -359,6 +373,7 @@ impl Texterm {
     }
 
     pub(super) fn clean_build(&mut self) -> io::Result<()> {
+        self.typst = None;
         self.sync_index = None;
         self.revision = None;
         self.queued_compile = None;
