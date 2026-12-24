@@ -210,6 +210,15 @@ fn pandoc(
     }
     cmd.arg(format!("--pdf-engine={}", path.display()));
     add_style(&mut cmd, cache, config, backend(engine), emit)?;
+    add_html(&mut cmd, cache, config)?;
+    if text.contains("<style") && backend(engine) != Backend::Html {
+        emit(Progress::Line(
+            crate::i18n::tr(
+                "[texterm] A <style> sheet only works when the PDF is made from HTML: choose WeasyPrint or wkhtmltopdf in Settings > Typst and Markdown.",
+            )
+            .to_owned(),
+        ));
+    }
     // `[@key]` needs a bibliography: the one that the header names, or
     // `references.bib`, where the reference window writes.
     let beside = cache.source.with_file_name("references.bib");
@@ -219,6 +228,31 @@ fn pandoc(
         cmd.arg("--citeproc").arg("--bibliography").arg(beside);
     }
     Ok(cmd)
+}
+
+/// O filtro que entende o HTML dentro do texto e não deixa passar um arquivo de
+/// fora do projeto. Vem antes das citações, que ele guarda como estão.
+fn add_html(cmd: &mut Command, cache: &Cache, config: &Config) -> io::Result<()> {
+    let filter = cache.output().with_file_name("html.lua");
+    fs::write(&filter, include_str!("../../../data/markdown/html.lua"))?;
+    cmd.arg("--lua-filter").arg(filter);
+    let folder = cache.source.parent().unwrap_or(Path::new(""));
+    let folder = std::path::absolute(folder)?;
+    let root = cache.root.clone().unwrap_or_else(|| folder.clone());
+    let depth = folder
+        .strip_prefix(&root)
+        .map_or(0, |inside| inside.components().count());
+    let root = root.to_string_lossy().replace('\\', "/");
+    cmd.env("TEXTERM_ROOT", format!("{}/", root.trim_end_matches('/')));
+    // Uma figura pode estar em outra pasta do projeto.
+    cmd.env("TYPST_ROOT", root.trim_end_matches('/'));
+    cmd.env("TEXTERM_DEPTH", depth.to_string());
+    cmd.env(
+        "TEXTERM_OFFLINE",
+        if config.is_online() { "0" } else { "1" },
+    );
+    cmd.env("TEXTERM_BLOCKED", crate::i18n::tr("Image blocked"));
+    Ok(())
 }
 
 /// The settings of a style, the lines for the header of the document and the
@@ -506,5 +540,87 @@ fn every_engine_writes_every_style() {
                 fs::copy(source.with_extension("pdf"), Path::new(&keep).join(name)).unwrap();
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "Requires Pandoc with pdfLaTeX, Typst, WeasyPrint and wkhtmltopdf"]
+fn html_of_a_readme_reaches_every_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("fora.png");
+    let folder = dir.path().join("projeto ação");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    let logo = image::RgbaImage::from_pixel(60, 30, image::Rgba([200, 30, 90, 255]));
+    logo.save(&outside).unwrap();
+    logo.save(folder.join("logo.png")).unwrap();
+    let source = folder.join("docs/README.md");
+    let text = r##"<h1 align="center">Título ação</h1>
+<p align="center"><img src="../logo.png" width="60"><br><b>negrito</b></p>
+
+Tecla <kbd>Ctrl</kbd>, H<sub>2</sub>O, <mark>marca</mark> e <span style="color:#0a0">verde</span>.[^1]
+
+<details><summary>Resumo <b>aqui</b></summary>
+
+- dentro com $x^2$
+
+</details>
+
+<table><tr><th>A</th><th align="right">B</th></tr><tr><td>um</td><td>dois</td></tr></table>
+
+<img src="../../fora.png"><img src="file:///etc/hostname"><script>alert("mau")</script>
+<style>p { color: red } @import "x.css";</style>
+
+[^1]: Uma nota.
+"##;
+    fs::write(&source, text).unwrap();
+    for (engine, name) in [
+        ("pdflatex", "github"),
+        ("typst", "github"),
+        ("typst", "plain"),
+        ("weasyprint", "github"),
+        ("wkhtmltopdf", "academic"),
+    ] {
+        let config = Config {
+            markdown_engine: engine.into(),
+            markdown_style: name.into(),
+            ..Config::default()
+        };
+        let mut cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+        cache.root = Some(folder.clone());
+        let log = std::sync::Mutex::new(String::new());
+        let emit = |progress| {
+            if let Progress::Line(line) = progress {
+                log.lock().unwrap().push_str(&(line + "\n"));
+            }
+        };
+        let done = super::controlled(&Control::default(), &cache, &config, &emit);
+        let log = log.into_inner().unwrap();
+        assert!(matches!(done, Ok(true)), "{engine}: {done:?}\n{log}");
+        let pdf = source.with_extension("pdf");
+        let out = Command::new("pdftotext")
+            .args(["-layout"])
+            .arg(&pdf)
+            .arg("-")
+            .output();
+        let out = String::from_utf8(out.unwrap().stdout).unwrap();
+        for word in [
+            "Título ação",
+            "negrito",
+            "Ctrl",
+            "marca",
+            "verde",
+            "Resumo aqui",
+            "dentro",
+            "dois",
+            "Uma nota",
+        ] {
+            assert!(out.contains(word), "{engine}: {word}\n{out}");
+        }
+        for word in ["align", "<b>", "alert", "mau"] {
+            assert!(!out.contains(word), "{engine}: {word}\n{out}");
+        }
+        assert_eq!(out.matches("blocked").count(), 2, "{engine}\n{out}");
+        assert_eq!(log.contains("<style>"), !engine.contains('w'), "{log}");
+        println!("{engine}: {} bytes", fs::metadata(&pdf).unwrap().len());
     }
 }
