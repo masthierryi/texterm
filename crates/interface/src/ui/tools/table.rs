@@ -777,9 +777,9 @@ impl Table {
                         "Book rules",
                         "Rules above, below and under the header",
                     ),
-                    (Lines::All, "All lines", "A line around every cell"),
+                    (Lines::All, "All lines", "Rules around every cell"),
                     (Lines::Rows, "Row lines", "Lines between the rows only"),
-                    (Lines::None, "No lines", "Only the text"),
+                    (Lines::None, "No lines", "Text only"),
                 ] {
                     let is_on = self.lines == lines;
                     let button = widgets::choice_button(ui, config, name, is_on);
@@ -791,18 +791,18 @@ impl Table {
                 let widths = [
                     (
                         Width::Natural,
-                        "Own width",
+                        "Content width",
                         "As wide as the text of the cells",
                     ),
                     (
                         Width::Line,
-                        "Whole line",
+                        "Page width",
                         "As wide as the text of the page; long cells wrap",
                     ),
                     (
                         Width::Pages,
                         "Several pages",
-                        "A long table goes on in the next page, with its header",
+                        "Long tables continue on the next page and repeat the header",
                     ),
                 ];
                 // A Typst table goes on in the next page by itself.
@@ -819,7 +819,7 @@ impl Table {
         ui.horizontal_wrapped(|ui| {
             let has_place = self.is_float && self.format != Format::Markdown;
             for (name, tip, value) in [
-                ("Header", "The first row is bold", &mut self.has_header),
+                ("Header", "First row in bold", &mut self.has_header),
                 (
                     "Caption",
                     "A floating table with a caption",
@@ -1030,7 +1030,7 @@ impl Panel for Table {
                 grid(self, ui, desk.math);
             }
             ui.weak(tr(
-                "Type over a cell · Enter goes down, Tab goes right · drag to select · right click for more · paste from a spreadsheet, or the code of a table",
+                "Enter moves down · Tab moves right · Drag to select · Right-click for options · Accepts data pasted from spreadsheets and table code",
             ));
             match self.mode {
                 Mode::Table => self.table_settings(ui, desk),

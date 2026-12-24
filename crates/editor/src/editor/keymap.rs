@@ -19,7 +19,6 @@ pub enum Tool {
     Equation,
     Table,
     References,
-    Templates,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +114,8 @@ pub enum Action {
     SetNumbers(bool),
     SetVim(bool),
     GettingStarted,
+    /// A página de modelos da tela inicial.
+    NewProject,
     ToggleTabs,
     Cheatsheets,
 }
@@ -140,7 +141,7 @@ pub const COMMANDS: &[Action] = &[
     Action::VersionHistory,
     Action::Open,
     Action::Folder,
-    Action::Tool(Tool::Templates),
+    Action::NewProject,
     Action::Tool(Tool::Symbols),
     Action::Tool(Tool::Equation),
     Action::Tool(Tool::Table),
@@ -213,7 +214,7 @@ impl Action {
             Self::Tool(Tool::Equation) => "Equation...",
             Self::Tool(Tool::Table) => "Table...",
             Self::Tool(Tool::References) => "Reference...",
-            Self::Tool(Tool::Templates) => "New from template...",
+            Self::NewProject => "New project...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
             Self::InlineTrigger => &strings.ai_trigger,
@@ -233,7 +234,7 @@ impl Action {
             Self::SelectLine => "Select the line",
             Self::Complete => "Show suggestions",
             Self::Zoom(1) => "Larger text",
-            Self::Zoom(0) => "Text size as it came",
+            Self::Zoom(0) => "Default text size",
             Self::Zoom(_) => "Smaller text",
             Self::JumpToPdf => "Show in the PDF",
             Self::ToggleVim => "Vim mode",
@@ -271,10 +272,10 @@ impl Action {
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
-            Self::Hide(0) => "Hide what is on the left",
-            Self::Hide(1) => "Hide what is at the bottom",
-            Self::Hide(2) => "Hide what is at the top",
-            Self::Hide(_) => "Hide what is on the right",
+            Self::Hide(0) => "Toggle left side",
+            Self::Hide(1) => "Toggle bottom side",
+            Self::Hide(2) => "Toggle top side",
+            Self::Hide(_) => "Toggle right side",
             Self::Guide => &strings.guide,
             Self::About => &strings.about,
             Self::DraftRun => &strings.draft_run,
@@ -325,7 +326,7 @@ impl Action {
             Self::Tool(Tool::Equation) => Module::Equations,
             Self::Tool(Tool::Table) => Module::Tables,
             Self::Tool(Tool::References) => Module::References,
-            Self::Tool(Tool::Templates) => Module::Templates,
+            Self::NewProject => Module::Templates,
             Self::Ai | Self::InlineTrigger | Self::InlineAccept => Module::Ai,
             Self::Git => Module::Git,
             Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
@@ -373,12 +374,9 @@ impl Action {
     pub fn misfit(self, format: Format) -> String {
         use crate::i18n::tr;
         if format == Format::Typst && self == Self::TogglePreview {
-            return tr(
-                "Typst compiles so fast that its PDF is the preview. Turn on compiling on save.",
-            )
-            .into();
+            return tr("The Typst PDF serves as the preview. Enable compilation on save.").into();
         }
-        tr("Not used in {format} files").replace("{format}", tr(format.name()))
+        tr("Not applicable to {format} files").replace("{format}", tr(format.name()))
     }
 
     pub fn formatting(self) -> bool {

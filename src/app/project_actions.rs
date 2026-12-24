@@ -9,6 +9,10 @@ impl Texterm {
             Goal::File(path) => self.project_request(Request::Open(path)),
             Goal::Command(action) => self.action(action, ctx),
             Goal::ChooseFolder => self.choose_folder(),
+            Goal::Setting(name) => {
+                self.action(Action::Settings, ctx);
+                ui::settings_modal::look_for(ctx, &name);
+            }
             Goal::Line(path, line) => {
                 if path.is_none_or(|path| self.open_project_file(path)) {
                     let rope = self.active().rope();
@@ -72,6 +76,14 @@ impl Texterm {
                 self.version_label = None;
                 self.versions = None;
                 self.diffs = Default::default();
+                if let Some(root) = &self.project.project_root
+                    && !guest
+                    && !isolated
+                    && self.config.remember_project_state
+                    && let Err(error) = crate::recent::add(root)
+                {
+                    self.build_status = Some(error.to_string());
+                }
                 if let Err(e) = self.project.restore(&mut self.config) {
                     self.notices = Some(message(
                         &self.strings.project_error,

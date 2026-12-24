@@ -214,20 +214,23 @@ fn button_shape(
     style.paint_button(ui.painter(), rect, p, c, kind, r.hovered(), selected);
     (rect, r)
 }
+/// O botão de uma lista: preenchido, sem contorno, com a seta à direita.
 pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     let text = tr(text);
-    let button = ui.add_sized(
-        [width, ui.spacing().interact_size.y],
-        egui::Button::new("").fill(ui.visuals().extreme_bg_color.to_opaque()),
-    );
+    let (style, p) = active_style(ui);
+    let mut button = egui::Button::new("").fill(ui.visuals().extreme_bg_color.to_opaque());
+    if style.has_shell() {
+        button = button.fill(p.raised).stroke(Stroke::NONE);
+    }
+    let button = ui.add_sized([width, ui.spacing().interact_size.y], button);
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
     let color = ui.style().interact(&button).text_color();
-    let mut text_rect = button.rect.shrink2(vec2(8., 0.));
-    text_rect.max.x -= 14.;
+    let mut text_rect = button.rect.shrink2(vec2(10., 0.));
+    text_rect.max.x -= 16.;
     let mut job = egui::text::LayoutJob::simple(
         text.into(),
-        egui::TextStyle::Button.resolve(ui.style()),
+        egui::TextStyle::Body.resolve(ui.style()),
         color,
         text_rect.width().max(0.),
     );
@@ -239,12 +242,62 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
         galley,
         color,
     );
-    let tip = button.rect.right_center() - vec2(10., -2.);
-    ui.painter().add(Shape::line(
-        vec![tip + vec2(-4., -4.), tip, tip + vec2(4., -4.)],
-        Stroke::new(1.3, color),
-    ));
+    let arrow = button.rect.right_center() - vec2(14., 0.);
+    let arrow = egui::Rect::from_center_size(arrow, vec2(16., 16.));
+    super::icons::paint(ui.painter(), arrow, "down", 16., p.soft);
     button
+}
+
+/// Um valor entre dois limites: o trilho se interrompe em volta do botão, que
+/// é vazado. As setas do teclado andam um centésimo da faixa, ou um inteiro.
+pub fn slider<T: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    width: f32,
+) -> Response {
+    let (style, p) = active_style(ui);
+    let size = vec2(width, ui.spacing().interact_size.y);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let (low, high) = (range.start().to_f64(), range.end().to_f64());
+    let track = rect.shrink2(vec2(7., 0.)).x_range();
+    let old = value.to_f64();
+    let mut new = old;
+    if let Some(pointer) = response.interact_pointer_pos() {
+        let share = f64::from((pointer.x - track.min) / track.span());
+        new = low + share.clamp(0., 1.) * (high - low);
+    }
+    if response.has_focus() {
+        let step = if T::INTEGRAL { 1. } else { (high - low) / 100. };
+        let keys = |key| ui.input(|i| i.num_presses(key)) as f64;
+        new += step * (keys(egui::Key::ArrowRight) - keys(egui::Key::ArrowLeft));
+    }
+    if T::INTEGRAL {
+        new = new.round();
+    }
+    new = new.clamp(low, high);
+    if new != old {
+        *value = T::from_f64(new);
+        response.mark_changed();
+    }
+    let share = ((new - low) / (high - low)).clamp(0., 1.) as f32;
+    let (x, y) = (track.min + track.span() * share, rect.center().y);
+    let hole = 7.;
+    let line = |from: f32, to: f32, color| {
+        if to > from {
+            ui.painter().hline(from..=to, y, (2., color));
+        }
+    };
+    line(track.min, x - hole, p.hot);
+    line(x + hole, track.max, p.strong);
+    let is_hot = response.hovered() || response.dragged() || response.has_focus();
+    let knob = egui::Rect::from_center_size(egui::pos2(x, y), egui::Vec2::splat(10.));
+    let radius = if style.terminal_labels() { 0. } else { 5. };
+    let ring = Stroke::new(1.6, if is_hot { p.hot } else { p.fg });
+    ui.painter()
+        .rect_stroke(knob, radius, ring, egui::StrokeKind::Inside);
+    response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), new, ""));
+    response
 }
 
 pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: bool) {
@@ -365,8 +418,9 @@ pub fn visibility_button(ui: &mut Ui, c: &crate::config::Config, visible: bool) 
 }
 
 pub fn tool_width(ui: &Ui, c: &crate::config::Config, label: &str) -> f32 {
-    let text = super::styles::active(c).button_label(tr(label));
-    label_width(ui, [text.as_str()].into_iter(), 14.)
+    let style = super::styles::active(c);
+    let text = style.button_label(tr(label));
+    label_width(ui, [text.as_str()].into_iter(), style.button_margin())
 }
 pub fn tool_text(ui: &mut Ui, c: &crate::config::Config, label: &str) -> Response {
     choice_button(ui, c, label, false)
@@ -412,7 +466,8 @@ fn text_button(
         egui::TextStyle::Button.resolve(ui.style()),
         color,
     );
-    let (rect, response) = button_shape(ui, c, text.size().x + 14., kind, selected);
+    let (rect, response) =
+        button_shape(ui, c, text.size().x + style.button_margin(), kind, selected);
     if let Some(color) = tint {
         ui.painter().rect_stroke(
             rect,
@@ -503,13 +558,37 @@ pub fn diagnostics(
     response
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
+    icon_row(ui, None, label, chord, state)
+}
+
+/// Uma linha de menu. O ícone ocupa a coluna da marca, e a marca tem
+/// preferência; o terminal só mostra a marca.
+pub fn icon_row(
+    ui: &mut Ui,
+    icon: Option<&str>,
+    label: &str,
+    chord: &str,
+    state: Option<Option<bool>>,
+) -> egui::Response {
     let label = tr(label);
     let (rect, r) = row_rect(ui);
     let highlighted = r.hovered() || r.has_focus();
     let (style, palette) = active_style(ui);
     let look = style.row_look(palette, highlighted, false, state);
     style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
-    let font = egui::TextStyle::Button.resolve(ui.style());
+    if let Some(icon) =
+        icon.filter(|_| style.has_shell() && !matches!(state, Some(Some(true) | None)))
+    {
+        let center = rect.left_center() + vec2(16., 0.);
+        let place = egui::Rect::from_center_size(center, egui::Vec2::splat(16.));
+        let color = if ui.is_enabled() {
+            palette.soft
+        } else {
+            palette.muted
+        };
+        super::icons::paint(ui.painter(), place, icon, 16., color);
+    }
+    let font = row_font(ui);
     let mut label_rect = rect;
     if !chord.is_empty() {
         let color = if highlighted && look.text != palette.fg {
@@ -521,13 +600,18 @@ pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -
             rect.right_center() - egui::vec2(ROW_RIGHT, 0.),
             egui::Align2::RIGHT_CENTER,
             chord,
-            font.clone(),
+            egui::TextStyle::Small.resolve(ui.style()),
             color,
         );
         label_rect.max.x = value.left() - CHORD_GAP + ROW_RIGHT;
     }
     paint_row_text(ui, label_rect, &look, egui::WidgetText::from(label), &font);
     r
+}
+
+/// A letra das linhas de uma lista.
+fn row_font(ui: &Ui) -> egui::FontId {
+    egui::TextStyle::Body.resolve(ui.style())
 }
 
 /// Right padding of list rows, after the shortcut column.
@@ -584,7 +668,7 @@ pub fn row_width(ui: &Ui, label: &str, chord: &str) -> f32 {
     let label = tr(label);
     let (style, palette) = active_style(ui);
     let look = style.row_look(palette, false, false, None);
-    let font = egui::TextStyle::Button.resolve(ui.style());
+    let font = row_font(ui);
     let measure = |text: &str| {
         ui.painter()
             .layout_no_wrap(text.to_owned(), font.clone(), palette.fg)
@@ -638,7 +722,7 @@ pub fn described_row(
     let (style, palette) = active_style(ui);
     let look = style.row_look(palette, highlighted, selected, None);
     style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
-    let mut font = egui::TextStyle::Button.resolve(ui.style());
+    let mut font = row_font(ui);
     let mut text = egui::RichText::new(label);
     if let Some(family) = family {
         font.family = family.clone();
@@ -1176,11 +1260,14 @@ pub fn dropdown(button: &Response) -> egui::Popup<'_> {
     let (style, p) = active_style_in(&button.ctx);
     egui::Popup::menu(button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(
-            style
-                .popup_frame(&button.ctx.global_style(), p)
-                .stroke((1., p.border)),
-        )
+        .frame(style.popup_frame(&button.ctx.global_style(), p).stroke((
+            1.,
+            if style.has_shell() {
+                p.strong
+            } else {
+                p.border
+            },
+        )))
 }
 pub fn dropdown_spacing(ui: &mut Ui) {
     let (style, _) = active_style(ui);
@@ -1197,6 +1284,14 @@ pub fn divider(ui: &mut Ui) {
         egui::Sense::hover(),
     );
     pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+}
+/// O nome de um grupo de linhas, pequeno e apagado.
+pub fn group_name(ui: &mut Ui, name: &str) {
+    let (_, p) = active_style(ui);
+    ui.horizontal(|ui| {
+        ui.add_space(8.);
+        ui.label(egui::RichText::new(tr(name)).small().color(p.muted));
+    });
 }
 pub fn description(ui: &mut Ui, text: String) {
     divider(ui);

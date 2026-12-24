@@ -158,6 +158,9 @@ fn read(style: &Value, is_dark: bool) -> Palette {
         panel: bg,
         soft: fg,
         success: fg,
+        raised: bg,
+        strong: fg,
+        hot: accent,
     };
     p.derive();
     p.frame = find(&["background", "title_bar.background"]).unwrap_or(p.frame);
@@ -170,7 +173,7 @@ fn read(style: &Value, is_dark: bool) -> Palette {
 #[test]
 fn shipped_themes_keep_their_colors() {
     let themes = shipped();
-    assert_eq!(themes.len(), 11 + super::OF_STYLES.len());
+    assert_eq!(themes.len(), 11 + super::of_styles().count());
     let find = |name| themes.iter().find(|(n, _)| n == name).unwrap().1;
     let one = find("One Dark");
     assert_eq!(one.bg, C::from_rgb(0x28, 0x2c, 0x33));
@@ -179,7 +182,8 @@ fn shipped_themes_keep_their_colors() {
     assert_eq!(one.keyword, C::from_rgb(0xb4, 0x77, 0xcf));
     assert_eq!(one.selection.a(), 255);
     for (name, p) in &themes {
-        assert_eq!(p.is_dark(), !name.contains("Light"), "{name}");
+        let is_light = name.contains("Light") || name.ends_with("Day");
+        assert_eq!(p.is_dark(), !is_light, "{name}");
         assert_ne!(p.bg, p.fg);
     }
 }

@@ -31,7 +31,7 @@ impl Texterm {
         }
         if !show_menu
             && !ui::styles::active(&self.config).has_shell()
-            && !self.hints
+            && !self.home.is_some()
             && (self.config.show_menu_hint || self.menu_tip_until.is_some())
             && ui::menu_bar::hint(
                 ctx,

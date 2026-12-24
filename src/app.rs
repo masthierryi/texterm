@@ -133,7 +133,8 @@ pub struct Texterm {
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
-    hints: bool,
+    /// A tela inicial, quando está por cima do documento.
+    home: Option<ui::home::Home>,
     first_launch: bool,
     menu_tip_until: Option<f64>,
     about_logo: egui::TextureHandle,
@@ -229,7 +230,7 @@ pub struct Texterm {
 
 /// O que o arquivo de atalhos tem de errado, para quem o escreveu.
 fn shortcut_problems(keys: &Bindings) -> Option<String> {
-    let title = tr("Check your keybinds.toml:");
+    let title = tr("Conflicts in keybinds.toml:");
     (!keys.problems.is_empty()).then(|| format!("{title}\n{}", keys.problems.join("\n")))
 }
 
@@ -302,10 +303,13 @@ impl Texterm {
         let notices = notices.or_else(|| shortcut_problems(&bindings));
         let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
         config.inline_preview &= config.has(Module::Fast);
-        let hints = config.show_hints_on_startup;
-        if hints && !first_launch {
-            ui::welcome::set_compact(ctx, true);
-        }
+        let home = config.show_hints_on_startup.then(|| {
+            ui::home::Home::new(if first_launch {
+                ui::home::Page::Start
+            } else {
+                ui::home::Page::Projects
+            })
+        });
         let snippets = if cfg!(test) {
             Ok(Snippets::parse(crate::snippets::store::DEFAULT))
         } else {
@@ -354,7 +358,8 @@ impl Texterm {
             jumps: Default::default(),
             sync_index: None,
             sync_highlight: None,
-            hints,
+            focus_editor: home.is_none(),
+            home,
             first_launch,
             menu_tip_until: None,
             about_logo: ui::help_modals::load_logo(ctx),
@@ -428,7 +433,6 @@ impl Texterm {
             quit_notice: None,
             discard_on_stop: false,
             recovered_project: None,
-            focus_editor: !hints,
             last_field: None,
             selection_drag: None,
             drag_unit: None,
@@ -693,6 +697,7 @@ impl Texterm {
             self.versions = None;
         }
         self.poll_session(&ctx);
+        self.home_page(&ctx);
         self.dialogs(&ctx);
         self.last_field = ctx
             .memory(|m| m.focused())

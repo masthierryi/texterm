@@ -62,7 +62,7 @@ fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
         .map(|error| i18n::message(&strings.config_error, "error", &error.to_string()))
         .collect();
     if !copies.is_empty() {
-        let text = "Some settings files came from another version, and were written again. What still means the same was kept. The old files are here:";
+        let text = "The following settings files belonged to another version and were updated. Compatible values were preserved. Backup copies:";
         notice.push(i18n::tr(text).to_owned());
         notice.extend(copies.iter().map(|path| path.display().to_string()));
     }

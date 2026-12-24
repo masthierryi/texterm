@@ -976,7 +976,7 @@ fn conversation(
         let height = styles::active(c).row_height(c);
         ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
         ui.vertical_centered(|ui| {
-            ui.strong(tr("Ask about your project"));
+            ui.strong(tr("Questions about the project"));
             ui.weak(tr("Chat runs against your configured server. Attach files with @ or reference a selection."));
         });
         return (None, None);

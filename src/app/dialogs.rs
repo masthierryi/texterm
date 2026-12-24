@@ -316,8 +316,6 @@ impl Texterm {
             self.history_dialog(ctx);
         } else if self.version_label.is_some() {
             self.save_version_dialog(ctx);
-        } else if self.hints {
-            self.welcome_dialog(ctx);
         }
     }
 
@@ -965,29 +963,49 @@ impl Texterm {
         }
     }
 
-    fn welcome_dialog(&mut self, ctx: &Context) {
+    /// A tela inicial, por cima do documento, e o que se pediu nela.
+    pub(super) fn home_page(&mut self, ctx: &Context) {
+        use ui::home::Go;
+        let Some(mut home) = self.home.take() else {
+            return;
+        };
         let mut next = self.config.clone();
-        let (close, settings) = ui::welcome::show(
-            ctx,
-            &mut next,
-            &self.strings,
-            &self.bindings,
-            &self.about_logo,
-        );
+        let buffer = &self.buffers[0];
+        let has_work = buffer.path.is_some() || buffer.len() > 0;
+        let go = home.show(ctx, &mut next, &self.strings, &self.bindings, has_work);
+        self.home = Some(home);
         if next != self.config {
             self.persist(next, ctx);
         }
-        if close || settings {
-            self.hints = false;
-            self.focus_editor = !settings;
-            if settings {
-                self.action(Action::Settings, ctx);
-            }
-            if std::mem::take(&mut self.first_launch) {
-                self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
-            }
-            ctx.request_repaint();
+        let Some(go) = go else { return };
+        if std::mem::take(&mut self.first_launch) {
+            self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
         }
+        match go {
+            Go::Back => {
+                self.home = None;
+                self.focus_editor = true;
+            }
+            Go::Settings => self.action(Action::Settings, ctx),
+            Go::OpenFile => self.action(Action::Open, ctx),
+            Go::OpenFolder => self.action(Action::Folder, ctx),
+            Go::Project(folder) => self.open_project(folder, ctx),
+            Go::Create(template, folder) => match template.create(&folder) {
+                Ok(_) => self.open_project(folder, ctx),
+                Err(error) => {
+                    if let Some(home) = &mut self.home {
+                        home.fail(error.to_string());
+                    }
+                }
+            },
+        }
+        ctx.request_repaint();
+    }
+
+    /// Abre uma pasta como o menu abre, depois de perguntar do texto não salvo.
+    fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
+        self.tools.new_project = Some(folder);
+        self.request(Pending::Folder, ctx);
     }
 
     pub(super) fn disk_conflict_dialog(&mut self, ctx: &Context, path: PathBuf) {
@@ -1013,18 +1031,18 @@ impl Texterm {
                 for (value, title, detail) in [
                     (
                         Answer::Compare,
-                        "Compare the two",
-                        "Shows what changed on each side and joins them. Nothing is lost.",
+                        "Compare versions",
+                        "Lists the differences of each version and allows them to be merged.",
                     ),
                     (
                         Answer::Mine,
-                        "Keep my text",
-                        "Saves what is in texterm. What the other program wrote is replaced.",
+                        "Keep the editor version",
+                        "Saves the text open in texterm and replaces the external changes.",
                     ),
                     (
                         Answer::Disk,
-                        "Use the file on the disk",
-                        "Shows what the other program wrote. Undo brings your text back.",
+                        "Use the disk version",
+                        "Loads the external version. Undo restores the text of the editor.",
                     ),
                 ] {
                     if explained_choice(ui, &self.config, title, detail) {
@@ -1081,7 +1099,7 @@ impl Texterm {
             || self.info.is_some()
             || self.pending.is_some()
             || self.notices.is_some()
-            || self.hints
+            || self.home.is_some()
             || self.image_conflict.is_some()
             || self.disk_conflict.is_some()
             || self.switch_prompt.is_some()

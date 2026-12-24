@@ -10,7 +10,7 @@ impl Texterm {
         self.fast_preview = None;
         self.layout_cache = Default::default();
         self.buffers = buffers;
-        self.hints = false;
+        self.home = None;
         self.switch(0);
     }
 
@@ -62,6 +62,7 @@ impl Texterm {
 
     pub(super) fn switch(&mut self, index: usize) {
         self.diffs.active = None;
+        self.home = None;
         if self.active != index && self.active == 0 {
             self.save_before_switch();
         }

@@ -66,7 +66,7 @@ impl Texterm {
             (root == &main).then(|| prepare_print(map, buffer, index))?
         });
         let Some((position, mut pages)) = place else {
-            self.sync_warning("No PDF match");
+            self.sync_warning("No match in the PDF");
             return;
         };
         if pages.is_empty() {
@@ -113,7 +113,7 @@ impl Texterm {
                     self.jumps.focus = Some(PdfView::id());
                 }
             }
-            None => self.sync_warning("No PDF match"),
+            None => self.sync_warning("No match in the PDF"),
         }
     }
 
@@ -147,7 +147,7 @@ impl Texterm {
             .map(|(_, map)| map);
         let Ok(Some(mut hit)) = find_source(map, &target, &printed, &self.buffers, Some(&main))
         else {
-            self.sync_warning("No source match");
+            self.sync_warning("No match in the source");
             return;
         };
         let broken = self.jumps.failed.as_ref() == Some(&main);

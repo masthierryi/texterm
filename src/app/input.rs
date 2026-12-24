@@ -341,6 +341,7 @@ impl Texterm {
             Action::Quick | Action::GoToLine | Action::Palette => {
                 let mut finder = ui::finder::Finder::open(
                     ctx,
+                    &self.config,
                     &self.strings,
                     &self.bindings,
                     &self.project,
@@ -353,6 +354,10 @@ impl Texterm {
                     _ => {}
                 }
                 self.finder = Some(finder);
+            }
+            Action::NewProject => {
+                self.home = Some(ui::home::Home::new(ui::home::Page::New));
+                return;
             }
             Action::Tool(tool) => {
                 self.open_tool(tool, ctx);
@@ -544,8 +549,7 @@ impl Texterm {
                 config.editor_mode = if enabled { "vim" } else { "standard" }.into()
             }
             Action::GettingStarted => {
-                ui::welcome::set_compact(ctx, false);
-                self.hints = true;
+                self.home = Some(ui::home::Home::new(ui::home::Page::Start));
                 ctx.request_repaint();
             }
             _ => {}
@@ -901,13 +905,13 @@ impl Texterm {
         if (self.focus_editor
             || ctx.memory(|m| m.focused().is_none()) && !self.menu_open && self.find.is_none())
             && self.pending.is_none()
-            && !self.hints
+            && !self.home.is_some()
             && self.notices.is_none()
         {
             ctx.memory_mut(|memory| memory.request_focus(id));
             self.focus_editor = false;
         }
-        if self.pending.is_some() || self.hints || self.notices.is_some() {
+        if self.pending.is_some() || self.home.is_some() || self.notices.is_some() {
             return true;
         }
         if self.menu_open {

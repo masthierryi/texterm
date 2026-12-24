@@ -126,7 +126,7 @@ const KEYS: &[Key] = &[
     app("file", "reopen_closed", "Ctrl+Shift+T", "the last tab that was closed", Action::ReopenClosed),
     app("file", "next_buffer", "Ctrl+Tab", "next tab", Action::CycleBuffer(false)),
     app("file", "previous_buffer", "Ctrl+Shift+Tab", "", Action::CycleBuffer(true)),
-    app("file", "new_from_template", "", "", Action::Tool(Tool::Templates)),
+    app("file", "new_from_template", "", "", Action::NewProject),
     app("file", "toggle_auto_save", "", "", Action::AutoSave),
     app("file", "quit", "Ctrl+Q", "", Action::Quit),
 

@@ -16,7 +16,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
     }
     if query(ui).is_empty() {
         ui.weak(tr(
-            "What you turn off sleeps: no memory, no background work, no button. Turn it on here again at any time.",
+            "An inactive module uses no memory, runs no background work and has no controls in the interface. Changes take effect immediately after saving.",
         ));
     }
     for group in groups {
@@ -53,7 +53,7 @@ pub(in crate::ui) fn module_toggle(ui: &mut Ui, c: &mut Config, module: Module) 
         crate::ui::widgets::toggle(ui, info.name, &mut on);
     });
     if is_last {
-        let why = "At least one of LaTeX, Typst and Markdown stays on.";
+        let why = "At least one of LaTeX, Typst and Markdown must remain active.";
         button.response.on_disabled_hover_text(tr(why));
     }
     if on != c.modules.is_set(module) {

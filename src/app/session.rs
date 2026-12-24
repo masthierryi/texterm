@@ -306,7 +306,7 @@ impl Texterm {
         else {
             return;
         };
-        self.hints = false;
+        self.home = None;
         let count = recovered.written;
         let plural = if count == 1 { "" } else { "s" };
         self.build_status = Some(format!(

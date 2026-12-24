@@ -23,7 +23,7 @@ impl Source {
     /// What the two sides are called in the buttons.
     fn sides(&self) -> [&'static str; 2] {
         match self {
-            Self::Disk => ["Use the disk", "Use mine"],
+            Self::Disk => ["Use disk version", "Use editor version"],
             _ => ["Keep Local", "Use Remote"],
         }
     }
@@ -301,7 +301,7 @@ impl DiffView {
             } else {
                 if !whole && count != 0 {
                     let labels = if matches!(self.source, Source::Disk) {
-                        ["Use all from the disk", "Use all mine"]
+                        ["Use disk version for all", "Use editor version for all"]
                     } else {
                         ["Accept All Local", "Accept All Remote"]
                     };
@@ -317,7 +317,7 @@ impl DiffView {
                 if ui
                     .add_enabled(reason.is_none(), |ui: &mut Ui| {
                         let label = if matches!(self.source, Source::Disk) {
-                            "Join and save"
+                            "Merge and save"
                         } else {
                             "Apply & Mark Resolved"
                         };

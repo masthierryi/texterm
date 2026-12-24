@@ -1,4 +1,4 @@
-use super::widgets::{row, row_width};
+use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
 use crate::{
@@ -24,6 +24,47 @@ pub enum ToolAction {
     Sync,
     Completion,
     Context,
+}
+
+/// O ícone de uma ação nos menus. As que ligam e desligam algo não têm: a
+/// coluna é da marca.
+pub fn icon_of(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Open => "file",
+        Folder => "folder",
+        Action::NewProject | New => "plus",
+        Save => "save",
+        SaveAs => "copy",
+        SaveVersion => "reference",
+        VersionHistory => "history",
+        Settings => "settings",
+        Keybinds => "keyboard",
+        Themes | ChooseTheme => "palette",
+        Recipes => "sliders",
+        Snippets => "code",
+        Quit => "exit",
+        Undo => "undo",
+        Redo => "redo",
+        Bold => "bold",
+        Italic => "italic",
+        PasteImage => "image",
+        Action::Tool(Tool::Symbols) => "symbols",
+        Action::Tool(Tool::Equation) => "equation",
+        Action::Tool(Tool::Table) => "table",
+        Action::Tool(Tool::References) => "reference",
+        Compile => "play",
+        DraftRun => "draft",
+        CleanAuxRebuild => "restart",
+        CleanBuild => "trash",
+        PdfWindow => "external",
+        GettingStarted | Guide => "book",
+        KeyRef | SnippetRef | PdfRef | Cheatsheets => "list",
+        About => "info",
+        Git => "branch",
+        Ai => "ai",
+        Palette | Quick => "search",
+        _ => return None,
+    })
 }
 
 const OPEN_FIRST: &str = "open_first_menu";
@@ -80,7 +121,7 @@ pub fn show(
         (
             &s.file_menu,
             &[
-                &[Open, Folder, Action::Tool(Tool::Templates)],
+                &[Open, Folder, Action::NewProject],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
                 &[Snippets, Keybinds, Themes, Recipes],
@@ -235,8 +276,9 @@ pub fn show(
                                 .max(row_width(ui, "Git Panel", &panel));
                             ui.set_width(width);
                             if git {
-                                ui.strong(tr("Git"));
-                                if row(ui, "Git Panel", &panel, None).clicked() {
+                                super::widgets::group_name(ui, "Git");
+                                if icon_row(ui, Some("branch"), "Git Panel", &panel, None).clicked()
+                                {
                                     chosen = Some(Git);
                                 }
                                 if ui
@@ -254,7 +296,7 @@ pub fn show(
                                 if git {
                                     super::widgets::divider(ui);
                                 }
-                                ui.strong(tr("Collaboration"));
+                                super::widgets::group_name(ui, "Collaboration");
                                 for &(label, action) in items {
                                     if matches!(
                                         action,
@@ -277,8 +319,10 @@ pub fn show(
                                 if git || collaboration || collab.running() {
                                     super::widgets::divider(ui);
                                 }
-                                ui.strong("AI");
-                                if row(ui, "AI Assistant", &assistant, None).clicked() {
+                                super::widgets::group_name(ui, "AI");
+                                if icon_row(ui, Some("ai"), "AI Assistant", &assistant, None)
+                                    .clicked()
+                                {
                                     chosen = Some(Ai);
                                 }
                                 for (label, enabled, action) in [
@@ -365,8 +409,9 @@ pub fn show(
                                 let chord = keys.active_chord(a, c.inline_preview);
                                 let item = ui
                                     .add_enabled_ui(a.fits(format), |ui| {
-                                        row(
+                                        icon_row(
                                             ui,
+                                            icon_of(a),
                                             if running && a == Compile {
                                                 "■ Stop"
                                             } else {
