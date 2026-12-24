@@ -252,10 +252,11 @@ fn draw(font: &FontData, name: &str, pixels: u16) -> Option<ColorImage> {
 fn square(image: &ColorImage, side: usize) -> Option<ColorImage> {
     let [width, height] = image.size;
     let is_painted = |x: usize, y: usize| image[(x, y)].a() > 0;
-    let columns = (0..width).filter(|x| (0..height).any(|y| is_painted(*x, y)));
-    let rows = (0..height).filter(|y| (0..width).any(|x| is_painted(x, *y)));
-    let (left, right) = (columns.clone().next()?, columns.last()?);
-    let (top, bottom) = (rows.clone().next()?, rows.last()?);
+    let mut columns = (0..width).filter(|x| (0..height).any(|y| is_painted(*x, y)));
+    let mut rows = (0..height).filter(|y| (0..width).any(|x| is_painted(x, *y)));
+    let (left, right) = (columns.next()?, columns.next_back());
+    let (top, bottom) = (rows.next()?, rows.next_back());
+    let (right, bottom) = (right.unwrap_or(left), bottom.unwrap_or(top));
     let grown = (right + 1 - left).max(bottom + 1 - top).max(side);
     let mut result = ColorImage::filled([grown, grown], Color32::TRANSPARENT);
     let (x0, y0) = (
@@ -299,7 +300,11 @@ fn a_sequence_is_one_emoji_and_a_symbol_is_none() {
     let count = |text: &str| sequences(&chars(text)).len();
     for one in ["🌊", "👩🏽‍🔬", "👨‍👩‍👧‍👦", "🇧🇷", "❤️", "⭐", "🏴‍☠️"]
     {
-        assert_eq!(sequences(&chars(one)), [0..one.chars().count()], "{one}");
+        assert_eq!(
+            sequences(&chars(one)),
+            vec![0..one.chars().count()],
+            "{one}"
+        );
     }
     assert_eq!(count("ação — “fim” … ∑ α ☀ ✔ ● → 𝒜 中"), 0);
     assert_eq!(count("maré 🌊🌊 e ⚡"), 3);
