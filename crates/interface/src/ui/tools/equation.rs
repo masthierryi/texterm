@@ -4,7 +4,7 @@ use crate::{
     format::Format,
     i18n::tr,
     symbols::search,
-    ui::{dialogs::*, widgets},
+    ui::{dialogs::*, shell, widgets},
 };
 
 /// A hole to fill in; Tab goes to the next one.
@@ -51,6 +51,16 @@ enum Place {
     Display,
     Numbered,
     Aligned,
+}
+impl Place {
+    fn name(self) -> &'static str {
+        match self {
+            Place::Inline => "Inline",
+            Place::Display => "Display",
+            Place::Numbered => "Numbered",
+            Place::Aligned => "Aligned",
+        }
+    }
 }
 
 pub struct Equation {
@@ -260,7 +270,7 @@ impl Panel for Equation {
             }
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    widgets::field(ui, &mut self.query)
                         .hint_text(tr("Symbol"))
                         .desired_width(110.),
                 );
@@ -277,19 +287,24 @@ impl Panel for Equation {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                for (place, name) in [
-                    (Place::Inline, "Inline"),
-                    (Place::Display, "Display"),
-                    (Place::Numbered, "Numbered"),
-                    (Place::Aligned, "Aligned"),
-                ] {
-                    // Pandoc numbers no formula of Markdown.
-                    if place == Place::Numbered && self.format == Format::Markdown {
-                        continue;
-                    }
-                    if widgets::choice_button(ui, &config, name, self.place == place).clicked() {
-                        self.place = place;
-                    }
+                // O Pandoc não numera fórmula de Markdown.
+                let places: &[_] = if self.format == Format::Markdown {
+                    &[Place::Inline, Place::Display, Place::Aligned]
+                } else {
+                    &[
+                        Place::Inline,
+                        Place::Display,
+                        Place::Numbered,
+                        Place::Aligned,
+                    ]
+                };
+                let names: Vec<_> = places.iter().map(|place| (place.name(), "")).collect();
+                let now = places.iter().position(|place| *place == self.place);
+                let height = widgets::row_height(ui);
+                let picked =
+                    shell::segmented(ui, &config, "place", &names, now.unwrap_or(0), height);
+                if let Some(i) = picked {
+                    self.place = places[i];
                 }
                 let has_label = match self.format {
                     Format::Markdown => false,
@@ -298,7 +313,7 @@ impl Panel for Equation {
                 };
                 if has_label {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.label)
+                        widgets::field(ui, &mut self.label)
                             .hint_text("eq:…")
                             .desired_width(110.),
                     );

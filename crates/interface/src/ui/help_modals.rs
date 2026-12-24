@@ -7,7 +7,7 @@ pub fn search(ui: &mut Ui) {
     let mut query = ui
         .data(|d| d.get_temp::<String>(QUERY.into()))
         .unwrap_or_default();
-    let field = egui::TextEdit::singleline(&mut query)
+    let field = super::widgets::field(ui, &mut query)
         .id("cheatsheet_field".into())
         .hint_text(tr("Search shortcuts and snippets"))
         .desired_width(f32::INFINITY);
@@ -41,7 +41,6 @@ pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut U
         // Only the lines found, one after the other.
         return body(ui);
     }
-    let accent = ui.visuals().selection.stroke.color;
     Frame::new()
         .fill(ui.visuals().panel_fill)
         .stroke((1., ui.visuals().window_stroke.color))
@@ -49,8 +48,8 @@ pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut U
         .inner_margin(12)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong().color(accent));
-            ui.separator();
+            ui.label(RichText::new(title).strong());
+            ui.add_space(4.);
             body(ui);
         });
     ui.add_space(6.);
@@ -73,8 +72,8 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect(
         rect,
-        ui.visuals().widgets.inactive.corner_radius,
-        ui.visuals().window_fill,
+        ui.visuals().widgets.inactive.corner_radius.at_most(5),
+        ui.visuals().faint_bg_color,
         (1., ui.visuals().window_stroke.color),
         egui::StrokeKind::Inside,
     );
@@ -89,7 +88,7 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
             egui::Align2::LEFT_TOP,
             ch,
             font.clone(),
-            ui.visuals().selection.stroke.color,
+            ui.visuals().text_color(),
         );
     }
 }
@@ -99,28 +98,36 @@ pub fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
     if keys.trim().is_empty() || !is_wanted(&query(ui), &[keys, label]) {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
+    // O nome à esquerda e as teclas à direita, em coluna, para achar com os olhos.
+    let size = egui::vec2(ui.available_width(), super::widgets::row_height(ui));
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.spacing_mut().item_spacing.x = 4.;
         key_chips(ui, s, keys);
-        ui.label(label);
+        ui.add_space(8.);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(label).truncate())
+        });
     });
 }
 
+/// `Ctrl+Enter | F5` em teclas. Num layout da direita para a esquerda, a última
+/// vem primeiro.
 pub fn key_chips(ui: &mut Ui, s: &Strings, keys: &str) {
-    for (i, chord) in keys
-        .split('|')
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .enumerate()
-    {
-        if i > 0 {
-            ui.weak(&s.key_alternative);
+    let mut pieces = Vec::new();
+    for chord in keys.split('|').map(str::trim).filter(|k| !k.is_empty()) {
+        if !pieces.is_empty() {
+            pieces.push(None);
         }
-        for (j, key) in chord.split('+').enumerate() {
-            if j > 0 {
-                ui.weak(&s.key_plus);
-            }
-            render_key_pill(ui, key.trim());
+        pieces.extend(chord.split('+').map(|key| Some(key.trim())));
+    }
+    if ui.layout().prefer_right_to_left() {
+        pieces.reverse();
+    }
+    for piece in pieces {
+        match piece {
+            Some(key) => render_key_pill(ui, key),
+            None => _ = ui.weak(&s.key_alternative),
         }
     }
 }

@@ -480,7 +480,7 @@ interface_texts! {
     ai_prompt = "Ask a question or attach @filename";
     ai_disabled = "Enable AI Assistant in Settings → Integrations to send messages.";
     ai_pending = "Waiting for a response…";
-    ai_tokens = "~{n} tok";
+    ai_tokens = "about {n} tokens";
     ai_truncated = "@{file} truncated to 4,000 characters.";
     ai_file_error = "Cannot attach @{file}. Choose a readable text file within the active project.";
     ai_storage_error = "Could not read or save chat history.";
@@ -527,7 +527,7 @@ interface_texts! {
     git_lock_error = "Git could not lock the index. Check for another Git operation in progress.";
     git_action_error = "Git {action} failed. Check the repository state and file permissions.";
     ai_privacy = "With active context off, inline completion runs only when requested. A manual request sends the nearby lines and package declarations.";
-    ai_refresh = "Refresh";
+    ai_refresh = "Refresh the list of models";
     ai_quota = "Quota ↗";
     ai_free = "[Free] ({n} req)";
     ai_daily = "({n} req · {tokens} tok today)";

@@ -505,7 +505,7 @@ impl Collaboration {
             return true;
         }
         if self.isolated() && self.invite().is_none() {
-            modal_shell(
+            must_answer(
                 ctx,
                 c,
                 "session-copy-progress",
@@ -536,7 +536,7 @@ impl Collaboration {
             if !review.conflicts.is_empty() && !review.chooser {
                 return false;
             }
-            let modal = modal_shell(ctx, c, "recover-session", "Isolated session copy", |ui| {
+            let modal = must_answer(ctx, c, "recover-session", "Isolated session copy", |ui| {
                 review.show(ui, c)
             });
             if let Some(applied) = review.applied.take() {

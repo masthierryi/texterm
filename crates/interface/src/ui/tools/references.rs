@@ -9,7 +9,7 @@ use crate::{
         references::{Library, search},
     },
     symbols::fold,
-    ui::{dialogs::*, widgets},
+    ui::{dialogs::*, shell, widgets},
 };
 use std::sync::mpsc::Receiver;
 
@@ -66,39 +66,42 @@ impl Panel for References {
         let mut ask = false;
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "references", tr("References"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (library, name) in [
-                    (Library::Project, "Project"),
-                    (Library::Crossref, "Crossref"),
-                    (Library::Arxiv, "arXiv"),
-                    (Library::Zotero, "Zotero"),
-                ] {
-                    if widgets::choice_button(ui, &config, name, self.library == library).clicked()
-                        && self.library != library
-                    {
-                        self.library = library;
-                        self.found = Ok(Vec::new());
-                        self.selected = None;
-                        ask = library != Library::Project && !self.query.trim().is_empty();
-                    }
-                }
-            });
+            const LIBRARIES: [(Library, &str); 4] = [
+                (Library::Project, "Project"),
+                (Library::Crossref, "Crossref"),
+                (Library::Arxiv, "arXiv"),
+                (Library::Zotero, "Zotero"),
+            ];
+            let names = LIBRARIES.map(|(_, name)| (name, ""));
+            let now = LIBRARIES.iter().position(|(l, _)| *l == self.library);
+            let height = widgets::row_height(ui);
+            let picked = ui
+                .horizontal_wrapped(|ui| {
+                    shell::segmented(ui, &config, "library", &names, now.unwrap_or(0), height)
+                })
+                .inner;
+            if let Some(i) = picked {
+                self.library = LIBRARIES[i].0;
+                self.found = Ok(Vec::new());
+                self.selected = None;
+                ask = i > 0 && !self.query.trim().is_empty();
+            }
             let is_online = self.library != Library::Project;
             let hint = if is_online {
                 "Title, author, DOI or arXiv number, then Enter"
             } else {
                 "Filter by author, year or title"
             };
-            let field = egui::TextEdit::singleline(&mut self.query)
+            let field = widgets::field(ui, &mut self.query)
                 .hint_text(tr(hint))
                 .desired_width(f32::INFINITY);
             ui.add(field).request_focus();
             if self.library == Library::Zotero {
                 ui.collapsing(tr("zotero.org account"), |ui| {
                     ui.weak(tr("Leave empty to use the Zotero open on this computer."));
-                    let user = egui::TextEdit::singleline(&mut desk.config.zotero_user);
+                    let user = widgets::field(ui, &mut desk.config.zotero_user);
                     ui.add(user.hint_text(tr("User number")));
-                    let key = egui::TextEdit::singleline(&mut desk.config.zotero_key);
+                    let key = widgets::field(ui, &mut desk.config.zotero_key);
                     ui.add(key.password(true).hint_text(&desk.strings.ai_api_key));
                 });
             }

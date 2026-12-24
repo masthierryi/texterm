@@ -236,15 +236,28 @@ pub fn symbol(painter: &egui::Painter, center: egui::Pos2, size: f32, p: theme::
 }
 
 /// Opções lado a lado das quais uma vale: o trilho é um campo e a escolhida, uma
-/// peça clara que desliza. Devolve a nova, se mudou.
+/// peça clara que desliza. No terminal, são botões. Devolve a nova, se mudou.
 pub fn segmented(
     ui: &mut Ui,
     c: &Config,
     id: &str,
-    options: &[&str],
+    options: &[(&str, &str)],
     current: usize,
     height: f32,
 ) -> Option<usize> {
+    if super::styles::active(c).terminal_labels() {
+        let mut chosen = None;
+        for (i, (text, tip)) in options.iter().enumerate() {
+            let mut button = super::widgets::choice_button(ui, c, text, i == current);
+            if !tip.is_empty() {
+                button = button.on_hover_text(tr(tip));
+            }
+            if button.clicked() && i != current {
+                chosen = Some(i);
+            }
+        }
+        return chosen;
+    }
     let p = theme::palette(c);
     let [body, strong] = [egui::TextStyle::Body, egui::TextStyle::Button];
     let measure = |text: &str| {
@@ -252,7 +265,7 @@ pub fn segmented(
         let galley = ui.painter().layout_no_wrap(tr(text).into(), font, p.fg);
         galley.size().x + 32.
     };
-    let widths: Vec<f32> = options.iter().map(|text| measure(text)).collect();
+    let widths: Vec<f32> = options.iter().map(|(text, _)| measure(text)).collect();
     let total = widths.iter().sum::<f32>();
     // Em um painel estreito as opções dividem o que há.
     let shrink = (ui.available_width() / total).min(1.);
@@ -272,7 +285,7 @@ pub fn segmented(
     ui.painter().rect_filled(place.shrink(2.), 5., knob);
     let mut chosen = None;
     let mut x = rect.left();
-    for (i, text) in options.iter().enumerate() {
+    for (i, (text, tip)) in options.iter().enumerate() {
         let width = widths[i] * shrink;
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, height));
         x += width;
@@ -294,6 +307,9 @@ pub fn segmented(
         });
         if response.clicked() && !is_on {
             chosen = Some(i);
+        }
+        if !tip.is_empty() {
+            response.on_hover_text(tr(tip));
         }
     }
     chosen
@@ -457,6 +473,22 @@ pub fn pane_title<R>(
 /// A small icon button in the title of a tool window.
 pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     square_button(ui, c, icon, tip, lit, unit(c, 28.))
+}
+
+/// Um botão da cabeça de um painel ou de uma janela: um ícone com dica ou, no
+/// terminal, a palavra.
+pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -> Response {
+    if !super::styles::active(c).terminal_labels() {
+        return title_button(ui, c, icon, tr(name), lit);
+    }
+    let word = match icon {
+        "close" => "x",
+        "plus" => "+",
+        "more" => "...",
+        "file" => "@",
+        _ => name,
+    };
+    super::widgets::choice_button(ui, c, word, lit).on_hover_text(tr(name))
 }
 
 /// `project > chapters > intro.tex`, where the last part is the one open.

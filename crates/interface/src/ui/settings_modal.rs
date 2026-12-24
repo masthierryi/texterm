@@ -380,7 +380,7 @@ fn searchable_with_default(
                     .data(|d| d.get_temp::<String>(filter_id))
                     .unwrap_or_default();
                 let edit = ui.add(
-                    egui::TextEdit::singleline(&mut filter)
+                    super::widgets::field(ui, &mut filter)
                         .id(filter_id.with("edit"))
                         .hint_text(&s.settings_search)
                         .desired_width(f32::INFINITY),
@@ -591,7 +591,7 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
         }
         row(ui, &s.ai_url, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.ai_base_url)
+                super::widgets::field(ui, &mut c.ai_base_url)
                     .id_salt("settings_ai_base_url")
                     .desired_width(ui.available_width()),
             );
@@ -645,7 +645,7 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
                 let id = "show_api_key".into();
                 let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
                 ui.add(
-                    egui::TextEdit::singleline(&mut c.ai_api_key)
+                    super::widgets::field(ui, &mut c.ai_api_key)
                         .id_salt("settings_ai_api_key")
                         .password(!visible)
                         .desired_width(
@@ -709,7 +709,7 @@ fn collaboration(
     card(ui, &p, "Online session · host & security", |ui| {
         row(ui, "Display name", |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.display_name)
+                super::widgets::field(ui, &mut c.display_name)
                     .id_salt("settings_display_name")
                     .char_limit(24)
                     .desired_width(f32::INFINITY),
@@ -728,7 +728,7 @@ fn collaboration(
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
                 let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.collab_port.to_string());
-                if ui.add(egui::TextEdit::singleline(&mut text).id_salt("collab_port").desired_width(f32::INFINITY)).changed() {
+                if ui.add(super::widgets::field(ui, &mut text).id_salt("collab_port").desired_width(f32::INFINITY)).changed() {
                     if let Some(port) = parse_port(&text) {
                         c.collab_port = port;
                     }
@@ -1176,7 +1176,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 }
                 Some(text) => {
                     let edit = ui.add(
-                        egui::TextEdit::singleline(text)
+                        super::widgets::field(ui, text)
                             .id(id.with("edit"))
                             .hint_text(&s.style_name)
                             .desired_width(160_f32.min(ui.available_width())),
@@ -1532,14 +1532,14 @@ fn images(ui: &mut Ui, c: &mut Config, s: &Strings) {
         }
         row(ui, &s.image_default_dir, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.image_default_dir)
+                super::widgets::field(ui, &mut c.image_default_dir)
                     .id_salt("settings_image_default_dir")
                     .desired_width(ui.available_width()),
             );
         });
         row(ui, &s.image_default_width, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.image_default_width)
+                super::widgets::field(ui, &mut c.image_default_width)
                     .id_salt("settings_image_default_width")
                     .desired_width(ui.available_width()),
             );
@@ -1685,7 +1685,7 @@ pub(super) fn program_status(
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
     row(ui, label, |ui| {
         ui.add(
-            egui::TextEdit::singleline(value)
+            super::widgets::field(ui, value)
                 .id_salt(label)
                 .hint_text(tr(empty))
                 .desired_width(ui.available_width()),
@@ -1923,7 +1923,7 @@ fn search_field(ui: &mut Ui, s: &Strings) -> String {
     let id = Id::new("settings_search_text");
     let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
     ui.add(
-        egui::TextEdit::singleline(&mut search)
+        super::widgets::field(ui, &mut search)
             .id("settings_search".into())
             .hint_text(&s.settings_search)
             .margin(egui::vec2(10., 6.))
@@ -2215,7 +2215,7 @@ pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     if c.tex_distribution == "Custom" {
         row(ui, &s.tex_bin, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut c.tex_custom_bin_dir).id_salt("tex_custom_bin_dir"),
+                super::widgets::field(ui, &mut c.tex_custom_bin_dir).id_salt("tex_custom_bin_dir"),
             );
         });
     }

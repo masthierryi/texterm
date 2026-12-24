@@ -21,7 +21,7 @@ pub fn show(
             ui.monospace(&c.relative);
         });
         ui.label(s.rename_image.trim_end_matches(" (Enter)"));
-        let mut field = egui::TextEdit::singleline(&mut c.filename)
+        let mut field = super::widgets::field(ui, &mut c.filename)
             .id_salt("conflict_filename")
             .desired_width(ui.available_width())
             .show(ui);

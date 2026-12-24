@@ -363,7 +363,7 @@ impl Texterm {
             !split.side.is_row() && panes.frame.is_none() && self.seen_config().show_status_bar;
         let row_height = panes.row_height;
         let Some(chat) = &mut self.chat else { return };
-        let edit = panes.dock(ui, split, Margin::symmetric(7, 4), |ui| {
+        let edit = panes.dock(ui, split, Margin::ZERO, |ui| {
             if beside_status {
                 ui.set_max_height((ui.available_height() - row_height).max(0.));
             }
@@ -436,13 +436,7 @@ impl Texterm {
     fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         let main = self.build_path();
         let mut hide_user = self.config.log_hide_user;
-        let left = if panes.frame.is_some() { 8 } else { 0 };
-        let inner = Margin {
-            left,
-            top: 4,
-            ..Default::default()
-        };
-        let (close, jump) = panes.dock(ui, split, inner, |ui| {
+        let (close, jump) = panes.dock(ui, split, Margin::ZERO, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(split.bounds));
             ui::problems_panel::panel(
                 ui,

@@ -338,6 +338,8 @@ pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &st
     expanded
 }
 
+/// Um arquivo e o que mudou nele. A linha inteira é o botão; `action` diz, na
+/// dica, o que o clique faz.
 pub fn file_row(
     ui: &mut Ui,
     c: &crate::config::Config,
@@ -345,38 +347,57 @@ pub fn file_row(
     metadata: &str,
     action: &str,
 ) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.;
-        let button = tool_width(ui, c, action);
-        let remaining = (ui.available_width() - button - 12.).max(0.);
-        let meta = ui
-            .painter()
-            .layout_no_wrap(
-                metadata.into(),
-                egui::TextStyle::Small.resolve(ui.style()),
-                ui.visuals().text_color(),
-            )
-            .size()
-            .x
-            .ceil()
-            .min(remaining * 0.62);
-        let height = row_height(ui);
-        ui.add_sized(
-            [remaining - meta, height],
-            egui::Label::new(path.replace(['\r', '\n'], " "))
-                .halign(egui::Align::Min)
-                .truncate(),
-        )
-        .on_hover_text(path);
-        ui.add_sized(
-            [meta, height],
-            egui::Label::new(egui::RichText::new(metadata).small().weak()).truncate(),
-        )
-        .on_hover_text(metadata);
-        clicked = tool_text(ui, c, action).clicked();
-    });
-    clicked
+    let p = crate::theme::palette(c);
+    let size = egui::vec2(ui.available_width(), row_height(ui));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.hovered() || response.has_focus() {
+        let fill = p.bg.lerp_to_gamma(p.fg, 0.08);
+        let radius = super::styles::active(c).button_radius(c).min(6);
+        ui.painter().rect_filled(rect, radius, fill);
+    }
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (i, word) in tr(metadata).split(' ').enumerate() {
+        let color = match word.chars().next() {
+            Some('+') => p.success,
+            Some('-') => p.error,
+            _ => p.muted,
+        };
+        let format = egui::TextFormat::simple(font.clone(), color);
+        job.append(word, if i == 0 { 0. } else { 4. }, format);
+    }
+    job.wrap = egui::text::TextWrapping::truncate_at_width(size.x * 0.6);
+    let facts = ui.painter().layout_job(job);
+    let left = rect.left() + 8.;
+    let right = rect.right() - 8. - facts.size().x;
+    let middle = |height: f32| rect.center().y - height / 2.;
+    let mut name = egui::text::LayoutJob::simple_singleline(
+        path.replace(['\r', '\n'], " "),
+        egui::TextStyle::Body.resolve(ui.style()),
+        p.fg,
+    );
+    name.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 12.).max(0.));
+    let name = ui.painter().layout_job(name);
+    let place = egui::pos2(left, middle(name.size().y));
+    ui.painter().galley(place, name, p.fg);
+    let place = egui::pos2(right, middle(facts.size().y));
+    ui.painter().galley(place, facts, p.muted);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(action)));
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{path}\n{}", tr(action)))
+        .clicked()
+}
+
+/// Um campo de uma linha, da altura de uma linha do estilo: o mesmo em toda janela.
+pub fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::TextEdit<'t> {
+    let spare = row_height(ui) - ui.text_style_height(&egui::TextStyle::Body);
+    let side = if active_style(ui).0.terminal_labels() {
+        4.
+    } else {
+        8.
+    };
+    egui::TextEdit::singleline(text).margin(egui::vec2(side, (spare / 2.).max(2.)))
 }
 
 fn visibility_label(visible: bool) -> &'static str {
@@ -1050,7 +1071,7 @@ impl Models {
                 }
                 ui.label(&s.ai_custom);
                 let custom = ui.add(
-                    egui::TextEdit::singleline(model)
+                    field(ui, model)
                         .id_salt("custom_model")
                         .desired_width(f32::INFINITY),
                 );

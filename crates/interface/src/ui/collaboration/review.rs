@@ -67,7 +67,7 @@ fn avatar(ui: &mut Ui, c: &Config, author: &str) {
         .to_uppercase()
         .to_string();
     if style.terminal_labels() {
-        dialogs::colored_badge(ui, c, &initial, p.accent);
+        dialogs::badge(ui, c, &initial);
     } else {
         let (rect, _) =
             ui.allocate_exact_size(egui::Vec2::splat(style.row_height(c)), egui::Sense::hover());

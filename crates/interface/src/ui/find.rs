@@ -134,7 +134,7 @@ impl Find {
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
             let query = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
+                widgets::field(ui, &mut self.query)
                     .id(Id::new("find_query"))
                     .hint_text(&s.find)
                     .desired_width(160.),
@@ -156,7 +156,7 @@ impl Find {
             let previous = widgets::tool_text(ui, c, "Previous").clicked() || enter && is_back;
             let next = widgets::tool_text(ui, c, &s.next_match).clicked() || enter && !is_back;
             let replacement = ui.add(
-                egui::TextEdit::singleline(&mut self.replacement)
+                widgets::field(ui, &mut self.replacement)
                     .id(Id::new("find_replacement"))
                     .hint_text(&s.replace)
                     .desired_width(160.),

@@ -48,7 +48,7 @@ impl Panel for Symbols {
         let mut chosen: Option<&Symbol> = None;
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "symbols", tr("Symbols"), |ui| {
-            let field = egui::TextEdit::singleline(&mut self.query)
+            let field = crate::ui::widgets::field(ui, &mut self.query)
                 .hint_text(tr("Search by name or meaning: sum, integral, not equal"))
                 .desired_width(f32::INFINITY);
             ui.add(field).request_focus();

@@ -6,7 +6,7 @@ use crate::{
     config::Config,
     format::Format,
     i18n::{message, tr},
-    ui::{dialogs::*, widgets},
+    ui::{dialogs::*, shell, widgets},
 };
 use egui::{Event, vec2};
 use std::ops::{Range, RangeInclusive};
@@ -743,7 +743,7 @@ impl Table {
                 "format",
                 language,
             );
-            let field = egui::TextEdit::singleline(&mut self.cells[r][c].text)
+            let field = widgets::field(ui, &mut self.cells[r][c].text)
                 .id(egui::Id::new("table_text"))
                 .hint_text(hint)
                 .desired_width(f32::INFINITY);
@@ -766,95 +766,82 @@ impl Table {
         });
     }
 
+    /// As linhas, a largura e a legenda. Escolhas de uma só ficam em segmentos e
+    /// o que liga e desliga, em chaves.
     fn table_settings(&mut self, ui: &mut egui::Ui, desk: &Desk<'_>) {
         let config = &*desk.config;
-        // The style of a Markdown document draws all its tables alike.
+        let height = widgets::row_height(ui);
+        // O estilo de um documento Markdown desenha todas as tabelas iguais.
         if self.format != Format::Markdown {
-            ui.horizontal_wrapped(|ui| {
-                for (lines, name, tip) in [
+            const RULES: [(Lines, (&str, &str)); 4] = [
+                (
+                    Lines::Books,
+                    ("Book", "Rules above, below and under the header"),
+                ),
+                (Lines::All, ("Grid", "Rules around every cell")),
+                (Lines::Rows, ("Horizontal", "Lines between the rows only")),
+                (Lines::None, ("No rules", "Text only")),
+            ];
+            const WIDTHS: [(Width, (&str, &str)); 3] = [
+                (
+                    Width::Natural,
+                    ("Content", "As wide as the text of the cells"),
+                ),
+                (
+                    Width::Line,
+                    ("Page", "As wide as the text of the page; long cells wrap"),
+                ),
+                (
+                    Width::Pages,
                     (
-                        Lines::Books,
-                        "Book rules",
-                        "Rules above, below and under the header",
-                    ),
-                    (Lines::All, "All lines", "Rules around every cell"),
-                    (Lines::Rows, "Row lines", "Lines between the rows only"),
-                    (Lines::None, "No lines", "Text only"),
-                ] {
-                    let is_on = self.lines == lines;
-                    let button = widgets::choice_button(ui, config, name, is_on);
-                    if button.on_hover_text(tr(tip)).clicked() {
-                        self.lines = lines;
-                    }
-                }
-                ui.separator();
-                let widths = [
-                    (
-                        Width::Natural,
-                        "Content width",
-                        "As wide as the text of the cells",
-                    ),
-                    (
-                        Width::Line,
-                        "Page width",
-                        "As wide as the text of the page; long cells wrap",
-                    ),
-                    (
-                        Width::Pages,
                         "Several pages",
                         "Long tables continue on the next page and repeat the header",
                     ),
-                ];
-                // A Typst table goes on in the next page by itself.
+                ),
+            ];
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Rules"));
+                let now = RULES.iter().position(|(v, _)| *v == self.lines);
+                let names = RULES.map(|(_, name)| name);
+                let picked =
+                    shell::segmented(ui, config, "rules", &names, now.unwrap_or(0), height);
+                if let Some(i) = picked {
+                    self.lines = RULES[i].0;
+                }
+                ui.add_space(12.);
+                ui.label(tr("Width"));
+                // Uma tabela do Typst continua na página seguinte por si.
                 let count = if self.format == Format::Typst { 2 } else { 3 };
-                for (width, name, tip) in widths.into_iter().take(count) {
-                    let is_on = self.width == width;
-                    let button = widgets::choice_button(ui, config, name, is_on);
-                    if button.on_hover_text(tr(tip)).clicked() {
-                        self.width = width;
-                    }
+                let now = WIDTHS.iter().position(|(v, _)| *v == self.width);
+                let names = &WIDTHS.map(|(_, name)| name)[..count];
+                let picked = shell::segmented(ui, config, "width", names, now.unwrap_or(0), height);
+                if let Some(i) = picked {
+                    self.width = WIDTHS[i].0;
                 }
             });
         }
         ui.horizontal_wrapped(|ui| {
-            let has_place = self.is_float && self.format != Format::Markdown;
-            for (name, tip, value) in [
-                ("Header", "First row in bold", &mut self.has_header),
-                (
-                    "Caption",
-                    "A floating table with a caption",
-                    &mut self.is_float,
-                ),
-                (
-                    "Below",
-                    "The caption goes below the table",
-                    &mut self.is_caption_below,
-                ),
-            ]
-            .into_iter()
-            .take(if has_place { 3 } else { 2 })
-            {
-                let button = widgets::choice_button(ui, config, name, *value);
-                if button.on_hover_text(tr(tip)).clicked() {
-                    *value = !*value;
-                }
+            ui.spacing_mut().item_spacing.x = 16.;
+            widgets::toggle(ui, "Header", &mut self.has_header);
+            widgets::toggle(ui, "Caption", &mut self.is_float);
+            if self.is_float && self.format != Format::Markdown {
+                widgets::toggle(ui, "Caption below", &mut self.is_caption_below);
             }
         });
         if self.is_float {
             ui.horizontal(|ui| {
                 let has_label = self.format != Format::Markdown;
                 let label = if has_label { 130. } else { 0. };
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.caption)
-                        .hint_text(&desk.strings.figure_caption)
-                        .desired_width((ui.available_width() - label - 16.).max(80.)),
-                );
+                let width = (ui.available_width() - label - 32.).max(80.);
+                let caption = widgets::field(ui, &mut self.caption)
+                    .hint_text(&desk.strings.figure_caption)
+                    .desired_width(width);
+                ui.add(caption);
                 if has_label {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.label)
-                            .hint_text("tab:…")
-                            .desired_width(label),
-                    );
+                    let label = widgets::field(ui, &mut self.label)
+                        .hint_text("tab:…")
+                        .desired_width(f32::INFINITY);
+                    ui.add(label);
                 }
             });
         }
@@ -979,21 +966,24 @@ impl Panel for Table {
         let mut failed = None;
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let is_table = self.mode == Mode::Table;
-                let table = widgets::choice_button(ui, &config, "Table", is_table);
-                if table.clicked() {
-                    self.mode = Mode::Table;
-                    self.wants_focus = true;
+                let now = usize::from(self.mode != Mode::Table);
+                let modes = [("Table", ""), ("Matrix", "")];
+                let height = widgets::row_height(ui);
+                match shell::segmented(ui, &config, "table_mode", &modes, now, height) {
+                    Some(0) => {
+                        self.mode = Mode::Table;
+                        self.wants_focus = true;
+                    }
+                    Some(_) => {
+                        self.leave(false);
+                        self.mode = Mode::Matrix(0);
+                        self.wants_focus = true;
+                    }
+                    None => {}
                 }
-                let matrix = widgets::choice_button(ui, &config, "Matrix", !is_table);
-                if matrix.clicked() && is_table {
-                    self.leave(false);
-                    self.mode = Mode::Matrix(0);
-                    self.wants_focus = true;
-                }
-                ui.separator();
+                ui.add_space(8.);
                 self.size_picker(ui, &config);
-                ui.separator();
+                ui.add_space(8.);
                 let tip = "A CSV file, or a LaTeX, Typst or Markdown file with a table";
                 let import = widgets::tool_text(ui, &config, "Import…").on_hover_text(tr(tip));
                 if import.clicked() {
@@ -1056,8 +1046,9 @@ impl Panel for Table {
                 Some(Answer::Insert(self.insertion()))
             }
             Some(_) => Some(Answer::Close),
-            // Esc or a click outside must not lose what was typed.
-            None => (modal.should_close() && self.undo.is_empty()).then_some(Answer::Close),
+            // O Esc e um clique fora não perdem o que foi escrito; o X é uma escolha.
+            None => (modal.response.should_close() || modal.should_close() && self.undo.is_empty())
+                .then_some(Answer::Close),
         }
     }
 }

@@ -936,7 +936,7 @@ impl Tree {
                     ui.monospace(base.display().to_string());
                 });
                 let field = ui.add(
-                    egui::TextEdit::singleline(name)
+                    super::widgets::field(ui, name)
                         .id_salt("tree_name")
                         .desired_width(f32::INFINITY),
                 );

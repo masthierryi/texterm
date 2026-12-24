@@ -92,7 +92,7 @@ tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
 # Visual guide only. Position is measured in editor columns and width in pixels.
-show_column_guide = true
+show_column_guide = false
 column_guide_position = 80
 column_guide_width = 1.0
 show_project_tree = true
