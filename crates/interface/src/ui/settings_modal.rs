@@ -244,6 +244,17 @@ impl SettingOption for crate::config::CollabBindMode {
         }
     }
 }
+impl SettingOption for crate::config::MathDelimiters {
+    fn description(&self) -> &'static str {
+        match self {
+            Self::Smart => {
+                "Around a selection, and around what was typed when it has a fraction, a sum or alike."
+            }
+            Self::Always => "Also as soon as the bracket is typed.",
+            Self::Plain => "The brackets stay as typed.",
+        }
+    }
+}
 impl SettingOption for crate::config::UndoGrouping {
     fn description(&self) -> &'static str {
         match self {
@@ -1085,6 +1096,19 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
                     (UndoGrouping::Character, "Character"),
                 ],
             );
+            if c.has(Module::Latex) || c.has(Module::Markdown) {
+                use crate::config::MathDelimiters;
+                pick(
+                    ui,
+                    "Brackets of a formula",
+                    &mut c.math_delimiters,
+                    &[
+                        (MathDelimiters::Smart, "Grow with the contents"),
+                        (MathDelimiters::Always, "Always \\left and \\right"),
+                        (MathDelimiters::Plain, "Plain"),
+                    ],
+                );
+            }
         }
     });
     if c.has(Module::Spelling) || c.has(Module::Grammar) {
