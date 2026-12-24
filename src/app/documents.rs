@@ -129,14 +129,16 @@ impl Texterm {
     }
 
     pub(super) fn save_as(&mut self, index: usize, ask: bool) -> bool {
+        let since = std::time::Instant::now();
         let saved = self.write_buffer(index, ask);
         if saved {
-            self.after_save(index);
+            self.after_save(index, since);
         }
         saved
     }
 
-    pub(super) fn after_save(&mut self, index: usize) {
+    /// `since` é a hora em que o arquivo começou a ser escrito.
+    pub(super) fn after_save(&mut self, index: usize, since: std::time::Instant) {
         self.diffs.recheck();
         if let Some(git) = &mut self.git {
             git.refresh = true;
@@ -162,10 +164,16 @@ impl Texterm {
                 {
                     build.control.cancel();
                 }
-                self.queued_compile = Some((
-                    main,
-                    std::time::Instant::now() + std::time::Duration::from_millis(800),
-                ));
+                // O Typst aberto já está compilando; o LaTeX é caro e espera
+                // para ver se há outro salvamento.
+                let pause = if Format::of(&main) == Format::Typst {
+                    0
+                } else {
+                    800
+                };
+                let now = std::time::Instant::now();
+                self.queued_since = Some(since);
+                self.queued_compile = Some((main, now + std::time::Duration::from_millis(pause)));
             }
         }
     }
@@ -459,6 +467,7 @@ impl Texterm {
         let job = PendingSave {
             path: path.clone(),
             rope: rope.clone(),
+            since: std::time::Instant::now(),
             result,
         };
         std::thread::spawn(move || {
@@ -514,7 +523,7 @@ impl Texterm {
                     if index == 0 {
                         self.resolve_document();
                     }
-                    self.after_save(index);
+                    self.after_save(index, job.since);
                     if let Some(recovery) = &mut self.recovery
                         && let Err(e) = recovery.update(&self.buffers, true)
                     {
@@ -565,9 +574,12 @@ impl Texterm {
             self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
-        if let Some(wait) =
-            std::time::Duration::from_millis(self.config.auto_save_delay_ms).checked_sub(elapsed)
-        {
+        // Com o Typst aberto, mostrar o resultado custa pouco: uma pausa curta.
+        let pause = match self.typst {
+            Some(_) => self.config.auto_save_delay_ms.min(250),
+            None => self.config.auto_save_delay_ms,
+        };
+        if let Some(wait) = std::time::Duration::from_millis(pause).checked_sub(elapsed) {
             ctx.request_repaint_after(wait);
         } else if self.notices.is_none() {
             self.queue_autosave();

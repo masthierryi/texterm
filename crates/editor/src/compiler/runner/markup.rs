@@ -56,11 +56,12 @@ pub(super) fn build(
     let pdf = cache.output().with_extension("pdf");
     let text = fs::read_to_string(&cache.source)?;
     let (name, mut cmd) = match format {
-        Format::Typst => ("typst", typst(cache, config, &pdf)?),
+        Format::Typst => ("typst", typst("compile", cache, config, &pdf)?),
         _ => ("pandoc", pandoc(cache, config, &pdf, &text, emit)?),
     };
     let folder = cache.source.parent().filter(|p| !p.as_os_str().is_empty());
-    cmd.current_dir(folder.unwrap_or(Path::new(".")));
+    let folder = folder.unwrap_or(Path::new("."));
+    cmd.current_dir(folder);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -81,8 +82,29 @@ pub(super) fn build(
         cmd.env("LC_ALL", locale);
     }
     emit(Progress::Step(1, 1, name.into()));
-    build_state::clear_scratch(&pdf)?;
-    let (success, output) = execute(cmd, control, emit)?;
+    let mut done = None;
+    if let (Format::Typst, Some((live, since)), false) = (format, &cache.live, cache.tools.hosted) {
+        // Um arquivo só dele: o de `typst compile` pode ser escrito ao mesmo tempo.
+        let own = cache.output().with_extension("live.pdf");
+        let mut cmd = typst("watch", cache, config, &own)?;
+        cmd.current_dir(folder);
+        done = live.compile(cmd, *since, control)?;
+        if done.as_ref().is_some_and(|(is_good, _)| *is_good) {
+            fs::rename(own, &pdf)?;
+        }
+    }
+    let (success, output) = match done {
+        Some(done) => {
+            done.1
+                .lines()
+                .for_each(|line| emit(Progress::Line(line.to_owned())));
+            done
+        }
+        None => {
+            build_state::clear_scratch(&pdf)?;
+            execute(cmd, control, emit)?
+        }
+    };
     emit(Progress::Diagnostics(problems(&output, &cache.source)));
     if !success || !pdf.is_file() {
         return Ok(false);
@@ -110,7 +132,7 @@ fn missing(program: &str, site: &str, setting: &str) -> io::Error {
     )
 }
 
-fn typst(cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
+fn typst(verb: &str, cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
     let program = programs::find("typst", &config.typst_program).ok_or_else(|| {
         missing(
             "Typst",
@@ -119,7 +141,7 @@ fn typst(cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
         )
     })?;
     let mut cmd = Command::new(program);
-    cmd.args(["compile", "--diagnostic-format", "short"]);
+    cmd.args([verb, "--diagnostic-format", "short"]);
     let root = config.typst_root.trim();
     // A guest of the session writes these files: nothing outside the project.
     if !root.is_empty() && !cache.tools.hosted {

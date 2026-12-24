@@ -44,6 +44,7 @@ impl Project {
                 source,
                 root: None,
                 mode: BuildMode::Full,
+                live: None,
             },
             _temp: temp,
         }

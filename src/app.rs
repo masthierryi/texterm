@@ -82,6 +82,7 @@ enum Pending {
 struct PendingSave {
     path: PathBuf,
     rope: ropey::Rope,
+    since: std::time::Instant,
     result: Receiver<std::io::Result<crate::files::StagedDocument>>,
 }
 /// A save stopped because another program changed the file.
@@ -128,6 +129,9 @@ pub struct Texterm {
     /// O que F1 a F4 escondem agora; não é gravado.
     hidden: Vec<crate::panels::Hide>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
+    /// Quando o último arquivo foi salvo, para o Typst que fica aberto.
+    queued_since: Option<std::time::Instant>,
+    typst: Option<runner::typst_live::Live>,
     build: Option<Build>,
     revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
@@ -353,6 +357,8 @@ impl Texterm {
             build_status: None,
             hidden: vec![],
             queued_compile: None,
+            queued_since: None,
+            typst: None,
             build: None,
             revision: None,
             jumps: Default::default(),

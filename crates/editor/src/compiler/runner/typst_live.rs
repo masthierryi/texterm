@@ -1,0 +1,209 @@
+//! Um Typst que fica aberto entre uma compilação e outra.
+//!
+//! O jeito simples é chamar `typst compile` a cada vez: o programa lê as
+//! fontes, lê o documento e compõe tudo de novo. `typst watch` guarda na
+//! memória o que já compôs e refaz só o que mudou. Num texto de 200 seções
+//! (560 KB de PDF), de 750 ms para 95 a 220 ms, e sem ler fontes do disco.
+//!
+//! Ideia central: o processo compila sozinho quando um arquivo muda; aqui só
+//! se espera a compilação que começou depois do salvamento pedido. Entram o
+//! comando e a hora do salvamento; saem as mensagens, como as de
+//! `typst compile`. Se o processo não nota a mudança (uma pasta de rede, por
+//! exemplo), quem chama compila do jeito simples e este não é mais usado.
+//!
+//! O processo vive enquanto alguém tem um `Live`: soltá-lo encerra o Typst.
+use super::Control;
+use std::{
+    ffi::OsString,
+    io::{self, BufRead, BufReader},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, RecvTimeoutError, channel},
+    },
+    time::{Duration, Instant},
+};
+
+/// Quanto esperar o Typst notar um arquivo salvo, e abrir pela primeira vez.
+const NOTICE: Duration = Duration::from_millis(900);
+const OPENING: Duration = Duration::from_secs(10);
+/// As mensagens vêm logo depois da linha que diz como terminou.
+const SILENCE: Duration = Duration::from_millis(40);
+
+#[derive(Clone, Default)]
+pub struct Live(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    watch: Option<Watch>,
+    /// Um comando que não notou uma mudança.
+    deaf: Option<Vec<OsString>>,
+}
+
+struct Watch {
+    command: Vec<OsString>,
+    child: Child,
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle,
+    lines: Receiver<(Instant, String)>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Watch {
+    fn open(mut cmd: Command, command: Vec<OsString>) -> io::Result<Self> {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        let (mut child, _job) = super::process_tree::spawn(&mut cmd)?;
+        #[cfg(not(windows))]
+        let mut child = cmd.spawn()?;
+        let output = child.stderr.take().expect("A pipe was asked for");
+        let (send, lines) = channel();
+        std::thread::spawn(move || {
+            for bytes in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&bytes);
+                let line = line.trim_end_matches('\r').to_owned();
+                if send.send((Instant::now(), line)).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            command,
+            child,
+            #[cfg(windows)]
+            _job,
+            lines,
+        })
+    }
+
+    /// Espera a compilação que começou depois de `since`.
+    fn wait(
+        &self,
+        since: Instant,
+        patience: Duration,
+        control: &Control,
+    ) -> io::Result<Option<(bool, String)>> {
+        let asked = Instant::now();
+        let mut started = None;
+        // Como terminou, as mensagens e até quando esperar por mais uma.
+        let mut end: Option<(bool, String, Instant)> = None;
+        loop {
+            if control.cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            match self.lines.recv_timeout(Duration::from_millis(5)) {
+                Ok((at, line)) => {
+                    // `[17:15:59] compiled with errors`
+                    let state = line.split_once("] ").map_or("", |(_, state)| state);
+                    if state.starts_with("compiling") {
+                        (started, end) = (Some(at), None);
+                    } else if state.starts_with("compiled") {
+                        let has_more = !state.contains("successfully");
+                        let until = if has_more { at + SILENCE } else { at };
+                        end = Some((!state.contains("error"), String::new(), until));
+                    } else if let Some((_, text, last)) = &mut end
+                        && !line.is_empty()
+                        && !line.starts_with("watching ")
+                        && !line.starts_with("writing to ")
+                    {
+                        text.push_str(&line);
+                        text.push('\n');
+                        *last = at + SILENCE;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let is_ours = started.is_some_and(|at| at >= since);
+            if is_ours && end.as_ref().is_some_and(|end| end.2 <= Instant::now()) {
+                let (is_good, text, _) = end.expect("Just seen");
+                return Ok(Some((is_good, text)));
+            }
+            if !is_ours && asked.elapsed() > patience {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+impl Live {
+    /// Nada quando é preciso compilar do jeito simples.
+    pub fn compile(
+        &self,
+        cmd: Command,
+        since: Instant,
+        control: &Control,
+    ) -> io::Result<Option<(bool, String)>> {
+        let mut state = self.0.lock().unwrap();
+        let mut command = vec![cmd.get_program().to_owned()];
+        command.extend(cmd.get_args().map(ToOwned::to_owned));
+        if state.deaf.as_ref() == Some(&command) {
+            return Ok(None);
+        }
+        let is_same = state.watch.as_mut().is_some_and(|watch| {
+            watch.command == command && matches!(watch.child.try_wait(), Ok(None))
+        });
+        if !is_same {
+            // O antigo escreve no mesmo arquivo: sai antes de entrar o novo.
+            state.watch = None;
+            state.watch = Some(Watch::open(cmd, command.clone())?);
+        }
+        let watch = state.watch.as_ref().expect("Just opened");
+        let patience = if is_same { NOTICE } else { OPENING };
+        let found = watch.wait(since, patience, control);
+        if matches!(found, Ok(None)) {
+            state.watch = None;
+            state.deaf = Some(command);
+        }
+        found
+    }
+}
+
+#[test]
+#[ignore = "Requires Typst"]
+fn only_what_changed_is_compiled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("ação 🙂.typ");
+    let pdf = dir.path().join("saida.pdf");
+    let program = crate::programs::find("typst", "").expect("Typst on PATH");
+    let live = Live::default();
+    let compile = |since: Instant| {
+        let mut cmd = Command::new(&program);
+        cmd.args(["watch", "--diagnostic-format", "short"]);
+        cmd.arg(&source).arg(&pdf);
+        live.compile(cmd, since, &Control::default()).unwrap()
+    };
+    let text = "#set heading(numbering: \"1.\")\n".to_owned() + &"= Seção\nUm texto.\n".repeat(200);
+    let save = |text: &str| {
+        let since = Instant::now();
+        std::fs::write(&source, text).unwrap();
+        since
+    };
+    let since = save(&text);
+    assert_eq!(compile(since), Some((true, String::new())));
+    for number in 0..3 {
+        let since = save(&format!("{text}\nmais {number}"));
+        let found = compile(since);
+        println!("{:?}", since.elapsed());
+        assert_eq!(found, Some((true, String::new())));
+    }
+    let since = save(&format!("{text}\n#naoexiste\n"));
+    let (is_good, problems) = compile(since).unwrap();
+    assert!(
+        !is_good && problems.contains(":403:1: error: unknown variable"),
+        "{problems}"
+    );
+    let since = save(&text);
+    assert!(compile(since).unwrap().0 && pdf.is_file());
+    // Ninguém salvou: o processo não tem o que dizer.
+    assert_eq!(compile(Instant::now()), None);
+    assert_eq!(compile(Instant::now()), None);
+}
