@@ -1,4 +1,4 @@
-//! What the AI wrote, beside the text, until someone accepts it.
+//! What the AI or another person wrote, beside the text, until someone accepts it.
 //!
 //! The idea: no answer touches a document. The code of an answer, and the lines it says
 //! it corrected, become a comparison like any other (`diff_view`), and only "Accept" writes
@@ -54,13 +54,19 @@ impl Texterm {
                 (range, excerpt.corrected(&text))
             }
         };
+        self.show_proposal(range, &text);
+    }
+
+    /// The comparison of the open document with this text in place of the range.
+    pub(super) fn show_proposal(&mut self, range: std::ops::Range<usize>, text: &str) -> bool {
         if self.active().kind != BufferKind::Document {
-            return;
+            return false;
         }
+        self.reviewing = None;
         let old = self.active().rope().clone();
         let mut new = old.clone();
         new.remove(range.clone());
-        new.insert(range.start, &text);
+        new.insert(range.start, text);
         let path = self.active().path.as_deref();
         let name = path
             .and_then(Path::file_name)
@@ -72,11 +78,12 @@ impl Texterm {
         let document = DiffDocument::proposal(&name, source, &old_text, &new_text);
         if document.hunks.is_empty() && document.non_textual_reason.is_none() {
             self.notices = Some(tr("The suggestion is equal to the current text.").into());
-            return;
+            return false;
         }
         self.diffs
             .remove(|view| matches!(view.source, Source::Proposal(_)));
         self.diffs.open(document, Source::Proposal(old));
+        true
     }
 
     /// Whether the text a proposal was made for is still the one of the open document.
@@ -103,6 +110,11 @@ impl Texterm {
         self.completion = None;
         self.tabstops = None;
         self.buffers[self.active].replace(start..old.len() - end, &text);
+        if let (Some(done), Some(root)) = (self.reviewing.take(), &self.project.project_root)
+            && let Err(error) = crate::suggestions::remove(root, &done)
+        {
+            self.notices = Some(error.to_string());
+        }
         self.focus_editor = true;
         self.reveal_cursor = true;
     }

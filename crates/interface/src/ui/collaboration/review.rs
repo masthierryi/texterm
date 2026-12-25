@@ -124,7 +124,25 @@ fn header(ui: &mut Ui, c: &Config, thread: Option<&Thread>, pinned: bool) -> boo
     close
 }
 
-fn thread_card(ui: &mut Ui, c: &Config, t: &Thread, multiple: bool, actions: impl FnOnce(&mut Ui)) {
+/// The words that leave and the ones that enter.
+fn change(ui: &mut Ui, c: &Config, before: &str, after: &str) {
+    let p = theme::palette(c);
+    for (text, color, is_gone) in [(before, p.error, true), (after, p.success, false)] {
+        let text = egui::RichText::new(text.trim_end())
+            .monospace()
+            .color(color);
+        let text = if is_gone { text.strikethrough() } else { text };
+        ui.add(egui::Label::new(text).wrap());
+    }
+}
+
+fn thread_card(
+    ui: &mut Ui,
+    c: &Config,
+    (t, before): (&Thread, &str),
+    multiple: bool,
+    actions: impl FnOnce(&mut Ui),
+) {
     dialogs::card(ui, c).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if multiple {
@@ -138,6 +156,9 @@ fn thread_card(ui: &mut Ui, c: &Config, t: &Thread, multiple: bool, actions: imp
                     ui.add(egui::Label::new(body).wrap());
                 });
             });
+        }
+        if let Some(after) = t.suggestion.as_ref().filter(|_| !t.resolved) {
+            change(ui, c, before, after);
         }
         actions(ui);
     });
@@ -264,6 +285,10 @@ impl Collaboration {
                 .as_ref()
                 .map_or(0, |r| b.rope().char_to_line(r.start))
         };
+        let words = |t: &Thread| {
+            let span = t.span.clone();
+            span.map_or(String::new(), |span| b.rope().slice(span).to_string())
+        };
         let max_height = ctx.content_rect().height() * 0.4;
         let Some(panel) = &mut self.review else {
             // Só com o ponteiro em cima não há rascunho, ação, pedido de foco nem área
@@ -282,7 +307,7 @@ impl Collaboration {
                             .max_height(max_height)
                             .show(ui, |ui| {
                                 for t in &threads {
-                                    thread_card(ui, c, t, threads.len() > 1, |_| {});
+                                    thread_card(ui, c, (t, &words(t)), threads.len() > 1, |_| {});
                                 }
                             });
                     });
@@ -306,7 +331,9 @@ impl Collaboration {
             panel.reply = threads.first().map(|t| t.id.clone());
         }
         let selected = threads.iter().find(|t| Some(&t.id) == panel.reply.as_ref());
+        let words: Vec<String> = threads.iter().map(words).collect();
         let mut close = false;
+        let mut accepted = None;
         let rect = popover(ctx, c, panel.position, true, |ui| {
             if panel.confirm {
                 ui.disable();
@@ -316,8 +343,8 @@ impl Collaboration {
                 egui::ScrollArea::vertical()
                     .max_height(max_height)
                     .show(ui, |ui| {
-                        for t in &threads {
-                            thread_card(ui, c, t, threads.len() > 1, |ui| {
+                        for (t, before) in threads.iter().zip(&words) {
+                            thread_card(ui, c, (t, before), threads.len() > 1, |ui| {
                                 if !writable {
                                     return;
                                 }
@@ -342,6 +369,13 @@ impl Collaboration {
                                     {
                                         panel.reply = Some(t.id.clone());
                                         panel.focus = true;
+                                    }
+                                    if t.suggestion.is_some()
+                                        && t.span.is_some()
+                                        && !t.resolved
+                                        && widgets::primary(ui, c, "Accept").clicked()
+                                    {
+                                        accepted = Some(t.id.clone());
                                     }
                                     if widgets::tool_text(
                                         ui,
@@ -427,6 +461,9 @@ impl Collaboration {
             }
         });
         panel.rect = Some(rect);
+        if let Some(id) = accepted {
+            b.accept_review(&id);
+        }
         if close && panel.dismiss() {
             self.review = None;
         }

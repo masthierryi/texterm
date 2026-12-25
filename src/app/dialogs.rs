@@ -326,6 +326,10 @@ impl Texterm {
             self.save_version_dialog(ctx);
         } else if self.extraction.is_some() {
             self.extraction_dialog(ctx);
+        } else if self.suggesting.is_some() {
+            self.suggest_dialog(ctx);
+        } else if self.suggestions.is_some() {
+            self.suggestions_dialog(ctx);
         }
     }
 

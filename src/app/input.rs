@@ -379,6 +379,8 @@ impl Texterm {
             Action::Tree => config.show_project_tree = !config.show_project_tree,
             Action::Outline => config.show_outline = !config.show_outline,
             Action::Extract => return self.ask_extraction(),
+            Action::Suggest => return self.suggest(),
+            Action::Suggestions => return self.open_suggestions(),
             Action::DrawOutside => return self.draw_outside(ctx),
             Action::ImportDocument => return self.import_document(ctx),
             Action::ExportDocument => return self.export_document(ctx),

@@ -24,6 +24,7 @@ pub mod project;
 pub mod recent;
 pub mod recipes;
 pub mod sounds;
+pub mod suggestions;
 pub mod survey;
 pub mod symbols;
 pub mod tex_paths;

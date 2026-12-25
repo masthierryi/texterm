@@ -268,7 +268,7 @@ impl DiffView {
             Source::GitSnapshot(false) => "Changes",
             Source::Session => "Session Conflict",
             Source::Disk => "Changed on disk",
-            Source::Proposal(_) => "Suggestion of the AI",
+            Source::Proposal(_) => "Suggestion",
         };
         let is_proposal = matches!(self.source, Source::Proposal(_));
         let count = doc.hunks.len();

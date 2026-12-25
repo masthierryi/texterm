@@ -28,6 +28,7 @@ mod session;
 mod settings;
 mod shell;
 mod spelling;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -184,6 +185,10 @@ pub struct Texterm {
     extraction: Option<outline::Extraction>,
     conversion: Option<conversion::Conversion>,
     drawing: Option<drawing::Drawing>,
+    suggesting: Option<suggestions::Writing>,
+    suggestions: Option<suggestions::Listing>,
+    /// The suggestion whose comparison is open.
+    reviewing: Option<crate::suggestions::Suggestion>,
     versions: Option<ui::history_modal::Timeline>,
     diffs: ui::diff_view::Tabs,
     tree: Tree,
@@ -415,6 +420,9 @@ impl Texterm {
             extraction: None,
             conversion: None,
             drawing: None,
+            suggesting: None,
+            suggestions: None,
+            reviewing: None,
             versions: None,
             diffs: Default::default(),
             tree: Default::default(),

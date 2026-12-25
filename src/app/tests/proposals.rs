@@ -127,7 +127,7 @@ fn a_correction_is_written_only_after_it_is_accepted() {
     click_on(&ctx, &mut app, size, "Review correction");
     let said = draw(&ctx, &mut app, size, vec![]);
     assert!(
-        said.contains("Suggestion of the AI") && said.contains("Accept"),
+        said.contains("Δ Suggestion") && said.contains("Accept"),
         "{said}"
     );
     assert_eq!(
@@ -162,4 +162,92 @@ fn a_correction_is_written_only_after_it_is_accepted() {
         text,
         "and nothing is saved"
     );
+}
+
+/// Someone suggests, the file travels with the project, and only accepting changes the
+/// document. In a session the same window makes a thread of the margin.
+#[test]
+fn a_suggestion_waits_in_a_file_until_it_is_accepted() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let main = root.join("main.tex");
+    let text = "O resutado da ação é claro 🙂.\r\nO resutado final.\r\n";
+    fs::write(&main, text).unwrap();
+    let config = Config {
+        display_name: "Zé".into(),
+        ..Default::default()
+    };
+    let (ctx, mut app) = bare_app(config);
+    let size = vec2(1400., 900.);
+    app.home = None;
+    app.open_folder(root.clone(), false);
+    assert!(app.open_project_file(main.clone()));
+    let at = text
+        .chars()
+        .collect::<String>()
+        .find("O resutado final")
+        .unwrap();
+    let at = app.active().rope().byte_to_char(at) + 2;
+    app.buffers[0].move_to(at, false);
+    app.buffers[0].move_to(at + "resutado".len(), true);
+    app.suggest();
+    let mut writing = app.suggesting.take().unwrap();
+    writing.write("resultado", "Erro de digitação.");
+    app.send_suggestion(writing).unwrap();
+    assert!(app.notices.take().unwrap().contains("suggestions"));
+    assert_eq!(
+        app.active().rope().to_string(),
+        text,
+        "the document is clean"
+    );
+    let file = root.join("suggestions/ze.toml");
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("Erro de digitação.")
+    );
+
+    app.open_suggestions();
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(said.contains("Zé") && said.contains("main.tex ·"), "{said}");
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Compare");
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Accept");
+    let expected = "O resutado da ação é claro 🙂.\r\nO resultado final.\r\n";
+    assert_eq!(
+        app.active().rope().to_string(),
+        expected,
+        "only the one that was selected"
+    );
+    assert!(!file.exists() && !root.join("suggestions").exists());
+
+    // A file from outside cannot point outside.
+    let outside =
+        crate::suggestions::Suggestion::new("../x.tex".into(), "Eva", "a", 0..1, "b".into());
+    app.compare_suggestion(outside);
+    assert!(app.notices.take().unwrap().contains("not a document"));
+
+    app.buffers[0].seed_shared_text("main").unwrap();
+    app.buffers[0].move_to(2, false);
+    app.buffers[0].move_to(10, true);
+    app.suggest();
+    let mut writing = app.suggesting.take().unwrap();
+    writing.write("resultado", "");
+    app.send_suggestion(writing).unwrap();
+    let thread = app.active().reviews().remove(0);
+    assert_eq!(
+        (thread.span, thread.suggestion.as_deref()),
+        (Some(2..10), Some("resultado"))
+    );
+    app.buffers[0].replace(0..0, "Ei. ");
+    app.buffers[0].accept_review(&thread.id).unwrap();
+    assert!(
+        app.active()
+            .rope()
+            .to_string()
+            .starts_with("Ei. O resultado da ação")
+    );
+    assert!(app.active().reviews()[0].resolved);
 }

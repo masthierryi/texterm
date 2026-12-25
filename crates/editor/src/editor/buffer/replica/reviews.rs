@@ -26,6 +26,8 @@ enum Change {
     Reply(String),
     Status(Status),
     Delete,
+    /// The text that would take the place of the stretch.
+    Suggest(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,6 +50,7 @@ pub struct Thread {
     pub span: Option<Range<usize>>,
     pub messages: Vec<(String, String)>,
     pub resolved: bool,
+    pub suggestion: Option<String>,
 }
 
 impl FileDoc {
@@ -140,12 +143,18 @@ impl DocumentBuffer {
                             span: anchor.and_then(|a| file.resolve_anchor(a, &map)),
                             messages: vec![(author, body)],
                             resolved: false,
+                            suggestion: None,
                         },
                     );
                 }
                 Change::Reply(body) => {
                     if let Some(t) = threads.get_mut(&event.thread) {
                         t.messages.push((author, body));
+                    }
+                }
+                Change::Suggest(text) => {
+                    if let Some(t) = threads.get_mut(&event.thread) {
+                        t.suggestion = Some(text);
                     }
                 }
                 Change::Delete => {
@@ -230,6 +239,17 @@ impl DocumentBuffer {
             return None;
         }
         self.review_event(id, name, Change::Reply(body.into()))
+    }
+
+    pub fn suggest_review(&mut self, id: &str, text: &str, name: &str) -> Option<()> {
+        self.review_event(id, name, Change::Suggest(text.replace("\r\n", "\n")))
+    }
+
+    /// Writes the suggestion in the text of everyone, and the thread is resolved.
+    pub fn accept_review(&mut self, id: &str) -> Option<()> {
+        let thread = self.reviews().into_iter().find(|thread| thread.id == id)?;
+        self.replace(thread.span?, &thread.suggestion?);
+        self.resolve_review(id, true)
     }
 
     pub fn delete_review(&mut self, id: &str) -> Option<()> {
