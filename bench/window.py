@@ -107,7 +107,7 @@ def main(program, document):
                         subprocess.run(["xdotool", "key", key], env=env)
                         first, ready = opening(began)
                         first = ready
-                    time.sleep(3)
+                    time.sleep(9)  # até o cursor parar de piscar
                     before, since = processor(process.pid), time.monotonic()
                     time.sleep(10)
                     busy = (processor(process.pid) - before) / (time.monotonic() - since) * 100

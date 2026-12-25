@@ -42,8 +42,9 @@ Desenha no próprio texto, sem compilar: seções, fórmulas, tabelas, figuras,
 teoremas, listas, bibliografia, sumário e, em Markdown, tudo que o GitHub mostra. O
 cursor entra em um bloco e o código volta.
 
-**Visão de página**: a folha no lugar do código ou ao lado dele, com quebras de página
-e de coluna do texto, sem números de linha.
+**Visão de página**: a folha no lugar do código, para escrever nela, ou ao lado, para
+ler: parágrafos inteiros, a letra da interface e as quebras de página e de coluna do
+texto.
 
 *Limite:* não é o TeX. As quebras são as escritas no texto, não as que o TeX
 calcularia, e pacotes que ele não conhece aparecem como código.
