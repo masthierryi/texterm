@@ -4,7 +4,8 @@
 //! quadro no meio dele. A placa de vídeo e a tela ficam de fora: é o que o programa pode
 //! melhorar. A 60 quadros por segundo há 16,7 ms para tudo.
 //!
-//! `cargo test --release frame_speed -- --ignored --nocapture`
+//! `cargo test --release frame_speed -- --ignored --nocapture`; with `LETTER_LIMIT_MS`,
+//! it also fails when a letter takes longer.
 use super::*;
 use crate::config::PageView;
 use std::time::{Duration, Instant};
@@ -74,6 +75,10 @@ fn frame_speed() {
                 idle.0.as_secs_f64() * 1e3,
                 scrolled.1.as_secs_f64() * 1e3,
             );
+            if let Ok(limit) = std::env::var("LETTER_LIMIT_MS") {
+                let limit = Duration::from_millis(limit.parse().unwrap());
+                assert!(typed.0 < limit, "{mode}, {lines} lines: {:?}", typed.0);
+            }
         }
     }
 }
