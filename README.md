@@ -16,7 +16,7 @@
   <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Linux-experimental-lightgrey.svg?style=flat-square" alt="Linux experimental"></a>
 </p>
 
-![The editor with the PDF beside it](assets/screenshots/editor-pdf.png)
+![A chapter in Fast Mode, drawn as it is written](assets/screenshots/fast.png)
 
 **Alpha: `0.6.0-alpha.1`.** Shortcuts and file formats may still change; settings files of an earlier version are converted, with a backup. See the [changelog](CHANGELOG.md).
 
@@ -87,13 +87,13 @@ A [tutorial](docs/tutorial.md) goes from the installation to the first PDF in ea
 
 The whole list, with the limits of each part, is in [Features](docs/recursos.md).
 
-| Page beside the code | Terminal style |
+| A page beside the code, without compiling | The PDF beside the code |
 | --- | --- |
-| ![Page view](assets/screenshots/page-beside.png) | ![TUI](assets/screenshots/tui.png) |
+| ![Page view](assets/screenshots/page-beside.png) | ![Editor and PDF](assets/screenshots/editor-pdf.png) |
 
-| Modules | Color themes |
+| Terminal style | Color themes, tried on the whole window |
 | --- | --- |
-| ![Modules](assets/screenshots/modules.png) | ![Themes](assets/screenshots/themes.png) |
+| ![TUI](assets/screenshots/tui.png) | ![Themes](assets/screenshots/themes.png) |
 
 ### Write together
 
