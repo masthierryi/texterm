@@ -581,12 +581,13 @@ impl Texterm {
             self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
-        // Com o Typst aberto, mostrar o resultado custa pouco: uma pausa curta.
-        let pause = match self.typst {
-            Some(_) => self.config.auto_save_delay_ms.min(250),
-            None => self.config.auto_save_delay_ms,
-        };
-        if let Some(wait) = std::time::Duration::from_millis(pause).checked_sub(elapsed) {
+        let own = std::time::Duration::from_millis(self.config.auto_save_delay_ms);
+        // With Typst open, showing the result costs little: a short pause.
+        let pause = self
+            .typst
+            .as_ref()
+            .map_or(own, |live| live.pause().min(own));
+        if let Some(wait) = pause.checked_sub(elapsed) {
             ctx.request_repaint_after(wait);
         } else if self.notices.is_none() {
             self.queue_autosave();
