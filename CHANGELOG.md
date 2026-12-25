@@ -53,8 +53,8 @@ Nothing is drawn while nothing happens. With a PDF open the window was redrawn e
 | Typst, from saving to the PDF | 750 ms | 130 ms |
 | Jump in a 129-page Typst document | 331 s | 55 ms |
 | Jump in a 175-page LaTeX document | 558 ms | 74 ms |
-| A letter in Fast Mode, 20,401 lines | 7.6 ms | 4.4 ms |
-| A letter in the editor, 681 lines | 1.07 ms | 0.44 ms |
+| A letter in Fast Mode, 20,401 lines | 7.6 ms | 5.0 ms |
+| A letter in the editor, 681 lines | 1.07 ms | 0.45 ms |
 | Structure check of 1 MB | 28.7 ms | 3.8 ms |
 | Saving a session revision, 40 files | 27 ms | 3 ms |
 
