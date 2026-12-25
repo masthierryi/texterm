@@ -9,7 +9,8 @@ Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and 
 - **Modules that sleep.** Twenty-five parts of the program, from Typst to the PDF viewer, turn off and on while it runs. A sleeping module opens no thread, watches no file, loads no dictionary and leaves no button. At least one format stays awake.
 - **Panels on any side.** Project tree, chat, PDF, preview strip and problems go left, right, top or bottom, in **Settings > Layout**. `F1` to `F4` hide the left, bottom, top and right sides, as `h j k l` in Vim.
 - **Five graphic styles** next to the TUI, each with its own fonts, icons and themes. They share one table of measures, and a TOML file adds another.
-- **Fast Mode as pages:** a sheet in place of the code or beside it, with the page and column breaks of the text.
+- **Fast Mode as pages:** a sheet in place of the code or beside it, with the page and column breaks of the text. Beside the code it is for reading: whole paragraphs, in the font of the interface.
+- **Formulas on their own line inside theorems, proofs and lists** are drawn in Fast Mode, and count in the numbering of the equations.
 - **HTML and CSS inside Markdown,** as in a README on GitHub, in Fast Mode and in the PDF of every engine. Scripts never run, and files outside the project are refused.
 - **Typst stays open between builds.** From saving to the PDF on the screen: 750 ms before, about 130 ms now.
 - **Grammar check,** offline, in Portuguese, English and Spanish.
@@ -27,6 +28,7 @@ Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and 
 - **Shortcuts come from one table,** which also makes the menus, the palette and the cheatsheet. `Ctrl+Shift+P` runs any command; Fast Mode moved to `Ctrl+Shift+V`. The theme selector moved to `Alt+Shift+T`, and light and dark to `Alt+Shift+L`, because `Ctrl+Alt` types characters on some keyboards.
 - **Snippets of every format live in one `snippets.toml`,** with a table for each. Your own words live in one `dictionary.toml`, whatever the dictionaries installed.
 - **Templates are files** in the `templates` folder. Change them, delete some or all: they do not come back.
+- Settings files are written with their comments in the language of the interface.
 - In a formula, brackets grow with what is typed inside them.
 - Errors mark the command that TeX rejected, and are explained in the language of the interface.
 - Collaboration sessions are kept in SQLite, one row for each file. Old sessions are converted when opened.
@@ -36,10 +38,13 @@ Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and 
 
 ### Fixed
 
+- On Linux, `Ctrl+Alt+V` pastes the copied picture and `Ctrl+Shift+C` colors the text. Any shortcut with `Ctrl` and `C`, `X` or `V` now works on every system.
 - Undo no longer spends a key on a step that changes nothing.
 - Settings files with errors, a full disk and broken PDFs show a message and leave the window open.
 
 ### Faster
+
+Nothing is drawn while nothing happens. With a PDF open the window was redrawn every second to look at the file; now the system says when it changes. The cursor stops blinking ten seconds after the last key.
 
 | What | Before | Now |
 | --- | ---: | ---: |

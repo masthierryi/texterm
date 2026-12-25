@@ -21,6 +21,8 @@ das linhas são preservados quando a interface grava uma opção.
 | `locales/*.toml` | Idiomas da interface | — |
 | `secrets.toml` | Chaves da IA e do Zotero, fora do resto | **Configurações** |
 
+Os comentários dos arquivos explicam cada opção, no idioma da interface.
+
 **Versão do formato.** Os arquivos começam com `schema_version`. Um arquivo de outra
 versão ganha uma cópia ao lado (`config.toml.v0.bak`) e é escrito de novo com o que
 ainda vale do antigo; um aviso lista as cópias. Quem vem de um alfa passa por isso

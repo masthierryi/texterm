@@ -45,6 +45,8 @@ sequenceDiagram
   cumpre está em `src/app/`, um arquivo por assunto.
 - **Nada espera na tela.** Compilar, desenhar uma página, Git e rede correm fora e
   respondem por canais. Sem novidade não há quadro novo, e o programa parado não usa a CPU.
+- **As teclas chegam antes do egui.** Ele responde a todo Ctrl com C, X ou V como "copiar"
+  e "colar"; `keys.rs` fica entre a janela e ele e guarda as que são atalhos nossos.
 - **Uma tabela.** Atalho, menu, paleta e referência rápida leem a mesma lista
   (`keybinds.rs`): não há como um deles mentir.
 
