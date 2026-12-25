@@ -27,6 +27,7 @@ pub enum Module {
     Snippets,
     Linter,
     Folding,
+    Outline,
     Symbols,
     Equations,
     Tables,
@@ -82,7 +83,7 @@ const fn info(
 
 /// Na ordem do `enum`: `LIST[m as usize].module == m`.
 #[rustfmt::skip]
-pub const LIST: [Info; 25] = [
+pub const LIST: [Info; 26] = [
     info(Latex, "latex", "Formats", "LaTeX", "Compilation, SyncTeX and diagnostics for .tex files"),
     Info { network: "Packages imported from @preview, downloaded by the typst program",
         ..info(Typst, "typst", "Formats", "Typst", "Compilation and editing of .typ files") },
@@ -95,8 +96,9 @@ pub const LIST: [Info; 25] = [
     info(Pdf, "pdf_viewer", "Views", "Built-in PDF viewer", "PDF pane and synchronization with the source"),
     info(Autocomplete, "autocomplete", "Writing tools", "Autocomplete", "Completion of commands, citations, labels and files"),
     info(Snippets, "snippets", "Writing tools", "Snippets", "Text expansion from short triggers"),
-    info(Linter, "linter", "Writing tools", "Diagnostics while typing", "Unclosed environments, missing files and duplicate labels"),
+    info(Linter, "linter", "Writing tools", "Diagnostics while typing", "Unclosed environments, missing files and packages, and references that nothing defines"),
     info(Folding, "folding", "Writing tools", "Folding", "Collapsing of sections and environments"),
+    info(Outline, "outline", "Writing tools", "Outline", "The titles of the document, across its files"),
     info(Symbols, "symbols", "Writing tools", "Symbol palette", "Symbol search by appearance or name"),
     info(Equations, "equations", "Writing tools", "Equation editor", "Assisted construction of formulas"),
     info(Tables, "tables", "Writing tools", "Table and matrix editor", "Spreadsheet-style editing of tables"),

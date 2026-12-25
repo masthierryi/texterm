@@ -1955,6 +1955,7 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
         line: 121,
         column: 7,
         length: 1,
+        package: None,
         warning: true,
         compiler: true,
         message: "nested warning".into(),
@@ -4817,4 +4818,126 @@ fn bibtex_entry(key: &str, doi: &str) -> crate::bibtex::Entry {
         key.into(),
         vec![("title", key.into()), ("doi", doi.into())],
     )
+}
+
+/// Opens a project, waits for the background reading, and gives the application back.
+fn with_project(files: &[(&str, &str)]) -> (tempfile::TempDir, Context, Texterm) {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        fs::write(folder.path().join(name), text).unwrap();
+    }
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(&creation, plain(), Strings::default(), None, false);
+    app.open_folder(folder.path().to_owned(), false);
+    settle(&ctx, &mut app);
+    (folder, ctx, app)
+}
+
+/// Frames until the project was read for the text on the screen.
+fn settle(ctx: &Context, app: &mut Texterm) {
+    let mut frame = eframe::Frame::_new_kittest();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui, &mut frame))
+            .textures_delta
+            .clear();
+        let now = app.active().rope();
+        let read = app.tools.read_of.as_ref();
+        if read.is_some_and(|(rope, _)| rope.is_instance(now)) && !app.tools.is_reading() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the project was not read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui, &mut frame))
+        .textures_delta
+        .clear();
+}
+
+#[test]
+fn problems_between_files_follow_the_text_and_a_package_is_one_click() {
+    let (_folder, ctx, mut app) = with_project(&[
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\begin{document}\nção \\ref{não}\n\\toprule\n\\end{document}\n",
+        ),
+        ("refs.bib", ""),
+    ]);
+    let list = |app: &Texterm| -> Vec<_> {
+        let issues = app.issues.iter();
+        issues
+            .map(|d| (d.line, d.column, d.message.clone()))
+            .collect()
+    };
+    let undefined = "Undefined reference: não".to_owned();
+    let missing = "\\toprule requires the package booktabs".to_owned();
+    assert_eq!(
+        list(&app),
+        [(3, 10, undefined.clone()), (4, 1, missing.clone())]
+    );
+    // A new line above moves them at once, before the project is read again.
+    app.buffers[0].replace(0..0, "% 🙂\n");
+    app.issues_revision = Default::default();
+    app.collect_issues();
+    assert_eq!(list(&app), [(4, 10, undefined.clone()), (5, 1, missing)]);
+    app.require_package("booktabs");
+    settle(&ctx, &mut app);
+    assert_eq!(list(&app), [(5, 10, undefined)]);
+    assert!(
+        app.active()
+            .rope()
+            .to_string()
+            .contains("\\usepackage{booktabs}\n")
+    );
+}
+
+#[test]
+fn a_selection_becomes_a_file_and_the_outline_follows_it() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\section{Ação e \\emph{reação} 🙂}\nç ã\n\\end{document}\n";
+    let (folder, ctx, mut app) = with_project(&[("main.tex", text)]);
+    let titles = |app: &Texterm| -> Vec<_> {
+        let outline = app.tools.survey.outline.iter();
+        outline
+            .map(|h| {
+                (
+                    h.path.file_name().unwrap().to_owned(),
+                    h.line,
+                    h.title.clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        titles(&app)[1],
+        ("main.tex".into(), 3, "Ação e reação 🙂".into())
+    );
+    let start = app.active().rope().line_to_char(3);
+    let end = app.active().rope().line_to_char(5);
+    app.buffers[0].move_to(start, false);
+    app.buffers[0].move_to(end, true);
+    app.action(Action::Extract, &ctx);
+    assert_eq!(app.extraction.as_ref().unwrap().name, "acao-e-reacao.tex");
+    app.extraction.as_mut().unwrap().name = "../fora".into();
+    assert!(app.extract().is_err(), "outside of the project");
+    app.extraction.as_mut().unwrap().name = "partes/ação".into();
+    app.extract().unwrap();
+    let made = fs::read_to_string(folder.path().join("partes/ação.tex")).unwrap();
+    assert_eq!(made, "\\section{Ação e \\emph{reação} 🙂}\nç ã\n");
+    let main = app.active().rope().to_string();
+    assert!(
+        main.contains("\\section{A}\n\\input{partes/ação}\n\\end{document}"),
+        "{main}"
+    );
+    app.extraction = None;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        titles(&app)[1],
+        ("ação.tex".into(), 0, "Ação e reação 🙂".into())
+    );
+    app.buffers[0].undo();
+    assert_eq!(app.active().rope().to_string(), text);
 }

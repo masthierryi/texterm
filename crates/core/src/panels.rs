@@ -23,7 +23,7 @@ pub enum Side {
     Right,
 }
 
-/// Os cinco primeiros se movem; os outros têm lugar fixo.
+/// The first `MOVABLE` can be moved; the others have a fixed place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Panel {
     Tree,
@@ -31,6 +31,7 @@ pub enum Panel {
     Pdf,
     Strip,
     Problems,
+    Outline,
     Menu,
     Tabs,
     Status,
@@ -45,18 +46,19 @@ const SIDES: [(Side, &str); 4] = [
 ];
 
 /// O nome no arquivo e o lugar de fábrica; `None` é `auto`.
-const PANELS: [(Panel, &str, Option<Side>); 9] = [
+const PANELS: [(Panel, &str, Option<Side>); 10] = [
     (Panel::Tree, "tree", Some(Side::Left)),
     (Panel::Chat, "chat", None),
     (Panel::Pdf, "pdf", None),
     (Panel::Strip, "strip", Some(Side::Bottom)),
     (Panel::Problems, "problems", Some(Side::Bottom)),
+    (Panel::Outline, "outline", Some(Side::Left)),
     (Panel::Menu, "menu", Some(Side::Top)),
     (Panel::Tabs, "tabs", Some(Side::Top)),
     (Panel::Status, "status", Some(Side::Bottom)),
     (Panel::LeftBar, "left_bar", Some(Side::Left)),
 ];
-pub const MOVABLE: usize = 5;
+pub const MOVABLE: usize = 6;
 
 impl Panel {
     /// O módulo sem o qual o painel não existe.
@@ -65,6 +67,7 @@ impl Panel {
             Self::Chat => Some(Module::Ai),
             Self::Pdf => Some(Module::Pdf),
             Self::Strip => Some(Module::Fast),
+            Self::Outline => Some(Module::Outline),
             _ => None,
         }
     }
@@ -78,6 +81,7 @@ impl Panel {
             Self::Pdf => "PDF viewer",
             Self::Strip => "Live preview strip",
             Self::Problems => "Problems and log",
+            Self::Outline => "Outline",
             Self::Menu => "Menu or toolbar",
             Self::Tabs => "Tabs",
             Self::Status => "Status bar",
@@ -120,8 +124,10 @@ impl Places {
     /// Cada painel acordado com o seu lado, na ordem em que são postos.
     pub fn sides(&self, modules: Modules) -> Vec<(Panel, Side)> {
         let awake = || self.0.iter().filter(|(panel, _)| panel.is_awake(modules));
-        let total = awake().count() + 1; // e o editor
-        let count = |side| awake().filter(|(_, own)| *own == Some(side)).count();
+        // The outline goes with the tree: it does not weigh where the others go.
+        let counted = || awake().filter(|(panel, _)| *panel != Panel::Outline);
+        let total = counted().count() + 1; // e o editor
+        let count = |side| counted().filter(|(_, own)| *own == Some(side)).count();
         let (mut left, mut right) = (count(Side::Left), count(Side::Right));
         let place = |&(panel, side): &(Panel, Option<Side>)| {
             let side = side.unwrap_or_else(|| {

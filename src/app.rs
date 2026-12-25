@@ -15,6 +15,7 @@ mod ghost;
 mod input;
 mod jumps;
 mod layout;
+mod outline;
 mod page_view;
 mod pdf_view;
 mod pdf_window;
@@ -177,6 +178,7 @@ pub struct Texterm {
     project: Project,
     history: crate::history::Sessions,
     version_label: Option<String>,
+    extraction: Option<outline::Extraction>,
     versions: Option<ui::history_modal::Timeline>,
     diffs: ui::diff_view::Tabs,
     tree: Tree,
@@ -405,6 +407,7 @@ impl Texterm {
             project: Default::default(),
             history: Default::default(),
             version_label: None,
+            extraction: None,
             versions: None,
             diffs: Default::default(),
             tree: Default::default(),
@@ -841,6 +844,7 @@ impl Texterm {
                 &self.strings,
             );
         }
+        self.follow_project(ctx);
         self.collect_issues();
     }
 

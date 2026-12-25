@@ -51,3 +51,4 @@ new_folder | 3b8eea |
 comment | e59a12 |
 note | e59a12 |
 lock | 6d7480 |
+outline | 4f63d2 |

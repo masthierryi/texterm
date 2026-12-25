@@ -132,6 +132,7 @@ impl Texterm {
                 line: 1,
                 column: 1,
                 length: 1,
+                package: None,
                 warning: false,
                 compiler: true,
                 message: reason,
@@ -370,6 +371,7 @@ impl Texterm {
                                 line: 1,
                                 column: 1,
                                 length: 1,
+                                package: None,
                                 warning: false,
                                 compiler: true,
                                 message: reason,
@@ -409,6 +411,20 @@ impl Texterm {
         self.issues_revision = revision;
         self.issues = self.analyzer.diagnostics(self.active());
         self.issues.extend(self.live.issues().cloned());
+        // TeX says the same about a reference, once it has run.
+        let is_said = |own: &Diagnostic, other: &Diagnostic| {
+            own.line == other.line
+                && own.path == other.path
+                && own
+                    .message
+                    .split_once(": ")
+                    .is_some_and(|(_, name)| other.message.contains(name))
+        };
+        let own = self.project_problems();
+        let own = own.into_iter();
+        let compiled = &self.compiler_issues;
+        self.issues
+            .extend(own.filter(|own| !compiled.iter().any(|other| is_said(own, other))));
         self.first_compiler_issue = self.issues.len();
         self.issues.extend(self.compiler_issues.iter().cloned());
     }

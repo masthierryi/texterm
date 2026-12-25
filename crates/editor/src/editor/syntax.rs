@@ -14,6 +14,7 @@ use std::{ops::Range, sync::LazyLock};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Syntax {
     Latex,
+    Bibtex,
     Typst,
     Markdown,
     /// Dentro de um bloco de código, ou do cabeçalho de um arquivo Markdown.
@@ -25,6 +26,7 @@ impl DocumentBuffer {
     pub fn syntax(&self) -> Syntax {
         match self.kind {
             BufferKind::Document => match self.format() {
+                Format::Latex if self.is_bibliography() => Syntax::Bibtex,
                 Format::Latex => Syntax::Latex,
                 Format::Typst => Syntax::Typst,
                 Format::Markdown => Syntax::Markdown,

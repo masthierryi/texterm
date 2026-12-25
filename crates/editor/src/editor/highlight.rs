@@ -17,6 +17,11 @@ static TEX: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?P<comment>%[^\r\n]*)|(?P<envcommand>\\(?:begin|end))(?P<space>[ \t]*)\{(?P<name>[^{}%\r\n]*)\}|(?P<math>\${1,2}|\\[()\[\]])|(?P<command>\\(?:[A-Za-z@]+\*?|[^\r\n]))|(?P<brace>[{}\[\]()])|(?P<number>\d+(?:\.\d+)?)|(?P<literal>"(?:\\[^\r\n]|[^"\\%\r\n])*")"#,
     )
 });
+static BIBTEX: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?P<comment>^\s*%[^\r\n]*)|(?P<entry>@[A-Za-z]+)(?P<space>\s*)(?P<open>[{(])(?P<key>[^,\s{}()]*)|(?P<field>^\s*[A-Za-z][\w-]*|,\s*[A-Za-z][\w-]*)(?P<equals>\s*=)|(?P<function>\\(?:[A-Za-z]+|[^\r\n]))|(?P<brace>[{}()])|(?P<number>\b\d+\b)|(?P<text>")"#,
+    )
+});
 static KEYS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r#"(?P<comment>#[^\r\n]*)|(?P<environment>\[\[?[\w.]+\]\]?)|(?P<literal>"(?:\\.|[^"\\])*"|'[^']*')|(?P<keyword>\w+\s*=)"#,
@@ -40,6 +45,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
     let pattern = match syntax {
         Syntax::Settings => &*KEYS,
         Syntax::Latex => &*TEX,
+        Syntax::Bibtex => &*BIBTEX,
         Syntax::Typst => &*TYPST,
         Syntax::Markdown => &*MARKDOWN,
         Syntax::Code | Syntax::Plain => {
@@ -89,6 +95,24 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 ] {
                     job.append(part, 0., format(color));
                 }
+                tail = matched.end();
+                continue;
+            }
+            if let (Some(entry), Some(key)) = (token.name("entry"), token.name("key")) {
+                for (part, color) in [
+                    (entry.as_str(), p.command),
+                    (&token["space"], p.fg),
+                    (&token["open"], p.brace),
+                    (key.as_str(), p.environment),
+                ] {
+                    job.append(part, 0., format(color));
+                }
+                tail = matched.end();
+                continue;
+            }
+            if let Some(field) = token.name("field") {
+                job.append(field.as_str(), 0., format(p.keyword));
+                job.append(&token["equals"], 0., format(p.fg));
                 tail = matched.end();
                 continue;
             }
@@ -606,6 +630,21 @@ fn every_format_has_its_colors_and_keeps_the_text() {
         ("disse \"não\" // ç", Typst, "// ç", p.comment),
         ("https://a.br é 🙂", Typst, "//", p.string),
         ("50% \\section", Plain, "% ", p.fg),
+        (
+            "@Article{souza:é, title = {Ação}, year=2024}",
+            Bibtex,
+            "@Article",
+            p.command,
+        ),
+        (
+            "@Article{souza:é, title = {Ação}, year=2024}",
+            Bibtex,
+            "souza:é",
+            p.environment,
+        ),
+        ("  author = {A 🙂 and B 100%},", Bibtex, "author", p.keyword),
+        ("  author = {A 🙂 and B 100%},", Bibtex, "%}", p.fg),
+        ("  year=2024", Bibtex, "2024", p.number),
         ("let x = 1;", Code, "x", p.string),
     ] {
         assert_eq!(color(line, syntax, piece), expected, "{line}: {piece}");

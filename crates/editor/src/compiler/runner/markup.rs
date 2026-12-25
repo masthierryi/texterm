@@ -392,6 +392,7 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
             message: message.map_or("", |m| m.as_str()).trim().to_owned(),
             compiler: true,
             length: 1,
+            package: None,
         }
     });
     LINE.captures_iter(text)
@@ -404,6 +405,7 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
                 message: found[5].to_owned(),
                 compiler: true,
                 length: 1,
+                package: None,
             })
         })
         .chain(of_pandoc)

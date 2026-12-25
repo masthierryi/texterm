@@ -184,6 +184,7 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
             warning,
             compiler: true,
             length: 1,
+            package: None,
         });
     }
     result

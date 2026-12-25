@@ -169,6 +169,7 @@ impl Texterm {
         // Quem pede um painel que F1 a F4 esconderam quer vê-lo, não fechá-lo.
         let panel = match action {
             Action::Tree => Some((Panel::Tree, self.config.show_project_tree)),
+            Action::Outline => Some((Panel::Outline, self.config.show_outline)),
             Action::Ai => Some((Panel::Chat, self.chat.as_ref().is_some_and(|c| c.open))),
             Action::Problems => Some((Panel::Problems, self.config.show_problems_panel)),
             Action::TogglePdf => Some((Panel::Pdf, self.show_pdf)),
@@ -376,6 +377,8 @@ impl Texterm {
                 return;
             }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
+            Action::Outline => config.show_outline = !config.show_outline,
+            Action::Extract => return self.ask_extraction(),
             Action::CompileOnSave => config.auto_compile_on_save = !config.auto_compile_on_save,
             Action::AutoSave => config.auto_save = !config.auto_save,
             Action::SaveAs => {
@@ -416,6 +419,7 @@ impl Texterm {
                 let hide = config.hide_keys[usize::from(key) & 3];
                 match hide {
                     Hide::Panel(Panel::Tree) => return self.action(Action::Tree, ctx),
+                    Hide::Panel(Panel::Outline) => return self.action(Action::Outline, ctx),
                     Hide::Panel(Panel::Chat) => return self.action(Action::Ai, ctx),
                     Hide::Panel(Panel::Problems) => return self.action(Action::Problems, ctx),
                     Hide::Panel(Panel::Pdf) => return self.action(Action::TogglePdf, ctx),

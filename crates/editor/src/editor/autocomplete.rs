@@ -28,12 +28,40 @@ const FILES: &[&str] = &[
 ];
 const TYPST: &str = "set show let import include figure image table grid align text heading par page enum list terms cite bibliography link footnote quote raw strong emph underline strike highlight super sub smallcaps lorem outline pagebreak colbreak columns block box rect circle ellipse line polygon place pad stack rotate scale counter context measure numbering datetime rgb luma cmyk math.equation figure.caption table.header table.cell table.hline sys calc";
 const ENVS: &str = "equation equation* align align* gather gather* itemize tabular figure cases pmatrix bmatrix document table matrix array center alignat alignat* flalign flalign* eqnarray eqnarray* multline multline* subequations tikzpicture lstlisting algorithm algorithmic theorem proof minipage tabularx longtable enumerate description";
+/// The types of entry and the fields a new one opens with.
+const ENTRIES: [(&str, &str); 14] = [
+    (
+        "article",
+        "author title journal year volume number pages doi",
+    ),
+    ("book", "author title publisher year"),
+    ("inproceedings", "author title booktitle year pages doi"),
+    (
+        "incollection",
+        "author title booktitle publisher year pages",
+    ),
+    ("phdthesis", "author title school year"),
+    ("mastersthesis", "author title school year"),
+    ("techreport", "author title institution year"),
+    ("misc", "author title year url"),
+    ("online", "author title url urldate"),
+    ("proceedings", "title year editor"),
+    ("manual", "title organization year"),
+    ("inbook", "author title chapter publisher year"),
+    ("unpublished", "author title note"),
+    ("string", ""),
+];
+const FIELDS: &str = "abstract address annote author booktitle chapter crossref date doi edition editor eprint archiveprefix primaryclass file howpublished institution isbn issn journal journaltitle keywords language location month note number organization pages publisher school series title translator type url urldate volume year";
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Command,
     Environment,
     /// Um rótulo, uma citação ou um arquivo entre chaves.
     Name,
+    /// A new entry of a bibliography, which comes with its fields.
+    Entry,
+    /// The name of a field, which comes with its braces.
+    Field,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +89,9 @@ impl Completion {
             .rope()
             .slice(b.line_range(b.line()).start..b.cursor)
             .to_string();
+        if b.is_bibliography() {
+            return Self::bibliography(b, &line);
+        }
         if format != Format::Latex {
             let found = Self::markup(b, &line, names, format);
             let is_latex = || {
@@ -156,6 +187,40 @@ impl Completion {
         }
         let typed = typed.rsplit(',').next()?.trim_start();
         Self::among(b, typed, list.iter().collect())
+    }
+
+    /// `@art` starts an entry, and a word alone in a line is a field.
+    fn bibliography(b: &DocumentBuffer, line: &str) -> Option<Self> {
+        let (kind, typed, names) = if let Some(typed) = line.trim_start().strip_prefix('@') {
+            let names = ENTRIES.map(|(name, fields)| (name, fields.replace(' ', ", ")));
+            (Kind::Entry, typed, names.to_vec())
+        } else {
+            let typed = line.trim_start();
+            let names = FIELDS.split(' ').map(|name| (name, String::new()));
+            (Kind::Field, typed, names.collect())
+        };
+        let is_word = typed.chars().all(|c| c.is_ascii_alphabetic());
+        if !is_word || typed.is_empty() && kind == Kind::Field {
+            return None;
+        }
+        let typed = typed.to_ascii_lowercase();
+        let found = names
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(&typed));
+        let items: Vec<_> = found
+            .map(|(name, detail)| Item {
+                text: name.into(),
+                detail,
+                sign: None,
+            })
+            .collect();
+        (!items.is_empty()).then(|| Self {
+            start: b.cursor - typed.len(),
+            end: b.cursor,
+            kind,
+            items,
+            index: 0,
+        })
     }
 
     /// `@key`, os arquivos entre aspas e as funções do Typst.
@@ -319,6 +384,22 @@ impl Completion {
             return;
         } else if self.kind == Kind::Name {
             b.replace(self.start..self.end, item);
+        } else if self.kind == Kind::Field {
+            b.replace(self.start..self.end, &format!("{item} = {{}},"));
+            b.move_to(self.start + item.len() + 4, false);
+        } else if self.kind == Kind::Entry {
+            let nl = b.newline();
+            let fields = ENTRIES.iter().find(|(name, _)| *name == item);
+            let fields = fields.map_or("", |(_, fields)| fields).split(' ');
+            let widest = fields.clone().map(str::len).max().unwrap_or(0);
+            let lines: String = fields
+                .filter(|field| !field.is_empty())
+                .map(|field| format!(",{nl}  {field:widest$} = {{}}"))
+                .collect();
+            let end = if lines.is_empty() { "" } else { nl };
+            // The brace that closed itself when the person typed one is already there.
+            b.replace(self.start..self.end, &format!("{item}{{{lines}{end}}}"));
+            b.move_to(self.start + item.len() + 1, false);
         } else if env {
             let indent: String = b
                 .rope()
@@ -534,4 +615,35 @@ fn names_and_files_of_markdown_and_typst() {
     );
     assert_eq!(ask("a.typ", "#pageb"), own("#pagebreak"));
     assert_eq!(ask("a.txt", "\\sec"), None);
+}
+
+#[test]
+fn a_bibliography_offers_entries_and_fields() {
+    let open = |text: &str| {
+        let mut b = DocumentBuffer::new(Some("ç.bib".into()), BufferKind::Document, text);
+        b.move_to(b.len(), false);
+        b
+    };
+    let mut b = open("@misc{a}\r\n@Inpro");
+    let menu = Completion::detect(&b, &Names::default()).unwrap();
+    assert_eq!(menu.items[0].text, "inproceedings");
+    menu.accept(&mut b, 4, 0, &mut None);
+    let text = b.rope().to_string();
+    assert!(
+        text.starts_with("@misc{a}\r\n@inproceedings{,\r\n  author    = {},\r\n"),
+        "{text}"
+    );
+    assert!(text.ends_with("  doi       = {}\r\n}"), "{text}");
+    assert_eq!(text.chars().nth(b.cursor - 1), Some('{'));
+    let mut b = open("@book{ação,\n  publ");
+    let menu = Completion::detect(&b, &Names::default()).unwrap();
+    menu.accept(&mut b, 4, 0, &mut None);
+    assert_eq!(b.rope().to_string(), "@book{ação,\n  publisher = {},");
+    assert_eq!(b.rope().char(b.cursor), '}');
+    for text in ["@book{key", "  author = {Ana", "texto livre"] {
+        assert!(
+            Completion::detect(&open(text), &Names::default()).is_none(),
+            "{text}"
+        );
+    }
 }

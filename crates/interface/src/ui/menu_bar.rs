@@ -69,6 +69,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Git => "branch",
         Ai => "ai",
         Palette | Quick => "search",
+        Extract => "new_file",
         _ => return None,
     })
 }
@@ -139,7 +140,7 @@ pub fn show(
             &s.edit_menu,
             &[
                 &[Undo, Redo],
-                &[SmartIndent],
+                &[SmartIndent, Extract],
                 &[Bold, Italic, TextColor],
                 &[SpellCheck, GrammarCheck],
                 &[SetVim(false), SetVim(true)],
@@ -162,7 +163,7 @@ pub fn show(
             &[
                 &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
-                &[TogglePdf, PdfWindow, Tree, Problems, LiveStrip],
+                &[TogglePdf, PdfWindow, Tree, Outline, Problems, LiveStrip],
             ],
         ),
         (
@@ -398,6 +399,7 @@ pub fn show(
                                     Wrap => Some(c.word_wrap),
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
+                                    Outline => Some(c.show_outline),
                                     LiveStrip => Some(c.live_preview_strip),
                                     Sheet(view) => Some(c.inline_preview && c.page_view == view),
                                     PdfWindow => Some(c.pdf_window),

@@ -237,10 +237,10 @@ fn clear_history_requires_confirmation_and_preserves_unsubmitted_prompt() {
         .messages
         .push(Message::new("user", "hello".into()));
     panel.tabs[0].draft.prompt = "ç ã é 🙂".into();
-    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "[...]");
-    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
+    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "...");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "...");
     let pos = draw(&ctx, &mut panel, &c, 410., vec![], "Clear History");
-    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "...");
     assert!(panel.confirming_clear());
     assert_eq!(panel.tabs[0].history.messages.len(), 1);
     let confirm = draw(&ctx, &mut panel, &c, 410., vec![], "[Clear History]");

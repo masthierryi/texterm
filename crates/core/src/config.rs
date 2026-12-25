@@ -100,10 +100,11 @@ show_column_guide = false
 column_guide_position = 80
 column_guide_width = 1.0
 show_project_tree = true
+show_outline = false # the titles of the document, beside the project tree
 # From the edge of the window to the middle. Sides: left, right, top, bottom or auto
-panels = ["tree:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
+panels = ["tree:left", "outline:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
 # What F1, F2, F3 and F4 hide, as h, j, k and l in Vim: a whole side (left, bottom, top, right)
-# or one of: tree, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
+# or one of: tree, outline, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
 hide_keys = ["left", "bottom", "top", "right"]
 line_number_min_width = 16.0
 scrollbar_mode = "hover" # always, hover (overlay), or hidden
@@ -414,6 +415,7 @@ pub struct Config {
     pub project_tree_width: f32,
     pub remember_project_state: bool,
     pub show_project_tree: bool,
+    pub show_outline: bool,
     pub window_controls_style: String,
     pub window_controls_side: String,
     pub show_status_bar: bool,
@@ -519,8 +521,17 @@ impl Default for Config {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SplitSizes {
+    #[serde(deserialize_with = "padded")]
     pub columns: [f32; MOVABLE],
+    #[serde(deserialize_with = "padded")]
     pub rows: [f32; MOVABLE],
+}
+
+/// A file from before a panel existed has fewer numbers.
+fn padded<'de, D: serde::Deserializer<'de>>(source: D) -> Result<[f32; MOVABLE], D::Error> {
+    let mut sizes = Vec::<f32>::deserialize(source)?;
+    sizes.resize(MOVABLE, 0.);
+    Ok(std::array::from_fn(|i| sizes[i]))
 }
 
 impl SplitSizes {
@@ -595,11 +606,11 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     assert_ne!(SplitSizes::path(&a)?, SplitSizes::path(&b)?);
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     let first = SplitSizes {
-        columns: [490., 480., 0.62, 0., 0.],
-        rows: [0., 0., 0., 180., 360.],
+        columns: [490., 480., 0.62, 0., 0., 0.],
+        rows: [0., 0., 0., 180., 360., 0.],
     };
     let second = SplitSizes {
-        columns: [0., 0., 0.31, 0., 0.],
+        columns: [0., 0., 0.31, 0., 0., 0.],
         ..Default::default()
     };
     first.save(&a)?;
@@ -619,6 +630,8 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     SplitSizes::clear(Some(&a), false)?;
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     assert_eq!(SplitSizes::load(&b)?, second);
+    fs::write(SplitSizes::path(&b)?, "columns = [1.0, 2.0]")?;
+    assert_eq!(SplitSizes::load(&b)?.columns, [1., 2., 0., 0., 0., 0.]);
     Ok(())
 }
 

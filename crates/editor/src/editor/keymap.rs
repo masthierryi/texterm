@@ -73,6 +73,10 @@ pub enum Action {
     Comment,
     Wrap,
     Tree,
+    /// The titles of the document.
+    Outline,
+    /// The selection goes to a file of its own.
+    Extract,
     Problems,
     SpellCheck,
     GrammarCheck,
@@ -180,6 +184,8 @@ pub const COMMANDS: &[Action] = &[
     Action::FoldAll,
     Action::UnfoldAll,
     Action::Tree,
+    Action::Outline,
+    Action::Extract,
     Action::TogglePdf,
     Action::PdfWindow,
     Action::ChooseTheme,
@@ -285,6 +291,8 @@ impl Action {
             Self::Comment => &strings.comment,
             Self::Wrap => &strings.wrap,
             Self::Tree => &strings.tree,
+            Self::Outline => "Outline",
+            Self::Extract => "Move selection to a new file...",
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
@@ -348,6 +356,7 @@ impl Action {
             Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
             Self::TogglePdf | Self::PdfWindow | Self::PdfRef | Self::JumpToPdf => Module::Pdf,
             Self::Complete => Module::Autocomplete,
+            Self::Outline => Module::Outline,
             Self::LiveStrip | Self::Sheet(_) | Self::TogglePreview | Self::ToggleRender => {
                 Module::Fast
             }
@@ -378,7 +387,7 @@ impl Action {
             Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {
                 format.has_fast_mode()
             }
-            Self::TextColor => matches!(format, Format::Latex | Format::Typst),
+            Self::TextColor | Self::Extract => matches!(format, Format::Latex | Format::Typst),
             Self::Bold
             | Self::Italic
             | Self::Comment

@@ -91,6 +91,11 @@ impl Texterm {
             Action::Tree,
             c.show_project_tree,
         ))];
+        if c.has(Module::Outline) {
+            let label = Action::Outline.label(s);
+            let tool = Tool::new("outline", label, Action::Outline, c.show_outline);
+            top.push(Some(tool));
+        }
         if c.has(Module::Git) {
             let is_open = self.info == Some(Action::Git);
             top.push(Some(Tool::new(

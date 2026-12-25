@@ -320,6 +320,8 @@ impl Texterm {
             self.history_dialog(ctx);
         } else if self.version_label.is_some() {
             self.save_version_dialog(ctx);
+        } else if self.extraction.is_some() {
+            self.extraction_dialog(ctx);
         }
     }
 

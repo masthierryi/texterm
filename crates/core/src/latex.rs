@@ -65,6 +65,88 @@ pub fn strip_comments(text: &str) -> String {
     code
 }
 
+/// The text with comments, literal environments and `\\verb` blanked. It has the same bytes
+/// in the same places, so a position in one is a position in the other.
+pub fn prose(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let blank = |out: &mut String, text: &str| {
+        for c in text.chars() {
+            if c == '\n' {
+                out.push(c);
+            } else {
+                out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+            }
+        }
+    };
+    let mut literal: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        if let Some(name) = literal {
+            if line.contains(&format!("\\end{{{name}}}")) {
+                literal = None;
+            }
+            blank(&mut out, line);
+            continue;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find(['\\', '%']) {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            if rest.starts_with('%') {
+                break;
+            }
+            if let Some(length) = url_length(rest) {
+                out.push_str(&rest[..length]);
+                rest = &rest[length..];
+                continue;
+            }
+            let after = rest
+                .strip_prefix("\\verb")
+                .map(|s| s.trim_start_matches('*'));
+            if let Some(after) = after
+                && let Some(mark) = after.chars().next().filter(|c| c.is_ascii_punctuation())
+                && let Some(end) = after[1..].find(mark)
+            {
+                let length = rest.len() - after.len() + end + 2;
+                blank(&mut out, &rest[..length]);
+                rest = &rest[length..];
+                continue;
+            }
+            // `\\%` is a letter, and `\\\\` ends a line before a comment.
+            let length = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+            out.push_str(&rest[..length]);
+            rest = &rest[length..];
+        }
+        if rest.starts_with('%') {
+            blank(&mut out, rest);
+        } else {
+            out.push_str(rest);
+        }
+        let opens = |name: &&&str| line.contains(&format!("\\begin{{{name}}}"));
+        let code = &out[out.len() - line.len()..];
+        literal = LITERAL_ENVIRONMENTS
+            .iter()
+            .find(opens)
+            .filter(|name| code.contains(&format!("\\begin{{{name}}}")))
+            .copied();
+    }
+    out
+}
+
+#[test]
+fn prose_keeps_every_place() {
+    let text = "ação 50\\% % ç\n\\\\% x\n\\verb|%é| b\\url{a%b}\n\\begin{verbatim}\n\\ref{🙂}\n\\end{verbatim}\n\\ref{a}";
+    let prose = prose(text);
+    assert_eq!(prose.len(), text.len());
+    assert_eq!(prose.find("\\ref{a}"), text.find("\\ref{a}"));
+    assert!(prose.contains("50\\%") && prose.contains("\\url{a%b}"));
+    for gone in ["ç", "x", "é|", "🙂"] {
+        assert!(
+            !prose.contains(gone) || gone == "ç" && prose.matches('ç').count() == 1,
+            "{gone}"
+        );
+    }
+}
+
 /// Um documento completo, e não um arquivo feito para ser incluído.
 pub fn standalone(text: &str) -> bool {
     static CLASS: LazyLock<Regex> =

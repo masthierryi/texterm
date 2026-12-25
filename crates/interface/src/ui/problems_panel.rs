@@ -24,6 +24,14 @@ impl egui::cache::ComputerMut<&str, std::sync::Arc<str>> for Mask {
     }
 }
 
+/// What was asked of a problem.
+pub enum Pick {
+    /// To see it in the text.
+    Go(Diagnostic),
+    /// To load the package it needs.
+    Package(&'static str),
+}
+
 pub fn panel(
     ui: &mut Ui,
     items: &[Diagnostic],
@@ -33,7 +41,7 @@ pub fn panel(
     (compiler, hide_user): (&mut bool, &mut bool),
     output: (&str, &str),
     base: Option<&std::path::Path>,
-) -> (bool, Option<Diagnostic>) {
+) -> (bool, Option<Pick>) {
     let (log, summary) = output;
     let log: std::sync::Arc<str> = if *compiler && *hide_user {
         ui.memory_mut(|m| m.caches.cache::<Masked>().get(log).clone())
@@ -74,8 +82,8 @@ pub fn panel(
                 }
                 ui.spacing_mut().item_spacing.y = 1.;
                 for d in items {
-                    if row(ui, d, s, config, base) {
-                        selected = Some(d.clone());
+                    if let Some(pick) = row(ui, d, s, config, base) {
+                        selected = Some(pick);
                     }
                 }
             });
@@ -157,8 +165,9 @@ fn row(
     s: &Strings,
     c: &crate::config::Config,
     base: Option<&std::path::Path>,
-) -> bool {
+) -> Option<Pick> {
     let p = crate::theme::palette(c);
+    let mut pick = None;
     let color = if d.warning { p.warning } else { p.error };
     let size = egui::vec2(ui.available_width(), widgets::row_height(ui));
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -187,9 +196,35 @@ fn row(
         left += 24.;
     }
     let place = cut(d.location(base), p.muted, size.x * 0.4);
-    let right = rect.right() - 8. - place.size().x;
+    let mut right = rect.right() - 8. - place.size().x;
     let at = pos2(right, middle - place.size().y / 2.);
     ui.painter().galley(at, place, p.muted);
+    if let Some(package) = d.package {
+        let label = tr("Add {package}").replace("{package}", package);
+        let text = cut(label, p.hot, size.x * 0.3);
+        right -= text.size().x + 20.;
+        let place = egui::Rect::from_min_size(
+            pos2(right, rect.top()),
+            egui::vec2(text.size().x + 12., rect.height()),
+        );
+        let id = ui.id().with(("package", d.line, package));
+        let button = ui.interact(place, id, egui::Sense::click());
+        if button.hovered() {
+            let radius = super::styles::active(c).button_radius(c).min(6);
+            ui.painter().rect_filled(
+                place.shrink2(egui::vec2(0., 2.)),
+                radius,
+                p.hot.gamma_multiply(0.18),
+            );
+        }
+        let at = place.center() - text.size() / 2.;
+        ui.painter().galley(at, text, p.hot);
+        let button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let tip = format!("\\usepackage{{{package}}}");
+        if button.on_hover_text(tip).clicked() {
+            pick = Some(Pick::Package(package));
+        }
+    }
     let words = crate::i18n::tr_message(&d.message);
     let message = cut(words.clone(), p.fg, right - left - 12.);
     let at = pos2(left, middle - message.size().y / 2.);
@@ -204,7 +239,8 @@ fn row(
         }
     });
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text(words).clicked()
+    let is_chosen = response.on_hover_text(words).clicked();
+    pick.or(is_chosen.then(|| Pick::Go(d.clone())))
 }
 
 /// O registro como um campo em que ninguém escreve: seleciona, copia com Ctrl+C e tem o
@@ -369,6 +405,7 @@ fn diagnostic_click_nested_unicode() {
         message: String::new(),
         compiler: true,
         length: 1,
+        package: None,
     };
     let ctx = egui::Context::default();
     let render = |events| {
@@ -413,9 +450,9 @@ fn diagnostic_click_nested_unicode() {
         modifiers: Default::default(),
     };
     render(vec![egui::Event::PointerMoved(pos), button(true)]);
-    let d = render(vec![button(false)])
-        .1
-        .expect("click selects nested file");
+    let Some(Pick::Go(d)) = render(vec![button(false)]).1 else {
+        panic!("click selects nested file");
+    };
     let path = d.target(Some(std::path::Path::new("book/main.tex")));
     assert_eq!(path, Some("book/sub/a.tex".into()));
     let b = DocumentBuffer::new(
@@ -440,6 +477,7 @@ fn clipboard_uses_relative_paths_and_live_columns() {
         message: "Undefined control sequence.".into(),
         compiler: true,
         length: 1,
+        package: None,
     };
     let base = Some(std::path::Path::new("book"));
     assert_eq!(

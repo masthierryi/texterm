@@ -11,34 +11,73 @@ use crate::{
     latex::{enclosing, has_package, package_position},
     names::Names,
     preview::math::MathCache,
+    survey::{Survey, survey},
     ui::tools::{Answer, Desk, Insertion, Panel},
 };
 use std::{ops::Range, sync::mpsc::Receiver, time::Instant};
 
-#[derive(Default)]
 pub(super) struct Tools {
     pub panel: Option<Box<dyn Panel>>,
     pub math: MathCache,
     pub names: Names,
     pub references: Vec<bibtex::Entry>,
-    reading: Option<Receiver<(Names, Vec<bibtex::Entry>)>>,
+    pub survey: Survey,
+    reading: Option<Receiver<(Names, Vec<bibtex::Entry>, Survey)>>,
     read_at: Option<Instant>,
+    /// The open text and the state of the project that the last answer is about.
+    pub read_of: Option<(ropey::Rope, u64)>,
+    /// The same, for what is on the screen, and since when it does not change.
+    pub seen: Option<(ropey::Rope, u64)>,
+    pub seen_at: Instant,
     /// Uma pasta recém-feita de um modelo, à espera de ser aberta.
     pub new_project: Option<PathBuf>,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            panel: None,
+            math: Default::default(),
+            names: Default::default(),
+            references: vec![],
+            survey: Default::default(),
+            reading: None,
+            read_at: None,
+            read_of: None,
+            seen: None,
+            seen_at: Instant::now(),
+            new_project: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Tools {
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some()
+    }
 }
 
 /// Os nomes são lidos de novo, quando preciso, depois deste tempo.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Texterm {
-    /// Lê em outra linha os rótulos, as citações e os comandos do projeto inteiro. O
-    /// texto ainda não salvo conta.
+    /// Reads the names of the project for completion, unless they are fresh.
     pub(super) fn read_names(&mut self, ctx: &Context) {
-        let is_fresh = self.tools.read_at.is_some_and(|at| at.elapsed() < FRESH);
-        if is_fresh || self.tools.reading.is_some() {
+        if self.tools.read_at.is_none_or(|at| at.elapsed() >= FRESH) {
+            self.read_project(ctx);
+        }
+    }
+
+    /// Reads in the background the whole project: labels, citations and commands, the
+    /// outline and what does not match between files. Text not saved yet counts.
+    pub(super) fn read_project(&mut self, ctx: &Context) {
+        if self.tools.reading.is_some() {
             return;
         }
         self.tools.read_at = Some(Instant::now());
+        self.tools.read_of = Some((self.active().rope().clone(), self.project.revision));
+        let main = self.build_path();
         let open: Vec<_> = self
             .buffers
             .iter()
@@ -85,7 +124,15 @@ impl Texterm {
                 }
             }
             names.finish();
-            (names, references)
+            let read = |path: &Path| {
+                let same = |(own, _): &&(PathBuf, _)| crate::files::paths::same_source(own, path);
+                match open.iter().find(same) {
+                    Some((_, rope)) => Some(rope.to_string()),
+                    None => fs::read_to_string(path).ok(),
+                }
+            };
+            let survey = main.map(|main| survey(&main, &read)).unwrap_or_default();
+            (names, references, survey)
         }));
     }
 
@@ -95,8 +142,11 @@ impl Texterm {
             .reading
             .as_ref()
             .and_then(|rx| rx.try_recv().ok());
-        if let Some((names, references)) = done {
+        if let Some((names, references, survey)) = done {
             self.tools.reading = None;
+            self.tools.survey = survey;
+            // The problems panel looks again.
+            self.issues_revision = Default::default();
             self.tools.names = names;
             self.tools.references = references;
             let buffer = &self.buffers[self.active];
@@ -237,7 +287,7 @@ impl Texterm {
     }
 
     /// Acrescenta um `\\usepackage` ao documento que tem o preâmbulo.
-    fn require_package(&mut self, package: &str) {
+    pub(super) fn require_package(&mut self, package: &str) {
         let has_preamble = |b: &DocumentBuffer| b.rope().to_string().contains("\\documentclass");
         let main = self.build_path();
         let index = if has_preamble(&self.buffers[self.active]) {

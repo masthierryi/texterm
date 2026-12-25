@@ -514,7 +514,9 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
         "file" => "@",
         _ => name,
     };
-    super::widgets::choice_button(ui, c, word, lit).on_hover_text(tr(name))
+    let p = theme::palette(c);
+    let color = if lit { p.accent } else { p.soft };
+    widgets::word(ui, c, tr(word), color).on_hover_text(tr(name))
 }
 
 /// `projeto > capitulos > intro.tex`, em que a última parte é a aberta.

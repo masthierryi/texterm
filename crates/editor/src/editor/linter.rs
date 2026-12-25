@@ -25,6 +25,8 @@ pub struct Diagnostic {
     pub message: String,
     pub compiler: bool,
     pub length: usize,
+    /// The package that `\\usepackage` has to load to solve it.
+    pub package: Option<&'static str>,
 }
 
 impl Diagnostic {
@@ -304,6 +306,7 @@ impl Analyzer {
                     message: message.clone(),
                     compiler: false,
                     length: span.len(),
+                    package: None,
                 }
             })
             .collect()

@@ -285,6 +285,12 @@ impl DocumentBuffer {
             _ => Format::Plain,
         }
     }
+    /// A `.bib`, which has a syntax of its own.
+    pub fn is_bibliography(&self) -> bool {
+        let extension = self.path.as_deref().and_then(std::path::Path::extension);
+        extension.is_some_and(|extension| extension.eq_ignore_ascii_case("bib"))
+    }
+
     pub fn is_latex(&self) -> bool {
         self.format() == Format::Latex
     }

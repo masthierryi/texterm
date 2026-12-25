@@ -111,6 +111,29 @@ impl Entry {
         text + "}"
     }
 
+    /// What the usual styles print and this entry does not have.
+    pub fn lacks(&self) -> Vec<&'static str> {
+        let kind = self.kind.to_ascii_lowercase();
+        const PEOPLE: &str = "author|editor|organization|institution|key";
+        let wanted: &[&str] = match kind.as_str() {
+            "article" => &[PEOPLE, "title", "journal|journaltitle", "year|date"],
+            "inproceedings" | "conference" | "incollection" => {
+                &[PEOPLE, "title", "booktitle", "year|date"]
+            }
+            "phdthesis" | "mastersthesis" | "thesis" => {
+                &[PEOPLE, "title", "school|institution", "year|date"]
+            }
+            "book" | "techreport" | "report" => &[PEOPLE, "title", "year|date"],
+            _ => return vec![],
+        };
+        if !self.field("crossref").is_empty() {
+            return vec![];
+        }
+        let is_empty = |names: &&&str| names.split('|').all(|name| self.field(name).is_empty());
+        let first = |names: &&'static str| names.split('|').next().unwrap_or_default();
+        wanted.iter().filter(is_empty).map(first).collect()
+    }
+
     /// A mesma obra, ainda que as chaves sejam outras.
     pub fn is_same_work(&self, other: &Self) -> bool {
         let doi = |e: &Self| {

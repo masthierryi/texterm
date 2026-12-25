@@ -62,7 +62,7 @@ impl Panes {
     }
 
     /// Encosta um painel no seu lado do que sobrou, e registra a sua divisa.
-    fn dock<R>(
+    pub(super) fn dock<R>(
         &mut self,
         ui: &mut Ui,
         split: Divider,
@@ -183,6 +183,7 @@ impl Texterm {
     pub(super) fn docks(&self) -> Vec<(Panel, Side)> {
         let is_open = |panel| match panel {
             Panel::Tree => self.config.show_project_tree,
+            Panel::Outline => self.config.show_outline,
             Panel::Chat => self.chat.as_ref().is_some_and(|chat| chat.open),
             Panel::Pdf => self.show_pdf && !self.config.pdf_window,
             Panel::Strip => {
@@ -274,6 +275,7 @@ impl Texterm {
                     );
                     match split.pane {
                         Panel::Tree => self.tree_panel(ui, ctx, &mut panes, split),
+                        Panel::Outline => self.outline_panel(ui, ctx, &mut panes, split),
                         Panel::Chat => self.chat_panel(ui, ctx, &mut panes, split),
                         Panel::Pdf => self.pdf_panel(ui, &mut panes, split),
                         Panel::Strip if dropup_open => {}
@@ -485,8 +487,10 @@ impl Texterm {
         if close {
             self.action(Action::Problems, ctx)
         }
-        if let Some(problem) = jump {
-            self.go_to_problem(&problem, ctx);
+        match jump {
+            Some(ui::problems_panel::Pick::Go(problem)) => self.go_to_problem(&problem, ctx),
+            Some(ui::problems_panel::Pick::Package(package)) => self.require_package(package),
+            None => {}
         }
     }
 
