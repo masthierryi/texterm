@@ -39,6 +39,8 @@ Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and 
 ### Fixed
 
 - On Linux, `Ctrl+Alt+V` pastes the copied picture and `Ctrl+Shift+C` colors the text. Any shortcut with `Ctrl` and `C`, `X` or `V` now works on every system.
+- Words with ligatures (`fi`, `ffi`) are whole in PDFs with bitmap fonts: the jump marks all of the word, and the copied text is right.
+- Accents written as commands (`Th\'eorie`) are printed in the references of Fast Mode.
 - Undo no longer spends a key on a step that changes nothing.
 - Settings files with errors, a full disk and broken PDFs show a message and leave the window open.
 
