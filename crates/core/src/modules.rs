@@ -107,7 +107,7 @@ pub const LIST: [Info; 26] = [
     Info { network: "The template gallery, when its list is opened",
         ..info(Templates, "templates", "Writing tools", "Templates", "Projects created from a template") },
     info(Images, "images", "Writing tools", "Pasted and dropped images", "Saves the image and inserts its figure"),
-    info(Tikz, "tikz", "Writing tools", "TikZ tools", "Cache of compiled TikZ pictures and collapsing of their code"),
+    info(Tikz, "tikz", "Writing tools", "TikZ tools", "Drawings in another program, cache of compiled pictures and collapsing of their code"),
     Info { network: "Dictionaries, downloaded once when selected",
         ..info(Spelling, "spelling", "Proofreading", "Spell check", "Dictionaries loaded in memory, about 20 MB per language") },
     info(Grammar, "grammar", "Proofreading", "Grammar check", "Repeated words, agreement and other frequent errors, offline"),

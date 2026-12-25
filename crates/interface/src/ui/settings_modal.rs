@@ -1707,6 +1707,16 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             toggle(ui, &s.tikz_externalize, &mut c.tikz_externalize);
         }
     });
+    if c.has(Module::Tikz) {
+        card(ui, &p, "Drawings", |ui| {
+            text_row(
+                ui,
+                "Drawing program",
+                &mut c.drawing_program,
+                "The one of the system for .tikz files",
+            );
+        });
+    }
     if advanced(ui, &p) {
         card(ui, &p, &s.draft_options, |ui| {
             toggles(

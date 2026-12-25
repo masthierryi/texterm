@@ -4970,3 +4970,42 @@ fn an_import_ends_with_a_report() {
     }
     assert!(app.notices.unwrap().contains("does not know"));
 }
+
+/// A drawing goes to a file, the other program saves it, and the document follows.
+#[test]
+fn a_drawing_comes_back_from_another_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let main = folder.path().join("main.tex");
+    let text = "Ação 🙂\r\n\\begin{tikzpicture}\r\n\\draw (0,0);\r\n\\end{tikzpicture}\r\nfim\r\n";
+    fs::write(&main, text).unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    assert!(app.open_project_file(main));
+    app.draw_outside(&ctx);
+    assert!(app.notices.take().unwrap().contains("Place the cursor"));
+    app.buffers[0].move_to(40, false);
+    app.draw_outside(&ctx);
+    let file = app.drawing.as_ref().unwrap().file();
+    let sent = fs::read_to_string(&file).unwrap();
+    assert!(sent.starts_with("\\begin{tikzpicture}"));
+    let follow = |app: &mut Texterm, text: &str| {
+        fs::write(&file, text).unwrap();
+        for _ in 0..100 {
+            app.follow_drawing();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.active().rope().to_string()
+    };
+    let saved = "\\begin{tikzpicture}\n\\draw (1,1);\n\\end{tikzpicture}\n\n";
+    let expected = text.replace("(0,0)", "(1,1)");
+    assert_eq!(follow(&mut app, saved), expected);
+    assert_eq!(
+        follow(&mut app, ""),
+        expected,
+        "an empty file is not a drawing"
+    );
+    // The document changes too: it wins, and the person is told.
+    app.buffers[0].replace(40..41, "X");
+    let mine = app.active().rope().to_string();
+    assert_eq!(follow(&mut app, &saved.replace("(1,1)", "(2,2)")), mine);
+    assert!(app.notices.unwrap().contains("did not enter") && app.drawing.is_none());
+}

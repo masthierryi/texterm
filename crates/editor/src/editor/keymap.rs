@@ -77,6 +77,7 @@ pub enum Action {
     Outline,
     /// The selection goes to a file of its own.
     Extract,
+    DrawOutside,
     ImportDocument,
     ExportDocument,
     Problems,
@@ -188,6 +189,7 @@ pub const COMMANDS: &[Action] = &[
     Action::Tree,
     Action::Outline,
     Action::Extract,
+    Action::DrawOutside,
     Action::ImportDocument,
     Action::ExportDocument,
     Action::TogglePdf,
@@ -297,6 +299,7 @@ impl Action {
             Self::Tree => &strings.tree,
             Self::Outline => "Outline",
             Self::Extract => "Move selection to a new file...",
+            Self::DrawOutside => "Edit drawing in another program",
             Self::ImportDocument => "Import document...",
             Self::ExportDocument => "Export document...",
             Self::Problems => &strings.problems,
@@ -368,6 +371,7 @@ impl Action {
             }
             Self::Snippets | Self::SnippetRef => Module::Snippets,
             Self::SaveVersion | Self::VersionHistory => Module::History,
+            Self::DrawOutside => Module::Tikz,
             Self::PasteImage => Module::Images,
             Self::ToggleFold | Self::FoldAll | Self::UnfoldAll => Module::Folding,
             Self::SpellCheck | Self::Dictionary => Module::Spelling,
@@ -394,7 +398,9 @@ impl Action {
             Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {
                 format.has_fast_mode()
             }
-            Self::TextColor | Self::Extract => matches!(format, Format::Latex | Format::Typst),
+            Self::TextColor | Self::Extract | Self::DrawOutside => {
+                matches!(format, Format::Latex | Format::Typst)
+            }
             Self::Bold
             | Self::Italic
             | Self::Comment

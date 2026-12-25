@@ -71,7 +71,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Palette | Quick => "search",
         Extract => "new_file",
         ImportDocument => "download",
-        ExportDocument => "external",
+        ExportDocument | DrawOutside => "external",
         _ => return None,
     })
 }
@@ -158,7 +158,7 @@ pub fn show(
                     Action::Tool(Tool::Table),
                 ],
                 &[Action::Tool(Tool::References)],
-                &[PasteImage],
+                &[PasteImage, DrawOutside],
             ],
         ),
         (
@@ -756,6 +756,7 @@ fn dropdown_transitions() {
         VersionHistory,
         ImportDocument,
         ExportDocument,
+        DrawOutside,
         Settings,
         Quit,
         Undo,

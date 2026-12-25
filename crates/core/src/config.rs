@@ -92,6 +92,7 @@ draft_show_tables = true
 draft_show_listings = false
 draft_resolve_references = false
 precompile_preamble = false
+drawing_program = "" # opens the drawing at the cursor; empty: the program of the system for .tikz files
 tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
@@ -395,6 +396,7 @@ pub struct Config {
     pub draft_show_listings: bool,
     pub draft_resolve_references: bool,
     pub precompile_preamble: bool,
+    pub drawing_program: String,
     pub tikz_externalize: bool,
     pub auto_save: bool,
     pub auto_save_on_pause: bool,

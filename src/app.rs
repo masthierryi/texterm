@@ -10,6 +10,7 @@ mod conversion;
 mod dialogs;
 mod diffs;
 mod documents;
+mod drawing;
 mod drops;
 mod editor_view;
 mod ghost;
@@ -182,6 +183,7 @@ pub struct Texterm {
     version_label: Option<String>,
     extraction: Option<outline::Extraction>,
     conversion: Option<conversion::Conversion>,
+    drawing: Option<drawing::Drawing>,
     versions: Option<ui::history_modal::Timeline>,
     diffs: ui::diff_view::Tabs,
     tree: Tree,
@@ -412,6 +414,7 @@ impl Texterm {
             version_label: None,
             extraction: None,
             conversion: None,
+            drawing: None,
             versions: None,
             diffs: Default::default(),
             tree: Default::default(),
@@ -850,6 +853,7 @@ impl Texterm {
         }
         self.follow_project(ctx);
         self.poll_conversion();
+        self.follow_drawing();
         self.collect_issues();
     }
 

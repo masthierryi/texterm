@@ -186,6 +186,7 @@ const KEYS: &[Key] = &[
     app("editor", "indent", "Ctrl+]", "as Tab with lines selected", Action::Indent(false)),
     app("editor", "outdent", "Ctrl+[", "", Action::Indent(true)),
     app("editor", "complete", "Ctrl+Space", "asks for the suggestions of commands, citations and files", Action::Complete),
+    app("editor", "draw_outside", "", "the TikZ or CeTZ drawing at the cursor, in the program of the settings", Action::DrawOutside),
     app("editor", "extract_selection", "Ctrl+Shift+X", "moves it to a new file, included in its place", Action::Extract),
     app("editor", "toggle_fold", "Ctrl+Shift+[ | Ctrl+Shift+]", "hides or shows the section or environment", Action::ToggleFold),
     app("editor", "fold_all", "Ctrl+Alt+[", "", Action::FoldAll),
