@@ -22,10 +22,19 @@ fn test_data() -> PathBuf {
     DIR.clone()
 }
 
+/// Every test has its own settings: a window open in one of them reloads `config.toml` when
+/// it changes, and would take what the test beside it wrote.
+#[cfg(any(test, feature = "testing"))]
+fn test_config() -> PathBuf {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("shared").replace("::", ".");
+    test_data().join("config").join(name).join("texterm")
+}
+
 pub fn config_dir() -> PathBuf {
     #[cfg(any(test, feature = "testing"))]
     {
-        test_data().join("config").join("texterm")
+        test_config()
     }
     #[cfg(not(any(test, feature = "testing")))]
     dirs::config_dir()

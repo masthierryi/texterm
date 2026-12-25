@@ -31,6 +31,14 @@ pub struct Keys<'a> {
     pub modifiers: ModifiersState,
 }
 
+/// The key that copies and pastes: Command on a Mac, Ctrl elsewhere.
+fn command_key(modifiers: ModifiersState) -> bool {
+    match cfg!(target_os = "macos") {
+        true => modifiers.super_key(),
+        false => modifiers.control_key(),
+    }
+}
+
 /// Qual das três teclas é, quando o egui a tomaria por outra coisa.
 fn stolen(
     letter: &str,
@@ -50,7 +58,7 @@ fn stolen(
         _ => return None,
     };
     let is_ours = modifiers.shift_key() || modifiers.alt_key() || in_tree && key == egui::Key::V;
-    (modifiers.control_key() && is_ours).then_some(key)
+    (command_key(modifiers) && is_ours).then_some(key)
 }
 
 impl ApplicationHandler<UserEvent> for Keys<'_> {
@@ -67,7 +75,9 @@ impl ApplicationHandler<UserEvent> for Keys<'_> {
             let modifiers = egui::Modifiers {
                 alt: self.modifiers.alt_key(),
                 shift: self.modifiers.shift_key(),
-                ..egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND)
+                ctrl: self.modifiers.control_key(),
+                mac_cmd: cfg!(target_os = "macos"),
+                command: true,
             };
             HELD.with_borrow_mut(|held| {
                 held.push(egui::Event::Key {
@@ -116,18 +126,23 @@ impl ApplicationHandler<UserEvent> for Keys<'_> {
 #[test]
 fn only_what_the_clipboard_would_take_is_held() {
     use ModifiersState as M;
+    const COMMAND: M = if cfg!(target_os = "macos") {
+        M::SUPER
+    } else {
+        M::CONTROL
+    };
     let place = |code| PhysicalKey::Code(code);
     let v = place(KeyCode::KeyV);
     let ask = |letter, modifiers| stolen(letter, v, modifiers, false);
-    assert_eq!(ask("V", M::CONTROL | M::SHIFT), Some(egui::Key::V));
-    assert_eq!(ask("v", M::CONTROL | M::ALT), Some(egui::Key::V));
+    assert_eq!(ask("V", COMMAND | M::SHIFT), Some(egui::Key::V));
+    assert_eq!(ask("v", COMMAND | M::ALT), Some(egui::Key::V));
     // No teclado russo, a tecla do V escreve outra letra.
-    assert_eq!(ask("м", M::CONTROL | M::SHIFT), Some(egui::Key::V));
+    assert_eq!(ask("м", COMMAND | M::SHIFT), Some(egui::Key::V));
     // Colar continua sendo colar, e uma letra que caiu no lugar do V não é ele.
-    assert_eq!(ask("v", M::CONTROL), None);
+    assert_eq!(ask("v", COMMAND), None);
     assert_eq!(ask("v", M::SHIFT), None);
-    assert_eq!(ask("k", M::CONTROL | M::SHIFT), None);
+    assert_eq!(ask("k", COMMAND | M::SHIFT), None);
     let c = place(KeyCode::KeyC);
-    assert_eq!(stolen("v", v, M::CONTROL, true), Some(egui::Key::V));
-    assert_eq!(stolen("c", c, M::CONTROL, true), None);
+    assert_eq!(stolen("v", v, COMMAND, true), Some(egui::Key::V));
+    assert_eq!(stolen("c", c, COMMAND, true), None);
 }

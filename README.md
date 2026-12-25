@@ -48,7 +48,7 @@ Get-FileHash .\texterm-*-setup.exe -Algorithm SHA256
 ```sh
 packaging/linux/libraries.sh             # Debian and Ubuntu
 cargo build --release --locked
-packaging/pdfium.sh linux-x64 pdfium     # or win-x64; the PDF library goes beside the program
+packaging/pdfium.sh linux-x64 pdfium     # or windows-x64, macos-arm64, macos-x64; the PDF library goes beside the program
 ```
 
 ## First steps

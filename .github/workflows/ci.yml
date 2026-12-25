@@ -1,4 +1,4 @@
-# O que precisa estar verde antes de um commit entrar.
+# What has to be green before a commit goes in.
 name: CI
 
 on: [push, pull_request]
@@ -11,13 +11,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    # Nobody has run the tests on a Mac yet: this shows what fails without a red mark.
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -26,7 +28,8 @@ jobs:
         if: runner.os == 'Linux'
         run: packaging/linux/libraries.sh
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # A newer Rust brings new lints: they show up here without stopping the tests.
+      - run: cargo clippy --locked --workspace --all-targets
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked
       - name: The program without a screen
@@ -38,11 +41,11 @@ jobs:
           ./target/release/texterm --bench examples/thesis_benchmark/main.tex
           if ./target/release/texterm --nothing; then exit 1; fi
 
-  # Com TeX, Typst, Pandoc e PDFium de verdade, e a janela em uma tela virtual.
+  # With real TeX, Typst, Pandoc and PDFium, and the window in a virtual screen.
   programs:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: packaging/linux/libraries.sh
@@ -73,7 +76,7 @@ jobs:
   dependencies:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: EmbarkStudios/cargo-deny-action@v2
       - run: cargo fetch --locked

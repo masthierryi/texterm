@@ -98,7 +98,7 @@ impl Texterm {
     /// Deixa o leitor na janela dele, e só a redesenha quando há algo novo para ver.
     pub(super) fn leave_pdf(&mut self, ctx: &Context) {
         let is_open = self.show_pdf && self.config.pdf_window;
-        crate::pdf_viewer::set_apart(is_open.then(id));
+        crate::pdf_viewer::set_apart(ctx, is_open.then(id));
         if !is_open || self.pdf.is_none() {
             self.pdf_window.0 = None;
             return;

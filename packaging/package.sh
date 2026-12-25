@@ -1,29 +1,30 @@
 #!/bin/bash
-# Monta o que se entrega a partir do programa já compilado:
+# Builds what is delivered from a program that is already compiled:
 #
-#   packaging/package.sh windows texterm.exe pdfium.dll   LICENCAS_DO_PDFIUM saida/
-#   packaging/package.sh linux   texterm     libpdfium.so LICENCAS_DO_PDFIUM saida/
+#   packaging/package.sh SYSTEM PROGRAM PDFIUM PDFIUM_LICENSES out/
 #
-# Sai, em saida/: no Windows, um .zip e o instalador; no Linux, um .tar.gz com o
-# install.sh; e SHA256SUMS.txt. Datas, donos e ordem são fixos: o mesmo commit e
-# o mesmo programa dão os mesmos bytes.
+# SYSTEM is windows-x64, linux-x64, macos-arm64 or macos-x64. Windows gets a .zip and
+# the installer, Linux a .tar.gz with install.sh, a Mac a .zip with texterm.app; every
+# system gets SHA256SUMS.txt. On Windows and Linux dates, owners and order are fixed:
+# the same commit and program give the same bytes.
 set -euo pipefail
-[ $# = 5 ] || { sed -n '2,9p' "$0"; exit 2; }
+[ $# = 5 ] || { sed -n '2,10p' "$0"; exit 2; }
 system=$1 program=$(realpath "$2") library=$(realpath "$3") pdfium=$(realpath "$4")
 mkdir -p "$5"
 out=$(realpath "$5")
 cd "$(dirname "$0")/.."
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-[ "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-name=texterm-$version-$system-x64
+name=texterm-$version-$system
 when=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
+# Windows and macOS only take numbers: 0.5.0-alpha.1 becomes 0.5.0.1.
+read -r major minor patch build _ <<<"$(echo "$version" | tr -c '0-9\n' ' ') 0 0"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dist=$work/$name
 mkdir -p "$dist/licenses"
-cp "$program" "$library" LICENSE LICENSE-APACHE THIRD_PARTY_NOTICES.md README.md "$dist/"
+cp LICENSE LICENSE-APACHE THIRD_PARTY_NOTICES.md README.md "$dist/"
 cp crates/interface/data/fonts/*.txt crates/interface/data/*LICENSE* \
     crates/core/data/themes/*.LICENSE "$dist/licenses/"
 if [ -d "$pdfium" ]; then
@@ -33,19 +34,34 @@ else
     cp "$pdfium" "$dist/licenses/PDFium.txt"
 fi
 
-[ "$system" != linux ] || cp packaging/linux/* "$dist/"
-# O instalador e o zip guardam a data de cada arquivo.
-find "$work" -exec touch -d "@$when" {} +
-
-if [ "$system" = linux ]; then
+case $system in
+macos-*)
+    # The licences stay beside the application and also travel inside it.
+    app=$dist/texterm.app/Contents
+    mkdir -p "$app/MacOS" "$app/Resources"
+    cp "$program" "$library" "$app/MacOS/"
+    cp packaging/macos/texterm.icns "$app/Resources/"
+    cp -R "$dist/licenses" "$dist"/LICENSE* "$dist/THIRD_PARTY_NOTICES.md" "$app/Resources/"
+    sed -e "s/@VERSION@/$version/" -e "s/@NUMBERS@/$major.$minor.$patch/" \
+        packaging/macos/Info.plist >"$app/Info.plist"
+    # Apple silicon refuses a program with no signature. "-" signs it without an
+    # identity, so macOS still asks before the first start: see docs/en/install.md.
+    codesign --force --sign - "$app/MacOS/$(basename "$library")"
+    codesign --force --sign - "$dist/texterm.app"
+    rm -f "$out/$name.zip"
+    ditto -c -k --norsrc --keepParent "$dist" "$out/$name.zip"
+    ;;
+linux-*)
+    cp "$program" "$library" packaging/linux/* "$dist/"
     tar --sort=name --mtime="@$when" --owner=0 --group=0 --numeric-owner \
         -C "$work" -c "$name" | gzip -n -9 >"$out/$name.tar.gz"
-else
+    ;;
+windows-*)
+    cp "$program" "$library" "$dist/"
+    # The installer and the zip keep the date of each file.
+    find "$work" -exec touch -d "@$when" {} +
     makensis=$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")
     path() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
-    # O Windows só aceita quatro números: 0.5.0-alpha.1 vira 0.5.0.1.
-    numbers=$(echo "$version" | tr -c '0-9\n' ' ')
-    read -r major minor patch build _ <<<"$numbers 0 0"
     SOURCE_DATE_EPOCH=$when "$makensis" -V2 -NOCD \
         "-DVERSION=$version" "-DVERSION4=$major.$minor.$patch.$build" \
         "-DDIST=$(path "$dist")" "-DLOGO=$(path "$PWD/assets/logo")" \
@@ -57,5 +73,8 @@ else
     else
         (cd "$work" && 7z a -tzip -mx=9 "$(path "$out/$name.zip")" "$name" >/dev/null)
     fi
-fi
-(cd "$out" && sha256sum texterm-*-x64* >SHA256SUMS.txt && cat SHA256SUMS.txt)
+    ;;
+*) echo "unknown system: $system"; exit 2 ;;
+esac
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+(cd "$out" && "${sum[@]}" texterm-* >SHA256SUMS.txt && cat SHA256SUMS.txt)

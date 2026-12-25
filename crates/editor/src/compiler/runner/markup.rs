@@ -491,6 +491,15 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        // A test beside this one that starts a program inherits the open file for an
+        // instant, and Linux refuses to run what somebody still writes.
+        let is_busy = || {
+            let started = std::process::Command::new(&program).output();
+            started.is_err_and(|error| error.kind() == io::ErrorKind::ExecutableFileBusy)
+        };
+        while is_busy() {
+            std::thread::yield_now();
+        }
         config.pandoc_program = program.display().to_string();
         config.typst_program = program.display().to_string();
         config.markdown_engine = "typst".into();

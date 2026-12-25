@@ -190,14 +190,16 @@ mod selection;
 pub use selection::read_words;
 use selection::{Glyph, TextPoint};
 
-/// A janela do leitor, quando ele não está ao lado do texto.
-static WINDOW: std::sync::Mutex<Option<egui::ViewportId>> = std::sync::Mutex::new(None);
-pub fn set_apart(window: Option<egui::ViewportId>) {
-    *WINDOW.lock().unwrap() = window;
+fn window_id() -> egui::Id {
+    egui::Id::new("pdf window")
+}
+/// The window of the viewer, when it is not beside the text.
+pub fn set_apart(ctx: &Context, window: Option<egui::ViewportId>) {
+    ctx.data_mut(|data| data.insert_temp(window_id(), window));
 }
 /// Pede um quadro novo da janela que mostra o PDF, de qualquer linha de execução.
 fn repaint(ctx: &Context) {
-    let window = *WINDOW.lock().unwrap();
+    let window: Option<egui::ViewportId> = ctx.data(|data| data.get_temp(window_id())).flatten();
     ctx.request_repaint_of(window.unwrap_or(egui::ViewportId::ROOT));
 }
 
