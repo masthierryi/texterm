@@ -67,9 +67,13 @@ pub fn is_this_computer(address: &str) -> bool {
 /// MiKTeX, os que faltam; o Pandoc, imagens). Offline, ele recebe um proxy em
 /// uma porta fechada, e o pedido falha na hora em vez de sair.
 pub fn confine(command: &mut Command) {
-    if !is_offline() {
-        return;
+    if is_offline() {
+        cut(command);
     }
+}
+
+/// The same with the network on: for a program that has nothing to ask.
+pub fn cut(command: &mut Command) {
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
         command.env(name, "http://127.0.0.1:9");
         command.env(name.to_lowercase(), "http://127.0.0.1:9");

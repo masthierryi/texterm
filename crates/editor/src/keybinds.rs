@@ -123,6 +123,8 @@ const KEYS: &[Key] = &[
     app("file", "save_as", "Ctrl+Shift+S", "", Action::SaveAs),
     app("file", "save_version", "Ctrl+Alt+S", "a named copy of the project in the local history", Action::SaveVersion),
     app("file", "version_history", "", "", Action::VersionHistory),
+    app("file", "import_document", "", "a file of Word, LibreOffice, HTML and others, with Pandoc", Action::ImportDocument),
+    app("file", "export_document", "", "to Word, LibreOffice, HTML and others, with Pandoc", Action::ExportDocument),
     app("file", "close_buffer", "Ctrl+W", "closes the tab", Action::CloseBuffer),
     app("file", "reopen_closed", "Ctrl+Shift+T", "the last tab that was closed", Action::ReopenClosed),
     app("file", "next_buffer", "Ctrl+Tab", "next tab", Action::CycleBuffer(false)),

@@ -3,6 +3,7 @@
 //! `background` é o jeito único de fazer algo demorado: uma linha de execução, um
 //! canal e um pedido de redesenho quando a resposta chega.
 pub mod ai;
+pub mod convert;
 pub mod copilot;
 pub mod dictionaries;
 pub mod forge;

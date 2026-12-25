@@ -82,10 +82,30 @@ fn install_in(folder: &Path, mark: &Path) -> io::Result<()> {
     std::fs::write(mark, "")
 }
 
+/// The least that LaTeX compiles. An empty file is enough for the other formats.
+const BLANK_LATEX: &str = "\\documentclass{article}\n\n\\begin{document}\n\n\\end{document}\n";
+
 impl Template {
-    /// Os da pasta cujo formato tem o módulo ligado, por formato e nome.
+    /// A blank project of each awake format, and then the ones of the folder, by format and
+    /// name.
     pub fn all() -> Vec<Self> {
-        Self::all_in(&folder())
+        let blank = Format::all_awake().map(Self::blank);
+        blank.chain(Self::all_in(&folder())).collect()
+    }
+
+    /// Not a folder of the person: it is always there, even with every template deleted.
+    fn blank(format: Format) -> Self {
+        Self {
+            name: "Blank project".into(),
+            about: "An empty document, without a template.".into(),
+            format,
+            path: PathBuf::new(),
+            main: PathBuf::new(),
+        }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.path.as_os_str().is_empty()
     }
 
     fn all_in(folder: &Path) -> Vec<Self> {
@@ -129,7 +149,11 @@ impl Template {
             // A capa e o documento compilado são do modelo.
             copy_folder(&self.path, folder, &["cover.png", "main.pdf"])?;
         }
-        let text = std::fs::read_to_string(&self.main)?;
+        let text = match (self.is_blank(), self.format) {
+            (true, Format::Latex) => BLANK_LATEX.to_owned(),
+            (true, _) => String::new(),
+            _ => std::fs::read_to_string(&self.main)?,
+        };
         let is_label = |line: &&str| {
             let mut names = ["name", "about"].iter();
             names.any(|name| described(line, name).is_some())
@@ -170,6 +194,25 @@ mod tests {
         let all = Template::all_in(&folder);
         assert_eq!(all.len(), SHIPPED.len());
         (root, all)
+    }
+
+    #[test]
+    fn a_blank_project_has_one_document_that_opens() {
+        for format in [Format::Latex, Format::Typst, Format::Markdown] {
+            let folder = tempfile::tempdir().unwrap();
+            let place = folder.path().join("ação 😀");
+            let blank = Template::blank(format);
+            assert!(blank.is_blank() && blank.create(&place).is_ok());
+            assert_eq!(std::fs::read_dir(&place).unwrap().count(), 1);
+            let project = crate::project::Project::open(place.clone()).unwrap();
+            let main = project.main_tex.expect("the document is the main one");
+            let text = std::fs::read_to_string(main).unwrap();
+            assert_eq!(text.is_empty(), format != Format::Latex);
+            assert!(
+                blank.create(&place).is_err(),
+                "it never writes over another"
+            );
+        }
     }
 
     #[test]

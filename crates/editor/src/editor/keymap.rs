@@ -77,6 +77,8 @@ pub enum Action {
     Outline,
     /// The selection goes to a file of its own.
     Extract,
+    ImportDocument,
+    ExportDocument,
     Problems,
     SpellCheck,
     GrammarCheck,
@@ -186,6 +188,8 @@ pub const COMMANDS: &[Action] = &[
     Action::Tree,
     Action::Outline,
     Action::Extract,
+    Action::ImportDocument,
+    Action::ExportDocument,
     Action::TogglePdf,
     Action::PdfWindow,
     Action::ChooseTheme,
@@ -293,6 +297,8 @@ impl Action {
             Self::Tree => &strings.tree,
             Self::Outline => "Outline",
             Self::Extract => "Move selection to a new file...",
+            Self::ImportDocument => "Import document...",
+            Self::ExportDocument => "Export document...",
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
@@ -382,6 +388,7 @@ impl Action {
             | Self::CleanBuild
             | Self::CleanAuxRebuild
             | Self::SetMain
+            | Self::ExportDocument
             | Self::ClearMain => format.compiles(),
             Self::DraftRun | Self::SmartIndent => format == Format::Latex,
             Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {

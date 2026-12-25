@@ -68,6 +68,8 @@ pub struct Home {
     /// Só os modelos deste formato.
     format: Option<Format>,
     name: String,
+    /// The name asks for the keyboard: Enter then creates the project.
+    is_naming: bool,
     place: PathBuf,
     error: String,
     covers: Covers,
@@ -93,6 +95,7 @@ impl Home {
             chosen: 0,
             format: None,
             name: String::new(),
+            is_naming: false,
             place: documents(),
             error: written.err().map(|e| e.to_string()).unwrap_or_default(),
             covers: Covers::default(),
@@ -107,6 +110,15 @@ impl Home {
         let names = (1..).map(|n| format!("{}-{n}", tr("project")));
         let mut free = names.filter(|name| !self.place.join(name).exists());
         free.next().unwrap_or_default()
+    }
+
+    /// The page of a new project with the blank one chosen: a name and Enter are left.
+    fn start_blank(&mut self) {
+        self.page = Page::New;
+        self.format = None;
+        self.chosen = 0;
+        self.is_naming = true;
+        self.error.clear();
     }
 
     /// `has_work` diz se há um documento atrás da tela para onde voltar.
@@ -259,8 +271,8 @@ impl Home {
         }
         ui.horizontal(|ui| {
             let buttons = ["Open folder", "Open file"].map(|text| widgets::tool_width(ui, c, text));
-            let new = widgets::tool_width(ui, c, "New project");
-            let used = buttons.iter().sum::<f32>() + new + 4. * ui.spacing().item_spacing.x;
+            let new = ["Blank project", "New project"].map(|text| widgets::tool_width(ui, c, text));
+            let used = buttons.iter().chain(&new).sum::<f32>() + 5. * ui.spacing().item_spacing.x;
             let field = egui::TextEdit::singleline(&mut self.filter)
                 .id_salt("home_filter")
                 .hint_text(tr("Filter by name or folder"))
@@ -272,6 +284,9 @@ impl Home {
             }
             if widgets::tool_text(ui, c, "Open file").clicked() {
                 go = Some(Go::OpenFile);
+            }
+            if widgets::tool_text(ui, c, "Blank project").clicked() {
+                self.start_blank();
             }
             if widgets::primary(ui, c, "New project").clicked() {
                 self.page = Page::New;
@@ -311,18 +326,19 @@ impl Home {
         go
     }
 
-    /// Sem nenhum projeto ainda: três caminhos, do tamanho da mão.
+    /// No project yet: four ways to begin, the size of a hand.
     fn first_time(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
         let p = theme::palette(c);
         let mut go = None;
         ui.weak(tr(
-            "Create a project from a template, or open an existing folder or file.",
+            "Start from a blank document or a template, or open an existing folder or file.",
         ));
         ui.add_space(24.);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(16.);
             for (index, (icon, name)) in [
-                ("plus", "New project"),
+                ("plus", "Blank project"),
+                ("pages", "From a template"),
                 ("folder", "Open folder"),
                 ("file", "Open file"),
             ]
@@ -350,8 +366,9 @@ impl Home {
                 });
                 if response.clicked() {
                     match index {
-                        0 => self.page = Page::New,
-                        1 => go = Some(Go::OpenFolder),
+                        0 => self.start_blank(),
+                        1 => self.page = Page::New,
+                        2 => go = Some(Go::OpenFolder),
                         _ => go = Some(Go::OpenFile),
                     }
                 }
@@ -432,11 +449,6 @@ impl Home {
         if !shown.contains(&self.chosen) {
             self.chosen = shown.first().copied().unwrap_or(0);
         }
-        if shown.is_empty() {
-            ui.weak(tr(
-                "The templates folder has no template of an active format.",
-            ));
-        }
         let mut create = false;
         egui::ScrollArea::vertical()
             .id_salt(("gallery", self.format.map(|f| f as u8)))
@@ -452,7 +464,10 @@ impl Home {
                     ui.horizontal(|ui| {
                         for &i in row {
                             let template = &self.templates[i];
-                            let cover = self.covers.get(&template.path);
+                            let cover = match template.is_blank() {
+                                true => None,
+                                false => self.covers.get(&template.path),
+                            };
                             let is_on = i == self.chosen;
                             let card = template_card(ui, c, template, cover, width, is_on);
                             if card.clicked() {
@@ -561,6 +576,9 @@ impl Home {
             .margin(margin)
             .desired_width(f32::INFINITY);
         let name = ui.add(name);
+        if std::mem::take(&mut self.is_naming) {
+            name.request_focus();
+        }
         let is_enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(8.);
         ui.label(
@@ -814,6 +832,7 @@ fn template_card(
     }
     let space = Rect::from_min_size(rect.min, vec2(width, picture)).shrink(1.);
     let icon = match template.format {
+        _ if template.is_blank() => "plus",
         Format::Latex => "tex",
         Format::Typst => "typst",
         _ => "markdown",

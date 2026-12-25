@@ -70,6 +70,8 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Ai => "ai",
         Palette | Quick => "search",
         Extract => "new_file",
+        ImportDocument => "download",
+        ExportDocument => "external",
         _ => return None,
     })
 }
@@ -131,6 +133,7 @@ pub fn show(
                 &[Open, Folder, Action::NewProject],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
+                &[ImportDocument, ExportDocument],
                 &[Snippets, Dictionary, Keybinds, Themes, Recipes],
                 &[Settings],
                 &[Quit],
@@ -751,6 +754,8 @@ fn dropdown_transitions() {
         SaveAs,
         SaveVersion,
         VersionHistory,
+        ImportDocument,
+        ExportDocument,
         Settings,
         Quit,
         Undo,

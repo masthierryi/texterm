@@ -75,6 +75,8 @@ fn action(dice: &mut Dice) -> Option<Action> {
         Action::Open
             | Action::Folder
             | Action::SaveAs
+            | Action::ImportDocument
+            | Action::ExportDocument
             | Action::NewProject
             | Action::Quit
             | Action::ForceQuit

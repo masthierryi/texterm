@@ -4942,3 +4942,31 @@ fn a_selection_becomes_a_file_and_the_outline_follows_it() {
     app.buffers[0].undo();
     assert_eq!(app.active().rope().to_string(), text);
 }
+
+/// What an import brings is opened, and the report says what did not cross.
+#[test]
+fn an_import_ends_with_a_report() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("ação.tex");
+    fs::write(&file, "Olá 🙂").unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    let (path, lost) = (file.clone(), r"Not converted: \foo (×2)".to_owned());
+    app.convert(&ctx, true, move || Ok((path, vec![lost])));
+    for _ in 0..200 {
+        draw(&ctx, &mut app, vec2(900., 600.), vec![]);
+        if app.notices.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let report = app.notices.take().unwrap();
+    assert!(report.contains("ação.tex is ready") && report.contains(r"\foo (×2)"));
+    assert_eq!(app.active().path.as_ref(), Some(&file));
+    app.convert(&ctx, true, || {
+        Err("texterm does not know this format.".into())
+    });
+    while app.conversion.is_some() {
+        draw(&ctx, &mut app, vec2(900., 600.), vec![]);
+    }
+    assert!(app.notices.unwrap().contains("does not know"));
+}

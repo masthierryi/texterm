@@ -6,6 +6,7 @@
 //! arquivos de `src/app/`, um por assunto.
 mod bars;
 mod build;
+mod conversion;
 mod dialogs;
 mod diffs;
 mod documents;
@@ -180,6 +181,7 @@ pub struct Texterm {
     history: crate::history::Sessions,
     version_label: Option<String>,
     extraction: Option<outline::Extraction>,
+    conversion: Option<conversion::Conversion>,
     versions: Option<ui::history_modal::Timeline>,
     diffs: ui::diff_view::Tabs,
     tree: Tree,
@@ -409,6 +411,7 @@ impl Texterm {
             history: Default::default(),
             version_label: None,
             extraction: None,
+            conversion: None,
             versions: None,
             diffs: Default::default(),
             tree: Default::default(),
@@ -846,6 +849,7 @@ impl Texterm {
             );
         }
         self.follow_project(ctx);
+        self.poll_conversion();
         self.collect_issues();
     }
 

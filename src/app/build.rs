@@ -80,7 +80,7 @@ impl Texterm {
 
     /// Grava todos os arquivos editados do projeto antes de compilar. `false` quando um
     /// deles precisa de uma resposta antes.
-    fn save_all(&mut self) -> bool {
+    pub(super) fn save_all(&mut self) -> bool {
         for index in 0..self.buffers.len() {
             let buffer = &self.buffers[index];
             // Quem hospeda uma sessão grava sozinho os arquivos dela.
