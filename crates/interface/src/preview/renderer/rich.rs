@@ -4,7 +4,10 @@
 //! desenho, então um bloco cabe dentro de outro sem caso especial. Entra: o bloco e a
 //! largura. Sai: `Drawing`, com o tamanho.
 use super::*;
-use crate::preview::parser::{EquationRow, split_math};
+use crate::{
+    bibtex,
+    preview::parser::{EquationRow, split_math},
+};
 
 pub(super) fn theorem<'a>(kind: &'a str, s: &'a Strings) -> &'a str {
     let kind = kind.trim_end_matches('*');
@@ -490,53 +493,15 @@ fn bibliography(files: &[String], style: &Style) -> Vec<String> {
     entries
 }
 fn bib_entries(text: &str, s: &Strings, out: &mut Vec<String>) {
-    static START: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?im)^\s*@([a-z]+)\s*[\{\(]").unwrap());
-    static FIELD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:^|,)\s*(author|title|year|date)\s*=\s*").unwrap());
-    let starts: Vec<_> = START.captures_iter(text).collect();
-    for (i, c) in starts.iter().enumerate() {
-        if matches!(
-            c[1].to_ascii_lowercase().as_str(),
-            "comment" | "string" | "preamble"
-        ) {
-            continue;
-        }
-        let entry = &text[c.get(0).unwrap().end()
-            ..starts
-                .get(i + 1)
-                .map_or(text.len(), |c| c.get(0).unwrap().start())];
-        let mut fields = HashMap::new();
-        for field in FIELD.captures_iter(entry) {
-            let rest = &entry[field.get(0).unwrap().end()..];
-            let value = crate::preview::parser::arg(rest)
-                .map(|a| a.0)
-                .or_else(|| rest.strip_prefix('"')?.split_once('"').map(|a| a.0))
-                .unwrap_or_else(|| rest.split([',', '}', ')']).next().unwrap_or(""));
-            fields.insert(
-                field[1].to_ascii_lowercase(),
-                value
-                    .replace(['{', '}'], "")
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
-        }
-        if fields.is_empty() {
-            continue;
-        }
-        let year = fields
-            .get("year")
-            .or_else(|| fields.get("date"))
-            .and_then(|y| y.split('-').next())
-            .unwrap_or("");
-        out.push(
-            s.bib_entry
-                .replace("{number}", &(out.len() + 1).to_string())
-                .replace("{author}", fields.get("author").map_or("", String::as_str))
-                .replace("{title}", fields.get("title").map_or("", String::as_str))
-                .replace("{year}", year),
-        );
+    for entry in bibtex::parse(text) {
+        let field = |name| bibtex::plain(entry.field(name));
+        let line = s
+            .bib_entry
+            .replace("{number}", &(out.len() + 1).to_string())
+            .replace("{author}", &field("author"))
+            .replace("{title}", &field("title"))
+            .replace("{year}", entry.year());
+        out.push(line);
     }
 }
 
@@ -544,14 +509,14 @@ fn bib_entries(text: &str, s: &Strings, out: &mut Vec<String>) {
 fn bibtex_handles_nested_titles_and_dates() {
     let mut entries = vec![];
     bib_entries(
-        "@article{a,author={Ada},title={A {Nested} Title},year=2025}\n@book{b,author=\"Alan\",title={Machines},date={1936-01}}",
+        "@article{a,author={Ada},title={A {Nested} Th\\'eorie},year=2025}\n@book{b,author=\"Alan\",title={Machines},date={1936-01}}",
         &Strings::default(),
         &mut entries,
     );
     assert_eq!(
         entries,
         [
-            "[1] Ada — A Nested Title (2025)",
+            "[1] Ada — A Nested Théorie (2025)",
             "[2] Alan — Machines (1936)"
         ]
     );

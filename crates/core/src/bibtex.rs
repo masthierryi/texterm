@@ -165,7 +165,7 @@ pub fn suggest_key(authors: &str, year: &str, title: &str) -> String {
 }
 
 /// O texto sem chaves e com os acentos decodificados.
-fn plain(value: &str) -> String {
+pub fn plain(value: &str) -> String {
     let chars: Vec<char> = value.chars().collect();
     let mut text = String::new();
     let mut i = 0;

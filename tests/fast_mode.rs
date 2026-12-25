@@ -102,7 +102,7 @@ fn headless_benchmark_skips_missing_tex_engine() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = String::from_utf8(output.stdout).unwrap();
-    assert!(report.contains("TeX engine not found (skipped)"));
+    assert!(report.contains("no TeX engine (skipped)"));
     assert!(report.contains("Fast Mode HeightMap + math layout"));
     assert!(report.contains("Peak RSS"));
 }
