@@ -77,7 +77,7 @@ enum Event {
     Text(Frame),
     Change(tree::Change),
     Rejected,
-    Confirm(u64, bool),
+    Confirm(u64),
     Sequence(u64),
     Installed(guest::Installed),
     CompileError(&'static str),
@@ -114,7 +114,6 @@ struct Server {
     installed: Option<guest::Installed>,
     reload: bool,
     compile_error: Option<&'static str>,
-    rc: bool,
     last_checked: HashMap<PathBuf, (ropey::Rope, bool)>,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
@@ -195,9 +194,6 @@ fn command(exe: PathBuf, root: &Path, c: &Config) -> Command {
     }
     if c.collab_isolated_copy {
         cmd.arg("--isolated-session-copy");
-    }
-    if c.allow_latexmkrc {
-        cmd.arg("--allow-latexmkrc");
     }
     if let Some(path) = &c.collab_data_dir {
         cmd.arg("--data").arg(path);
@@ -438,7 +434,6 @@ impl Server {
             installed: None,
             reload: false,
             compile_error: None,
-            rc: false,
             last_checked: HashMap::new(),
             #[cfg(windows)]
             job: None,
@@ -628,9 +623,7 @@ async fn session(
                                 let _ = done.send(line == "OK SAVE");
                             }
                         } else if let Some(id) = line.strip_prefix("CONFIRM_COMPILE ").and_then(|s| s.parse().ok()) {
-                            let _ = events.send(Event::Confirm(id,false));
-                        }else if let Some(id)=line.strip_prefix("ConfirmRequired ").and_then(|s|s.split_whitespace().next()?.parse().ok()){
-                            let _=events.send(Event::Confirm(id,true));
+                            let _ = events.send(Event::Confirm(id));
                         } else if let Some(who) = line.strip_prefix("KNOCK ") {
                             let (id, name, code) = serde_json::from_str(who)?;
                             let _ = events.send(Event::Knock(Knocking { id, name, code }));
@@ -995,9 +988,6 @@ impl Collaboration {
             let _ = s.requests.send(Request::Asset(name, digest.clone()));
         }
     }
-    pub fn approving_rc(&self) -> bool {
-        self.server.as_ref().is_some_and(|s| s.rc)
-    }
     pub fn detect(&mut self) {
         self.probe_with(|| tailscale::detect(&tailscale::SystemRunner));
     }
@@ -1150,8 +1140,7 @@ impl Collaboration {
                     self.server = None;
                     break;
                 }
-                Ok(Event::Confirm(id, rc)) => {
-                    server.rc = rc;
+                Ok(Event::Confirm(id)) => {
                     if let Some(old) = server.confirm.replace(id) {
                         let _ = server.requests.send(Request::Confirm(old, false));
                     }

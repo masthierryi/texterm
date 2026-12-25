@@ -92,15 +92,12 @@ fn directory(name: &str) -> bool {
 
 /// Os nomes que podem ser compartilhados. Em um PDF a pasta também conta: veja
 /// `Boundary::file`.
-pub fn allowed(relative: &str, rc: bool) -> bool {
+pub fn allowed(relative: &str) -> bool {
     let lower = relative.to_lowercase();
     let mut parts = lower.split('/');
     let name = parts.next_back().unwrap();
     if !component(name) || !parts.clone().all(directory) {
         return false;
-    }
-    if matches!(name, "latexmkrc" | ".latexmkrc") {
-        return rc;
     }
     match name.rsplit_once('.') {
         Some(("", _)) | None => false,
@@ -156,17 +153,16 @@ type Figures = Option<(std::time::Instant, std::collections::HashSet<String>)>;
 
 pub struct Boundary {
     pub root: PathBuf,
-    pub rc: bool,
     excluded: Vec<PathBuf>,
     figures: std::sync::Mutex<Figures>,
 }
 
 impl Boundary {
-    pub fn new(root: PathBuf, data: &Path, rc: bool) -> Self {
-        Self::with_workspace(root, data, rc, false)
+    pub fn new(root: PathBuf, data: &Path) -> Self {
+        Self::with_workspace(root, data, false)
     }
 
-    pub fn with_workspace(root: PathBuf, data: &Path, rc: bool, isolated: bool) -> Self {
+    pub fn with_workspace(root: PathBuf, data: &Path, isolated: bool) -> Self {
         let mut excluded = Vec::new();
         if data != root && data.starts_with(&root) {
             excluded.push(data.to_owned());
@@ -187,7 +183,6 @@ impl Boundary {
         }
         Self {
             root,
-            rc,
             excluded,
             figures: Default::default(),
         }
@@ -285,7 +280,7 @@ impl Boundary {
     }
 
     pub fn file(&self, relative: &Path) -> io::Result<PathBuf> {
-        if !allowed(&portable(relative)?, self.rc) {
+        if !allowed(&portable(relative)?) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let path = self.resolve(relative)?;
@@ -413,7 +408,7 @@ fn only_pdfs_that_are_figures_are_shared() {
         "\\includegraphics<2>[scale=2]{curva.pdf}",
     )
     .unwrap();
-    let boundary = Boundary::new(root.clone(), &root.join(".texterm"), false);
+    let boundary = Boundary::new(root.clone(), &root.join(".texterm"));
     let mut shared: Vec<_> = boundary.scan().unwrap();
     shared.retain(|p| p.extension().is_some_and(|e| e == "pdf"));
     shared.sort();

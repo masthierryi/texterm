@@ -59,7 +59,6 @@ const HELP: &str = "Usage: texterm serve [OPTIONS]
   --host-compile     Enable host compilation requests (off by default)
   --compile-timeout <seconds>  Host timeout (default 60)
   --max-bundle-bytes <bytes>  Combined PDF and SyncTeX limit (default 64 MiB)
-  --allow-latexmkrc  Permit project latexmkrc for host compilation (off by default)
   --stdio-control    Accept ROTATE_TOKEN, GET_INVITE [viewer|editor|host],
                      CONFIRM_COMPILE <id> <allow|deny>, ADMIT <id> <allow|deny>
                      and SHUTDOWN on stdin.
@@ -72,7 +71,6 @@ or an initial binary Auth frame containing the token. Stop with Ctrl+C.";
 #[derive(Default, Clone, Copy)]
 struct Policy {
     host_compile: bool,
-    allow_latexmkrc: bool,
     stdio: bool,
     timeout_secs: Option<u64>,
     max_bytes: Option<u64>,
@@ -159,7 +157,6 @@ impl Options {
                     )
                 }
                 Some("--host-compile") => opts.policy.host_compile = true,
-                Some("--allow-latexmkrc") => opts.policy.allow_latexmkrc = true,
                 Some("--stdio-control") => opts.policy.stdio = true,
                 _ => {
                     return Err(invalid(&format!(
@@ -205,7 +202,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let address = opts.address()?;
     if opts.policy.host_compile {
         eprintln!(
-            "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported. Approved latexmkrc runs Perl."
+            "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported."
         );
     }
     let project = writer_lock::canonical_project(&opts.project).map_err(|e| {
@@ -236,12 +233,11 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         return resolve_console(&copy, true);
     }
     let data = storage::data_dir(&project, opts.data)?;
-    let rc = opts.policy.allow_latexmkrc;
     let mut copy_writer = None;
     let (host, root) = if opts.isolated {
         let activity = isolation::activity(&copy)?;
         std::fs::create_dir_all(&data)?;
-        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, rc, |report| {
+        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, |report| {
             if opts.policy.stdio {
                 reply(&format!("PREFLIGHT {}", serde_json::to_string(report)?))?;
             } else if report.blocked {
@@ -258,10 +254,10 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             return Ok(());
         };
         copy_writer = Some((writer_lock::ProjectWriter::acquire(&root)?, activity));
-        (Project::open_at(&project, &root, &data, rc, true)?, root)
+        (Project::open_at(&project, &root, &data, true)?, root)
     } else {
         (
-            Project::open(&project, &data, rc, opts.initialize)?,
+            Project::open(&project, &data, opts.initialize)?,
             opts.project,
         )
     };
@@ -353,9 +349,7 @@ fn control_input(enabled: bool) -> mpsc::Receiver<String> {
 struct Compiles {
     next_id: u64,
     version: u64,
-    approved: Option<Vec<(String, String)>>,
     latest: Option<bundle::Published>,
-    local_only: Option<u64>,
     pending: HashMap<u64, oneshot::Sender<bool>>,
 }
 
@@ -440,7 +434,7 @@ impl Server {
         }
     }
 
-    async fn approve(&self, rc: bool) -> io::Result<bool> {
+    async fn approve(&self) -> io::Result<bool> {
         if !self.policy.host_compile || !self.policy.stdio {
             return Ok(false);
         }
@@ -450,15 +444,10 @@ impl Server {
             compiles.pending.retain(|_, tx| !tx.is_closed());
             compiles.next_id += 1;
             let id = compiles.next_id;
-            compiles.local_only = rc.then_some(id);
             compiles.pending.insert(id, tx);
             id
         };
-        if rc {
-            reply(&format!("ConfirmRequired {id} latexmkrc"))?;
-        } else {
-            reply(&format!("CONFIRM_COMPILE {id}"))?;
-        }
+        reply(&format!("CONFIRM_COMPILE {id}"))?;
         let allowed = matches!(timeout(Duration::from_secs(60), wait).await, Ok(Ok(true)));
         self.compiles.lock().unwrap().pending.remove(&id);
         Ok(allowed)
@@ -797,9 +786,6 @@ async fn exchange(
                 });
                 continue;
             }
-            Action::Confirm(id, _) if server.compiles.lock().unwrap().local_only == Some(id) => {
-                "FORBIDDEN"
-            }
             Action::Confirm(id, allow) => server.confirm(id, allow),
             Action::Rotate => {
                 server.rotate()?;
@@ -850,12 +836,7 @@ mod tests {
         assert_eq!(opts.address()?, "127.0.0.1:8420".parse().unwrap());
         assert_eq!(opts.project, PathBuf::from("."));
         assert!(!opts.isolated);
-        assert!(
-            opts.data.is_none()
-                && !opts.policy.host_compile
-                && !opts.policy.allow_latexmkrc
-                && !opts.policy.stdio
-        );
+        assert!(opts.data.is_none() && !opts.policy.host_compile && !opts.policy.stdio);
         let opts = Options::parse(
             [
                 "--project",
@@ -866,16 +847,18 @@ mod tests {
                 "0",
                 "--host-compile",
                 "--isolated-session-copy",
-                "--allow-latexmkrc",
                 "--stdio-control",
+                "--direct",
+                "none",
             ]
             .into_iter()
             .map(Into::into),
         )?
         .unwrap();
         assert_eq!(opts.project, PathBuf::from("ç ã é 😀"));
-        assert!(opts.policy.host_compile && opts.policy.allow_latexmkrc && opts.policy.stdio);
+        assert!(opts.policy.host_compile && opts.policy.stdio);
         assert!(opts.isolated);
+        assert_eq!(opts.direct.as_deref(), Some("none"));
         assert_eq!(opts.data, Some("other".into()));
         assert!(Options::parse(["--bind", "bad"].into_iter().map(Into::into)).is_err());
         Ok(())

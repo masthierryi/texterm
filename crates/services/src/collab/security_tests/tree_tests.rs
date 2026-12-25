@@ -2,15 +2,9 @@ use super::*;
 use crate::collab::{boundary, tree::Command};
 use std::{fs, path::Path};
 
-fn host(root: &Path, rc: bool, initialize: bool) -> io::Result<Server> {
-    let p = Project::open(root, &root.join(".texterm"), rc, initialize)?;
-    Server::new(
-        p,
-        Policy {
-            allow_latexmkrc: rc,
-            ..Default::default()
-        },
-    )
+fn host(root: &Path, initialize: bool) -> io::Result<Server> {
+    let project = Project::open(root, &root.join(".texterm"), initialize)?;
+    Server::new(project, Policy::default())
 }
 
 fn create(name: &str) -> Command {
@@ -26,7 +20,7 @@ fn move_overwrite_delete_restart_and_comments() -> io::Result<()> {
     let root = tmp.path();
     fs::create_dir(root.join("sub"))?;
     fs::write(root.join("main.tex"), "ç ã é 😀")?;
-    let server = host(root, false, true)?;
+    let server = host(root, true)?;
     let id = {
         let mut p = server.project.lock().unwrap();
         let id = p.meta.files.keys().next().unwrap().clone();
@@ -52,7 +46,7 @@ fn move_overwrite_delete_restart_and_comments() -> io::Result<()> {
     let written = fs::read(data.join("session.db"))?;
     let written = String::from_utf8_lossy(&written);
     assert!(!written.contains("token") && !written.contains("texterm://"));
-    let server = host(root, false, false)?;
+    let server = host(root, false)?;
     {
         let p = server.project.lock().unwrap();
         assert_eq!(p.meta.seq, seq);
@@ -79,13 +73,13 @@ fn hosting_migrates_a_single_registered_tab_and_preserves_crlf() -> io::Result<(
     for name in [".latexmkrc", "texmf.cnf", "decoy.aux", "decoy.log"] {
         fs::write(root.join(name), "excluded")?;
     }
-    let old = host(&root, false, false)?;
+    let old = host(&root, false)?;
     let id = old.open_text(&root, &root.join("main.tex"))?;
     drop(old);
     let data = root.join(".texterm");
     let before = storage::Storage::open(&data)?.1;
     assert!(!before.initialized && before.files.len() == 1 && before.seq == 1);
-    drop(host(&root, false, true)?);
+    drop(host(&root, true)?);
     let meta = storage::Storage::open(&data)?.1;
     assert!(meta.initialized);
     assert_eq!(meta.files[&id], Path::new("main.tex"));
@@ -116,9 +110,9 @@ fn migration_is_explicit_and_preserves_local_history() -> io::Result<()> {
     fs::create_dir(root.join("build"))?;
     fs::write(root.join("build/log.txt"), "private")?;
     fs::write(root.join("figures/a.tex"), "standalone")?;
-    let load = |rc, init| Project::open(root, &root.join(".texterm"), rc, init);
-    assert!(load(false, false)?.meta.files.is_empty());
-    let p = load(false, true)?;
+    let load = |init| Project::open(root, &root.join(".texterm"), init);
+    assert!(load(false)?.meta.files.is_empty());
+    let p = load(true)?;
     assert_eq!(p.meta.files.len(), 2);
     let id = p
         .meta
@@ -133,8 +127,8 @@ fn migration_is_explicit_and_preserves_local_history() -> io::Result<()> {
     assert_eq!(history.contents(&saved, "main.tex")?, "local history");
     fs::remove_file(root.join("figures/a.tex"))?;
     fs::write(root.join("main.tex"), "edited while stopped")?;
-    let p = load(true, false)?;
-    assert_eq!(p.meta.files.len(), 3);
+    let p = load(false)?;
+    assert_eq!(p.meta.files.len(), 2);
     assert_eq!(p.fetch(&id)?, b"edited while stopped");
     assert!(
         p.meta
@@ -142,7 +136,6 @@ fn migration_is_explicit_and_preserves_local_history() -> io::Result<()> {
             .values()
             .any(|n| n == Path::new("figures/a.pdf"))
     );
-    assert!(p.meta.files.values().any(|n| n == Path::new(".latexmkrc")));
     Ok(())
 }
 
@@ -150,7 +143,7 @@ fn migration_is_explicit_and_preserves_local_history() -> io::Result<()> {
 fn strict_portable_names_and_limits() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    let s = host(root, true, false)?;
+    let s = host(root, false)?;
     for name in [
         "texmf.cnf",
         "TeXmF.cNf",
@@ -179,29 +172,29 @@ fn strict_portable_names_and_limits() -> io::Result<()> {
         "C:/main.tex",
         "recipes/project.cfg",
     ] {
-        assert!(!boundary::allowed(name, true), "{name}");
+        assert!(!boundary::allowed(name), "{name}");
         assert!(s.file_op(create(name)).is_err(), "{name}");
     }
     // Um PDF que nenhum documento inclui não é figura de ninguém.
     assert!(s.file_op(create("output.pdf")).is_err());
     for name in ["latexmkrc", ".latexmkrc"] {
-        assert!(!boundary::allowed(name, false));
-        s.file_op(create(name))?;
+        assert!(!boundary::allowed(name));
+        assert!(s.file_op(create(name)).is_err(), "{name}");
     }
     for ext in [
         "tex", "bib", "sty", "cls", "bst", "tikz", "pgf", "csv", "dat", "cfg", "def", "ltx", "txt",
         "md", "png", "jpg", "jpeg", "svg", "eps", "pdf",
     ] {
-        assert!(boundary::allowed(&format!("figures/ç ã é 😀.{ext}"), false));
+        assert!(boundary::allowed(&format!("figures/ç ã é 😀.{ext}")));
     }
     assert!(boundary::check_size(1, boundary::SNAPSHOT_LIMIT).is_err());
     fs::File::create(root.join("big.dat"))?.set_len(boundary::FILE_LIMIT + 1)?;
-    assert!(matches!(host(root,true,true),Err(e) if e.kind()==io::ErrorKind::FileTooLarge));
+    assert!(matches!(host(root, true),Err(e) if e.kind()==io::ErrorKind::FileTooLarge));
     fs::remove_file(root.join("big.dat"))?;
     for i in 0..=boundary::SNAPSHOT_LIMIT / boundary::FILE_LIMIT {
         fs::File::create(root.join(format!("big{i}.dat")))?.set_len(boundary::FILE_LIMIT)?;
     }
-    assert!(matches!(host(root,true,true),Err(e) if e.kind()==io::ErrorKind::FileTooLarge));
+    assert!(matches!(host(root, true),Err(e) if e.kind()==io::ErrorKind::FileTooLarge));
     Ok(())
 }
 
@@ -214,7 +207,7 @@ fn link_swap_blocks_fetch_and_writes() -> io::Result<()> {
     fs::create_dir(&sub)?;
     fs::write(sub.join("file.tex"), "inside")?;
     fs::write(outside.path().join("file.tex"), "outside")?;
-    let s = host(root, false, true)?;
+    let s = host(root, true)?;
     fs::rename(&sub, root.join("old"))?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), &sub)?;
@@ -245,7 +238,7 @@ fn failed_metadata_commit_restores_both_paths_and_sequence() -> io::Result<()> {
     let root = tmp.path();
     fs::write(root.join("first.tex"), "original")?;
     fs::write(root.join("second.tex"), "other")?;
-    let server = host(root, false, true)?;
+    let server = host(root, true)?;
     let (file_id, seq) = {
         let p = server.project.lock().unwrap();
         (

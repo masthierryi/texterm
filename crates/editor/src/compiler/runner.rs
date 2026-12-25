@@ -261,7 +261,7 @@ impl Cache {
 /// luaotfload. O LuaHBTeX ainda leu um arquivo da pasta de cima com io.open e
 /// shell_escape=0: nem o kpathsea nem a regra do motor prendem o Lua ou um Perl
 /// aprovado.
-fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
+fn host_command(source: &Path) -> io::Result<Command> {
     let mut cmd = Tools::default().command("latexmk");
     let name = source
         .file_name()
@@ -282,10 +282,9 @@ fn host_command(source: &Path, allow_rc: bool) -> io::Result<Command> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     crate::network::confine(&mut cmd);
-    if !allow_rc {
-        cmd.arg("-norc");
-    }
     cmd.args([
+        // A latexmkrc is a Perl program: the one of the project never runs here.
+        "-norc",
         "-pdf",
         "-no-shell-escape",
         "-interaction=nonstopmode",
@@ -335,11 +334,10 @@ fn host_recipe_error(output: &Path) -> io::Error {
 
 pub fn host_compile(
     source: &Path,
-    allow_rc: bool,
     timeout: std::time::Duration,
     cap: u64,
 ) -> io::Result<(Vec<u8>, Vec<u8>)> {
-    let mut command = host_command(source, allow_rc)?;
+    let mut command = host_command(source)?;
     let dir = source.parent().unwrap().join("texterm-out");
     fs::create_dir(&dir)?;
     let output = dir.join(source.file_name().unwrap());
@@ -402,7 +400,7 @@ fn engine_matrix_renamed_main_missing_input() -> io::Result<()> {
         &main,
         r"\documentclass{article}\begin{document}\input{sec_crlf}\end{document}",
     )?;
-    let err = host_compile(&main, false, std::time::Duration::from_secs(45), 1 << 24).unwrap_err();
+    let err = host_compile(&main, std::time::Duration::from_secs(45), 1 << 24).unwrap_err();
     assert!(dir.path().join("texterm-out").is_dir());
     assert!(host_missing_input(&err), "{err}");
     Ok(())
@@ -410,43 +408,39 @@ fn engine_matrix_renamed_main_missing_input() -> io::Result<()> {
 
 #[test]
 fn host_policy_never_enables_shell_escape() {
-    for allow in [false, true] {
-        let cmd = host_command(Path::new("project/main.tex"), allow).unwrap();
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args.iter().any(|a| *a == "-norc"), !allow);
-        assert!(args.iter().any(|a| *a == "-no-shell-escape"));
-        for name in ["openin_any", "openout_any"] {
-            assert!(
-                cmd.get_envs()
-                    .any(|(k, v)| k == name && v == Some("p".as_ref()))
-            );
-        }
+    let cmd = host_command(Path::new("project/main.tex")).unwrap();
+    let args: Vec<_> = cmd.get_args().collect();
+    assert!(args.iter().any(|a| *a == "-norc"));
+    assert!(args.iter().any(|a| *a == "-no-shell-escape"));
+    for name in ["openin_any", "openout_any"] {
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k == name && v == Some("p".as_ref()))
+        );
     }
 }
 
 #[test]
 #[ignore = "requires TeX Live"]
 fn engine_matrix_host_strict_subpaths_outdir_and_norc() -> io::Result<()> {
-    for allow in [false, true] {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        let main = root.join("main.tex");
-        fs::create_dir(root.join("chapters"))?;
-        fs::write(root.join("chapters/sub.tex"), "Subpath")?;
-        fs::write(
-            root.join("latexmkrc"),
-            r#"open(my $fh, '>', 'read-rc.txt') or die; print $fh "ok"; close $fh;"#,
-        )?;
-        fs::write(
-            &main,
-            r"\documentclass{article}\begin{document}\input{chapters/sub}\end{document}",
-        )?;
-        let (pdf, map) = host_compile(&main, allow, std::time::Duration::from_secs(45), 1 << 24)?;
-        assert!(pdf.starts_with(b"%PDF") && !map.is_empty());
-        assert_eq!(root.join("read-rc.txt").is_file(), allow);
-        assert!(build_state::host_pair(&root.join("texterm-out/main.tex"), 8).is_err());
-        assert!(!root.join("main.pdf").exists());
-    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let main = root.join("main.tex");
+    fs::create_dir(root.join("chapters"))?;
+    fs::write(root.join("chapters/sub.tex"), "Subpath")?;
+    fs::write(
+        root.join("latexmkrc"),
+        r#"open(my $fh, '>', 'read-rc.txt') or die; print $fh "ok"; close $fh;"#,
+    )?;
+    fs::write(
+        &main,
+        r"\documentclass{article}\begin{document}\input{chapters/sub}\end{document}",
+    )?;
+    let (pdf, map) = host_compile(&main, std::time::Duration::from_secs(45), 1 << 24)?;
+    assert!(pdf.starts_with(b"%PDF") && !map.is_empty());
+    assert!(!root.join("read-rc.txt").exists());
+    assert!(build_state::host_pair(&root.join("texterm-out/main.tex"), 8).is_err());
+    assert!(!root.join("main.pdf").exists());
     Ok(())
 }
 

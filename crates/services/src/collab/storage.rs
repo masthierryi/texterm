@@ -55,7 +55,7 @@ impl Metadata {
         for (id, path) in &self.files {
             if id.is_empty()
                 || id.len() > 128
-                || !boundary::allowed(&boundary::portable(path)?, true)
+                || !boundary::allowed(&boundary::portable(path)?)
                 || !paths.insert(boundary::key(path)?)
             {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -85,15 +85,14 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn open(root: &Path, data: &Path, rc: bool, initialize: bool) -> io::Result<Self> {
-        Self::open_at(root, root, data, rc, initialize)
+    pub fn open(root: &Path, data: &Path, initialize: bool) -> io::Result<Self> {
+        Self::open_at(root, root, data, initialize)
     }
 
     pub fn open_at(
         original: &Path,
         root: &Path,
         data: &Path,
-        rc: bool,
         initialize: bool,
     ) -> io::Result<Self> {
         let original = crate::files::writer_lock::canonical_project(original)?;
@@ -110,24 +109,19 @@ impl Project {
             ));
         }
         meta.project_id = Some(id.clone());
-        let boundary = Boundary::with_workspace(root, &store.folder, rc, isolated);
+        let boundary = Boundary::with_workspace(root, &store.folder, isolated);
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
         // Uma migração é uma lista dos arquivos de agora, nunca a repetição do
         // histórico local. Casa primeiro os caminhos iguais. Conteúdo igual, sozinho,
         // nunca diz que é o mesmo arquivo.
-        let dormant = |path: &Path| {
-            !rc && path.file_name().is_some_and(|n| {
-                n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
-            })
-        };
         if meta.initialized {
             let mut known = HashMap::new();
             for (id, relative) in &meta.files {
                 known.insert(boundary::portable(relative)?, id.clone());
             }
-            meta.files.retain(|_, path| dormant(path));
+            meta.files.clear();
             for relative in boundary.scan()? {
                 let name = boundary::portable(&relative)?;
                 let file_id = known
@@ -140,7 +134,7 @@ impl Project {
         let mut sizes = HashMap::new();
         let mut total = 0;
         for (key, relative) in &meta.files {
-            if !boundary::allowed(&boundary::portable(relative)?, rc) {
+            if !boundary::allowed(&boundary::portable(relative)?) {
                 continue;
             }
             let checked = if meta.initialized {
@@ -157,8 +151,7 @@ impl Project {
             sizes.insert(key.clone(), bytes.len() as u64);
             files.insert(key.clone(), bytes);
         }
-        meta.files
-            .retain(|k, path| files.contains_key(k) || dormant(path));
+        meta.files.retain(|key, _| files.contains_key(key));
         if !meta
             .main_id
             .as_ref()

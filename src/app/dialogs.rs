@@ -389,9 +389,6 @@ impl Texterm {
             |ui| {
                 modal_callout(ui, &self.config, true, |ui| {
                     ui.label(crate::i18n::tr(HOST_WARNING));
-                    if self.collaboration.approving_rc() {
-                        ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
-                    }
                 });
                 Footer {
                     cancel: "Deny",

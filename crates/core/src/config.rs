@@ -39,7 +39,6 @@ collab_relay = "public"
 collab_port = 8420
 collab_host_compile = false
 collab_isolated_copy = false
-allow_latexmkrc = false
 git_mode = "advanced"
 git_sync_on_session_end = true
 
@@ -339,7 +338,6 @@ pub struct Config {
     pub collab_port: u16,
     pub collab_host_compile: bool,
     pub collab_isolated_copy: bool,
-    pub allow_latexmkrc: bool,
     pub collab_data_dir: Option<PathBuf>,
     pub git_mode: GitMode,
     pub git_sync_on_session_end: bool,
@@ -1027,7 +1025,7 @@ fn an_alpha_file_keeps_what_is_still_understood() {
 fn nothing_talks_to_the_network_by_default() {
     let config = Config::default();
     assert!(!config.has(Module::Ai) && !config.has(Module::Collab));
-    assert!(!config.ghost_text_enabled && !config.collab_host_compile && !config.allow_latexmkrc);
+    assert!(!config.ghost_text_enabled && !config.collab_host_compile);
     assert_eq!(config.ai_base_url, "http://localhost:11434/v1");
     assert_eq!(config.collab_bind_mode, CollabBindMode::Localhost);
     assert!(!config.offline && config.offline_blocks_session);

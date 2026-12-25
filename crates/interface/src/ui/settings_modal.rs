@@ -754,13 +754,6 @@ fn collaboration(
                 ui.colored_label(ui.visuals().error_fg_color, PORT_ERROR);
             }
             toggle(ui, "Host compile", &mut c.collab_host_compile);
-            ui.horizontal(|ui| {
-                super::widgets::toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
-            let help = "Disabled by default: project latexmkrc files can execute arbitrary Perl code. Each project requires explicit local approval before its latexmkrc is used.";
-            if super::widgets::info_badge(ui, c, "?", help) {
-                ui.add(egui::Label::new(egui::RichText::new(help).weak()).wrap());
-            }
-            });
         });
         if visible(ui, "Start Server invite security and host compile") {
             super::dialogs::modal_callout(ui, c, true, |ui| {
@@ -768,7 +761,7 @@ fn collaboration(
                 ui.label(tr(
                     "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
                 ));
-                ui.label(tr("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed."));
+                ui.label(tr("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation runs TeX on files that others can edit."));
             });
         }
         if let Some(error) = state.error

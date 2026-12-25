@@ -200,7 +200,6 @@ fn ending(name: &str, bytes: &[u8]) -> Ending {
 struct Manifest {
     original: PathBuf,
     data: PathBuf,
-    rc: bool,
     // Caminhos portáteis a partir da raiz, com todos os arquivos binários.
     files: BTreeMap<String, Baseline>,
     #[serde(default)]
@@ -243,7 +242,6 @@ fn write_all(root: &Path, files: &Files) -> io::Result<()> {
 pub fn prepare(
     original: &Path,
     data: &Path,
-    rc: bool,
     confirm: impl FnOnce(&Preflight) -> io::Result<bool>,
 ) -> io::Result<Option<PathBuf>> {
     let target = workspace(original)?;
@@ -257,7 +255,7 @@ pub fn prepare(
             "Session already exists or overlaps project data",
         ));
     }
-    let source = Boundary::new(original.to_owned(), data, rc);
+    let source = Boundary::new(original.to_owned(), data);
     let mut report = Preflight::default();
     let paths = source.scan_with_exclusions(|path, bytes| {
         keep(&mut report.skipped, 30, bytes, path.display().to_string());
@@ -303,7 +301,6 @@ pub fn prepare(
     let mut manifest = Manifest {
         original: original.to_owned(),
         data: data.to_owned(),
-        rc,
         files: BTreeMap::new(),
         resolved: BTreeMap::new(),
     };
@@ -340,7 +337,7 @@ fn load(dir: &Path) -> io::Result<Manifest> {
         serde_json::from_slice(&fs::read(confined_path(dir, Path::new(MANIFEST))?)?)?;
     if !m.original.is_absolute()
         || workspace(&m.original)? != dir
-        || m.files.keys().any(|n| !boundary::allowed(n, m.rc))
+        || m.files.keys().any(|n| !boundary::allowed(n))
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -436,15 +433,10 @@ impl Conflict {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         };
-        let original = read(Boundary::new(
-            canonical_project(&m.original)?,
-            &m.data,
-            m.rc,
-        ))?;
+        let original = read(Boundary::new(canonical_project(&m.original)?, &m.data))?;
         let session = read(Boundary::with_workspace(
             canonical_project(dir)?,
             &m.data,
-            m.rc,
             true,
         ))?;
         self.original = original;
@@ -594,8 +586,8 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
     };
     let _writer = acquire(&m.original)?;
     let _copy = acquire(dir)?;
-    let root = Boundary::new(canonical_project(&m.original)?, &m.data, m.rc);
-    let copy = Boundary::with_workspace(canonical_project(dir)?, &m.data, m.rc, true);
+    let root = Boundary::new(canonical_project(&m.original)?, &m.data);
+    let copy = Boundary::with_workspace(canonical_project(dir)?, &m.data, true);
     let session = scan(&copy)?;
     let names: BTreeSet<_> = m.files.keys().chain(session.keys()).collect();
     let mut conflicts = Vec::new();

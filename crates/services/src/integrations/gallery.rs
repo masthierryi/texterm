@@ -112,7 +112,7 @@ fn is_acceptable(offer: &Offer) -> bool {
         && names.len() == offer.files.len()
         && names.len() <= FILES
         && names.iter().any(|name| name.starts_with("main.") && name != "main.pdf")
-        && offer.files.iter().all(|file| boundary::allowed(&file.path, false))
+        && offer.files.iter().all(|file| boundary::allowed(&file.path))
 }
 
 /// Brings one to the templates folder. It never replaces: the name gains a number.

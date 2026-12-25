@@ -129,7 +129,7 @@ impl Download {
 }
 
 pub fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
-    if !boundary::allowed(name, true) {
+    if !boundary::allowed(name) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let relative = Path::new(name);
@@ -348,7 +348,7 @@ fn rebase(
                     let relative = tex_paths::guest_relative(root, main, prefix, name)?;
                     let name = boundary::portable(&relative)?;
                     if crate::project::tex(&relative)
-                        && boundary::allowed(&name, false)
+                        && boundary::allowed(&name)
                         && manifest.sources.contains_key(&name)
                         && !missing.contains(&name)
                     {
@@ -405,7 +405,7 @@ pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Ins
         // subpasta. Só os registros do SyncTeX partem da pasta dele.
         let Some(path) = paths::confined_path(root, Path::new(&name))
             .ok()
-            .filter(|p| boundary::allowed(&name, false) && crate::project::tex(p) && p.is_file())
+            .filter(|p| boundary::allowed(&name) && crate::project::tex(p) && p.is_file())
         else {
             continue;
         };
@@ -509,17 +509,11 @@ async fn host_publish_guest_sync_and_remap(isolated: bool) -> io::Result<()> {
     let data = super::storage::data_dir(&original, None)?;
     let copy = if isolated {
         fs::write(host.join("maain.pdf"), b"original")?;
-        super::isolation::prepare(&original, &data, false, |_| Ok(true))?
+        super::isolation::prepare(&original, &data, |_| Ok(true))?
     } else {
         None
     };
-    let project = Project::open_at(
-        &original,
-        copy.as_deref().unwrap_or(host),
-        &data,
-        false,
-        true,
-    )?;
+    let project = Project::open_at(&original, copy.as_deref().unwrap_or(host), &data, true)?;
     let server = Arc::new(Server::new(
         project,
         Policy {

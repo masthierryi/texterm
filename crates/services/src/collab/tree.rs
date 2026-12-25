@@ -151,7 +151,7 @@ impl Server {
         let target = relative_path
             .as_deref()
             .map(|name| {
-                if !boundary::allowed(name, p.boundary.rc) || name.len() > 4096 {
+                if !boundary::allowed(name) || name.len() > 4096 {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 p.boundary.destination(Path::new(name))
