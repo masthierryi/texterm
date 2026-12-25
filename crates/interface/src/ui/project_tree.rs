@@ -453,111 +453,29 @@ impl Tree {
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
+                use super::widgets::word;
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.;
-                    let button_width = c.ui_font_size * 2.9;
-                    for (op, label) in [
-                        (Operation::File, &s.new_file),
-                        (Operation::Folder, &s.new_folder),
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    for (op, name, label) in [
+                        (Operation::File, "+file", &s.new_file),
+                        (Operation::Folder, "+folder", &s.new_folder),
                     ] {
                         let enabled = !(self.offline || self.hosting && op == Operation::Folder);
-                        ui.add_enabled_ui(enabled, |ui| {
-                            let (rect, r) = super::widgets::tool(ui, c, button_width);
-                            if c.toolbar_style == "ascii" {
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    if op == Operation::File {
-                                        &s.file_symbol
-                                    } else {
-                                        &s.folder_symbol
-                                    },
-                                    egui::FontId::monospace(c.ui_font_size),
-                                    colors.accent,
-                                );
-                            } else {
-                                let pos = |x: f32, y: f32| {
-                                    rect.center()
-                                        + egui::vec2(x - 12., y - 12.) * (rect.height() / 26.)
-                                };
-                                let color = colors.accent;
-                                let stroke = egui::Stroke::new(1.3, color);
-                                let filled = c.toolbar_style == "filled";
-                                let outline = if op == Operation::File {
-                                    vec![
-                                        pos(4., 20.),
-                                        pos(4., 3.),
-                                        pos(12., 3.),
-                                        pos(17., 8.),
-                                        pos(17., 20.),
-                                    ]
-                                } else {
-                                    vec![
-                                        pos(2., 19.),
-                                        pos(2., 5.),
-                                        pos(9., 5.),
-                                        pos(11., 8.),
-                                        pos(21., 8.),
-                                        pos(21., 19.),
-                                    ]
-                                };
-                                super::widgets::glyph(ui, outline, color, filled);
-                                if filled {
-                                    ui.painter().circle_filled(
-                                        pos(17., 17.),
-                                        rect.height() / 4.,
-                                        colors.bg,
-                                    );
-                                }
-                                ui.painter()
-                                    .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
-                                ui.painter()
-                                    .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
-                            }
-                            if r.on_hover_text(label).clicked() {
-                                self.begin(op, root, String::new());
-                            }
-                        });
-                    }
-                    let (icon, reveal) = super::widgets::tool(ui, c, button_width);
-                    if c.toolbar_style == "ascii" {
-                        ui.painter().text(
-                            icon.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &s.reveal_symbol,
-                            egui::FontId::monospace(c.ui_font_size),
-                            colors.accent,
-                        );
-                    } else {
-                        let p = |x, y| icon.center() + egui::vec2(x, y) * (icon.height() / 24.);
-                        let stroke = egui::Stroke::new(1.3, colors.accent);
-                        // Deixa aberto o canto de cima à direita, para a seta que sai.
-                        let frame =
-                            vec![p(-1., -6.), p(-7., -6.), p(-7., 7.), p(6., 7.), p(6., 1.)];
-                        if c.toolbar_style == "filled" {
-                            ui.painter().add(egui::Shape::convex_polygon(
-                                frame,
-                                colors.accent,
-                                egui::Stroke::NONE,
-                            ));
-                            ui.painter()
-                                .line_segment([p(-2., 2.), p(4., -4.)], (3.6, colors.bg));
-                        } else {
-                            ui.painter().add(egui::Shape::line(frame, stroke));
+                        let button = ui
+                            .add_enabled_ui(enabled, |ui| word(ui, c, tr(name), colors.soft))
+                            .inner;
+                        if button.on_hover_text(label).clicked() {
+                            self.begin(op, root, String::new());
                         }
-                        ui.painter().line_segment([p(-2., 2.), p(7., -7.)], stroke);
-                        ui.painter().add(egui::Shape::line(
-                            vec![p(1., -7.), p(7., -7.), p(7., -1.)],
-                            stroke,
-                        ));
-                    }
-                    if reveal.on_hover_text(&s.reveal_file).clicked() {
-                        *request = Some(Request::Reveal(self.reveal_target(p, root)));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = super::widgets::tool_text(ui, c, "Filter")
+                        let button = word(ui, c, tr("filter"), colors.soft)
                             .on_hover_text(tr("Project tree filters"));
                         self.filters(&button, c);
+                        let reveal = word(ui, c, tr("reveal"), colors.soft);
+                        if reveal.on_hover_text(&s.reveal_file).clicked() {
+                            *request = Some(Request::Reveal(self.reveal_target(p, root)));
+                        }
                     });
                 });
             });
@@ -610,15 +528,9 @@ impl Tree {
         let header = if has_shell {
             self.title(ui, s, p, root, c, &mut request)
         } else {
-            ui.add_sized(
-                [ui.available_width(), 22.],
-                egui::Button::new(
-                    root.file_name()
-                        .unwrap_or(root.as_os_str())
-                        .to_string_lossy(),
-                )
-                .frame(false),
-            )
+            let name = root.file_name().unwrap_or(root.as_os_str());
+            let name = format!("{}/", name.to_string_lossy());
+            super::widgets::word(ui, c, &name, colors.accent)
         };
         let focus = ui.interact(
             ui.max_rect(),
@@ -702,7 +614,12 @@ impl Tree {
                     path.parent().unwrap_or(root)
                 };
                 let depth = parent.strip_prefix(root).unwrap().components().count();
-                let name = path.strip_prefix(parent).unwrap().to_string_lossy();
+                let mut name = path.strip_prefix(parent).unwrap().to_string_lossy();
+                // In the terminal the arrow and the slash already say that it is a folder.
+                let is_bare = dir && matches!(icons, super::styles::IconStyle::Ascii);
+                if is_bare {
+                    name += "/";
+                }
                 let status = repo.and_then(|r| r.badges.get(path)).copied();
                 let extra = if status.is_some() {
                     c.ui_font_size * 3.
@@ -715,7 +632,11 @@ impl Tree {
                 let text = ui
                     .painter()
                     .layout_no_wrap(name.into_owned(), font.clone(), colors.fg);
-                let icon_width = super::file_icons::width(ui.painter(), icons, s, &font);
+                let icon_width = if is_bare {
+                    -6.
+                } else {
+                    super::file_icons::width(ui.painter(), icons, s, &font)
+                };
                 let (rect, r) = ui.allocate_exact_size(
                     egui::vec2(
                         ui.available_width()
@@ -735,7 +656,9 @@ impl Tree {
                 );
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
-                super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
+                if !is_bare {
+                    super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
+                }
                 // Uma imagem leva a marca no canto; uma palavra, antes dela.
                 let is_word = matches!(icons, super::styles::IconStyle::Ascii);
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);

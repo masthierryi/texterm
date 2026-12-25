@@ -384,7 +384,6 @@ impl UiStyle for Graphic {
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),
             ("padding_border", Value::Boolean(false)),
-            ("toolbar_buttons", text("filled")),
         ])
     }
     fn themes(&self) -> ([&'static str; 2], bool) {

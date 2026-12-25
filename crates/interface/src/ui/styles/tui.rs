@@ -32,9 +32,8 @@ impl UiStyle for Tui {
     fn defaults(&self) -> toml::Table {
         table(&[
             ("border_width", Value::Float(1.)),
-            ("workspace_padding", Value::Float(10.)),
-            ("padding_border", Value::Boolean(true)),
-            ("toolbar_buttons", Value::String("ascii".into())),
+            ("workspace_padding", Value::Float(0.)),
+            ("padding_border", Value::Boolean(false)),
             ("tab_sizing", Value::String("fit_text".into())),
             ("tab_width_ch", Value::Integer(18)),
             // Fixo: um terminal não tem cantos redondos, botões de janela à vista nem
@@ -44,6 +43,9 @@ impl UiStyle for Tui {
             ("window_controls_side", Value::String("right".into())),
             ("panel_elevation", Value::Float(0.)),
         ])
+    }
+    fn themes(&self) -> ([&'static str; 2], bool) {
+        (["Terminal Dark", "Terminal Light"], false)
     }
     fn button_radius(&self, _: &Config) -> u8 {
         0
@@ -143,12 +145,6 @@ impl UiStyle for Tui {
             .galley(rect.center() - galley.size() * 0.5, galley, p.bg);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    }
-    fn status_divider(&self, ui: &mut Ui, p: Palette) {
-        let height = ui.available_height();
-        let (rect, _) = ui.allocate_exact_size(vec2(1., height), Sense::hover());
-        ui.painter()
-            .vline(rect.center().x, rect.y_range(), (1., p.border));
     }
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
         let mark = if value { "[x]" } else { "[ ]" };
@@ -298,28 +294,14 @@ impl UiStyle for Tui {
         painter.vline(rect.right() + 1.5, rect.y_range(), (1., p.border));
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
-        let color = if hovered || kind == Marker::Plus {
-            p.accent
-        } else {
-            p.muted
+        let color = if hovered { p.accent } else { p.muted };
+        let text = match kind {
+            Marker::Close => "x",
+            Marker::Minus => "▾",
+            Marker::Plus => "▸",
         };
-        let center = rect.center();
-        let rect = Rect::from_center_size(center, vec2(11., 11.));
-        outline(painter, rect, 0, color);
-        match kind {
-            Marker::Close => {
-                for y in [-2., 2.] {
-                    let d = vec2(2., y);
-                    painter.line_segment([center - d, center + d], (1., color));
-                }
-            }
-            Marker::Minus | Marker::Plus => {
-                painter.hline(center.x - 2.5..=center.x + 2.5, center.y, (1., color));
-                if kind == Marker::Plus {
-                    painter.vline(center.x, center.y - 2.5..=center.y + 2.5, (1., color));
-                }
-            }
-        }
+        let font = FontId::monospace(11.);
+        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
     }
     fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool) {
         painter.text(

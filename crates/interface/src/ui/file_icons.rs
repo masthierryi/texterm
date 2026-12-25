@@ -106,8 +106,8 @@ fn tint(kind: Kind, p: Palette) -> Color32 {
 
 fn badge(s: &Strings, kind: Kind) -> &str {
     match kind {
-        Kind::FolderOpen => &s.badge_folder_open,
-        Kind::FolderClosed => &s.badge_folder_closed,
+        // The tree writes them with an arrow and a slash.
+        Kind::FolderOpen | Kind::FolderClosed => "",
         Kind::Tex => &s.badge_tex,
         Kind::Package => &s.badge_package,
         Kind::Bib => &s.badge_bib,

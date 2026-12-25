@@ -151,7 +151,6 @@ menu_bar_mode = "hidden" # hover, always, or hidden
 show_hints_on_startup = true
 
 # Editing.
-toolbar_style = "filled"
 corner_radius = 10
 pin_window_controls = true
 editor_mode = "standard" # standard or vim
@@ -444,7 +443,6 @@ pub struct Config {
     pub padding: f32,
     pub menu_bar_mode: String,
     pub show_hints_on_startup: bool,
-    pub toolbar_style: String,
     pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,

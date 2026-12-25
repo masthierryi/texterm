@@ -1530,9 +1530,8 @@ impl PdfView {
             }
             let mut right = strip.right() - 8.;
             if self.document.is_some() {
-                let name = if c.pdf_window { "Dock" } else { "Window" };
-                let name = style.button_label(tr(name));
-                let text = painter.layout_no_wrap(name, font.clone(), Color32::PLACEHOLDER);
+                let name = tr(if c.pdf_window { "dock" } else { "window" });
+                let text = painter.layout_no_wrap(name.into(), font.clone(), Color32::PLACEHOLDER);
                 let corner = pos2(right - text.size().x, strip.top());
                 let place = Rect::from_min_size(corner, vec2(text.size().x, strip.height()));
                 let button = ui
@@ -1543,8 +1542,10 @@ impl PdfView {
                 let at = place.center() - text.size() * 0.5;
                 painter.galley(at, text, color);
                 is_window_asked = button.clicked();
-                right = place.left() - 8.;
+                right = place.left() - 14.;
             }
+            // `3/12`, as a PDF reader of a terminal writes it.
+            let label = format!("[{page}/{count}]");
             let counter = self.page_counter(ui, &painter, strip, right, &label, ink, &response);
             let zoom = format!("{:.0}%", self.position.zoom.max(0.05) * 100.);
             let zoom_rect = painter.text(
@@ -1556,9 +1557,9 @@ impl PdfView {
             );
             let mut left = strip.shrink2(vec2(8., 0.));
             left.max.x = zoom_rect.left() - 8.;
-            if left.is_positive()
-                && let Some(message) = notice
-            {
+            let name = path.and_then(Path::file_name).unwrap_or_default();
+            let message = notice.unwrap_or_else(|| name.to_string_lossy().into_owned());
+            if left.is_positive() {
                 let mut job = egui::text::LayoutJob::simple_singleline(message, font, ink);
                 job.wrap.max_width = left.width();
                 job.wrap.max_rows = 1;

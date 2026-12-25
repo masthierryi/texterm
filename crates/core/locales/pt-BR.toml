@@ -2,10 +2,10 @@
 # `same` lista os textos que ficam iguais aos do inglês.
 same = [
     "style_tui", "status_vim", "status_normal", "mode_normal", "mode_visual", "tex_miktex",
-    "tex_live", "tool_ascii", "ai_openai", "ai_gemini", "ai_router", "ai_local", "ai_chat", "ai_tokens", "git_diff",
+    "tex_live", "ai_openai", "ai_gemini", "ai_router", "ai_local", "ai_chat", "ai_tokens", "git_diff",
     "vim_editor", "icon_style", "repository", "cmd_lua", "cmd_biber", "cmd_tectonic", "app_title",
     "error", "numbered_caption", "numbered_name", "subcaption", "callout_title", "bib_entry", "footnote_badge",
-    "eq_short", "fig_short", "eq_upper", "fig_upper", "alg_short", "git_file", "git_badge", "ascii_counts", "badge_tex", "position", "action_tip",
+    "eq_short", "fig_short", "eq_upper", "fig_upper", "alg_short", "git_file", "git_badge", "badge_tex", "position", "action_tip",
     "ordered_item", "citation_pill", "equation_pill", "mini_header", "canvas", 
     "snippets_tab", "short_snippets", 
 ]
@@ -47,7 +47,6 @@ icons_ascii = "Etiquetas de terminal"
 icons_symbols = "Símbolos"
 sidebar_width = "Largura da barra lateral"
 panel_elevation = "Elevação dos painéis"
-tool_minimal = "Mínimo"
 window_card_title = "Janela"
 window_backdrop = "Fundo da janela"
 backdrop_noise = "Granulação do fundo"
@@ -168,7 +167,6 @@ fold_subsubsubsection = "Subsubsubseção"
 fold_subsubsubsubsection = "Subsubsubsubseção"
 fold_comments = "Blocos de comentário"
 delete_images = "Descartar as alterações exclui {count} imagem(ns) colada(s) e não salva(s)."
-tool_style = "Botões da barra"
 rounding = "Raio dos cantos"
 previous_buffer = "Arquivo anterior"
 next_buffer = "Próximo arquivo"
@@ -1369,6 +1367,19 @@ document_file_type = "Documentos (LaTeX, Typst, Markdown)"
 "Project tree" = "Árvore do projeto"
 "AI chat" = "Conversa com a IA"
 "PDF viewer" = "Leitor de PDF"
+"stop" = "parar"
+"draft" = "rascunho"
+"pdf" = "pdf"
+"render" = "desenhar"
+"+file" = "+arquivo"
+"+folder" = "+pasta"
+"filter" = "filtro"
+"reveal" = "mostrar"
+"source" = "código"
+"fast" = "rápido"
+"back" = "voltar"
+"window" = "janela"
+"dock" = "encaixar"
 "PDF viewer controls" = "Controles do leitor de PDF"
 "Window button side" = "Lado dos botões da janela"
 "Tiles" = "Ladrilhos"

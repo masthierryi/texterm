@@ -326,7 +326,7 @@ fn narrow_tui_status_keeps_workflow_clear_of_position() {
                 })
                 .unwrap_or_else(|| panic!("missing {name}"))
         };
-        assert!(label("[COMPILER]").right() + 6. <= label("85:308").left());
+        assert!(label("STD").right() < label("85:308").left());
         assert!(
             out.shapes
                 .iter()
@@ -341,62 +341,60 @@ fn narrow_tui_status_keeps_workflow_clear_of_position() {
 }
 
 #[test]
-fn status_modes_use_names_and_omit_history_in_both_styles() {
-    for style in ["tui", "modern_gui"] {
-        let ctx = Context::default();
-        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
-            &creation,
-            Config {
-                ui_style: style.into(),
+fn the_status_line_says_the_mode_and_the_file() {
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(
+        &creation,
+        Config {
+            ui_style: "tui".into(),
+            ..Default::default()
+        },
+        Strings::default(),
+        None,
+        false,
+    );
+    app.buffers[0] = DocumentBuffer::new(
+        Some(PathBuf::from("status.tex")),
+        BufferKind::Document,
+        "ç ã é 🙂",
+    );
+    app.config.modules.set(Module::History, true);
+    app.project.project_root = Some(PathBuf::from("."));
+    assert!(app.can_save_version());
+    for fast in [false, true] {
+        app.config.inline_preview = fast;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 40.))),
                 ..Default::default()
             },
-            Strings::default(),
-            None,
-            false,
+            |ui| {
+                app.statusline(ui);
+            },
         );
-        app.buffers[0] = DocumentBuffer::new(
-            Some(PathBuf::from("status.tex")),
-            BufferKind::Document,
-            "ç ã é 🙂",
-        );
-        app.config.modules.set(Module::History, true);
-        app.project.project_root = Some(PathBuf::from("."));
-        assert!(app.can_save_version());
-        for fast in [false, true] {
-            app.config.inline_preview = fast;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 40.))),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.statusline(ui);
-                },
-            );
-            output.textures_delta.clear();
-            let labels: Vec<_> = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                    _ => None,
-                })
-                .collect();
-            let mode = if fast { "FAST" } else { "COMPILER" };
-            let expected = if style == "tui" {
-                format!("[{mode}]")
-            } else {
-                mode.into()
-            };
-            assert!(labels.contains(&expected), "{style}: {labels:?}");
+        output.textures_delta.clear();
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let mode = if fast { "fast" } else { "source" };
+        for expected in [mode, "STD", "status.tex", "1:1", "Top"] {
             assert!(
-                !labels
-                    .iter()
-                    .any(|label| label.contains("History") || label.contains("Save Version")),
-                "{labels:?}"
+                labels.iter().any(|l| l == expected),
+                "{expected}: {labels:?}"
             );
         }
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("History") || label.contains("Save Version")),
+            "{labels:?}"
+        );
     }
 }
 

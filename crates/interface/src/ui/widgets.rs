@@ -305,12 +305,28 @@ pub fn slider<T: egui::emath::Numeric>(
     response
 }
 
-pub fn glyph(ui: &Ui, points: Vec<egui::Pos2>, color: egui::Color32, filled: bool) {
-    ui.painter().add(if filled {
-        Shape::convex_polygon(points, color, Stroke::NONE)
+/// A word that can be clicked, which is how the terminal writes a button in a line.
+pub fn word(ui: &mut Ui, c: &crate::config::Config, text: &str, color: egui::Color32) -> Response {
+    let font = egui::FontId::monospace(c.ui_font_size);
+    let color = if ui.is_enabled() {
+        color
     } else {
-        Shape::closed_line(points, Stroke::new(1.3, color))
+        color.gamma_multiply(0.4)
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let height = super::styles::active(c).row_height(c);
+    let size = vec2(galley.size().x + c.ui_font_size * 0.8, height);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.hovered() {
+        let fill = crate::theme::palette(c).fg.gamma_multiply(0.1);
+        ui.painter().rect_filled(rect, 0., fill);
+    }
+    let at = rect.center() - galley.size() * 0.5;
+    ui.painter().galley(at, galley, color);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text.trim())
     });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn info_badge(ui: &mut Ui, c: &crate::config::Config, label: &str, help: &str) -> bool {
@@ -521,67 +537,6 @@ pub fn marker(
 ) {
     let p = crate::theme::palette(config);
     super::styles::active(config).paint_marker(painter, control.rect, p, kind, control.hovered());
-}
-pub fn diagnostics(
-    ui: &mut Ui,
-    c: &crate::config::Config,
-    s: &crate::i18n::Strings,
-    errors: usize,
-    warnings: usize,
-) -> Response {
-    if c.toolbar_style == "ascii" {
-        return tool_text(
-            ui,
-            c,
-            &s.ascii_counts
-                .replace("{errors}", &errors.to_string())
-                .replace("{warnings}", &warnings.to_string()),
-        );
-    }
-    let accent = crate::theme::palette(c).accent;
-    let size = c.ui_font_size;
-    let labels = [errors, warnings].map(|n| {
-        ui.painter()
-            .layout_no_wrap(n.to_string(), egui::FontId::monospace(size), accent)
-    });
-    let (rect, response) = tool(ui, c, labels[0].size().x + labels[1].size().x + size * 3.8);
-    let mut center = rect.left_center() + vec2(size, 0.);
-    let filled = c.toolbar_style == "filled";
-    let mark = if filled {
-        crate::theme::palette(c).bg
-    } else {
-        accent
-    };
-    let stroke = Stroke::new(1.3, mark);
-    for (i, label) in labels.into_iter().enumerate() {
-        let p = |x, y| center + vec2(x, y) * size;
-        if i == 0 {
-            if filled {
-                ui.painter().circle_filled(center, size * 0.46, accent);
-            } else {
-                ui.painter().circle_stroke(center, size * 0.46, stroke);
-            }
-            for sign in [-1., 1.] {
-                ui.painter()
-                    .line_segment([p(-0.19, -0.19 * sign), p(0.19, 0.19 * sign)], stroke);
-            }
-        } else {
-            glyph(
-                ui,
-                vec![p(0., -0.51), p(-0.52, 0.42), p(0.52, 0.42)],
-                accent,
-                filled,
-            );
-            ui.painter()
-                .line_segment([p(0., -0.16), p(0., 0.1)], stroke);
-            ui.painter().circle_filled(p(0., 0.26), 0.8, mark);
-        }
-        let width = label.size().x;
-        ui.painter()
-            .galley(p(0.78, 0.) - vec2(0., label.size().y * 0.5), label, accent);
-        center.x += width + size * 1.9;
-    }
-    response
 }
 pub fn row(ui: &mut Ui, label: &str, chord: &str, state: Option<Option<bool>>) -> egui::Response {
     icon_row(ui, None, label, chord, state)

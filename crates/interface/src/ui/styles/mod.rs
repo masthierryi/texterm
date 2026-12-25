@@ -83,7 +83,6 @@ pub const TUI_SCHEMA: &[StyleParamSpec] = &[
     slider("border_width", 0.5, 2.5, false),
     slider("workspace_padding", 0., 48., false),
     toggle("padding_border"),
-    select("toolbar_buttons", &["ascii", "minimal"]),
     TAB_SIZING,
     TAB_WIDTH,
 ];
@@ -106,7 +105,6 @@ pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
         "border_width" => &s.border,
         "workspace_padding" => &s.padding,
         "padding_border" => &s.padding_border,
-        "toolbar_buttons" => &s.tool_style,
         "tab_sizing" => &s.tab_sizing,
         "tab_width_ch" => &s.equal_width_ch,
         "corner_radius" => &s.rounding,
@@ -123,8 +121,6 @@ pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
 
 pub fn option_label<'a>(s: &'a Strings, value: &'a str) -> &'a str {
     match value {
-        "ascii" => &s.tool_ascii,
-        "minimal" => &s.tool_minimal,
         "fit_text" => &s.fit_text,
         "equal_width" => &s.equal_width,
         "always" => &s.always,
@@ -151,14 +147,6 @@ pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
         "border_width" => Float(c.border_width.into()),
         "workspace_padding" => Float(c.padding.into()),
         "padding_border" => Boolean(c.padding_border),
-        "toolbar_buttons" => Text(
-            match c.toolbar_style.as_str() {
-                "ascii" => "ascii",
-                "filled" => "filled",
-                _ => "minimal",
-            }
-            .into(),
-        ),
         "tab_sizing" => Text(
             match c.tab_sizing {
                 TabSizing::FitText => "fit_text",
@@ -193,15 +181,6 @@ pub fn write(c: &mut Config, key: &str, v: &toml::Value) {
         "border_width" => c.border_width = f(0.5, 2.5).unwrap_or(c.border_width),
         "workspace_padding" => c.padding = f(0., 48.).unwrap_or(c.padding),
         "padding_border" => c.padding_border = v.as_bool().unwrap_or(c.padding_border),
-        "toolbar_buttons" => {
-            c.toolbar_style = match v.as_str() {
-                Some("ascii") => "ascii",
-                Some("filled") => "filled",
-                Some("minimal") => "contour",
-                _ => return,
-            }
-            .into()
-        }
         "tab_sizing" => match v.as_str() {
             Some("fit_text") => c.tab_sizing = TabSizing::FitText,
             Some("equal_width") => c.tab_sizing = TabSizing::EqualWidth,
@@ -360,8 +339,6 @@ pub trait UiStyle: Send + Sync {
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         self.badge(ui, c, text)
     }
-    /// O separador entre os trechos da linha de estado.
-    fn status_divider(&self, _ui: &mut Ui, _p: Palette) {}
     /// Um controle de sim ou não com nome. Verdadeiro quando clicado.
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool;
     /// Uma seção das configurações, com título.

@@ -425,8 +425,8 @@ fn embedded_close_button_closes_without_selecting() {
                 },
             );
             let marker = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.rect.size() == egui::vec2(11., 11.) => {
-                    Some(rect.rect.center())
+                egui::Shape::Text(text) if text.galley.text() == "x" => {
+                    Some(shape.shape.visual_bounding_rect().center())
                 }
                 _ => None,
             });

@@ -616,33 +616,18 @@ fn view_stays_open_across_mode_changes() {
         )
         .0
     };
-    let icons = |out: &egui::FullOutput| {
-        out.shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Path(path) if matches!(path.points.len(), 3 | 5) && path.closed => {
-                    Some(s.shape.visual_bounding_rect().center())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
     c.inline_preview = true;
-    c.toolbar_style = "ascii".into();
     let fast = frame(vec![], &c).1;
-    assert!(icons(&fast).is_empty());
-    assert_eq!(
-        click(locate(&fast, &s.render_ascii), &c).1,
-        Some(ToggleRender)
-    );
+    assert_eq!(click(locate(&fast, "render"), &c).1, Some(ToggleRender));
     c.inline_preview = false;
-    c.toolbar_style = "filled".into();
     let (_, out) = frame(vec![], &c);
-    let buttons = icons(&out);
-    assert_eq!(buttons.len(), 5);
-    assert_eq!(click(buttons[4], &c).1, Some(TogglePdf));
-    assert_eq!(click(buttons[2], &c).1, Some(DraftRun));
-    assert_eq!(click(buttons[1], &c).1, Some(Compile));
+    for (word, action) in [
+        ("pdf", TogglePdf),
+        ("draft", DraftRun),
+        ("compile", Compile),
+    ] {
+        assert_eq!(click(locate(&out, word), &c).1, Some(action));
+    }
     click(locate(&out, &s.view_menu), &c);
     for next in ["always", "hidden", "hover"] {
         frame(vec![], &c);

@@ -308,8 +308,6 @@ interface_texts! {
     icon_code = "\u{03bb}";
     icon_archive = "\u{25a4}";
     icon_vector = "\u{25c7}";
-    badge_folder_open = "[-]";
-    badge_folder_closed = "[+]";
     badge_tex = "tex";
     badge_package = "sty";
     badge_bib = "bib";
@@ -326,7 +324,6 @@ interface_texts! {
     badge_other = "---";
     sidebar_width = "Sidebar width";
     panel_elevation = "Panel elevation";
-    tool_minimal = "Minimal";
     window_card_title = "Window";
     window_backdrop = "Window backdrop";
     backdrop_noise = "Backdrop grain";
@@ -364,7 +361,6 @@ interface_texts! {
     fit_text = "Fit text";
     equal_width = "Equal width";
     vim_showcmd = "Vim pending command";
-    pdf_ascii = "[P]";
     invert_colors = "Invert Colors";
     path_exists = "File or Folder Already Exists";
     hide_build_files = "Hide Build/Temp Files";
@@ -465,15 +461,7 @@ interface_texts! {
     fold_subsubsubsubsection = "Subsubsubsubsection";
     fold_comments = "Comment blocks";
     delete_images = "Discarding changes will delete {count} unsaved clipboard image(s).";
-    tool_style = "Toolbar buttons";
-    tool_ascii = "ASCII";
     rounding = "Corner radius";
-    file_symbol = "[+f]";
-    folder_symbol = "[+d]";
-    reveal_symbol = "[↗]";
-    run_ascii = "[>]";
-    draft_ascii = "[D]";
-    render_ascii = "[R]";
     previous_buffer = "Previous buffer";
     next_buffer = "Next buffer";
     pdf_viewer_tab = "PDF viewer";
@@ -482,7 +470,6 @@ interface_texts! {
     snippet_any = "Any context";
     snippet_both = "Text and math";
     snippet_math = "Math";
-    ascii_counts = "[x {errors}  ! {warnings}]";
     integrations = "Integrations";
     ai_assistant = "AI Assistant";
     ai_inline = "Enable Inline Completion";

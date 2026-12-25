@@ -368,7 +368,7 @@ impl Texterm {
     }
 
     /// Onde está o arquivo aberto, do projeto para baixo.
-    fn file_trail(&self) -> Vec<String> {
+    pub(super) fn file_trail(&self) -> Vec<String> {
         let name = |path: &Path| {
             path.file_name()
                 .unwrap_or_default()

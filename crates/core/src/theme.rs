@@ -56,7 +56,9 @@ const COLORS: [[u32; 6]; 16] = [
 /// The themes made for a style of the interface: they always come, as those of Zed. The
 /// six colours of `COLORS`, then the frame and the panels.
 #[rustfmt::skip]
-const OF_STYLES: [(&str, [u32; 8]); 8] = [
+const OF_STYLES: [(&str, [u32; 8]); 10] = [
+    ("Terminal Dark",  [0x14161b, 0xd9dce3, 0x8ccfc7, 0xc3a8f5, 0xabd99a, 0xe8b974, 0x1b1e25, 0x16181e]),
+    ("Terminal Light", [0xf1f1ee, 0x24272c, 0x0b6b66, 0x6b46b5, 0x2f6f2a, 0x8a4b08, 0xe6e6e1, 0xeeeeea]),
     ("Orchard Dark",  [0x1c1c21, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d, 0x26262e, 0x25252c]),
     ("Orchard Light", [0xfdfdff, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400, 0xe9edf6, 0xf4f6fb]),
     ("Studio Dark",   [0x1b1b22, 0xdcdce4, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070, 0x25252e, 0x212129]),
