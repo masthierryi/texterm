@@ -49,7 +49,7 @@ pub fn allow_session() -> Result<(), &'static str> {
     }
 }
 
-fn is_this_computer(address: &str) -> bool {
+pub fn is_this_computer(address: &str) -> bool {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = host.rsplit('@').next().unwrap_or_default();

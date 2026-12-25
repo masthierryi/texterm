@@ -139,6 +139,8 @@ spell_languages = ["pt", "en"]
 zotero_user = ""
 # Mendeley: ID of the application registered by you at dev.mendeley.com. Its secret stays in the keyring of the system
 mendeley_app = ""
+# Where "More templates" looks, only when it is clicked. Empty: nowhere
+template_index = "https://raw.githubusercontent.com/masthierryi/texterm/main/gallery/index.toml"
 editor_font_size = 14.0
 editor_font_family = "JetBrains Mono" # comes with the program; or monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -433,6 +435,7 @@ pub struct Config {
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
     pub mendeley_app: String,
+    pub template_index: String,
     pub editor_font_size: f32,
     pub editor_font_family: String,
     pub bg_color: Option<[u8; 4]>,

@@ -97,4 +97,5 @@ jobs:
       - run: cargo fetch --locked
       - run: python3 tools/notices.py --check
       - run: python3 tools/loc.py --check
+      - run: python3 tools/gallery.py --check
       - run: shellcheck packaging/*.sh packaging/linux/*.sh

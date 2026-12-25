@@ -1,0 +1,45 @@
+% name: Homework
+% about: Problems and solutions, with the course on every page.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,enumitem,fancyhdr}
+
+% What changes from one list to the next.
+\newcommand{\course}{Real Analysis}
+\newcommand{\sheet}{Problem set 1}
+\newcommand{\student}{Your Name}
+
+\pagestyle{fancy}
+\lhead{\course}
+\chead{\sheet}
+\rhead{\student}
+
+\newcounter{problem}
+\newenvironment{problem}
+  {\refstepcounter{problem}\par\medskip\noindent\textbf{Problem \theproblem.}\ \itshape}
+  {\par\smallskip}
+\newenvironment{solution}{\begin{proof}[Solution]}{\end{proof}}
+
+\begin{document}
+
+\begin{problem}
+  Show that $\sqrt{2}$ is irrational.
+\end{problem}
+\begin{solution}
+  Suppose $\sqrt{2} = p/q$ with $p$ and $q$ coprime. Then $p^2 = 2q^2$, so $p = 2r$ and
+  $q^2 = 2r^2$. Both would be even, a contradiction.
+\end{solution}
+
+\begin{problem}
+  Let $a_n = \left(1 + \tfrac{1}{n}\right)^n$. Show that
+  \begin{enumerate}[label=(\alph*), nosep]
+    \item the sequence is increasing;
+    \item it is bounded.
+  \end{enumerate}
+\end{problem}
+\begin{solution}
+  Expand with the binomial theorem and compare term by term.
+\end{solution}
+
+\end{document}

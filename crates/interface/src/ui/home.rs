@@ -22,7 +22,11 @@ use crate::{
     config::Config,
     editor::keymap::Action,
     format::Format,
-    i18n::{Strings, tr},
+    i18n::{Strings, message, tr, tr_message},
+    integrations::{
+        background,
+        gallery::{self, Offer},
+    },
     keybinds::Bindings,
     modules::Module,
     recent::{self, Recent},
@@ -67,6 +71,15 @@ pub struct Home {
     place: PathBuf,
     error: String,
     covers: Covers,
+    more: More,
+}
+
+/// The gallery on the internet, which nobody asked for until the button is clicked.
+#[derive(Default)]
+struct More {
+    offers: Option<Result<Vec<Offer>, String>>,
+    asking: Option<mpsc::Receiver<Result<Vec<Offer>, String>>>,
+    importing: Option<mpsc::Receiver<Result<PathBuf, String>>>,
 }
 
 impl Home {
@@ -83,6 +96,7 @@ impl Home {
             place: documents(),
             error: written.err().map(|e| e.to_string()).unwrap_or_default(),
             covers: Covers::default(),
+            more: More::default(),
         };
         home.name = home.free_name();
         home
@@ -398,8 +412,20 @@ impl Home {
             if let Some(i) = segmented(ui, c, "formats", &names, now, height) {
                 self.format = i.checked_sub(1).map(|i| formats[i]);
             }
-            ui.add_space(12.);
+            ui.add_space(8.);
         }
+        ui.horizontal(|ui| {
+            self.ask_for_more(ui, c);
+            if widgets::tool_text(ui, c, "Open the templates folder").clicked() {
+                let folder = templates::folder();
+                let opened =
+                    std::fs::create_dir_all(&folder).and_then(|()| crate::desktop::open(&folder));
+                if let Err(error) = opened {
+                    self.error = error.to_string();
+                }
+            }
+        });
+        ui.add_space(12.);
         let shown: Vec<usize> = (0..self.templates.len())
             .filter(|i| self.format.is_none_or(|f| self.templates[*i].format == f))
             .collect();
@@ -416,6 +442,7 @@ impl Home {
             .id_salt(("gallery", self.format.map(|f| f as u8)))
             .auto_shrink(false)
             .show(ui, |ui| {
+                self.offers(ui, c);
                 let gap = 14.;
                 ui.spacing_mut().item_spacing = Vec2::splat(gap);
                 let room = ui.available_width() - 10.;
@@ -436,16 +463,82 @@ impl Home {
                         }
                     });
                 }
-                if widgets::tool_text(ui, c, "Open the templates folder").clicked() {
-                    let folder = templates::folder();
-                    let opened = std::fs::create_dir_all(&folder)
-                        .and_then(|()| crate::desktop::open(&folder));
-                    if let Err(error) = opened {
-                        self.error = error.to_string();
-                    }
-                }
             });
         create
+    }
+
+    /// The button that asks the gallery for its list.
+    fn ask_for_more(&mut self, ui: &mut Ui, c: &Config) {
+        let address = c.template_index.trim().to_owned();
+        if address.is_empty() || matches!(self.more.offers, Some(Ok(_))) {
+            return;
+        }
+        if self.more.asking.is_some() {
+            ui.spinner();
+            return;
+        }
+        let host = address.split("://").last().unwrap_or_default();
+        let host = host.split('/').next().unwrap_or_default();
+        let tip = tr("Asks {host} for its list. Nothing else is sent.");
+        let tip = message(tip, "host", host);
+        let button = widgets::tool_text(ui, c, "More templates");
+        if button.on_hover_text(tip).clicked() {
+            let ask = move || gallery::offers(&address);
+            self.more.asking = Some(background(ui.ctx(), ask));
+        }
+    }
+
+    /// One line for each template of the gallery, over the ones of this computer.
+    fn offers(&mut self, ui: &mut Ui, c: &Config) {
+        if let Some(answer) = self.more.asking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.more.asking = None;
+            self.more.offers = Some(answer);
+        }
+        if let Some(done) = self
+            .more
+            .importing
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.more.importing = None;
+            match done {
+                Ok(place) => {
+                    self.templates = Template::all();
+                    let found = self.templates.iter().position(|t| t.path == place);
+                    self.chosen = found.unwrap_or(self.chosen);
+                    self.error.clear();
+                }
+                Err(reason) => self.error = tr_message(&reason),
+            }
+        }
+        let offers = match &self.more.offers {
+            None => return,
+            Some(Err(reason)) => {
+                ui.colored_label(theme::palette(c).error, tr_message(reason));
+                return;
+            }
+            Some(Ok(offers)) => offers,
+        };
+        ui.strong(tr("From the gallery"));
+        if offers.is_empty() {
+            ui.weak(tr("The gallery is empty."));
+        }
+        for offer in offers {
+            ui.horizontal(|ui| {
+                let button = |ui: &mut Ui| widgets::tool_text(ui, c, "Import");
+                let is_free = self.more.importing.is_none();
+                if ui.add_enabled_ui(is_free, button).inner.clicked() {
+                    let (address, offer) = (c.template_index.trim().to_owned(), offer.clone());
+                    let work = move || gallery::import(&address, &offer, &templates::folder());
+                    self.more.importing = Some(background(ui.ctx(), work));
+                }
+                ui.label(tr(&offer.name));
+                ui.add(egui::Label::new(RichText::new(tr(&offer.about)).weak()).truncate());
+            });
+        }
+        ui.add_space(12.);
+        ui.strong(tr("On this computer"));
+        ui.add_space(4.);
     }
 
     fn form(&mut self, ui: &mut Ui, c: &Config) -> bool {
