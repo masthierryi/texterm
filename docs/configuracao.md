@@ -31,6 +31,8 @@ valores de fábrica e mostra a linha errada.
 
 ## Módulos
 
+![Os módulos nas configurações](https://raw.githubusercontent.com/masthierryi/texterm/main/assets/screenshots/modules.png)
+
 **Configurações > Módulos**, ou a tabela `[modules]` de `config.toml`. Um módulo
 desligado não abre tarefas, não ocupa memória e some dos menus; religar é imediato.
 
