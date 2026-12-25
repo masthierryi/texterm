@@ -198,6 +198,7 @@ impl UiStyle for Graphic {
             ("tab_width_ch", Value::Integer(18)),
             ("scrollbar_behavior", Value::String("hover".into())),
             ("scrollbar_width", Value::Float(8.)),
+            ("pdf_bar", Value::String("bottom".into())),
             // Fixo: divisores finos, painéis até a borda e ícones desenhados.
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),

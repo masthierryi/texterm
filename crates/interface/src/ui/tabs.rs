@@ -110,8 +110,12 @@ pub fn strip(
     let line = ui.max_rect().x_range();
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
-    let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-        let height = super::styles::active(config).tab_height(config);
+    let height = super::styles::active(config).tab_height(config);
+    let free = ui.available_rect_before_wrap();
+    let row = free.with_max_y(free.top() + height);
+    let width_left = free.width() - super::window_controls::overlap(ui.ctx(), row, config);
+    let area = egui::ScrollArea::horizontal().id_salt(id);
+    let scroll = area.max_width(width_left).show(ui, |ui| {
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {

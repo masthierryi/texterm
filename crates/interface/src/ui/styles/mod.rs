@@ -10,7 +10,7 @@
 //! fonte no egui, `load` e `commit` leem e gravam as opções de cada estilo.
 use crate::{
     config::{Config, TabSizing},
-    i18n::Strings,
+    i18n::{Strings, tr},
     theme::Palette,
 };
 use egui::{Color32, Painter, Rect, Response, StrokeKind, Ui};
@@ -92,6 +92,7 @@ pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
     TAB_WIDTH,
     select("scrollbar_behavior", &["always", "hover", "hidden"]),
     slider("scrollbar_width", 2., 24., false),
+    select("pdf_bar", &["bottom", "top"]),
 ];
 
 pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
@@ -108,6 +109,7 @@ pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
         "panel_elevation" => &s.panel_elevation,
         "scrollbar_behavior" => &s.scrollbar,
         "scrollbar_width" => &s.scroll_width,
+        "pdf_bar" => tr("PDF viewer controls"),
         _ => "",
     }
 }
@@ -121,6 +123,8 @@ pub fn option_label<'a>(s: &'a Strings, value: &'a str) -> &'a str {
         "always" => &s.always,
         "hover" => &s.hover,
         "hidden" => &s.hidden,
+        "bottom" => tr("Bottom"),
+        "top" => tr("Top"),
         other => other,
     }
 }
@@ -160,6 +164,7 @@ pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
         "panel_elevation" => Float(c.panel_elevation.into()),
         "scrollbar_behavior" => Text(c.scrollbar_mode.clone()),
         "scrollbar_width" => Float(c.scrollbar_width.into()),
+        "pdf_bar" => Text(c.pdf_bar.clone()),
         _ => return None,
     })
 }
@@ -198,6 +203,11 @@ pub fn write(c: &mut Config, key: &str, v: &toml::Value) {
             }
         }
         "scrollbar_width" => c.scrollbar_width = f(2., 24.).unwrap_or(c.scrollbar_width),
+        "pdf_bar" => {
+            if let Some(side @ ("bottom" | "top")) = v.as_str() {
+                c.pdf_bar = side.into();
+            }
+        }
         _ => {}
     }
 }

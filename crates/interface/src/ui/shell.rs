@@ -447,9 +447,10 @@ pub fn pane_title<R>(
 ) -> (Response, R) {
     let height = super::styles::active(c).tab_height(c);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let taken = super::window_controls::overlap(ui.ctx(), row, c);
     let mut inside = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(row.shrink2(vec2(8., 0.)))
+            .max_rect(row.with_max_x(row.right() - taken).shrink2(vec2(8., 0.)))
             .layout(Layout::right_to_left(Align::Center)),
     );
     inside.spacing_mut().item_spacing.x = 1.;

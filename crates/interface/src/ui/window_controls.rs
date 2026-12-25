@@ -31,6 +31,17 @@ pub fn height(c: &Config) -> f32 {
     size(c).y
 }
 
+/// How much of the right of `rect`, a row of buttons, lies under the controls. They show
+/// up under the pointer even when nothing is there, so no button may stay below them.
+pub fn overlap(ctx: &Context, rect: Rect, c: &Config) -> f32 {
+    let area = zone(ctx.viewport_rect(), c);
+    if area.shrink(1.).intersects(rect) {
+        (rect.right() - area.left()).max(0.)
+    } else {
+        0.
+    }
+}
+
 fn zone(rect: Rect, c: &Config) -> Rect {
     let size = vec2(width(c), size(c).y);
     Rect::from_min_size(rect.right_top() - vec2(size.x, 0.), size)

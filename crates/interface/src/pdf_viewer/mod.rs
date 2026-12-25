@@ -1133,13 +1133,20 @@ impl PdfView {
         let below_tabs = bounds.top() > ui.max_rect().top() + 0.5;
         ui.advance_cursor_after_rect(bounds);
         let mut area = bounds;
-        if has_header {
+        let is_on_top = has_header && c.pdf_bar == "top";
+        if is_on_top {
             area.min.y = (area.min.y + style.tab_height(c)).min(area.max.y);
+        } else if has_header {
+            area.max.y = (area.max.y - style.tab_height(c)).max(area.min.y);
         }
         if has_strip {
             area.max.y = (area.max.y - status_height).max(area.min.y);
         }
-        let header = Rect::from_min_max(bounds.min, pos2(bounds.max.x, area.min.y));
+        let header = if is_on_top {
+            bounds.with_max_y(area.min.y)
+        } else {
+            bounds.with_min_y(area.max.y)
+        };
         let response = ui.interact(area, Self::id(), Sense::click_and_drag());
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -1350,12 +1357,13 @@ impl PdfView {
         let base = crate::ui::styles::backdrop::pane_base(c);
         let frame = style.pane_frame(c, theme);
         let radius = frame.map_or(0, |f| f.radius as u8);
-        let top = if below_tabs || has_header { 0 } else { radius };
+        let top = if below_tabs || is_on_top { 0 } else { radius };
+        let bottom = if has_header && !is_on_top { 0 } else { radius };
         let corners = egui::CornerRadius {
             nw: top,
             ne: top,
-            sw: radius,
-            se: radius,
+            sw: bottom,
+            se: bottom,
         };
         if radius > 0 {
             // O fundo exclui este retângulo inteiro. Devolve só os quatro recortes,
@@ -1364,7 +1372,7 @@ impl PdfView {
                 area,
                 radius.into(),
                 base,
-                [top > 0, top > 0, true, true],
+                [top > 0, top > 0, bottom > 0, bottom > 0],
             ));
         }
         let paint_region = |rect: Rect, color: Color32| {
@@ -1578,8 +1586,8 @@ impl PdfView {
         (bounds, event)
     }
 
-    /// Os controles em cima das folhas: as páginas à esquerda, o zoom e a cor à
-    /// direita. O que não cabe some, começando pelo que o menu também tem.
+    /// The controls under the sheets, or over them: the pages on the left, zoom and
+    /// colour on the right. What has no room goes away, first what the menu also has.
     #[expect(clippy::too_many_arguments, reason = "One row of the viewer")]
     fn header(
         &mut self,
@@ -1596,11 +1604,13 @@ impl PdfView {
         let style = crate::ui::styles::active(c);
         let radius = style.pane_frame(c, theme).map_or(0, |f| f.radius as u8);
         let painter = ui.painter_at(rect);
+        let is_on_top = c.pdf_bar == "top";
         let mut corners = egui::CornerRadius::ZERO;
-        if radius > 0 && !below_tabs {
-            (corners.nw, corners.ne) = (radius, radius);
+        if radius > 0 && !(is_on_top && below_tabs) {
+            let cut = [is_on_top, is_on_top, !is_on_top, !is_on_top];
+            let [nw, ne, sw, se] = cut.map(|is_cut| if is_cut { radius } else { 0 });
+            corners = egui::CornerRadius { nw, ne, sw, se };
             let base = crate::ui::styles::backdrop::pane_base(c);
-            let cut = [true, true, false, false];
             painter.add(crate::ui::widgets::corner_masks(
                 rect,
                 radius.into(),
@@ -1609,10 +1619,17 @@ impl PdfView {
             ));
         }
         painter.rect_filled(rect, corners, surface(c, theme.panel));
-        painter.hline(rect.x_range(), rect.bottom() - 0.5, (1., theme.border));
+        let edge = if is_on_top {
+            rect.bottom() - 0.5
+        } else {
+            rect.top() + 0.5
+        };
+        painter.hline(rect.x_range(), edge, (1., theme.border));
         let mut asked = None;
         let has_pages = self.document.is_some();
-        let inside = rect.shrink2(vec2(8., 0.));
+        let mut inside = rect.shrink2(vec2(8., 0.));
+        // With the main bar hidden, the buttons of the window are on this corner.
+        inside.max.x -= crate::ui::window_controls::overlap(ui.ctx(), rect, c);
         let mut row = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inside)

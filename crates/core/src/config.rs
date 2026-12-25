@@ -184,6 +184,7 @@ pdf_canvas_match_theme = true
 pdf_fg_match_theme = false
 pdf_bg_match_theme = false
 pdf_status_mode = "theme"
+pdf_bar = "bottom" # the buttons of the viewer in the graphical styles: bottom or top
 pdf_view_mode = "single"
 synctex_focus_editor = true # after a double click on the PDF
 synctex_focus_pdf = false # after a double click on the text
@@ -459,6 +460,7 @@ pub struct Config {
     pub pdf_fg_match_theme: bool,
     pub pdf_bg_match_theme: bool,
     pub pdf_status_mode: String,
+    pub pdf_bar: String,
     pub pdf_view_mode: String,
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
@@ -707,6 +709,7 @@ impl Config {
             (&mut config.editor_mode, &["standard", "vim"]),
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
             (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
+            (&mut config.pdf_bar, &["bottom", "top"]),
             (&mut config.pdf_view_mode, &["single", "continuous"]),
             (&mut config.pdf_scrollbar, &["hover", "always", "hidden"]),
             (&mut config.equation_alignment, &["center", "left"]),
