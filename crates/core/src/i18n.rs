@@ -1,9 +1,9 @@
-//! Interface texts. English lives in the code; a language file overrides it.
+//! Os textos da interface. O inglês fica no código; um arquivo de idioma o substitui.
 //!
-//! Texts of the menus and settings have a name (`interface_texts!`). Any other
-//! text is its own key: write it in English and show it through `tr`.
-//! Languages in `crates/core/locales` ship with the app, and a file with the
-//! same name in the user's `locales` folder replaces single texts of them.
+//! Os textos dos menus e das configurações têm nome (`interface_texts!`). Qualquer
+//! outro é a própria chave: escreve-se em inglês e mostra-se com `tr`. Os idiomas de
+//! `crates/core/locales` vêm com o programa, e um arquivo de mesmo nome na pasta
+//! `locales` da pessoa troca textos avulsos deles.
 use std::{
     collections::HashMap,
     fs,
@@ -12,7 +12,7 @@ use std::{
 
 use crate::files::folders::config_dir;
 
-/// Declares every text once: its name and its English default.
+/// Declara cada texto uma vez: o nome e o inglês de fábrica.
 macro_rules! interface_texts {
     ($($name:ident = $english:expr;)*) => {
         #[derive(Clone)]
@@ -41,7 +41,7 @@ macro_rules! interface_texts {
 }
 
 impl Strings {
-    /// `auto` follows the system.
+    /// `auto` segue o sistema.
     pub fn load(language: &str) -> Self {
         let language = if language == "auto" {
             system_language()
@@ -69,7 +69,7 @@ impl Strings {
         strings
     }
 
-    /// Makes `tr` answer in the language of these strings.
+    /// Faz `tr` responder no idioma destes textos.
     pub fn activate(&self) {
         *TEXTS.write().unwrap() = Box::leak(Box::new(self.texts.clone()));
     }
@@ -85,7 +85,8 @@ impl Strings {
                 self.texts.extend(texts);
                 continue;
             }
-            // Files written before the rename still call the app termtex.
+            // Arquivos gravados antes da mudança de nome ainda chamam o programa de
+            // termtex.
             if let toml::Value::String(text) = text
                 && !text.contains("termtex")
             {
@@ -95,14 +96,14 @@ impl Strings {
     }
 }
 
-/// Languages shipped with the app: file name, name in the language, texts.
+/// Os idiomas que vêm com o programa: nome do arquivo, nome no próprio idioma, textos.
 const SHIPPED: &[(&str, &str, &str)] = &[(
     "pt-BR",
     "Português (BR)",
     include_str!("../locales/pt-BR.toml"),
 )];
 
-/// The language called by its own name, or its file name.
+/// O idioma chamado pelo próprio nome, ou pelo nome do arquivo.
 pub fn language_name(language: &str) -> &str {
     if language == "en" {
         return "English";
@@ -115,7 +116,7 @@ pub fn shipped_languages() -> impl Iterator<Item = &'static str> {
     std::iter::once("en").chain(SHIPPED.iter().map(|l| l.0))
 }
 
-/// The shipped language of the system, for the first run.
+/// O idioma do sistema entre os que vêm com o programa, para a primeira vez.
 pub fn system_language() -> &'static str {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -155,14 +156,44 @@ type Texts = HashMap<String, String>;
 static TEXTS: LazyLock<RwLock<&'static Texts>> =
     LazyLock::new(|| RwLock::new(Box::leak(Box::default())));
 
-/// The text in the current language, or itself when it has no translation.
+/// O texto no idioma em uso, ou ele mesmo se não tem tradução.
 pub fn tr(english: &str) -> &str {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     texts.get(english).map_or(english, String::as_str)
 }
 
-/// `tr` for messages built with values: `Could not read a.tex` is translated
-/// by the entry `Could not read {}`.
+/// Onde começa a nota de uma linha de ajustes, depois de `# `. Uma opção desligada
+/// (`# nome = "" # nota`) tem dois sinais, e a nota vem no último.
+fn note_at(line: &str) -> Option<usize> {
+    let at = line.rfind(" # ").map(|at| at + 3);
+    at.or_else(|| line.starts_with("# ").then_some(2))
+}
+
+/// Um arquivo de ajustes novo, com os comentários no idioma em uso.
+pub fn tr_comments(text: &str) -> String {
+    let translated = |line: &str| {
+        let (code, note) = line.split_at(note_at(line).unwrap_or(line.len()));
+        format!("{code}{}\n", tr(note))
+    };
+    text.lines().map(translated).collect()
+}
+
+/// As notas sem tradução para o português. Uma linha com `=` é um exemplo.
+#[cfg(any(test, feature = "testing"))]
+pub fn untranslated_comments(text: &str) -> Vec<&str> {
+    let portuguese: toml::Table = SHIPPED[0].2.parse().unwrap();
+    let texts = portuguese["texts"].as_table().unwrap();
+    let notes = text
+        .lines()
+        .filter_map(|line| Some(&line[note_at(line)?..]));
+    let is_example = |note: &str| note.contains(" = ") || note.starts_with(['[', '-']);
+    notes
+        .filter(|note| !is_example(note) && !texts.contains_key(*note))
+        .collect()
+}
+
+/// O `tr` das mensagens montadas com valores: `Could not read a.tex` é traduzida pela
+/// entrada `Could not read {}`.
 pub fn tr_message(english: &str) -> String {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     translate_message(texts, english)
@@ -205,7 +236,7 @@ fn translate_message(texts: &Texts, english: &str) -> String {
     result
 }
 
-/// Keeps a current list of the English texts for translators to copy.
+/// Mantém em dia uma lista dos textos em inglês, para quem traduz copiar.
 fn write_template(directory: &std::path::Path) {
     let english: toml::Table = Strings::ENGLISH
         .iter()
@@ -217,7 +248,7 @@ fn write_template(directory: &std::path::Path) {
     if fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return;
     }
-    // Only a convenience: the app works without it.
+    // É só uma comodidade: o programa funciona sem ela.
     let _ = crate::files::write_data_file(&path, |file| {
         std::io::Write::write_all(file, text.as_bytes())
     });
@@ -244,7 +275,6 @@ interface_texts! {
     save_style = "[Save Customization as New Style...]";
     style_name = "Style name";
     style_tui = "TUI";
-    style_modern = "Modern GUI";
     style_default_font = "Style default ({font})";
     status_standard = "Standard";
     status_vim = "Vim: {mode}";
@@ -302,9 +332,6 @@ interface_texts! {
     backdrop_noise = "Backdrop grain";
     tabs_card = "Tabs";
     equal_width_ch = "Equal width (ch)";
-    f4_action = "F4 when tabs are disabled";
-    f4_toggle_tabs = "Toggle Tabs";
-    f4_nothing = "Nothing";
     per_project_images = "These clipboard image settings are saved per project while a folder is open.";
     appearance_tab = "Appearance";
     compile_tab = "Compilation";
@@ -318,14 +345,7 @@ interface_texts! {
     restore_unsaved = "Restore Unsaved Buffers";
     discard_recovery = "Discard";
     recovery_error = "Could not update recovery snapshots. {error}";
-    git_enabled = "Enable Git integration";
-    pdf_viewer_enabled = "Enable the PDF viewer";
-    fast_mode_enabled = "Enable Fast Mode";
-    module_disabled = "This module is disabled. Enable it in Settings and restart texterm.";
-    restart_required = "Restart required for module loading changes —";
-    restart_now = "Restart Now";
-    later = "Later";
-    restart_error = "Could not restart texterm. {error}";
+    module_disabled = "This part of the program is asleep. Turn it on in Settings, under Modules.";
     tex_distribution = "TeX distribution";
     tex_auto = "Auto";
     tex_miktex = "MiKTeX";
@@ -465,7 +485,6 @@ interface_texts! {
     ascii_counts = "[x {errors}  ! {warnings}]";
     integrations = "Integrations";
     ai_assistant = "AI Assistant";
-    ai_enabled = "Enable AI Assistant";
     ai_inline = "Enable Inline Completion";
     ai_context = "Include active file context (±60 lines around cursor)";
     ai_url = "Base URL";
@@ -485,7 +504,7 @@ interface_texts! {
     ai_prompt = "Ask a question or attach @filename";
     ai_disabled = "Enable AI Assistant in Settings → Integrations to send messages.";
     ai_pending = "Waiting for a response…";
-    ai_tokens = "~{n} tok";
+    ai_tokens = "about {n} tokens";
     ai_truncated = "@{file} truncated to 4,000 characters.";
     ai_file_error = "Cannot attach @{file}. Choose a readable text file within the active project.";
     ai_storage_error = "Could not read or save chat history.";
@@ -514,12 +533,10 @@ interface_texts! {
     git_error = "Git could not complete the operation.";
     git_missing = "Could not start Git. Check that Git is installed and on PATH.";
     git_unreadable = "This snapshot is binary or cannot be read as UTF-8.";
-    git_minus = "−";
     git_file = "[{code}] {path}";
     git_deleted = "This revision deletes the file.";
     git_clean = "No changes";
     git_no_history = "No commits yet";
-    git_close = "×";
     git_detached = "Detached HEAD";
     git_stage_file = "Stage file";
     git_unstage_file = "Unstage file";
@@ -532,7 +549,7 @@ interface_texts! {
     git_lock_error = "Git could not lock the index. Check for another Git operation in progress.";
     git_action_error = "Git {action} failed. Check the repository state and file permissions.";
     ai_privacy = "With active context off, inline completion runs only when requested. A manual request sends the nearby lines and package declarations.";
-    ai_refresh = "Refresh";
+    ai_refresh = "Refresh the list of models";
     ai_quota = "Quota ↗";
     ai_free = "[Free] ({n} req)";
     ai_daily = "({n} req · {tokens} tok today)";
@@ -590,10 +607,6 @@ interface_texts! {
     dismiss_hint = "\u{00d7}";
     diagnostics = "Diagnostics";
     output = "Compiler Output";
-    edit_group = "Formatting & Editing";
-    vim_group = "Vim Motions & Folding";
-    nav_group = "Navigation & Panels";
-    build_group = "Build & PDF Viewer";
     automatic = "Auto";
     tab_key = "Tab";
     motion_label = "Move by character or word";
@@ -613,7 +626,6 @@ interface_texts! {
     cmd_lua = "lualatex -interaction=nonstopmode -synctex=1 %DOC%";
     cmd_biber = "biber %DOC_NO_EXT%";
     cmd_tectonic = "tectonic -X compile %DOC%";
-    key_plus = "+";
     gutter_width = "Line Number Min Width";
     scrollbar = "Editor scrollbar";
     scroll_width = "Scrollbar width";
@@ -659,10 +671,6 @@ interface_texts! {
     always_on_top_indicator = "Always on Top indicator";
     pin_indicator_glow = "Contrast glow / shadow";
     pin_indicator_circle = "Circle";
-    project_tree_side = "Project tree side";
-    pdf_viewer_side = "PDF viewer side";
-    side_left = "Left";
-    side_right = "Right";
     pin_symbol = "↑";
     toggle_render = "Toggle Render";
     action_tip = "{action} ({shortcut})";
@@ -687,7 +695,6 @@ interface_texts! {
     unsaved = "Save or close the affected document first.";
     duplicate_file = "This file is already open in another buffer.";
     project_error = "Project operation failed: {error}";
-    no_folder = "Open a project folder to browse files.";
     apply = "Apply";
     name = "Name";
     quick = "Go to Anything";
@@ -709,7 +716,6 @@ interface_texts! {
     snippet_ref = "Snippets Cheatsheet";
     help_menu = "Help";
     compiler_menu = "Compiler";
-    enable_snippets = "Snippets";
     project = "Project";
     tree = "Project Tree";
     wrap = "Word Wrap";
@@ -872,11 +878,10 @@ interface_texts! {
     dirty_marker = "●";
     help_button = "[?]";
     snippets_help = concat!(
-                "Use snippet trigger \"Description\" flags, then a body and endsnippet. Press Tab to expand a trigger or move to the next stop. ",
-                "Flags include b (line start), i (in-word), w (word boundary), r (regex), and A (automatic).\n",
-                "Combine math(), env('name'), tabular(), and comment() with and, or, not inside a quoted context. ",
-                "Use $1 or ${1:default} for a field. Repeat its number to mirror edits. Shift+Tab goes back, $0 finishes, and ${VISUAL} inserts the selection. In Vim Visual mode, press Tab, type the trigger, then press Tab again. # starts a comment outside a body."
-            );
+        "One table for each format: [tex], [typ] and [md]. In each line, \"on\" is what is typed and \"to\" is what appears: ",
+        "$1 and $2 are the fields that Tab visits, $0 is the end and ${VISUAL} is the selected text. ",
+        "The first lines of the file explain the options.",
+    );
     hints_title = "Getting Started";
     pdf_external = "Open PDF in the system viewer";
     pdf_missing = "File not found on disk";
@@ -896,8 +901,6 @@ interface_texts! {
     disk_changed = "File changed on disk";
     disk_conflict_title = "File changed on disk";
     disk_conflict_body = "Another program changed {file} after you opened it. Saving now would erase that version.";
-    disk_overwrite = "Overwrite the file";
-    disk_use_file = "Load the file (undo restores mine)";
     unsaved_title = "Unsaved changes";
     unsaved_body = "Save changes before continuing?";
     discard = "Discard changes";
@@ -950,7 +953,7 @@ fn shipped_languages_are_complete() {
             .iter()
             .filter_map(|n| n.as_str())
             .collect();
-        // Symbols and abbreviations need no translation.
+        // Símbolos e abreviações não precisam de tradução.
         let is_word = |text: &str| {
             text.split(|c: char| !c.is_alphabetic())
                 .any(|w| w.len() > 3)
@@ -987,6 +990,19 @@ fn shipped_languages_are_complete() {
             assert!(known, "{language} translates {name}, which is gone");
         }
     }
+}
+
+/// Quem abre um arquivo de ajustes lê os comentários no idioma da interface.
+#[test]
+fn settings_files_explain_themselves_in_portuguese() {
+    let recipes = crate::recipes::recipe_template(&crate::recipes::recipe_presets());
+    for file in [crate::config::template(), recipes, crate::theme::template()] {
+        assert_eq!(untranslated_comments(&file), [""; 0]);
+        let table = |text: &str| text.parse::<toml::Table>().unwrap();
+        assert_eq!(table(&file), table(&tr_comments(&file)));
+    }
+    assert_eq!(note_at("a = \"#fff\""), None);
+    assert_eq!(note_at("# a = \"\" # nota 🙂"), Some(11));
 }
 
 #[test]

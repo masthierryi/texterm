@@ -1,4 +1,11 @@
-//! Local, content-addressed project snapshots.
+//! As versões salvas de um projeto, no próprio computador.
+//!
+//! Ideia central: cada conteúdo é guardado uma vez, com o seu SHA-256 por nome, e uma
+//! versão é uma lista de caminhos e resumos. Salvar de novo sem mudar nada não ocupa
+//! nada, e cem versões custam o que mudou entre elas. Um conteúdo é conferido pelo
+//! nome antes de voltar: um disco com defeito não restaura lixo.
+//!
+//! Entra: a pasta do projeto. Sai: versões que se comparam e se restauram.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -10,6 +17,8 @@ use flate2::{Compression, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
+
+use crate::modules::Module;
 
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -24,7 +33,7 @@ pub enum Trigger {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Snapshot {
     pub id: u64,
-    /// Milliseconds since the Unix epoch.
+    /// Milissegundos desde 1970.
     pub timestamp: u64,
     pub trigger: Trigger,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,8 +45,9 @@ pub struct Snapshot {
 use crate::files::sha256_hex;
 
 impl Snapshot {
-    // BTreeMap order, length-prefixed UTF-8 paths and fixed-width hashes of raw bytes.
-    // Deriving this from the manifest works for old snapshots without reading blobs.
+    // Na ordem do BTreeMap, caminhos em UTF-8 com o tamanho na frente e resumos de
+    // largura fixa. Como sai do manifesto, serve às versões antigas sem ler os
+    // conteúdos.
     fn aggregate(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         for (name, hash) in &self.files {
@@ -121,7 +131,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    // Explicitly reopening the same folder also starts a new session.
+    // Reabrir a mesma pasta de propósito também começa uma sessão nova.
     pub fn reset_project(&mut self) {
         self.active = None;
     }
@@ -132,7 +142,7 @@ impl Sessions {
         root: Option<&Path>,
         config: &crate::config::Config,
     ) {
-        let Some(root) = root.filter(|_| config.history_enabled) else {
+        let Some(root) = root.filter(|_| config.has(Module::History)) else {
             self.active = None;
             return;
         };
@@ -197,57 +207,6 @@ impl History {
         Ok(Self { root, dir })
     }
 
-    // Legacy and current histories may both contain snapshots of the same project.
-    pub fn migrate_from(source: &Path, destination: &Path) -> io::Result<()> {
-        if !source.try_exists()? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let legacy = Self {
-                root: PathBuf::new(),
-                dir: entry.path(),
-            };
-            let current = Self {
-                root: PathBuf::new(),
-                dir: destination.join(entry.file_name()),
-            };
-            let _lock = current.writer_lock()?;
-            let mut versions = current.snapshots()?;
-            let incoming = legacy.snapshots()?;
-            crate::files::copy_missing(&legacy.dir.join("blobs"), &current.dir.join("blobs"))?;
-            if versions.is_empty() {
-                current.publish(&incoming)?;
-                continue;
-            }
-            let previous_len = versions.len();
-            for version in incoming {
-                if versions.iter().any(|v| {
-                    v.timestamp == version.timestamp
-                        && v.trigger == version.trigger
-                        && v.label == version.label
-                        && v.pinned == version.pinned
-                        && v.files == version.files
-                }) {
-                    continue;
-                }
-                versions.push(version);
-            }
-            if versions.len() == previous_len {
-                continue;
-            }
-            versions.sort_by_key(|v| v.timestamp);
-            for (i, v) in versions.iter_mut().enumerate() {
-                v.id = i as u64 + 1;
-            }
-            current.publish(&versions)?;
-        }
-        Ok(())
-    }
-
     pub fn snapshots(&self) -> io::Result<Vec<Snapshot>> {
         match File::open(self.dir.join("manifest.json")) {
             Ok(file) => Ok(serde_json::from_reader(io::BufReader::new(file))?),
@@ -279,15 +238,15 @@ impl History {
             true,
             usize::MAX,
         )?;
-        // A previously stored blob may have been damaged since its first capture.
+        // Um conteúdo guardado pode ter se estragado desde a primeira vez.
         for name in saved.files.keys() {
             self.contents(&saved, name)?;
         }
         Ok(())
     }
 
-    /// Keep the ordinary timeline text-only. Preserve assets and sources
-    /// outside its size/type filters alongside the pre-merge snapshot.
+    /// A linha do tempo comum só tem texto. As figuras e o que passa dos filtros de
+    /// tamanho e tipo ficam junto da versão de antes da junção.
     pub fn before_session_merge(&self, originals: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
         let saved = self.snapshot(
             Trigger::PreRestore,
@@ -302,7 +261,7 @@ impl History {
                 }
             } else {
                 self.path(name)?;
-                // A repeated text snapshot may still have different excluded assets.
+                // Uma versão com o mesmo texto ainda pode ter outras figuras de fora.
                 let mut path = extra.join(name);
                 if path.try_exists()? && fs::read(&path)? != *bytes {
                     path = extra.join(sha256_hex(bytes)).join(name);
@@ -339,7 +298,7 @@ impl History {
     fn writer_lock(&self) -> io::Result<File> {
         let blobs = self.dir.join("blobs");
         fs::create_dir_all(&blobs)?;
-        // Serialize writers across windows even when the manifest is replaced.
+        // Uma janela por vez grava, mesmo com o manifesto sendo trocado.
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -507,7 +466,8 @@ impl History {
             }
             changed |= backup.append(&mut manifest, true);
         }
-        // An existing content-addressed blob can be corrupt even after a successful capture.
+        // Um conteúdo que já existe pode estar estragado mesmo depois de gravado com
+        // sucesso.
         for (name, _, _) in &planned {
             for saved in &manifest[disk_index..] {
                 if saved.files.contains_key(*name) {
@@ -575,7 +535,7 @@ impl History {
             false
         });
         self.publish(&manifest)?;
-        // Publish the manifest first, keeping the writer lock through garbage collection.
+        // Publica o manifesto primeiro e mantém a trava até o fim da limpeza.
         let live: HashSet<_> = manifest
             .iter()
             .flat_map(|s| s.files.values().map(String::as_str))
@@ -685,32 +645,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn merges_both_histories_without_losing_labels_or_blobs() {
-        let (tmp, history) = fixture();
-        let legacy = History::in_cache(&history.root, &tmp.path().join("legacy")).unwrap();
-        let file = history.root.join("main.tex");
-        fs::write(&file, "first").unwrap();
-        legacy
-            .snapshot(Trigger::Checkpoint, Some("old".into()), true)
-            .unwrap();
-        fs::write(&file, "second").unwrap();
-        history
-            .snapshot(Trigger::Checkpoint, Some("new".into()), true)
-            .unwrap();
-        for _ in 0..2 {
-            History::migrate_from(legacy.dir.parent().unwrap(), history.dir.parent().unwrap())
-                .unwrap();
-        }
-        let versions = history.snapshots().unwrap();
-        assert_eq!(versions.len(), 2);
-        let old = versions
-            .iter()
-            .find(|v| v.label.as_deref() == Some("old"))
-            .unwrap();
-        assert_eq!(history.contents(old, "main.tex").unwrap(), "first");
-        assert!(old.pinned);
-    }
     #[test]
     fn paths_have_one_app_directory() {
         let (_tmp, h) = fixture();

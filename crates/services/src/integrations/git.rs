@@ -1,3 +1,12 @@
+//! O Git, pelo programa `git` que a pessoa já tem.
+//!
+//! Ideia central: rodar o comando que ela rodaria, com a saída feita para programas
+//! (`--porcelain`), em vez de outra implementação que discorde dele. O trabalho sai da
+//! tela, o estado é relido depois de cada comando, e o que pode perder algo pede
+//! confirmação e guarda antes uma versão do projeto. Um erro é dito sem mostrar o
+//! endereço, que pode ter senha.
+//!
+//! Entra: a pasta e um `Job`. Sai: `Repository`, com o que mudou.
 use super::background;
 use crate::diff::{DiffDocument, Resolution};
 use crate::{
@@ -44,7 +53,8 @@ pub struct Repository {
 }
 pub struct Commit {
     pub hash: String,
-    pub age: String,
+    /// Em segundos desde 1970.
+    pub when: u64,
     pub subject: String,
 }
 #[derive(Default)]
@@ -102,7 +112,7 @@ fn local_minute() -> String {
         fn GetLocalTime(time: *mut SYSTEMTIME);
     }
     let mut time = SYSTEMTIME::default();
-    // SAFETY: GetLocalTime fills one writable SYSTEMTIME synchronously.
+    // SAFETY: GetLocalTime preenche um SYSTEMTIME gravável, na hora.
     unsafe { GetLocalTime(&mut time) };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
@@ -233,7 +243,7 @@ impl Access {
         if let Some(reason) = self.blocked() {
             return Err(reason.into());
         }
-        // Hold the same lock as serve through the entire operation, including network I/O.
+        // Segura a mesma trava de `serve` durante a operação inteira, com a rede.
         let lease = ProjectWriter::acquire(project).map_err(|e| e.to_string())?;
         check_workspace(project)?;
         Ok(lease)
@@ -279,7 +289,8 @@ fn numstat(raw: &str) -> Stats {
         else {
             continue;
         };
-        // With -z, renames have an empty third field, then old and new names.
+        // Com -z, uma troca de nome tem um terceiro campo vazio e depois o nome antigo
+        // e o novo.
         if path.is_empty() {
             let (Some(_), Some(new)) = (rows.next(), rows.next()) else {
                 break;
@@ -480,6 +491,9 @@ impl Runner<'_> {
     fn bytes(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         #[cfg(any(test, feature = "testing"))]
         assert_ne!(args[0], "push", "tests must use the local publish callback");
+        if matches!(args[0], "fetch" | "pull" | "push") {
+            crate::network::allow(args[0])?;
+        }
         let mut command = Command::new("git");
         command
             .current_dir(&self.root)
@@ -500,7 +514,8 @@ impl Runner<'_> {
         if !output.status.success()
             && !(args.contains(&"--no-index") && output.status.code() == Some(1))
         {
-            // Avoid exposing credentials in remote URLs or localized output from hooks.
+            // Evita mostrar credenciais de endereços remotos ou a saída traduzida de
+            // ganchos.
             let error = String::from_utf8_lossy(&output.stderr).to_lowercase();
             if args.first() == Some(&"rev-parse") && error.contains("not a git repository") {
                 return Err(self.s.git_none.clone());
@@ -637,14 +652,14 @@ impl Runner<'_> {
             repo.stats = rows;
         }
         if head {
-            let log = self.run(&["log", "-n", "20", "--pretty=format:%h|%ar|%s"])?;
+            let log = self.run(&["log", "-n", "20", "--pretty=format:%h|%ct|%s"])?;
             repo.history = log
                 .lines()
                 .filter_map(|row| {
                     let mut fields = row.splitn(3, '|');
                     Some(Commit {
                         hash: fields.next()?.into(),
-                        age: fields.next()?.into(),
+                        when: fields.next()?.parse().ok()?,
                         subject: fields.next()?.into(),
                     })
                 })
@@ -663,9 +678,11 @@ impl Runner<'_> {
         let project_dir = project.canonicalize().map_err(|e| e.to_string())?;
         let repo_dir = self.root.canonicalize().map_err(|e| e.to_string())?;
         if project_dir != repo_dir {
-            // The project lease already covers ancestor servers. Also check the worktree's session.
+            // A trava do projeto já cobre os servidores das pastas acima. Confere
+            // também a sessão da árvore de trabalho.
             check_workspace(&self.root)?;
-            // A commit consumes the entire index. Don't publish a sibling project's work.
+            // Um commit leva o índice inteiro. O trabalho de um projeto vizinho não é
+            // publicado junto.
             if matches!(job, Job::Sync(_)) {
                 let prefix = project_dir
                     .strip_prefix(&repo_dir)
@@ -877,7 +894,8 @@ impl Runner<'_> {
         history
             .before_git_sync()
             .map_err(|e| format!("Cannot save the Git Sync recovery checkpoint: {e}"))?;
-        // Only stage paths from the reviewed status, never outputs created during the snapshot.
+        // Só prepara caminhos do estado que foi revisto, nunca o que surgiu durante a
+        // cópia.
         for files in repo.changes.chunks(32) {
             let mut args = vec!["add", "-A", "--"];
             args.extend(files.iter().map(|f| f.path.as_str()));
@@ -918,7 +936,7 @@ impl Runner<'_> {
             &tracking.remote,
             &tracking.branch,
         ])?;
-        // Only merge the branch just fetched, never a stale tracking ref.
+        // Só junta o ramo que acabou de buscar, nunca uma referência antiga dele.
         let fetched = self.run(&["rev-parse", "--verify", "FETCH_HEAD"])?;
         if fetched != self.run(&["rev-parse", "--verify", &tracking.upstream])? {
             return Err(
@@ -993,8 +1011,8 @@ impl Runner<'_> {
             }
         }
         if let Some(e) = unavailable {
-            // A failed read is never evidence of a deletion. Only fall back
-            // to the working file when it has its own conflict skeleton.
+            // Uma leitura que falha nunca prova uma exclusão. Só recorre ao arquivo de
+            // trabalho quando ele tem as próprias marcas de conflito.
             if !listed[1]
                 || !listed[2]
                 || !work.as_deref().is_some_and(|b| {
@@ -1523,7 +1541,7 @@ impl Git {
         self.session_review && !self.busy() && !self.refresh
     }
 
-    /// Wait for the post-shutdown status, never decide from a cached host/copy status.
+    /// Espera o estado de depois do fechamento; nunca decide por um guardado.
     pub fn show_session_review(&mut self, files: Vec<String>) -> bool {
         if self
             .repo

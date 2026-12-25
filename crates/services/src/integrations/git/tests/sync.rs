@@ -87,8 +87,8 @@ impl<'a> Pair<'a> {
             .change(&job, &self.local.root, &Access::default())
     }
     fn sync(&self) -> SyncOutcome {
-        // Test the production refspec without invoking push. Only the test bare
-        // repository reads the outgoing commit, via a local fast-forward fetch.
+        // Testa o refspec de verdade sem chamar push. Só o repositório vazio do teste
+        // lê o commit que sai, com um fetch local.
         let mut sent = false;
         let result = self
             .local

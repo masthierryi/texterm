@@ -1,8 +1,18 @@
+//! Mede e desenha os blocos do modo Fast no meio do texto.
+//!
+//! Ideia central: um cartão ocupa exatamente as linhas do código que desenha, e some
+//! quando o cursor entra nelas; por isso ver e editar são a mesma tela. Só se mede o
+//! que está à vista, e um desenho vale até o bloco, a largura ou o tema mudarem.
+//!
+//! Entra: os blocos e a projeção das linhas. Sai: cartões com altura e formas.
+
 pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
 use super::{
     math::{Formula, MathCache},
-    parser::{ColAlign, InlineSpan, Kind, Parser, TabularRow, inline},
+    parser::{
+        ColAlign, Cut, InlineSpan, Kind, Parser, TabularRow, equation_rows, inline, is_numbered,
+    },
 };
 use crate::{
     editor::{
@@ -36,6 +46,7 @@ struct DrawingKey {
     font: FontId,
     palette: Palette,
     wrap: bool,
+    is_page: bool,
     root: Option<PathBuf>,
     parent: Option<PathBuf>,
 }
@@ -71,15 +82,24 @@ pub struct Style<'a> {
     pub left: [bool; 5],
     pub palette: Palette,
     pub font: FontId,
+    /// A letra do código, que na folha não é a do texto.
+    pub mono: FontId,
     pub strings: &'a Strings,
     pub root: Option<&'a Path>,
     pub parent: Option<PathBuf>,
     pub wrap: bool,
+    /// Sobre folhas, com as quebras de página entre elas.
+    pub is_page: bool,
     pub comment_opacity: f32,
     pub project_revision: u64,
     pub files: &'a [PathBuf],
 }
 impl Preview {
+    /// Só para ler: nenhuma linha mostra o código por estar sob o cursor, e um parágrafo
+    /// é um texto só.
+    pub fn only_read(&mut self) {
+        self.parser.is_reading = true;
+    }
     pub(super) fn snippet(&mut self, text: &str) -> Option<Card> {
         let b = self.parser.parse(&ropey::Rope::from_str(text)).first()?;
         Some(Card {
@@ -114,6 +134,10 @@ impl Preview {
         let selection = b.selected();
         let first = b.rope().char_to_line(selection.start);
         let last = b.rope().char_to_line(selection.end);
+        let (first, last) = match self.parser.is_reading {
+            true => (usize::MAX, usize::MAX),
+            false => (first, last),
+        };
         if let Some(cache) = &self.projection
             && b.same_revision(&cache.source)
             && cache.selected_lines == (first, last)
@@ -144,8 +168,8 @@ impl Preview {
                 continue;
             }
             if start <= last && end >= first {
-                // The projection reserves whole source rows. Keep marks and indentation
-                // from the complete list when exposing just the selected item's rows.
+                // A projeção reserva linhas inteiras do código. As marcas e o recuo vêm da
+                // lista completa ao abrir só as linhas do item escolhido.
                 if let Kind::ListBlock { ordered, items } = &*block.kind {
                     let same_line = &items[items.partition_point(|item| start + item.line < first)
                         ..items.partition_point(|item| start + item.line <= first)];
@@ -176,9 +200,9 @@ impl Preview {
                     let mut row = start;
                     let mut remaining = items.as_slice();
                     while row <= end {
-                        // A multiline item can end on the same physical row as the
-                        // next marker. Consume the entire connected group before
-                        // advancing, so no item is assigned to a later, empty row.
+                        // Um item de várias linhas pode terminar na mesma linha física da
+                        // próxima marca. O grupo ligado é consumido inteiro antes de avançar, e
+                        // nenhum item cai em uma linha vazia mais adiante.
                         let mut through = row;
                         let mut count = 0;
                         for item in remaining {
@@ -264,6 +288,7 @@ impl Preview {
             font: style.font.clone(),
             palette: style.palette,
             wrap: style.wrap,
+            is_page: style.is_page,
             root: style.root.map(Path::to_owned),
             parent: style.parent.clone(),
         };
@@ -285,7 +310,7 @@ impl Preview {
         }
         if arrived {
             for picture in self.images.values_mut() {
-                // A damaged file is shown as a missing one.
+                // Um arquivo com defeito aparece como um que falta.
                 picture.take_if(|p| p.loading.is_none() && p.texture.is_none());
             }
             self.drawings.clear();
@@ -300,14 +325,17 @@ impl Preview {
             images: &mut self.images,
             labels: &self.parser.labels,
             note: 1,
+            next_equation: 1,
             bibliography: &mut self.bibliography,
         };
-        // Retain the current viewport only. Expensive formula meshes have their own LRU.
+        // Guarda só o que está à vista. As fórmulas, que são caras, têm o próprio
+        // cache.
         let mut visible = HashMap::new();
         for card in cards {
             let id = card.start;
             builder.alignment = card.meta.alignment;
             builder.note = card.meta.first_note;
+            builder.next_equation = card.meta.first_equation;
             let (_, _, drawing) = visible.entry(id).or_insert_with(|| {
                 self.drawings
                     .remove(&id)
@@ -325,7 +353,7 @@ impl Preview {
                         )
                     })
             });
-            card.height = if drawing.size.y <= base {
+            card.height = if drawing.size.y <= base && !style.is_page {
                 base
             } else {
                 (drawing.size.y * ppp).ceil() / ppp
@@ -358,6 +386,10 @@ impl Card {
             .iter()
             .find_map(|(range, line)| range.contains(&y).then_some(self.start + line))
     }
+    /// Se aqui uma folha acaba e outra começa.
+    pub fn ends_page(&self) -> bool {
+        matches!(&*self.kind, Kind::Divider(Cut::Page))
+    }
     pub fn width(&self) -> f32 {
         self.drawing.as_ref().map_or(0., |d| d.size.x)
     }
@@ -370,8 +402,8 @@ impl Card {
             Kind::ListingBlock { .. } | Kind::TikzPlaceholder { .. }
         )
     }
-    // Resolve the click against the actual shaped runs, including wrapped
-    // rows and centered captions. Build a map only for pointer interaction.
+    // Resolve o clique contra o texto como foi composto, com linhas quebradas e
+    // legendas centradas. O mapa só é feito quando o ponteiro precisa.
     pub fn accent_target(&self, b: &DocumentBuffer, point: Vec2, height: f32) -> Option<usize> {
         let drawing = self.drawing.as_ref()?;
         if !matches!(
@@ -402,7 +434,7 @@ impl Card {
             let Part::Shape(Shape::Text(run)) = part else {
                 continue;
             };
-            // Synthetic bold draws a second copy one pixel to the right.
+            // O negrito sintético desenha uma segunda cópia um pixel à direita.
             if run.pos != Pos2::ZERO {
                 continue;
             }
@@ -460,7 +492,7 @@ impl Card {
             return;
         }
         let painter = ui.painter().with_clip_rect(clip);
-        // The height map may reserve more rows than the images themselves need.
+        // O mapa de alturas pode reservar mais linhas do que as imagens precisam.
         if self.has_subfigures() {
             painter.rect_stroke(
                 rect,
@@ -565,7 +597,8 @@ impl Drawing {
         self.place(child, x, self.size.y);
     }
     fn bounded_frame(mut self, width: f32, pad: f32, p: Palette, stroke: f32) -> Self {
-        // A single oversized glyph must not push the frame past the viewport.
+        // Uma única letra grande demais não pode empurrar a moldura para fora da
+        // janela.
         self.size.x = self.size.x.min((width - 2. * pad).max(0.));
         self.frame(width, pad, p, stroke)
     }
@@ -594,6 +627,7 @@ struct Builder<'a> {
     ppp: f32,
     labels: &'a HashMap<String, LabelTarget>,
     note: usize,
+    next_equation: usize,
     bibliography: &'a mut HashMap<Vec<String>, Vec<String>>,
     math: &'a mut MathCache,
     images: &'a mut HashMap<String, Option<Picture>>,
@@ -621,7 +655,7 @@ impl Builder<'_> {
         };
         let color = self.style.palette.fg;
         drawing.shape(Shape::galley(Pos2::ZERO, g.clone(), color));
-        // Synthetic weight preserves the configured editor family's cell metrics.
+        // O peso sintético mantém as medidas da família escolhida para o editor.
         if bold {
             drawing.shape(Shape::galley(pos2(1. / self.ppp, 0.), g, color));
         }
@@ -638,7 +672,7 @@ impl Builder<'_> {
     }
     fn fallback(&self, raw: &str) -> Run {
         let mut run = self.text(
-            math_fallback(raw, &self.style.font, self.style.palette),
+            math_fallback(raw, &self.style.mono, self.style.palette),
             false,
         );
         if raw.split('\\').skip(1).any(|tail| {
@@ -768,7 +802,8 @@ impl Builder<'_> {
                     f.underline = Stroke::new(1. / self.ppp, p.accent);
                     if label.is_empty() { url } else { label }
                 }
-                InlineSpan::RawMath(raw) => {
+                // Quem dá uma linha própria à fórmula em destaque é `body`.
+                InlineSpan::RawMath(raw) | InlineSpan::Display(_, raw) => {
                     out.push(self.fallback(raw));
                     continue;
                 }
@@ -839,7 +874,8 @@ impl Builder<'_> {
                 if run.drawing.size.x <= width {
                     out.push(run);
                 } else {
-                    // A long unbroken path or word must not cover an adjacent cell.
+                    // Um caminho ou uma palavra longa sem quebra não pode cobrir a célula
+                    // vizinha.
                     let mut wrapped = LayoutJob::default();
                     wrapped.wrap.max_width = width;
                     wrapped.wrap.break_anywhere = true;
@@ -863,10 +899,21 @@ impl Builder<'_> {
         bold: bool,
         heading: bool,
     ) -> Drawing {
+        self.flow_in(self.style.font.clone(), spans, width, color, bold, heading)
+    }
+    fn flow_in(
+        &mut self,
+        font: FontId,
+        spans: &[InlineSpan],
+        width: f32,
+        color: C,
+        bold: bool,
+        heading: bool,
+    ) -> Drawing {
         let mut runs = vec![];
         self.runs(
             spans,
-            &TextFormat::simple(self.style.font.clone(), color),
+            &TextFormat::simple(font, color),
             bold,
             heading,
             width,
@@ -904,8 +951,8 @@ impl Builder<'_> {
             .iter()
             .find(|r| !r.math)
             .map_or(self.base * 0.8, |r| r.baseline);
-        // A shared baseline gives fractions and scripts room for their actual
-        // ascent and depth. Keep ordinary text at its native baseline in headings.
+        // Uma linha de base comum dá às frações e aos índices o espaço que de fato
+        // ocupam. Nos títulos, o texto comum fica na sua própria linha.
         let baseline = if heading {
             text_baseline
         } else {
@@ -927,8 +974,30 @@ impl Builder<'_> {
         drawing.size.y = drawing.size.y.max(top + height);
     }
 
+    /// Texto corrido, com as fórmulas em destaque em linhas próprias.
     fn body(&mut self, spans: &[InlineSpan], width: f32) -> Drawing {
-        self.flow(spans, width, self.style.palette.fg, false, false)
+        let ink = self.style.palette.fg;
+        let is_display = |span: &InlineSpan| matches!(span, InlineSpan::Display(..));
+        if !spans.iter().any(is_display) {
+            return self.flow(spans, width, ink, false, false);
+        }
+        let mut d = Drawing::default();
+        for part in spans.chunk_by(|a, b| !is_display(a) && !is_display(b)) {
+            let drawing = if let [InlineSpan::Display(env, source)] = part {
+                let next = &mut self.next_equation;
+                let rows = equation_rows(source, env, is_numbered(env), next, &mut HashMap::new());
+                self.equations(env, width, &rows).unwrap_or_else(|| {
+                    let mut job = math_fallback(source, &self.style.mono, self.style.palette);
+                    job.wrap.max_width = width;
+                    self.text(job, false).drawing
+                })
+            } else {
+                self.flow(part, width, ink, false, false)
+            };
+            let gap = if d.size.y > 0. { self.base * 0.25 } else { 0. };
+            d.place(drawing, 0., d.size.y + gap);
+        }
+        d
     }
     fn badge(&self, d: &mut Drawing, label: &str, inner: f32) -> f32 {
         let p = self.style.palette;
@@ -1006,6 +1075,14 @@ impl Builder<'_> {
                     }
                 }
             }
+            // Na folha, um título se conhece pelo tamanho.
+            Kind::Section { level, title, .. } if self.style.is_page => {
+                let grown = [1.7, 1.7, 1.4, 1.2, 1.][usize::from(*level).min(4)];
+                let mut font = self.style.font.clone();
+                font.size = (font.size * grown).round();
+                d.place(self.flow_in(font, title, width, p.fg, true, false), 0., 0.);
+                d.size.y += self.base * 0.3;
+            }
             Kind::Section { level, title, .. } => {
                 let prefix = match level {
                     0 | 1 => &s.part_prefix,
@@ -1018,6 +1095,11 @@ impl Builder<'_> {
                 d.place(mark, 0., 0.);
                 d.place(self.flow(title, f32::INFINITY, p.accent, true, true), x, 0.);
                 d.size.y = self.base;
+            }
+            Kind::TextParagraph { spans }
+                if self.style.is_page && matches!(spans.as_slice(), [InlineSpan::Marker]) =>
+            {
+                d.size = vec2(1., px);
             }
             Kind::TextParagraph { spans } if matches!(spans.as_slice(), [InlineSpan::Marker]) => {
                 let radius = self.style.font.size * 0.15;
@@ -1051,7 +1133,7 @@ impl Builder<'_> {
                 } else {
                     &meta.equation_source
                 };
-                let mut job = math_fallback(raw, &self.style.font, p);
+                let mut job = math_fallback(raw, &self.style.mono, p);
                 if self.style.wrap {
                     job.wrap.max_width = width;
                 }
@@ -1088,8 +1170,8 @@ impl Builder<'_> {
                 }
             }
             Kind::TikzPlaceholder { caption } => {
-                // Reduce padding on short environments before growing them
-                // to accommodate a wrapped caption or oversized glyph.
+                // Em um ambiente curto, diminui a folga antes de crescer para caber uma legenda
+                // quebrada ou uma letra grande.
                 let pad = pad.min(((span - 3. * self.base - 4.) * 0.5).max(px));
                 let inner = (width - 2. * pad).max(1.);
                 let badge_width = self.badge(&mut d, "TikZ", inner);
@@ -1149,7 +1231,7 @@ impl Builder<'_> {
                     let x = (indent - n.size.x - 12.).max(0.);
                     d.place(n, x, y);
                     let mut job = code_job(line, self.style);
-                    // A listing is a bounded card even when prose wrapping is off.
+                    // Uma listagem é um cartão com limite mesmo quando o texto não quebra.
                     job.wrap.max_width = (inner - indent).max(1.);
                     job.wrap.break_anywhere = true;
                     d.place(self.text(job, false).drawing, indent, y);
@@ -1310,7 +1392,7 @@ fn code_job(code: &str, style: &Style) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut prev = 0;
     let fmt = |color| TextFormat {
-        font_id: style.font.clone(),
+        font_id: style.mono.clone(),
         color,
         ..Default::default()
     };
@@ -1327,7 +1409,7 @@ fn code_job(code: &str, style: &Style) -> LayoutJob {
     job.append(&code[prev..], 0., fmt(p.fg));
     job
 }
-/// A figure. Its size is known at once; its pixels are decoded in the background.
+/// Uma figura. O tamanho se sabe na hora; os pontos são decodificados fora da tela.
 struct Picture {
     size: Vec2,
     name: String,
@@ -1358,7 +1440,7 @@ impl Picture {
         })
     }
 
-    /// Takes the decoded pixels. Returns whether decoding ended.
+    /// Recebe os pontos decodificados. Devolve se a decodificação acabou.
     fn receive(&mut self, ctx: &egui::Context) -> bool {
         match self.loading.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(image)) => {
@@ -1418,7 +1500,7 @@ mod tests {
         };
         assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
         assert_eq!(cards("a.typ"), []);
-        // The same text as LaTeX has other blocks.
+        // O mesmo texto em LaTeX tem outros blocos.
         assert_eq!(cards("a.tex"), [(0, 0), (2, 2), (3, 3), (5, 7)]);
         assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
     }
@@ -1489,16 +1571,18 @@ mod tests {
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut builder = Builder {
                 alignment: None, ui, style: &style, base: 16., ppp: 2.,
                 math: &mut MathCache::default(), images: &mut HashMap::new(),
-                labels: &HashMap::new(), note: 1, bibliography: &mut HashMap::new(),
+                labels: &HashMap::new(), note: 1, next_equation: 1, bibliography: &mut HashMap::new(),
             };
 let literal=r"\vspace{99em}";
 let loose=builder.body(&super::super::parser::inline(literal),300.);
@@ -1534,7 +1618,7 @@ let raw = r"$\frac{1}{";
             "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ncontinued \\item two\r\n\\end{itemize}",
         ] {
             let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
-            // With row 0 active the former loop emitted 1..=2 then 3..=2.
+            // Com a linha 0 ativa, o laço antigo emitia 1..=2 e depois 3..=2.
             for pos in 0..=b.len() {
                 b.move_to(pos, false);
                 let mut view = Projection::new(&mut b);
@@ -1544,7 +1628,7 @@ let raw = r"$\frac{1}{";
                 for c in cards.iter() {
                     let start = view.display_line(c.start);
                     let end = view.display_line(c.end);
-                    map.set(end, map.block_line(end, start, end, 54.));
+                    map.set(end, map.block_line(end, start, end, 54., false));
                     assert!(start <= end);
                     assert!(!(c.start..=c.end).contains(&b.line()));
                 }
@@ -1642,10 +1726,12 @@ after child
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         egui::Context::default().run_ui(Default::default(), |ui| {
             let width = 210.;
@@ -1720,10 +1806,12 @@ next",
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &strings,
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut view = Projection::new(&mut b);
@@ -1795,10 +1883,12 @@ next",
             files: &[],
             palette: crate::theme::palette(&Default::default()),
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             strings: &Strings::default(),
             root: None,
             parent: None,
             wrap: false,
+            is_page: false,
         };
         ctx.run_ui(Default::default(),|ui|{
             preview.measure(ui,&mut cards,&style,780.,18.);
@@ -1842,11 +1932,13 @@ next",
         let style = Style {
             left: [false; 5],
             font: FontId::monospace(14.),
+            mono: FontId::monospace(14.),
             palette: crate::theme::palette(&Default::default()),
             strings: &Strings::default(),
             root: Some(root.path()),
             parent: None,
             wrap: false,
+            is_page: false,
             comment_opacity: 0.45,
             project_revision: 0,
             files: &[],
@@ -1922,10 +2014,12 @@ fn pictures_are_decoded_in_the_background() {
         files: &[],
         palette: crate::theme::palette(&Default::default()),
         font: FontId::monospace(14.),
+        mono: FontId::monospace(14.),
         strings: &strings,
         root: Some(folder.path()),
         parent: None,
         wrap: false,
+        is_page: false,
     };
     let ctx = egui::Context::default();
     assert!(Picture::open(&ctx, &style, "../maçã.png").is_none());

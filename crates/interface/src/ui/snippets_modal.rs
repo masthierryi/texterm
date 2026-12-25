@@ -1,3 +1,7 @@
+//! A folha dos snippets.
+//!
+//! Ideia central: os que valem para o formato do documento aberto, lidos do arquivo da
+//! pessoa, com o que cada um escreve. Entra: a loja de snippets. Sai: a página.
 use super::help_modals::{columns, is_wanted, query, render_cheatsheet_card, render_key_pill};
 use crate::{
     i18n::{Strings, tr},
@@ -80,7 +84,7 @@ pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
     });
 }
 
-/// `[x2] → x_2`, and what it is.
+/// `[x2] → x_2`, e o que é.
 fn row(ui: &mut Ui, s: &Strings, entry: &Reference<'_>) {
     let line = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.;

@@ -1,3 +1,9 @@
+//! O programa: junta o texto, a compilação, o PDF e as janelas.
+//!
+//! Ideia central: `Texterm` é dono de todo o estado, e cada quadro é o mesmo passeio:
+//! receber o que chegou dos canais, ler as teclas, desenhar, cumprir o que foi pedido.
+//! Nenhuma tela muda outra; ela devolve uma ação, e quem a cumpre está em um dos
+//! arquivos de `src/app/`, um por assunto.
 mod bars;
 mod build;
 mod dialogs;
@@ -9,6 +15,7 @@ mod ghost;
 mod input;
 mod jumps;
 mod layout;
+mod page_view;
 mod pdf_view;
 mod pdf_window;
 mod project_actions;
@@ -25,6 +32,7 @@ mod window;
 mod windows;
 
 use crate::i18n::tr;
+use crate::modules::Module;
 use crate::snippets::store::SnippetStore as Snippets;
 use crate::{
     compiler::runner,
@@ -35,12 +43,10 @@ use crate::{
     ui::{
         self,
         project_tree::{Request, Tree},
-        split::{Divider, Drag, Pane},
+        split::{Divider, Drag},
     },
 };
 use crate::{keybinds::PdfAction, pdf_viewer::PdfView};
-use bars::set_status_visibility;
-use documents::ensure_file;
 use egui::{
     Align, Context, CursorIcon, Event, FontFamily, FontId, Frame as UiFrame, Id, Key, Layout,
     Margin, PointerButton, Pos2, Rect, ResizeDirection, RichText, Ui, ViewportCommand, pos2,
@@ -78,14 +84,14 @@ enum Pending {
     Open,
     CloseBuffer,
     Quit,
-    Restart,
 }
 struct PendingSave {
     path: PathBuf,
     rope: ropey::Rope,
+    since: std::time::Instant,
     result: Receiver<std::io::Result<crate::files::StagedDocument>>,
 }
-/// A save stopped because another program changed the file.
+/// Um salvamento que parou porque outro programa mudou o arquivo.
 struct DiskConflict {
     path: PathBuf,
     overwrite: bool,
@@ -102,7 +108,6 @@ struct Build {
 pub struct Texterm {
     invite_visible: bool,
     config: Config,
-    loaded: config::Modules,
     pub recovery: Option<crate::recovery::Recovery>,
     strings: Strings,
     watch: Option<ConfigWatch>,
@@ -112,25 +117,39 @@ pub struct Texterm {
     analyzer: crate::editor::linter::Analyzer,
     live: crate::compiler::diagnostics::Live,
     find: Option<crate::ui::Find>,
+    /// O que a última busca procurava, para Ctrl+F3.
+    last_find: String,
+    /// Os arquivos das abas fechadas, a última no fim.
+    closed: Vec<PathBuf>,
     standard: StandardKeyHandler,
     vim: VimKeyHandler,
     snippets: Snippets,
     image_conflict: Option<crate::editor::clipboard_image::Conflict>,
     disk_conflict: Option<DiskConflict>,
-    /// The text that could not be saved by itself, not to insist on it.
+    /// O texto que não pôde ser salvo sozinho, para não insistir nele.
     unsaved: Option<(PathBuf, ropey::Rope)>,
     figure: Option<crate::snippets::engine::Figure>,
     tabstops: Option<Tabstops>,
     notices: Option<String>,
     build_status: Option<String>,
-    problems_before_status_hide: Option<bool>,
+    /// O que F1 a F4 escondem agora; não é gravado.
+    hidden: Vec<crate::panels::Hide>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
+    /// Quando o último arquivo foi salvo, para o Typst que fica aberto.
+    queued_since: Option<std::time::Instant>,
+    typst: Option<runner::typst_live::Live>,
     build: Option<Build>,
     revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
+    /// O mapa da última compilação, sendo lido.
+    index_loading: Option<(
+        PathBuf,
+        Receiver<io::Result<crate::compiler::synctex::Index>>,
+    )>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
-    hints: bool,
+    /// A tela inicial, quando está por cima do documento.
+    home: Option<ui::home::Home>,
     first_launch: bool,
     menu_tip_until: Option<f64>,
     about_logo: egui::TextureHandle,
@@ -146,6 +165,7 @@ pub struct Texterm {
     last_viewport: egui::Vec2,
     live_strip: crate::preview::strip::Strip,
     fast_preview: Option<crate::preview::renderer::Preview>,
+    page: page_view::Page,
     layout_cache: highlight::Viewport,
     caret_steady_until: f64,
     last_backdrop: Option<config::WindowBackdrop>,
@@ -164,7 +184,7 @@ pub struct Texterm {
     themes: Option<ui::themes::Selector>,
     tools: tools::Tools,
     session_chat: ui::collaboration::Chat,
-    /// Asked in the settings, which close when the server is ready.
+    /// Pedido nas configurações, que fecham quando o servidor está pronto.
     server_starting: bool,
     rows: Option<rows::Rows>,
     row_goal: Option<f32>,
@@ -175,14 +195,14 @@ pub struct Texterm {
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
     issues_revision: (u64, u64),
-    /// Where the compiler part of `issues` begins.
+    /// Onde começa a parte do compilador em `issues`.
     first_compiler_issue: usize,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
     saving: Vec<PendingSave>,
     focus_away: bool,
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
-    /// Holds `pdf` and `viewer` between two frames of the editor.
+    /// Guarda `pdf` e `viewer` entre dois quadros do editor.
     pdf_window: pdf_window::PdfWindow,
     restore_pdf_focus: bool,
     pdf: Option<PdfView>,
@@ -192,7 +212,7 @@ pub struct Texterm {
     settings: Option<Config>,
     settings_models: ui::widgets::Models,
     collaboration: crate::ui::collaboration::Collaboration,
-    settings_tab: usize,
+    settings_tab: ui::settings_modal::Tab,
     recipe_watch: Option<FileWatch>,
     secondary_resize: Option<ResizeDrag>,
     resize_commit: Option<(egui::Vec2, std::time::Instant)>,
@@ -213,9 +233,10 @@ pub struct Texterm {
     focus_editor: bool,
     last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
-    /// The word or line a double or triple click began on; `true` for a line.
+    /// A palavra ou linha em que começou um duplo ou triplo clique; `true` para uma
+    /// linha.
     drag_unit: Option<(std::ops::Range<usize>, bool)>,
-    /// When and where the last click was, and how many in a row.
+    /// Quando e onde foi o último clique, e quantos seguidos.
     clicks: (f64, Pos2, u8),
     reveal_cursor: bool,
     scroll_rows: i32,
@@ -224,12 +245,18 @@ pub struct Texterm {
     cheatsheet: Action,
 }
 
+/// O que o arquivo de atalhos tem de errado, para quem o escreveu.
+fn shortcut_problems(keys: &Bindings) -> Option<String> {
+    let title = tr("Conflicts in keybinds.toml:");
+    (!keys.problems.is_empty()).then(|| format!("{title}\n{}", keys.problems.join("\n")))
+}
+
 impl Texterm {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         mut config: Config,
         strings: Strings,
-        config_error: Option<String>,
+        notice: Option<String>,
         first_launch: bool,
     ) -> Self {
         #[cfg(windows)]
@@ -237,24 +264,24 @@ impl Texterm {
         let ctx = &context.egui_ctx;
         ctx.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(ctx);
+        ctx.add_plugin(crate::emoji::Emoji::default());
         let watch = ConfigWatch::new(ctx.clone());
-        let notices = config_error
-            .map(|error| message(&strings.config_error, "error", &error))
-            .or_else(|| {
-                watch
-                    .as_ref()
-                    .err()
-                    .map(|error| message(&strings.watch_error, "error", &error.to_string()))
-            });
+        let notices = notice.or_else(|| {
+            watch
+                .as_ref()
+                .err()
+                .map(|error| message(&strings.watch_error, "error", &error.to_string()))
+        });
         apply_window_level(ctx, config.always_on_top);
         if !cfg!(test) {
             ui::styles::refresh();
-            // Style options live in styles/<id>.toml; the first start migrates config values.
+            // As opções de estilo ficam em styles/<id>.toml; na primeira vez, os
+            // valores vêm da configuração.
             ui::styles::load(&mut config, true);
         }
         ui::styles::backdrop::preload(ctx);
         ui::styles::backdrop::attach(context, &config);
-        let recipe_watch = FileWatch::file(&config::recipes_path(), ctx.clone());
+        let recipe_watch = FileWatch::file(&crate::recipes::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {
             recipe_watch
                 .as_ref()
@@ -269,8 +296,7 @@ impl Texterm {
                 .map(|e| message(&strings.watch_error, "error", &e.to_string()))
         });
         let theme_watch = FileWatch::file(&crate::theme::path(), ctx.clone());
-        let loaded = ensure_file(&crate::theme::path(), &crate::theme::template())
-            .and_then(|_| crate::theme::reload());
+        let loaded = crate::theme::reload();
         let notices = notices
             .or_else(|| {
                 loaded
@@ -292,32 +318,35 @@ impl Texterm {
                 .map(|e| message(&strings.keys_error, "error", &e.to_string()))
         });
         let bindings = keys.unwrap_or_else(|_| Bindings::parse("").unwrap());
+        let notices = notices.or_else(|| shortcut_problems(&bindings));
         let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
-        config.inline_preview &= config.fast_mode_enabled;
-        let hints = config.show_hints_on_startup;
-        if hints && !first_launch {
-            ui::welcome::set_compact(ctx, true);
-        }
+        config.inline_preview &= config.has(Module::Fast);
+        let home = config.show_hints_on_startup.then(|| {
+            ui::home::Home::new(if first_launch {
+                ui::home::Page::Start
+            } else {
+                ui::home::Page::Projects
+            })
+        });
         let snippets = if cfg!(test) {
-            Ok(Snippets::parse(crate::snippets::store::DEFAULT))
+            Ok(Snippets::shipped())
         } else {
-            Snippets::open(
-                &crate::files::folders::config_dir().join("snippets"),
-                ctx.clone(),
-            )
+            Snippets::open(&crate::snippets::store::path(), ctx.clone())
         };
         let notices = notices.or_else(|| {
-            snippets
-                .as_ref()
-                .err()
-                .map(|err| message(&strings.watch_error, "error", &err.to_string()))
+            snippets.as_ref().err().map(|err| {
+                message(
+                    tr("The snippets could not be read. {error}"),
+                    "error",
+                    &err.to_string(),
+                )
+            })
         });
         Self {
-            loaded: config.modules(),
-            git: config.modules().git.then(Default::default),
-            chat: config.ai_enabled.then(Default::default),
-            copilot: config.ai_enabled.then(Default::default),
-            pdf: config.pdf_viewer_enabled.then(Default::default),
+            git: config.has(Module::Git).then(Default::default),
+            chat: config.has(Module::Ai).then(Default::default),
+            copilot: config.has(Module::Ai).then(Default::default),
+            pdf: config.has(Module::Pdf).then(Default::default),
             recovery: None,
             config,
             strings,
@@ -329,8 +358,10 @@ impl Texterm {
             analyzer: Default::default(),
             live: Default::default(),
             find: None,
+            last_find: String::new(),
+            closed: vec![],
             vim: VimKeyHandler::default(),
-            snippets: snippets.unwrap_or_else(|_| Snippets::parse(crate::snippets::store::DEFAULT)),
+            snippets: snippets.unwrap_or_else(|_| Snippets::shipped()),
             image_conflict: None,
             disk_conflict: None,
             unsaved: None,
@@ -338,14 +369,18 @@ impl Texterm {
             tabstops: None,
             notices,
             build_status: None,
-            problems_before_status_hide: None,
+            hidden: vec![],
             queued_compile: None,
+            queued_since: None,
+            typst: None,
             build: None,
             revision: None,
             jumps: Default::default(),
             sync_index: None,
+            index_loading: None,
             sync_highlight: None,
-            hints,
+            focus_editor: home.is_none(),
+            home,
             first_launch,
             menu_tip_until: None,
             about_logo: ui::help_modals::load_logo(ctx),
@@ -358,6 +393,7 @@ impl Texterm {
             last_viewport: egui::Vec2::ZERO,
             live_strip: Default::default(),
             fast_preview: Default::default(),
+            page: Default::default(),
             layout_cache: Default::default(),
             caret_steady_until: 0.,
             last_backdrop: None,
@@ -401,7 +437,7 @@ impl Texterm {
             settings_models: Default::default(),
             invite_visible: false,
             collaboration: crate::ui::collaboration::Collaboration::startup(),
-            settings_tab: 0,
+            settings_tab: Default::default(),
             recipe_watch: recipe_watch.ok(),
             secondary_resize: None,
             resize_commit: None,
@@ -419,7 +455,6 @@ impl Texterm {
             quit_notice: None,
             discard_on_stop: false,
             recovered_project: None,
-            focus_editor: !hints,
             last_field: None,
             selection_drag: None,
             drag_unit: None,
@@ -436,8 +471,8 @@ impl Texterm {
         &self.buffers[self.active]
     }
 
-    // The document is itself a TextEdit with a custom keymap. All other
-    // TextEdits own their input, including fields created by egui controls.
+    // O documento é ele mesmo um TextEdit com um teclado próprio. Todos os outros são
+    // donos do que se digita neles, inclusive os campos que o egui cria.
     fn field_focused(&self, ctx: &Context) -> bool {
         !ctx.memory(|m| m.has_focus(self.editor_id())) && ctx.text_edit_focused()
     }
@@ -484,15 +519,14 @@ impl eframe::App for Texterm {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        input.events.extend(crate::keys::held());
         self.drop_shortcut_letters(&mut input.events);
         if self.pdf_window.input(ctx, input) {
             return;
         }
         #[cfg(windows)]
-        {
-            WINDOW_SCALE.set(ctx.pixels_per_point());
-            CLIPBOARD_KEYS.with_borrow_mut(|events| input.events.append(events));
-        }
+        WINDOW_SCALE.set(ctx.pixels_per_point());
+        let seen = self.seen_config();
         let rect = input.screen_rect.unwrap_or_else(|| ctx.viewport_rect());
         let viewport = input.viewport();
         let outer = viewport.outer_rect.or(viewport.inner_rect).unwrap_or(rect);
@@ -588,7 +622,7 @@ impl eframe::App for Texterm {
             } else if let Some((direction, _)) = resize_zone(rect, *pos) {
                 Some(ViewportCommand::BeginResize(direction))
             } else {
-                let hit = ui::window_controls::hit(rect, *pos, &self.config);
+                let hit = ui::window_controls::hit(rect, *pos, &seen);
                 if let Some(index) = hit
                     && !ui::window_controls::click_ready(ctx, index)
                 {
@@ -631,26 +665,28 @@ impl eframe::App for Texterm {
 impl Texterm {
     fn frame(&mut self, ui: &mut Ui, ctx: &Context) {
         let ctx = ctx.clone();
-        crate::format::set_modules(&self.config);
+        crate::modules::publish(self.config.modules);
+        let c = &self.config;
+        crate::network::publish(c.offline, c.offline_blocks_session);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
             return;
         }
         self.poll_files(&ctx);
-        self.check_build();
+        self.check_build(&ctx);
         crate::theme::set_system_light(ctx.system_theme() == Some(egui::Theme::Light));
         crate::ui::styles::apply(
             &ctx,
             self.settings.as_ref().unwrap_or(&self.config),
             self.ui_font.clone(),
         );
-        // Keep popup backgrounds opaque throughout the first visible frame.
+        // O fundo de um menu fica opaco desde o primeiro quadro em que aparece.
         let animation_time = ctx.global_style().animation_time;
         ctx.global_style_mut(|style| style.animation_time = 0.);
         ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         self.poll_services(&ctx);
-        // The editor takes Escape for itself, so menus are closed first.
+        // O editor toma o Escape para si, então os menus são fechados antes.
         if self.menu_expanded || egui::Popup::is_any_open(&ctx) {
             let is_escape = ctx.input_mut(|i| i.consume_key(Default::default(), Key::Escape));
             if is_escape {
@@ -683,6 +719,7 @@ impl Texterm {
             self.versions = None;
         }
         self.poll_session(&ctx);
+        self.home_page(&ctx);
         self.dialogs(&ctx);
         self.last_field = ctx
             .memory(|m| m.focused())
@@ -695,15 +732,14 @@ impl Texterm {
         }
         self.sync_history(&ctx);
         self.track_edits(&ctx);
-        #[cfg(windows)]
-        TREE_FOCUSED
+        crate::keys::TREE_FOCUSED
             .set(self.config.show_project_tree && ctx.memory(|m| m.has_focus(Tree::focus_id())));
         self.poll_compile(&ctx, std::time::Instant::now());
     }
 }
 
 impl Texterm {
-    /// Takes in what other programs changed on disk.
+    /// Recebe o que outros programas mudaram no disco.
     fn poll_files(&mut self, ctx: &Context) {
         self.reload(ctx);
         let revision = self.project.revision;
@@ -726,7 +762,7 @@ impl Texterm {
         }
     }
 
-    /// Takes in what Git, the AI and the reviews finished.
+    /// Recebe o que o Git, a IA e os comentários terminaram.
     fn poll_services(&mut self, ctx: &Context) {
         if !self.config.show_project_tree {
             self.tree.edit = None;
@@ -735,9 +771,7 @@ impl Texterm {
             self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
         }
         let main = self.build_path();
-        if let Some(git) = &mut self.git
-            && self.config.modules().git
-        {
+        if let Some(git) = &mut self.git {
             git.poll(
                 ctx,
                 &self.strings,
@@ -775,7 +809,7 @@ impl Texterm {
         }
     }
 
-    /// Looks for problems and suggestions after an edit.
+    /// Procura problemas e sugestões depois de uma edição.
     fn analyze(&mut self, ctx: &Context) {
         if !self.inline_ready(ctx) {
             if let Some(copilot) = &mut self.copilot {
@@ -791,18 +825,22 @@ impl Texterm {
                 self.build_status = Some(trouble.text);
             }
         }
-        self.analyzer
-            .update(ctx, &self.buffers[self.active], &self.strings);
+        if self.config.has(Module::Linter) {
+            self.analyzer
+                .update(ctx, &self.buffers[self.active], &self.strings);
+        }
         self.spelling
             .update(ctx, &self.config, &self.buffers[self.active]);
-        self.live.update(
-            ctx,
-            self.build_path().as_deref(),
-            self.project.project_root.as_deref(),
-            &self.buffers,
-            self.active,
-            &self.strings,
-        );
+        if self.config.has(Module::Linter) {
+            self.live.update(
+                ctx,
+                self.build_path().as_deref(),
+                self.project.project_root.as_deref(),
+                &self.buffers,
+                self.active,
+                &self.strings,
+            );
+        }
         self.collect_issues();
     }
 

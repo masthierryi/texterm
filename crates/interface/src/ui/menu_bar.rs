@@ -1,8 +1,13 @@
-use super::widgets::{row, row_width};
+//! O menu do programa.
+//!
+//! Ideia central: o menu é uma tabela de `Action`; o nome, o ícone, o atalho e se está
+//! disponível vêm da própria ação, e o que é de um módulo que dorme não aparece. Entra:
+//! a configuração e o formato do documento. Sai: a ação escolhida.
+use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
 use crate::{
-    config::Config,
+    config::{Config, PageView},
     editor::keymap::{
         Action::{self, *},
         Tool,
@@ -10,6 +15,7 @@ use crate::{
     format::Format,
     i18n::Strings,
     keybinds::Bindings,
+    modules::Module,
 };
 use egui::Ui;
 #[derive(Clone, Copy)]
@@ -25,9 +31,51 @@ pub enum ToolAction {
     Context,
 }
 
+/// O ícone de uma ação nos menus. As que ligam e desligam algo não têm: a
+/// coluna é da marca.
+pub fn icon_of(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Open => "file",
+        Folder => "folder",
+        Action::NewProject | New => "plus",
+        Save => "save",
+        SaveAs => "copy",
+        SaveVersion => "reference",
+        VersionHistory => "history",
+        Settings => "settings",
+        Keybinds => "keyboard",
+        Themes | ChooseTheme => "palette",
+        Recipes => "sliders",
+        Snippets => "code",
+        Dictionary => "spelling",
+        Quit => "exit",
+        Undo => "undo",
+        Redo => "redo",
+        Bold => "bold",
+        Italic => "italic",
+        PasteImage => "image",
+        Action::Tool(Tool::Symbols) => "symbols",
+        Action::Tool(Tool::Equation) => "equation",
+        Action::Tool(Tool::Table) => "table",
+        Action::Tool(Tool::References) => "reference",
+        Compile => "play",
+        DraftRun => "draft",
+        CleanAuxRebuild => "restart",
+        CleanBuild => "trash",
+        PdfWindow => "external",
+        GettingStarted | Guide => "book",
+        KeyRef | SnippetRef | PdfRef | Cheatsheets => "list",
+        About => "info",
+        Git => "branch",
+        Ai => "ai",
+        Palette | Quick => "search",
+        _ => return None,
+    })
+}
+
 const OPEN_FIRST: &str = "open_first_menu";
 
-/// The next frame that shows the menu opens its first group.
+/// O próximo quadro que mostrar o menu abre o primeiro grupo dele.
 pub fn open_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(OPEN_FIRST.into(), true));
 }
@@ -65,7 +113,6 @@ pub fn show(
     s: &Strings,
     c: &Config,
     keys: &Bindings,
-    loaded: crate::config::Modules,
     sync_block: Option<&str>,
     running: bool,
     pdf: bool,
@@ -76,14 +123,14 @@ pub fn show(
     let mut session = None;
     let mut chosen = None;
     let mut open = false;
-    let groups: [(&str, &[&[Action]]); 7] = [
+    let all: [(&str, &[&[Action]]); 7] = [
         (
             &s.file_menu,
             &[
-                &[Open, Folder, Action::Tool(Tool::Templates)],
+                &[Open, Folder, Action::NewProject],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
-                &[Snippets, Keybinds, Themes, Recipes],
+                &[Snippets, Dictionary, Keybinds, Themes, Recipes],
                 &[Settings],
                 &[Quit],
             ],
@@ -94,7 +141,7 @@ pub fn show(
                 &[Undo, Redo],
                 &[SmartIndent],
                 &[Bold, Italic, TextColor],
-                &[EnableSnippets],
+                &[SpellCheck, GrammarCheck],
                 &[SetVim(false), SetVim(true)],
             ],
         ),
@@ -122,6 +169,7 @@ pub fn show(
             &s.compiler_menu,
             &[
                 &[TogglePreview],
+                &[Sheet(PageView::Single), Sheet(PageView::Beside)],
                 &[DraftRun, Compile],
                 &[CompileOnSave],
                 &[CleanAuxRebuild, CleanBuild],
@@ -138,16 +186,42 @@ pub fn show(
             ],
         ),
     ];
+    // O que dorme sai do menu, e um menu que fica vazio sai da barra.
+    let tools = tr("Tools");
+    let has = |module| c.has(module);
+    let has_tools = has(Module::Git) || has(Module::Ai) || has(Module::Collab) || collab.running();
+    let awake = |section: &&[Action]| -> Vec<Action> {
+        section
+            .iter()
+            .copied()
+            .filter(|action| action.is_awake(c.modules))
+            .collect()
+    };
+    let groups: Vec<(&str, Vec<Vec<Action>>)> = all
+        .iter()
+        .map(|(title, sections)| {
+            let sections = sections
+                .iter()
+                .map(awake)
+                .filter(|section| !section.is_empty());
+            (*title, sections.collect::<Vec<_>>())
+        })
+        .filter(|(title, sections)| !sections.is_empty() || *title == tools && has_tools)
+        .collect();
     egui::MenuBar::new()
         .config(
             egui::containers::menu::MenuConfig::default()
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
-            // Use natural label widths so the extra menu fits narrow windows.
+            // Usa a largura natural dos nomes, e o menu a mais cabe em janelas
+            // estreitas.
             ui.spacing_mut().item_spacing.x = 4.;
 
-            let ids = groups.map(|(title, _)| ui.make_persistent_id(("top_menu", title)));
+            let ids: Vec<_> = groups
+                .iter()
+                .map(|(title, _)| ui.make_persistent_id(("top_menu", title)))
+                .collect();
             let current = ids
                 .iter()
                 .position(|id| egui::Popup::is_id_open(ui.ctx(), *id));
@@ -200,10 +274,8 @@ pub fn show(
                             }
                         }
                         if sections.is_empty() {
-                            let modules = c.modules();
-                            let git = loaded.git && modules.git;
-                            let ai = loaded.ai && modules.ai;
-                            let collaboration = loaded.collab && modules.collab;
+                            let (git, ai) = (has(Module::Git), has(Module::Ai));
+                            let collaboration = has(Module::Collab);
                             let panel = keys.active_chord(Git, c.inline_preview);
                             let assistant = keys.active_chord(Ai, c.inline_preview);
                             let items = session_items(collab.running(), collab.guest());
@@ -212,8 +284,9 @@ pub fn show(
                                 .max(row_width(ui, "Git Panel", &panel));
                             ui.set_width(width);
                             if git {
-                                ui.strong(tr("Git"));
-                                if row(ui, "Git Panel", &panel, None).clicked() {
+                                super::widgets::group_name(ui, "Git");
+                                if icon_row(ui, Some("branch"), "Git Panel", &panel, None).clicked()
+                                {
                                     chosen = Some(Git);
                                 }
                                 if ui
@@ -231,7 +304,7 @@ pub fn show(
                                 if git {
                                     super::widgets::divider(ui);
                                 }
-                                ui.strong(tr("Collaboration"));
+                                super::widgets::group_name(ui, "Collaboration");
                                 for &(label, action) in items {
                                     if matches!(
                                         action,
@@ -254,8 +327,10 @@ pub fn show(
                                 if git || collaboration || collab.running() {
                                     super::widgets::divider(ui);
                                 }
-                                ui.strong("AI");
-                                if row(ui, "AI Assistant", &assistant, None).clicked() {
+                                super::widgets::group_name(ui, "AI");
+                                if icon_row(ui, Some("ai"), "AI Assistant", &assistant, None)
+                                    .clicked()
+                                {
                                     chosen = Some(Ai);
                                 }
                                 for (label, enabled, action) in [
@@ -275,9 +350,6 @@ pub fn show(
                                     }
                                 }
                             }
-                            if !git && !ai && !collaboration && !collab.running() {
-                                ui.weak(tr("Enable tools in Settings → General → Components."));
-                            }
                             if chosen.is_some() || session.is_some_and(tool_closes) {
                                 ui.close();
                             }
@@ -291,7 +363,7 @@ pub fn show(
                             if i > 0 {
                                 super::widgets::divider(ui);
                             }
-                            for &a in *section {
+                            for &a in section {
                                 if running && a == DraftRun {
                                     continue;
                                 }
@@ -327,10 +399,12 @@ pub fn show(
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
                                     LiveStrip => Some(c.live_preview_strip),
+                                    Sheet(view) => Some(c.inline_preview && c.page_view == view),
                                     PdfWindow => Some(c.pdf_window),
                                     TogglePdf => Some(pdf),
                                     TogglePreview => Some(c.inline_preview),
-                                    EnableSnippets => Some(c.snippets_enabled),
+                                    SpellCheck => Some(c.spell_check),
+                                    GrammarCheck => Some(c.grammar_check),
                                     SetVim(v) => Some(v == (c.editor_mode == "vim")),
                                     _ => None,
                                 };
@@ -344,8 +418,9 @@ pub fn show(
                                 let chord = keys.active_chord(a, c.inline_preview);
                                 let item = ui
                                     .add_enabled_ui(a.fits(format), |ui| {
-                                        row(
+                                        icon_row(
                                             ui,
+                                            icon_of(a),
                                             if running && a == Compile {
                                                 "■ Stop"
                                             } else {
@@ -413,7 +488,8 @@ fn collab_menu_order_and_session_items() {
         ]
     );
     assert_eq!(labels(true, true), ["Session chat", "Exit Session"]);
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),
@@ -421,7 +497,7 @@ fn collab_menu_order_and_session_items() {
         };
         let s = Strings::default();
         crate::ui::styles::apply(&ctx, &c, super::styles::active(&c).default_ui_font().1);
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -436,7 +512,6 @@ fn collab_menu_order_and_session_items() {
                     &s,
                     &c,
                     &keys,
-                    c.modules(),
                     None,
                     false,
                     false,
@@ -477,9 +552,13 @@ fn collab_menu_order_and_session_items() {
 fn view_stays_open_across_mode_changes() {
     use egui::{Context, Event, PointerButton, Pos2, RawInput};
     let ctx = Context::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     let s = Strings::default();
-    let mut c = Config::default();
+    let mut c = Config {
+        ui_style: "tui".into(),
+        menu_bar_mode: "hover".into(),
+        ..Default::default()
+    };
     let frame = |events, c: &Config| {
         let mut result = (false, None);
         let mut out = ctx.run_ui(
@@ -493,7 +572,6 @@ fn view_stays_open_across_mode_changes() {
                     &s,
                     c,
                     &keys,
-                    c.modules(),
                     None,
                     false,
                     false,
@@ -654,7 +732,8 @@ fn closes(a: Action) -> bool {
     !matches!(
         a,
         AutoSave
-            | EnableSnippets
+            | SpellCheck
+            | GrammarCheck
             | SetVim(_)
             | ToggleMenu
             | MenuMode(_)
@@ -667,6 +746,7 @@ fn closes(a: Action) -> bool {
             | Tree
             | Problems
             | LiveStrip
+            | Sheet(_)
             | TogglePreview
             | CompileOnSave
     )
@@ -708,6 +788,7 @@ fn dropdown_transitions() {
         Guide,
         About,
         Snippets,
+        Dictionary,
         Keybinds,
         Themes,
         Recipes,
@@ -716,7 +797,8 @@ fn dropdown_transitions() {
     }
     for a in [
         AutoSave,
-        EnableSnippets,
+        SpellCheck,
+        GrammarCheck,
         SetVim(true),
         SetVim(false),
         ToggleMenu,

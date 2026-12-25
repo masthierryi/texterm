@@ -1,9 +1,15 @@
-//! Compiling and what comes out of it.
+//! Mandar compilar e receber o que sai.
+//!
+//! Ideia central: salvar, escolher o documento principal, rodar fora da tela e, no fim,
+//! trocar o PDF sem mudar a página em que se está. Um pedido durante uma compilação não
+//! se perde: espera a vez, e vale o texto mais novo. Entra: um pedido ou um salvamento.
+//! Sai: o PDF novo, os problemas e, se pedido, um som.
 use super::*;
+use crate::sounds::Sound;
 
 impl Texterm {
-    /// The format of the document on the screen. A file of settings has none,
-    /// so there the open document counts.
+    /// O formato do documento que está na tela. Um arquivo de configuração não tem um;
+    /// nele vale o do documento aberto.
     pub(super) fn format(&self) -> Format {
         let active = self.active();
         if active.kind == BufferKind::Document {
@@ -13,12 +19,12 @@ impl Texterm {
         }
     }
 
-    /// Whether the text is drawn by the fast mode now.
+    /// Se o texto é desenhado agora pelo modo Fast.
     pub(super) fn is_fast(&self) -> bool {
         self.config.inline_preview && self.format().has_fast_mode()
     }
 
-    /// The settings as the bars show them: no fast mode where there is none.
+    /// As configurações como as barras as mostram: sem modo Fast onde não há um.
     pub(super) fn shown_config(&self) -> Config {
         Config {
             inline_preview: self.is_fast(),
@@ -26,7 +32,7 @@ impl Texterm {
         }
     }
 
-    /// Compiles in the way chosen in the menu, which stays for the next time.
+    /// Compila do jeito escolhido no menu, que fica para a próxima vez.
     pub(super) fn build_as(&mut self, ctx: &Context, way: ui::status_bar::Way) {
         use ui::status_bar::Way;
         let mut config = self.config.clone();
@@ -51,12 +57,12 @@ impl Texterm {
             self.collaboration
                 .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
             if self.collaboration.request_compile() {
-                self.show_pdf = self.loaded.pdf;
+                self.show_pdf = self.config.has(Module::Pdf);
                 return;
             }
         }
-        // Named buffers are compiled from disk. Only an untitled document
-        // requires an explicit Save As dialog before it can be built.
+        // Um documento com nome é compilado a partir do disco. Só um sem nome pede para
+        // ser salvo antes.
         if self.buffers[0].path.is_none() && !self.write_buffer(0, true) {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
@@ -72,12 +78,12 @@ impl Texterm {
         self.run_recipe(ctx, path, mode, recipe, false);
     }
 
-    /// Writes every edited file of the project before compiling it. `false`
-    /// when one of them needs an answer first.
+    /// Grava todos os arquivos editados do projeto antes de compilar. `false` quando um
+    /// deles precisa de uma resposta antes.
     fn save_all(&mut self) -> bool {
         for index in 0..self.buffers.len() {
             let buffer = &self.buffers[index];
-            // The host of a session writes the shared files by itself.
+            // Quem hospeda uma sessão grava sozinho os arquivos dela.
             let is_mine = buffer
                 .path
                 .as_deref()
@@ -90,6 +96,16 @@ impl Texterm {
     }
 
     pub(super) fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
+        // O Typst aberto sai com o documento dele ou com a compilação automática.
+        if self.typst.is_some()
+            && !(self.config.auto_compile_on_save
+                && self.config.has(Module::Typst)
+                && self
+                    .build_path()
+                    .is_some_and(|p| Format::of(&p) == Format::Typst))
+        {
+            self.typst = None;
+        }
         if !self.config.auto_compile_on_save || self.collaboration.guest() {
             self.queued_compile = None;
             return;
@@ -139,7 +155,7 @@ impl Texterm {
         if self
             .git
             .as_ref()
-            .is_some_and(|g| self.config.modules().git && g.blocks_build())
+            .is_some_and(|g| self.config.has(Module::Git) && g.blocks_build())
         {
             self.build_error(
                 path,
@@ -183,7 +199,7 @@ impl Texterm {
         self.build_summary.clear();
         let is_latex = Format::of(&path) == Format::Latex;
         if let Some(name) = recipe.filter(|_| is_latex) {
-            // Picking a recipe also makes it the one of the next runs.
+            // Escolher uma receita também a faz valer nas próximas vezes.
             let mut config = self.config.clone();
             config.choose_recipe(&name);
             if let Some(draft) = &mut self.settings {
@@ -192,7 +208,7 @@ impl Texterm {
             self.persist(config, ctx);
         }
         let mut job = self.config.clone();
-        let is_auto = job.active_recipe == config::AUTO_RECIPE;
+        let is_auto = job.active_recipe == crate::recipes::AUTO_RECIPE;
         if is_latex {
             crate::compiler::detect::settle(&mut job, &path);
         }
@@ -200,6 +216,10 @@ impl Texterm {
         cache.root = self.project.project_root.clone();
         if automatic && self.collaboration.running() {
             cache.restrict_host();
+        }
+        if automatic && Format::of(&path) == Format::Typst {
+            let since = self.queued_since.unwrap_or_else(std::time::Instant::now);
+            cache.live = Some((self.typst.get_or_insert_default().clone(), since));
         }
         let control = runner::Control::default();
         let started = std::time::Instant::now();
@@ -228,7 +248,7 @@ impl Texterm {
         });
     }
 
-    pub(super) fn check_build(&mut self) {
+    pub(super) fn check_build(&mut self, ctx: &Context) {
         while let Some(build) = &self.build {
             let path = build.path.clone();
             let event = match build.result.try_recv() {
@@ -288,6 +308,14 @@ impl Texterm {
                     self.build_status =
                         Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
+                    // O que se compila sozinho enquanto se escreve fica calado.
+                    if !finished.automatic {
+                        self.sound(if matches!(result, Ok(true)) {
+                            Sound::Done
+                        } else {
+                            Sound::Failed
+                        });
+                    }
                     if matches!(result, Ok(true)) {
                         let viewing_build = self.viewer.selected.is_none() || !finished.automatic;
                         if viewing_build {
@@ -302,17 +330,23 @@ impl Texterm {
                         {
                             self.collaboration.publish_saved(rev);
                         }
-                        self.sync_index = None;
+                        if self.show_pdf {
+                            self.load_index_ahead(&path, ctx);
+                        } else {
+                            self.sync_index = None;
+                        }
                         if !finished.automatic {
-                            self.show_pdf = self.loaded.pdf
+                            self.show_pdf = self.config.has(Module::Pdf)
                                 && (!self.is_fast()
                                     || (!self.config.enable_viewer_tabs && self.show_pdf));
                         }
                     } else {
                         if !finished.automatic {
-                            self.problems_before_status_hide = None;
+                            self.reveal(crate::panels::Panel::Problems);
                             self.config.show_problems_panel = true;
-                            self.compiler_tab = true;
+                            // Com o erro localizado, a lista leva até ele; sem
+                            // isso, só o registro do compilador explica.
+                            self.compiler_tab = !has_error;
                         }
                         let reason = match result {
                             Err(e) => {
@@ -348,6 +382,7 @@ impl Texterm {
     }
 
     pub(super) fn clean_build(&mut self) -> io::Result<()> {
+        self.typst = None;
         self.sync_index = None;
         self.revision = None;
         self.queued_compile = None;
@@ -357,7 +392,13 @@ impl Texterm {
         Ok(())
     }
 
-    /// Rebuilds the list of problems only when one of its sources changed.
+    pub(super) fn sound(&self, sound: Sound) {
+        if self.config.has(Module::Sounds) {
+            crate::sounds::play(sound);
+        }
+    }
+
+    /// Refaz a lista de problemas só quando uma das origens dela mudou.
     pub(super) fn collect_issues(&mut self) {
         let revision = (self.analyzer.revision, self.live.revision);
         if self.issues_revision == revision

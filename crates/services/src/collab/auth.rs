@@ -1,5 +1,11 @@
-//! Ephemeral credentials. Each issued link has its own revocation signal.
-//! The plaintext exists only while issuing a link or checking a request.
+//! Os convites de uma sessão.
+//!
+//! Ideia central: o segredo só existe por extenso ao criar o convite e ao conferi-lo;
+//! fica guardado o seu resumo, e a comparação leva sempre o mesmo tempo. Cada convite
+//! tem um papel e o seu próprio sinal de revogação. Errar gasta fichas de um balde por
+//! endereço, e quem erra muito espera.
+//!
+//! Entra: um segredo e de onde veio. Sai: o papel, ou uma recusa.
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -64,8 +70,8 @@ enum Key {
 struct Failures(HashMap<Key, Bucket>);
 
 impl Failures {
-    // Bound attacker-controlled keys. If every bucket is active, new keys
-    // share an overflow bucket until old entries have fully replenished.
+    // Limita as chaves que um atacante controla. Com todos os baldes em uso, as novas
+    // dividem um só até que os antigos se encham de novo.
     fn key(&mut self, key: Key) -> Key {
         if self.0.len() < MAX_KEYS || self.0.contains_key(&key) {
             return key;
@@ -160,7 +166,8 @@ impl Access {
         }))))
     }
 
-    // GET_INVITE mints a new credential. Prior links live until ROTATE_TOKEN.
+    // GET_INVITE cria uma credencial nova. Os convites anteriores valem até
+    // ROTATE_TOKEN.
     pub fn invite(&self, address: SocketAddr, project: &str, role: Role) -> io::Result<String> {
         use std::fmt::Write;
         let mut secret = String::with_capacity(64);
@@ -181,7 +188,8 @@ impl Access {
     pub fn rotate(&self) -> io::Result<()> {
         let mut store = self.0.lock().unwrap();
         store.salt = random()?;
-        // Dropping every sender wakes all sessions, even during a blocked write.
+        // Largar todos os emissores acorda todas as sessões, mesmo no meio de uma
+        // escrita parada.
         store.credentials.clear();
         Ok(())
     }
@@ -204,8 +212,9 @@ impl Access {
             store.failures.record(Key::Peer(ip));
             return Err(Denied::Limited);
         }
-        // Compare fixed-size digests, never the bearer strings. Visit every
-        // credential even on a match. Subscribe under the same lock as rotation.
+        // Compara resumos de tamanho fixo, nunca os segredos. Percorre todas as
+        // credenciais mesmo depois de achar uma. A inscrição é feita sob a mesma trava
+        // da troca.
         let mut grant = None;
         for entry in &store.credentials {
             if bool::from(entry.hash.ct_eq(&hash)) {

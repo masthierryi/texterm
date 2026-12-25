@@ -1,8 +1,18 @@
-//! Persistent project data. Credentials and live session state are never serialized.
+//! O que uma sessão guarda entre uma abertura e outra: a identidade de cada
+//! arquivo, os comentários e as revisões, em um SQLite (`session.db`).
+//!
+//! O jeito anterior era um JSON escrito inteiro a cada mudança, com os bytes
+//! das revisões em decimal. Ideia central: uma linha para cada arquivo, e só a
+//! linha que mudou é escrita, numa transação. Com 40 arquivos revisados, uma
+//! revisão nova custava 27 ms (8,4 MB escritos) e custa 3 ms (`storage_speed`).
+//!
+//! Os PDFs ficam fora, em arquivos com o nome do próprio hash. Senhas, convites
+//! e a conversa da sessão nunca são gravados. O banco só abre com uma sessão.
 use super::{
     boundary::{self, Boundary},
     sync::Shared,
 };
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,10 +20,11 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
     #[serde(default)]
@@ -26,12 +37,12 @@ pub struct Metadata {
     pub main_id: Option<String>,
     pub files: BTreeMap<String, PathBuf>,
     pub comments: Vec<Comment>,
-    // Full Yrs updates preserve the item IDs referenced by StickyIndex.
+    // Uma atualização completa do Yrs mantém as identidades que o StickyIndex cita.
     #[serde(default)]
     pub reviews: BTreeMap<String, Vec<u8>>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Comment {
     pub file_id: String,
@@ -61,7 +72,7 @@ impl Metadata {
     }
 }
 
-/// All mutable project state lives behind the same lock as command sequencing.
+/// Todo estado do projeto que muda está atrás da mesma trava que ordena os comandos.
 pub struct Project {
     pub id: String,
     pub isolated: bool,
@@ -99,12 +110,13 @@ impl Project {
             ));
         }
         meta.project_id = Some(id.clone());
-        let boundary = Boundary::with_workspace(root, &store.0, rc, isolated);
+        let boundary = Boundary::with_workspace(root, &store.folder, rc, isolated);
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
-        // A migration is a flat map of current files, never a replay of local history.
-        // Match exact portable paths first. Never infer identity solely from equal contents.
+        // Uma migração é uma lista dos arquivos de agora, nunca a repetição do
+        // histórico local. Casa primeiro os caminhos iguais. Conteúdo igual, sozinho,
+        // nunca diz que é o mesmo arquivo.
         let dormant = |path: &Path| {
             !rc && path.file_name().is_some_and(|n| {
                 n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
@@ -230,8 +242,8 @@ fn project_id(root: &Path) -> io::Result<String> {
     ))
 }
 
-/// Called only while holding the original project's exclusive lease. Reviews
-/// live in Metadata. Bundles are the only separate objects in this format.
+/// Só é chamada com a trava exclusiva do projeto original. Os comentários ficam em
+/// Metadata; os pacotes são os únicos objetos à parte deste formato.
 pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     use crate::files::paths::confined_path;
     if let Some(dir) = explicit {
@@ -244,7 +256,7 @@ pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBu
     if destination.try_exists()? {
         return Ok(destination);
     }
-    let legacy = match confined_path(original, Path::new(".texterm/collab/collab_meta.json")) {
+    let legacy = match confined_path(original, &Path::new(".texterm/collab").join(OLD_FILE)) {
         Ok(file) if file.try_exists()? => file,
         Ok(_) => return Ok(destination),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(destination),
@@ -259,10 +271,13 @@ pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBu
         ));
     }
     let stage = tempfile::tempdir_in(&base)?;
-    let store = Storage(stage.path().to_owned());
-    store.save(&meta)?;
-    if fs::read(stage.path().join("collab_meta.json"))? != serde_json::to_vec(&meta)? {
-        return Err(io::ErrorKind::InvalidData.into());
+    {
+        // Fechado antes de a pasta mudar de nome: o Windows não move um arquivo aberto.
+        let (store, _) = Storage::open(stage.path())?;
+        store.save(&meta)?;
+        if store.load()? != meta {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
     }
     let parent = legacy.parent().unwrap();
     for entry in fs::read_dir(parent)? {
@@ -294,35 +309,154 @@ pub enum BundleKind {
     SyncTex,
 }
 
+const FILE: &str = "session.db";
+/// O arquivo das versões anteriores.
+const OLD_FILE: &str = "collab_meta.json";
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, path TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS comments (place INTEGER PRIMARY KEY, file_id TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reviews (file_id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
+PRAGMA user_version = 1;";
+
 #[derive(Clone)]
-pub struct Storage(PathBuf);
+pub struct Storage {
+    pub folder: PathBuf,
+    db: Arc<Mutex<Connection>>,
+}
+
+fn failed(error: rusqlite::Error) -> io::Error {
+    io::Error::other(error)
+}
 
 impl Storage {
     pub fn open(dir: &Path) -> io::Result<(Self, Metadata)> {
+        use crate::files::paths::confined_path;
         fs::create_dir_all(dir)?;
-        let store = Self(crate::files::writer_lock::canonical_project(dir)?);
-        let meta = match fs::read(crate::files::paths::confined_path(
-            &store.0,
-            Path::new("collab_meta.json"),
-        )?) {
-            Ok(bytes) => {
-                let meta: Metadata = serde_json::from_slice(&bytes)?;
-                meta.validate()?;
-                meta
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let meta = Metadata::default();
-                store.save(&meta)?;
-                meta
-            }
-            Err(e) => return Err(e),
+        let folder = crate::files::writer_lock::canonical_project(dir)?;
+        let db = Connection::open(confined_path(&folder, Path::new(FILE))?).map_err(failed)?;
+        db.execute_batch("PRAGMA synchronous = FULL;")
+            .map_err(failed)?;
+        let version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(failed)?;
+        if version > 1 {
+            return Err(super::invalid(
+                "collaboration data comes from a newer version of texterm",
+            ));
+        }
+        db.execute_batch(SCHEMA).map_err(failed)?;
+        let store = Self {
+            folder,
+            db: Arc::new(Mutex::new(db)),
         };
+        let old = confined_path(&store.folder, Path::new(OLD_FILE))?;
+        if version == 0 && old.is_file() {
+            let meta: Metadata = serde_json::from_slice(&fs::read(&old)?)?;
+            store.save(&meta)?;
+            fs::rename(&old, old.with_extension("json.imported"))?;
+        }
+        let meta = store.load()?;
+        meta.validate()?;
         Ok((store, meta))
     }
 
+    pub fn load(&self) -> io::Result<Metadata> {
+        let db = self.db.lock().unwrap();
+        let read = || -> rusqlite::Result<Metadata> {
+            let fact = |name: &str| -> rusqlite::Result<Option<String>> {
+                let query = "SELECT value FROM facts WHERE name = ?1";
+                db.query_row(query, [name], |row| row.get(0)).optional()
+            };
+            let mut files = db.prepare("SELECT id, path FROM files")?;
+            let mut comments = db.prepare("SELECT file_id, text FROM comments ORDER BY place")?;
+            let mut reviews = db.prepare("SELECT file_id, data FROM reviews")?;
+            Ok(Metadata {
+                seq: fact("seq")?.and_then(|n| n.parse().ok()).unwrap_or(0),
+                initialized: fact("initialized")?.is_some(),
+                project_id: fact("project_id")?,
+                main_id: fact("main_id")?,
+                files: files
+                    .query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?.into())))?
+                    .collect::<Result<_, _>>()?,
+                comments: comments
+                    .query_map([], |row| {
+                        let (file_id, text) = (row.get(0)?, row.get(1)?);
+                        Ok(Comment { file_id, text })
+                    })?
+                    .collect::<Result<_, _>>()?,
+                reviews: reviews
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<_, _>>()?,
+            })
+        };
+        read().map_err(failed)
+    }
+
+    /// Grava a diferença, ou nada: uma queda no meio deixa o estado anterior.
     pub fn save(&self, meta: &Metadata) -> io::Result<()> {
         meta.validate()?;
-        self.replace("collab_meta.json", &serde_json::to_vec(meta)?)
+        let old = self.load()?;
+        let mut db = self.db.lock().unwrap();
+        let mut write = || -> rusqlite::Result<()> {
+            let all = db.transaction()?;
+            let seq = meta.seq.to_string();
+            for (name, value) in [
+                ("seq", Some(seq.as_str())),
+                ("initialized", meta.initialized.then_some("1")),
+                ("project_id", meta.project_id.as_deref()),
+                ("main_id", meta.main_id.as_deref()),
+            ] {
+                match value {
+                    Some(value) => all.execute(
+                        "INSERT INTO facts VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = ?2",
+                        [name, value],
+                    )?,
+                    None => all.execute("DELETE FROM facts WHERE name = ?1", [name])?,
+                };
+            }
+            for id in old.files.keys().filter(|id| !meta.files.contains_key(*id)) {
+                all.execute("DELETE FROM files WHERE id = ?1", [id])?;
+            }
+            for (id, path) in meta
+                .files
+                .iter()
+                .filter(|(id, path)| old.files.get(*id) != Some(path))
+            {
+                all.execute(
+                    "INSERT INTO files VALUES (?1, ?2) ON CONFLICT DO UPDATE SET path = ?2",
+                    [id.as_str(), &path.to_string_lossy()],
+                )?;
+            }
+            if old.comments != meta.comments {
+                all.execute("DELETE FROM comments", [])?;
+                for comment in &meta.comments {
+                    all.execute(
+                        "INSERT INTO comments (file_id, text) VALUES (?1, ?2)",
+                        [&comment.file_id, &comment.text],
+                    )?;
+                }
+            }
+            for id in old
+                .reviews
+                .keys()
+                .filter(|id| !meta.reviews.contains_key(*id))
+            {
+                all.execute("DELETE FROM reviews WHERE file_id = ?1", [id])?;
+            }
+            for (id, data) in meta
+                .reviews
+                .iter()
+                .filter(|(id, data)| old.reviews.get(*id) != Some(data))
+            {
+                all.execute(
+                    "INSERT INTO reviews VALUES (?1, ?2) ON CONFLICT DO UPDATE SET data = ?2",
+                    rusqlite::params![id, data],
+                )?;
+            }
+            all.commit()
+        };
+        write().map_err(failed)
     }
 
     pub fn put_bundle(&self, kind: BundleKind, bytes: &[u8]) -> io::Result<PathBuf> {
@@ -332,14 +466,14 @@ impl Storage {
         };
         let name = format!("{:x}.{suffix}", Sha256::digest(bytes));
         self.replace(&name, bytes)?;
-        Ok(self.0.join(name))
+        Ok(self.folder.join(name))
     }
 
     fn replace(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        let mut tmp = NamedTempFile::new_in(&self.0)?;
+        let mut tmp = NamedTempFile::new_in(&self.folder)?;
         tmp.write_all(bytes)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(self.0.join(name))?;
+        tmp.persist(self.folder.join(name))?;
         Ok(())
     }
 }
@@ -369,13 +503,22 @@ mod tests {
         );
         assert!(!expected.starts_with(&root));
         let legacy = root.join(".texterm/collab");
-        let (old, mut meta) = Storage::open(&legacy)?;
+        fs::create_dir_all(&legacy)?;
+        let mut meta = Metadata::default();
         meta.files.insert("main".into(), "ç ã é 😀.tex".into());
         meta.reviews.insert("main".into(), vec![1, 2, 3]);
-        old.save(&meta)?;
+        fs::write(legacy.join(OLD_FILE), serde_json::to_vec(&meta)?)?;
         fs::write(legacy.join("invite.txt"), "texterm://test#secret")?;
-        let pdf = old.put_bundle(BundleKind::Pdf, b"good")?;
-        let map = old.put_bundle(BundleKind::SyncTex, b"map")?;
+        let side = tempfile::tempdir()?;
+        let (other, _) = Storage::open(side.path())?;
+        let bundle = |kind, bytes: &[u8]| -> io::Result<PathBuf> {
+            let made = other.put_bundle(kind, bytes)?;
+            let path = legacy.join(made.file_name().unwrap());
+            fs::copy(made, &path)?;
+            Ok(path)
+        };
+        let pdf = bundle(BundleKind::Pdf, b"good")?;
+        let map = bundle(BundleKind::SyncTex, b"map")?;
         let custom = root.join("private");
         assert_eq!(data_dir(&root, Some(custom.clone()))?, custom);
         assert!(!expected.exists());
@@ -389,10 +532,84 @@ mod tests {
         assert_eq!(fs::read(to.join(map.file_name().unwrap()))?, b"map");
         assert_eq!(fs::read(to.join(pdf.file_name().unwrap()))?, b"good");
         assert!(pdf.exists() && map.exists() && legacy.join("invite.txt").exists());
-        assert!(!fs::read_to_string(to.join("collab_meta.json"))?.contains("secret"));
-        old.save(&Metadata::default())?;
+        let written = fs::read(to.join(FILE))?;
+        assert!(!written.windows(6).any(|bytes| bytes == b"secret"));
+        fs::write(
+            legacy.join(OLD_FILE),
+            serde_json::to_vec(&Metadata::default())?,
+        )?;
         let migrated = Storage::open(&data_dir(&root, None)?)?.1;
         assert_eq!(migrated.reviews["main"], vec![1, 2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn only_what_changed_is_written_and_the_old_file_enters_once() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut meta = Metadata {
+            seq: 7,
+            initialized: true,
+            project_id: Some("p".into()),
+            ..Default::default()
+        };
+        for name in ["ação 🙂", "b", "c"] {
+            meta.files.insert(name.into(), format!("{name}.tex").into());
+            meta.reviews.insert(name.into(), name.as_bytes().to_vec());
+            let comment = Comment {
+                file_id: name.into(),
+                text: "é".into(),
+            };
+            meta.comments.push(comment);
+        }
+        fs::write(dir.path().join(OLD_FILE), serde_json::to_vec(&meta)?)?;
+        let (store, read) = Storage::open(dir.path())?;
+        assert_eq!(read, meta);
+        assert!(!dir.path().join(OLD_FILE).exists());
+        meta.files.remove("b");
+        meta.reviews.remove("b");
+        meta.comments.remove(1);
+        meta.files.insert("c".into(), "outra/c.tex".into());
+        meta.reviews.insert("c".into(), vec![0, 255]);
+        meta.main_id = Some("c".into());
+        store.save(&meta)?;
+        assert_eq!(store.load()?, meta);
+        drop(store);
+        assert_eq!(Storage::open(dir.path())?.1, meta);
+        let version = Connection::open(dir.path().join(FILE)).unwrap();
+        version.execute_batch("PRAGMA user_version = 9").unwrap();
+        assert!(Storage::open(dir.path()).is_err());
+        Ok(())
+    }
+
+    /// `cargo test --release storage_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "Measures"]
+    fn storage_speed() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, mut meta) = Storage::open(dir.path())?;
+        for number in 0..40u32 {
+            let id = format!("file{number}");
+            meta.files.insert(id.clone(), format!("{id}.tex").into());
+            let data = (0..60_000u32).map(|i| (i * 31 + number) as u8);
+            meta.reviews.insert(id, data.collect());
+        }
+        store.save(&meta)?;
+        let mut json = std::time::Duration::ZERO;
+        let mut sqlite = json;
+        for round in 0..10 {
+            meta.reviews.get_mut("file7").unwrap().push(round);
+            meta.seq += 1;
+            let start = std::time::Instant::now();
+            store.replace("old.json", &serde_json::to_vec(&meta)?)?;
+            json += start.elapsed() / 10;
+            let start = std::time::Instant::now();
+            store.save(&meta)?;
+            sqlite += start.elapsed() / 10;
+        }
+        println!(
+            "JSON {json:.1?} ({} KB), SQLite {sqlite:.1?}",
+            fs::metadata(dir.path().join("old.json"))?.len() / 1024
+        );
         Ok(())
     }
 

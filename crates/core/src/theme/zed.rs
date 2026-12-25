@@ -1,10 +1,13 @@
-//! Reads Zed theme files: https://zed.dev/schema/themes/v0.2.0.json
+//! Lê os arquivos de tema do Zed (https://zed.dev/schema/themes/v0.2.0.json).
+//!
+//! Ideia central: há centenas deles prontos, e o formato é público; traduzem-se só as
+//! chaves que a nossa `Palette` tem. Entra: o JSON. Sai: um tema por variante.
 use super::{C, Palette, color};
 use serde_json::Value;
 use std::{path::Path, sync::OnceLock};
 
-/// From Zed's `assets/themes`, only with the colors texterm uses. MIT; the
-/// licenses are beside the files.
+/// De `assets/themes` do Zed, só com as cores que o texterm usa. MIT; as licenças estão
+/// ao lado dos arquivos.
 const SHIPPED: [&str; 3] = [
     include_str!("../../data/themes/one.json"),
     include_str!("../../data/themes/ayu.json"),
@@ -14,11 +17,17 @@ const SHIPPED: [&str; 3] = [
 pub fn shipped() -> Vec<(String, Palette)> {
     static THEMES: OnceLock<Vec<(String, Palette)>> = OnceLock::new();
     THEMES
-        .get_or_init(|| SHIPPED.iter().flat_map(|text| parse(text)).collect())
+        .get_or_init(|| {
+            SHIPPED
+                .iter()
+                .flat_map(|text| parse(text))
+                .chain(super::of_styles())
+                .collect()
+        })
         .clone()
 }
 
-/// The themes in every `.json` of a folder. A broken file is skipped.
+/// Os temas de cada `.json` de uma pasta. Um arquivo com defeito é pulado.
 pub fn installed(folder: &Path) -> Vec<(String, Palette)> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return vec![];
@@ -51,8 +60,8 @@ pub fn parse(text: &str) -> Vec<(String, Palette)> {
         .collect()
 }
 
-/// `text` without comments and commas before a closing bracket: Zed accepts
-/// both, and JSON does not.
+/// `text` sem comentários e sem vírgula antes de um colchete que fecha: o Zed aceita os
+/// dois, e o JSON não.
 fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -96,7 +105,7 @@ fn plain_json(text: &str) -> String {
 
 fn read(style: &Value, is_dark: bool) -> Palette {
     let parse = |value: &Value| value.as_str().and_then(|text| color(text).ok());
-    // The first color the theme has. Seen through ones are laid over the editor.
+    // A primeira cor que o tema tem. As transparentes são postas sobre a do editor.
     let over = |back: C, names: &[&str]| {
         let found = names
             .iter()
@@ -152,6 +161,9 @@ fn read(style: &Value, is_dark: bool) -> Palette {
         panel: bg,
         soft: fg,
         success: fg,
+        raised: bg,
+        strong: fg,
+        hot: accent,
     };
     p.derive();
     p.frame = find(&["background", "title_bar.background"]).unwrap_or(p.frame);
@@ -164,7 +176,7 @@ fn read(style: &Value, is_dark: bool) -> Palette {
 #[test]
 fn shipped_themes_keep_their_colors() {
     let themes = shipped();
-    assert_eq!(themes.len(), 11);
+    assert_eq!(themes.len(), 11 + super::of_styles().count());
     let find = |name| themes.iter().find(|(n, _)| n == name).unwrap().1;
     let one = find("One Dark");
     assert_eq!(one.bg, C::from_rgb(0x28, 0x2c, 0x33));
@@ -173,7 +185,8 @@ fn shipped_themes_keep_their_colors() {
     assert_eq!(one.keyword, C::from_rgb(0xb4, 0x77, 0xcf));
     assert_eq!(one.selection.a(), 255);
     for (name, p) in &themes {
-        assert_eq!(p.is_dark(), !name.contains("Light"), "{name}");
+        let is_light = name.contains("Light") || name.ends_with("Day");
+        assert_eq!(p.is_dark(), !is_light, "{name}");
         assert_ne!(p.bg, p.fg);
     }
 }

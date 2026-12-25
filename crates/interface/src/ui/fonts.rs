@@ -1,22 +1,53 @@
+//! As fontes: as que vêm com o programa e as do sistema.
+//!
+//! Ideia central: ler as fontes do sistema leva tempo, e isso começa junto com o
+//! programa, em outra linha de execução; a janela abre com as embutidas. Uma família que
+//! não existe cai na embutida, sem aviso. Entra: os nomes escolhidos. Sai: as fontes
+//! registradas no egui.
 use egui::{Context, FontFamily, FontId};
 
-/// Fonts that come with the program, so it looks the same everywhere. Both
-/// are under the SIL Open Font License; the licenses are beside the files.
-pub const INTER: &str = "Inter";
-const SHIPPED: [(&str, &[u8]); 2] = [
-    (INTER, include_bytes!("../../data/fonts/Inter-Regular.ttf")),
+/// A letra da interface: a média entre a Inter e a Inter Display, feita pelo
+/// fea (`tools/fonte_tela.py`) para uma tela densa em corpo 13.
+pub const SCREEN: &str = "Tela";
+pub const PIXEL: &str = "Pixelify Sans";
+pub const ROUND: &str = "Nunito";
+/// As fontes que vêm no programa, para ele ser igual em toda máquina. Todas têm
+/// a licença SIL OFL, guardada ao lado dos arquivos.
+const SHIPPED: [(&str, &[u8]); 4] = [
+    (SCREEN, include_bytes!("../../data/fonts/Tela-Normal.otf")),
+    (
+        PIXEL,
+        include_bytes!("../../data/fonts/PixelifySans-Regular.ttf"),
+    ),
+    (
+        ROUND,
+        include_bytes!("../../data/fonts/Nunito-SemiBold.ttf"),
+    ),
     (
         "JetBrains Mono",
         include_bytes!("../../data/fonts/JetBrainsMono-Regular.ttf"),
     ),
 ];
-const SEMI_BOLD: &[u8] = include_bytes!("../../data/fonts/Inter-SemiBold.ttf");
+/// Os outros pesos da letra da interface. As outras fontes têm um peso só, e
+/// então estes nomes levam a ela mesma.
+const WEIGHTS: [(&str, &[u8]); 2] = [
+    (MEDIUM, include_bytes!("../../data/fonts/Tela-Media.otf")),
+    (STRONG, include_bytes!("../../data/fonts/Tela-Forte.otf")),
+];
+const MEDIUM: &str = "ui_medium";
 const STRONG: &str = "ui_strong";
 
-/// The interface font in semi bold, for titles.
+/// A letra de botões e do item escolhido.
+pub fn medium(ctx: &Context, size: f32) -> FontId {
+    weight(ctx, MEDIUM, size)
+}
+/// A letra dos títulos.
 pub fn strong(ctx: &Context, size: f32) -> FontId {
+    weight(ctx, STRONG, size)
+}
+fn weight(ctx: &Context, name: &'static str, size: f32) -> FontId {
     if ctx.data(|d| d.get_temp::<bool>(STRONG.into())).is_some() {
-        FontId::new(size, FontFamily::Name(STRONG.into()))
+        FontId::new(size, FontFamily::Name(name.into()))
     } else {
         FontId::proportional(size)
     }
@@ -30,7 +61,7 @@ fn family(
     family_or(definitions, database, family, FontFamily::Monospace)
 }
 
-/// Registers installed `family`, or returns `fallback` when it is missing.
+/// Registra a `family` instalada, ou devolve `fallback` quando ela não existe.
 fn family_or(
     definitions: &mut egui::FontDefinitions,
     database: &fontdb::Database,
@@ -87,7 +118,7 @@ fn register_cheatsheet(defs: &mut egui::FontDefinitions) {
 }
 
 fn database() -> &'static fontdb::Database {
-    // Scanning the font folders is slow; do it once per process.
+    // Percorrer as pastas de fontes é lento; faz-se uma vez por processo.
     static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -96,12 +127,12 @@ fn database() -> &'static fontdb::Database {
     })
 }
 
-/// Starts the scan early, so it is over by the time the window needs a font.
+/// Começa a leitura cedo, para ter acabado quando a janela precisar de uma fonte.
 pub fn scan_in_background() {
     std::thread::spawn(database);
 }
 
-/// Installed family names, sorted and deduplicated.
+/// Os nomes das famílias instaladas, em ordem e sem repetição.
 pub fn families() -> Vec<String> {
     let mut names: Vec<String> = database()
         .faces()
@@ -113,8 +144,8 @@ pub fn families() -> Vec<String> {
     names
 }
 
-/// A family that renders `name` in its own typeface, or `None` until the face is
-/// registered at the start of the next pass.
+/// Uma família que desenha `name` na própria letra, ou `None` até ela ser registrada no
+/// começo do próximo quadro.
 pub fn preview(ctx: &Context, name: &str) -> Option<FontFamily> {
     let key = format!("preview:{name}");
     let named = FontFamily::Name(key.as_str().into());
@@ -158,14 +189,15 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     } else {
         family(&mut defs, db, &c.interface_font)
     };
-    let mut titles = defs.families.get(&gui).cloned().unwrap_or_default();
-    if gui == FontFamily::Name(INTER.into()) {
-        let bold = egui::FontData::from_static(SEMI_BOLD);
-        defs.font_data.insert(STRONG.into(), bold.into());
-        titles.insert(0, STRONG.into());
+    for (name, bytes) in WEIGHTS {
+        let mut chain = defs.families.get(&gui).cloned().unwrap_or_default();
+        if gui == FontFamily::Name(SCREEN.into()) {
+            let data = egui::FontData::from_static(bytes);
+            defs.font_data.insert(name.into(), data.into());
+            chain.insert(0, name.into());
+        }
+        defs.families.insert(FontFamily::Name(name.into()), chain);
     }
-    defs.families
-        .insert(FontFamily::Name(STRONG.into()), titles);
     ctx.data_mut(|d| d.insert_temp(STRONG.into(), true));
     register_cheatsheet(&mut defs);
     ctx.set_fonts(defs);
@@ -181,7 +213,7 @@ fn shipped_fonts_need_no_installation() {
         ..Default::default()
     };
     let (editor, gui) = load(&ctx, &config);
-    assert_eq!(gui, FontFamily::Name(INTER.into()));
+    assert_eq!(gui, FontFamily::Name(SCREEN.into()));
     assert_eq!(editor, FontFamily::Name("JetBrains Mono".into()));
     let mut out = ctx.run_ui(Default::default(), |ui| {
         let title = strong(ui.ctx(), 14.);

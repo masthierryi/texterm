@@ -1,10 +1,12 @@
-//! Windows only: window messages that egui does not handle.
+//! Só no Windows: mensagens da janela de que o egui não cuida.
+//!
+//! Ideia central: ouvir a janela antes dele e responder só ao que falta, como o Alt
+//! sozinho, que abriria um menu que não existe. Entra: mensagens do sistema. Sai: a
+//! resposta, ou a mensagem adiante.
 use super::*;
 
 thread_local! {
     pub(super) static WINDOW_SCALE:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
-    pub(super) static TREE_FOCUSED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
-    pub(super) static CLIPBOARD_KEYS:std::cell::RefCell<Vec<Event>>=const{std::cell::RefCell::new(Vec::new())};
 }
 pub(super) mod resize_outline;
 
@@ -13,12 +15,11 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{GetKeyState, VK_C, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V},
+            Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GWL_STYLE, SC_KEYMENU, STYLESTRUCT, WM_KEYDOWN, WM_NCDESTROY, WM_STYLECHANGING,
-                WM_SYSCOMMAND, WM_SYSKEYDOWN, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-                WS_SYSMENU, WS_THICKFRAME,
+                GWL_STYLE, SC_KEYMENU, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND,
+                WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
             },
         },
     };
@@ -35,8 +36,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             IsZoomed, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
         };
         match event {
-            // winit needs activation AND keyboard focus to emit Focused.
-            // -1 suppresses native frame painting without swallowing activation.
+            // O winit precisa da ativação E do foco do teclado para emitir Focused. -1
+            // impede o sistema de pintar a moldura sem engolir a ativação.
             WM_NCACTIVATE => return unsafe { DefSubclassProc(window, event, wparam, -1) },
             WM_NCPAINT => return 0,
             windows_sys::Win32::UI::WindowsAndMessaging::WM_GETMINMAXINFO if lparam != 0 => {
@@ -46,7 +47,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                     },
                     UI::WindowsAndMessaging::MINMAXINFO,
                 };
-                // Keep winit's tracking limits, but constrain the outer frame too.
+                // Mantém os limites do winit, mas também limita a moldura de fora.
                 let result = unsafe { DefSubclassProc(window, event, wparam, lparam) };
                 let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
                 let mut info = MONITORINFO {
@@ -64,8 +65,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                 return result;
             }
             WM_NCCALCSIZE => {
-                // The first RECT has the same address in both forms of WM_NCCALCSIZE.
-                // A maximized thick frame extends beyond the monitor's work area.
+                // O primeiro RECT tem o mesmo endereço nas duas formas de WM_NCCALCSIZE. Uma
+                // moldura grossa maximizada passa da área útil do monitor.
                 if lparam != 0 && unsafe { IsZoomed(window) } != 0 {
                     use windows_sys::Win32::Graphics::Gdi::{
                         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
@@ -88,7 +89,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         if resize_outline::handle(window, event, wparam, lparam) {
             return 0;
         }
-        // Retain native moving and fall back to native resizing if the outline fails.
+        // Mantém o mover do sistema, e volta ao redimensionar dele se o contorno
+        // falhar.
         if event == windows_sys::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN {
             use windows_sys::Win32::{
                 Foundation::{POINT, RECT},
@@ -138,53 +140,9 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                 }
             }
         }
-        // egui-winit consumes modified clipboard shortcuts and drops paste when
-        // the OS clipboard has no text. The tree uses its own file clipboard.
-        if matches!(event, WM_KEYDOWN | WM_SYSKEYDOWN) && matches!(wparam as u16, VK_V | VK_C) {
-            let down = |key: u16| unsafe { GetKeyState(key as i32) < 0 };
-            let alt = down(VK_MENU);
-            let shift = down(VK_SHIFT);
-            if down(VK_CONTROL)
-                && (matches!(
-                    (wparam as u16, alt, shift),
-                    (VK_V, true, false) | (VK_C, false, true)
-                ) || TREE_FOCUSED.get() && wparam as u16 == VK_V && !alt && !shift)
-            {
-                let key = if wparam as u16 == VK_V {
-                    Key::V
-                } else {
-                    Key::C
-                };
-                let modifiers = egui::Modifiers {
-                    ctrl: true,
-                    command: true,
-                    alt,
-                    shift,
-                    ..Default::default()
-                };
-                if lparam & (1 << 30) == 0 {
-                    CLIPBOARD_KEYS.with_borrow_mut(|events| {
-                        events.push(Event::Key {
-                            key,
-                            physical_key: Some(key),
-                            modifiers,
-                            pressed: true,
-                            repeat: false,
-                        })
-                    });
-                    unsafe {
-                        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                            window,
-                            std::ptr::null(),
-                            0,
-                        );
-                    }
-                }
-                return 0;
-            }
-        }
         if event == WM_STYLECHANGING && wparam as i32 == GWL_STYLE {
-            // Keep winit's style updates from restoring WS_CAPTION / WS_SYSMENU.
+            // Impede que as mudanças de estilo do winit tragam de volta WS_CAPTION e
+            // WS_SYSMENU.
             let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
             styles.styleNew = (styles.styleNew & !(WS_POPUP | WS_CAPTION | WS_SYSMENU))
                 | WS_THICKFRAME
@@ -195,7 +153,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         if event == WM_SYSCOMMAND && wparam & 0xfff0 == SC_KEYMENU as usize {
             return 0;
         }
-        // Windows calls this on the window thread with the live window handle.
+        // O Windows chama isto na linha da janela, com o identificador vivo.
         unsafe {
             if event == WM_NCDESTROY {
                 crate::desktop::set_dialog_owner(None);
@@ -208,7 +166,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     if let Ok(window) = context.window_handle()
         && let RawWindowHandle::Win32(window) = window.as_raw()
     {
-        // eframe creates the HWND on this thread before constructing the app.
+        // O eframe cria a janela nesta linha antes de construir o programa.
         unsafe {
             if SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0) != 0 {
                 crate::desktop::set_dialog_owner(Some(window));

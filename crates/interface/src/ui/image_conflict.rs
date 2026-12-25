@@ -1,3 +1,8 @@
+//! A pergunta de quando já existe uma imagem com o mesmo nome.
+//!
+//! Ideia central: mostrar as duas, a que está e a que chega, com o tamanho de cada uma,
+//! em vez de só o nome. Entra: `Conflict`. Sai: trocar, guardar com outro nome ou
+//! desistir.
 use crate::i18n::tr;
 use crate::{
     editor::clipboard_image::{Conflict, Decision},
@@ -21,7 +26,7 @@ pub fn show(
             ui.monospace(&c.relative);
         });
         ui.label(s.rename_image.trim_end_matches(" (Enter)"));
-        let mut field = egui::TextEdit::singleline(&mut c.filename)
+        let mut field = super::widgets::field(ui, &mut c.filename)
             .id_salt("conflict_filename")
             .desired_width(ui.available_width())
             .show(ui);

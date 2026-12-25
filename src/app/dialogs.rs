@@ -1,4 +1,8 @@
-//! Questions and dialogs that wait for an answer.
+//! As perguntas que param o que se ia fazer.
+//!
+//! Ideia central: fechar, abrir ou trocar com algo não salvo vira uma pendência; a
+//! pergunta aparece, e só a resposta a cumpre. Uma por vez, na ordem de quem pode
+//! perder algo. Entra: a pendência. Sai: ela cumprida ou esquecida.
 use super::*;
 use crate::i18n::tr;
 
@@ -13,12 +17,11 @@ impl Texterm {
             | Pending::Recovered
             | Pending::Join
             | Pending::ExitSession
-            | Pending::Quit
-            | Pending::Restart => self.buffers.iter().position(|buffer| buffer.dirty),
+            | Pending::Quit => self.buffers.iter().position(|buffer| buffer.dirty),
         }
     }
 
-    /// Whether the document would be lost by the pending action.
+    /// Se a ação pendente faria perder o documento.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
         match pending {
             Pending::Open => index == 0,
@@ -86,7 +89,7 @@ impl Texterm {
                 self.project = Project::default();
                 self.tree = Default::default();
                 self.viewer = Default::default();
-                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                 self.show_pdf = false;
                 self.revision = None;
                 self.sync_index = None;
@@ -165,7 +168,7 @@ impl Texterm {
                                 self.compiler_issues.clear();
                             }
                             self.buffers[0] = buffer;
-                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                             self.switch(0);
                         }
                         Err(error) => {
@@ -178,6 +181,7 @@ impl Texterm {
                 if !self.discard_images(self.active) {
                     return;
                 }
+                self.closed.extend(self.active().path.clone());
                 if self.active > 0 {
                     self.buffers.remove(self.active);
                 } else if let Some(index) =
@@ -192,18 +196,11 @@ impl Texterm {
                 }
                 self.switch(0);
             }
-            Pending::Quit | Pending::Restart => {
+            Pending::Quit => {
                 for index in 0..self.buffers.len() {
                     if !self.discard_images(index) {
                         return;
                     }
-                }
-                if matches!(pending, Pending::Restart)
-                    && let Err(error) = std::env::current_exe()
-                        .and_then(|exe| std::process::Command::new(exe).spawn())
-                {
-                    self.report(&self.strings.restart_error.clone(), &error.to_string());
-                    return;
                 }
                 self.permit_close = true;
                 if self.quit_notice.is_some() {
@@ -323,8 +320,6 @@ impl Texterm {
             self.history_dialog(ctx);
         } else if self.version_label.is_some() {
             self.save_version_dialog(ctx);
-        } else if self.hints {
-            self.welcome_dialog(ctx);
         }
     }
 
@@ -471,7 +466,7 @@ impl Texterm {
             return;
         };
 
-        let decision = modal_shell(
+        let decision = must_answer(
             ctx,
             &self.config,
             "recovery",
@@ -488,8 +483,8 @@ impl Texterm {
         )
         .inner;
         if let Some(restore) = decision {
-            // Resolve into a staging copy so even a partially decoded
-            // recovery cannot replace the current editor on failure.
+            // Resolve em uma cópia, e uma recuperação lida pela metade não troca o
+            // editor atual se falhar.
             let mut buffers = self.buffers.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 recovery.resolve(&mut buffers, restore)
@@ -551,11 +546,10 @@ impl Texterm {
             draft,
             &self.strings,
             &mut self.settings_tab,
-            self.loaded,
             &mut self.settings_models,
             &mut self.collaboration,
         );
-        if draft.collab_enabled && draft.collab_host_compile {
+        if draft.has(Module::Collab) && draft.collab_host_compile {
             egui::Area::new(Id::new("host-compile-warning"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_TOP, vec2(0., 6.))
@@ -584,7 +578,7 @@ impl Texterm {
                         .start(self.project.project_root.as_deref(), &draft, clean);
 
                     if self.collaboration.running() {
-                        self.config.collab_enabled = true;
+                        self.config.modules.set(Module::Collab, true);
                         self.server_starting = true;
                     }
                     ctx.request_repaint();
@@ -613,12 +607,15 @@ impl Texterm {
                     ctx.request_repaint();
                     return;
                 }
-                SettingsAction::Save | SettingsAction::Restart => {
+                SettingsAction::Save => {
                     let draft = draft.clone();
                     self.persist(draft, ctx);
-                    if self.notices.is_none() && matches!(action, SettingsAction::Restart) {
-                        self.request(Pending::Restart, ctx);
-                    }
+                }
+                SettingsAction::Then(action) => {
+                    let draft = draft.clone();
+                    self.persist(draft, ctx);
+                    self.settings = None;
+                    self.action(action, ctx);
                 }
                 SettingsAction::Cancel => ui::styles::backdrop::apply(&self.config),
             }
@@ -711,7 +708,6 @@ impl Texterm {
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
         let id = Id::new("cheatsheets");
         let mut switch = None;
-        let mut dismiss = false;
         let modal = ui::help_modals::modal(id)
             .frame(
                 ui::styles::active(&self.config)
@@ -721,20 +717,7 @@ impl Texterm {
                 ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
                 {
                     let palette = crate::theme::palette(&self.config);
-                    ui.horizontal(|ui| {
-                        ui.heading(&self.strings.cheatsheets);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (_, close) =
-                                ui.allocate_exact_size(vec2(17., 17.), egui::Sense::click());
-                            ui::widgets::marker(
-                                ui.painter(),
-                                &close,
-                                &self.config,
-                                ui::widgets::Marker::Close,
-                            );
-                            dismiss = close.on_hover_text(&self.strings.close).clicked();
-                        });
-                    });
+                    ui::dialogs::modal_head(ui, &self.config, &self.strings.cheatsheets, |_| ());
                     ui::widgets::tab_bar(ui, palette, |ui| {
                         for (tab, label) in [
                             (Action::SnippetRef, &self.strings.snippets_tab),
@@ -754,7 +737,7 @@ impl Texterm {
                     .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // A search looks in every sheet, whichever is open.
+                        // Uma busca olha todas as folhas, seja qual for a aberta.
                         let is_search = !ui::help_modals::query(ui).is_empty();
                         let is_shown = |tab| is_search || action == tab;
                         let top = ui.cursor().top();
@@ -764,7 +747,6 @@ impl Texterm {
                                 &self.strings,
                                 &self.bindings,
                                 self.config.inline_preview,
-                                self.loaded.git && self.config.modules().git,
                             );
                         }
                         if is_shown(Action::PdfRef) {
@@ -782,7 +764,7 @@ impl Texterm {
         if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
-        } else if dismiss || modal.should_close() {
+        } else if modal.should_close() {
             self.info = None;
             ui::help_modals::forget_search(ctx);
             self.focus_editor = !self.restore_pdf_focus;
@@ -804,7 +786,7 @@ impl Texterm {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            ui.label(crate::i18n::tr_message(notice));
+                            ui.label(crate::privacy::redact(&crate::i18n::tr_message(notice)));
                         });
                 });
                 Footer {
@@ -950,7 +932,7 @@ impl Texterm {
                 ui.label(tr("Pin a checkpoint of the project files saved on disk."));
             });
             let input = ui.add(
-                egui::TextEdit::singleline(label)
+                ui::widgets::field(ui, label)
                     .id(Id::new("version_label"))
                     .hint_text(tr("Optional label")),
             );
@@ -977,29 +959,49 @@ impl Texterm {
         }
     }
 
-    fn welcome_dialog(&mut self, ctx: &Context) {
+    /// A tela inicial, por cima do documento, e o que se pediu nela.
+    pub(super) fn home_page(&mut self, ctx: &Context) {
+        use ui::home::Go;
+        let Some(mut home) = self.home.take() else {
+            return;
+        };
         let mut next = self.config.clone();
-        let (close, settings) = ui::welcome::show(
-            ctx,
-            &mut next,
-            &self.strings,
-            &self.bindings,
-            &self.about_logo,
-        );
+        let buffer = &self.buffers[0];
+        let has_work = buffer.path.is_some() || buffer.len() > 0;
+        let go = home.show(ctx, &mut next, &self.strings, &self.bindings, has_work);
+        self.home = Some(home);
         if next != self.config {
             self.persist(next, ctx);
         }
-        if close || settings {
-            self.hints = false;
-            self.focus_editor = !settings;
-            if settings {
-                self.action(Action::Settings, ctx);
-            }
-            if std::mem::take(&mut self.first_launch) {
-                self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
-            }
-            ctx.request_repaint();
+        let Some(go) = go else { return };
+        if std::mem::take(&mut self.first_launch) {
+            self.menu_tip_until = Some(ctx.input(|i| i.time) + 6.);
         }
+        match go {
+            Go::Back => {
+                self.home = None;
+                self.focus_editor = true;
+            }
+            Go::Settings => self.action(Action::Settings, ctx),
+            Go::OpenFile => self.action(Action::Open, ctx),
+            Go::OpenFolder => self.action(Action::Folder, ctx),
+            Go::Project(folder) => self.open_project(folder, ctx),
+            Go::Create(template, folder) => match template.create(&folder) {
+                Ok(_) => self.open_project(folder, ctx),
+                Err(error) => {
+                    if let Some(home) = &mut self.home {
+                        home.fail(error.to_string());
+                    }
+                }
+            },
+        }
+        ctx.request_repaint();
+    }
+
+    /// Abre uma pasta como o menu abre, depois de perguntar do texto não salvo.
+    fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
+        self.tools.new_project = Some(folder);
+        self.request(Pending::Folder, ctx);
     }
 
     pub(super) fn disk_conflict_dialog(&mut self, ctx: &Context, path: PathBuf) {
@@ -1025,18 +1027,18 @@ impl Texterm {
                 for (value, title, detail) in [
                     (
                         Answer::Compare,
-                        "Compare the two",
-                        "Shows what changed on each side and joins them. Nothing is lost.",
+                        "Compare versions",
+                        "Lists the differences of each version and allows them to be merged.",
                     ),
                     (
                         Answer::Mine,
-                        "Keep my text",
-                        "Saves what is in texterm. What the other program wrote is replaced.",
+                        "Keep the editor version",
+                        "Saves the text open in texterm and replaces the external changes.",
                     ),
                     (
                         Answer::Disk,
-                        "Use the file on the disk",
-                        "Shows what the other program wrote. Undo brings your text back.",
+                        "Use the disk version",
+                        "Loads the external version. Undo restores the text of the editor.",
                     ),
                 ] {
                     if explained_choice(ui, &self.config, title, detail) {
@@ -1087,13 +1089,13 @@ impl Texterm {
         }
     }
 
-    /// Any window that must keep typing and scrolling away from the editor.
+    /// Uma janela que precisa manter o teclado e a rolagem longe do editor.
     pub(super) fn modal_open(&self) -> bool {
         self.settings.is_some()
             || self.info.is_some()
             || self.pending.is_some()
             || self.notices.is_some()
-            || self.hints
+            || self.home.is_some()
             || self.image_conflict.is_some()
             || self.disk_conflict.is_some()
             || self.switch_prompt.is_some()

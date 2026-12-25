@@ -1,4 +1,8 @@
-//! Host-process preflight and local recovery. All disk-heavy work runs off egui.
+//! As telas da cópia de trabalho de uma sessão: conferir antes, juntar depois.
+//!
+//! Ideia central: tudo o que lê o disco corre fora da tela, porque um projeto pode ter
+//! milhares de arquivos; a tela só mostra o relatório e pergunta o que é dúvida. Entra:
+//! o projeto. Sai: a cópia pronta ou as escolhas da junção.
 use super::*;
 use crate::collab::isolation::{self, Conflict, Decisions, MergeReport, Preflight};
 use crate::diff::{DiffDocument, Resolution};
@@ -268,8 +272,8 @@ impl Collaboration {
             .collect()
     }
     pub fn take_applied(&mut self) -> Option<(String, bool)> {
-        // The Git panel is reset when returning from a copy to the original.
-        // Deliver the final result to the original project's panel.
+        // O painel do Git recomeça ao voltar da cópia para o original. O resultado
+        // final é entregue ao painel do projeto original.
         if self.copies.review.is_none() && self.copies.reopen.is_some() {
             return None;
         }
@@ -505,7 +509,7 @@ impl Collaboration {
             return true;
         }
         if self.isolated() && self.invite().is_none() {
-            modal_shell(
+            must_answer(
                 ctx,
                 c,
                 "session-copy-progress",
@@ -536,7 +540,7 @@ impl Collaboration {
             if !review.conflicts.is_empty() && !review.chooser {
                 return false;
             }
-            let modal = modal_shell(ctx, c, "recover-session", "Isolated session copy", |ui| {
+            let modal = must_answer(ctx, c, "recover-session", "Isolated session copy", |ui| {
                 review.show(ui, c)
             });
             if let Some(applied) = review.applied.take() {

@@ -1,3 +1,8 @@
+//! As peças da janela.
+//!
+//! `styles` diz a cor, o raio e a medida de cada peça; `widgets`, `shell` e `dialogs`
+//! são as peças que se repetem; o resto é uma tela por arquivo. Uma tela não escolhe
+//! cor nem medida: pede a peça.
 pub mod ai_panel;
 pub mod collaboration;
 pub mod dialogs;
@@ -9,6 +14,7 @@ pub mod fonts;
 pub mod git_modal;
 pub mod help_modals;
 pub mod history_modal;
+pub mod home;
 pub mod icons;
 pub mod image_conflict;
 pub mod keybinds_modal;
@@ -25,7 +31,6 @@ pub mod styles;
 pub mod tabs;
 pub mod themes;
 pub mod tools;
-pub mod welcome;
 pub mod widgets;
 pub mod window_controls;
 pub use find::Find;

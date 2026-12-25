@@ -1,4 +1,8 @@
-//! Synchronous probe for the CLI and GUI background workers. No runtime needed.
+//! Pergunta à Tailscale o endereço deste computador na rede dela.
+//!
+//! Ideia central: só vale o que o programa `tailscale` diz agora; um endereço com cara
+//! de Tailscale sem o serviço ligado não é cifrado, e disso se avisa. Entra: nada.
+//! Sai: o estado e o endereço em que escutar.
 use serde::Deserialize;
 use std::{
     io::{self, Read},
@@ -63,7 +67,7 @@ impl CommandRunner for SystemRunner {
             .stderr(Stdio::null())
             .spawn()?;
         let stdout = child.stdout.take().unwrap();
-        // Drain while waiting. A large tailnet's status can fill a pipe.
+        // Esvazia enquanto espera. O estado de uma rede grande pode encher o canal.
         let reader = thread::spawn(move || io::read_to_string(stdout.take(16 * 1024 * 1024)));
         let start = Instant::now();
         loop {
@@ -117,7 +121,7 @@ pub fn detect(runner: &impl CommandRunner) -> Status {
             "Running" => {}
             _ => return Status::Stopped,
         }
-        // Self and ip -4 can retain an old assignment after disconnect.
+        // Self e `ip -4` podem manter um endereço antigo depois de desconectar.
         let ip = report.ips.into_iter().flatten().find_map(|ip| match ip {
             IpAddr::V4(v4) if usable(v4) => Some(v4),
             _ => None,

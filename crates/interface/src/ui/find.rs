@@ -1,4 +1,8 @@
-//! The search bar above the text.
+//! A barra de procurar e trocar, acima do texto.
+//!
+//! Ideia central: as ocorrências são achadas uma vez por texto e por busca e ficam em
+//! uma lista; andar entre elas e pintar as visíveis é ler a lista. Trocar todas é uma
+//! edição só. Entra: o que se procura, com ou sem expressão regular. Sai: a seleção.
 use super::widgets;
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use egui::{Id, Key, Modifiers, Ui};
@@ -9,12 +13,13 @@ pub struct Find {
     query: String,
     replacement: String,
     focused: bool,
-    /// Every place where the text was found, in characters.
+    starts_replacing: bool,
+    /// Todos os lugares em que o texto foi achado, em caracteres.
     matches: Vec<Range<usize>>,
     searched: Option<(ropey::Rope, String)>,
 }
 
-/// Small letters find capitals too. One capital makes the search exact.
+/// Minúsculas também acham maiúsculas. Uma maiúscula torna a busca exata.
 fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
     let is_exact = query.chars().any(char::is_uppercase);
     let fold = |c: char| match is_exact {
@@ -37,7 +42,36 @@ fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
 }
 
 impl Find {
-    /// Starts with what is selected, when it is part of one line.
+    /// Anda para o próximo lugar sem abrir a barra.
+    pub fn step(&mut self, b: &mut DocumentBuffer, back: bool) -> bool {
+        self.search(b);
+        let from = if back {
+            b.selected().start
+        } else {
+            b.selected().end
+        };
+        !self.query.is_empty() && self.go(b, from, back)
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Continua uma busca que já tinha sido fechada.
+    pub fn again(query: &str) -> Self {
+        Self {
+            query: query.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Põe o cursor no campo de troca, quando já há o que procurar.
+    pub fn replacing(mut self) -> Self {
+        self.starts_replacing = !self.query.is_empty();
+        self
+    }
+
+    /// Começa com o que está selecionado, quando é parte de uma linha.
     pub fn open(buffer: &DocumentBuffer) -> Self {
         let selected = buffer.rope().slice(buffer.selected()).to_string();
         let is_short = selected.chars().count() < 200 && !selected.contains('\n');
@@ -54,7 +88,7 @@ impl Find {
         })
     }
 
-    /// The places inside a range of characters, to be painted.
+    /// Os lugares dentro de um trecho, para serem pintados.
     pub fn matches_in(&self, window: Range<usize>) -> &[Range<usize>] {
         let first = self.matches.partition_point(|m| m.end <= window.start);
         let last = self.matches.partition_point(|m| m.start < window.end);
@@ -72,7 +106,7 @@ impl Find {
         }
     }
 
-    /// Selects the next place from a position, going around at the ends.
+    /// Seleciona o próximo lugar a partir de uma posição, dando a volta no fim.
     fn go(&self, b: &mut DocumentBuffer, from: usize, back: bool) -> bool {
         let next = if back {
             self.matches.iter().rev().find(|m| m.end <= from)
@@ -104,12 +138,12 @@ impl Find {
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
             let query = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
+                widgets::field(ui, &mut self.query)
                     .id(Id::new("find_query"))
                     .hint_text(&s.find)
                     .desired_width(160.),
             );
-            if !self.focused {
+            if !self.focused && !self.starts_replacing {
                 query.request_focus();
                 self.focused = true;
             }
@@ -125,12 +159,16 @@ impl Find {
             let is_back = ui.input(|i| i.modifiers.contains(Modifiers::SHIFT));
             let previous = widgets::tool_text(ui, c, "Previous").clicked() || enter && is_back;
             let next = widgets::tool_text(ui, c, &s.next_match).clicked() || enter && !is_back;
-            ui.add(
-                egui::TextEdit::singleline(&mut self.replacement)
+            let replacement = ui.add(
+                widgets::field(ui, &mut self.replacement)
                     .id(Id::new("find_replacement"))
                     .hint_text(&s.replace)
                     .desired_width(160.),
             );
+            if std::mem::take(&mut self.starts_replacing) {
+                replacement.request_focus();
+                self.focused = true;
+            }
             let replace = widgets::tool_text(ui, c, &s.replace).clicked();
             let all = widgets::tool_text(ui, c, &s.replace_all).clicked();
             close = widgets::tool_text(ui, c, &s.close).clicked();
@@ -156,7 +194,7 @@ impl Find {
                     self.search(b);
                 }
                 let from = if previous || query.changed() {
-                    // While typing, the search stays where it began.
+                    // Enquanto se digita, a busca fica onde começou.
                     b.selected().start
                 } else {
                     b.selected().end

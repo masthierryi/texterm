@@ -1,4 +1,8 @@
-//! The PDF pane.
+//! O painel do PDF, preso à janela ou na sua própria.
+//!
+//! Ideia central: uma cena só, desenhada nos dois lugares; soltar o painel não abre o
+//! arquivo de novo nem perde a página. Entra: o leitor e a sua barra. Sai: os
+//! acontecimentos dele, cumpridos.
 use super::*;
 use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
 
@@ -10,6 +14,22 @@ impl Texterm {
         self.revision.as_ref().filter(|rev| rev.main == main)
     }
 
+    /// Lê o mapa logo depois de compilar, para o primeiro salto não esperar.
+    pub(super) fn load_index_ahead(&mut self, main: &Path, ctx: &Context) {
+        self.sync_index = None;
+        let root = self.project.project_root.clone();
+        let of = main.to_owned();
+        let load = move || {
+            use crate::compiler::{build_state::Revision, synctex::Index};
+            let revision = Revision::open(&of).ok_or(io::ErrorKind::NotFound)?;
+            let index = Index::load_revision(&revision, root.as_deref())?;
+            index.documents();
+            Ok(index)
+        };
+        let loading = crate::integrations::background(ctx, load);
+        self.index_loading = Some((main.to_owned(), loading));
+    }
+
     pub(super) fn sync_index(
         &mut self,
         pdf: Option<&Path>,
@@ -17,6 +37,12 @@ impl Texterm {
         let main = pdf
             .map(crate::project::source_of)
             .or_else(|| self.build_path())?;
+        if let Some((of, index)) = self.index_loading.take()
+            && of == main
+            && let Ok(Ok(index)) = index.recv()
+        {
+            self.sync_index = Some((of, index));
+        }
         if self.sync_index.as_ref().is_none_or(|(p, _)| p != &main) {
             use crate::compiler::synctex::Index;
             let root = self.project.project_root.as_deref();
@@ -47,9 +73,9 @@ impl Texterm {
     }
 
     pub(super) fn reset_viewer(&mut self) {
-        self.show_pdf = self.loaded.pdf;
+        self.show_pdf = self.config.has(Module::Pdf);
         self.viewer.selected = None;
-        self.pdf = self.loaded.pdf.then(PdfView::default);
+        self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
         self.sync_index = None;
     }
 
@@ -73,22 +99,22 @@ impl Texterm {
         }
     }
 
-    /// The viewer beside the text.
+    /// O leitor ao lado do texto.
     pub(super) fn pdf_pane(&mut self, ui: &mut Ui, row_height: f32) -> Rect {
         let resizing = self.split_drag.is_some()
             || self.resize_until.is_some()
             || self.secondary_resize.is_some();
         self.finish_forward();
         let scene = self.pdf_scene(row_height);
+        let config = self.seen_config();
         let Some(pdf) = &mut self.pdf else {
             return Rect::NOTHING;
         };
-        let config = self.settings.as_ref().unwrap_or(&self.config);
         let (canvas, event) = scene.draw(
             ui,
             pdf,
             &mut self.viewer,
-            config,
+            &config,
             &self.strings,
             &self.bindings,
             resizing,
@@ -119,15 +145,15 @@ impl Texterm {
     }
 }
 
-/// What the viewer shows, wherever it is.
+/// O que o leitor mostra, esteja onde estiver.
 #[derive(Clone, PartialEq)]
 pub(super) struct Scene {
     main: Option<PathBuf>,
-    /// The PDF of `main` on screen: of the last build, or beside it.
+    /// O PDF de `main` na tela: o da última compilação, ou o que está ao lado dele.
     built: Option<PathBuf>,
-    /// The PDF of the first tab.
+    /// O PDF da primeira aba.
     compiled: Option<PathBuf>,
-    /// What the session says about the compiled PDF.
+    /// O que a sessão diz do PDF compilado.
     overlay: Option<String>,
     row_height: f32,
 }
@@ -138,7 +164,7 @@ impl Scene {
         name.to_string_lossy().into_owned()
     }
 
-    /// Where the pages are, or `None` when the last tab was closed.
+    /// Onde estão as páginas, ou `None` quando a última aba foi fechada.
     #[expect(
         clippy::too_many_arguments,
         reason = "Drawn by two windows that keep them apart"

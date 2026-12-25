@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::Modules;
 use egui::{Event, Pos2, Rect, vec2};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -66,37 +67,36 @@ fn draw(
 
 #[test]
 fn inline_pill_changes_real_setting_in_both_styles() {
-    for style in ["modern_gui", "tui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),
-            ai_enabled: true,
+            modules: Modules::default().with(Module::Ai, true),
             ghost_text_enabled: false,
             ..Default::default()
         };
         crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
         let mut panel = Panel::default();
-        for label in [
-            "@ Attach file",
-            "context",
-            "Ask about your project",
-            "Shift",
-        ] {
-            draw(&ctx, &mut panel, &c, 202., vec![], label);
-        }
-        let pos = draw(&ctx, &mut panel, &c, 202., vec![], "Inline completion: Off");
-        draw(&ctx, &mut panel, &c, 202., click(pos), "Send");
-        let changed = panel.config_change(&c).unwrap();
-        assert!(changed.ghost_text_enabled);
-        assert!(panel.config_change(&changed).is_none());
         draw(
             &ctx,
             &mut panel,
-            &changed,
-            410.,
+            &c,
+            202.,
             vec![],
-            "Inline completion: On",
+            "Questions about the project",
         );
+        // O menu da conversa abre pelo botão, que no estilo gráfico é um ícone.
+        draw(&ctx, &mut panel, &c, 202., vec![], "Send");
+        let more = ctx.read_response(ctx.data(|d| d.get_temp("chat_more".into())).unwrap());
+        let more = more.unwrap().rect.center();
+        draw(&ctx, &mut panel, &c, 202., click(more), "Send");
+        let label = "Inline completion";
+        let pos = draw(&ctx, &mut panel, &c, 410., vec![], label);
+        draw(&ctx, &mut panel, &c, 410., click(pos), "Send");
+        let changed = panel.config_change(&c).unwrap();
+        assert!(changed.ghost_text_enabled);
+        assert!(panel.config_change(&changed).is_none());
     }
 }
 
@@ -104,7 +104,7 @@ fn inline_pill_changes_real_setting_in_both_styles() {
 fn stop_stream_restores_draft_and_rejects_late_answer() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let c = Config {
-        ai_enabled: true,
+        modules: Modules::default().with(Module::Ai, true),
         ai_include_active_context: false,
         ai_base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
         ..Default::default()
@@ -224,7 +224,7 @@ fn clear_history_requires_confirmation_and_preserves_unsubmitted_prompt() {
     let ctx = egui::Context::default();
     let c = Config {
         ui_style: "tui".into(),
-        ai_enabled: true,
+        modules: Modules::default().with(Module::Ai, true),
         ..Default::default()
     };
     let mut panel = Panel {
@@ -237,8 +237,10 @@ fn clear_history_requires_confirmation_and_preserves_unsubmitted_prompt() {
         .messages
         .push(Message::new("user", "hello".into()));
     panel.tabs[0].draft.prompt = "ç ã é 🙂".into();
-    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "[del]");
-    draw(&ctx, &mut panel, &c, 410., click(pos), "[del]");
+    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "[...]");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
+    let pos = draw(&ctx, &mut panel, &c, 410., vec![], "Clear History");
+    draw(&ctx, &mut panel, &c, 410., click(pos), "[...]");
     assert!(panel.confirming_clear());
     assert_eq!(panel.tabs[0].history.messages.len(), 1);
     let confirm = draw(&ctx, &mut panel, &c, 410., vec![], "[Clear History]");

@@ -1,4 +1,8 @@
-//! Every symbol of `core/data/symbols.txt`, searched by name or by meaning.
+//! A paleta de símbolos.
+//!
+//! Ideia central: procura-se pelo nome ou pelo sentido ("não igual", "somatório") na
+//! mesma tabela que o completar usa, e cada símbolo aparece desenhado. Entra: a busca.
+//! Sai: o comando e o pacote de que ele precisa.
 use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula};
 use crate::{
     format::Format,
@@ -20,7 +24,7 @@ impl Symbols {
 }
 
 pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
-    // Typst reads the character itself, in text and in math.
+    // O Typst lê o próprio caractere, no texto e na matemática.
     if matches!(format, Format::Typst | Format::Plain) {
         return Insertion {
             text: symbol.character.to_string(),
@@ -29,7 +33,7 @@ pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
     }
     let is_text = symbol.group == "Text";
     Insertion {
-        // A space keeps `\alpha` apart from the next letter.
+        // Um espaço separa `\alpha` da próxima letra.
         text: format!("{} ", symbol.command),
         packages: symbol
             .package
@@ -48,7 +52,7 @@ impl Panel for Symbols {
         let mut chosen: Option<&Symbol> = None;
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "symbols", tr("Symbols"), |ui| {
-            let field = egui::TextEdit::singleline(&mut self.query)
+            let field = crate::ui::widgets::field(ui, &mut self.query)
                 .hint_text(tr("Search by name or meaning: sum, integral, not equal"))
                 .desired_width(f32::INFINITY);
             ui.add(field).request_focus();
@@ -100,7 +104,7 @@ impl Panel for Symbols {
                     if let Some(package) = package {
                         ui.weak(format!("\\usepackage{{{package}}}"));
                     }
-                    ui.weak(tr("Shift+click keeps this window open"));
+                    ui.weak(tr("Shift+click inserts without closing the window"));
                 }
                 None => {
                     ui.weak(&desk.strings.finder_empty);

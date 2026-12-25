@@ -1,42 +1,62 @@
-//! The text editor pane.
+//! O editor de texto: linhas, cursor, seleção, dobras e os cartões do modo Fast.
+//!
+//! Ideia central: só as linhas visíveis viram desenho. `Viewport` guarda a
+//! altura de todas e mede as que aparecem; os cartões do modo Fast ocupam as
+//! linhas do trecho que desenham. Entra: o documento ativo e o ponteiro. Sai: o
+//! desenho, e as mudanças de cursor e de texto feitas nele.
 use super::*;
 use crate::i18n::tr;
-use crate::{editor::folding::Projection, preview::renderer::Style, theme::Palette};
+use crate::{
+    config::PageView,
+    editor::folding::Projection,
+    preview::{renderer::Style, sheet},
+    theme::Palette,
+};
+
+/// Por quanto tempo o cursor pisca depois da última tecla, como no GTK.
+const BLINK_SECONDS: f64 = 10.;
 
 struct Caret {
     rect: Rect,
     color: egui::Color32,
-    /// A block hides the letter under it, which must be drawn again.
+    /// Um bloco esconde a letra embaixo dele, que precisa ser desenhada de novo.
     covers_glyph: bool,
 }
 
 impl Texterm {
     pub(super) fn editor(&mut self, ui: &mut Ui) {
         let interactive = !self.collaboration.merging() && !self.modal_open();
+        let page_view = self.page_view();
+        let is_page = page_view == PageView::Single;
         let id = self.editor_id();
         let mut sync_click = None;
         let mut menu_action = None;
         let mut drop = None;
-        let buffer = &mut self.buffers[self.active];
-        let kind = buffer.kind;
-        if let Some(find) = &mut self.find
-            && find.show(
+        let is_closed = self.find.as_mut().is_some_and(|find| {
+            let buffer = &mut self.buffers[self.active];
+            find.show(
                 ui,
                 buffer,
                 &self.strings,
                 &mut self.reveal_cursor,
                 &self.config,
             )
-        {
-            self.find = None;
+        });
+        if is_closed {
+            self.close_find();
             self.focus_editor = true;
         }
+        let buffer = &mut self.buffers[self.active];
+        let kind = buffer.kind;
         if kind != BufferKind::Document {
             let help = match kind {
                 BufferKind::Recipes => &self.strings.recipes_help,
                 BufferKind::Themes => &self.strings.themes_help,
                 BufferKind::Keybinds => &self.strings.keys_help,
-                _ => &self.strings.snippets_help,
+                BufferKind::Dictionary => {
+                    tr("One line for each language. Every word is accepted in all of them.")
+                }
+                _ => self.strings.snippets_help.as_str(),
             };
             self.help_banner_expanded =
                 ui::widgets::info_badge(ui, &self.config, &self.strings.help_button, help);
@@ -49,7 +69,7 @@ impl Texterm {
         let foreground = crate::theme::palette(&self.config).fg;
         let font = FontId::new(self.config.editor_font_size, self.font.clone());
         let mut view = Projection::new(buffer);
-        let show_numbers = self.config.line_numbers;
+        let show_numbers = self.config.line_numbers && !is_page;
         let gutter = if show_numbers {
             ui.painter()
                 .layout_no_wrap(
@@ -64,7 +84,7 @@ impl Texterm {
             0.
         };
         let number_width = if show_numbers { gutter + 6. } else { 0. };
-        // Keep the text column fixed when the first fold becomes available.
+        // Mantém a coluna do texto no lugar quando surge a primeira dobra.
         let review_width = if buffer.shared_id().is_some() {
             17.
         } else {
@@ -77,8 +97,8 @@ impl Texterm {
             } else {
                 0.
             };
-        // Hover scrollbars cover content when expanded. Reserve their full
-        // width too, and leave room for the snapped right-hand stroke.
+        // As barras de rolagem que surgem com o ponteiro cobrem o conteúdo. Reserva a
+        // largura inteira delas e um espaço para o traço da direita.
         let bar = if matches!(self.config.scrollbar_mode.as_str(), "always" | "hover") {
             self.config.scrollbar_width + 8.
         } else {
@@ -90,6 +110,16 @@ impl Texterm {
             .floor()
             .max(1.)
             * pixel;
+        // Na página o texto fica no meio, com a medida escolhida.
+        // Os controles da margem vão com ele.
+        let (number_width, gutter, width) = if is_page {
+            let whole = content.width() - bar;
+            let width = page_view::column(ui, &self.config, &font, whole);
+            let start = gutter.max(((whole - width) * 0.5).floor());
+            (start - gutter - 3., start, width)
+        } else {
+            (number_width, gutter, width)
+        };
         let style = preview_style(
             &self.config,
             &self.project,
@@ -97,20 +127,24 @@ impl Texterm {
             buffer.path.as_deref(),
             &font,
         );
-        let cards =
-            if self.loaded.fast && self.config.inline_preview && self.config.fast_render_enabled {
-                self.fast_preview.get_or_insert_default().project_cards(
-                    buffer,
-                    &mut view,
-                    self.project.project_root.as_deref(),
-                    self.project.revision,
-                )
-            } else {
-                Default::default()
-            };
-        let wrap = self.config.word_wrap;
+        let cards = if self.config.has(Module::Fast)
+            && self.config.inline_preview
+            && self.config.fast_render_enabled
+            && page_view != PageView::Beside
+        {
+            self.fast_preview.get_or_insert_default().project_cards(
+                buffer,
+                &mut view,
+                self.project.project_root.as_deref(),
+                self.project.revision,
+            )
+        } else {
+            Default::default()
+        };
+        let wrap = self.config.word_wrap || is_page;
         let cache = &mut self.layout_cache;
         cache.comment_opacity = Some(self.config.fast_comment_opacity);
+        cache.is_tight = is_page;
         let mut offset = cache.prepare(
             ui,
             buffer,
@@ -119,10 +153,10 @@ impl Texterm {
             &font,
             palette,
         );
-        let show_numbers = self.config.line_numbers;
         let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
-        // ScrollArea owns the offset. Apply key repeats once, after prepare has
-        // restored the HeightMap anchor and before selecting the visible rows.
+        // A rolagem é do ScrollArea. As teclas repetidas são aplicadas uma vez, depois
+        // que prepare devolve a âncora do mapa de alturas e antes de escolher as linhas
+        // visíveis.
         let rows = std::mem::take(&mut self.scroll_rows);
         if rows != 0 {
             let scrolled = scroll_editor_viewport(
@@ -132,7 +166,7 @@ impl Texterm {
                 content.height(),
             );
             offset = Some(scrolled);
-            // A page down moves the text and the cursor by the same amount.
+            // Uma página para baixo move o texto e o cursor na mesma medida.
             cache.scroll = scrolled;
         }
         let now = ui.input(|i| i.time);
@@ -182,8 +216,8 @@ impl Texterm {
                 .clip_rect()
                 .intersect(viewport.translate(origin.to_vec2()))
                 .intersect(content);
-            // The scroll area's content can be wider than the pane. Measure
-            // bounded blocks against the visible column even with wrap off.
+            // O conteúdo pode ser mais largo que o painel. Os blocos com limite são
+            // medidos pela coluna visível, mesmo sem quebra de linha.
             let width = width.min(
                 ((clip.right() - origin.x - gutter - 10. - pixel) / pixel)
                     .floor()
@@ -208,7 +242,8 @@ impl Texterm {
                 .map(crate::preview::renderer::Card::covered_lines)
                 .collect();
             let galley = cache.layout(ui, buffer, &view, range.clone(), &font, &covered);
-            // Correct newly measured rows above the viewport without moving the visible anchor.
+            // Corrige as linhas recém-medidas acima da janela sem mover a âncora
+            // visível.
             let correction = cache.top(anchor) - anchor_top;
             if correction.abs() > 0.01 {
                 ui.scroll_with_delta_animation(
@@ -237,6 +272,14 @@ impl Texterm {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.set_clip_rect(clip);
                 let left = ui.cursor().left();
+                if is_page {
+                    let top = origin.y - correction;
+                    let at = pos2(left + gutter, top);
+                    let text = Rect::from_min_size(at, vec2(width, cache.height()));
+                    let breaks = page_view::breaks(&visible_cards, &view, cache, top);
+                    ui.painter()
+                        .add(sheet::shapes(text, &breaks, clip, &self.config));
+                }
                 let line_shape = ui.painter().add(egui::Shape::Noop);
                 let guide = self
                     .config
@@ -337,7 +380,7 @@ impl Texterm {
                         .and_then(|(card, local, height)| card.accent_target(buffer, local, height))
                         .unwrap_or_else(|| view.source(usize::from(cursor.index)));
                     if let Some((unit, is_line)) = &self.drag_unit {
-                        // After a double or triple click, by whole words or lines.
+                        // Depois de um duplo ou triplo clique, por palavras ou linhas inteiras.
                         let other = unit_at(buffer, position, *is_line);
                         if position < unit.start {
                             buffer.move_to(unit.end, false);
@@ -367,7 +410,8 @@ impl Texterm {
                         .is_pointer_button_down_on()
                     && pressed
                 {
-                    // Below the text is as good as its end, also to select from.
+                    // Abaixo do texto vale como o fim dele, também para selecionar a partir
+                    // dali.
                     buffer.move_to(buffer.len(), ui.input(|i| i.modifiers.shift));
                     let anchor = buffer.selection.unwrap_or(buffer.cursor);
                     self.selection_drag = Some((id, anchor, false));
@@ -415,7 +459,7 @@ impl Texterm {
                     && let Some(pos) = pointer
                     && output.response.contains_pointer()
                 {
-                    // The menu is about the selection when opened on it.
+                    // O menu é sobre a seleção quando aberto em cima dela.
                     let at = index_at(pos, buffer);
                     let chosen = buffer.selected();
                     if chosen.is_empty() || !(chosen.start..=chosen.end).contains(&at) {
@@ -424,7 +468,7 @@ impl Texterm {
                     output.response.request_focus();
                 }
                 if show_numbers && interactive {
-                    // A line number takes its line, and dragging takes more.
+                    // Um número de linha toma a sua linha, e arrastar toma mais.
                     let edge = pos2(left + number_width, clip.bottom());
                     let strip = Rect::from_min_max(pos2(left, clip.top()), edge);
                     let numbers =
@@ -575,11 +619,16 @@ impl Texterm {
                 let mut caret_paint = None;
                 row.min.y = caret.top();
                 row.max.y = caret.bottom();
+                if is_page {
+                    let at = output.galley_pos.x;
+                    row.min.x = row.min.x.max(at - sheet::MARGIN + 1.);
+                    row.max.x = row.max.x.min(at + width + sheet::MARGIN - 1.);
+                }
                 if view.contains(buffer.cursor) {
                     ui.painter()
                         .set(line_shape, egui::Shape::rect_filled(row, 0., palette.line));
-                    // Use the same focus owner as handle_input. Response::has_focus
-                    // also requires native window activation, which can lag egui focus.
+                    // Usa o mesmo dono do foco que handle_input. Response::has_focus também
+                    // exige a janela ativa, o que pode chegar depois do foco do egui.
                     if interactive && ui.memory(|m| m.has_focus(id)) && !view.hidden(buffer.cursor)
                     {
                         if output.response.gained_focus() || pressed || output.response.dragged() {
@@ -592,7 +641,7 @@ impl Texterm {
                                 let end = view.visible(buffer.line_end(buffer.line()));
                                 let end = output.galley.pos_from_cursor(CCursor::new(end));
                                 let end = end.translate(output.galley_pos.to_vec2());
-                                // A line that wraps goes on below the cursor.
+                                // Uma linha que quebra continua embaixo do cursor.
                                 let is_same_row = (end.top() - caret.top()).abs() < 1.;
                                 let page = ghost::Page {
                                     first: first_shape,
@@ -611,8 +660,13 @@ impl Texterm {
                                 (page, text.to_owned())
                             });
                         }
-                        let phase = (now - self.caret_steady_until).max(0.) % 1.;
-                        let blink = self.config.cursor_blink && ui.input(|i| i.focused);
+                        // Quem parou de escrever não procura o cursor: depois de dez segundos
+                        // ele fica aceso, e o programa parado não desenha nada.
+                        let still = (now - self.caret_steady_until).max(0.);
+                        let phase = still % 1.;
+                        let blink = self.config.cursor_blink
+                            && still < BLINK_SECONDS
+                            && ui.input(|i| i.focused);
                         if blink {
                             let delay = (self.caret_steady_until - now).max(0.)
                                 + if phase < 0.5 { 0.5 - phase } else { 1. - phase };
@@ -644,14 +698,13 @@ impl Texterm {
                     galley: output.galley.clone(),
                     view: view.clone(),
                 });
-                spelling::paint_wrong(
-                    ui.painter(),
-                    &output,
-                    &self.spelling.wrong,
-                    |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at)),
-                    palette.error,
-                );
-                let has_pdf = self.loaded.pdf && self.config.pdf_viewer_enabled;
+                let place = |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at));
+                let found = &self.spelling.found;
+                let words = found.words.iter();
+                spelling::paint_wrong(ui.painter(), &output, words, place, palette.error);
+                let mistakes = found.mistakes.iter().map(|mistake| &mistake.chars);
+                spelling::paint_wrong(ui.painter(), &output, mistakes, place, palette.hot);
+                let has_pdf = self.config.has(Module::Pdf);
                 let place = |pointer: Pos2| {
                     let local = pointer - output.galley_pos;
                     let cursor = output.galley.cursor_from_pos(local);
@@ -929,8 +982,8 @@ impl Texterm {
                     preview_review,
                     |line| view.display_line(line),
                 );
-                // A right-aligned fold label and diagnostic overlays can cover
-                // the insertion point. Keep it last on the editor layer.
+                // Uma etiqueta de dobra ou um sublinhado pode cobrir o cursor. Ele fica por
+                // último na camada do editor.
                 let up = ghost.map_or(0., |(page, text)| ghost::paint(ui, &page, &text));
                 if let Some(caret) = caret_paint {
                     let list = |g: &mut egui::layers::GraphicLayers| g.entry(layer).next_idx();
@@ -951,8 +1004,8 @@ impl Texterm {
             });
         });
         cache.scroll = scroll_result.state.offset.y;
-        // The editor is drawn after the PDF. egui can surrender focus
-        // during TextEdit::show because the click was outside its rect.
+        // O editor é desenhado depois do PDF. O egui pode soltar o foco durante
+        // TextEdit::show porque o clique foi fora do retângulo dele.
         if let Some(target) = self.jumps.focus.take() {
             ui.memory_mut(|m| m.request_focus(target));
         }
@@ -962,7 +1015,7 @@ impl Texterm {
         if let Some(action) = menu_action {
             self.editor_menu_action(action, ui.ctx());
         }
-        if self.loaded.pdf
+        if self.config.has(Module::Pdf)
             && let Some((path, index)) = sync_click
         {
             self.sync_forward(path, index);
@@ -1034,8 +1087,8 @@ impl Texterm {
     }
 }
 
-// A soft wrap has two caret positions at one character index. Intersect
-// the projected half-open span with each row before converting to pixels.
+// Uma quebra na tela tem dois lugares de cursor para a mesma posição. O trecho é
+// cruzado com cada linha antes de virar pontos.
 pub(super) fn paint_editor_span(
     painter: &egui::Painter,
     output: &egui::text_edit::TextEditOutput,
@@ -1071,7 +1124,7 @@ fn editor_scroll_clamps_without_cursor_input() {
     assert_eq!(scroll_editor_viewport(100., 20., 200., 100.), 100.);
 }
 
-/// Selection, caret and name of another person in the document.
+/// A seleção, o cursor e o nome de outra pessoa no documento.
 fn paint_peer(
     painter: &egui::Painter,
     output: &egui::text_edit::TextEditOutput,
@@ -1130,7 +1183,7 @@ fn paint_peer(
     painter.galley(pos + vec2(3., 1.), name, ink);
 }
 
-/// A block, a line or an underline, depending on the editing mode.
+/// Um bloco, um traço ou um sublinhado, conforme o modo de edição.
 fn caret_shape(
     ui: &Ui,
     output: &egui::text_edit::TextEditOutput,
@@ -1193,7 +1246,7 @@ fn caret_shape(
     }
 }
 
-/// The chosen caret color, unless it would vanish into the background.
+/// A cor escolhida para o cursor, a não ser que ela sumisse no fundo.
 fn caret_color(config: &Config, palette: Palette) -> egui::Color32 {
     let color = config
         .cursor_color
@@ -1210,7 +1263,7 @@ fn caret_color(config: &Config, palette: Palette) -> egui::Color32 {
     }
 }
 
-/// Draws the caret, and again the letter that a block covers.
+/// Desenha o cursor e, de novo, a letra que um bloco cobre.
 fn paint_caret(painter: &egui::Painter, output: &egui::text_edit::TextEditOutput, caret: &Caret) {
     painter.rect_filled(caret.rect, 0., caret.color);
     if caret.covers_glyph {
@@ -1225,7 +1278,7 @@ fn paint_caret(painter: &egui::Painter, output: &egui::text_edit::TextEditOutput
     }
 }
 
-/// Where to scroll so that the line of the cursor shows, if it does not yet.
+/// Para onde rolar até a linha do cursor aparecer, se ela ainda não aparece.
 fn offset_to_reveal(
     cache: &highlight::Viewport,
     line: usize,
@@ -1237,7 +1290,7 @@ fn offset_to_reveal(
     let end = cache.scroll + height;
     let row = cache.base_height();
     if top >= end && top <= end + row {
-        // The next row below: scroll just enough.
+        // A próxima linha abaixo: rola só o bastante.
         Some((bottom - height).max(0.))
     } else if bottom <= cache.scroll || top >= end {
         Some((top - height * 0.4).max(0.))
@@ -1248,8 +1301,8 @@ fn offset_to_reveal(
     }
 }
 
-/// How the FAST preview draws this document.
-fn preview_style<'a>(
+/// Como o modo Fast desenha este documento.
+pub(super) fn preview_style<'a>(
     config: &'a Config,
     project: &'a Project,
     strings: &'a Strings,
@@ -1270,7 +1323,9 @@ fn preview_style<'a>(
         files: &project.entries,
         palette: crate::theme::palette(config),
         font: font.clone(),
-        wrap: config.word_wrap,
+        mono: font.clone(),
+        wrap: config.word_wrap || config.page_view != PageView::Off,
+        is_page: config.page_view != PageView::Off,
         strings,
         root: project
             .main_tex

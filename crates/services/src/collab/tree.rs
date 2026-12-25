@@ -1,5 +1,9 @@
-//! FileOp v1. Only the host assigns IDs and sequence numbers. Paths on the
-//! wire use '/', even when both endpoints are running on Windows.
+//! Criar, mover e apagar arquivos em uma sessão.
+//!
+//! Ideia central: só quem hospeda numera as operações e dá identidade aos arquivos; os
+//! outros pedem. A identidade não é o nome, e por isso renomear não separa ninguém do
+//! texto que está escrevendo. Os caminhos usam `/`, também entre dois Windows. Entra:
+//! um pedido. Sai: a mudança numerada, para todos.
 use super::{
     Project, Server, boundary,
     guest::invalid,
@@ -92,7 +96,7 @@ impl Project {
     }
 }
 
-// Stage a deletion in the same directory until metadata is durably replaced.
+// Prepara a exclusão na mesma pasta até que os metadados estejam gravados.
 fn stage(path: &Path) -> io::Result<tempfile::TempPath> {
     let tmp = NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
     fs::rename(path, &tmp)?;
@@ -107,8 +111,8 @@ impl Server {
             transfer_id: None,
             payload: serde_json::to_vec(&change).expect("serializable file change"),
         };
-        // Include the sender. An immediate direct acknowledgement could overtake
-        // another client's earlier broadcast.
+        // Inclui quem enviou. Uma confirmação direta poderia passar na frente do aviso
+        // anterior de outro.
         let _ = self.events.send((0, Arc::new(frame)));
         if let Some(frame) = gone {
             let _ = self.events.send((0, Arc::new(frame)));
@@ -203,8 +207,9 @@ impl Server {
             }
         }
         let victim = target.as_ref().or(old.as_ref()).unwrap();
-        // A newly arrived destination must fail the no-clobber install even
-        // if it appeared after validation. Only stage confirmed replacements.
+        // Um destino que acabou de surgir precisa fazer falhar a gravação que não
+        // substitui, mesmo que tenha aparecido depois da conferência. Só se preparam
+        // trocas confirmadas.
         let backup = if target.is_none() || overwrite && victim.try_exists()? {
             Some(stage(victim)?)
         } else {
@@ -213,7 +218,7 @@ impl Server {
         let install = || -> io::Result<()> {
             if let Some(to) = &target {
                 if let Some(from) = &old {
-                    // hard_link fails atomically if a competing writer won the name.
+                    // O hard_link falha de uma vez se outro gravou com esse nome.
                     fs::hard_link(from, to)?;
                     if let Err(e) = fs::remove_file(from) {
                         fs::remove_file(to)?;
@@ -273,7 +278,7 @@ impl Server {
         Ok(())
     }
 
-    // Only the private parent pipe can register an existing local tab.
+    // Só o canal privado do processo pai pode registrar uma aba local que já existe.
     pub fn open_text(&self, root: &Path, path: &Path) -> io::Result<String> {
         let mut p = self.project.lock().unwrap();
         let relative = local_name(root, path)?;

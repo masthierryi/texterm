@@ -1,3 +1,10 @@
+//! Insere um snippet e acompanha as paradas dele.
+//!
+//! Ideia central: as paradas são trechos do documento que andam com as edições; as que
+//! têm o mesmo número são espelhos, e escrever em uma escreve nas outras. Um snippet
+//! dentro de outro empilha. Tudo entra na mesma transação de quem digitou: um só
+//! desfazer tira tudo. Entra: a letra que completou o gatilho. Sai: o texto e o cursor
+//! na primeira parada.
 use crate::{
     config::Config,
     editor::{buffer::DocumentBuffer, clipboard_image},
@@ -20,8 +27,8 @@ use crate::{
 };
 use ropey::Rope;
 
-// Occurrences stay in document order, even when adjacent empty fields share
-// the same position. Navigation uses the numeric index instead.
+// As ocorrências ficam na ordem do documento, também quando campos vazios vizinhos
+// estão na mesma posição. A navegação usa o número.
 struct Frame {
     image_label: bool,
     fields: Vec<(u32, Range<usize>)>,
@@ -79,7 +86,7 @@ impl Frame {
             if b.rope().slice(mirror.clone()) != value.as_str() {
                 let saved = (b.cursor, b.selection);
                 let change = value.chars().count() as isize - mirror.len() as isize;
-                // Join the originating edit's undo transaction.
+                // Junta-se à transação de desfazer da edição que o causou.
                 b.edit(mirror, value);
                 (b.cursor, b.selection) = saved;
                 self.resize(i, change);
@@ -115,8 +122,8 @@ impl Tabstops {
             .flat_map(|frame| frame.fields.iter().map(|(_, range)| range))
     }
 
-    /// Resolve every occurrence in the same order as ranges(), including
-    /// mirrors and parent frames. Never promote a mirror to a deleted primary.
+    /// Resolve cada ocorrência na mesma ordem de ranges(), com os espelhos e os níveis
+    /// de cima. Um espelho nunca toma o lugar de um campo principal apagado.
     pub fn rebase(
         &mut self,
         length: usize,
@@ -137,7 +144,7 @@ impl Tabstops {
                 }
             });
             let Some(active) = indices[frame.order[frame.current]] else {
-                // The active field vanished. The caller discards this session.
+                // O campo ativo sumiu. Quem chama descarta esta sessão.
                 return false;
             };
             frame.order = frame.order.iter().filter_map(|&i| indices[i]).collect();
@@ -181,8 +188,8 @@ impl Tabstops {
         }
     }
     pub fn sync(&mut self, b: &mut DocumentBuffer) -> bool {
-        // Ancestor mirrors follow the child, so their edits never shift it.
-        // Each frame measures only changes inside its own active field.
+        // Os espelhos de cima vêm depois do filho, e as edições deles nunca o deslocam.
+        // Cada nível mede só o que muda dentro do seu campo ativo.
         for i in (0..self.frames.len()).rev() {
             if !self.frames[i].sync(b) {
                 return false;
@@ -284,7 +291,7 @@ pub(super) fn expand(
         return None;
     }
     let prefix = b.rope().slice(first..selected.start).to_string();
-    // Markdown has LaTeX only in its math, and Typst has none.
+    // O Markdown só tem LaTeX na matemática, e o Typst não tem.
     let around = (format != Format::Latex).then(|| place(b, selected.start));
     if matches!(around, Some(Place::Code | Place::Comment)) {
         return None;
@@ -305,14 +312,13 @@ pub(super) fn expand(
     let (start, expansion) = if let Some(found) = balanced {
         found
     } else {
-        // `\al` is the start of `\alpha`, not of a snippet named `al`.
+        // `\al` é o começo de `\alpha`, e não de um snippet chamado `al`.
         let before_name = prefix.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         let is_command = before_name.len() < prefix.len() && before_name.ends_with('\\');
         let name = first + before_name.chars().count();
-        // Prefer the longest suffix, then the most recently loaded definition.
+        // Prefere o gatilho mais longo, e depois o que foi escrito primeiro.
         let (start, def, groups) = defs
             .iter()
-            .rev()
             .filter(|d| !auto || d.automatic)
             .filter(|d| {
                 d.format == format
@@ -352,7 +358,7 @@ pub(super) fn expand(
     Some(session)
 }
 
-// Called exactly once per input character, never on generated text.
+// Chamado exatamente uma vez por caractere digitado, nunca sobre texto gerado.
 pub(super) fn after_input(
     defs: &[Definition],
     b: &mut DocumentBuffer,
@@ -375,7 +381,7 @@ pub(super) fn after_input(
                 return;
             }
             if !child.finished() {
-                // Parent mirrors can grow while installing the child.
+                // Os espelhos de cima podem crescer enquanto o filho é instalado.
                 child.frames[0].length = b.len();
                 parent.frames.extend(child.frames);
             }
@@ -385,7 +391,7 @@ pub(super) fn after_input(
     }
 }
 
-// The path precedes the ordinary tabstop session because leaving it commits a file.
+// O caminho vem antes das paradas comuns, porque sair dele grava um arquivo.
 pub struct Figure {
     original: DocumentBuffer,
     root: PathBuf,
@@ -419,7 +425,7 @@ impl Figure {
         let code = crate::editor::pieces::figure(b.format(), &name, c, s);
         let start = b.selected().start;
         let moved = |range: Range<usize>| {
-            // A line may end in two characters.
+            // Uma linha pode terminar com dois caracteres.
             let before = code.text.chars().take(range.start);
             let lines = before.filter(|c| *c == '\n').count() * (b.newline().len() - 1);
             range.start + start + lines..range.end + start + lines
@@ -569,7 +575,7 @@ mod tests {
         keymap::{StandardKeyHandler, VimKeyHandler, VimMode},
         snippets::handle,
     };
-    use crate::snippets::store::{DEFAULT, SnippetStore};
+    use crate::snippets::store::SnippetStore;
 
     fn buffer(text: &str) -> DocumentBuffer {
         let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
@@ -593,12 +599,12 @@ mod tests {
     }
     #[test]
     fn default_pack_expands_literals_regex_and_postfix_commands() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         assert_eq!(
             store.reference().count(),
-            DEFAULT
+            crate::snippets::store::DEFAULT
                 .lines()
-                .filter(|l| l.starts_with("snippet "))
+                .filter(|l| l.starts_with("{ on = "))
                 .count()
         );
         for (input, expected) in [
@@ -624,9 +630,11 @@ mod tests {
     }
     #[test]
     fn nested_fields_and_parent_mirrors_track_unicode_and_reverse_navigation() {
-        let store = SnippetStore::parse(&format!(
-            "{DEFAULT}\nsnippet wrap \"Outer\" bA\n[$1] $1 ($2)$0\nendsnippet"
-        ));
+        let store = super::super::store::DEFAULT.replace(
+            "[tex]\n",
+            "[tex]\nMine = [{ on = 'wrap', options = 'bA', to = '[$1] $1 ($2)$0' }]\n",
+        );
+        let store = SnippetStore::parse(&store).unwrap();
         let mut b = buffer("");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "wrapmk//xsr");
@@ -638,9 +646,9 @@ mod tests {
         assert_eq!(b.rope().slice(b.selected()), "x^2");
         assert!(stops.advance(&mut b));
         assert_eq!(b.rope().slice(b.selected()), "β");
-        assert!(stops.advance(&mut b)); // Leave the fraction.
+        assert!(stops.advance(&mut b)); // Sai da fração.
         assert_eq!(b.rope().char(b.cursor), '$');
-        assert!(stops.advance(&mut b)); // Leave inline math.
+        assert!(stops.advance(&mut b)); // Sai da fórmula.
         assert_eq!(b.rope().char(b.cursor), ']');
         assert!(stops.advance(&mut b));
         type_in(&store, &mut b, &mut session, "δ");
@@ -655,7 +663,7 @@ mod tests {
     }
     #[test]
     fn balanced_fraction_is_a_single_undo_transaction() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         let mut b = buffer("$λ + (a + (b + c))");
         let mut session = None;
         type_in(&store, &mut b, &mut session, "/");
@@ -672,11 +680,9 @@ mod tests {
     #[test]
     fn visual_defaults_mirrors_and_quoted_flags() {
         let store = SnippetStore::parse(
-            r#"# outside
-snippet "wrap" "Wrap text" "w"
-# ${VISUAL} ${1:été}/$1/$0
-endsnippet"#,
-        );
+            "[tex]\nx = [{ on = 'wrap', options = 'w', to = '# ${VISUAL} ${1:été}/$1/$0' }]",
+        )
+        .unwrap();
         let mut b = buffer("wrapαβ");
         let changes = b.trace_mutations();
         b.move_to(4, true);
@@ -705,7 +711,7 @@ endsnippet"#,
     }
     #[test]
     fn vim_insert_and_escape_and_disabled_snippets() {
-        let store = SnippetStore::parse(DEFAULT);
+        let store = SnippetStore::shipped();
         let mut vim = VimKeyHandler::default();
         let mut b = buffer("");
         let mut session = None;
@@ -745,7 +751,7 @@ endsnippet"#,
             &mut session,
         );
         assert_eq!(b.rope().to_string(), "$xsr$");
-        config.snippets_enabled = false;
+        config.modules.set(crate::modules::Module::Snippets, false);
         handle(
             &mut StandardKeyHandler::default(),
             &egui::Event::Text("sr".into()),
@@ -759,7 +765,7 @@ endsnippet"#,
     #[test]
     fn image_path_initializes_an_editable_label() {
         let mut b = buffer("img");
-        let mut session = SnippetStore::parse(DEFAULT).expand(&mut b, false).unwrap();
+        let mut session = SnippetStore::shipped().expand(&mut b, false).unwrap();
         assert_eq!(b.rope().slice(b.selected()), "images/image.png");
         b.replace(b.selected(), "images/plot.png");
         for _ in 0..3 {

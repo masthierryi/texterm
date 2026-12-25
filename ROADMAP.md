@@ -13,9 +13,9 @@
 - [x] Graphical style with main toolbar, tool window bars and rounded panes
 - [x] Windows 10/11 Acrylic/Mica backdrops
 - [x] TUI-style and Modern GUI rendered through egui
-- [ ] New interface styles, drawn in a parallel work: Visual Studio, Apple, Barbie, Minecraft and others
-- [ ] Color emoji in the editor (egui draws them in one color)
-- [ ] Interface sounds
+- [x] More interface styles, with neutral names; a TOML file adds another
+- [x] Color emoji in every text, drawn with the emoji font of the system
+- [x] Interface sounds, synthesized; off by default
 - [x] Modular Rust UI/styles (disable unused modules)
 - [x] Cheatsheets (`F11`)
 - [x] Clipboard image paste (`Ctrl+Alt+V`)
@@ -30,7 +30,7 @@
 - [x] Several pictures in one figure, all citation commands, declared theorems, contents of multi-file projects
 - [x] Resizable live preview strip
 - [x] Equation numbering from `\label`
-- [ ] Fast Mode "Page View" sub-mode: side-by-side / single page, page and column breaks, no line numbers
+- [x] Fast Mode "Page View": on a sheet in place of the code or beside it, with the page and column breaks of the text and no line numbers
 - [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
 - [x] Markdown in Fast Mode: headings, lists, tasks, quotes, tables, code, formulas, notes and citations
 
@@ -78,14 +78,12 @@
 - [x] AI inline completion: several lines, Tab, word by word, following word wrap. Tested against a mock server only
 - [x] Git source control (`F10`): status bar, Porcelain v1 staging/commit, buffer history restore with simplified and advanced controls
 - [x] Self-hosted collaboration (`texterm serve`): `yrs` CRDT over WebSocket, loopback/Tailscale, host-compiled PDF streaming, margin comments (`StickyIndex`), no web client, no third-party relay
-- [ ] Track changes (suggest-only mode, second `yrs::Doc`, host-enforced)
 - [x] Chat (ephemeral, size/rate-limited, not persisted in CRDT)
 - [x] At-mention in comments and chat; new comments and replies are announced
-- [ ] SQLite persistence for collaboration sessions
+- [x] SQLite persistence for collaboration sessions
 - [x] Zotero search (local `.bib` indexing, Zotero Desktop bridge `127.0.0.1:23119`, Web API v3). Tested against a mock server only
-- [ ] Zotero library sync
+- [x] Zotero library sync: one generated `zotero.bib`, asked again only when the library changes. Tested against a mock server only
 - [x] Literature / BibTeX tools (arXiv and Crossref search, DOI and arXiv numbers, automated BibTeX formatting)
-- [ ] Semantic Scholar search
 - [x] Templates gallery with covers (11 of LaTeX, 4 of Typst, 3 of Markdown; a file or folder in `templates` adds one)
 - [x] Typst PDF compiler (external `typst`), with best-effort word jumps. No FAST mode by design: it compiles almost at once, so its own PDF is the preview
 - [x] Markdown PDF compiler (external `pandoc`), with GitHub and academic styles or your own, and best-effort word jumps
@@ -94,14 +92,18 @@
 ## Platform and distribution
 
 - [x] Windows x64 tested
-- [ ] Linux verified matrix (all TeX tests but one passed on Ubuntu 24.04 with TeX Live 2023; no manual test on a real desktop)
+- [x] Installer for Windows and script for Linux, with the programs that are missing; tested in Wine and on Ubuntu 24.04
+- [x] `SHA256SUMS.txt` and packages with the same bytes for the same commit and program
+- [x] Offline mode, privacy and threat model documented
+- [x] CI on Windows and Linux with real TeX (written; it has not run on GitHub yet)
+- [ ] The Windows installer on a clean, real machine
+- [ ] Linux on a real desktop, X11 and Wayland
 - [ ] macOS verified matrix
-- [ ] Code signing (SmartScreen)
+- [ ] Code signing (SmartScreen) and MSIX
+- [ ] AI and Zotero with real models and accounts
+- [ ] Track changes ([why not yet](docs/escopo.md))
 
 ## Bug hunting / Detailed testing
 
-Waiting for the complex features to be implemented. I will probably ask AI to make like:
-
-- a 500 items list of things to test manually for workflow and daily things 
-- another big list of things to try to break and improve
-- an AI-driven bug-hunting 
+- [x] A monkey that presses keys and clicks at random over the whole program, and tests with broken settings, a full disk and broken PDFs
+- [ ] A long list of daily tasks, followed by hand on each system 

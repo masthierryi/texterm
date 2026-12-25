@@ -1,17 +1,21 @@
-//! Up, Down, Home and End inside a long line that wraps on the screen.
+//! Subir, descer, Home e End dentro de uma linha que quebra na tela.
+//!
+//! Ideia central: a tecla anda pelo que se vê, não pelas linhas do arquivo; usa-se o
+//! texto medido do quadro anterior para saber o que está acima e abaixo. Entra: a tecla
+//! e o desenho. Sai: o cursor.
 use super::*;
 use crate::editor::folding::Projection;
 use std::sync::Arc;
 
-/// The text as it was last drawn.
+/// O texto como foi desenhado da última vez.
 pub(super) struct Rows {
     pub text: ropey::Rope,
     pub galley: Arc<egui::Galley>,
     pub view: Projection,
 }
 
-/// Where the key leads, or `None` when the line does not wrap there and the
-/// usual movement by lines applies. `goal` keeps the column of the first row.
+/// Para onde a tecla leva, ou `None` quando a linha não quebra ali e vale o movimento
+/// comum por linhas. `goal` guarda a coluna da primeira.
 pub(super) fn move_by_row(
     rows: &Rows,
     key: Key,
@@ -41,7 +45,7 @@ pub(super) fn move_by_row(
             galley.cursor_begin_of_row(&here)
         }
         Key::End if ends_inside => {
-            // The end of a wrapped row is also the start of the next one.
+            // O fim de uma linha quebrada também é o começo da seguinte.
             let end = galley.cursor_end_of_row(&here);
             let last = CCursor::new(usize::from(end.index).saturating_sub(1));
             if usize::from(last.index) <= usize::from(here.index) {
@@ -56,7 +60,7 @@ pub(super) fn move_by_row(
 }
 
 impl Texterm {
-    /// Handles the key when the cursor is in a wrapped line.
+    /// Cuida da tecla quando o cursor está em uma linha quebrada.
     pub(super) fn move_on_screen(&mut self, event: &Event) -> bool {
         let Event::Key {
             key,
@@ -68,9 +72,9 @@ impl Texterm {
             return false;
         };
         if matches!(key, Key::PageUp | Key::PageDown) && !modifiers.command && !modifiers.alt {
-            // Two lines stay on screen, to keep the place.
+            // Duas linhas ficam na tela, para não se perder o lugar.
             let shown = self.editor_rect.height() / self.layout_cache.base_height().max(1.);
-            let lines = (shown as isize - 2).max(1);
+            let lines = (shown as isize).saturating_sub(2).max(1);
             let offset = if *key == Key::PageUp { -lines } else { lines };
             self.buffers[self.active].vertical(offset, modifiers.shift);
             self.scroll_rows += offset as i32;

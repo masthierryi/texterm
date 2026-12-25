@@ -1,3 +1,10 @@
+//! As ações do programa e as teclas que editam o texto.
+//!
+//! Ideia central: tudo o que se pode mandar é uma `Action`, com nome, módulo e os
+//! formatos em que serve; menu, paleta, botão e atalho são quatro jeitos de dizer a
+//! mesma. As teclas de edição são as de sempre e ficam aqui; as do Vim, em `vim`.
+//!
+//! Entra: teclas. Sai: o texto mudado, ou a ação a fazer.
 use egui::{Event, ImeEvent, Key, Modifiers};
 use std::ops::Range;
 
@@ -5,16 +12,20 @@ use std::ops::Range;
 use super::buffer::BufferKind;
 pub use super::vim::{VimKeyHandler, VimMode};
 use super::{buffer::DocumentBuffer, syntax::Style};
-use crate::{config::Config, format::Format, i18n::Strings};
+use crate::{
+    config::{Config, PageView},
+    format::Format,
+    i18n::Strings,
+    modules::{Module, Modules},
+};
 
-/// The windows of the Insert menu.
+/// As janelas do menu Inserir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Symbols,
     Equation,
     Table,
     References,
-    Templates,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +37,8 @@ pub enum Action {
     InlineAccept,
     SetMain,
     ClearMain,
+    New,
+    ReopenClosed,
     Save,
     Open,
     Compile,
@@ -34,8 +47,11 @@ pub enum Action {
     ChooseTheme,
     ToggleLight,
     LiveStrip,
+    /// O texto como página: no lugar do código ou ao lado dele.
+    Sheet(PageView),
     TogglePreview,
     Snippets,
+    Dictionary,
     Themes,
     Recipes,
     AlwaysOnTop,
@@ -58,7 +74,10 @@ pub enum Action {
     Wrap,
     Tree,
     Problems,
-    EnableSnippets,
+    SpellCheck,
+    GrammarCheck,
+    /// F1 a F4: esconde o que `config.hide_keys` diz.
+    Hide(u8),
     Guide,
     About,
     PdfRef,
@@ -69,10 +88,23 @@ pub enum Action {
     CleanAuxRebuild,
     SnippetRef,
     Quick,
+    Palette,
     ToggleFold,
     FoldAll,
     UnfoldAll,
     Find,
+    Replace,
+    /// `true` anda para trás.
+    FindNext(bool),
+    NextProblem(bool),
+    /// `true` tira o recuo.
+    Indent(bool),
+    SelectLine,
+    Complete,
+    /// 1 e -1 mudam o tamanho do texto; 0 volta ao de fábrica.
+    Zoom(i8),
+    JumpToPdf,
+    ToggleVim,
     MoveUp,
     MoveDown,
     DuplicateLine,
@@ -92,11 +124,13 @@ pub enum Action {
     SetNumbers(bool),
     SetVim(bool),
     GettingStarted,
+    /// A página de modelos da tela inicial.
+    NewProject,
     ToggleTabs,
     Cheatsheets,
 }
 
-/// Everything that makes sense to run by name.
+/// Tudo o que faz sentido rodar pelo nome.
 pub const COMMANDS: &[Action] = &[
     Action::Compile,
     Action::DraftRun,
@@ -105,6 +139,11 @@ pub const COMMANDS: &[Action] = &[
     Action::CompileOnSave,
     Action::SetMain,
     Action::ClearMain,
+    Action::JumpToPdf,
+    Action::NextProblem(false),
+    Action::NextProblem(true),
+    Action::New,
+    Action::ReopenClosed,
     Action::Save,
     Action::SaveAs,
     Action::AutoSave,
@@ -112,13 +151,24 @@ pub const COMMANDS: &[Action] = &[
     Action::VersionHistory,
     Action::Open,
     Action::Folder,
-    Action::Tool(Tool::Templates),
+    Action::NewProject,
     Action::Tool(Tool::Symbols),
     Action::Tool(Tool::Equation),
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
     Action::Find,
+    Action::Replace,
+    Action::FindNext(false),
+    Action::FindNext(true),
     Action::GoToLine,
+    Action::SelectLine,
+    Action::Indent(false),
+    Action::Indent(true),
+    Action::Complete,
+    Action::Zoom(1),
+    Action::Zoom(-1),
+    Action::Zoom(0),
+    Action::ToggleVim,
     Action::DuplicateLine,
     Action::DeleteLine,
     Action::Undo,
@@ -138,6 +188,8 @@ pub const COMMANDS: &[Action] = &[
     Action::TogglePreview,
     Action::ToggleRender,
     Action::LiveStrip,
+    Action::Sheet(PageView::Single),
+    Action::Sheet(PageView::Beside),
     Action::Status(None),
     Action::Wrap,
     Action::LineNumbers,
@@ -151,7 +203,13 @@ pub const COMMANDS: &[Action] = &[
     Action::Themes,
     Action::Recipes,
     Action::Snippets,
-    Action::EnableSnippets,
+    Action::Dictionary,
+    Action::SpellCheck,
+    Action::GrammarCheck,
+    Action::Hide(0),
+    Action::Hide(1),
+    Action::Hide(2),
+    Action::Hide(3),
     Action::Keybinds,
     Action::KeyRef,
     Action::SnippetRef,
@@ -169,13 +227,30 @@ impl Action {
             Self::Tool(Tool::Equation) => "Equation...",
             Self::Tool(Tool::Table) => "Table...",
             Self::Tool(Tool::References) => "Reference...",
-            Self::Tool(Tool::Templates) => "New from template...",
+            Self::NewProject => "New project...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
             Self::InlineTrigger => &strings.ai_trigger,
             Self::InlineAccept => &strings.ai_accept,
             Self::SetMain => &strings.set_main,
             Self::ClearMain => &strings.clear_main,
+            Self::New => "New document",
+            Self::ReopenClosed => "Reopen the closed tab",
+            Self::Palette => "Command palette",
+            Self::Replace => "Replace...",
+            Self::FindNext(false) => "Find next",
+            Self::FindNext(true) => "Find previous",
+            Self::NextProblem(false) => "Next problem",
+            Self::NextProblem(true) => "Previous problem",
+            Self::Indent(false) => "Indent the lines",
+            Self::Indent(true) => "Unindent the lines",
+            Self::SelectLine => "Select the line",
+            Self::Complete => "Show suggestions",
+            Self::Zoom(1) => "Larger text",
+            Self::Zoom(0) => "Default text size",
+            Self::Zoom(_) => "Smaller text",
+            Self::JumpToPdf => "Show in the PDF",
+            Self::ToggleVim => "Vim mode",
             Self::Save => &strings.save,
             Self::Open => &strings.open,
             Self::Compile => &strings.compile,
@@ -184,8 +259,11 @@ impl Action {
             Self::ChooseTheme => "Color theme...",
             Self::ToggleLight => "Switch between light and dark",
             Self::LiveStrip => "Live preview strip",
+            Self::Sheet(PageView::Beside) => "Page beside the code",
+            Self::Sheet(_) => "Page view",
             Self::TogglePreview => &strings.toggle_preview,
             Self::Snippets => &strings.edit_snippets,
+            Self::Dictionary => "Edit dictionary",
             Self::Recipes => &strings.edit_recipes,
             Self::AlwaysOnTop => &strings.always_on_top,
             Self::Themes => &strings.themes,
@@ -208,7 +286,12 @@ impl Action {
             Self::Wrap => &strings.wrap,
             Self::Tree => &strings.tree,
             Self::Problems => &strings.problems,
-            Self::EnableSnippets => &strings.enable_snippets,
+            Self::SpellCheck => "Spell check",
+            Self::GrammarCheck => "Grammar check",
+            Self::Hide(0) => "Toggle left side",
+            Self::Hide(1) => "Toggle bottom side",
+            Self::Hide(2) => "Toggle top side",
+            Self::Hide(_) => "Toggle right side",
             Self::Guide => &strings.guide,
             Self::About => &strings.about,
             Self::DraftRun => &strings.draft_run,
@@ -251,8 +334,39 @@ impl Action {
         }
     }
 
-    /// Whether it does anything in a document of this format. Menus and
-    /// buttons show the others disabled.
+    /// O módulo sem o qual o comando não existe. Menus, botões, paleta de
+    /// comandos e atalhos escondem o que dorme.
+    fn module(self) -> Option<Module> {
+        Some(match self {
+            Self::Tool(Tool::Symbols) => Module::Symbols,
+            Self::Tool(Tool::Equation) => Module::Equations,
+            Self::Tool(Tool::Table) => Module::Tables,
+            Self::Tool(Tool::References) => Module::References,
+            Self::NewProject => Module::Templates,
+            Self::Ai | Self::InlineTrigger | Self::InlineAccept => Module::Ai,
+            Self::Git => Module::Git,
+            Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
+            Self::TogglePdf | Self::PdfWindow | Self::PdfRef | Self::JumpToPdf => Module::Pdf,
+            Self::Complete => Module::Autocomplete,
+            Self::LiveStrip | Self::Sheet(_) | Self::TogglePreview | Self::ToggleRender => {
+                Module::Fast
+            }
+            Self::Snippets | Self::SnippetRef => Module::Snippets,
+            Self::SaveVersion | Self::VersionHistory => Module::History,
+            Self::PasteImage => Module::Images,
+            Self::ToggleFold | Self::FoldAll | Self::UnfoldAll => Module::Folding,
+            Self::SpellCheck | Self::Dictionary => Module::Spelling,
+            Self::GrammarCheck => Module::Grammar,
+            _ => return None,
+        })
+    }
+
+    pub fn is_awake(self, modules: Modules) -> bool {
+        self.module().is_none_or(|module| modules.has(module))
+    }
+
+    /// Se faz algo em um documento deste formato. Os menus e os botões mostram os
+    /// outros apagados.
     pub fn fits(self, format: Format) -> bool {
         match self {
             Self::Compile
@@ -261,13 +375,14 @@ impl Action {
             | Self::SetMain
             | Self::ClearMain => format.compiles(),
             Self::DraftRun | Self::SmartIndent => format == Format::Latex,
-            Self::TogglePreview | Self::ToggleRender | Self::LiveStrip => format.has_fast_mode(),
+            Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {
+                format.has_fast_mode()
+            }
             Self::TextColor => matches!(format, Format::Latex | Format::Typst),
             Self::Bold
             | Self::Italic
             | Self::Comment
             | Self::PasteImage
-            | Self::EnableSnippets
             | Self::Tool(Tool::Symbols | Tool::Equation | Tool::Table | Tool::References) => {
                 format != Format::Plain
             }
@@ -275,16 +390,13 @@ impl Action {
         }
     }
 
-    /// Why it is disabled.
+    /// Por que está apagado.
     pub fn misfit(self, format: Format) -> String {
         use crate::i18n::tr;
         if format == Format::Typst && self == Self::TogglePreview {
-            return tr(
-                "Typst compiles so fast that its PDF is the preview. Turn on compiling on save.",
-            )
-            .into();
+            return tr("The Typst PDF serves as the preview. Enable compilation on save.").into();
         }
-        tr("Not used in {format} files").replace("{format}", tr(format.name()))
+        tr("Not applicable to {format} files").replace("{format}", tr(format.name()))
     }
 
     pub fn formatting(self) -> bool {
@@ -388,7 +500,7 @@ pub(super) fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
 }
 
 thread_local! {
-    /// The last line copied without a selection.
+    /// A última linha copiada sem seleção.
     static COPIED_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -396,7 +508,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
     match event {
         Event::Text(text) => buffer.type_text(text, config),
         Event::Paste(text) if COPIED_LINE.with_borrow(|line| line == text) => {
-            // A line copied whole goes above this one, not into its middle.
+            // Uma linha copiada inteira entra acima desta, e não no meio dela.
             let (cursor, line) = (buffer.cursor, buffer.line());
             let start = buffer.rope().line_to_char(line);
             buffer.replace(start..start, text);
@@ -466,7 +578,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
                 Key::ArrowUp => buffer.vertical(-1, extend),
                 Key::ArrowDown => buffer.vertical(1, extend),
                 Key::Home if !control => {
-                    // First to the text of the line, then to its margin.
+                    // Primeiro ao texto da linha, depois à margem.
                     let line = buffer.line_range(buffer.line());
                     let indent = buffer.rope().slice(line.clone()).chars();
                     let indent = indent.take_while(|c| matches!(c, ' ' | '\t')).count();
@@ -554,7 +666,7 @@ pub(super) fn word_class(character: char) -> u8 {
     }
 }
 
-/// The word a double click is on. Between a word and a space, the word.
+/// A palavra em que está um duplo clique. Entre uma palavra e um espaço, a palavra.
 pub fn word_around(buffer: &DocumentBuffer, position: usize) -> Range<usize> {
     let class = |i: usize| buffer.rope().get_char(i).map_or(0, word_class);
     let mut start = position.min(buffer.len());
@@ -648,7 +760,7 @@ pub fn format(
         .and_then(std::path::Path::extension)
         .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
     if action == Action::SmartIndent && is_bibliography {
-        // A `.bib` file is tidied whole: fields aligned and in the usual order.
+        // Um arquivo `.bib` é arrumado inteiro: campos alinhados e na ordem de costume.
         let text = buffer.rope().to_string().replace("\r\n", "\n");
         let tidy = crate::bibtex::format(&text);
         if tidy != text {
@@ -913,7 +1025,7 @@ mod tests {
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("dw".into()), &mut b, &config);
         assert_eq!(changes.try_recv().unwrap().0, LocalUser);
-        // This keymap has no dot-repeat binding. Command text is separate.
+        // Este teclado não repete com o ponto. O texto dos comandos é à parte.
         vim.handle(&Event::Text(".:w".into()), &mut b, &config);
         assert!(matches!(vim.submit(&mut b), Outcome::Action(Action::Save)));
         assert!(changes.try_recv().is_err());
@@ -1117,7 +1229,7 @@ mod tests {
     }
     #[test]
     fn repeated_history_shortcuts() {
-        let keys = crate::keybinds::Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = crate::keybinds::Bindings::parse(crate::keybinds::template()).unwrap();
         let mut b = DocumentBuffer::new(None, BufferKind::Document, "");
         for s in ["ç", "ã", "é", "🙂"] {
             b.replace(b.len()..b.len(), s);
@@ -1263,7 +1375,7 @@ mod tests {
         assert_eq!(b.rope().to_string(), "\nbeta");
         b.undo();
         assert_eq!(b.rope().to_string(), "alpha\nbeta");
-        config.snippets_enabled = false;
+        config.modules.set(Module::Snippets, false);
         vim.mode = VimMode::Visual;
         vim.handle(&tab, &mut b, &config);
         assert!(b.rope().to_string().starts_with("    alpha"));

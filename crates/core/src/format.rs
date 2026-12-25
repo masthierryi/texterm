@@ -1,52 +1,56 @@
-//! The language of a document, told by the name of its file. Menus, shortcuts,
-//! colors and the compiler ask here before they assume LaTeX.
-use crate::latex::Landmark;
-use regex::Regex;
-use std::{
-    borrow::Cow,
-    ops::Range,
-    path::Path,
-    sync::{
-        LazyLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
+//! A linguagem de um documento, dita pelo nome do arquivo.
+//!
+//! Ideia central: menus, atalhos, cores e compilador perguntam aqui antes de supor
+//! LaTeX, e assim um formato novo é uma variante nova e não um `if` em cada tela.
+//! Entra: um caminho, ou o texto. Sai: o `Format`, os trechos de código e os títulos.
+use crate::{
+    latex::Landmark,
+    modules::{self, Module},
 };
+use regex::Regex;
+use std::{borrow::Cow, ops::Range, path::Path, sync::LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Format {
-    /// Also a document that was never saved, and `.bib`, `.sty` and the like.
+    /// Também `.bib`, `.sty` e parecidos.
     Latex,
     Typst,
     Markdown,
-    /// Any other text, or a format whose module is off.
+    /// Qualquer outro texto, ou um formato cujo módulo dorme.
     Plain,
-}
-
-/// Typst and Markdown are modules: Settings turns them off, and Markdown may
-/// have only its PDF or only its fast mode.
-static TYPST: AtomicBool = AtomicBool::new(true);
-static MARKDOWN_PDF: AtomicBool = AtomicBool::new(true);
-static MARKDOWN_FAST: AtomicBool = AtomicBool::new(true);
-
-pub fn set_modules(c: &crate::config::Config) {
-    let has = |part| c.enable_markdown && ["both", part].contains(&&*c.markdown_use);
-    TYPST.store(c.enable_typst, Relaxed);
-    MARKDOWN_PDF.store(has("pdf"), Relaxed);
-    MARKDOWN_FAST.store(has("fast"), Relaxed);
 }
 
 impl Format {
     pub fn of(path: &Path) -> Self {
         match Self::by_name(path) {
-            Self::Typst if !TYPST.load(Relaxed) => Self::Plain,
-            Self::Markdown if !Self::Markdown.compiles() && !Self::Markdown.has_fast_mode() => {
-                Self::Plain
-            }
-            format => format,
+            format if format.is_awake() => format,
+            _ => Self::Plain,
         }
     }
 
-    /// The same, with every module on.
+    /// As linguagens cujo módulo está acordado.
+    pub fn all_awake() -> impl Iterator<Item = Self> {
+        [Self::Latex, Self::Typst, Self::Markdown]
+            .into_iter()
+            .filter(|format| format.is_awake())
+    }
+
+    /// A linguagem de um documento que ainda não tem nome.
+    pub fn untitled() -> Self {
+        Self::all_awake().next().unwrap_or(Self::Plain)
+    }
+
+    fn is_awake(self) -> bool {
+        let module = match self {
+            Self::Latex => Module::Latex,
+            Self::Typst => Module::Typst,
+            Self::Markdown => Module::Markdown,
+            Self::Plain => return true,
+        };
+        modules::awake().has_format(module)
+    }
+
+    /// O mesmo, com todos os módulos acordados.
     pub fn by_name(path: &Path) -> Self {
         let extension = path.extension().map(|e| e.to_ascii_lowercase());
         match extension.as_deref().and_then(|e| e.to_str()) {
@@ -60,23 +64,27 @@ impl Format {
         }
     }
 
-    /// Whether it becomes a PDF.
+    /// Se vira um PDF.
     pub fn compiles(self) -> bool {
         match self {
-            Self::Latex => true,
-            Self::Typst => TYPST.load(Relaxed),
-            Self::Markdown => MARKDOWN_PDF.load(Relaxed),
+            Self::Latex | Self::Typst => self.is_awake(),
+            Self::Markdown => modules::awake().has(Module::MarkdownPdf),
             Self::Plain => false,
         }
     }
 
-    /// Whether the fast mode draws it. Typst compiles so fast that its own
-    /// PDF is the preview.
+    /// Se o modo Fast o desenha. O Typst compila tão depressa que o próprio PDF é a
+    /// prévia.
     pub fn has_fast_mode(self) -> bool {
-        self == Self::Latex || self == Self::Markdown && MARKDOWN_FAST.load(Relaxed)
+        let awake = modules::awake();
+        match self {
+            Self::Latex => awake.has(Module::Fast) && self.is_awake(),
+            Self::Markdown => awake.has(Module::Fast) && awake.has(Module::MarkdownFast),
+            _ => false,
+        }
     }
 
-    /// Text for people, even where it does not compile.
+    /// Texto para pessoas, ainda que não compile.
     pub fn is_prose(self) -> bool {
         matches!(self, Self::Typst | Self::Markdown)
     }
@@ -90,7 +98,7 @@ impl Format {
         }
     }
 
-    /// The name of a new document.
+    /// O nome de um documento novo.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Latex => "tex",
@@ -100,7 +108,7 @@ impl Format {
         }
     }
 
-    /// Starts and ends of a commented line.
+    /// O começo e o fim de uma linha comentada.
     pub fn comment(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Latex => Some(("%", "")),
@@ -110,13 +118,13 @@ impl Format {
         }
     }
 
-    /// Whether what is between `$` is LaTeX.
+    /// Se o que está entre `$` é LaTeX.
     pub fn has_latex_math(self) -> bool {
         matches!(self, Self::Latex | Self::Markdown)
     }
 }
 
-/// The lines between ``` marks, marks included, and a YAML header.
+/// As linhas entre marcas ```, com elas, e um cabeçalho YAML.
 pub fn code_lines<'a>(
     lines: impl Iterator<Item = Cow<'a, str>>,
     format: Format,
@@ -147,7 +155,7 @@ pub fn code_lines<'a>(
             continue;
         }
         let mark: String = text.chars().take_while(|c| text.starts_with(*c)).collect();
-        // ```one line``` closes itself.
+        // ```uma linha``` se fecha sozinha.
         let is_open = mark.len() > 2 && !text[mark.len()..].contains(&mark);
         if is_open && (mark.starts_with(['`', '~']) || is_header && text == "---") {
             open = Some((line, mark));
@@ -161,7 +169,7 @@ pub fn code_lines<'a>(
     found
 }
 
-/// `= Title` and `# Title`: how deep a heading is.
+/// `= Título` e `# Título`: a profundidade de um título.
 pub fn heading(line: &str, format: Format) -> Option<usize> {
     let sign = match format {
         Format::Markdown => '#',
@@ -174,7 +182,7 @@ pub fn heading(line: &str, format: Format) -> Option<usize> {
     (depth > 0 && (format == Format::Typst || depth < 7) && has_text).then_some(depth)
 }
 
-/// Titles and labels of a file, with their lines.
+/// Os títulos e os rótulos de um arquivo, com as linhas.
 pub fn landmarks(format: Format, text: &str) -> Vec<(usize, Landmark, String)> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([\w:.-]+)>").unwrap());
     if format == Format::Latex {

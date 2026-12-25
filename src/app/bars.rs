@@ -1,8 +1,12 @@
-//! Menu, status line and window frame.
+//! O menu, a linha de estado e a moldura da janela no estilo TUI.
+//!
+//! Ideia central: a mesma informação da barra gráfica (`shell.rs`), em texto e em uma
+//! linha. O que não cabe some pela ordem de importância, e o modo nunca some. Entra: o
+//! estado. Sai: ações.
 use super::*;
 
 impl Texterm {
-    /// Whether the menu shows now: always, while open, or under the pointer.
+    /// Se o menu aparece agora: sempre, enquanto aberto ou sob o ponteiro.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
             return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
@@ -19,7 +23,7 @@ impl Texterm {
         self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
     }
 
-    /// Tells how to bring the hidden menu back.
+    /// Diz como trazer de volta o menu escondido.
     pub(super) fn menu_hint(&mut self, ctx: &Context, show_menu: bool) {
         if let Some(end) = self.menu_tip_until {
             let remaining = end - ctx.input(|i| i.time);
@@ -31,7 +35,7 @@ impl Texterm {
         }
         if !show_menu
             && !ui::styles::active(&self.config).has_shell()
-            && !self.hints
+            && !self.home.is_some()
             && (self.config.show_menu_hint || self.menu_tip_until.is_some())
             && ui::menu_bar::hint(
                 ctx,
@@ -57,7 +61,6 @@ impl Texterm {
             &self.strings,
             &config,
             &self.bindings,
-            self.loaded,
             self.git.as_ref().and_then(|git| git.sync_reason(&access)),
             self.build.is_some(),
             self.show_pdf,
@@ -135,8 +138,8 @@ impl Texterm {
         }
     }
 
-    /// lualine speaks `NORMAL` and `12:4`; editors with menus speak
-    /// `Vim: Normal` and `Ln 12, Col 4`.
+    /// O lualine diz `NORMAL` e `12:4`; os editores com menus dizem `Vim: Normal` e `Ln
+    /// 12, Col 4`.
     pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
         let terminal = ui::styles::active(&self.config).terminal_labels();
@@ -190,7 +193,11 @@ impl Texterm {
         let style = ui::styles::active(&self.config);
         let terminal = style.terminal_labels();
         let modes = self.mode_name();
-        let workflow = if self.is_fast() { "FAST" } else { "COMPILER" };
+        let workflow = if self.is_fast() {
+            "FAST"
+        } else {
+            tr("COMPILER")
+        };
         let workflow = if terminal {
             format!("[{workflow}]")
         } else {
@@ -360,8 +367,8 @@ impl Texterm {
                 );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                // Left items get only the room the right items left over and
-                // are clipped there, so they never draw over `Ln X, Col Y`.
+                // Os itens da esquerda só têm o espaço que os da direita deixaram e são
+                // cortados nele, e nunca passam por cima de `Ln X, Col Y`.
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 chosen = badges(ui).or(chosen);
                 if !self.config.enable_editor_tabs {
@@ -394,31 +401,12 @@ impl Texterm {
     pub(super) fn chrome(&self, ui: &Ui) {
         let ctx = ui.ctx();
         let rect = ctx.viewport_rect();
-        ui::window_controls::show(ui, &self.config, &self.strings);
+        ui::window_controls::show(ui, &self.seen_config(), &self.strings);
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
         if let Some((_, icon)) = resize_zone(rect, pos) {
             ctx.set_cursor_icon(icon);
         }
-    }
-}
-
-pub(super) fn set_status_visibility(
-    config: &mut Config,
-    saved_problems: &mut Option<bool>,
-    value: Option<bool>,
-) {
-    let show = value.unwrap_or(!config.show_status_bar);
-    if show != config.show_status_bar {
-        if show {
-            if let Some(open) = saved_problems.take() {
-                config.show_problems_panel = open;
-            }
-        } else {
-            *saved_problems = Some(config.show_problems_panel);
-            config.show_problems_panel = false;
-        }
-        config.show_status_bar = show;
     }
 }

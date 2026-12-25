@@ -1,6 +1,11 @@
-//! Height of every line, so tall previews and wrapped lines scroll smoothly.
+//! A altura de cada linha, para rolar sem saltos um texto de alturas diferentes.
+//!
+//! Ideia central: a soma acumulada das alturas. Achar a linha em uma altura é uma
+//! busca binária; mudar uma altura refaz só a soma dali para a frente, uma vez por
+//! quadro. Uma linha ainda não medida vale uma. Entra: alturas medidas. Sai: a
+//! posição de cada linha.
 
-/// Source lines hidden behind a preview drawn in their place.
+/// As linhas do código escondidas atrás do desenho que está no lugar delas.
 pub struct CoveredLines {
     pub start: usize,
     pub end: usize,
@@ -8,8 +13,8 @@ pub struct CoveredLines {
     pub height: f32,
 }
 
-// Offsets include a sentinel for the bottom edge of the last projected line.
-// Batch measurements before updating the affected suffix, once per window.
+// As posições têm uma a mais, para a borda de baixo da última linha. As medidas são
+// juntadas antes de refazer o que vem depois, uma vez por janela.
 #[derive(Default)]
 pub struct HeightMap {
     line_heights: Vec<f32>,
@@ -48,14 +53,27 @@ impl HeightMap {
         self.dirty = self.dirty.min(at);
         self.commit();
     }
-    /// Structural edits can also change the projection of later rows.
+    /// Uma edição que muda a estrutura também pode mudar a projeção das linhas
+    /// seguintes.
     pub fn invalidate_from(&mut self, first: usize, lines: usize) {
         let at = first.min(self.line_heights.len()).min(lines);
         self.replace_rows(at, self.line_heights.len() - at, lines - at);
     }
-    pub fn block_line(&self, line: usize, start: usize, end: usize, height: f32) -> f32 {
+    /// A altura de uma linha de um bloco desenhado. No editor cada linha mantém a
+    /// sua e a última leva o que sobra, para o texto não andar quando o bloco
+    /// abre; na página (`is_tight`) elas dividem só o que o desenho ocupa.
+    pub fn block_line(
+        &self,
+        line: usize,
+        start: usize,
+        end: usize,
+        height: f32,
+        is_tight: bool,
+    ) -> f32 {
         debug_assert!(start <= end, "inverted preview row span {start}..={end}");
-        if line == end {
+        if is_tight {
+            height / (end + 1 - start) as f32
+        } else if line == end {
             self.base.max(height - (end - start) as f32 * self.base)
         } else {
             self.base
@@ -76,7 +94,7 @@ fn last_line_absorbs_only_the_excess_height() {
     let mut map = HeightMap::new(12, 16.);
     for (start, end, height) in [(0, 0, 16.), (2, 2, 34.), (4, 6, 40.), (7, 10, 240.)] {
         for line in start..=end {
-            map.set(line, map.block_line(line, start, end, height));
+            map.set(line, map.block_line(line, start, end, height, false));
         }
     }
     map.commit();
@@ -91,6 +109,7 @@ fn last_line_absorbs_only_the_excess_height() {
         assert_eq!(map.at(edges[0]), i);
         assert_eq!(map.at(edges[1] - 0.1), i);
     }
+    assert_eq!(map.block_line(7, 7, 10, 48., true), 12.);
     map.set(2, 16.);
     map.commit();
     assert_eq!(map.top(7), 112.);

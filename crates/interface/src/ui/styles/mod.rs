@@ -1,7 +1,13 @@
-//! Structural look of the interface. Themes only carry colors; everything about
-//! geometry, panel framing, tab shapes, buttons, toggles, badges, cards and icons
-//! lives here. Each style declares its own options (`schema`), saved per style in
-//! the application config directory under styles/<id>.toml and mirrored into Config at runtime.
+//! A forma da interface: molduras, abas, botões, chaves, linhas e ícones. As
+//! cores são dos temas; aqui só mora geometria.
+//!
+//! Ideia central: `UiStyle` é a lista do que se pinta, e há dois pintores, o
+//! do terminal (`tui.rs`) e o gráfico (`graphic.rs`, que desenha cinco estilos
+//! a partir de uma tabela). `Style` é um pintor com nome, e um arquivo
+//! `styles/<nome>.toml` do usuário é só mais um `Style` por cima deles.
+//!
+//! Entra a configuração; `active(c)` devolve o estilo, `apply` põe cores e
+//! fonte no egui, `load` e `commit` leem e gravam as opções de cada estilo.
 use crate::{
     config::{Config, TabSizing},
     i18n::Strings,
@@ -16,34 +22,16 @@ use std::{
 };
 
 pub mod backdrop;
-pub mod modern_gui;
+pub mod graphic;
 pub mod tui;
 
-pub use modern_gui::Modern;
+pub use graphic::{Graphic, LOOKS, look};
 pub use tui::Tui;
 
 pub const TUI: &str = "tui";
 pub const MODERN: &str = "modern_gui";
 pub const SKINNED: &str = "skinned";
-/// Pre-rename id of the Modern GUI style.
-const LEGACY_MODERN: &str = "modern";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PanelLayout {
-    #[default]
-    DockedGrid,
-    FloatingCards,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Geometry {
-    pub layout: PanelLayout,
-    pub button_radius: u8,
-    pub card_gap: f32,
-}
-
-/// The kind of control Settings renders for a style option.
+/// O tipo de controle com que as configurações mostram uma opção de estilo.
 #[derive(Clone, Copy, Debug)]
 pub enum ParamKind {
     Slider { min: f64, max: f64, integer: bool },
@@ -55,7 +43,7 @@ pub enum ParamKind {
 pub struct StyleParamSpec {
     pub key: &'static str,
     pub kind: ParamKind,
-    /// Shown only while another option holds the given value.
+    /// Só aparece enquanto outra opção tem o valor dado.
     pub when: Option<(&'static str, &'static str)>,
 }
 
@@ -143,7 +131,7 @@ fn num(v: &toml::Value) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// The runtime value of a style option.
+/// O valor de uma opção de estilo enquanto o programa roda.
 pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
     use toml::Value::{Boolean, Float, Integer, String as Text};
     Some(match key {
@@ -176,7 +164,7 @@ pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
     })
 }
 
-/// Stores a style option, clamping values that come from hand-edited files.
+/// Guarda uma opção de estilo, limitando os valores que vêm de arquivos editados à mão.
 pub fn write(c: &mut Config, key: &str, v: &toml::Value) {
     let f = |lo: f64, hi: f64| num(v).map(|n| n.clamp(lo, hi) as f32);
     match key {
@@ -221,18 +209,18 @@ fn table(pairs: &[(&str, toml::Value)]) -> toml::Table {
         .collect()
 }
 
-/// What a button is for; styles paint each kind differently.
+/// Para que serve um botão; os estilos pintam cada tipo de um jeito.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Toolbar, status bar and tree icons.
+    /// Os ícones da barra, da linha de estado e da árvore.
     Icon,
-    /// Text actions such as `Cancel` or `Refresh`.
+    /// Ações em texto, como `Cancelar` ou `Atualizar`.
     Secondary,
-    /// The main action of a dialog: `Save`, `Send`, `Confirm`.
+    /// A ação principal de uma janela: `Salvar`, `Enviar`, `Confirmar`.
     Primary,
 }
 
-/// The small square controls drawn inside tabs, panels and the tree.
+/// Os controles quadrados pequenos das abas, dos painéis e da árvore.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
     Minus,
@@ -240,65 +228,54 @@ pub enum Marker {
     Close,
 }
 
-/// How a list row (menu item, dropdown option) draws its text. Indicator
-/// text is drawn in the label font so the column stays cell-aligned.
+/// Como uma linha de lista (item de menu, opção) escreve o seu texto. O indicador usa a
+/// fonte do nome, e a coluna continua alinhada às células.
 pub struct RowLook {
     pub text: Color32,
-    /// Horizontal inset of the indicator column from the row's left edge.
+    /// A distância da coluna do indicador até a borda esquerda da linha.
     pub inset: f32,
-    /// Indicator text (`[x]`, `[ ]`, `*`), empty for none.
+    /// O texto do indicador (`[x]`, `[ ]`, `*`), vazio para nenhum.
     pub mark: &'static str,
     pub mark_color: Color32,
-    /// Text whose width (in the label font) the indicator column reserves,
-    /// so labels line up whether or not a row has an indicator.
+    /// O texto cuja largura a coluna do indicador reserva, para os nomes se alinharem
+    /// com ou sem ele.
     pub column: &'static str,
 }
 
-/// Icons of the project tree.
+/// Os ícones da árvore do projeto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconStyle {
-    /// Drawn vector glyphs (documents, folders, gears).
+    /// Símbolos desenhados (documentos, pastas, engrenagens).
     Vector,
-    /// Short terminal badges (`tex`, `bib`, `[+]`).
+    /// Etiquetas curtas de terminal (`tex`, `bib`, `[+]`).
     Ascii,
-    /// Single Unicode symbols.
+    /// Um caractere Unicode.
     Symbols,
 }
 
-/// Rounded containers around the Project Tree, Editor, PDF Viewer, AI chat
-/// and Problems Panel, separated by `gap` over the workbench background.
+/// Caixas arredondadas em volta da árvore, do editor, do PDF, da conversa e dos
+/// problemas, separadas por `gap` sobre o fundo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneFrame {
     pub gap: f32,
     pub radius: f32,
-    /// Inside the editor and the PDF.
+    /// Dentro do editor e do PDF.
     pub fill: Color32,
-    /// Inside tool windows: project, problems, assistant.
+    /// Dentro das janelas de ferramenta: projeto, problemas, assistente.
     pub panel: Color32,
     pub stroke: egui::Stroke,
 }
 
 pub trait UiStyle: Send + Sync {
-    fn id(&self) -> &str;
-    /// `tui`, `modern_gui` or `skinned`: the painters a style builds on.
-    fn base(&self) -> &str {
-        self.id()
-    }
-    fn geometry(&self) -> Geometry;
-    /// The options Settings shows and `styles/<id>.toml` stores.
+    /// As opções que as configurações mostram e `styles/<id>.toml` guarda.
     fn schema(&self) -> &'static [StyleParamSpec];
-    /// Values applied on activation: schema defaults plus the fixed values of
-    /// every other style-owned option, so one style never inherits another's look.
+    /// Os valores aplicados ao ativar: os de fábrica da lista e os fixos de todas as
+    /// outras opções de estilo, para um estilo nunca herdar a cara de outro.
     fn defaults(&self) -> toml::Table;
-    fn layout(&self) -> PanelLayout {
-        self.geometry().layout
-    }
-    /// The user's rounding override wins over the style default.
-    fn button_radius(&self, c: &Config) -> u8 {
-        c.corner_radius.max(self.geometry().button_radius)
-    }
-    /// egui visuals that belong to the style: radii, shadows, outlines. Runs
-    /// after the theme colors are set.
+    /// O arredondamento de botões e campos.
+    fn button_radius(&self, c: &Config) -> u8;
+    /// O visual do egui que é do estilo: raios, sombras, contornos. Roda depois das
+    /// cores do tema.
     fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config);
     #[allow(clippy::too_many_arguments)]
     fn paint_button(
@@ -311,36 +288,39 @@ pub trait UiStyle: Send + Sync {
         hovered: bool,
         selected: bool,
     );
-    /// Caption color on a button of `kind`.
+    /// A cor do nome em um botão de `kind`.
     fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
         let _ = kind;
         p.accent
     }
-    /// Button caption as this style spells it (`[Save]` vs `Save`).
+    /// O nome do botão como o estilo o escreve (`[Salvar]` ou `Salvar`).
     fn button_label(&self, label: &str) -> String;
-    /// A clickable status bar badge such as the workflow.
+    /// O que um botão tem de largura além do nome.
+    fn button_margin(&self) -> f32 {
+        14.
+    }
+    /// Uma etiqueta clicável da linha de estado, como a do modo de trabalho.
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response;
-    /// The editor mode at the far left of the status bar.
+    /// O modo de edição, no começo da linha de estado.
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         self.badge(ui, c, text)
     }
-    /// Separator between status bar segments.
+    /// O separador entre os trechos da linha de estado.
     fn status_divider(&self, _ui: &mut Ui, _p: Palette) {}
-    /// A labelled boolean control. Returns true when clicked.
+    /// Um controle de sim ou não com nome. Verdadeiro quando clicado.
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool;
-    /// A titled Settings section.
+    /// Uma seção das configurações, com título.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui));
-    /// Frame of centered modals (Settings, Git, cheatsheets, dialogs).
+    /// A moldura das janelas centradas (configurações, Git, folhas, perguntas).
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
-    /// Frame of dropdown popups.
+    /// A moldura dos menus que se abrem.
     fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame;
-    /// Height of every interface row (menu bar, tabs, tree, status bar,
-    /// buttons, dropdowns, list items, Settings rows), derived from the
-    /// interface font only.
+    /// A altura de toda linha da interface (menu, abas, árvore, linha de estado,
+    /// botões, listas, configurações), tirada só da fonte da interface.
     fn row_height(&self, c: &Config) -> f32;
-    /// Text colors and indicator column of a list row. `selected` marks the
-    /// current value of a dropdown; `check` is the state of a boolean menu
-    /// item (`Some(None)` for a three-way value).
+    /// As cores do texto e a coluna do indicador de uma linha. `selected` marca o valor
+    /// atual de um menu; `check` é o estado de um item de sim ou não (`Some(None)` para
+    /// um de três valores).
     fn row_look(
         &self,
         p: Palette,
@@ -348,7 +328,7 @@ pub trait UiStyle: Send + Sync {
         selected: bool,
         check: Option<Option<bool>>,
     ) -> RowLook;
-    /// Background and vector indicators of a list row.
+    /// O fundo e os indicadores desenhados de uma linha.
     fn paint_row(
         &self,
         painter: &Painter,
@@ -358,24 +338,24 @@ pub trait UiStyle: Send + Sync {
         selected: bool,
         check: Option<Option<bool>>,
     );
-    /// Horizontal gap between status bar items.
+    /// O espaço entre os itens da linha de estado.
     fn status_gap(&self) -> f32 {
         4.
     }
-    /// Extra width of icon buttons around their glyph.
+    /// A largura a mais dos botões de ícone em volta do símbolo.
     fn icon_padding(&self) -> f32 {
         0.
     }
-    /// Project tree icons when `icon_style = "match"`.
+    /// Os ícones da árvore com `icon_style = "match"`.
     fn icon_style(&self) -> IconStyle;
-    /// Whether the window controls stay visible instead of fading in on hover.
+    /// Se os botões da janela ficam à vista em vez de surgirem com o ponteiro.
     fn pinned_window_controls(&self, _c: &Config) -> bool {
         false
     }
-    /// Interface font when the user picked none: a family name and the
-    /// built-in family used when it is not installed.
+    /// A fonte da interface quando ninguém escolheu uma: o nome de uma família e a
+    /// embutida que a substitui.
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
-    /// Terminal vocabulary in labels: `NORMAL`, `[COMPILE]`, `12:4`.
+    /// O vocabulário de terminal nos nomes: `NORMAL`, `[COMPILE]`, `12:4`.
     fn terminal_labels(&self) -> bool;
     fn symbol(&self, gui: &'static str, terminal: &'static str) -> &'static str {
         if self.terminal_labels() {
@@ -384,8 +364,8 @@ pub trait UiStyle: Send + Sync {
             gui
         }
     }
-    /// Fills the tab bar track behind the tabs (`behind`) and draws its
-    /// edges; `active` is the rect of the open tab, if any is visible.
+    /// Preenche a faixa atrás das abas (`behind`) e desenha as bordas; `active` é o
+    /// retângulo da aba aberta, se há uma à vista.
     fn paint_tab_track(
         &self,
         painter: &Painter,
@@ -395,7 +375,7 @@ pub trait UiStyle: Send + Sync {
         active: Option<Rect>,
         outer_radius: u8,
     );
-    /// Fills one tab behind its label (`behind`) and draws its edges.
+    /// Preenche uma aba atrás do nome (`behind`) e desenha as bordas.
     #[allow(clippy::too_many_arguments)]
     fn paint_tab(
         &self,
@@ -406,15 +386,15 @@ pub trait UiStyle: Send + Sync {
         active: bool,
         hovered: bool,
     );
-    /// Full contrast for the open tab, muted for the rest.
+    /// Contraste inteiro para a aba aberta, mais fraco para as outras.
     fn tab_text(&self, p: Palette, active: bool) -> Color32 {
         if active { p.fg } else { p.muted }
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool);
-    /// The help toggle next to a setting (`[?]` or an info glyph).
+    /// O botão de ajuda ao lado de uma opção (`[?]` ou um símbolo).
     fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool);
-    /// Highlight, guides and chevron of a project tree row; returns the x
-    /// offset from `rect.left()` where the file icon is centered.
+    /// O realce, as guias e a seta de uma linha da árvore; devolve a distância de
+    /// `rect.left()` ao centro do ícone.
     #[allow(clippy::too_many_arguments)]
     fn paint_tree_row(
         &self,
@@ -425,78 +405,71 @@ pub trait UiStyle: Send + Sync {
         folder: Option<bool>,
         highlighted: bool,
     ) -> f32;
-    /// A main toolbar, bars of tool window buttons and a status bar around
-    /// the panes, instead of a menu and rows of text buttons.
+    /// Uma barra principal, barras com os botões das janelas de ferramenta e uma linha
+    /// de estado em volta dos painéis, em vez de um menu e linhas de botões de texto.
     fn has_shell(&self) -> bool {
         false
     }
     fn tab_height(&self, c: &Config) -> f32 {
         self.row_height(c)
     }
-    /// What is behind the panes.
+    /// O que está atrás dos painéis.
     fn window_fill(&self, p: Palette) -> Color32 {
         p.bg
     }
-    /// Outline of text inputs and dropdown fields, at rest and hovered.
-    fn field_stroke(&self, _p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
-        None
-    }
-    /// Background of a Settings row under the pointer.
+    /// O fundo de uma linha das configurações sob o ponteiro.
     fn setting_row_hover(&self, _p: Palette) -> Option<Color32> {
         None
     }
-    /// Framed panes over the window fill; `None` keeps panes edge to edge
-    /// with splitter lines.
+    /// Painéis com moldura sobre o fundo da janela; `None` os deixa de borda a borda,
+    /// com divisores.
     fn pane_frame(&self, _c: &Config, _p: Palette) -> Option<PaneFrame> {
         None
     }
-    fn icon_dir(&self) -> Option<PathBuf> {
+    /// Se um fio separa o título de um painel do resto dele.
+    fn has_rules(&self) -> bool {
+        false
+    }
+    /// O fundo da barra de estado, quando não é o da janela.
+    fn status_fill(&self, _p: Palette) -> Option<Color32> {
         None
     }
+    /// Os botões da janela no modo `auto`: `dots`, `mac` ou `symbols`.
+    fn window_controls(&self) -> &'static str;
 }
 
-/// Removes one pair of surrounding brackets: `[Save]` -> `Save`.
+/// Tira um par de colchetes em volta: `[Salvar]` -> `Salvar`.
 pub fn unbracket(text: &str) -> &str {
     text.strip_prefix('[')
         .and_then(|t| t.strip_suffix(']'))
         .unwrap_or(text)
 }
 
-/// A user style saved under styles/<name>.toml in the application config directory.
-pub struct Custom {
-    name: String,
-    base: Arc<dyn UiStyle>,
-    skinned: bool,
+/// Um estilo com nome: o pintor de um embutido e, se veio de um arquivo do
+/// usuário, os ícones e as texturas dele.
+pub struct Style {
+    id: String,
+    /// O estilo embutido que pinta, ou `skinned`.
+    base: &'static str,
+    painter: &'static dyn UiStyle,
     icons: Option<PathBuf>,
     assets: Option<PathBuf>,
 }
-impl UiStyle for Custom {
-    fn id(&self) -> &str {
-        &self.name
+
+impl std::ops::Deref for Style {
+    type Target = dyn UiStyle;
+    fn deref(&self) -> &Self::Target {
+        self.painter
     }
-    fn base(&self) -> &str {
-        if self.skinned {
-            SKINNED
-        } else {
-            self.base.base()
-        }
+}
+
+impl Style {
+    pub fn id(&self) -> &str {
+        &self.id
     }
-    fn geometry(&self) -> Geometry {
-        self.base.geometry()
-    }
-    fn schema(&self) -> &'static [StyleParamSpec] {
-        self.base.schema()
-    }
-    fn defaults(&self) -> toml::Table {
-        self.base.defaults()
-    }
-    fn button_radius(&self, c: &Config) -> u8 {
-        self.base.button_radius(c)
-    }
-    fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
-        self.base.visuals(style, p, c)
-    }
-    fn paint_button(
+    /// Pinta o botão com `button.png` quando o estilo traz um.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_button(
         &self,
         painter: &Painter,
         rect: Rect,
@@ -506,159 +479,61 @@ impl UiStyle for Custom {
         hovered: bool,
         selected: bool,
     ) {
-        if let Some(texture) = self
-            .assets
-            .as_ref()
-            .and_then(|dir| texture(painter.ctx(), &dir.join("button.png")))
-        {
-            nine_slice(painter, rect, &texture, Color32::WHITE);
-            if hovered || selected {
-                let radius = self.button_radius(c);
-                painter.rect_filled(rect, radius, p.accent.gamma_multiply(0.2));
-            }
-            return;
+        let file = self.assets.as_ref().map(|dir| dir.join("button.png"));
+        let Some(texture) = file.and_then(|path| texture(painter.ctx(), &path)) else {
+            let style = self.painter;
+            return style.paint_button(painter, rect, p, c, kind, hovered, selected);
+        };
+        nine_slice(painter, rect, &texture, Color32::WHITE);
+        if hovered || selected {
+            let radius = self.button_radius(c);
+            painter.rect_filled(rect, radius, p.accent.gamma_multiply(0.2));
         }
-        self.base
-            .paint_button(painter, rect, p, c, kind, hovered, selected)
-    }
-    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
-        self.base.button_text(p, kind)
-    }
-    fn button_label(&self, label: &str) -> String {
-        self.base.button_label(label)
-    }
-    fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        self.base.badge(ui, c, text)
-    }
-    fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        self.base.mode_block(ui, c, text)
-    }
-    fn status_divider(&self, ui: &mut Ui, p: Palette) {
-        self.base.status_divider(ui, p)
-    }
-    fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
-        self.base.toggle(ui, p, label, value)
-    }
-    fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
-        self.base.section(ui, c, title, body)
-    }
-    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
-        self.base.modal_frame(style, p)
-    }
-    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
-        self.base.popup_frame(style, p)
-    }
-    fn row_height(&self, c: &Config) -> f32 {
-        self.base.row_height(c)
-    }
-    fn row_look(
-        &self,
-        p: Palette,
-        highlighted: bool,
-        selected: bool,
-        check: Option<Option<bool>>,
-    ) -> RowLook {
-        self.base.row_look(p, highlighted, selected, check)
-    }
-    fn paint_row(
-        &self,
-        painter: &Painter,
-        rect: Rect,
-        p: Palette,
-        highlighted: bool,
-        selected: bool,
-        check: Option<Option<bool>>,
-    ) {
-        self.base
-            .paint_row(painter, rect, p, highlighted, selected, check)
-    }
-    fn status_gap(&self) -> f32 {
-        self.base.status_gap()
-    }
-    fn icon_padding(&self) -> f32 {
-        self.base.icon_padding()
-    }
-    fn icon_style(&self) -> IconStyle {
-        self.base.icon_style()
-    }
-    fn pinned_window_controls(&self, c: &Config) -> bool {
-        self.base.pinned_window_controls(c)
-    }
-    fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
-        self.base.default_ui_font()
-    }
-    fn terminal_labels(&self) -> bool {
-        self.base.terminal_labels()
-    }
-    fn paint_tab_track(
-        &self,
-        painter: &Painter,
-        behind: egui::layers::ShapeIdx,
-        rect: Rect,
-        p: Palette,
-        active: Option<Rect>,
-        outer_radius: u8,
-    ) {
-        self.base
-            .paint_tab_track(painter, behind, rect, p, active, outer_radius)
-    }
-    fn paint_tab(
-        &self,
-        painter: &Painter,
-        behind: egui::layers::ShapeIdx,
-        rect: Rect,
-        p: Palette,
-        active: bool,
-        hovered: bool,
-    ) {
-        self.base
-            .paint_tab(painter, behind, rect, p, active, hovered)
-    }
-    fn tab_text(&self, p: Palette, active: bool) -> Color32 {
-        self.base.tab_text(p, active)
-    }
-    fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
-        self.base.paint_marker(painter, rect, p, kind, hovered)
-    }
-    fn paint_info(&self, painter: &Painter, rect: Rect, p: Palette, hovered: bool) {
-        self.base.paint_info(painter, rect, p, hovered)
-    }
-    fn paint_tree_row(
-        &self,
-        painter: &Painter,
-        rect: Rect,
-        p: Palette,
-        depth: usize,
-        folder: Option<bool>,
-        highlighted: bool,
-    ) -> f32 {
-        self.base
-            .paint_tree_row(painter, rect, p, depth, folder, highlighted)
-    }
-    fn has_shell(&self) -> bool {
-        self.base.has_shell()
-    }
-    fn tab_height(&self, c: &Config) -> f32 {
-        self.base.tab_height(c)
-    }
-    fn window_fill(&self, p: Palette) -> Color32 {
-        self.base.window_fill(p)
-    }
-    fn pane_frame(&self, c: &Config, p: Palette) -> Option<PaneFrame> {
-        self.base.pane_frame(c, p)
-    }
-    fn field_stroke(&self, p: Palette) -> Option<(egui::Stroke, egui::Stroke)> {
-        self.base.field_stroke(p)
-    }
-    fn setting_row_hover(&self, p: Palette) -> Option<Color32> {
-        self.base.setting_row_hover(p)
-    }
-    fn icon_dir(&self) -> Option<PathBuf> {
-        self.icons.clone()
     }
 }
 
-/// Contents of `styles/<id>.toml`.
+/// Os pintores embutidos, na ordem em que o Settings os lista.
+fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
+    static GRAPHIC: [Graphic; LOOKS.len()] = [
+        Graphic(&LOOKS[0]),
+        Graphic(&LOOKS[1]),
+        Graphic(&LOOKS[2]),
+        Graphic(&LOOKS[3]),
+        Graphic(&LOOKS[4]),
+    ];
+    static ALL: [(&str, &dyn UiStyle); LOOKS.len() + 1] = [
+        (TUI, &Tui),
+        (LOOKS[0].id, &GRAPHIC[0]),
+        (LOOKS[1].id, &GRAPHIC[1]),
+        (LOOKS[2].id, &GRAPHIC[2]),
+        (LOOKS[3].id, &GRAPHIC[3]),
+        (LOOKS[4].id, &GRAPHIC[4]),
+    ];
+    &ALL
+}
+
+/// O pintor de um nome; os desconhecidos ficam com o gráfico de sempre.
+fn painter(id: &str) -> (&'static str, &'static dyn UiStyle) {
+    let all = painters();
+    *all.iter()
+        .find(|(known, _)| *known == id)
+        .unwrap_or(&all[1])
+}
+
+fn builtin() -> Vec<Arc<Style>> {
+    let make = |&(id, painter): &(&'static str, &'static dyn UiStyle)| {
+        Arc::new(Style {
+            id: id.to_owned(),
+            base: id,
+            painter,
+            icons: None,
+            assets: None,
+        })
+    };
+    painters().iter().map(make).collect()
+}
+
+/// O conteúdo de `styles/<id>.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StyleFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -671,15 +546,10 @@ pub struct StyleFile {
     pub params: toml::Table,
 }
 
-type Registry = Vec<Arc<dyn UiStyle>>;
-static STYLES: RwLock<Option<Registry>> = RwLock::new(None);
+static STYLES: RwLock<Vec<Arc<Style>>> = RwLock::new(Vec::new());
 
 pub fn dir() -> PathBuf {
     crate::files::folders::config_dir().join("styles")
-}
-
-fn builtin() -> Registry {
-    vec![Arc::new(Tui), Arc::new(Modern)]
 }
 
 fn valid_name(name: &str) -> bool {
@@ -689,10 +559,13 @@ fn valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '))
-        && ![TUI, MODERN, SKINNED, LEGACY_MODERN].contains(&name.to_ascii_lowercase().as_str())
+        && !name.eq_ignore_ascii_case(SKINNED)
+        && painters()
+            .iter()
+            .all(|(id, _)| !name.eq_ignore_ascii_case(id))
 }
 
-/// Resolves a style-relative directory; absolute paths are taken as written.
+/// Resolve uma pasta relativa ao estilo; um caminho absoluto fica como está.
 fn resolve(root: &Path, dir: &Option<String>) -> Option<PathBuf> {
     dir.as_ref()
         .filter(|d| !d.trim().is_empty())
@@ -703,7 +576,7 @@ fn read_file(root: &Path, id: &str) -> Option<StyleFile> {
     toml::from_str(&fs::read_to_string(root.join(format!("{id}.toml"))).ok()?).ok()
 }
 
-fn scan(root: &Path) -> Registry {
+fn scan(root: &Path) -> Vec<Arc<Style>> {
     let mut styles = builtin();
     let Ok(entries) = fs::read_dir(root) else {
         return styles;
@@ -720,52 +593,53 @@ fn scan(root: &Path) -> Registry {
                 return None;
             }
             let file = read_file(root, &name)?;
-            let (base, skinned): (Arc<dyn UiStyle>, bool) = match file.base_style.as_deref() {
-                Some(TUI) => (Arc::new(Tui), false),
-                Some(SKINNED) => (Arc::new(Modern), true),
-                _ => (Arc::new(Modern), false),
-            };
-            Some(Custom {
-                name,
-                base,
-                skinned,
+            let base = file.base_style.as_deref();
+            let (known, painter) = painter(base.unwrap_or(MODERN));
+            Some(Arc::new(Style {
+                id: name,
+                base: if base == Some(SKINNED) {
+                    SKINNED
+                } else {
+                    known
+                },
+                painter,
                 icons: resolve(root, &file.icons_dir),
                 assets: resolve(root, &file.assets_dir),
-            })
+            }))
         })
         .collect();
-    custom.sort_by(|a, b| a.name.cmp(&b.name));
-    styles.extend(custom.into_iter().map(|s| Arc::new(s) as Arc<dyn UiStyle>));
+    custom.sort_by(|a, b| a.id.cmp(&b.id));
+    styles.extend(custom);
     styles
 }
 
-/// Reads user styles from disk. Call on startup and after saving a style, never per frame.
+/// Lê do disco os estilos da pessoa. Chame ao começar e depois de salvar um, nunca a
+/// cada quadro.
 pub fn refresh() {
-    *STYLES.write().unwrap() = Some(scan(&dir()));
+    *STYLES.write().unwrap() = scan(&dir());
+}
+
+/// Os embutidos e, se `refresh` já rodou, os do usuário.
+fn with_all<T>(look: impl Fn(&[Arc<Style>]) -> T) -> T {
+    let styles = STYLES.read().unwrap();
+    if styles.is_empty() {
+        look(&builtin())
+    } else {
+        look(&styles)
+    }
 }
 
 pub fn names() -> Vec<String> {
-    let styles = STYLES.read().unwrap();
-    styles
-        .as_ref()
-        .map_or_else(builtin, Clone::clone)
-        .iter()
-        .map(|s| s.id().to_owned())
-        .collect()
+    with_all(|all| all.iter().map(|s| s.id.clone()).collect())
 }
 
-pub fn active(c: &Config) -> Arc<dyn UiStyle> {
-    let styles = STYLES.read().unwrap();
-    styles
-        .as_ref()
-        .and_then(|all| all.iter().find(|s| s.id() == c.ui_style).cloned())
-        .unwrap_or_else(|| {
-            if matches!(c.ui_style.as_str(), MODERN | LEGACY_MODERN) {
-                Arc::new(Modern)
-            } else {
-                Arc::new(Tui)
-            }
-        })
+pub fn active(c: &Config) -> Arc<Style> {
+    let find = |all: &[Arc<Style>], id: &str| all.iter().find(|s| s.id == id).cloned();
+    with_all(|all| {
+        find(all, &c.ui_style)
+            .or_else(|| find(all, MODERN))
+            .unwrap()
+    })
 }
 
 fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
@@ -784,13 +658,14 @@ fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
     }
 }
 
-/// Applies the theme colors, the font and the interface style to egui.
+/// Aplica ao egui as cores do tema, a fonte e o estilo da interface.
 pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     let p = crate::theme::palette(c);
     let ui_style = active(c);
-    let title = ui_style
-        .has_shell()
-        .then(|| crate::ui::fonts::strong(ctx, c.ui_font_size * 1.1));
+    let strong = ui_style.has_shell().then(|| {
+        let title = crate::ui::fonts::strong(ctx, c.ui_font_size * 15. / 13.);
+        [title, crate::ui::fonts::medium(ctx, c.ui_font_size)]
+    });
     ctx.all_styles_mut(|style| {
         let v = &mut style.visuals;
         v.dark_mode = p.bg.r() < 128;
@@ -837,12 +712,15 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         for f in style.text_styles.values_mut() {
             *f = egui::FontId::new(c.ui_font_size, font.clone())
         }
-        if let Some(title) = &title {
-            style
-                .text_styles
-                .insert(egui::TextStyle::Heading, title.clone());
+        // O terminal tem uma letra só; a interface gráfica usa peso e tamanho.
+        if let Some([title, button]) = &strong {
+            let small = egui::FontId::new(c.ui_font_size * 12. / 13., font.clone());
+            let styles = &mut style.text_styles;
+            styles.insert(egui::TextStyle::Heading, title.clone());
+            styles.insert(egui::TextStyle::Button, button.clone());
+            styles.insert(egui::TextStyle::Small, small);
         }
-        // Radii, shadows and outlines belong to the interface style.
+        // Raios, sombras e contornos são do estilo da interface.
         ui_style.visuals(style, p, c);
         let v = &mut style.visuals;
         v.text_cursor.stroke = egui::Stroke::new(2., field_caret(p.cursor, v.extreme_bg_color));
@@ -850,7 +728,7 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     });
 }
 
-/// The schema values of the active style, as `styles/<id>.toml` stores them.
+/// Os valores das opções do estilo ativo, como `styles/<id>.toml` os guarda.
 pub fn params(c: &Config) -> toml::Table {
     active(c)
         .schema()
@@ -859,16 +737,13 @@ pub fn params(c: &Config) -> toml::Table {
         .collect()
 }
 
-/// Applies the active style: its fixed values, then the saved options. With
-/// `migrate`, a style without a file keeps the current values of its options.
+/// Aplica o estilo ativo: os valores fixos dele e depois as opções salvas. Com
+/// `migrate`, um estilo sem arquivo mantém os valores atuais das opções dele.
 pub fn load(c: &mut Config, migrate: bool) {
     load_in(&dir(), c, migrate)
 }
 
 fn load_in(root: &Path, c: &mut Config, migrate: bool) {
-    if c.ui_style == LEGACY_MODERN {
-        c.ui_style = MODERN.into();
-    }
     let style = active(c);
     let saved = c
         .style_drafts
@@ -886,18 +761,23 @@ fn load_in(root: &Path, c: &mut Config, migrate: bool) {
     }
 }
 
-/// Settings switched the draft from style `old` to `c.ui_style`: keep the old
-/// options aside until Save and show the new style's own options.
+/// As configurações trocaram o rascunho do estilo `old` para `c.ui_style`: guarda as
+/// opções antigas até salvar e mostra as do novo.
 pub fn switch(c: &mut Config, old: &str) {
     let mut previous = c.clone();
     previous.ui_style = old.to_owned();
     let options = params(&previous);
     c.style_drafts
         .insert(active(&previous).id().to_owned(), options);
+    if let Some([dark, light]) = graphic::themes_for(&c.ui_style, crate::theme::current(c)) {
+        let is_dark = crate::theme::palette(c).is_dark();
+        (c.theme_dark, c.theme_light) = (dark.into(), light.into());
+        crate::theme::choose(c, if is_dark { dark } else { light });
+    }
     load(c, false);
 }
 
-/// Writes the options of every style the draft touched, then clears the drafts.
+/// Grava as opções de todos os estilos por que o rascunho passou, e limpa os rascunhos.
 pub fn commit(c: &mut Config) -> io::Result<()> {
     commit_in(&dir(), c)
 }
@@ -924,7 +804,7 @@ fn write_style(root: &Path, id: &str, file: &StyleFile) -> io::Result<()> {
     })
 }
 
-/// Saves the active style's options as a new named style built on the same base.
+/// Salva as opções do estilo ativo como um estilo novo com nome, sobre a mesma base.
 pub fn save_as(name: &str, c: &Config) -> io::Result<()> {
     save_in(&dir(), name, c)?;
     refresh();
@@ -942,7 +822,7 @@ fn save_in(root: &Path, name: &str, c: &Config) -> io::Result<()> {
     let style = active(c);
     let current = read_file(root, style.id()).unwrap_or_default();
     let file = StyleFile {
-        base_style: Some(style.base().to_owned()),
+        base_style: Some(style.base.to_owned()),
         icons_dir: current.icons_dir,
         assets_dir: current.assets_dir,
         params: params(c),
@@ -951,7 +831,8 @@ fn save_in(root: &Path, name: &str, c: &Config) -> io::Result<()> {
     write_style(root, name, &file)
 }
 
-/// Writes a Markdown skinning guide and a commented template for AI-assisted styling.
+/// Grava um guia em Markdown e um modelo comentado para criar um estilo, também com a
+/// ajuda de uma IA.
 pub fn export_spec() -> io::Result<PathBuf> {
     export_in(&dir())
 }
@@ -977,11 +858,11 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          A style changes the structure of the interface (geometry, framing, buttons, \
          icons). Colors belong to themes (`themes/*.toml`), never to styles.\n\n\
          Save a style as `styles/<name>.toml` next to this file. Names use letters, \
-         digits, `-`, `_` and spaces, may not start with `_`, and may not be `tui`, \
-         `modern_gui` or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
+         digits, `-`, `_` and spaces, may not start with `_`, and may not be the \
+         name of a built-in style or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
          ## Top-level keys\n\n\
-         - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars) or \
-         `\"skinned\"` (Modern GUI painters plus your assets).\n\
+         - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars), \
+         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
          - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
          icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
          back to the built-in glyphs.\n\
@@ -991,11 +872,11 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     let mut template = String::from(
         "# texterm style template. Copy to styles/<name>.toml and edit.\n\
          # Colors come from themes; this file only shapes the interface.\n\n\
-         base_style = \"modern_gui\" # tui | modern_gui | skinned\n\
+         base_style = \"modern_gui\" # tui | modern_gui | orchard | studio | blocks | doll | skinned\n\
          # icons_dir = \"my-style/icons\"   # explorer.svg, git.svg, ai.svg, settings.svg\n\
          # assets_dir = \"my-style/assets\" # button.png (9-slice)\n\n",
     );
-    for (base, style) in [(TUI, &Tui as &dyn UiStyle), (MODERN, &Modern)] {
+    for (base, style) in [painter(TUI), painter(MODERN)] {
         md.push_str(&format!("## Options when `base_style = \"{base}\"`\n\n"));
         md.push_str("| key | values | default |\n|---|---|---|\n");
         let defaults = style.defaults();
@@ -1028,9 +909,9 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     Ok(guide)
 }
 
-/// Rasterizes `<icons>/<name>.svg` of the active style once and caches the texture.
+/// Desenha `<icons>/<name>.svg` do estilo ativo uma vez e guarda a textura.
 pub fn icon(ctx: &egui::Context, c: &Config, name: &str, size: f32) -> Option<egui::TextureHandle> {
-    let folder = active(c).icon_dir()?;
+    let folder = active(c).icons.clone()?;
     let px = (size * ctx.pixels_per_point()).round().max(1.) as u32;
     let id = egui::Id::new(("style_icon", &folder, name, px));
     if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
@@ -1061,7 +942,7 @@ pub(super) fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
     ))
 }
 
-/// Loads a PNG skin texture once per path and caches it (also a failed load).
+/// Carrega a textura de um PNG uma vez por caminho e a guarda, também quando falha.
 fn texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
     let id = egui::Id::new(("style_texture", path));
     if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
@@ -1080,7 +961,8 @@ fn texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
     texture
 }
 
-/// The nine target/uv rect pairs of a 9-slice whose edges keep a third of the image.
+/// Os nove pares de retângulos de uma imagem em nove partes, cujas bordas ocupam um
+/// terço dela.
 fn nine_slice_parts(rect: Rect, image: egui::Vec2) -> Vec<(Rect, Rect)> {
     let edge = (image / 3.).min(egui::Vec2::splat(rect.height().min(rect.width()) / 2.));
     let xs = [
@@ -1121,7 +1003,7 @@ fn nine_slice(painter: &Painter, rect: Rect, texture: &egui::TextureHandle, tint
     }
 }
 
-/// One-pixel inside outline shared by the built-in painters.
+/// O contorno interno de um pixel que os estilos embutidos usam.
 fn outline(painter: &Painter, rect: Rect, radius: u8, color: Color32) {
     painter.rect_stroke(rect, radius, (1., color), StrokeKind::Inside);
 }
@@ -1147,13 +1029,13 @@ mod tests {
         let styles = scan(root.path());
         assert_eq!(
             styles.iter().map(|s| s.id()).collect::<Vec<_>>(),
-            [TUI, MODERN, "Mine"]
+            [TUI, MODERN, "orchard", "studio", "blocks", "doll", "Mine"]
         );
-        assert_eq!(styles[2].base(), MODERN);
+        assert_eq!(styles[6].base, MODERN);
         let saved = read_file(root.path(), "Mine").unwrap();
         assert_eq!(saved.base_style.as_deref(), Some(MODERN));
         assert_eq!(saved.params["corner_radius"].as_integer(), Some(9));
-        // The exported template parses as a style.
+        // O modelo exportado é lido como um estilo.
         let template: StyleFile =
             toml::from_str(&fs::read_to_string(root.path().join("_template.toml")).unwrap())
                 .unwrap();
@@ -1182,14 +1064,16 @@ mod tests {
             corner_radius: 7,
             ..Default::default()
         };
-        // A fresh install has no styles/ folder; switching styles must still save.
+        // Uma instalação nova não tem a pasta styles/, e trocar de estilo ainda precisa
+        // salvar.
         commit_in(&root.path().join("fresh").join("styles"), &mut c.clone()).unwrap();
         assert!(root.path().join("fresh/styles/tui.toml").is_file());
-        // First start without style files keeps the user's existing values.
+        // A primeira vez sem arquivos de estilo mantém os valores que a pessoa já
+        // tinha.
         load_in(root.path(), &mut c, true);
         assert_eq!((c.border_width, c.padding, c.corner_radius), (2., 20., 0));
         commit_in(root.path(), &mut c).unwrap();
-        // Switching to Modern GUI applies its own defaults, not TUI's border.
+        // Trocar para o Modern aplica os valores dele, e não a borda do TUI.
         c.style_drafts.insert(TUI.into(), params(&c));
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
@@ -1199,11 +1083,7 @@ mod tests {
         c.pin_window_controls = false;
         commit_in(root.path(), &mut c).unwrap();
         assert!(c.style_drafts.is_empty());
-        // The legacy id resolves to Modern GUI.
-        c.ui_style = "modern".into();
-        load_in(root.path(), &mut c, false);
-        assert_eq!(c.ui_style, MODERN);
-        // Back to TUI restores its saved border and padding.
+        // Voltar ao TUI devolve a borda e a folga salvas nele.
         c.ui_style = TUI.into();
         load_in(root.path(), &mut c, false);
         assert_eq!((c.border_width, c.padding, c.corner_radius), (2., 20., 0));
@@ -1211,7 +1091,7 @@ mod tests {
         c.ui_style = MODERN.into();
         load_in(root.path(), &mut c, false);
         assert_eq!((c.corner_radius, c.pin_window_controls), (7, false));
-        // Hand-edited values are clamped or ignored.
+        // Valores editados à mão são limitados ou ignorados.
         fs::write(
             root.path().join("tui.toml"),
             "border_width = 9\ntab_sizing = \"x\"",
@@ -1230,7 +1110,7 @@ fn completion_menu_is_visible_in_local_and_shared_buffers() {
         autocomplete::Completion,
         buffer::{BufferKind, DocumentBuffer},
     };
-    for style in ["tui", "modern_gui"] {
+    for style in ["tui", "modern_gui", "blocks"] {
         for shared in [false, true] {
             let ctx = egui::Context::default();
             let c = crate::config::Config {

@@ -1,8 +1,15 @@
-//! Markdown through Pandoc, and Typst: programs that the person installs.
+//! Compila Markdown, pelo Pandoc, e Typst.
+//!
+//! Ideia central: os dois são programas que a pessoa instala; aqui só se montam os
+//! argumentos e se lê a resposta. O Markdown passa por um filtro nosso que desenha em
+//! qualquer motor o HTML de um README e recusa arquivo de fora do projeto. O estilo
+//! (GitHub, acadêmico ou próprio) é um cabeçalho para o motor escolhido.
+//!
+//! Entra: o documento e o motor. Sai: o PDF na pasta da compilação.
 use super::*;
 use crate::{format::Format, programs};
 
-/// What can write the PDF for Pandoc, the best first.
+/// O que pode gravar o PDF para o Pandoc, o melhor primeiro.
 pub const ENGINES: [&str; 6] = [
     "lualatex",
     "xelatex",
@@ -12,7 +19,7 @@ pub const ENGINES: [&str; 6] = [
     "wkhtmltopdf",
 ];
 
-/// The language that an engine reads, which is the one of its styles.
+/// A linguagem que um motor lê, que é a dos estilos dele.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Backend {
     Tex,
@@ -37,7 +44,7 @@ fn find_engine(name: &str, config: &Config) -> Option<PathBuf> {
     };
     programs::find(name, chosen)
 }
-/// The engine of the settings, or the first one that this computer has.
+/// O motor das configurações, ou o primeiro que este computador tem.
 pub fn pdf_engine(config: &Config) -> Option<(&'static str, PathBuf)> {
     ENGINES
         .into_iter()
@@ -45,7 +52,7 @@ pub fn pdf_engine(config: &Config) -> Option<(&'static str, PathBuf)> {
         .find_map(|name| Some((name, find_engine(name, config)?)))
 }
 
-/// Writes the PDF to the cache and publishes it like any other build.
+/// Grava o PDF no cache e o publica como qualquer outra compilação.
 pub(super) fn build(
     format: Format,
     cache: &Cache,
@@ -56,19 +63,20 @@ pub(super) fn build(
     let pdf = cache.output().with_extension("pdf");
     let text = fs::read_to_string(&cache.source)?;
     let (name, mut cmd) = match format {
-        Format::Typst => ("typst", typst(cache, config, &pdf)?),
+        Format::Typst => ("typst", typst("compile", cache, config, &pdf)?),
         _ => ("pandoc", pandoc(cache, config, &pdf, &text, emit)?),
     };
     let folder = cache.source.parent().filter(|p| !p.as_os_str().is_empty());
-    cmd.current_dir(folder.unwrap_or(Path::new(".")));
+    let folder = folder.unwrap_or(Path::new("."));
+    cmd.current_dir(folder);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
     cmd.stdin(Stdio::null());
-    // A program opened from the desktop may have no locale at all, and then
-    // Pandoc cannot name a file with an accent.
+    // Um programa aberto pela área de trabalho pode não ter idioma nenhum, e aí o
+    // Pandoc não consegue dar nome a um arquivo com acento.
     let is_utf8 = |name| {
         std::env::var(name).is_ok_and(|v| v.to_ascii_lowercase().replace('-', "").contains("utf8"))
     };
@@ -81,8 +89,29 @@ pub(super) fn build(
         cmd.env("LC_ALL", locale);
     }
     emit(Progress::Step(1, 1, name.into()));
-    build_state::clear_scratch(&pdf)?;
-    let (success, output) = execute(cmd, control, emit)?;
+    let mut done = None;
+    if let (Format::Typst, Some((live, since)), false) = (format, &cache.live, cache.tools.hosted) {
+        // Um arquivo só dele: o de `typst compile` pode ser escrito ao mesmo tempo.
+        let own = cache.output().with_extension("live.pdf");
+        let mut cmd = typst("watch", cache, config, &own)?;
+        cmd.current_dir(folder);
+        done = live.compile(cmd, *since, control)?;
+        if done.as_ref().is_some_and(|(is_good, _)| *is_good) {
+            fs::rename(own, &pdf)?;
+        }
+    }
+    let (success, output) = match done {
+        Some(done) => {
+            done.1
+                .lines()
+                .for_each(|line| emit(Progress::Line(line.to_owned())));
+            done
+        }
+        None => {
+            build_state::clear_scratch(&pdf)?;
+            execute(cmd, control, emit)?
+        }
+    };
     emit(Progress::Diagnostics(problems(&output, &cache.source)));
     if !success || !pdf.is_file() {
         return Ok(false);
@@ -110,7 +139,7 @@ fn missing(program: &str, site: &str, setting: &str) -> io::Error {
     )
 }
 
-fn typst(cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
+fn typst(verb: &str, cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
     let program = programs::find("typst", &config.typst_program).ok_or_else(|| {
         missing(
             "Typst",
@@ -119,9 +148,9 @@ fn typst(cache: &Cache, config: &Config, pdf: &Path) -> io::Result<Command> {
         )
     })?;
     let mut cmd = Command::new(program);
-    cmd.args(["compile", "--diagnostic-format", "short"]);
+    cmd.args([verb, "--diagnostic-format", "short"]);
     let root = config.typst_root.trim();
-    // A guest of the session writes these files: nothing outside the project.
+    // Quem escreve estes arquivos é um convidado da sessão: nada de fora do projeto.
     if !root.is_empty() && !cache.tools.hosted {
         cmd.arg("--root").arg(root);
     } else if let Some(root) = &cache.root {
@@ -178,7 +207,7 @@ fn pandoc(
     )));
     let mut cmd = Command::new(program);
     cmd.arg(&cache.source).args(["--standalone", "-o"]).arg(pdf);
-    // Engines such as LuaLaTeX call others of the same folder.
+    // Motores como o LuaLaTeX chamam outros da mesma pasta.
     if let Some(folder) = path.parent() {
         let old = std::env::var_os("PATH").unwrap_or_default();
         let folders = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&old));
@@ -188,8 +217,17 @@ fn pandoc(
     }
     cmd.arg(format!("--pdf-engine={}", path.display()));
     add_style(&mut cmd, cache, config, backend(engine), emit)?;
-    // `[@key]` needs a bibliography: the one that the header names, or
-    // `references.bib`, where the reference window writes.
+    add_html(&mut cmd, cache)?;
+    if text.contains("<style") && backend(engine) != Backend::Html {
+        emit(Progress::Line(
+            crate::i18n::tr(
+                "[texterm] A <style> sheet only works when the PDF is made from HTML: choose WeasyPrint or wkhtmltopdf in Settings > Typst and Markdown.",
+            )
+            .to_owned(),
+        ));
+    }
+    // `[@key]` precisa de uma bibliografia: a que o cabeçalho cita, ou
+    // `references.bib`, onde a janela de referências grava.
     let beside = cache.source.with_file_name("references.bib");
     if text.contains("\nbibliography:") {
         cmd.arg("--citeproc");
@@ -199,8 +237,37 @@ fn pandoc(
     Ok(cmd)
 }
 
-/// The settings of a style, the lines for the header of the document and the
-/// colors of the code. What the document says in its own header wins.
+/// O filtro que entende o HTML dentro do texto e não deixa passar um arquivo de
+/// fora do projeto. Vem antes das citações, que ele guarda como estão.
+fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
+    let filter = cache.output().with_file_name("html.lua");
+    fs::write(&filter, include_str!("../../../data/markdown/html.lua"))?;
+    cmd.arg("--lua-filter").arg(filter);
+    let folder = cache.source.parent().unwrap_or(Path::new(""));
+    let folder = std::path::absolute(folder)?;
+    let root = cache.root.clone().unwrap_or_else(|| folder.clone());
+    let depth = folder
+        .strip_prefix(&root)
+        .map_or(0, |inside| inside.components().count());
+    let root = root.to_string_lossy().replace('\\', "/");
+    cmd.env("TEXTERM_ROOT", format!("{}/", root.trim_end_matches('/')));
+    // Uma figura pode estar em outra pasta do projeto.
+    cmd.env("TYPST_ROOT", root.trim_end_matches('/'));
+    cmd.env("TEXTERM_DEPTH", depth.to_string());
+    cmd.env(
+        "TEXTERM_OFFLINE",
+        if crate::network::is_offline() {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    cmd.env("TEXTERM_BLOCKED", crate::i18n::tr("Image blocked"));
+    Ok(())
+}
+
+/// As opções de um estilo, as linhas para o cabeçalho do documento e as cores do
+/// código. O que o documento diz no próprio cabeçalho vale mais.
 fn style(name: &str, backend: Backend) -> (String, &'static str) {
     macro_rules! data {
         ($file:literal) => {
@@ -224,8 +291,8 @@ fn style(name: &str, backend: Backend) -> (String, &'static str) {
         });
     }
     if backend == Backend::Typst {
-        // Old versions of Pandoc give Typst an empty list of fonts, which is
-        // an error. The last ones here come with Typst itself.
+        // Versões antigas do Pandoc dão ao Typst uma lista de fontes vazia, o que é um
+        // erro. As últimas daqui vêm com o próprio Typst.
         let fonts: &[&str] = if name == "github" {
             &[
                 "Segoe UI",
@@ -301,13 +368,13 @@ fn add_style(
     Ok(())
 }
 
-/// Reads `main.typ:3:5: error: unknown variable`.
+/// Lê `main.typ:3:5: error: unknown variable`.
 fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic> {
     static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^(.+?):(\d+):(\d+): (error|warning): (.+)$").unwrap()
     });
     let folder = source.parent().unwrap_or(Path::new("."));
-    // Pandoc: `Error at "a.md" (line 3, column 4): …`, or what TeX said.
+    // Pandoc: `Error at "a.md" (line 3, column 4): …`, ou o que o TeX disse.
     static PANDOC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r#"(?m)^Error at .*?\(?line (\d+),? column (\d+)\)?:?\s*\n?(.*)$|^! (.+)$|^(.+ not found\. Please select a different --pdf-engine.*)$"#,
@@ -416,7 +483,7 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mut config = config;
-        // A Pandoc that runs and fails must show what it said.
+        // Um Pandoc que roda e falha precisa mostrar o que disse.
         let program = folder.path().join("pandoc");
         fs::write(
             &program,
@@ -484,5 +551,87 @@ fn every_engine_writes_every_style() {
                 fs::copy(source.with_extension("pdf"), Path::new(&keep).join(name)).unwrap();
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "Requires Pandoc with pdfLaTeX, Typst, WeasyPrint and wkhtmltopdf"]
+fn html_of_a_readme_reaches_every_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("fora.png");
+    let folder = dir.path().join("projeto ação");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    let logo = image::RgbaImage::from_pixel(60, 30, image::Rgba([200, 30, 90, 255]));
+    logo.save(&outside).unwrap();
+    logo.save(folder.join("logo.png")).unwrap();
+    let source = folder.join("docs/README.md");
+    let text = r##"<h1 align="center">Título ação</h1>
+<p align="center"><img src="../logo.png" width="60"><br><b>negrito</b></p>
+
+Tecla <kbd>Ctrl</kbd>, H<sub>2</sub>O, <mark>marca</mark> e <span style="color:#0a0">verde</span>.[^1]
+
+<details><summary>Resumo <b>aqui</b></summary>
+
+- dentro com $x^2$
+
+</details>
+
+<table><tr><th>A</th><th align="right">B</th></tr><tr><td>um</td><td>dois</td></tr></table>
+
+<img src="../../fora.png"><img src="file:///etc/hostname"><script>alert("mau")</script>
+<style>p { color: red } @import "x.css";</style>
+
+[^1]: Uma nota.
+"##;
+    fs::write(&source, text).unwrap();
+    for (engine, name) in [
+        ("pdflatex", "github"),
+        ("typst", "github"),
+        ("typst", "plain"),
+        ("weasyprint", "github"),
+        ("wkhtmltopdf", "academic"),
+    ] {
+        let config = Config {
+            markdown_engine: engine.into(),
+            markdown_style: name.into(),
+            ..Config::default()
+        };
+        let mut cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+        cache.root = Some(folder.clone());
+        let log = std::sync::Mutex::new(String::new());
+        let emit = |progress| {
+            if let Progress::Line(line) = progress {
+                log.lock().unwrap().push_str(&(line + "\n"));
+            }
+        };
+        let done = super::controlled(&Control::default(), &cache, &config, &emit);
+        let log = log.into_inner().unwrap();
+        assert!(matches!(done, Ok(true)), "{engine}: {done:?}\n{log}");
+        let pdf = source.with_extension("pdf");
+        let out = Command::new("pdftotext")
+            .args(["-layout"])
+            .arg(&pdf)
+            .arg("-")
+            .output();
+        let out = String::from_utf8(out.unwrap().stdout).unwrap();
+        for word in [
+            "Título ação",
+            "negrito",
+            "Ctrl",
+            "marca",
+            "verde",
+            "Resumo aqui",
+            "dentro",
+            "dois",
+            "Uma nota",
+        ] {
+            assert!(out.contains(word), "{engine}: {word}\n{out}");
+        }
+        for word in ["align", "<b>", "alert", "mau"] {
+            assert!(!out.contains(word), "{engine}: {word}\n{out}");
+        }
+        assert_eq!(out.matches("blocked").count(), 2, "{engine}\n{out}");
+        assert_eq!(log.contains("<style>"), !engine.contains('w'), "{log}");
+        println!("{engine}: {} bytes", fs::metadata(&pdf).unwrap().len());
     }
 }

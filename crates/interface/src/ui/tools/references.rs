@@ -1,28 +1,37 @@
-//! Searches references, saves one in the project's `.bib` and cites it.
+//! A janela de referências: procura, grava no `.bib` do projeto e cita.
+//!
+//! Ideia central: uma lista só, e o que muda é de onde ela vem: o projeto, o
+//! Crossref, o arXiv ou o Zotero. Pedidos correm fora da tela e a resposta
+//! chega por um canal. Entra: `Desk`. Sai: `Answer::Cite`.
 use super::{Answer, Desk, Panel};
 use crate::{
     bibtex::Entry,
     config::Config,
-    i18n::{tr, tr_message},
+    i18n::{message, tr, tr_message},
     integrations::{
         background,
         references::{Library, search},
+        zotero,
     },
     symbols::fold,
-    ui::{dialogs::*, widgets},
+    ui::{dialogs::*, shell, widgets},
 };
-use std::sync::mpsc::Receiver;
+use std::{path::Path, sync::mpsc::Receiver};
 
 type Found = Result<Vec<Entry>, String>;
+/// Quantos itens a biblioteca trouxe; `None` se nada mudou.
+type Synced = Result<Option<usize>, String>;
 
 pub struct References {
     library: Library,
     query: String,
-    /// What `found` answers.
+    /// O que `found` responde.
     asked: String,
     found: Found,
     waiting: Option<Receiver<Found>>,
     selected: Option<usize>,
+    syncing: Option<Receiver<Synced>>,
+    synced: Option<Synced>,
 }
 
 impl Default for References {
@@ -34,6 +43,8 @@ impl Default for References {
             found: Ok(Vec::new()),
             waiting: None,
             selected: None,
+            syncing: None,
+            synced: None,
         }
     }
 }
@@ -47,11 +58,54 @@ impl References {
     }
 }
 
+impl References {
+    /// O botão que copia a biblioteca, e o que aconteceu com a última cópia.
+    fn sync_row(&mut self, ui: &mut egui::Ui, config: &Config, root: Option<&Path>) {
+        ui.horizontal(|ui| {
+            let is_ready = root.is_some() && self.syncing.is_none();
+            let button = |ui: &mut egui::Ui| widgets::tool_text(ui, config, tr("Sync library"));
+            let is_asked = ui.add_enabled_ui(is_ready, button).inner.clicked();
+            if let (true, Some(root)) = (is_asked, root) {
+                let (root, config) = (root.to_owned(), config.clone());
+                let work = move || zotero::sync(&root, &config);
+                self.syncing = Some(background(ui.ctx(), work));
+            }
+            let status = match &self.synced {
+                _ if self.syncing.is_some() => {
+                    ui.spinner();
+                    tr("Copying the library…").into()
+                }
+                None if root.is_none() => tr("Open a project folder first.").into(),
+                None => tr("Copies the whole library to zotero.bib, in the project.").into(),
+                Some(Ok(None)) => tr("zotero.bib is up to date.").into(),
+                Some(Ok(Some(count))) => {
+                    let text = tr("zotero.bib has the {count} items of the library.");
+                    message(text, "count", &count.to_string())
+                }
+                Some(Err(reason)) => {
+                    let color = ui.visuals().error_fg_color;
+                    ui.colored_label(color, tr_message(reason));
+                    return;
+                }
+            };
+            ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
+        });
+    }
+}
+
 impl Panel for References {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer> {
         if let Some(found) = self.waiting.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.waiting = None;
             self.found = found;
+        }
+        if let Some(synced) = self.syncing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.syncing = None;
+            let has_changed = matches!(synced, Ok(Some(_)));
+            self.synced = Some(synced);
+            if has_changed {
+                return Some(Answer::Reread);
+            }
         }
         if self.library == Library::Project {
             let words = fold(&self.query);
@@ -64,43 +118,48 @@ impl Panel for References {
         let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut cite = None;
         let mut ask = false;
+
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "references", tr("References"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (library, name) in [
-                    (Library::Project, "Project"),
-                    (Library::Crossref, "Crossref"),
-                    (Library::Arxiv, "arXiv"),
-                    (Library::Zotero, "Zotero"),
-                ] {
-                    if widgets::choice_button(ui, &config, name, self.library == library).clicked()
-                        && self.library != library
-                    {
-                        self.library = library;
-                        self.found = Ok(Vec::new());
-                        self.selected = None;
-                        ask = library != Library::Project && !self.query.trim().is_empty();
-                    }
-                }
-            });
+            const LIBRARIES: [(Library, &str); 4] = [
+                (Library::Project, "Project"),
+                (Library::Crossref, "Crossref"),
+                (Library::Arxiv, "arXiv"),
+                (Library::Zotero, "Zotero"),
+            ];
+            let names = LIBRARIES.map(|(_, name)| (name, ""));
+            let now = LIBRARIES.iter().position(|(l, _)| *l == self.library);
+            let height = widgets::row_height(ui);
+            let picked = ui
+                .horizontal_wrapped(|ui| {
+                    shell::segmented(ui, &config, "library", &names, now.unwrap_or(0), height)
+                })
+                .inner;
+            if let Some(i) = picked {
+                self.library = LIBRARIES[i].0;
+                self.found = Ok(Vec::new());
+                self.selected = None;
+                ask = i > 0 && !self.query.trim().is_empty();
+            }
             let is_online = self.library != Library::Project;
             let hint = if is_online {
                 "Title, author, DOI or arXiv number, then Enter"
             } else {
                 "Filter by author, year or title"
             };
-            let field = egui::TextEdit::singleline(&mut self.query)
+            let field = widgets::field(ui, &mut self.query)
                 .hint_text(tr(hint))
                 .desired_width(f32::INFINITY);
             ui.add(field).request_focus();
             if self.library == Library::Zotero {
                 ui.collapsing(tr("zotero.org account"), |ui| {
                     ui.weak(tr("Leave empty to use the Zotero open on this computer."));
-                    let user = egui::TextEdit::singleline(&mut desk.config.zotero_user);
+                    let user = widgets::field(ui, &mut desk.config.zotero_user);
                     ui.add(user.hint_text(tr("User number")));
-                    let key = egui::TextEdit::singleline(&mut desk.config.zotero_key);
+                    let key = widgets::field(ui, &mut desk.config.zotero_key);
                     ui.add(key.password(true).hint_text(&desk.strings.ai_api_key));
                 });
+                self.sync_row(ui, desk.config, desk.root);
             }
             egui::ScrollArea::vertical()
                 .max_height(300.)

@@ -1,4 +1,9 @@
-//! Which file is the main document, and which file a path inside TeX means.
+//! Qual arquivo é o documento principal, e a que arquivo um caminho do TeX se refere.
+//!
+//! Ideia central: o TeX procura a partir da pasta do documento principal, não da do
+//! arquivo que inclui; e o principal é dito por `% !TeX root`, pelo `\documentclass`
+//! ou por quem o inclui. Entra: um caminho como está no texto. Sai: um arquivo do
+//! projeto, ou nada se ele sair da pasta.
 use crate::{
     files::paths::{canonical_source, confined_path},
     latex::{included_files, root_directive, standalone, strip_comments},
@@ -10,9 +15,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// SyncTeX paths are relative to TeX's working directory, which may be
-/// below the project root. Normalize separators before joining a verbatim
-/// Windows path (where '/' would otherwise be a literal character).
+/// Os caminhos do SyncTeX partem da pasta de trabalho do TeX, que pode estar abaixo da
+/// raiz. Os separadores são normalizados antes de juntar a um caminho literal do
+/// Windows, em que `/` seria uma letra.
 pub fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
     let dir = std::path::absolute(if dir.as_os_str().is_empty() {
         Path::new(".")
@@ -31,8 +36,8 @@ pub fn input_path(dir: &Path, name: &Path) -> io::Result<PathBuf> {
     Ok(dir.join(name))
 }
 
-/// Interpret foreign paths lexically before using any native path APIs.
-/// Exclude host system packages and never follow a guest symlink.
+/// Um caminho de fora é lido como texto antes de qualquer função do sistema. Os pacotes
+/// da distribuição ficam de fora, e um link de um convidado nunca é seguido.
 pub fn guest_input(root: &Path, main: &Path, prefix: &str, input: &str) -> io::Result<PathBuf> {
     let relative = guest_relative(root, main, prefix, input)?;
     let path = confined_path(root, &relative)?;
@@ -127,7 +132,7 @@ fn reaches(root: &Path, main: &Path, active: &Path) -> bool {
             return false;
         }
         for name in included_files(&code) {
-            // TeX normally resolves from the main document's directory.
+            // O TeX procura a partir da pasta do documento principal.
             let child = source_path(root, main.parent().unwrap(), name).or_else(|e| {
                 if e.kind() == io::ErrorKind::NotFound {
                     source_path(root, path.parent().unwrap(), name)
@@ -143,8 +148,8 @@ fn reaches(root: &Path, main: &Path, active: &Path) -> bool {
     false
 }
 
-/// Explicit root chains take priority. Otherwise search for a standalone
-/// document reaching the active file, preferring nearby directories.
+/// Uma cadeia de raízes escrita tem prioridade. Sem ela, procura-se um documento
+/// completo que chegue ao arquivo ativo, primeiro nas pastas próximas.
 pub fn resolve_root(root: &Path, active: &Path) -> io::Result<PathBuf> {
     let root = root.canonicalize()?;
     let mut active = canonical_source(&root, active)?;

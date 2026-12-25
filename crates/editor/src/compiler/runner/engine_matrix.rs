@@ -1,4 +1,7 @@
-//! Run with TeX Live on PATH: cargo test engine_matrix_ -- --ignored --nocapture
+//! Compila documentos de verdade com cada motor e cada programa de bibliografia.
+//!
+//! Precisa do TeX Live no PATH, por isso não roda sozinho:
+//! `cargo test engine_matrix_ -- --ignored --nocapture`.
 use super::*;
 use std::sync::Mutex;
 
@@ -44,6 +47,7 @@ impl Project {
                 source,
                 root: None,
                 mode: BuildMode::Full,
+                live: None,
             },
             _temp: temp,
         }
@@ -195,8 +199,8 @@ fn engine_matrix_latexmk_auto() {
 #[test]
 #[ignore = "Requires LuaLaTeX and BibTeX"]
 fn engine_matrix_thesis_benchmark() {
-    // Keep the published PDF in the temporary copy. Resolve the benchmark's
-    // unmodified chapters and refs via TEXINPUTS and BIBINPUTS.
+    // Mantém o PDF publicado na cópia temporária. Os capítulos e as referências
+    // intactos são achados por TEXINPUTS e BIBINPUTS.
     let mut project = Project::new(
         "main.tex",
         include_str!("../../../../../examples/thesis_benchmark/main.tex"),
@@ -276,7 +280,7 @@ fn engine_matrix_rerun_limit() {
 \end{document}",
     );
     let mut config = recipe("pdflatex", None, true);
-    config.recipes[0].options = vec![RecipeOption::Optimized];
+    config.recipes[0].option = Some(RecipeOption::Optimized);
     let report = project.check(&config, true);
     assert_eq!(report.steps, [1, 2]);
     assert!(rerun_needed(&project.artifact("log")));
@@ -290,7 +294,7 @@ fn engine_matrix_switch_and_edit() {
     let mut builtin = Config::default();
     assert_eq!(builtin.selected_recipe().steps.len(), 1);
     builtin.active_recipe = builtin.recipes[1].name.clone();
-    // The Biber recipe runs BibTeX when that is what the document uses.
+    // A receita do Biber roda o BibTeX quando é ele que o documento usa.
     let (ok, report) = project.build(&builtin).unwrap();
     assert!(ok && report.log.contains("needs bibtex"), "{}", report.log);
     project.check(&classic, true);
@@ -345,7 +349,7 @@ fn engine_matrix_halts_on_errors() {
     }
 }
 
-/// A recipe made for another document, and none at all.
+/// Uma receita feita para outro documento, e nenhuma.
 #[test]
 #[ignore = "Requires pdfLaTeX, LuaLaTeX, BibTeX, biblatex and Biber"]
 fn engine_matrix_any_recipe_follows_the_document() {
@@ -377,7 +381,7 @@ fn engine_matrix_any_recipe_follows_the_document() {
     ] {
         let project = Project::new("main.tex", doc);
         let mut config = Config {
-            active_recipe: crate::config::AUTO_RECIPE.into(),
+            active_recipe: crate::recipes::AUTO_RECIPE.into(),
             ..Default::default()
         };
         crate::compiler::detect::settle(&mut config, &project.cache.source);

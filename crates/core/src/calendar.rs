@@ -1,13 +1,35 @@
-//! Gregorian dates in UTC, counted from 1970-01-01.
+//! Datas do calendário gregoriano em UTC, contadas de 1970-01-01, e o tempo
+//! passado em palavras. O sistema não diz o fuso de um jeito só, então a tela
+//! mostra "há 3 h" em vez de uma hora que poderia estar errada.
+use crate::i18n::{message, tr};
 
-pub fn today() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    date(now.as_secs() / 86400)
+fn now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap_or_default().as_secs()
 }
 
-/// Year, month and day, as in `2000-02-29`.
+/// O tempo desde `seconds` (de 1970), ou a data depois de um mês.
+pub fn ago(seconds: u64) -> String {
+    elapsed(now().saturating_sub(seconds)).unwrap_or_else(|| date(seconds / 86400))
+}
+
+fn elapsed(seconds: u64) -> Option<String> {
+    let (n, text) = match seconds {
+        0..60 => return Some(tr("Just now").into()),
+        60..3600 => (seconds / 60, "{n} min ago"),
+        3600..86400 => (seconds / 3600, "{n} h ago"),
+        86400..172_800 => return Some(tr("Yesterday").into()),
+        172_800..2_592_000 => (seconds / 86400, "{n} days ago"),
+        _ => return None,
+    };
+    Some(message(tr(text), "n", &n.to_string()))
+}
+
+pub fn today() -> String {
+    date(now() / 86400)
+}
+
+/// Ano, mês e dia, como em `2000-02-29`.
 pub fn date(days: u64) -> String {
     let z = days + 719468;
     let era = z / 146097;
@@ -25,4 +47,11 @@ pub fn date(days: u64) -> String {
 fn known_dates() {
     assert_eq!(date(0), "1970-01-01");
     assert_eq!(date(11016), "2000-02-29");
+    let said = |seconds| elapsed(seconds).unwrap_or_default();
+    assert_eq!(said(59), "Just now");
+    assert_eq!(said(3599), "59 min ago");
+    assert_eq!(said(86399), "23 h ago");
+    assert_eq!(said(86400), "Yesterday");
+    assert_eq!(said(200_000), "2 days ago");
+    assert_eq!(elapsed(2_592_000), None);
 }

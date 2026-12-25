@@ -1,3 +1,9 @@
+//! Saltar do código para o PDF e do PDF para o código.
+//!
+//! Ideia central: o mapa pode estar sendo lido, o PDF pode ser de antes da última
+//! edição e o alvo pode estar em outro arquivo; o salto guarda o que quer e se completa
+//! quando as partes chegam, sem travar a tela. Entra: um lugar em um dos lados. Sai: o
+//! lugar no outro, com um brilho em cima dele.
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::files::paths;
@@ -9,7 +15,7 @@ use std::ops::Range;
 pub(super) struct Jumps {
     pub failed: Option<PathBuf>,
     pub(super) focus: Option<Id>,
-    /// A jump to the PDF waiting for the text of the pages it may land on.
+    /// Um salto para o PDF à espera do texto das páginas em que pode cair.
     forward: Option<Forward>,
 }
 impl Jumps {
@@ -25,7 +31,7 @@ struct Forward {
     pages: Vec<usize>,
     asked: std::time::Instant,
 }
-/// A PDF that takes longer to read gets the approximate SyncTeX position.
+/// Um PDF que demora mais para ler recebe a posição aproximada do SyncTeX.
 const READING_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn pdf_state(stale: bool, errors: bool) -> Option<String> {
@@ -40,7 +46,7 @@ fn pdf_state(stale: bool, errors: bool) -> Option<String> {
 
 impl Texterm {
     fn sync_enabled(&self) -> bool {
-        self.loaded.pdf && self.config.pdf_viewer_enabled && self.pdf.is_some()
+        self.config.has(Module::Pdf) && self.pdf.is_some()
     }
 
     fn sync_warning(&mut self, message: &str) {
@@ -66,11 +72,12 @@ impl Texterm {
             (root == &main).then(|| prepare_print(map, buffer, index))?
         });
         let Some((position, mut pages)) = place else {
-            self.sync_warning("No PDF match");
+            self.sync_warning("No match in the PDF");
             return;
         };
         if pages.is_empty() {
-            // No map, as in Markdown and Typst: the words of any page may answer.
+            // Sem mapa, como no Markdown e no Typst: as palavras de qualquer página
+            // podem responder.
             pages = (0..self.pdf.as_ref().map_or(0, PdfView::page_count)).collect();
         }
         self.jumps.forward = Some(Forward {
@@ -83,7 +90,7 @@ impl Texterm {
         self.finish_forward();
     }
 
-    /// Completes a jump to the PDF once its pages have been read.
+    /// Completa um salto para o PDF depois que as páginas foram lidas.
     pub(super) fn finish_forward(&mut self) {
         let (Some(jump), Some(pdf)) = (&self.jumps.forward, &mut self.pdf) else {
             return;
@@ -113,7 +120,7 @@ impl Texterm {
                     self.jumps.focus = Some(PdfView::id());
                 }
             }
-            None => self.sync_warning("No PDF match"),
+            None => self.sync_warning("No match in the PDF"),
         }
     }
 
@@ -129,7 +136,8 @@ impl Texterm {
             .map(|pdf| crate::project::source_of(pdf))
             .or_else(|| self.build_path())
         else {
-            // A scratch buffer has no project path. Only accept a unique local context.
+            // Um rascunho não tem caminho no projeto. Só se aceita um contexto local
+            // único.
             let buffer = &self.buffers[..1];
             if !buffer[0].dirty
                 && let Ok(Some(hit)) = find_source(None, &target, &printed, buffer, None)
@@ -147,7 +155,7 @@ impl Texterm {
             .map(|(_, map)| map);
         let Ok(Some(mut hit)) = find_source(map, &target, &printed, &self.buffers, Some(&main))
         else {
-            self.sync_warning("No source match");
+            self.sync_warning("No match in the source");
             return;
         };
         let broken = self.jumps.failed.as_ref() == Some(&main);
@@ -232,7 +240,7 @@ fn word_jumps_both_ways_through_the_compiled_map() -> io::Result<()> {
     let mut app = Texterm::new(
         &eframe::CreationContext::_new_kittest(ctx.clone()),
         Config {
-            pdf_viewer_enabled: true,
+            modules: crate::modules::Modules::default().with(Module::Pdf, true),
             ..Default::default()
         },
         Strings::default(),
@@ -293,9 +301,10 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
                 show_hints_on_startup: false,
                 show_menu_hint: false,
                 show_project_tree: false,
-                pdf_viewer_enabled: true,
-                git_mode: config::GitMode::Disabled,
-                ai_enabled: false,
+                modules: crate::modules::Modules::default()
+                    .with(Module::Pdf, true)
+                    .with(Module::Git, false)
+                    .with(Module::Ai, false),
                 auto_save_on_switch: false,
                 ..Default::default()
             },
@@ -303,11 +312,11 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
             None,
             false,
         );
-        // A config save in another test must not replace the tab and focus
-        // settings between the initial frame and the review click.
+        // Uma configuração salva em outro teste não pode trocar as abas e o foco entre
+        // o primeiro quadro e o clique.
         app.watch = None;
         app.notices = None;
-        app.bindings = Bindings::parse(keybinds::TEMPLATE).unwrap();
+        app.bindings = Bindings::parse(keybinds::template()).unwrap();
         app.project.project_root = Some(root.to_owned());
         assert!(app.open_project_file(main.clone()));
         app.show_pdf = true;
@@ -353,7 +362,7 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
         run(&mut app, vec![]);
         check(&app, first);
 
-        // Jump again into the same child, now open and folded.
+        // Salta de novo para o mesmo filho, agora aberto e dobrado.
         app.buffers[0].collapsed.insert(1);
         assert!(app.open_project_file(main.clone()));
         assert!(app.active().selected().is_empty());

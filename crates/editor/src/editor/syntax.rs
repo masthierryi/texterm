@@ -1,39 +1,41 @@
-//! What changes from one format to another while editing: where the math and
-//! the code are, the marks of bold and italic, the lists and the colors.
+//! O que muda de um formato para outro ao editar.
+//!
+//! Ideia central: onde estão a matemática e o código, quais são as marcas de negrito,
+//! como continua uma lista: perguntas com uma resposta por formato, todas aqui, para
+//! que o resto do editor não pergunte em que linguagem está. Entra: o texto e uma
+//! posição. Sai: o lugar, as marcas ou as cores.
 use super::buffer::{BufferKind, DocumentBuffer};
 use crate::format::Format;
 use regex::Regex;
 use ropey::Rope;
 use std::{ops::Range, sync::LazyLock};
 
-/// Which table of colors a line uses.
+/// Que tabela de cores uma linha usa.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Syntax {
     Latex,
     Typst,
     Markdown,
-    /// Inside a block of code, or the header of a Markdown file.
+    /// Dentro de um bloco de código, ou do cabeçalho de um arquivo Markdown.
     Code,
     Plain,
-    Snippets,
     Settings,
 }
 impl DocumentBuffer {
     pub fn syntax(&self) -> Syntax {
         match self.kind {
-            BufferKind::Snippets => Syntax::Snippets,
-            BufferKind::Recipes | BufferKind::Themes | BufferKind::Keybinds => Syntax::Settings,
             BufferKind::Document => match self.format() {
                 Format::Latex => Syntax::Latex,
                 Format::Typst => Syntax::Typst,
                 Format::Markdown => Syntax::Markdown,
                 Format::Plain => Syntax::Plain,
             },
+            _ => Syntax::Settings,
         }
     }
 }
 
-/// The lines between ``` marks, marks included, and a YAML header.
+/// As linhas entre marcas ```, com elas, e um cabeçalho YAML.
 pub fn code_lines(rope: &Rope, format: Format) -> Vec<Range<usize>> {
     crate::format::code_lines(rope.lines().map(Into::into), format)
 }
@@ -46,8 +48,8 @@ pub enum Place {
     Comment,
 }
 
-/// What a position is in. LaTeX reads all that comes before it; the others,
-/// the paragraph.
+/// Em que lugar está uma posição. O LaTeX lê tudo o que vem antes dela; os outros, o
+/// parágrafo.
 pub fn place(b: &DocumentBuffer, at: usize) -> Place {
     let format = b.format();
     let is = |expression| crate::snippets::context::eval_context(expression, b.rope(), at);
@@ -109,7 +111,7 @@ pub fn place(b: &DocumentBuffer, at: usize) -> Place {
     }
 }
 
-/// What goes around the text. Only LaTeX closes with a brace.
+/// O que vai em volta do texto. Só o LaTeX fecha com uma chave.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Bold,
@@ -137,8 +139,8 @@ pub fn marks(format: Format, style: Style, is_math: bool) -> Option<(&'static st
     })
 }
 
-/// The pair of equal marks (`**`, `_`) around a range of the paragraph, in
-/// characters: with the marks and without them.
+/// O par de marcas iguais (`**`, `_`) em volta de um trecho do parágrafo, em
+/// caracteres: com as marcas e sem elas.
 pub fn between(
     b: &DocumentBuffer,
     range: &Range<usize>,
@@ -152,7 +154,7 @@ pub fn between(
     let mut at = 0;
     while at < text.len() {
         let run = text[at..].iter().take_while(|c| **c == sign).count();
-        // `*` is not one of the two of `**`, and `***` has both.
+        // `*` não é uma das duas de `**`, e `***` tem as duas.
         let is_mark = run == mark.len() || run == 3 && mark.len() < 3;
         if is_mark && (at == 0 || text[at - 1] != '\\') {
             match open.take() {
@@ -172,8 +174,8 @@ pub fn between(
     None
 }
 
-/// The next item of a list or of a quote: what Enter writes, or `None` when
-/// the line is not one. An item without text ends the list: `Some("")`.
+/// O próximo item de uma lista ou citação: o que o Enter escreve, ou `None` quando a
+/// linha não é uma. Um item sem texto termina a lista: `Some("")`.
 pub fn next_item(line: &str, format: Format) -> Option<String> {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -186,7 +188,7 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
     let (indent, quote, sign, number) = (part(1), part(2), part(3), part(4));
     let is_sign = match format {
         Format::Markdown => !sign.is_empty() && !part(6).is_empty(),
-        // In Typst `*` starts bold text.
+        // No Typst, `*` começa o negrito.
         Format::Typst => matches!(sign, "-" | "+") && !part(6).is_empty(),
         _ => return None,
     };
@@ -207,8 +209,8 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
     Some(format!("{indent}{quote}{mark}{space}{task}"))
 }
 
-/// The parts that are not prose: code, math, names and addresses. In
-/// characters and in order, for the spell check.
+/// As partes que não são texto corrido: código, matemática, nomes e endereços. Em
+/// caracteres e em ordem, para o corretor.
 pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
     if format == Format::Typst {
         return typst_code(chars);
@@ -236,11 +238,11 @@ pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The code of Typst goes from `#` to the end of the call or of the line.
-/// What is between `[` and `]` is text again.
+/// O código do Typst vai do `#` ao fim da chamada ou da linha. O que está entre `[` e
+/// `]` volta a ser texto.
 fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
     let mut is_code = vec![false; chars.len()];
-    // What closes each part that is open: `]` has text inside, the others code.
+    // O que fecha cada parte aberta: `]` tem texto dentro; as outras, código.
     let mut open: Vec<char> = Vec::new();
     let word = |from: usize| -> usize {
         let part = |c: &&char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
@@ -249,7 +251,7 @@ fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
             .take_while(part)
             .count()
     };
-    // As a word, but `eq:first` is only one.
+    // Como uma palavra, mas `eq:first` é uma só.
     let label = |from: usize| -> usize {
         let mut end = from + word(from);
         while end > from && chars.get(end) == Some(&':') && word(end + 1) > 0 {
@@ -325,7 +327,7 @@ fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
         i += 1;
         if open.last() == Some(&c) {
             open.pop();
-            // `#a().b(…)` goes on.
+            // `#a().b(…)` continua.
             let is_text = open.last().is_none_or(|close| *close == ']');
             if c == ')' && is_text && chars.get(i) == Some(&'.') {
                 let size = word(i);

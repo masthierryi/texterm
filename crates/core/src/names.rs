@@ -1,4 +1,7 @@
-//! What a project defines: labels, citations, files, commands, environments.
+//! O que um projeto define: rótulos, citações, arquivos, comandos e ambientes.
+//!
+//! Ideia central: um passeio pelos arquivos junta os nomes em listas ordenadas; quem
+//! completa só procura nelas. Entra: o texto de cada arquivo. Sai: `Names`.
 use crate::{
     bibtex,
     format::{Format, landmarks},
@@ -10,7 +13,7 @@ use std::{path::Path, sync::LazyLock};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Name {
     pub text: String,
-    /// The title of the section around a label, or the summary of a reference.
+    /// O título da seção em volta de um rótulo, ou o resumo de uma referência.
     pub detail: String,
 }
 
@@ -24,7 +27,7 @@ pub struct Names {
 }
 
 impl Names {
-    /// Reads the text of one document or `.bib` file.
+    /// Lê o texto de um documento ou de um `.bib`.
     pub fn read(&mut self, path: &Path, text: &str) {
         static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\\(?:re|provide)?(newcommand|newenvironment|command|DeclareMathOperator|NewDocumentCommand|NewDocumentEnvironment|newtheorem)\*?\s*\{?\\?([A-Za-z@]+)\}?(?:\[(\d)\])?").unwrap()
@@ -89,7 +92,7 @@ impl Names {
         }
     }
 
-    /// Adds a file that `\input` or `\includegraphics` can name.
+    /// Acrescenta um arquivo que `\input` ou `\includegraphics` pode citar.
     pub fn add_file(&mut self, relative: &str) {
         self.files.push(Name {
             text: relative.to_owned(),

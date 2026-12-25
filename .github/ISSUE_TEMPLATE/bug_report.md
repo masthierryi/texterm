@@ -1,26 +1,27 @@
 ---
 name: Bug report
-about: Report a reproducible texterm problem
+about: Something does not work as it should
 labels: bug
 ---
 
-## Environment
-- texterm version / commit:
-- OS and architecture:
-- TUI or Modern GUI:
-- Installed PDFium runtime (for viewer issues):
+**What happened, and what you expected**
 
-## Steps to reproduce
+**Steps to repeat it**
 1.
 2.
-3.
 
-## Expected behavior
+**The smallest document that shows it**
 
-## Actual behavior
+```tex
 
-## Minimal example and logs
-Attach the smallest relevant source example, error output, and screenshots if helpful. Remove private research, credentials, and personal paths.
+```
 
-## Reproduction details
-Does it reproduce with default settings? Include relevant recipe or settings changes and whether AI or other optional integrations were enabled.
+**Where**
+- Version (**Help > About**, or `texterm --version`):
+- System:
+- Interface style, if it is about how something looks:
+- Installed by: installer / zip / tar.gz / source
+
+**Log, message or picture**
+
+<!-- The copied log already hides your user name, keys and network addresses. Look at it once more before sending. Security problems go to SECURITY.md, not here. -->

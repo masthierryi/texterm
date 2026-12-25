@@ -1,4 +1,9 @@
-use std::{fs, io, path::Path, process::Command, time::Instant};
+//! Mede o editor com um documento real, sem janela: `texterm --bench tese.tex`.
+//!
+//! Ideia central: medir o que a pessoa espera (ler as configurações, desenhar o modo
+//! Fast, compilar do zero e de novo), cinco vezes cada, e dizer a mediana.
+//! Entra: um `.tex`. Sai: uma tabela em Markdown, com a máquina e a versão.
+use std::{fs, io, path::Path, time::Instant};
 
 pub fn source(path: &Path) -> io::Result<String> {
     fn expand(path: &Path, stack: &mut Vec<std::path::PathBuf>) -> io::Result<String> {
@@ -62,7 +67,7 @@ pub fn peak_rss_mb() -> Option<f64> {
         cb: std::mem::size_of::<Counters>() as u32,
         ..Default::default()
     };
-    // The API writes exactly cb bytes to this correctly sized C structure.
+    // A função grava exatamente cb bytes nesta estrutura do C, do tamanho certo.
     (unsafe {
         GetProcessMemoryInfo(
             GetCurrentProcess(),
@@ -89,7 +94,7 @@ pub fn peak_rss_mb() -> Option<f64> {
 #[cfg(target_os = "macos")]
 pub fn peak_rss_mb() -> Option<f64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // getrusage initializes the structure on success; Darwin reports bytes.
+    // O getrusage preenche a estrutura quando dá certo; o Darwin responde em bytes.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
         Some(unsafe { usage.assume_init() }.ru_maxrss as f64 / 1_048_576.0)
     } else {
@@ -127,7 +132,7 @@ pub fn layout(source: &str, report: bool) {
         preview::renderer::{Preview, Style},
     };
     let mut buffer = DocumentBuffer::new(None, BufferKind::Document, source);
-    // Leave the final empty line active so the first line can be an outline.
+    // Deixa ativa a última linha, vazia, para a primeira poder ser um sumário.
     buffer.move_to(buffer.len(), false);
     let mut view = Projection::new(&mut buffer);
     let mut preview = Preview::default();
@@ -138,10 +143,12 @@ pub fn layout(source: &str, report: bool) {
         left: [true; 5],
         palette: crate::theme::palette(&config),
         font: egui::FontId::proportional(16.),
+        mono: egui::FontId::proportional(16.),
         strings: &strings,
         root: None,
         parent: None,
         wrap: true,
+        is_page: false,
         comment_opacity: 0.5,
         project_revision: 0,
         files: &[],
@@ -155,7 +162,7 @@ pub fn layout(source: &str, report: bool) {
             for card in &cards {
                 let start = view.display_line(card.start);
                 let end = view.display_line(card.end);
-                heights.set(end, heights.block_line(end, start, end, card.height));
+                heights.set(end, heights.block_line(end, start, end, card.height, false));
             }
             heights.commit();
         });
@@ -178,17 +185,34 @@ pub fn layout(source: &str, report: bool) {
     std::hint::black_box((cards, heights));
 }
 
-fn command(program: &str, args: &[&str], dir: &Path) -> io::Result<()> {
-    let output = Command::new(program).args(args).current_dir(dir).output()?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{program} failed: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )))
+/// Uma compilação como o botão faz, do documento ao PDF.
+fn build(main: &Path) -> io::Result<f64> {
+    use crate::{
+        compiler::{detect, runner},
+        format::Format,
+    };
+    let start = Instant::now();
+    let mut config = crate::config::Config::default();
+    if Format::of(main) == Format::Latex {
+        detect::settle(&mut config, main);
     }
+    let mut cache = runner::Cache::new(main.to_owned(), runner::BuildMode::Full)?;
+    cache.root = main.parent().map(Path::to_owned);
+    let mut log = String::new();
+    let control = runner::Control::default();
+    let ctx = egui::Context::default();
+    for progress in runner::start(&ctx, &config, cache, control, false) {
+        match progress {
+            runner::Progress::Line(line) => log += &format!("{line}\n"),
+            runner::Progress::Done(Ok(true)) => {
+                return Ok(start.elapsed().as_secs_f64() * 1000.);
+            }
+            runner::Progress::Done(Err(error)) => return Err(error),
+            runner::Progress::Done(Ok(false)) => break,
+            _ => {}
+        }
+    }
+    Err(io::Error::other(log))
 }
 
 fn copy_inputs(from: &Path, to: &Path) -> io::Result<()> {
@@ -238,7 +262,7 @@ pub fn run(path: &Path) -> io::Result<()> {
             }
             #[cfg(not(target_os = "linux"))]
             {
-                Command::new("sysctl")
+                std::process::Command::new("sysctl")
                     .args(["-n", "machdep.cpu.brand_string"])
                     .output()
                     .ok()
@@ -250,14 +274,14 @@ pub fn run(path: &Path) -> io::Result<()> {
     println!("CPU: {cpu}\n\n| Measurement (5 runs) | Median |\n|---|---:|");
     let load = measure(|| {
         let config = fs::read_to_string(crate::config::config_path())
-            .unwrap_or_else(|_| crate::config::DEFAULT_CONFIG.into());
+            .unwrap_or_else(|_| crate::config::template());
         std::hint::black_box(crate::config::Config::parse(&config).map_err(io::Error::other)?);
         let theme =
             fs::read_to_string(crate::theme::path()).unwrap_or_else(|_| crate::theme::template());
         crate::theme::Catalog::parse(&theme)?.install();
         let snippets = fs::read_to_string(crate::snippets::store::path())
             .unwrap_or_else(|_| crate::snippets::store::DEFAULT.into());
-        std::hint::black_box(crate::snippets::store::SnippetStore::parse(&snippets));
+        std::hint::black_box(crate::snippets::store::SnippetStore::parse(&snippets)?);
         Ok(())
     })?;
     println!("| Config + theme + snippet load | {load:.3} ms |");
@@ -266,69 +290,32 @@ pub fn run(path: &Path) -> io::Result<()> {
         Ok(())
     })?;
     println!("| Fast Mode HeightMap + math layout | {fast:.3} ms |");
-    let engine = ["latexmk", "pdflatex"].into_iter().find(|engine| {
-        Command::new(engine)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    });
-    if let Some(engine) = engine {
-        let mut full = [0.; 5];
-        let mut incremental = [0.; 5];
-        let name = path.file_name().unwrap().to_string_lossy();
-        let stem = path.file_stem().unwrap().to_string_lossy();
-        for index in 0..5 {
-            let temp = tempfile::tempdir()?;
-            copy_inputs(path.parent().unwrap(), temp.path())?;
-            let build = || -> io::Result<()> {
-                if engine == "latexmk" {
-                    command(
-                        engine,
-                        &["-pdf", "-interaction=nonstopmode", "-halt-on-error", &name],
-                        temp.path(),
-                    )
-                } else {
-                    command(
-                        engine,
-                        &["-interaction=nonstopmode", "-halt-on-error", &name],
-                        temp.path(),
-                    )?;
-                    if source.contains("\\bibliography{") {
-                        command("bibtex", &[&stem], temp.path())?;
-                    }
-                    for _ in 0..2 {
-                        command(
-                            engine,
-                            &["-interaction=nonstopmode", "-halt-on-error", &name],
-                            temp.path(),
-                        )?;
-                    }
-                    Ok(())
-                }
-            };
-            let start = Instant::now();
-            build()?;
-            full[index] = start.elapsed().as_secs_f64() * 1000.;
-            use std::io::Write;
-            writeln!(
-                fs::OpenOptions::new()
-                    .append(true)
-                    .open(temp.path().join(&*name))?,
-                "% incremental benchmark {index}"
-            )?;
-            let start = Instant::now();
-            build()?;
-            incremental[index] = start.elapsed().as_secs_f64() * 1000.;
+    // Como o programa faz: a escolha automática, a pasta própria e as passadas que o TeX
+    // pedir. Cada vez é um projeto novo, que ninguém compilou.
+    let compile = || -> io::Result<[f64; 2]> {
+        let folder = tempfile::Builder::new()
+            .prefix("texterm-bench-")
+            .tempdir()?;
+        let project = folder.path().join("project");
+        copy_inputs(path.parent().unwrap(), &project)?;
+        let main = project.join(path.file_name().unwrap());
+        let first = build(&main)?;
+        let text = fs::read_to_string(&main)?;
+        fs::write(&main, format!("{text}\n"))?;
+        Ok([first, build(&main)?])
+    };
+    match (0..5).map(|_| compile()).collect::<io::Result<Vec<_>>>() {
+        Ok(times) => {
+            for (name, column) in [("First build", 0), ("Build after an edit", 1)] {
+                let times = std::array::from_fn(|run| times[run][column]);
+                println!("| {name} | {:.0} ms |", median(times));
+            }
         }
-        println!(
-            "| Full build ({engine}) | {:.3} ms |\n| Incremental rebuild ({engine}) | {:.3} ms |",
-            median(full),
-            median(incremental)
-        );
-    } else {
-        println!(
-            "| Full build | TeX engine not found (skipped) |\n| Incremental rebuild | TeX engine not found (skipped) |"
-        );
+        // Sem TeX, o resto da medida ainda serve.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            println!("| Build | no TeX engine (skipped) |");
+        }
+        Err(error) => return Err(error),
     }
     let mut rss = [0.; 5];
     for value in &mut rss {

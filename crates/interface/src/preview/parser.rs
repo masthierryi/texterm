@@ -1,7 +1,17 @@
+//! Lê LaTeX o bastante para desenhá-lo.
+//!
+//! Ideia central: não é o TeX e não tenta ser. O texto é cortado em blocos (seção,
+//! parágrafo, fórmula, figura, tabela), e cada bloco guarda as linhas de onde saiu. O
+//! que não se reconhece aparece como foi escrito, e nunca some. Um bloco que não mudou
+//! é reaproveitado, então digitar custa o bloco em que se digita.
+//!
+//! Números de equação, citações e referências vêm de um passeio pelo projeto inteiro.
+//! Entra: o texto. Sai: blocos com as suas linhas.
 use crate::{format::Format, latex::display_math};
 use ropey::Rope;
 use std::path::{Path, PathBuf};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
@@ -32,6 +42,8 @@ pub struct Metadata {
     pub number: Option<usize>,
     pub rows: Vec<EquationRow>,
     pub equation_source: String,
+    /// O número da primeira equação dentro deste bloco, se houver.
+    pub first_equation: usize,
     pub first_note: usize,
     pub adjacent: bool,
     pub outline_files: Vec<Option<PathBuf>>,
@@ -53,18 +65,43 @@ pub struct Mini {
     pub content: Vec<ColumnPart>,
 }
 
+/// O que separa o texto antes do texto depois.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    /// Um fio, sem mudar de lugar.
+    Rule,
+    Column,
+    Page,
+}
+impl Cut {
+    /// O comando sozinho na linha. Em duas colunas, `\\newpage` só passa para a
+    /// coluna seguinte.
+    pub(super) fn of(line: &str, two_columns: bool) -> Option<Self> {
+        match line.trim() {
+            r"\columnbreak" | r"\newpage" if two_columns => Some(Self::Column),
+            r"\columnbreak" | r"\newpage" | r"\pagebreak" | r"\clearpage" | r"\cleardoublepage" => {
+                Some(Self::Page)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum InlineSpan {
     Marker,
     Text(String),
     Styled(String, Vec<InlineSpan>),
     Math(String),
+    /// Uma fórmula em destaque no meio de um teorema ou de uma lista: o ambiente e o
+    /// trecho inteiro.
+    Display(String, String),
     RawMath(String),
     Pill {
         command: String,
         key: String,
     },
-    /// Commands that are not drawn, shown as in the normal editor.
+    /// Os comandos que não são desenhados aparecem como no editor comum.
     Source(String),
     Link(String, String),
     Note {
@@ -83,7 +120,7 @@ pub enum ColAlign {
 pub struct ListItem {
     pub line: usize,
     pub last: usize,
-    // End of this item including nested lists. A continuation has no new marker.
+    // O fim deste item, com as listas de dentro. Uma continuação não tem marca nova.
     pub item_end: Option<usize>,
     pub depth: usize,
     pub label: Option<Vec<InlineSpan>>,
@@ -102,9 +139,7 @@ pub struct Picture {
 }
 #[derive(Debug)]
 pub enum Kind {
-    Divider {
-        column: bool,
-    },
+    Divider(Cut),
     Minipages(Vec<Mini>),
     Columns {
         count: usize,
@@ -183,16 +218,43 @@ pub struct Block {
     pub kind: Arc<Kind>,
     pub meta: Arc<Metadata>,
 }
+/// Os blocos já lidos, pelo texto deles.
+type Kinds = HashMap<String, Arc<Kind>, foldhash::fast::RandomState>;
+
+/// O bloco deste texto. O que não mudou passa do cache antigo para o novo com a chave,
+/// sem ser lido nem copiado.
+fn remembered(
+    old: &mut Kinds,
+    new: &mut Kinds,
+    text: Cow<str>,
+    read: impl FnOnce(&str) -> Option<Kind>,
+) -> Option<Arc<Kind>> {
+    if let Some(kind) = new.get(&*text) {
+        return Some(kind.clone());
+    }
+    let (key, kind) = match old.remove_entry(&*text) {
+        Some(known) => known,
+        None => {
+            let kind = Arc::new(read(&text)?);
+            (text.into_owned(), kind)
+        }
+    };
+    new.insert(key, kind.clone());
+    Some(kind)
+}
+
 #[derive(Default)]
 pub struct Parser {
+    /// Só para ler: as linhas seguidas de um parágrafo são um bloco, como no TeX.
+    pub(super) is_reading: bool,
     format: Option<Format>,
     document: Option<PathBuf>,
     root: Option<PathBuf>,
     revision: u64,
     previous: Option<Rope>,
     blocks: Vec<Block>,
-    cache: HashMap<String, Arc<Kind>>,
-    /// The theorems declared when `cache` was filled.
+    cache: Kinds,
+    /// Os teoremas declarados quando `cache` foi preenchido.
     theorems: BTreeMap<String, String>,
     sources: SourceCache,
     pub labels: HashMap<String, LabelTarget>,
@@ -242,8 +304,15 @@ pub(super) fn arg(s: &str) -> Option<(&str, &str)> {
 fn options(s: &str) -> (&str, &str) {
     group(s, '[', ']').unwrap_or(("", s))
 }
+/// Onde `mark` aparece em uma linha. A busca da biblioteca prepara uma tabela a cada
+/// chamada, o que vale para um livro; em uma linha, achar o primeiro byte basta. Com
+/// isto e o cache sem cópias, uma letra em 20 mil linhas foi de 7,6 para 4,4 ms.
+fn places<'a>(s: &'a str, mark: &'a str) -> impl Iterator<Item = usize> + 'a {
+    memchr::memchr_iter(mark.as_bytes()[0], s.as_bytes())
+        .filter(move |&i| s.as_bytes()[i..].starts_with(mark.as_bytes()))
+}
 fn command(s: &str, name: &str) -> Option<String> {
-    s.match_indices(name).find_map(|(i, _)| {
+    places(s, name).find_map(|i| {
         if escaped(s, i) {
             return None;
         }
@@ -260,7 +329,7 @@ fn escaped(s: &str, i: usize) -> bool {
         == 1
 }
 fn split_unescaped<'a>(s: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
-    let (i, _) = s.match_indices(delimiter).find(|&(i, _)| !escaped(s, i))?;
+    let i = places(s, delimiter).find(|&i| !escaped(s, i))?;
     Some((&s[..i], &s[i + delimiter.len()..]))
 }
 fn strip_labels(mut s: &str) -> String {
@@ -281,8 +350,8 @@ pub fn inline(s: &str) -> Vec<InlineSpan> {
     parse_inline(s, 0)
 }
 
-// Each emitted glyph retains its original character span. Byte boundaries
-// come only from the UTF-8 iterator, never from a galley cursor.
+// Cada letra desenhada guarda o seu trecho original em caracteres. As fronteiras em
+// bytes vêm só do iterador de UTF-8, nunca de um cursor do texto medido.
 pub(super) fn projected_chars(
     s: &str,
 ) -> impl Iterator<Item = (char, std::ops::Range<usize>)> + '_ {
@@ -301,7 +370,7 @@ pub(super) fn projected_chars(
         Some((glyph, start..index))
     })
 }
-/// What TeX prints for the first characters, and how many they are.
+/// O que o TeX imprime dos primeiros caracteres, e quantos são.
 fn ligature(s: &str) -> Option<(char, usize)> {
     [
         ("---", '—'),
@@ -323,7 +392,7 @@ fn prose(mut s: &str) -> String {
     }
     text
 }
-/// Space on the page and between pages.
+/// Espaço na página e entre páginas.
 fn is_spacing(command: &str) -> bool {
     matches!(
         command,
@@ -357,7 +426,7 @@ fn is_spacing(command: &str) -> bool {
             | "doublespacing"
     )
 }
-/// Whole commands and characters that print something else.
+/// Comandos inteiros e caracteres que imprimem outra coisa.
 fn symbol(command: &str) -> Option<&'static str> {
     Some(match command {
         "ldots" | "dots" | "textellipsis" => "…",
@@ -389,7 +458,7 @@ fn symbol(command: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// Families of commands with one drawing: `\textcite`, `\citeonline`...
+/// Famílias de comandos com um desenho só: `\textcite`, `\citeonline`...
 pub(super) fn is_citation(command: &str) -> bool {
     let command = command.to_ascii_lowercase();
     !command.starts_with("no")
@@ -397,7 +466,7 @@ pub(super) fn is_citation(command: &str) -> bool {
         && !command.ends_with("text")
         && command.contains("cite")
 }
-/// `\command[options]{arguments}`: where it ends.
+/// `\comando[opções]{argumentos}`: onde termina.
 fn command_end(s: &str) -> usize {
     let name = s[1..].bytes().take_while(u8::is_ascii_alphabetic).count();
     let mut rest = &s[1 + name.max(1).min(s.len() - 1)..];
@@ -409,7 +478,7 @@ fn command_end(s: &str) -> usize {
     }
     s.len() - rest.len()
 }
-/// `{\bfseries text}`: the style of a group and what it holds.
+/// `{\bfseries texto}`: o estilo de um grupo e o que ele tem.
 fn group_style(mut inside: &str) -> (Vec<&'static str>, &str) {
     let mut styles = vec![];
     while let Some(rest) = inside.trim_start().strip_prefix('\\') {
@@ -427,6 +496,41 @@ fn group_style(mut inside: &str) -> (Vec<&'static str>, &str) {
     }
     (styles, inside)
 }
+/// O ambiente e o tamanho da fórmula em destaque que começa aqui.
+fn display_at(s: &str) -> Option<(&str, usize)> {
+    let (env, close, rest) = if let Some(rest) = s.strip_prefix("$$") {
+        ("$$", "$$".to_owned(), rest)
+    } else if let Some(rest) = s.strip_prefix(r"\[") {
+        (r"\[", r"\]".to_owned(), rest)
+    } else {
+        let (name, rest) = s.strip_prefix(r"\begin").and_then(arg)?;
+        if !display_math(name) {
+            return None;
+        }
+        (name, format!(r"\end{{{name}}}"), rest)
+    };
+    let (_, after) = split_unescaped(rest, &close)?;
+    Some((env, s.len() - after.len()))
+}
+/// Se a linha é texto de um parágrafo, e não um comando que ocupa a linha.
+fn is_prose(line: &str) -> bool {
+    if !line.starts_with(['\\', '$']) {
+        return !line.is_empty();
+    }
+    let first = inline(line).into_iter().next();
+    match first {
+        None | Some(InlineSpan::Source(_) | InlineSpan::Display(..)) => false,
+        Some(InlineSpan::Styled(style, _)) => style != "spacing",
+        _ => true,
+    }
+}
+pub(super) fn is_numbered(env: &str) -> bool {
+    !env.ends_with('*')
+        && !matches!(
+            env,
+            "displaymath" | "cases" | "dcases" | "rcases" | "$$" | r"\["
+        )
+}
 fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     use InlineSpan::*;
     if depth > 24 {
@@ -434,6 +538,18 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     }
     let mut spans = vec![];
     while !s.is_empty() {
+        if let Some((env, length)) = display_at(s) {
+            // Ela tem a sua própria linha: o espaço em volta não é desenhado.
+            if let Some(Text(before)) = spans.last_mut() {
+                before.truncate(before.trim_end().len());
+                if before.is_empty() {
+                    spans.pop();
+                }
+            }
+            spans.push(Display(env.into(), s[..length].into()));
+            s = s[length..].trim_start();
+            continue;
+        }
         if let Some((_, tail)) = s
             .strip_prefix('$')
             .and_then(|v| split_unescaped(v, "$"))
@@ -554,7 +670,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                         key: value.trim().into(),
                     },
                     _ if is_citation(cmd) => {
-                        // The last of the options is the page: `\cite[see][p. 3]{key}`.
+                        // A última das opções é a página: `\cite[ver][p. 3]{chave}`.
                         let note = if second.is_empty() { first } else { second };
                         let mut key = value.trim().to_owned();
                         if !note.trim().is_empty() {
@@ -571,7 +687,11 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
                         Styled("color:link".into(), vec![Text(value.into())])
                     }
                     "label" | "index" => {
-                        s = next;
+                        s = if spans.is_empty() {
+                            next.trim_start()
+                        } else {
+                            next
+                        };
                         continue;
                     }
                     _ => {
@@ -649,7 +769,7 @@ fn parse_inline(mut s: &str, depth: u8) -> Vec<InlineSpan> {
     }
     spans
 }
-/// The columns of a table: `l|p{3cm}|*{2}{c}`.
+/// As colunas de uma tabela: `l|p{3cm}|*{2}{c}`.
 fn columns(mut spec: &str) -> Vec<ColAlign> {
     let mut columns = vec![];
     while let Some(c) = spec.chars().next() {
@@ -689,7 +809,7 @@ fn columns(mut spec: &str) -> Vec<ColAlign> {
     }
     columns
 }
-/// A cell that takes several columns leaves the others empty.
+/// Uma célula que ocupa várias colunas deixa as outras vazias.
 fn cells(source: &str) -> Vec<Vec<InlineSpan>> {
     let mut source = source.trim();
     while let Some(rest) = [
@@ -786,7 +906,7 @@ fn table(s: &str) -> Option<Kind> {
     }
     Some(Kind::TabularBlock { alignments, rows })
 }
-/// Every picture of a figure, alone or in the parts that packages offer.
+/// Cada imagem de uma figura, sozinha ou nas partes que os pacotes oferecem.
 fn figure(mut s: &str) -> Kind {
     const PARTS: [&str; 5] = [
         r"\begin{subfigure}",
@@ -840,7 +960,7 @@ fn figure(mut s: &str) -> Kind {
         let Kind::FigureBlock { images: found, .. } = figure(body) else {
             break;
         };
-        // One letter and one caption for each part, even with several pictures.
+        // Uma letra e uma legenda para cada parte, mesmo com várias imagens.
         images.extend(found.into_iter().enumerate().map(|(i, image)| Picture {
             sub: i == 0,
             caption: if i == 0 { caption.clone() } else { None },
@@ -877,8 +997,8 @@ fn list_tokens(body: &str) -> impl Iterator<Item = (usize, &'static str)> + '_ {
     })
 }
 
-// Multiple items may share one physical row. Keep pointer and edit positions
-// identical by replacing hidden control words with zero-width padding.
+// Vários itens podem dividir uma linha. Os comandos escondidos viram enchimento de
+// largura zero, e as posições do ponteiro e da edição continuam iguais.
 pub(super) fn shared_list_row(
     line: &str,
     column: usize,
@@ -1112,8 +1232,7 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
         "minipage" => return minipages(body),
         _ if display_math(name) => Kind::DisplayMath {
             latex: clean_equation(body),
-            numbered: !name.ends_with('*')
-                && !matches!(name, "displaymath" | "cases" | "dcases" | "rcases"),
+            numbered: is_numbered(name),
             env_name: name.into(),
         },
         "abstract" | "theorem" | "lemma" | "definition" | "proposition" | "corollary"
@@ -1130,7 +1249,7 @@ fn environment(name: &str, body: &str) -> Option<Kind> {
         _ => return None,
     })
 }
-/// The environments that `environment` draws, besides equations.
+/// Os ambientes que `environment` desenha, além das equações.
 const BLOCKS: &[&str] = &[
     "figure",
     "wrapfigure",
@@ -1185,10 +1304,10 @@ const BLOCKS: &[&str] = &[
     "enumerate",
     "description",
 ];
-/// Their text is not LaTeX: a `%` in it is no comment.
+/// O texto deles não é LaTeX: um `%` ali não é comentário.
 const CODE: [&str; 5] = ["lstlisting", "verbatim", "Verbatim", "alltt", "minted"];
 
-/// The name that a document gives to an environment: `\newtheorem{teo}{Teorema}`.
+/// O nome que um documento dá a um ambiente: `\newtheorem{teo}{Teorema}`.
 fn theorem_names(lines: &[&str]) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for line in lines {
@@ -1233,6 +1352,9 @@ fn heading(s: &str) -> Option<(u8, &str)> {
     })
 }
 fn clean(s: &str) -> &str {
+    if !s.as_bytes().contains(&b'%') {
+        return s;
+    }
     let mut escaped = false;
     for (i, c) in s.char_indices() {
         if c == '%' && !escaped {
@@ -1241,6 +1363,19 @@ fn clean(s: &str) -> &str {
         escaped = c == '\\' && !escaped;
     }
     s
+}
+/// Onde cada linha termina, em bytes, com a quebra. O ropey também quebra linhas em
+/// caracteres raros, como U+2028; sem nenhum deles, é só procurar `\n`.
+fn line_ends(rope: &Rope, source: &str) -> Vec<usize> {
+    let breaks = memchr::memchr_iter(b'\n', source.as_bytes());
+    let mut ends: Vec<_> = breaks.map(|i| i + 1).collect();
+    ends.push(source.len());
+    if ends.len() != rope.len_lines() {
+        ends = (1..=rope.len_lines())
+            .map(|line| rope.line_to_byte(line))
+            .collect();
+    }
+    ends
 }
 fn preamble_command(s: &str) -> bool {
     let name = s
@@ -1296,7 +1431,7 @@ fn preamble(lines: &[&str]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-/// A block of LaTeX inside of another format.
+/// Um bloco de LaTeX dentro de outro formato.
 pub(super) fn latex_kind(text: &str, count: usize) -> Option<Kind> {
     parse_kind(text, count)
 }
@@ -1533,7 +1668,7 @@ fn clean_equation(row: &str) -> String {
         .into()
 }
 
-// Ignore separators in nested environments, grouped text and escaped commands.
+// Ignora separadores em ambientes aninhados, texto agrupado e comandos com barra.
 pub(super) fn split_math(source: &str, alignment: bool) -> Vec<&str> {
     let mut parts = vec![];
     let (mut start, mut i, mut depth, mut braces) = (0, 0, 0usize, 0usize);
@@ -1570,7 +1705,7 @@ pub(super) fn split_math(source: &str, alignment: bool) -> Vec<&str> {
 }
 
 fn label_keys(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices(r"\label").filter_map(|(i, _)| {
+    places(text, r"\label").filter_map(|i| {
         (!escaped(text, i))
             .then(|| arg(&text[i + 6..]))
             .flatten()
@@ -1579,7 +1714,7 @@ fn label_keys(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn equation_rows(
+pub(super) fn equation_rows(
     source: &str,
     env: &str,
     numbered: bool,
@@ -1662,6 +1797,31 @@ fn index_labels(
         let meta = Arc::make_mut(&mut block.meta);
         let body = &lines[block.start_line..=block.end_line];
         meta.first_note = note;
+        // As equações de dentro contam, e o rótulo delas não é o do bloco.
+        meta.first_equation = next_eq_num;
+        let mut inside = HashMap::new();
+        if matches!(
+            &*block.kind,
+            Kind::CalloutBlock { .. }
+                | Kind::Boxed { .. }
+                | Kind::ListBlock { .. }
+                | Kind::Minipages(_)
+                | Kind::Columns { .. }
+        ) {
+            let text = body.join("\n");
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(['$', '\\']) {
+                rest = &rest[at..];
+                let Some((env, length)) = display_at(rest) else {
+                    rest = &rest[1 + usize::from(rest.starts_with(r"\\"))..];
+                    continue;
+                };
+                let is_numbered = is_numbered(env);
+                let next = &mut next_eq_num;
+                equation_rows(&rest[..length], env, is_numbered, next, &mut inside);
+                rest = &rest[length..];
+            }
+        }
         match body[0].trim() {
             r"\begin{center}" | r"\begin{flushleft}" => {
                 stack.push(alignment);
@@ -1694,7 +1854,7 @@ fn index_labels(
         ) {
             note += body
                 .iter()
-                .map(|l| l.matches(r"\footnote").count())
+                .map(|l| places(l, r"\footnote").count())
                 .sum::<usize>();
         }
         if matches!(&*block.kind, Kind::Minipages(_)) {
@@ -1761,6 +1921,7 @@ fn index_labels(
             Kind::TextParagraph { .. } => None,
             _ => {
                 current = None;
+                labels.extend(inside);
                 continue;
             }
         };
@@ -1775,16 +1936,17 @@ fn index_labels(
         }
         if let Some(target) = &current {
             for &line in body {
-                for key in label_keys(line) {
+                for key in label_keys(line).filter(|key| !inside.contains_key(*key)) {
                     labels.insert(key.into(), target.clone());
                 }
             }
         }
+        labels.extend(inside);
     }
     labels
 }
 
-/// Project files already read, so typing never reads an unchanged file again.
+/// Os arquivos do projeto já lidos, para que digitar nunca releia um que não mudou.
 #[derive(Default)]
 struct SourceCache(HashMap<PathBuf, (std::time::SystemTime, u64, Arc<str>)>);
 
@@ -1804,12 +1966,12 @@ impl SourceCache {
     }
 }
 
-/// The table of contents of the document and of the files that it includes.
+/// O sumário do documento e dos arquivos que ele inclui.
 struct Outline<'a> {
     sources: &'a mut SourceCache,
-    /// Files outside this folder are not read.
+    /// Os arquivos fora desta pasta não são lidos.
     root: &'a Path,
-    /// The folder of the main document: LaTeX searches files from it.
+    /// A pasta do documento principal: o LaTeX procura arquivos a partir dela.
     base: &'a Path,
     entries: Vec<(usize, u8, Vec<InlineSpan>)>,
     files: Vec<Option<PathBuf>>,
@@ -1818,7 +1980,7 @@ struct Outline<'a> {
     is_appendix: bool,
 }
 impl Outline<'_> {
-    /// `2.1  `, as the document will have it.
+    /// `2.1  `, como o documento o terá.
     fn number(&mut self, level: usize) -> String {
         self.numbers[level] += 1;
         self.numbers[level + 1..].fill(0);
@@ -1842,7 +2004,7 @@ impl Outline<'_> {
         self.entries.push((line, level, title));
         self.files.push(file.map(Path::to_owned));
     }
-    /// The file of an `\input`, `\include`, `\subfile` or `\import`.
+    /// O arquivo de um `\input`, `\include`, `\subfile` ou `\import`.
     fn included(&self, command: &str, path: &Path) -> Option<PathBuf> {
         let name = command.bytes().take_while(u8::is_ascii_alphabetic).count();
         let (name, rest) = command.split_at(name);
@@ -1863,7 +2025,7 @@ impl Outline<'_> {
             _ => return None,
         };
         let file = file.trim().trim_matches('"');
-        // A document that was never saved has no folder.
+        // Um documento que nunca foi salvo não tem pasta.
         let is_saved = !self.base.as_os_str().is_empty();
         if !is_saved
             || file.is_empty()
@@ -1873,7 +2035,7 @@ impl Outline<'_> {
             return None;
         }
         let folder = path.parent().unwrap_or(self.base);
-        // `chapter.1` is the file `chapter.1.tex`.
+        // `chapter.1` é o arquivo `chapter.1.tex`.
         [format!("{file}.tex"), file.to_owned()]
             .iter()
             .flat_map(|name| [folder.join(name), self.base.join(name)])
@@ -1910,7 +2072,7 @@ impl Outline<'_> {
                 }
                 let command = &text[offset..];
                 if let Some((level, tail)) = heading(command) {
-                    // A long title goes on in the next lines.
+                    // Um título longo continua nas linhas seguintes.
                     let long: String;
                     let tail = if arg(options(tail).1).is_none() {
                         let next = lines[line + 1..].iter().take(4).map(|l| clean(l).trim());
@@ -1971,7 +2133,7 @@ impl Parser {
         true
     }
 
-    /// Returns whether the blocks must be read again.
+    /// Devolve se os blocos precisam ser lidos de novo.
     pub(super) fn set_format(&mut self, format: Format) -> bool {
         if self.format.replace(format).unwrap_or(Format::Latex) == format {
             return false;
@@ -1981,28 +2143,26 @@ impl Parser {
         true
     }
 
-    /// Markdown has the same blocks as LaTeX, with other marks.
+    /// O Markdown tem os mesmos blocos do LaTeX, com outras marcas.
     fn read_markdown(&mut self, lines: &[&str]) {
         use super::markdown;
         let notes = markdown::notes(lines);
-        let mut cache = HashMap::new();
+        let mut cache = Kinds::default();
         for range in markdown::blocks(lines) {
             let mut key = lines[range.clone()].join("\n");
             if range.start == 0 {
                 key.insert(0, '\u{feff}');
             }
-            // The text of a note is drawn where it is called.
+            // O texto de uma nota é desenhado onde ela é chamada.
             for (name, body) in &notes {
                 if key.contains(&format!("[^{name}]")) {
                     key.push_str(body);
                 }
             }
-            let known = self.cache.get(&key).or_else(|| cache.get(&key)).cloned();
-            let kind = known.unwrap_or_else(|| {
-                let kind = markdown::kind(&lines[range.clone()], range.start, &notes);
-                Arc::new(kind)
-            });
-            cache.insert(key, kind.clone());
+            let read = |_: &str| Some(markdown::kind(&lines[range.clone()], range.start, &notes));
+            let Some(kind) = remembered(&mut self.cache, &mut cache, key.into(), read) else {
+                continue;
+            };
             self.blocks.push(Block {
                 start_line: range.start,
                 end_line: range.end - 1,
@@ -2028,7 +2188,8 @@ impl Parser {
         self.cache = cache;
     }
 
-    // Rope clones retain the revision identity. Only changed block bodies need new spans.
+    // As cópias da corda mantêm a identidade da revisão. Só os blocos que mudaram
+    // precisam de trechos novos.
     pub fn parse(&mut self, rope: &Rope) -> &[Block] {
         if self
             .previous
@@ -2037,23 +2198,22 @@ impl Parser {
         {
             return &self.blocks;
         }
-        let mut cache = HashMap::new();
+        let mut cache = Kinds::default();
         self.blocks.clear();
         let source = rope.to_string();
         let mut offset = 0;
         let mut chars = 0;
         self.line_bounds.clear();
-        let lines: Vec<_> = rope
-            .lines()
-            .map(|line| {
-                let start = offset;
-                offset += line.len_bytes();
-                let text = &source[start..offset];
+        let lines: Vec<_> = line_ends(rope, &source)
+            .into_iter()
+            .map(|end| {
+                let text = &source[offset..end];
+                offset = end;
                 let ending = text.len() - text.trim_end_matches(['\r', '\n']).len();
-                self.line_bounds
-                    .push((chars, chars + line.len_chars() - ending));
-                chars += line.len_chars();
-                source[start..offset].trim_end_matches([
+                let length = text.chars().count();
+                self.line_bounds.push((chars, chars + length - ending));
+                chars += length;
+                text.trim_end_matches([
                     '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
                 ])
             })
@@ -2105,10 +2265,8 @@ impl Parser {
             if s == r"\onecolumn" {
                 two = false;
             }
-            let kind = if matches!(s, r"\columnbreak" | r"\cleardoublepage") {
-                Arc::new(Kind::Divider {
-                    column: two && s == r"\columnbreak",
-                })
+            let kind = if let Some(cut) = Cut::of(s, two) {
+                Arc::new(Kind::Divider(cut))
             } else if let Some(tail) = s.strip_prefix(r"\printbibliography") {
                 let (opts, _) = options(tail);
                 let title = opts
@@ -2168,8 +2326,8 @@ impl Parser {
                     let close = format!(r"\end{{{name}}}");
                     let mut depth = 0isize;
                     let Some(last) = raw[start..].iter().position(|line| {
-                        depth += line.matches(&open).count() as isize
-                            - line.matches(&close).count() as isize;
+                        depth += places(line, &open).count() as isize
+                            - places(line, &close).count() as isize;
                         depth <= 0
                     }) else {
                         continue;
@@ -2208,7 +2366,7 @@ impl Parser {
                     }
                     i += end + 1;
                 }
-                // Prose stays line-local so editing one line never exposes its neighbors.
+                // O texto corrido fica linha a linha, e editar uma nunca abre as vizinhas.
                 if matches!(env, Some(("minipage", _))) {
                     while let Some((_, after)) = cleaned[i - 1].rsplit_once(r"\begin{minipage}")
                         && !after.contains(r"\end{minipage}")
@@ -2222,14 +2380,30 @@ impl Parser {
                         i += end + 1;
                     }
                 }
-                let mut key = raw[start..i].join("\n");
+                let is_paragraph =
+                    self.is_reading && env.is_none() && i == start + 1 && is_prose(s);
+                if is_paragraph {
+                    let goes_on = |line: &&&str| {
+                        let line = line.trim();
+                        let is_title = [r"\paragraph", r"\subparagraph"];
+                        is_prose(line) && !is_title.iter().any(|title| line.starts_with(title))
+                    };
+                    i += cleaned[i..].iter().take_while(goes_on).count();
+                }
+                // Quase todo bloco é uma linha só, e ela já está pronta em `raw`.
+                let mut key: Cow<str> = match &raw[start..i] {
+                    [line] => (*line).into(),
+                    several => several.join("\n").into(),
+                };
                 if matches!(env, Some(("minipage", _)))
                     && let Some((_, suffix)) = key.rsplit_once(r"\end{minipage}")
                     && spacing(suffix)
                 {
-                    key.truncate(key.len() - suffix.len());
+                    let length = key.len() - suffix.len();
+                    key.to_mut().truncate(length);
                 }
                 if env.is_none()
+                    && !is_paragraph
                     && i == start + 1
                     && lines[start] != cleaned[start]
                     && !s.starts_with("$$")
@@ -2237,35 +2411,33 @@ impl Parser {
                 {
                     key = lines[start].into();
                 }
-                let parsed = self
-                    .cache
-                    .get(&key)
-                    .or_else(|| cache.get(&key))
-                    .cloned()
-                    .or_else(|| {
-                        let mut kind = parse_kind(&key, i - start);
-                        // The name that the document chose comes first.
-                        if let Some((name, body)) = env
-                            && let Some(printed) = theorems.get(name)
-                        {
-                            let (title, _) = options(body);
-                            let body = key.trim_start();
-                            let body = &body[body.find('}')? + 1..];
-                            let (_, body) = options(body);
-                            let end = format!(r"\end{{{name}}}");
-                            kind = Some(Kind::CalloutBlock {
-                                kind: printed.clone(),
-                                title: (!title.is_empty()).then(|| inline(title)),
-                                body: inline(body.trim().trim_end_matches(&end).trim()),
-                            });
-                        }
-                        kind.map(Arc::new)
-                    });
-                let Some(value) = parsed else {
+                let read = |key: &str| {
+                    if is_paragraph {
+                        let spans = inline(key);
+                        return Some(Kind::TextParagraph { spans });
+                    }
+                    let mut kind = parse_kind(key, i - start);
+                    // O nome que o documento escolheu vem primeiro.
+                    if let Some((name, body)) = env
+                        && let Some(printed) = theorems.get(name)
+                    {
+                        let (title, _) = options(body);
+                        let body = key.trim_start();
+                        let body = &body[body.find('}')? + 1..];
+                        let (_, body) = options(body);
+                        let end = format!(r"\end{{{name}}}");
+                        kind = Some(Kind::CalloutBlock {
+                            kind: printed.clone(),
+                            title: (!title.is_empty()).then(|| inline(title)),
+                            body: inline(body.trim().trim_end_matches(&end).trim()),
+                        });
+                    }
+                    kind
+                };
+                let Some(kind) = remembered(&mut self.cache, &mut cache, key, read) else {
                     continue;
                 };
-                cache.insert(key, value.clone());
-                value
+                kind
             };
             self.blocks.push(Block {
                 start_line: start,
@@ -2338,6 +2510,98 @@ mod tests {
             blocks
                 .iter()
                 .all(|b| b.start_line <= b.end_line && b.end_line < rope.len_lines())
+        );
+    }
+    /// Uma fórmula em destaque dentro de um teorema, de uma prova ou de uma lista é
+    /// desenhada, e a numeração das de fora continua certa.
+    #[test]
+    fn equations_inside_a_theorem_are_drawn_and_counted() {
+        let text = r"\begin{equation}\label{eq:a}
+a
+\end{equation}
+\begin{theorem}\label{thm:é}
+Se $x$ 🙂, vale \[
+x = \sum_{n} b_n
+\] e também
+\begin{equation}\label{eq:b}
+b
+\end{equation}
+\end{theorem}
+\begin{enumerate}
+\item Um $$c$$ dois
+\begin{align}
+d \label{eq:d} \\ e \label{eq:e}
+\end{align}
+\end{enumerate}
+\begin{equation}\label{eq:f}
+f
+\end{equation}";
+        let mut parser = Parser::default();
+        parser.parse(&Rope::from_str(text));
+        let blocks = &parser.blocks;
+        let Kind::CalloutBlock { body, .. } = &*blocks[1].kind else {
+            panic!()
+        };
+        let displays: Vec<_> = body
+            .iter()
+            .filter_map(|span| match span {
+                InlineSpan::Display(env, _) => Some(env.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(displays, [r"\[", "equation"]);
+        // O espaço em volta dela não abre uma linha vazia.
+        assert!(
+            body.iter()
+                .any(|span| matches!(span, InlineSpan::Text(t) if t.starts_with("e também")))
+        );
+        let number = |key: &str| parser.labels[key].number.as_str();
+        assert_eq!(
+            ["eq:a", "eq:b", "eq:d", "eq:e", "eq:f"].map(number),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            parser.labels["thm:é"].kind,
+            LabelKind::Theorem("Theorem".into())
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|b| b.meta.first_equation)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 5]
+        );
+    }
+    /// Na folha, as linhas de um parágrafo são um texto só; no editor, cada uma é a sua.
+    #[test]
+    fn a_page_joins_the_lines_of_a_paragraph() {
+        let text = "Uma linha 🙂\n\\textbf{com} ação % nota\ne o fim.\n\n\\section{É}\nOutro\n\\begin{equation}\nx\n\\end{equation}\ntexto\n\\paragraph{Novo} a\nb";
+        let rope = Rope::from_str(text);
+        let lines = |is_reading| {
+            let mut parser = Parser {
+                is_reading,
+                ..Default::default()
+            };
+            let blocks = parser.parse(&rope).iter();
+            blocks
+                .map(|b| (b.start_line, b.end_line))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines(true),
+            [(0, 2), (4, 4), (5, 5), (6, 8), (9, 9), (10, 11)]
+        );
+        assert_eq!(lines(false).len(), 9);
+        let mut parser = Parser {
+            is_reading: true,
+            ..Default::default()
+        };
+        let Kind::TextParagraph { spans } = &*parser.parse(&rope)[0].kind else {
+            panic!()
+        };
+        assert!(
+            matches!(&spans[..], [InlineSpan::Text(a), InlineSpan::Styled(..), InlineSpan::Text(b)]
+            if a == "Uma linha 🙂 " && b.contains("ação") && b.ends_with("e o fim."))
         );
     }
     #[test]
@@ -2620,8 +2884,6 @@ c &=\begin{split}a\\b\end{split}\label{split}
             r"\vspace*{3em}",
             r"\hspace{1cm}",
             r"\vfill",
-            r"\clearpage",
-            r"\newpage",
             r"\smallskip",
             r"\medskip",
             r"\bigskip",
@@ -2655,14 +2917,14 @@ A\columnbreak B\columnbreak C
         let dividers: Vec<_> = b
             .iter()
             .filter_map(|b| {
-                if let Kind::Divider { column } = &*b.kind {
-                    Some(*column)
+                if let Kind::Divider(cut) = &*b.kind {
+                    Some(*cut)
                 } else {
                     None
                 }
             })
             .collect();
-        assert_eq!(dividers, [true]);
+        assert_eq!(dividers, [Cut::Column, Cut::Column, Cut::Page, Cut::Page]);
         let mini: Vec<_> = b
             .iter()
             .filter(|b| matches!(&*b.kind, Kind::Minipages(_)))

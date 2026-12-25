@@ -1,11 +1,9 @@
-//! Neovim-inspired terminal look (lazy.nvim, telescope, which-key, lualine,
-//! bufferline, neo-tree): one text-grid row height everywhere, `theme.bg` on
-//! every bar, panel and float, sharp 1 px boxes, reverse-video `PmenuSel`
-//! rows, `[x]` / `[ ]` text indicators, a solid lualine mode block and flat
-//! surfaces without shadows.
+//! A cara de um terminal, inspirada no Neovim (lazy.nvim, telescope, which-key,
+//! lualine, bufferline, neo-tree): uma só altura de linha em tudo, `theme.bg` em toda
+//! barra, painel e janela, caixas retas de 1 px, a linha escolhida em vídeo reverso,
+//! indicadores `[x]` e `[ ]` em texto, um bloco sólido para o modo e nenhuma sombra.
 use super::{
-    ButtonKind, Geometry, IconStyle, Marker, PanelLayout, RowLook, StyleParamSpec, TUI, TUI_SCHEMA,
-    UiStyle, outline, table,
+    ButtonKind, IconStyle, Marker, RowLook, StyleParamSpec, TUI_SCHEMA, UiStyle, outline, table,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
@@ -16,7 +14,7 @@ use toml::Value;
 
 pub struct Tui;
 
-/// Writes ` title ` over the top border of `rect`, like a Neovim float title.
+/// Escreve ` título ` sobre a borda de cima de `rect`, como em uma janela do Neovim.
 fn border_title(painter: &Painter, rect: Rect, p: Palette, title: &str, font: FontId) {
     if title.is_empty() {
         return;
@@ -28,16 +26,6 @@ fn border_title(painter: &Painter, rect: Rect, p: Palette, title: &str, font: Fo
 }
 
 impl UiStyle for Tui {
-    fn id(&self) -> &str {
-        TUI
-    }
-    fn geometry(&self) -> Geometry {
-        Geometry {
-            layout: PanelLayout::DockedGrid,
-            button_radius: 0,
-            card_gap: 0.,
-        }
-    }
     fn schema(&self) -> &'static [StyleParamSpec] {
         TUI_SCHEMA
     }
@@ -49,7 +37,8 @@ impl UiStyle for Tui {
             ("toolbar_buttons", Value::String("ascii".into())),
             ("tab_sizing", Value::String("fit_text".into())),
             ("tab_width_ch", Value::Integer(18)),
-            // Fixed: a terminal has no rounding, pinned window controls or elevation.
+            // Fixo: um terminal não tem cantos redondos, botões de janela à vista nem
+            // elevação.
             ("corner_radius", Value::Integer(0)),
             ("pin_window_controls", Value::Boolean(false)),
             ("panel_elevation", Value::Float(0.)),
@@ -59,17 +48,17 @@ impl UiStyle for Tui {
         0
     }
     fn visuals(&self, style: &mut egui::Style, p: Palette, c: &Config) {
-        // One grid row for every control; text is centered inside it.
+        // Uma linha da grade para cada controle, com o texto no meio dela.
         let row = self.row_height(c);
         style.spacing.interact_size.y = row;
         style.spacing.button_padding.y = 1.;
         style.spacing.menu_margin = egui::Margin::symmetric(1, 2);
         let v = &mut style.visuals;
-        // Floats share the editor background instead of a lighter box.
+        // As janelas usam o fundo do editor, e não uma caixa mais clara.
         v.window_fill = p.bg.to_opaque();
         v.panel_fill = Color32::TRANSPARENT;
         v.extreme_bg_color = p.bg;
-        // Visuals persist across style switches: undo Modern's extras.
+        // O visual do egui persiste ao trocar de estilo: desfaz o que o Modern pôs.
         v.weak_text_color = None;
         v.slider_trailing_fill = false;
         v.window_corner_radius = egui::CornerRadius::ZERO;
@@ -87,7 +76,7 @@ impl UiStyle for Tui {
             w.corner_radius = egui::CornerRadius::ZERO;
             w.expansion = 0.;
         }
-        // Reverse video for the open menu title, like a selected Pmenu entry.
+        // Vídeo reverso para o título do menu aberto, como uma entrada escolhida.
         v.widgets.open.weak_bg_fill = p.accent;
         v.widgets.open.fg_stroke.color = p.bg;
     }
@@ -134,7 +123,8 @@ impl UiStyle for Tui {
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
     }
-    /// lualine mode segment: a solid accent rectangle with the mode in caps.
+    /// O trecho do modo: um retângulo sólido na cor de destaque, com o modo em
+    /// maiúsculas.
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
         let p = crate::theme::palette(c);
         let font = FontId::monospace(c.ui_font_size);
@@ -207,16 +197,16 @@ impl UiStyle for Tui {
             .corner_radius(0)
             .shadow(egui::Shadow::NONE)
     }
-    /// The menu bar's dropdowns use this same frame (egui's menu frame built
-    /// from `visuals`), so every float in the style looks identical.
+    /// Os menus da barra usam esta mesma moldura (a de menu do egui, feita por
+    /// `visuals`), e toda janela do estilo é igual.
     fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
         egui::Frame::menu(style)
     }
     fn row_height(&self, c: &Config) -> f32 {
         (c.ui_font_size * 1.6).round().max(16.)
     }
-    /// Pmenu row: a fixed indicator column (`[x]`, `[ ]`, `*`) keeps labels
-    /// cell-aligned; the cursor row is a reverse-video `PmenuSel` bar.
+    /// Linha de menu: uma coluna fixa para o indicador (`[x]`, `[ ]`, `*`) mantém os
+    /// nomes alinhados às células; a linha do cursor é uma barra em vídeo reverso.
     fn row_look(
         &self,
         p: Palette,
@@ -267,8 +257,11 @@ impl UiStyle for Tui {
     fn terminal_labels(&self) -> bool {
         true
     }
-    /// bufferline: a transparent bar (`theme.bg` shows through) on one rule
-    /// that spans the whole width.
+    fn window_controls(&self) -> &'static str {
+        "dots"
+    }
+    /// As abas: uma barra transparente (`theme.bg` aparece) sobre um fio que cruza a
+    /// largura toda.
     fn paint_tab_track(
         &self,
         painter: &Painter,
@@ -289,7 +282,7 @@ impl UiStyle for Tui {
         active: bool,
         hovered: bool,
     ) {
-        // Hover only tints; borders, text and size never change.
+        // O ponteiro só tinge; bordas, texto e tamanho nunca mudam.
         let fill = if hovered {
             p.fg.gamma_multiply(0.07)
         } else {
@@ -300,7 +293,7 @@ impl UiStyle for Tui {
             // bufferline's indicator, drawn as a top line.
             painter.hline(rect.x_range(), rect.top() + 1., (2., p.accent));
         }
-        // `│` cell divider after each buffer.
+        // O divisor `│` depois de cada aba.
         painter.vline(rect.right() + 1.5, rect.y_range(), (1., p.border));
     }
     fn paint_marker(&self, painter: &Painter, rect: Rect, p: Palette, kind: Marker, hovered: bool) {
@@ -336,7 +329,7 @@ impl UiStyle for Tui {
             if hovered { p.accent } else { p.muted },
         );
     }
-    /// neo-tree row: sharp cursor line, `│` indent guides and `▾`/`▸` folders.
+    /// Linha da árvore: um cursor reto, guias `│` e pastas `▾`/`▸`.
     fn paint_tree_row(
         &self,
         painter: &Painter,

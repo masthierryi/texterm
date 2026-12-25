@@ -1,5 +1,14 @@
-//! Keys, commands and what they do.
+//! As teclas e o que cada ação faz.
+//!
+//! Ideia central: a ordem em que se pergunta de quem é uma tecla: a janela aberta, o
+//! campo em foco, a lista de completar, o snippet, o Vim e por fim o editor. `action` é
+//! o lugar único em que uma `Action` acontece, venha ela do teclado, do menu ou da
+//! paleta. Entra: eventos do egui. Sai: o estado mudado.
 use super::*;
+use crate::{
+    config::PageView,
+    panels::{Hide, Panel},
+};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 impl Texterm {
@@ -115,6 +124,10 @@ impl Texterm {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
+        if !action.is_awake(self.config.modules) {
+            self.notices = Some(self.strings.module_disabled.clone());
+            return;
+        }
         if !action.fits(self.format()) {
             self.build_status = Some(action.misfit(self.format()));
             return;
@@ -153,34 +166,21 @@ impl Texterm {
                 return;
             }
         }
-        if action == Action::ToggleTabs
-            && !self.config.enable_editor_tabs
-            && !self.config.enable_viewer_tabs
-        {
-            use crate::config::F4Action;
-            // With tabs disabled the user may repurpose F4 from Settings.
-            let fallback = match self.config.f4_action {
-                F4Action::Default => None,
-                F4Action::None => return,
-                F4Action::ToggleProblems => Some(Action::Problems),
-                F4Action::ToggleProjectTree => Some(Action::Tree),
-                F4Action::CompileDraft => Some(Action::DraftRun),
-                F4Action::OpenGit => Some(Action::Git),
-                F4Action::OpenAi => Some(Action::Ai),
-            };
-            if let Some(fallback) = fallback {
-                return self.action(fallback, ctx);
-            }
-        }
-        let disabled = match action {
-            Action::Ai => !self.loaded.ai,
-            Action::Git => !self.loaded.git || !self.config.modules().git,
-            Action::TogglePdf | Action::PdfWindow => !self.loaded.pdf,
-            Action::TogglePreview | Action::ToggleRender => !self.loaded.fast,
-            _ => false,
+        // Quem pede um painel que F1 a F4 esconderam quer vê-lo, não fechá-lo.
+        let panel = match action {
+            Action::Tree => Some((Panel::Tree, self.config.show_project_tree)),
+            Action::Ai => Some((Panel::Chat, self.chat.as_ref().is_some_and(|c| c.open))),
+            Action::Problems => Some((Panel::Problems, self.config.show_problems_panel)),
+            Action::TogglePdf => Some((Panel::Pdf, self.show_pdf)),
+            Action::LiveStrip => Some((Panel::Strip, self.config.live_preview_strip)),
+            Action::Status(None) => Some((Panel::Status, self.config.show_status_bar)),
+            Action::ToggleTabs => Some((Panel::Tabs, self.config.enable_editor_tabs)),
+            _ => None,
         };
-        if disabled {
-            self.notices = Some(self.strings.module_disabled.clone());
+        if let Some((panel, is_open)) = panel
+            && self.reveal(panel)
+            && is_open
+        {
             return;
         }
         if matches!(
@@ -256,7 +256,7 @@ impl Texterm {
                 } else if let Err(error) = self.clean_build() {
                     self.report(&self.strings.compiler_error.clone(), &error.to_string());
                 } else {
-                    self.pdf = self.loaded.pdf.then(PdfView::default);
+                    self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                     self.build_status = Some(self.strings.cache_cleaned.clone());
                     self.sync_index = None;
                 }
@@ -302,6 +302,10 @@ impl Texterm {
                 self.help_banner_expanded = false;
                 self.open_auxiliary(BufferKind::Snippets);
             }
+            Action::Dictionary => {
+                self.help_banner_expanded = false;
+                self.open_auxiliary(BufferKind::Dictionary);
+            }
             Action::Settings => {
                 self.settings = Some(self.config.clone());
             }
@@ -346,19 +350,26 @@ impl Texterm {
                 self.request(Pending::Folder, ctx);
                 return;
             }
-            Action::Quick | Action::GoToLine => {
+            Action::Quick | Action::GoToLine | Action::Palette => {
                 let mut finder = ui::finder::Finder::open(
                     ctx,
+                    &self.config,
                     &self.strings,
                     &self.bindings,
                     &self.project,
                     &self.buffers,
                     self.active,
                 );
-                if action == Action::GoToLine {
-                    finder.ask_line();
+                match action {
+                    Action::GoToLine => finder.filter(":"),
+                    Action::Palette => finder.filter(">"),
+                    _ => {}
                 }
                 self.finder = Some(finder);
+            }
+            Action::NewProject => {
+                self.home = Some(ui::home::Home::new(ui::home::Page::New));
+                return;
             }
             Action::Tool(tool) => {
                 self.open_tool(tool, ctx);
@@ -373,26 +384,45 @@ impl Texterm {
             Action::ToggleRelative => config.relative_line_numbers = !config.relative_line_numbers,
             Action::PdfWindow => {
                 config.pdf_window = !config.pdf_window;
-                self.show_pdf |= config.pdf_window && self.loaded.pdf;
+                self.show_pdf |= config.pdf_window && self.config.has(Module::Pdf);
             }
             Action::ChooseTheme => {
                 egui::Popup::close_all(ctx);
-                // New files in the themes folder are found here.
+                // Um arquivo novo na pasta de temas é achado aqui.
                 let _ = crate::theme::reload();
                 self.themes = Some(ui::themes::Selector::open(&config));
                 return;
             }
             Action::ToggleLight => crate::theme::toggle_light(&mut config),
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
+            Action::Sheet(view) => {
+                // De novo, a mesma escolha volta ao texto comum.
+                let is_on = config.inline_preview && config.page_view == view;
+                config.page_view = if is_on { PageView::Off } else { view };
+                config.inline_preview = true;
+                config.fast_render_enabled = true;
+            }
             Action::Problems => {
-                self.problems_before_status_hide = None;
                 config.show_problems_panel = !config.show_problems_panel;
                 if config.show_problems_panel {
                     self.compiler_tab = false;
                 }
             }
             Action::Wrap => config.word_wrap = !config.word_wrap,
-            Action::EnableSnippets => config.snippets_enabled = !config.snippets_enabled,
+            Action::SpellCheck => config.spell_check = !config.spell_check,
+            Action::GrammarCheck => config.grammar_check = !config.grammar_check,
+            Action::Hide(key) => {
+                // Um painel só: a tecla faz o mesmo que o atalho dele.
+                let hide = config.hide_keys[usize::from(key) & 3];
+                match hide {
+                    Hide::Panel(Panel::Tree) => return self.action(Action::Tree, ctx),
+                    Hide::Panel(Panel::Chat) => return self.action(Action::Ai, ctx),
+                    Hide::Panel(Panel::Problems) => return self.action(Action::Problems, ctx),
+                    Hide::Panel(Panel::Pdf) => return self.action(Action::TogglePdf, ctx),
+                    Hide::Panel(Panel::Strip) => return self.action(Action::LiveStrip, ctx),
+                    _ => self.toggle_hidden(hide),
+                }
+            }
             Action::Undo => self.buffers[self.active].undo(),
             Action::Redo => self.buffers[self.active].redo(),
             Action::Comment => self.buffers[self.active].comment(),
@@ -404,6 +434,61 @@ impl Texterm {
             Action::Find => {
                 self.find = Some(ui::Find::open(&self.buffers[self.active]));
                 self.completion = None;
+            }
+            Action::Replace => {
+                self.find = Some(ui::Find::open(&self.buffers[self.active]).replacing());
+                self.completion = None;
+            }
+            Action::FindNext(back) => {
+                let buffer = &mut self.buffers[self.active];
+                let mut again = ui::Find::again(&self.last_find);
+                if !self.find.as_mut().unwrap_or(&mut again).step(buffer, back) {
+                    self.find = Some(ui::Find::open(buffer));
+                }
+            }
+            Action::SelectLine => self.buffers[self.active].select_line(),
+            Action::Indent(remove) => {
+                self.buffers[self.active].indent_lines(config.indent_width, remove)
+            }
+            Action::Complete => {
+                self.focus_editor = true;
+                self.read_names(ctx);
+                let buffer = &self.buffers[self.active];
+                self.completion =
+                    crate::editor::autocomplete::Completion::detect(buffer, &self.tools.names);
+            }
+            Action::Zoom(step) => {
+                config.editor_font_size = match step {
+                    0 => Config::default().editor_font_size,
+                    step => (config.editor_font_size + f32::from(step)).clamp(8., 36.),
+                };
+            }
+            Action::JumpToPdf => {
+                let buffer = &self.buffers[self.active];
+                if let Some(path) = buffer.path.clone() {
+                    self.sync_forward(path, buffer.cursor);
+                }
+                return;
+            }
+            Action::NextProblem(back) => {
+                self.next_problem(back, ctx);
+                return;
+            }
+            Action::New => {
+                self.save_before_switch();
+                let empty = DocumentBuffer::new(None, BufferKind::Document, "");
+                self.buffers.insert(0, empty);
+                self.switch(0);
+                return;
+            }
+            Action::ReopenClosed => {
+                while let Some(path) = self.closed.pop() {
+                    if path.is_file() {
+                        self.open_project_file(path);
+                        break;
+                    }
+                }
+                return;
             }
             Action::ToggleFold => self.buffers[self.active].toggle_fold(),
             Action::FoldAll => self.buffers[self.active].fold_all(),
@@ -470,18 +555,20 @@ impl Texterm {
             Action::BackToTex => self.switch(0),
             Action::Relative(on) => config.relative_line_numbers = on,
             Action::Status(value) => {
-                set_status_visibility(&mut config, &mut self.problems_before_status_hide, value)
+                config.show_status_bar = value.unwrap_or(!config.show_status_bar);
             }
             Action::ForceQuit => self.finish(Pending::Quit, ctx),
             Action::Quit => self.request(Pending::Quit, ctx),
             Action::LineNumbers => config.line_numbers = !config.line_numbers,
             Action::SetNumbers(enabled) => config.line_numbers = enabled,
+            Action::ToggleVim => {
+                return self.action(Action::SetVim(config.editor_mode != "vim"), ctx);
+            }
             Action::SetVim(enabled) => {
                 config.editor_mode = if enabled { "vim" } else { "standard" }.into()
             }
             Action::GettingStarted => {
-                ui::welcome::set_compact(ctx, false);
-                self.hints = true;
+                self.home = Some(ui::home::Home::new(ui::home::Page::Start));
                 ctx.request_repaint();
             }
             _ => {}
@@ -491,10 +578,50 @@ impl Texterm {
         }
     }
 
+    /// Fecha a barra de busca; Ctrl+F3 ainda procura o mesmo.
+    pub(super) fn close_find(&mut self) {
+        if let Some(find) = self.find.take() {
+            self.last_find = find.query().to_owned();
+        }
+    }
+
+    /// O problema seguinte, na ordem da lista, a partir do cursor.
+    fn next_problem(&mut self, back: bool, ctx: &Context) {
+        let main = self.build_path();
+        let buffer = self.active();
+        let here = (buffer.line() + 1, buffer.column() + 1);
+        let place = |d: &Diagnostic| (d.line, d.column);
+        let is_here = |d: &&Diagnostic| {
+            d.target(main.as_deref())
+                .is_none_or(|path| Some(&path) == buffer.path.as_ref())
+        };
+        let own = self.issues.iter().filter(is_here);
+        let next = if back {
+            own.clone()
+                .filter(|d| place(d) < here)
+                .max_by_key(|d| place(d))
+        } else {
+            own.clone()
+                .filter(|d| place(d) > here)
+                .min_by_key(|d| place(d))
+        };
+        // Sem outro neste arquivo, vai para o de outro, ou dá a volta.
+        let other = self.issues.iter().find(|d| !is_here(d));
+        let around = if back {
+            own.max_by_key(|d| place(d))
+        } else {
+            own.min_by_key(|d| place(d))
+        };
+        match next.or(other).or(around).cloned() {
+            Some(problem) => self.go_to_problem(&problem, ctx),
+            None => self.build_status = Some(tr("No problems").into()),
+        }
+    }
+
     pub(super) fn inline_ready(&self, ctx: &Context) -> bool {
         self.diffs.active.is_none()
-            && self.loaded.ai
-            && self.config.ai_enabled
+            && self.config.has(Module::Ai)
+            && self.config.has(Module::Ai)
             && self.config.ghost_text_enabled
             && self.active().kind == BufferKind::Document
             && (if self.config.editor_mode == "vim" {
@@ -512,15 +639,15 @@ impl Texterm {
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// Focused fields only allow the explicit close shortcut of their own panel.
+    /// Um campo em foco só deixa passar o atalho que fecha o próprio painel.
     pub(super) fn global_toggles(&mut self, ctx: &Context, field: bool) -> bool {
         let prompt = self
             .chat
             .as_ref()
             .is_some_and(|chat| chat.prompt_focused(ctx));
         let settings = self.settings.is_some();
-        // A newly opened modal makes egui rerun the pass with the same input;
-        // acting again there would close what the first pass opened.
+        // Uma janela recém-aberta faz o egui repetir o quadro com os mesmos eventos;
+        // agir de novo ali fecharia o que a primeira vez abriu.
         let first_pass = ctx.current_pass_index() == 0;
         let mut hits = Vec::new();
         ctx.input_mut(|input| {
@@ -536,6 +663,8 @@ impl Texterm {
                         Some(Action::Git) if self.info == Some(Action::Git) => {
                             *key == Key::F10 || chord && *key == Key::G
                         }
+                        // F1 a F4 não escrevem nada: valem em qualquer campo.
+                        Some(Action::Hide(_)) => !settings,
                         _ => false,
                     };
                     if !close {
@@ -543,12 +672,13 @@ impl Texterm {
                     }
                 }
                 match action {
-                    // Settings edits a draft of the config, so F4 waits until it closes.
-                    Some(Action::ToggleTabs) if settings => true,
+                    // Os ajustes editam um rascunho: as teclas esperam que fechem.
+                    Some(Action::ToggleTabs | Action::Hide(_)) if settings => true,
                     Some(
                         action @ (Action::Ai
                         | Action::Git
                         | Action::Cheatsheets
+                        | Action::Hide(_)
                         | Action::ToggleTabs),
                     ) => {
                         if first_pass {
@@ -592,7 +722,7 @@ impl Texterm {
         closed
     }
 
-    /// Whether an action opened something that takes over the keyboard.
+    /// Se uma ação abriu algo que toma o teclado.
     fn dialog_opened(&self) -> bool {
         self.version_label.is_some()
             || self.versions.is_some()
@@ -605,9 +735,9 @@ impl Texterm {
             || self.notices.is_some()
     }
 
-    /// The system sends Alt+T as a key and also as the text "t", which would be
-    /// typed into the window that the shortcut opens. On macOS the Option key
-    /// does write (`ã`, `†`), so there only the shortcuts lose their text.
+    /// O sistema manda Alt+T como tecla e também como o texto "t", que seria escrito na
+    /// janela que o atalho abre. No macOS a tecla Option escreve de fato (`ã`, `†`), e
+    /// ali só os atalhos perdem o texto.
     pub(super) fn drop_shortcut_letters(&self, events: &mut Vec<Event>) {
         let mut is_shortcut = false;
         events.retain(|event| {
@@ -619,7 +749,7 @@ impl Texterm {
         });
     }
 
-    /// The command bound to a key. Undo and redo also answer while held down.
+    /// O comando ligado a uma tecla. Desfazer e refazer também respondem com ela presa.
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
         self.bindings
@@ -655,7 +785,7 @@ impl Texterm {
                 .iter()
                 .find_map(|event| match self.bindings.shortcut(event, false) {
                     Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
-                    // The unified cheatsheet key closes whichever tab is open.
+                    // A tecla das folhas de atalhos fecha qualquer uma que esteja aberta.
                     Some(Action::Cheatsheets) => Some(action),
                     _ => (self.bindings.pdf_shortcut(
                         event,
@@ -701,35 +831,35 @@ impl Texterm {
         }
     }
 
-    /// Decides who owns the keyboard in this frame. Returns true when it is
-    /// neither the editor nor the PDF.
+    /// Decide de quem é o teclado neste quadro. Verdadeiro quando não é nem do editor
+    /// nem do PDF.
     fn keyboard_is_taken(&mut self, ctx: &Context) -> bool {
         if self.collaboration.confirming_review()
             || self.chat.as_ref().is_some_and(|p| p.confirming_clear())
         {
             return true;
         }
-        // Escape can surrender focus in egui's begin_pass, before dispatch.
+        // O Escape pode soltar o foco no begin_pass do egui, antes de ser tratado.
         if ctx.input(|i| i.key_pressed(Key::Escape))
             && self.last_field.is_some_and(|id| {
                 ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(id))
             })
         {
             if self.find.is_some() && ui::Find::had_focus(ctx) {
-                self.find = None;
+                self.close_find();
                 self.focus_editor = true;
             }
             return true;
         }
-        // The search field of the cheatsheets leaves the keys that switch and
-        // close them.
+        // O campo de busca das folhas deixa passar as teclas que trocam e fecham as
+        // folhas.
         let is_in_sheet = matches!(
             self.info,
             Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
         );
         if self.field_focused(ctx) && !is_in_sheet {
-            // egui installs the arrow lock one pass after focus is acquired.
-            // Cancel spatial focus movement on that first keystroke as well.
+            // O egui prende as setas um quadro depois de receber o foco. Cancela o
+            // movimento de foco também nessa primeira tecla.
             if ctx.input(|i| {
                 [
                     Key::ArrowLeft,
@@ -769,7 +899,7 @@ impl Texterm {
             self.focus_editor = false;
         }
         if self.pending.is_none() && self.global_toggles(ctx, false) {
-            // A closed modal hands focus back on the next frame.
+            // Uma janela que fecha devolve o foco no quadro seguinte.
             return true;
         }
         if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
@@ -794,13 +924,13 @@ impl Texterm {
         if (self.focus_editor
             || ctx.memory(|m| m.focused().is_none()) && !self.menu_open && self.find.is_none())
             && self.pending.is_none()
-            && !self.hints
+            && !self.home.is_some()
             && self.notices.is_none()
         {
             ctx.memory_mut(|memory| memory.request_focus(id));
             self.focus_editor = false;
         }
-        if self.pending.is_some() || self.hints || self.notices.is_some() {
+        if self.pending.is_some() || self.home.is_some() || self.notices.is_some() {
             return true;
         }
         if self.menu_open {
@@ -841,7 +971,7 @@ impl Texterm {
             });
         }
         if focused && ctx.input(|i| i.key_pressed(Key::Tab)) {
-            // Tab belongs to editor indentation, completions, and snippet fields.
+            // O Tab é do recuo, do completar e das paradas de snippet.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         self.vim.page_rows =
@@ -866,8 +996,8 @@ impl Texterm {
         });
     }
 
-    /// Handles one event and tells whether it was used. `Break` leaves the
-    /// remaining events to the dialog that this one opened.
+    /// Trata um evento e diz se foi usado. `Break` deixa os seguintes para a janela que
+    /// este abriu.
     fn handle_event(
         &mut self,
         event: &Event,
@@ -876,8 +1006,8 @@ impl Texterm {
         pdf_focused: bool,
     ) -> ControlFlow<bool, bool> {
         let mut consumed = false;
-        // Text selected in the log or in a message: egui copies it by itself.
-        // Going back to typing forgets that selection.
+        // O texto selecionado no registro ou em uma mensagem o egui copia sozinho.
+        // Voltar a digitar esquece essa seleção.
         let labels = ctx.plugin::<egui::text_selection::LabelSelectionState>();
         let mut labels = labels.lock();
         if labels.has_selection() {
@@ -919,7 +1049,11 @@ impl Texterm {
             return Continue(consumed);
         }
         let vim = self.config.editor_mode == "vim";
-        let shortcut = self.shortcut(event);
+        // Com o menu de sugestões aberto, Ctrl+N e Ctrl+P andam nele.
+        let is_menu_key = self.completion.is_some()
+            && matches!(event, Event::Key { key: Key::N | Key::P, modifiers, .. }
+                if modifiers.ctrl && !modifiers.shift && !modifiers.alt);
+        let shortcut = self.shortcut(event).filter(|_| !is_menu_key);
         if focused && matches!(shortcut, Some(Action::InlineTrigger | Action::InlineAccept)) {
             if self.inline_ready(ctx)
                 && let Some(copilot) = &mut self.copilot
@@ -942,7 +1076,7 @@ impl Texterm {
             && let Some(copilot) = &mut self.copilot
             && copilot.is_showing(&self.buffers[self.active])
         {
-            // As in other editors: Tab takes it all, Ctrl+Right a word.
+            // Como em outros editores: Tab aceita tudo; Ctrl+Direita, uma palavra.
             let buffer = &mut self.buffers[self.active];
             let is_used = match key {
                 Key::Tab => modifiers.is_none() && copilot.accept(buffer),
@@ -953,7 +1087,7 @@ impl Texterm {
                 return Continue(true);
             }
         }
-        // Whatever else is typed ends it. Moving away only hides it.
+        // Qualquer outra coisa digitada a encerra. Sair do lugar só a esconde.
         let ends = match event {
             Event::Text(text) => !self.copilot.as_ref().is_some_and(|c| c.expects(text)),
             Event::Key { key, pressed, .. } => *key == Key::Escape && *pressed,
@@ -965,7 +1099,9 @@ impl Texterm {
             copilot.dismiss();
         }
         if let Some(action) = shortcut
-            && (!action.formatting() || focused && (!vim || self.vim.allows_formatting()))
+            && (!action.formatting() || focused && (!vim || self.vim.allows_formatting())
+                // Comentar e recuar valem também no modo Normal do Vim.
+                || focused && matches!(action, Action::Comment | Action::SmartIndent))
             && (focused
                 || !matches!(
                     action,
@@ -978,6 +1114,9 @@ impl Texterm {
                         | Action::MoveDown
                         | Action::DuplicateLine
                         | Action::DeleteLine
+                        | Action::SelectLine
+                        | Action::Indent(_)
+                        | Action::Complete
                         | Action::PasteImage
                 ))
         {
@@ -1015,7 +1154,7 @@ impl Texterm {
                 }
             )
         {
-            self.find = None;
+            self.close_find();
             self.focus_editor = true;
             return Continue(true);
         }
@@ -1112,7 +1251,7 @@ impl Texterm {
         }
         let inserting = !vim || self.vim.mode == VimMode::Insert;
         if inserting
-            && (self.config.snippets_enabled || self.tabstops.is_some())
+            && (self.config.has(Module::Snippets) || self.tabstops.is_some())
             && self.active().kind == BufferKind::Document
             && let Event::Key {
                 key: Key::Tab,
@@ -1148,7 +1287,8 @@ impl Texterm {
             &mut self.tabstops,
         ) {
             Outcome::Ignored => {
-                // Native text input is handled here so the widget only manages pointer selection.
+                // O texto do sistema é tratado aqui; o widget cuida só da seleção com o
+                // ponteiro.
                 consumed = matches!(
                     event,
                     Event::Key { .. }
@@ -1163,7 +1303,7 @@ impl Texterm {
                 consumed = true;
                 self.reveal_cursor = true;
                 if inserting
-                    && self.config.snippets_enabled
+                    && self.config.has(Module::Autocomplete)
                     && matches!(
                         event,
                         Event::Text(_)
@@ -1235,7 +1375,7 @@ impl Texterm {
             }
             return true;
         }
-        if !self.config.snippets_enabled {
+        if !self.config.has(Module::Snippets) {
             return false;
         }
         let Some(stops) = self.snippets.expand(buffer, false) else {
@@ -1255,7 +1395,8 @@ impl Texterm {
                 return;
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
-            // The receiver fences cleanup. A newer save still owns its deadline.
+            // Quem recebe protege a limpeza. Um salvamento mais novo ainda é dono do
+            // seu prazo.
             self.build_status = Some("■ cancel".into());
             self.compiler_issues.clear();
             ctx.request_repaint();

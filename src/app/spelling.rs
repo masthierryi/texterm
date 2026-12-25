@@ -1,8 +1,15 @@
-//! Spell check of the open document, and the menu of the right button.
+//! A revisão do documento aberto, ortografia e gramática, e o menu do botão
+//! direito.
+//!
+//! Ideia central: nada roda enquanto se digita. Uma pausa depois da última
+//! tecla, o texto (um `Rope`, que se copia de graça) vai para outra thread e
+//! volta como trechos. Até lá, os trechos antigos andam com cada edição. Com
+//! os dois módulos dormindo não há dicionário na memória nem thread.
 use super::*;
 use crate::{
+    grammar::{self, Mistake},
     integrations::background,
-    spelling::{Speller, decode},
+    spelling::{Speller, decode, prose},
 };
 use ropey::Rope;
 use std::{
@@ -11,46 +18,71 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Typing goes on this long before the text is checked again.
+/// Digita-se por este tempo antes de o texto ser conferido de novo.
 const PAUSE: Duration = Duration::from_millis(400);
+
+/// O que uma revisão achou, em caracteres do texto.
+#[derive(Default)]
+pub(super) struct Found {
+    pub words: Vec<Range<usize>>,
+    pub mistakes: Vec<Mistake>,
+}
+
+/// O que está sob o último clique do botão direito.
+pub(super) struct Clicked {
+    range: Range<usize>,
+    proposals: Vec<String>,
+    /// A palavra que pode entrar no dicionário, ou o motivo da gramática.
+    word: Option<String>,
+    why: &'static str,
+}
 
 #[derive(Default)]
 pub(super) struct Spelling {
-    /// The languages of `speller`.
+    /// Os idiomas de `speller`.
     languages: Vec<String>,
     speller: Option<Arc<Speller>>,
     loading: Option<Receiver<Arc<Speller>>>,
-    /// The text last seen, and its wrong words, moved along with each edit.
+    /// O texto visto por último e as palavras erradas dele, levadas junto com cada
+    /// edição.
     text: Option<Rope>,
-    pub wrong: Vec<Range<usize>>,
+    pub found: Found,
+    /// O que estava ligado na última revisão.
+    checks: (bool, bool),
     checked: Option<Rope>,
-    checking: Option<Receiver<(Rope, Vec<Range<usize>>)>>,
+    checking: Option<Receiver<(Rope, Found)>>,
     due: Option<Instant>,
-    /// The word under the last right click and its corrections.
-    pub clicked: Option<(Range<usize>, String, Vec<String>)>,
+    pub clicked: Option<Clicked>,
 }
 
 impl Spelling {
-    /// Reads the dictionaries again, after a download for example.
+    /// Lê os dicionários de novo, por exemplo depois de baixar um.
     pub fn reload(&mut self) {
         *self = Self::default();
     }
 
     pub fn update(&mut self, ctx: &Context, config: &Config, buffer: &DocumentBuffer) {
-        // Logs and data files are not prose.
+        // Registros e arquivos de dados não são texto corrido.
         let is_prose = buffer.kind == BufferKind::Document
             && buffer
                 .path
                 .as_deref()
                 .is_none_or(|p| crate::project::tex(p) || Format::of(p).is_prose());
-        if !config.spell_check || !is_prose {
+        let has_words = config.has(Module::Spelling) && config.spell_check;
+        let has_grammar = config.has(Module::Grammar) && config.grammar_check;
+        if !(has_words || has_grammar) || !is_prose {
             if self.text.take().is_some() {
-                self.wrong.clear();
+                self.found = Found::default();
                 self.checked = None;
             }
             return;
         }
-        if self.loading.is_none()
+        if self.checks != (has_words, has_grammar) {
+            self.checks = (has_words, has_grammar);
+            self.checked = None;
+        }
+        if has_words
+            && self.loading.is_none()
             && (self.speller.is_none() || self.languages != config.spell_languages)
         {
             self.languages = config.spell_languages.clone();
@@ -64,9 +96,10 @@ impl Spelling {
             self.speller = Some(speller);
             self.checked = None;
         }
-        let Some(speller) = self.speller.clone().filter(|s| !s.is_empty()) else {
+        let speller = self.speller.clone().filter(|s| has_words && !s.is_empty());
+        if speller.is_none() && !has_grammar {
             return;
-        };
+        }
         let rope = buffer.rope();
         if self.text.as_ref().is_none_or(|old| !old.is_instance(rope)) {
             let old = self.text.replace(rope.clone());
@@ -74,14 +107,14 @@ impl Spelling {
             let is_edit = grown.is_some_and(|grown| grown.abs() < 200);
             match grown {
                 Some(grown) if is_edit => self.shift(buffer.cursor, grown),
-                _ => self.wrong.clear(),
+                _ => self.found = Found::default(),
             }
             self.due = Some(Instant::now() + if is_edit { PAUSE } else { Duration::ZERO });
         }
-        if let Some((text, wrong)) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((text, found)) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.checking = None;
             if text.is_instance(rope) {
-                self.wrong = wrong;
+                self.found = found;
                 self.checked = Some(text);
             }
         }
@@ -101,16 +134,23 @@ impl Spelling {
         }
         let text = rope.clone();
         let format = buffer.format();
+        let languages = config.spell_languages.clone();
         self.checking = Some(background(ctx, move || {
-            let wrong = speller.check(&text.to_string(), format);
-            (text, wrong)
+            let source = text.to_string();
+            let words = speller.map_or_else(Vec::new, |speller| speller.check(&source, format));
+            let mut mistakes = Vec::new();
+            if has_grammar {
+                let (chars, prose) = prose(&source, format);
+                mistakes = grammar::check(&chars, &prose, &languages);
+            }
+            (text, Found { words, mistakes })
         }));
     }
 
-    /// Follows an edit that ended at the cursor until the next check.
+    /// Segue uma edição que terminou no cursor até a próxima conferência.
     fn shift(&mut self, cursor: usize, grown: isize) {
         let start = cursor.saturating_sub(grown.max(0) as usize);
-        self.wrong.retain_mut(|range| {
+        let follow = |range: &mut Range<usize>| {
             if range.end < start {
                 return true;
             }
@@ -120,20 +160,35 @@ impl Spelling {
             range.start = range.start.saturating_add_signed(grown);
             range.end = range.end.saturating_add_signed(grown);
             range.start >= cursor
-        });
+        };
+        self.found.words.retain_mut(follow);
+        self.found.mistakes.retain_mut(|m| follow(&mut m.chars));
     }
 
+    /// Guarda o que há sob o clique. A ortografia vem antes: sem a palavra
+    /// certa, a frase não se lê.
     fn click(&mut self, buffer: &DocumentBuffer, position: usize) {
-        self.clicked = self.speller.as_ref().and_then(|speller| {
-            let range = self
-                .wrong
-                .iter()
-                .find(|r| r.start <= position && position <= r.end)?;
-            let range = range.start..range.end.min(buffer.len());
+        let is_here = |r: &Range<usize>| r.start <= position && position <= r.end;
+        let fit = |r: &Range<usize>| r.start.min(buffer.len())..r.end.min(buffer.len());
+        let word = self.speller.as_ref().and_then(|speller| {
+            let range = fit(self.found.words.iter().find(|r| is_here(r))?);
             let chars: Vec<char> = buffer.rope().slice(range.clone()).chars().collect();
             let word = decode(&chars);
-            let suggestions = speller.suggest(&word);
-            Some((range, word, suggestions))
+            Some(Clicked {
+                range,
+                proposals: speller.suggest(&word),
+                word: Some(word),
+                why: "",
+            })
+        });
+        self.clicked = word.or_else(|| {
+            let mistake = self.found.mistakes.iter().find(|m| is_here(&m.chars))?;
+            Some(Clicked {
+                range: fit(&mistake.chars),
+                proposals: vec![mistake.proposal.clone()],
+                word: None,
+                why: mistake.why,
+            })
         });
     }
 
@@ -154,7 +209,7 @@ pub(super) enum EditorMenu {
     All,
 }
 
-/// The menu of the right button. Returns what was chosen.
+/// O menu do botão direito. Devolve o que foi escolhido.
 pub(super) fn editor_menu(
     response: &egui::Response,
     spelling: &mut Spelling,
@@ -181,20 +236,26 @@ pub(super) fn editor_menu(
         let words = spelling
             .clicked
             .iter()
-            .flat_map(|(_, _, words)| words.iter().map(String::as_str));
+            .flat_map(|clicked| clicked.proposals.iter().map(String::as_str));
         popup_width(ui, &words.chain(fixed).collect::<Vec<_>>());
         let keys = row_width(ui, tr("Select all"), "Ctrl+A");
         ui.set_min_width(keys.max(ui.min_size().x));
-        if let Some((range, word, suggestions)) = &spelling.clicked {
-            for suggestion in suggestions {
-                if item(ui, suggestion).clicked() {
-                    chosen = Some(EditorMenu::Replace(range.clone(), suggestion.clone()));
+        if let Some(clicked) = &spelling.clicked {
+            if !clicked.why.is_empty() {
+                ui.weak(tr(clicked.why));
+            }
+            for proposal in &clicked.proposals {
+                if item(ui, proposal).clicked() {
+                    let range = clicked.range.clone();
+                    chosen = Some(EditorMenu::Replace(range, proposal.clone()));
                 }
             }
-            if suggestions.is_empty() {
+            if clicked.proposals.is_empty() {
                 ui.weak(tr("No suggestions"));
             }
-            if item(ui, "Add to dictionary").clicked() {
+            if let Some(word) = &clicked.word
+                && item(ui, "Add to dictionary").clicked()
+            {
                 chosen = Some(EditorMenu::Learn(word.clone()));
             }
             divider(ui);
@@ -226,11 +287,11 @@ pub(super) fn editor_menu(
     chosen
 }
 
-/// Dotted lines under the wrong words on screen.
-pub(super) fn paint_wrong(
+/// Linhas pontilhadas sob os trechos que estão na tela.
+pub(super) fn paint_wrong<'a>(
     painter: &egui::Painter,
     output: &egui::text_edit::TextEditOutput,
-    words: &[Range<usize>],
+    words: impl Iterator<Item = &'a Range<usize>>,
     visible: impl Fn(usize) -> Option<usize>,
     color: egui::Color32,
 ) {
@@ -297,16 +358,19 @@ impl Texterm {
 #[test]
 fn wrong_words_move_with_the_text_until_the_next_check() {
     let mut spelling = Spelling {
-        wrong: vec![2..5, 10..14, 20..24],
+        found: Found {
+            words: vec![2..5, 10..14, 20..24],
+            ..Default::default()
+        },
         ..Default::default()
     };
-    // Three characters typed at 8.
+    // Três caracteres digitados em 8.
     spelling.shift(11, 3);
-    assert_eq!(spelling.wrong, [2..5, 13..17, 23..27]);
-    // Typing inside a word forgets it.
+    assert_eq!(spelling.found.words, [2..5, 13..17, 23..27]);
+    // Digitar dentro de uma palavra a esquece.
     spelling.shift(15, 1);
-    assert_eq!(spelling.wrong, [2..5, 24..28]);
-    // Two characters deleted before the last one.
+    assert_eq!(spelling.found.words, [2..5, 24..28]);
+    // Dois caracteres apagados antes do último.
     spelling.shift(20, -2);
-    assert_eq!(spelling.wrong, [2..5, 22..26]);
+    assert_eq!(spelling.found.words, [2..5, 22..26]);
 }

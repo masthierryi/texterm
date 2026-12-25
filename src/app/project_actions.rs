@@ -1,14 +1,22 @@
-//! Opening and changing project folders.
+//! Abrir uma pasta e mudar os arquivos dela.
+//!
+//! Ideia central: a árvore pede e aqui se cumpre, cuidando do que está aberto: renomear
+//! um arquivo leva junto a aba, e apagar pergunta pelo que não foi salvo. Em uma sessão,
+//! o mesmo pedido vai para quem hospeda. Entra: um `Request`. Sai: a pasta mudada.
 use super::*;
 
 impl Texterm {
-    /// Goes where the finder pointed.
+    /// Vai para onde a busca apontou.
     pub(super) fn go_to(&mut self, goal: ui::finder::Goal, ctx: &Context) {
         use ui::finder::Goal;
         match goal {
             Goal::File(path) => self.project_request(Request::Open(path)),
             Goal::Command(action) => self.action(action, ctx),
             Goal::ChooseFolder => self.choose_folder(),
+            Goal::Setting(name) => {
+                self.action(Action::Settings, ctx);
+                ui::settings_modal::look_for(ctx, &name);
+            }
             Goal::Line(path, line) => {
                 if path.is_none_or(|path| self.open_project_file(path)) {
                     let rope = self.active().rope();
@@ -19,7 +27,7 @@ impl Texterm {
         }
     }
 
-    /// Shows a position of the current document and gives it the keyboard.
+    /// Mostra uma posição do documento atual e lhe dá o teclado.
     pub(super) fn jump_to(&mut self, position: usize, ctx: &Context) {
         self.buffers[self.active].reveal_position(position);
         self.reveal_cursor = true;
@@ -66,12 +74,20 @@ impl Texterm {
                 self.project.global(&mut self.config);
                 self.project = project;
                 if guest || isolated {
-                    self.config.collab_enabled = true;
+                    self.config.modules.set(Module::Collab, true);
                 }
                 self.history.reset_project();
                 self.version_label = None;
                 self.versions = None;
                 self.diffs = Default::default();
+                if let Some(root) = &self.project.project_root
+                    && !guest
+                    && !isolated
+                    && self.config.remember_project_state
+                    && let Err(error) = crate::recent::add(root)
+                {
+                    self.build_status = Some(error.to_string());
+                }
                 if let Err(e) = self.project.restore(&mut self.config) {
                     self.notices = Some(message(
                         &self.strings.project_error,
@@ -82,7 +98,7 @@ impl Texterm {
                 if self.config.inline_preview {
                     self.show_pdf = false;
                 }
-                self.pdf = self.loaded.pdf.then(PdfView::default);
+                self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                 self.compiler_issues.clear();
                 if let Some(main) = self.project.main_tex.clone().or_else(|| {
                     self.project
@@ -195,7 +211,7 @@ impl Texterm {
             }
             Request::Open(path) => {
                 self.collaboration.request_asset(&path);
-                if ui::tabs::supported(&path) && !self.loaded.pdf {
+                if ui::tabs::supported(&path) && !self.config.has(Module::Pdf) {
                     self.notices = Some(self.strings.module_disabled.clone());
                 } else if ui::tabs::supported(&path) {
                     let compiled = self.compiled_tab();
@@ -276,7 +292,7 @@ impl Texterm {
                                 }
                             }
                             self.compiler_issues.clear();
-                            self.pdf = self.loaded.pdf.then(PdfView::default);
+                            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                             self.switch(0);
                         }
                         if let Err(e) = self.project.refresh() {
@@ -318,7 +334,7 @@ impl Texterm {
     }
 
     pub(super) fn can_save_version(&self) -> bool {
-        self.config.history_enabled
+        self.config.has(Module::History)
             && self.project.project_root.is_some()
             && !self.collaboration.running()
     }

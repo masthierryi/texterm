@@ -1,6 +1,11 @@
-//! LF normalization and the offsets that map it back to the original text.
+//! Trabalha com um só fim de linha e devolve as posições no texto original.
+//!
+//! Ideia central: quem compara ou sincroniza texto quer `\n`; o arquivo pode ter
+//! `\r\n`, e misturados. Troca-se na entrada e guarda-se onde cada `\r` estava,
+//! em vez de ensinar dois fins de linha a cada módulo. Entra: o texto do arquivo.
+//! Sai: o texto com `\n` e um `OffsetMap` entre os dois.
 
-/// Editor char offset of each boundary in the normalized text.
+/// A posição no editor de cada fronteira do texto normalizado.
 #[derive(Debug)]
 pub struct OffsetMap {
     boundaries: Vec<usize>,
@@ -33,7 +38,7 @@ impl LineEnding {
     }
 }
 
-/// Convert a fragment without treating an embedded U+FEFF as a file signature.
+/// Converte um pedaço sem tomar um U+FEFF do meio por assinatura de arquivo.
 pub fn fragment_lf(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\r') {
         text.replace("\r\n", "\n").replace('\r', "\n").into()
@@ -62,12 +67,12 @@ pub fn normalize_source_lf(raw: &str) -> (String, OffsetMap) {
 }
 
 impl OffsetMap {
-    /// The editor rope can retain the on-disk BOM and CRLF.
+    /// O texto do editor pode manter o BOM e o CRLF do disco.
     pub fn to_editor_char_offset(&self, source: usize) -> Option<usize> {
         self.boundaries.get(source).copied()
     }
 
-    /// Snap the interior of CRLF to the preceding boundary, and the BOM to zero.
+    /// O meio de um CRLF vai para a fronteira anterior, e o BOM para zero.
     pub fn from_editor_char_offset(&self, editor: usize) -> Option<usize> {
         if editor > *self.boundaries.last()? {
             return None;

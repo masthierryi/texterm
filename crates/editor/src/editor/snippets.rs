@@ -1,13 +1,19 @@
+//! Liga as teclas aos snippets.
+//!
+//! Ideia central: o Tab expande, anda pelas paradas ou recua o texto, nessa ordem, e
+//! um evento do sistema pode trazer várias letras: cada uma é tratada sozinha, para o
+//! snippet que se abre pelo meio funcionar. Entra: a tecla. Sai: se ela foi usada.
 use super::{
     buffer::DocumentBuffer,
     keymap::{KeyHandler, Outcome},
 };
+use crate::modules::Module;
 pub use crate::snippets::engine::Tabstops;
 use crate::{config::Config, format::Format, snippets::store::SnippetStore};
 use egui::Event;
 
-// A platform text event can contain several keystrokes, including a Vim
-// transition into Insert. Only user input passes through the trigger matcher.
+// Um evento de texto do sistema pode trazer várias teclas, também a que passa o Vim
+// para a inserção. Só o que a pessoa digitou passa pelos gatilhos.
 pub fn handle(
     handler: &mut dyn KeyHandler,
     event: &Event,
@@ -16,12 +22,12 @@ pub fn handle(
     store: &SnippetStore,
     session: &mut Option<Tabstops>,
 ) -> Outcome {
-    if b.format() == Format::Plain || (!c.snippets_enabled && session.is_none()) {
+    if b.format() == Format::Plain || (!c.has(Module::Snippets) && session.is_none()) {
         return handler.handle(event, b, c);
     }
     if let Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) = event
         && text.chars().nth(1).is_some()
-        && c.snippets_enabled
+        && c.has(Module::Snippets)
     {
         let mut outcome = Outcome::Handled;
         for ch in text.chars() {
@@ -53,7 +59,7 @@ fn handle_one(
     if !handler.inserting() {
         *session = None;
     } else if inserting && matches!(result, Outcome::Handled | Outcome::Copy(_)) {
-        let automatic = c.snippets_enabled
+        let automatic = c.has(Module::Snippets)
             && matches!(
                 event,
                 Event::Text(_) | Event::Ime(egui::ImeEvent::Commit(_))
@@ -70,7 +76,7 @@ mod tests {
 
     #[test]
     fn a_command_being_typed_is_not_a_snippet() {
-        let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
+        let snippets = SnippetStore::shipped();
         for (text, expands) in [("ç\nsec", true), ("ç\n\\sec", false), ("$a\\sq", false)] {
             let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
             buffer.move_to(buffer.len(), false);
@@ -84,7 +90,7 @@ mod tests {
 
     #[test]
     fn expanded_tabstops_follow_edits_in_crlf_documents() {
-        let snippets = SnippetStore::parse(crate::snippets::store::DEFAULT);
+        let snippets = SnippetStore::shipped();
         let mut buffer = DocumentBuffer::new(None, BufferKind::Document, "Text\r\n  sec");
         buffer.move_to(buffer.len(), false);
         let mut stops = snippets.expand(&mut buffer, false).unwrap();

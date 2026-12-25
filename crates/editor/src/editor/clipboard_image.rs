@@ -1,3 +1,8 @@
+//! Grava no projeto a imagem que está na área de transferência.
+//!
+//! Ideia central: a pasta de figuras é a escolhida e nunca sai do projeto, nem por um
+//! link; se já existe um arquivo com o nome, pergunta-se em vez de trocar. Entra: os
+//! pontos da imagem. Sai: um PNG e o seu caminho, para a figura no texto.
 use crate::{
     config::Config, editor::buffer::DocumentBuffer, i18n::Strings, snippets::engine::Figure,
 };

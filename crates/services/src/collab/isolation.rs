@@ -1,4 +1,11 @@
-//! Persistent, host-only working trees. No peer can select an original path.
+//! Hospedar a partir de uma cópia, quando a pasta original é sincronizada.
+//!
+//! O OneDrive e a sessão escrevendo no mesmo arquivo não acabam bem. Ideia central: a
+//! sessão trabalha em uma cópia que guarda o resumo de cada arquivo no começo; no fim,
+//! o que só mudou de um lado volta sozinho e o que mudou nos dois é perguntado. Nenhum
+//! participante escolhe o caminho da pasta original.
+//!
+//! Entra: o projeto. Sai: a cópia e, depois, a junção.
 use super::boundary::{self, Boundary};
 use crate::{
     files::{
@@ -108,7 +115,7 @@ pub struct Preflight {
     skipped: Vec<(u64, String)>,
 }
 
-/// Keeps the largest ones.
+/// Mantém os maiores.
 fn keep(files: &mut Vec<(u64, String)>, limit: usize, bytes: u64, name: String) {
     files.push((bytes, name));
     files.sort_unstable_by(|a, b| b.cmp(a));
@@ -116,7 +123,7 @@ fn keep(files: &mut Vec<(u64, String)>, limit: usize, bytes: u64, name: String) 
 }
 
 impl Preflight {
-    /// One line for each thing to know, with the files as a list.
+    /// Uma linha para cada coisa a saber, com os arquivos em lista.
     pub fn summary(&self) -> String {
         let item = |text: &str| format!("  • {text}");
         let files = |files: &[(u64, String)]| {
@@ -156,7 +163,8 @@ impl Preflight {
 
 #[derive(Serialize, Deserialize)]
 struct Baseline {
-    // Older session manifests have only hashes and use a two-way review.
+    // Os manifestos de sessões antigas só têm resumos e usam a comparação de dois
+    // lados.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     sha256: String,
@@ -193,7 +201,7 @@ struct Manifest {
     original: PathBuf,
     data: PathBuf,
     rc: bool,
-    // Portable root-relative paths, including all binary assets.
+    // Caminhos portáteis a partir da raiz, com todos os arquivos binários.
     files: BTreeMap<String, Baseline>,
     #[serde(default)]
     resolved: BTreeMap<String, (Option<String>, Option<String>)>,
@@ -210,8 +218,8 @@ fn scan(boundary: &Boundary) -> io::Result<Files> {
     Ok(files)
 }
 
-/// Writes the files and waits until the disk has them, several at a time: one
-/// by one, a folder with thousands of files takes as many disk flushes.
+/// Grava os arquivos e espera o disco tê-los, vários ao mesmo tempo: um a um, uma pasta
+/// com milhares deles custa o mesmo número de esperas.
 fn write_all(root: &Path, files: &Files) -> io::Result<()> {
     let files: Vec<_> = files.iter().collect();
     let write = |(name, bytes): &(&String, &Vec<u8>)| {
@@ -231,7 +239,7 @@ fn write_all(root: &Path, files: &Files) -> io::Result<()> {
     })
 }
 
-/// The caller owns the original lease through approval, publication and serve.
+/// Quem chama tem a trava do original desde a aprovação até o fim da sessão.
 pub fn prepare(
     original: &Path,
     data: &Path,
@@ -264,8 +272,8 @@ pub fn prepare(
     let mut read = 0;
     for path in paths {
         let name = boundary::portable(&path)?;
-        // With oversized assets, still diagnose source references within
-        // the normal bounded read budget. Never load the oversized files.
+        // Com arquivos grandes demais, ainda examina as referências das fontes dentro
+        // do limite de leitura de sempre. Os grandes nunca são carregados.
         if report.blocked
             && (!crate::project::tex(&path)
                 || boundary::check_size(source.file(&path)?.metadata()?.len(), read).is_err())
@@ -289,8 +297,8 @@ pub fn prepare(
     if !confirm(&report)? {
         return Ok(None);
     }
-    // Publish a complete directory in one rename. A crash during copying
-    // cannot turn a half-copied tree into a set of session deletions.
+    // Publica a pasta completa em uma troca de nome. Uma queda durante a cópia não pode
+    // transformar meia árvore em um monte de exclusões.
     let stage = tempfile::tempdir_in(base)?;
     let mut manifest = Manifest {
         original: original.to_owned(),
@@ -328,7 +336,7 @@ fn load(dir: &Path) -> io::Result<Manifest> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let m: Manifest =
-        // In one read: byte by byte, a large project took half a minute.
+        // De uma leitura só: byte a byte, um projeto grande levava meio minuto.
         serde_json::from_slice(&fs::read(confined_path(dir, Path::new(MANIFEST))?)?)?;
     if !m.original.is_absolute()
         || workspace(&m.original)? != dir
@@ -339,8 +347,8 @@ fn load(dir: &Path) -> io::Result<Manifest> {
     Ok(m)
 }
 
-// Discovery must never briefly take a writer lease from a save or a merge.
-// This separate handle lives only as long as the host, including on a crash.
+// Procurar nunca pode tomar, nem por um instante, a trava de quem salva ou junta. Esta
+// outra só vive enquanto o anfitrião vive, também em uma queda.
 fn activity_path(dir: &Path) -> io::Result<PathBuf> {
     let name = dir.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     Ok(crate::files::folders::collaboration_dir()?
@@ -399,8 +407,8 @@ pub enum Resolution {
 }
 use std::sync::Arc;
 
-/// Freeze exactly the revisions compared by the worker. The UI must not
-/// reopen a path which may already refer to a different cloud revision.
+/// Congela exatamente as revisões comparadas. A tela não pode reabrir um caminho que
+/// talvez já seja outra revisão da nuvem.
 #[derive(Clone, PartialEq)]
 pub struct Conflict {
     pub name: String,
@@ -560,15 +568,16 @@ fn install(
     })
 }
 
-/// Match decisions against both digests so an edit made while the dialog is
-/// open invalidates approval. Clean files may be committed independently.
+/// As escolhas são conferidas contra os dois resumos, e uma edição feita com a janela
+/// aberta anula a aprovação. Os arquivos sem conflito podem ser gravados à parte.
 pub fn merge(dir: &Path, choices: &Decisions) -> io::Result<Vec<Conflict>> {
     Ok(merge_report(dir, choices)?.conflicts)
 }
 
 pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> {
     let mut m = load(dir)?;
-    // On Windows another process's file locks can outlive its exit briefly.
+    // No Windows, as travas de outro processo podem durar um instante depois do fim
+    // dele.
     let acquire = |path: &Path| {
         let start = std::time::Instant::now();
         loop {
@@ -602,7 +611,7 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        // Most files did not change: telling so needs no digest.
+        // A maioria dos arquivos não mudou, e saber isso não precisa de resumo.
         if disk.is_some() && session.get(name) == disk.as_ref() {
             continue;
         }
@@ -660,8 +669,8 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
                     manual = Some(text.as_bytes().to_vec());
                 }
                 None => {
-                    // Include frozen original revisions in the same memory
-                    // budget as backups, even for unresolved conflicts.
+                    // As revisões originais congeladas entram no mesmo limite de memória dos
+                    // backups, mesmo em conflitos não resolvidos.
                     size += disk.as_ref().map_or(0, |bytes| bytes.len() as u64);
                     conflicts.push(conflict);
                     continue;
@@ -742,8 +751,8 @@ fn retire(dir: &Path, discard: bool) -> io::Result<()> {
     if discard {
         fs::remove_dir_all(dir)
     } else {
-        // Preserve untracked files (including generated PDFs) and the exact
-        // session versions, even when the user chose the originals.
+        // Guarda os arquivos não acompanhados (inclusive os PDFs gerados) e as versões
+        // exatas da sessão, mesmo que a escolha tenha sido o original.
         let archive = local.join("session-archive");
         fs::create_dir_all(&archive)?;
         fs::rename(dir, archive.join(yrs::uuid_v4().to_string()))

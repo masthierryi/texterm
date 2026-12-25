@@ -1,4 +1,11 @@
-//! Both revisions use zero-based lines and document-wide LF scalar offsets.
+//! Leva uma posição de uma versão do texto para outra.
+//!
+//! O PDF é de alguns segundos atrás; o texto já andou. Ideia central: comparam-se as
+//! duas versões e a posição segue o trecho em que está. Uma palavra que não existe no
+//! outro lado não tem par, e isso é dito; nunca se procura outra igual. Linhas contam
+//! de zero e posições são em caracteres, com `\n`.
+//!
+//! Entra: as duas versões e um lugar. Sai: o lugar na outra, ou nada.
 use crate::files::sha256_hex;
 use crate::line_endings::normalize_source_lf;
 use ropey::Rope;
@@ -12,8 +19,8 @@ pub struct Snapshot {
     sha256: String,
 }
 
-/// A source sequence is scoped to the host session. Snapshots remain tied
-/// to the exact build even when edits arrive during the two downloads.
+/// Um número de sequência vale dentro da sessão de quem hospeda. As cópias continuam
+/// presas à compilação exata, ainda que cheguem edições entre as duas descidas.
 #[derive(Clone, Copy, Default)]
 pub struct GuestRevision {
     pub build_version: u64,
@@ -132,8 +139,8 @@ impl Remap {
     }
 
     fn translate(&self, from: usize, span: Range<usize>) -> Mapped {
-        // Right affinity at a start, left affinity at an exclusive end.
-        // An inserted word has no counterpart. Never search for another copy.
+        // No começo, prende-se à direita; no fim, que não se inclui, à esquerda. Uma
+        // palavra inserida não tem par, e nunca se procura outra cópia dela.
         let boundary = |pos: usize, end: bool| {
             let count = self.edits.partition_point(|pair| {
                 let a = &pair[from];

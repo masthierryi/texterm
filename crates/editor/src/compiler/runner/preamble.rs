@@ -1,3 +1,12 @@
+//! Guarda o preâmbulo já lido pelo TeX, para não lê-lo a cada compilação.
+//!
+//! Um preâmbulo com TikZ leva mais tempo que o texto. Ideia central: o próprio TeX
+//! sabe gravar o seu estado em um `.fmt`; grava-se depois do preâmbulo, e as próximas
+//! passadas começam dali. O difícil é o que não se pode gravar (fontes do sistema,
+//! funções Lua, números de objetos do PDF): isso fica para rodar na hora. Um formato
+//! que falha é marcado e a compilação segue sem ele.
+//!
+//! Entra: o documento e a pasta da compilação. Sai: o formato, ou nada.
 use super::*;
 use regex::Regex;
 use std::{
@@ -15,7 +24,7 @@ static PACKAGES: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 fn code(text: &str) -> String {
-    // Mask comments without changing byte offsets used to split the source.
+    // Cobre os comentários sem mudar as posições em bytes usadas para dividir a fonte.
     let mut result = String::with_capacity(text.len());
     let mut comment = false;
     let mut escaped = false;
@@ -84,7 +93,7 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<Inp
                 .as_str()
                 .trim()
                 .trim_matches('"');
-            // TeX creates an auxiliary file for each include, but no parent folders.
+            // O TeX cria um auxiliar para cada inclusão, mas não as pastas dele.
             if &c[1] == "include"
                 && let Some(parent) = Path::new(name).parent()
                 && !parent.as_os_str().is_empty()
@@ -139,7 +148,8 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
         static FONT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\\(?:set(?:main|sans|mono)font|directlua|latelua)\b").unwrap()
         });
-        // A format cannot restore Lua callbacks or PGF's PDF object numbers.
+        // Um formato não restaura funções do Lua nem os números de objetos do PDF do
+        // PGF.
         const RUNTIME_PACKAGES: &[&str] = &[
             "fontspec",
             "unicode-math",
@@ -164,11 +174,11 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     } else {
         end
     };
-    // biblatex expands resource names such as \jobname.bib when loaded.
-    // The dump job's name and PDF objects must never leak into the document.
+    // O biblatex expande nomes como \jobname.bib ao ser carregado. O nome e os objetos
+    // do trabalho que grava o formato nunca podem vazar para o documento.
     cut = package(&text[..cut], &["biblatex", "hyperref"]).unwrap_or(cut);
-    // Keep externalization and project inputs at runtime so a format never
-    // captures a figure job name or stale contents of an included preamble.
+    // A externalização e as entradas do projeto ficam para a hora de rodar, e o formato
+    // nunca guarda o nome de uma figura nem um preâmbulo incluído que já mudou.
     if tikz {
         cut = package(&text[..cut], &["tikz", "pgfplots"]).unwrap_or(cut);
     }
@@ -178,9 +188,9 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     Some(source.split_at(cut))
 }
 
-/// LuaLaTeX keeps its Unicode tables in bytecode and reads them only outside
-/// INITEX. Classes such as memoir and abntex2 need them while the format is
-/// made, so load them by hand and leave the bytecode for the next run.
+/// O LuaLaTeX guarda as tabelas de Unicode em bytecode e só as lê fora do INITEX.
+/// Classes como memoir e abntex2 precisam delas enquanto o formato é feito, então são
+/// carregadas à mão e o bytecode fica para a próxima vez.
 const LUA_TABLES: &str = r"\directlua{
   local token_name = '@expl@luadata@bytecode'
   local register = token.create(token_name).index
@@ -198,8 +208,9 @@ const LUA_TABLES: &str = r"\directlua{
 
 fn dump_input(head: &str, engine: &str) -> String {
     let mut input = if matches!(engine, "xelatex" | "lualatex") {
-        // XeTeX cannot dump native fonts and LuaTeX loses their shaping data.
-        // Preserve the class's baseline calculations and select fonts at runtime.
+        // O XeTeX não grava fontes do sistema, e o LuaTeX perde os dados de composição
+        // delas. Mantêm-se as contas de linha de base da classe e escolhem-se as fontes
+        // na hora.
         format!(
             "\\makeatletter\\let\\textermSelectFont\\selectfont\\def\\selectfont{{\\size@update}}\\makeatother\n{head}\n\\let\\selectfont\\textermSelectFont\n"
         )
@@ -207,8 +218,8 @@ fn dump_input(head: &str, engine: &str) -> String {
         format!("{head}\n")
     };
     if engine == "lualatex" {
-        // The kernel's Unicode lookup tables are already initialized when
-        // re-dumping LuaLaTeX. Serializing them a second time can fail.
+        // As tabelas de Unicode do núcleo já estão prontas ao gravar de novo o
+        // LuaLaTeX. Gravá-las uma segunda vez pode falhar.
         input.push_str(
             r#"\directlua{if luatexbase.in_callback("pre_dump","ltx.luadata") then luatexbase.remove_from_callback("pre_dump","ltx.luadata") end}"#,
         );
@@ -276,7 +287,7 @@ pub(super) fn prepare(
         if !path.is_file() {
             let input_path = tempfile::TempPath::try_from_path(path.with_extension("tex"))?;
             fs::write(&input_path, input)?;
-            // INITEX insists on a .fmt suffix, so dump into a private directory first.
+            // O INITEX exige o final .fmt; grava-se antes em uma pasta privada.
             let staging = tempfile::tempdir_in(&cache.directory)?;
             let mut dump = cache.clone();
             dump.directory = staging.path().to_owned();

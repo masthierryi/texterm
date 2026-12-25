@@ -1,18 +1,24 @@
-//! Where each pane goes in a frame, and what is painted behind them.
+//! Onde cada painel vai num quadro, e o que se pinta atrás deles.
+//!
+//! `workspace` percorre a lista de painéis à vista, da borda para o meio, e
+//! cada um tira a sua parte do espaço que sobrou (`Panes::dock`). O editor
+//! fica com o resto. A lista vem de `config.panels`; o que F1 a F4 escondem
+//! está em `self.hidden` e não toca na configuração.
 use super::*;
+use crate::panels::{Hide, Panel, Side};
 use egui::Color32;
 use ui::styles::PaneFrame;
 
-/// What the panes of one frame share while they are laid out.
+/// O que os painéis de um quadro dividem enquanto são dispostos.
 pub(super) struct Panes {
-    /// How the graphical style frames each pane.
+    /// Como o estilo gráfico emoldura cada painel.
     frame: Option<PaneFrame>,
-    /// Half of the space between two panes.
+    /// Metade do espaço entre dois painéis.
     gap: f32,
     row_height: f32,
     rects: Vec<(Rect, Color32)>,
     dividers: Vec<Divider>,
-    /// The PDF pages, which paint their own background.
+    /// As páginas do PDF, que pintam o próprio fundo.
     canvas: Rect,
 }
 
@@ -32,14 +38,14 @@ impl Panes {
     pub(super) fn is_framed(&self) -> bool {
         self.frame.is_some()
     }
-    /// The room of a pane alone in its window.
+    /// O espaço de um painel sozinho na janela dele.
     pub(super) fn inside(&self, mut area: Rect) -> Rect {
         let gap = 2. * self.gap;
         area.min.x += gap;
         area.max -= vec2(gap, gap);
         area
     }
-    /// The only pane of a window.
+    /// O único painel de uma janela.
     pub(super) fn place(&mut self, rect: Rect, canvas: Rect) {
         self.canvas = canvas;
         self.add(rect.expand(self.gap), false);
@@ -49,8 +55,37 @@ impl Panes {
         Margin::same(self.gap as i8)
     }
 
-    /// A framed pane that fills `rect` up to its margin. Tool windows have a
-    /// fill of their own.
+    /// Encosta um painel no seu lado do que sobrou, e registra a sua divisa.
+    fn dock<R>(
+        &mut self,
+        ui: &mut Ui,
+        split: Divider,
+        inner: Margin,
+        show: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        self.dividers.push(split);
+        let id = ("dock", split.pane);
+        let panel = match split.side {
+            Side::Left => egui::Panel::left(Id::new(id)),
+            Side::Right => egui::Panel::right(Id::new(id)),
+            Side::Top => egui::Panel::top(Id::new(id)),
+            Side::Bottom => egui::Panel::bottom(Id::new(id)),
+        };
+        let frame = UiFrame::new()
+            .inner_margin(inner)
+            .outer_margin(self.margin());
+        let docked = panel
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(split.size)
+            .frame(frame)
+            .show(ui, show);
+        self.add(docked.response.rect, split.pane != Panel::Pdf);
+        docked.inner
+    }
+
+    /// Um painel com moldura que ocupa `rect` até a margem. As janelas de ferramenta
+    /// têm um fundo próprio.
     fn add(&mut self, rect: Rect, is_tool: bool) {
         if let Some(frame) = self.frame {
             let fill = if is_tool { frame.panel } else { frame.fill };
@@ -58,9 +93,9 @@ impl Panes {
         }
     }
 
-    /// The rounded panes. The window behind them is cut away in rectangles, so
-    /// that a translucent pane is not twice as opaque: each corner gets back
-    /// the part outside the curve.
+    /// Os painéis de cantos redondos. A janela atrás deles é recortada em retângulos,
+    /// para um painel translúcido não ficar duas vezes opaco: cada canto recebe de
+    /// volta a parte de fora da curva.
     pub(super) fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
@@ -68,9 +103,10 @@ impl Panes {
         let radius = frame.radius as u8;
         let mut shapes = vec![];
         for &(mut rect, fill) in &self.rects {
-            let is_viewer = rect.intersects(self.canvas);
+            // Painéis encostados têm a borda em comum: o do PDF contém o meio dele.
+            let is_viewer = rect.contains(self.canvas.center());
             if is_viewer {
-                // The viewer paints the rest: only its tabs are left.
+                // O leitor pinta o resto: só ficam as abas.
                 rect.max.y = self.canvas.top();
             }
             if !rect.is_positive() {
@@ -89,22 +125,74 @@ impl Panes {
 }
 
 impl Texterm {
-    fn problems_open(&self) -> bool {
-        self.config.show_problems_panel && self.problems_before_status_hide.is_none()
+    /// Se F1 a F4 não o esconderam.
+    pub(super) fn sees(&self, panel: Panel) -> bool {
+        let sides = self.config.panels.sides(self.config.modules);
+        let own = sides.iter().find(|(own, _)| *own == panel);
+        let side = own.map_or_else(|| crate::panels::fixed_side(panel), |(_, side)| *side);
+        !self.hidden.iter().any(|hide| hide.covers(panel, side))
     }
 
-    /// Lays out and paints every pane.
+    /// F1 a F4: esconde, ou mostra de novo.
+    pub(super) fn toggle_hidden(&mut self, hide: Hide) {
+        match self.hidden.iter().position(|own| *own == hide) {
+            Some(at) => drop(self.hidden.remove(at)),
+            None => self.hidden.push(hide),
+        }
+        self.focus_editor = true;
+    }
+
+    /// Quem pede um painel quer vê-lo: tira o que o escondia. Diz se havia.
+    pub(super) fn reveal(&mut self, panel: Panel) -> bool {
+        let was_hidden = !self.sees(panel);
+        let own_side = crate::panels::fixed_side(panel);
+        let sides = self.config.panels.sides(self.config.modules);
+        let side = sides
+            .iter()
+            .find(|(own, _)| *own == panel)
+            .map_or(own_side, |(_, s)| *s);
+        self.hidden.retain(|hide| !hide.covers(panel, side));
+        was_hidden
+    }
+
+    /// Os ajustes como a tela os mostra: sem as barras escondidas.
+    pub(super) fn seen_config(&self) -> Config {
+        let mut config = self.settings.as_ref().unwrap_or(&self.config).clone();
+        config.show_status_bar &= self.sees(Panel::Status);
+        config.enable_viewer_tabs &= self.sees(Panel::Tabs);
+        // Sem a barra de cima, os botões da janela ficariam sobre o texto.
+        config.pin_window_controls &= self.sees(Panel::Menu);
+        config
+    }
+
+    /// Os painéis à vista, da borda para o meio.
+    pub(super) fn docks(&self) -> Vec<(Panel, Side)> {
+        let is_open = |panel| match panel {
+            Panel::Tree => self.config.show_project_tree,
+            Panel::Chat => self.chat.as_ref().is_some_and(|chat| chat.open),
+            Panel::Pdf => self.show_pdf && !self.config.pdf_window,
+            Panel::Strip => {
+                self.config.live_preview_strip
+                    && self.diffs.active.is_none()
+                    && self.active().kind == BufferKind::Document
+            }
+            _ => self.config.show_problems_panel,
+        };
+        let sides = self.config.panels.sides(self.config.modules).into_iter();
+        sides
+            .filter(|(panel, _)| is_open(*panel) && self.sees(*panel))
+            .collect()
+    }
+
+    /// Dispõe e pinta todos os painéis.
     pub(super) fn workspace(&mut self, ui: &mut Ui, ctx: &Context, show_menu: bool) {
         let background =
             ui::styles::backdrop::pane_base(self.settings.as_ref().unwrap_or(&self.config));
         let style = ui::styles::active(&self.config);
-        let cards = style.layout() == ui::styles::PanelLayout::FloatingCards;
-        // Thick borders must never overlap content, so they widen the inset.
-        let padding = (self.config.padding
-            + self.config.border_width
-            + if cards { style.geometry().card_gap } else { 0. })
-        .round()
-        .clamp(0., 127.) as i8;
+        // Uma borda grossa nunca pode cobrir o conteúdo, então ela aumenta a margem.
+        let padding = (self.config.padding + self.config.border_width)
+            .round()
+            .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
@@ -119,13 +207,11 @@ impl Texterm {
                 let size = ui.available_size();
                 ui.set_min_size(size);
                 let has_shell = style.has_shell();
+                let seen = self.seen_config();
                 if has_shell {
                     self.shell(ui, show_menu);
                 }
-                if self.config.show_project_tree {
-                    self.tree_panel(ui, ctx, &mut panes);
-                }
-                if show_menu && !has_shell {
+                if show_menu && !has_shell && self.sees(Panel::Menu) {
                     egui::Panel::top("menu")
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
@@ -133,22 +219,54 @@ impl Texterm {
                             self.menu(ui);
                         });
                 }
-                if self.chat.as_ref().is_some_and(|chat| chat.open) {
-                    self.chat_panel(ui, ctx, &mut panes);
-                }
-                if self.show_pdf && !self.config.pdf_window {
-                    self.pdf_panel(ui, &mut panes);
+                // A linha de estado do TUI fica sob o texto, ao lado das colunas.
+                let is_command = self.vim.mode == VimMode::Command;
+                let has_status = !has_shell && (seen.show_status_bar || is_command);
+                let docks = self.docks();
+                let first_row = docks.iter().position(|(_, side)| side.is_row());
+                let first_row = first_row.unwrap_or(docks.len());
+                let mut dropup_open = false;
+                for index in 0..=docks.len() {
+                    if index == first_row && has_status {
+                        egui::Panel::bottom("statusline")
+                            .show_separator_line(true)
+                            .exact_size(panes.row_height)
+                            .resizable(false)
+                            .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
+                            .show(ui, |ui| {
+                                let font =
+                                    FontId::new(self.config.ui_font_size, self.ui_font.clone());
+                                ui.style_mut().override_font_id = Some(font);
+                                dropup_open = self.statusline(ui);
+                            });
+                    }
+                    let Some(dock) = docks.get(index) else { break };
+                    let split = Divider::new(
+                        *dock,
+                        ui.available_rect_before_wrap(),
+                        &self.config,
+                        self.project.splits,
+                        &docks[index + 1..],
+                    );
+                    match split.pane {
+                        Panel::Tree => self.tree_panel(ui, ctx, &mut panes, split),
+                        Panel::Chat => self.chat_panel(ui, ctx, &mut panes, split),
+                        Panel::Pdf => self.pdf_panel(ui, &mut panes, split),
+                        Panel::Strip if dropup_open => {}
+                        Panel::Strip => self.strip_panel(ui, &mut panes, split),
+                        _ => self.problems_panel(ui, ctx, &mut panes, split),
+                    }
                 }
                 let topbar = !self.diffs.views.is_empty()
-                    || self.config.enable_editor_tabs
+                    || self.config.enable_editor_tabs && self.sees(Panel::Tabs)
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
-                // Rounded corners need some air.
-                let inside = if has_shell { 6 } else { 0 };
+                // Cantos redondos precisam de algum ar.
+                let inside = if panes.gap > 0. { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .show_separator_line(!cards)
+                        .show_separator_line(true)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin::symmetric(inside, 0))
@@ -159,42 +277,6 @@ impl Texterm {
                         )
                         .show(ui, |ui| self.editor_tabs(ui));
                     tabs = bar.response.rect;
-                }
-                let mut dropup_open = false;
-                if !has_shell && (self.config.show_status_bar || self.vim.mode == VimMode::Command)
-                {
-                    egui::Panel::bottom("statusline")
-                        .show_separator_line(!cards)
-                        .exact_size(panes.row_height)
-                        .resizable(false)
-                        .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
-                        .show(ui, |ui| {
-                            ui.style_mut().override_font_id =
-                                Some(FontId::new(self.config.ui_font_size, self.ui_font.clone()));
-                            dropup_open = self.statusline(ui);
-                        });
-                }
-                if self.config.live_preview_strip
-                    && self.diffs.active.is_none()
-                    && !dropup_open
-                    && self.buffers[self.active].kind == BufferKind::Document
-                {
-                    let bounds = ui.available_rect_before_wrap();
-                    let strip = self.live_strip.show(
-                        ui,
-                        &self.buffers[self.active],
-                        &self.config,
-                        &self.strings,
-                        panes.margin(),
-                        self.project.splits.strip_height,
-                    );
-                    if let Some(rect) = strip {
-                        panes.dividers.push(Divider::strip(bounds, rect.height()));
-                        panes.add(rect, true);
-                    }
-                }
-                if self.problems_open() {
-                    self.problems_panel(ui, ctx, &mut panes);
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);
             });
@@ -223,11 +305,7 @@ impl Texterm {
                 .shrink(f32::from(padding) + self.config.border_width);
             ui.painter().rect_stroke(
                 inner.expand(0.5),
-                if cards {
-                    style.button_radius(&self.config)
-                } else {
-                    0
-                },
+                0,
                 (self.config.border_width, palette.border),
                 egui::StrokeKind::Outside,
             );
@@ -242,44 +320,27 @@ impl Texterm {
             && self.settings.is_none()
             && self.info.is_none()
             && !ctx.memory(|m| m.top_modal_layer().is_some());
+        let has_gap = panes.gap > 0.;
         for divider in panes.dividers {
-            if let Some(drag) = divider.show(ui, palette, enabled && self.split_drag.is_none()) {
+            if let Some(drag) =
+                divider.show(ui, palette, enabled && self.split_drag.is_none(), has_gap)
+            {
                 self.split_drag = Some(drag);
             }
         }
     }
 
-    fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
+    fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         let old = (self.config.hide_build_files, self.config.show_project_tree);
-        let area = ui.available_rect_before_wrap();
-        let split = Divider::tree(
-            area,
-            &self.config,
-            self.project.splits,
-            self.show_pdf,
-            self.chat.as_ref().is_some_and(|chat| chat.open),
-        );
-        panes.dividers.push(split);
-        let panel = match self.config.project_tree_side {
-            config::PaneSide::Left => egui::Panel::left("tree"),
-            config::PaneSide::Right => egui::Panel::right("tree"),
-        };
-        let tree_panel = panel
-            .resizable(false)
-            .show_separator_line(false)
-            .exact_size(split.size)
-            .frame(UiFrame::new().outer_margin(panes.margin()))
-            .show(ui, |ui| {
-                self.tree.show(
-                    ui,
-                    &self.strings,
-                    &self.project,
-                    &mut self.config,
-                    self.git.as_ref().and_then(|g| g.repo.as_ref()),
-                )
-            });
-        panes.add(tree_panel.response.rect, true);
-        let request = tree_panel.inner;
+        let request = panes.dock(ui, split, Margin::ZERO, |ui| {
+            self.tree.show(
+                ui,
+                &self.strings,
+                &self.project,
+                &mut self.config,
+                self.git.as_ref().and_then(|g| g.repo.as_ref()),
+            )
+        });
         let is_global = !self.config.remember_project_state || self.project.project_root.is_none();
         if old.1 != self.config.show_project_tree
             || old.0 != self.config.hide_build_files && is_global
@@ -296,47 +357,33 @@ impl Texterm {
         }
     }
 
-    fn chat_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
-        let has_shell = panes.frame.is_some();
+    fn chat_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
+        // Uma coluna inteira passa ao lado da linha de estado do TUI.
+        let beside_status =
+            !split.side.is_row() && panes.frame.is_none() && self.seen_config().show_status_bar;
+        let row_height = panes.row_height;
         let Some(chat) = &mut self.chat else { return };
-        let bounds = ui.available_rect_before_wrap();
-        let split = Divider::chat(
-            bounds,
-            self.project.splits,
-            self.show_pdf && !self.config.pdf_window,
-        );
-        panes.dividers.push(split);
-        let panel = egui::Panel::right("ai_dock")
-            .resizable(false)
-            .exact_size(split.size)
-            .show_separator_line(false)
-            .frame(
-                UiFrame::new()
-                    .inner_margin(Margin::symmetric(7, 4))
-                    .outer_margin(panes.margin()),
+        let edit = panes.dock(ui, split, Margin::ZERO, |ui| {
+            if beside_status {
+                ui.set_max_height((ui.available_height() - row_height).max(0.));
+            }
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            chat.show(
+                ui,
+                self.settings.as_ref().unwrap_or(&self.config),
+                &self.strings,
+                &self.project,
+                &self.buffers[self.active],
             )
-            .show(ui, |ui| {
-                if self.config.show_status_bar && !has_shell {
-                    ui.set_max_height((ui.available_height() - panes.row_height).max(0.));
-                }
-                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                chat.show(
-                    ui,
-                    self.settings.as_ref().unwrap_or(&self.config),
-                    &self.strings,
-                    &self.project,
-                    &self.buffers[self.active],
-                )
-            });
+        });
         if !chat.open {
             self.focus_editor = true;
             ctx.request_repaint();
         }
-        panes.add(panel.response.rect, true);
         if let Some(config) = chat.config_change(&self.config) {
             self.persist(config, ctx);
         }
-        if let Some(edit) = panel.inner {
+        if let Some(edit) = edit {
             self.cancel_figure();
             self.completion = None;
             self.tabstops = None;
@@ -346,64 +393,61 @@ impl Texterm {
         }
     }
 
-    fn pdf_panel(&mut self, ui: &mut Ui, panes: &mut Panes) {
-        self.pdf_bounds = ui.available_rect_before_wrap();
-        let split = Divider::pdf(self.pdf_bounds, &self.config, self.project.splits);
-        panes.dividers.push(split);
-        let panel = match self.config.pdf_viewer_side {
-            config::PaneSide::Right => egui::Panel::right("pdf_dock"),
-            config::PaneSide::Left => egui::Panel::left("pdf_dock"),
-        };
-        let panel = panel
-            .resizable(false)
-            .exact_size(split.size)
-            .show_separator_line(false)
-            .frame(UiFrame::new().outer_margin(panes.margin()))
-            .show(ui, |ui| self.pdf_pane(ui, panes.row_height));
-        panes.canvas = panel.inner;
-        let pdf_rect = panel.response.rect;
-        panes.add(pdf_rect, false);
+    fn pdf_panel(&mut self, ui: &mut Ui, panes: &mut Panes, split: Divider) {
+        self.pdf_bounds = split.bounds;
+        let row_height = panes.row_height;
+        panes.canvas = panes.dock(ui, split, Margin::ZERO, |ui| self.pdf_pane(ui, row_height));
     }
 
-    fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes) {
-        let mut bounds = ui.available_rect_before_wrap();
-        if panes.canvas.is_positive() {
-            match self.config.pdf_viewer_side {
-                config::PaneSide::Right => bounds.max.x = bounds.max.x.min(panes.canvas.left()),
-                config::PaneSide::Left => bounds.min.x = bounds.min.x.max(panes.canvas.right()),
+    /// A fórmula ou a tabela sob o cursor. Embaixo ou em cima ela só aparece
+    /// quando há uma; ao lado fica sempre, para o texto não andar.
+    fn strip_panel(&mut self, ui: &mut Ui, panes: &mut Panes, split: Divider) {
+        let buffer = &self.buffers[self.active];
+        let is_row = split.side.is_row();
+        let saved = self.project.splits.rows[Panel::Strip as usize];
+        let chosen = (is_row && saved > 0.).then_some(saved);
+        let width = if is_row {
+            split.bounds.width()
+        } else {
+            split.size
+        };
+        let height =
+            self.live_strip
+                .height(ui, buffer, &self.config, &self.strings, width - 32., chosen);
+        // Uma moldura redonda precisa de ar por dentro.
+        let air = if panes.is_framed() { 6 } else { 0 };
+        let split = match height {
+            None if is_row => return,
+            Some(height) if is_row && chosen.is_none() => {
+                let around = panes.margin().sum().y + 2. * f32::from(air);
+                split.sized(height.min(split.bounds.height() * 0.3) + around)
             }
-        }
-        let split = Divider::problems(bounds, &self.config, self.project.splits);
-        panes.dividers.push(split);
+            _ => split,
+        };
+        panes.dock(ui, split, Margin::symmetric(10, air), |ui| {
+            if height.is_some() {
+                self.live_strip.paint(ui, &self.config);
+            } else {
+                ui.weak(tr("The formula or table at the cursor is displayed here."));
+            }
+        });
+    }
+
+    fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         let main = self.build_path();
         let mut hide_user = self.config.log_hide_user;
-        let panel = egui::Panel::bottom("problems")
-            .resizable(false)
-            .show_separator_line(false)
-            .exact_size(split.size)
-            .frame(
-                UiFrame::new()
-                    .inner_margin(Margin {
-                        left: if panes.frame.is_some() { 8 } else { 0 },
-                        top: 4,
-                        ..Default::default()
-                    })
-                    .outer_margin(panes.margin()),
+        let (close, jump) = panes.dock(ui, split, Margin::ZERO, |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(split.bounds));
+            ui::problems_panel::panel(
+                ui,
+                &self.issues,
+                &self.strings,
+                &self.config,
+                (&mut self.compiler_tab, &mut hide_user),
+                (&self.build_log, &self.build_summary),
+                main.as_deref().and_then(Path::parent),
             )
-            .show(ui, |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(bounds));
-                ui::problems_panel::panel(
-                    ui,
-                    &self.issues,
-                    &self.strings,
-                    &self.config,
-                    (&mut self.compiler_tab, &mut hide_user),
-                    (&self.build_log, &self.build_summary),
-                    main.as_deref().and_then(Path::parent),
-                )
-            });
-        panes.add(panel.response.rect.intersect(bounds), true);
-        let (close, jump) = panel.inner;
+        });
         if hide_user != self.config.log_hide_user {
             let mut config = self.config.clone();
             config.log_hide_user = hide_user;
@@ -412,20 +456,25 @@ impl Texterm {
         if close {
             self.action(Action::Problems, ctx)
         }
-        if let Some(d) = jump
-            && d.target(main.as_deref()).is_none_or(|path| {
-                Some(&path) == self.active().path.as_ref() || self.open_project_file(path)
-            })
-        {
-            if let Some(main) = main {
-                self.project.main_tex = Some(main);
-            }
-            let pos = d.position(self.active());
-            self.jump_to(pos, ctx);
+        if let Some(problem) = jump {
+            self.go_to_problem(&problem, ctx);
         }
     }
 
-    /// The editor or a comparison. `tabs` is the row above, if any.
+    /// Abre o arquivo do problema e põe o cursor nele.
+    pub(super) fn go_to_problem(&mut self, problem: &Diagnostic, ctx: &Context) {
+        let main = self.build_path();
+        let is_open = problem.target(main.as_deref()).is_none_or(|path| {
+            Some(&path) == self.active().path.as_ref() || self.open_project_file(path)
+        });
+        if is_open {
+            self.project.main_tex = main.or(self.project.main_tex.take());
+            let position = problem.position(self.active());
+            self.jump_to(position, ctx);
+        }
+    }
+
+    /// O editor ou uma comparação. `tabs` é a faixa de cima, se houver.
     fn center_panel(&mut self, ui: &mut Ui, panes: &mut Panes, topbar: bool, tabs: Rect) {
         let gap = panes.gap as i8;
         let central = egui::CentralPanel::default()
@@ -435,7 +484,7 @@ impl Texterm {
                     .outer_margin(Margin {
                         left: gap,
                         right: gap,
-                        // The tab bar above already holds the top gap.
+                        // A faixa de abas acima já tem o espaço de cima.
                         top: if topbar { 0 } else { gap },
                         bottom: gap,
                     }),
@@ -445,7 +494,7 @@ impl Texterm {
                     self.diff_pane(ui);
                 } else {
                     self.conflict_banner(ui);
-                    self.editor(ui);
+                    self.editor_and_page(ui);
                 }
             });
         let mut whole = central.response.rect;

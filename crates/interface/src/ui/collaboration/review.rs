@@ -1,3 +1,8 @@
+//! Os comentários na margem: o balão, o painel e as respostas.
+//!
+//! Ideia central: a conversa é presa a um trecho e aparece ao lado dele; se o trecho
+//! foi apagado, ela continua no painel e diz isso. Entra: cliques na margem. Sai: ações
+//! no diário de comentários.
 use super::{Collaboration, Config, DocumentBuffer};
 use crate::i18n::tr;
 use crate::{
@@ -67,7 +72,7 @@ fn avatar(ui: &mut Ui, c: &Config, author: &str) {
         .to_uppercase()
         .to_string();
     if style.terminal_labels() {
-        dialogs::colored_badge(ui, c, &initial, p.accent);
+        dialogs::badge(ui, c, &initial);
     } else {
         let (rect, _) =
             ui.allocate_exact_size(egui::Vec2::splat(style.row_height(c)), egui::Sense::hover());
@@ -206,8 +211,8 @@ impl Collaboration {
         self.review.as_ref().is_some_and(|panel| panel.confirm)
     }
 
-    // Run before the editor and tab strip, including frames where another
-    // view replaces the editor. A pending decision always owns the draft.
+    // Roda antes do editor e das abas, também nos quadros em que outra vista ocupa o
+    // lugar. Uma decisão pendente é sempre dona do rascunho.
     pub fn review_guard(&mut self, ctx: &Context, c: &Config) -> Option<String> {
         let panel = self.review.as_mut()?;
         if !panel.confirm
@@ -261,7 +266,8 @@ impl Collaboration {
         };
         let max_height = ctx.content_rect().height() * 0.4;
         let Some(panel) = &mut self.review else {
-            // No draft, actions, focus request or interactive area on hover.
+            // Só com o ponteiro em cima não há rascunho, ação, pedido de foco nem área
+            // clicável.
             if let Some((row, pos)) = preview {
                 let threads: Vec<_> = b
                     .reviews()
@@ -291,7 +297,7 @@ impl Collaboration {
             return;
         }
         let mut threads = b.reviews();
-        // Follow the selected thread's current StickyIndex after concurrent edits.
+        // Segue o lugar atual do comentário escolhido depois de edições simultâneas.
         if let Some(t) = threads.iter().find(|t| Some(&t.id) == panel.reply.as_ref()) {
             panel.row = row_of(t);
         }
@@ -317,7 +323,7 @@ impl Collaboration {
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     let current = Some(&t.id) == panel.reply.as_ref();
-                                    // With one thread, the button below replies to it.
+                                    // Com uma conversa só, o botão de baixo responde a ela.
                                     if threads.len() > 1
                                         && ui
                                             .add_enabled_ui(
@@ -434,7 +440,8 @@ mod tests {
 
     #[test]
     fn hover_only_draws_preview_then_pin_follows_thread() {
-        for style in ["modern_gui", "tui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()
@@ -573,7 +580,8 @@ mod tests {
 
     #[test]
     fn submission_labels_and_multiline_keys() {
-        for style in ["tui", "modern_gui"] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()

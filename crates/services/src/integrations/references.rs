@@ -1,4 +1,9 @@
-//! Finds references online or in Zotero and turns them into BibTeX.
+//! Procura referências na internet e as transforma em BibTeX.
+//!
+//! Ideia central: cada biblioteca responde no seu formato, e uma função por
+//! biblioteca o lê para a mesma `Entry`. Um DOI ou número do arXiv colado é
+//! reconhecido e pedido direto. Entra: o que a pessoa digitou. Sai: entradas
+//! prontas para gravar no `.bib` do projeto. O Zotero tem o seu arquivo.
 use crate::{
     bibtex::{self, Entry, suggest_key},
     config::Config,
@@ -9,16 +14,15 @@ use std::{sync::LazyLock, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Library {
-    /// The `.bib` files of the project.
+    /// Os arquivos `.bib` do projeto.
     Project,
     Crossref,
     Arxiv,
-    /// The Zotero running on this computer, or zotero.org with a key.
+    /// O Zotero deste computador, ou o zotero.org com uma chave.
     Zotero,
 }
 
 const RESULTS: usize = 20;
-pub const ZOTERO_HERE: &str = "http://127.0.0.1:23119/api/users/0";
 
 pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entry>, String> {
     let query = query.trim();
@@ -28,11 +32,11 @@ pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entr
     if library != Library::Zotero {
         if let Some(doi) = find_doi(query) {
             let url = format!("https://api.crossref.org/works/{}", encode(doi));
-            return Ok(crossref(&get(&url, &[], None)?));
+            return Ok(crossref(&get(&url, &[])?));
         }
         if let Some(id) = find_arxiv(query) {
             let url = format!("https://export.arxiv.org/api/query?id_list={id}");
-            return Ok(arxiv(&get(&url, &[], None)?));
+            return Ok(arxiv(&get(&url, &[])?));
         }
     }
     let count = RESULTS.to_string();
@@ -45,11 +49,7 @@ pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entr
                 ("rows", &count),
                 ("select", fields),
             ];
-            Ok(crossref(&get(
-                "https://api.crossref.org/works",
-                &query,
-                None,
-            )?))
+            Ok(crossref(&get("https://api.crossref.org/works", &query)?))
         }
         Library::Arxiv => {
             let words: Vec<_> = query
@@ -58,68 +58,93 @@ pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entr
                 .collect();
             let words = words.join(" AND ");
             let query = [("search_query", words.as_str()), ("max_results", &count)];
-            Ok(arxiv(&get(
-                "https://export.arxiv.org/api/query",
-                &query,
-                None,
-            )?))
+            Ok(arxiv(&get("https://export.arxiv.org/api/query", &query)?))
         }
-        Library::Zotero => {
-            let online = !config.zotero_key.trim().is_empty();
-            let base = if online {
-                format!(
-                    "https://api.zotero.org/users/{}",
-                    encode(config.zotero_user.trim())
-                )
-            } else {
-                ZOTERO_HERE.to_owned()
-            };
-            let key = online.then_some(config.zotero_key.trim());
-            zotero(&base, query, key)
-        }
+        Library::Zotero => super::zotero::search(query, &count, config),
     }
 }
 
-/// Zotero exports BibTeX itself, so its own citation keys are kept.
-fn zotero(base: &str, query: &str, key: Option<&str>) -> Result<Vec<Entry>, String> {
-    let count = RESULTS.to_string();
-    let query = [
-        ("q", query),
-        ("format", "bibtex"),
-        ("limit", &count),
-        ("itemType", "-attachment"),
-    ];
-    get(&format!("{base}/items"), &query, key).map(|text| bibtex::parse(&text))
+/// Uma resposta: o texto e os números que vieram nos cabeçalhos.
+pub struct Asked {
+    pub status: u16,
+    pub text: String,
+    headers: Vec<(String, u64)>,
 }
 
-fn get(url: &str, query: &[(&str, &str)], zotero_key: Option<&str>) -> Result<String, String> {
+impl Asked {
+    pub fn number(&self, header: &str) -> Option<u64> {
+        let (_, value) = self.headers.iter().find(|(name, _)| name == header)?;
+        Some(*value)
+    }
+}
+
+pub struct Failure {
+    /// O que o servidor respondeu; `None` se ele não respondeu.
+    pub status: Option<u16>,
+    pub text: String,
+}
+
+/// O único pedido deste módulo: todo cabeçalho sem valor fica de fora.
+pub fn ask(
+    url: &str,
+    query: &[(&str, &str)],
+    headers: &[(&str, Option<&str>)],
+) -> Result<Asked, Failure> {
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(20))
             .user_agent(concat!("texterm/", env!("CARGO_PKG_VERSION")))
             .build()
     });
+    let failure = |status, text: String| Failure { status, text };
+    crate::network::allow(url).map_err(|text| failure(None, text))?;
     let mut request = AGENT.get(url).query_pairs(query.iter().copied());
-    if let Some(key) = zotero_key {
-        request = request.set("Zotero-API-Key", key);
+    for (name, value) in headers {
+        if let Some(value) = value {
+            request = request.set(name, value);
+        }
     }
-    match request.call() {
-        Ok(response) => response.into_string().map_err(|e| e.to_string()),
-        Err(ureq::Error::Status(404, _)) => Ok(String::new()),
-        Err(ureq::Error::Status(403, _)) if url.starts_with(ZOTERO_HERE) => Err(
-            "Allow other applications to communicate with Zotero in its Advanced settings.".into(),
-        ),
+    let response = match request.call() {
+        Ok(response) => response,
+        // Nada com esse nome: uma resposta vazia, e não um erro.
+        Err(ureq::Error::Status(404, response)) => response,
         Err(ureq::Error::Status(code, _)) => {
-            Err(format!("The library answered with error {code}."))
+            let text = format!("The library answered with error {code}.");
+            return Err(failure(Some(code), text));
         }
-        Err(_) if url.starts_with(ZOTERO_HERE) => {
-            Err("Zotero is not running on this computer.".into())
+        Err(_) => {
+            let text = "Could not reach the library. Check the connection.";
+            return Err(failure(None, text.into()));
         }
-        Err(_) => Err("Could not reach the library. Check the connection.".into()),
+    };
+    let number = |name: String| Some((name.clone(), response.header(&name)?.parse().ok()?));
+    let headers = response
+        .headers_names()
+        .into_iter()
+        .filter_map(number)
+        .collect();
+    let status = response.status();
+    let text = match status {
+        404 => String::new(),
+        _ => response
+            .into_string()
+            .map_err(|e| failure(None, e.to_string()))?,
+    };
+    Ok(Asked {
+        status,
+        text,
+        headers,
+    })
+}
+
+fn get(url: &str, query: &[(&str, &str)]) -> Result<String, String> {
+    match ask(url, query, &[]) {
+        Ok(asked) => Ok(asked.text),
+        Err(failure) => Err(failure.text),
     }
 }
 
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     let is_plain = |b: &u8| b.is_ascii_alphanumeric() || b"-._~/".contains(b);
     text.bytes()
         .map(|b| {
@@ -170,7 +195,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
         let name = |person: &Value| {
             let (family, given) = (text(&person["family"]), text(&person["given"]));
             match (family.is_empty(), given.is_empty()) {
-                // An institution; braces keep it whole.
+                // Uma instituição; as chaves a mantêm inteira.
                 (true, _) => format!("{{{}}}", text(&person["name"])),
                 (false, true) => family,
                 (false, false) => format!("{family}, {given}"),
@@ -226,7 +251,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
     ))
 }
 
-/// Characters with a meaning in LaTeX, as they come in titles.
+/// Caracteres com significado no LaTeX, como vêm nos títulos.
 fn escape(text: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[A-Za-z:]+[^>]*>").unwrap());
     let text = TAG
@@ -296,8 +321,8 @@ fn arxiv(xml: &str) -> Vec<Entry> {
     entries
 }
 
-/// Adds an entry to the text of a `.bib` file. Returns the text, unless the
-/// work is already there, and the key to cite.
+/// Acrescenta uma entrada ao texto de um `.bib`. Devolve o texto, a menos que a obra já
+/// esteja lá, e a chave a citar.
 pub fn add_to(text: &str, mut entry: Entry) -> (Option<String>, String) {
     let known = bibtex::parse(text);
     if let Some(same) = known.iter().find(|e| e.is_same_work(&entry)) {
@@ -386,35 +411,5 @@ mod tests {
         let (text, key) = add_to(&text, entry("10.1/b"));
         assert_eq!(key, "souza2024maresb");
         assert_eq!(bibtex::parse(&text.unwrap()).len(), 2);
-    }
-
-    #[test]
-    fn zotero_answers_in_bibtex() {
-        use std::io::{Read, Write};
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}/api/users/0", server.local_addr().unwrap());
-        let asked = std::thread::spawn(move || {
-            let (mut stream, _) = server.accept().unwrap();
-            let mut request = [0; 2048];
-            let length = stream.read(&mut request).unwrap();
-            let body =
-                "@book{knuth_texbook_1984,\n title = {The TeXbook},\n author = {Knuth, Donald}\n}";
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            String::from_utf8_lossy(&request[..length]).into_owned()
-        });
-        let found = zotero(&base, "tex é", Some("secret")).unwrap();
-        assert_eq!(found[0].key, "knuth_texbook_1984");
-        let asked = asked.join().unwrap();
-        assert!(
-            asked.starts_with("GET /api/users/0/items?q=tex%20%C3%A9&format=bibtex")
-                || asked.contains("q=tex+%C3%A9"),
-            "{asked}"
-        );
-        assert!(asked.contains("Zotero-API-Key: secret"));
     }
 }

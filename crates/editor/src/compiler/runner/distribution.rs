@@ -1,3 +1,9 @@
+//! Acha a distribuição do TeX e monta a linha de comando dos programas dela.
+//!
+//! Ideia central: quem usa escolhe a distribuição, não cada programa; todos saem da
+//! mesma pasta. Sabe também quando é o MiKTeX, que instala sozinho o pacote que
+//! falta, e lê no registro o que ele instalou. Entra: a escolha e o PATH. Sai: um
+//! `Command` por programa.
 use super::{CompileStep, Config, engine, program};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -32,7 +38,8 @@ impl Tools {
         }
         let mut checked = HashSet::new();
         for step in steps {
-            // Biber, latexmk and Tectonic have independent command-line parsers.
+            // O Biber, o latexmk e o Tectonic leem a linha de comando cada um do seu
+            // jeito.
             if !(engine(step) || matches!(program(step).as_str(), "bibtex" | "makeindex"))
                 || !checked.insert(&step.program)
             {
@@ -77,7 +84,13 @@ impl Tools {
             }
         }
         if self.installer(program) {
-            cmd.arg("--enable-installer");
+            // Sem rede, o MiKTeX diz o pacote que falta em vez de esperar.
+            let is_offline = crate::network::is_offline();
+            cmd.arg(if is_offline {
+                "--disable-installer"
+            } else {
+                "--enable-installer"
+            });
         }
         #[cfg(windows)]
         {

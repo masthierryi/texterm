@@ -1,4 +1,8 @@
-//! Virtual editor tabs. Resolution drafts never enter a DocumentBuffer.
+//! A aba que compara duas versões de um arquivo, lado a lado ou em uma coluna.
+//!
+//! Ideia central: é uma aba do editor que não é um documento; as escolhas de um
+//! conflito ficam nela até serem aplicadas, e fechar sem aplicar não muda nada. Entra:
+//! um `DiffDocument`. Sai: o texto resolvido, ou o trecho a preparar no Git.
 use super::{history_modal, widgets};
 use crate::i18n::tr;
 use crate::{
@@ -15,15 +19,15 @@ pub enum Source {
     Git(Box<git::Revision>),
     GitSnapshot(bool),
     Session,
-    /// Another program changed a file that has unsaved edits here.
+    /// Outro programa mudou um arquivo com edições não salvas aqui.
     Disk,
 }
 
 impl Source {
-    /// What the two sides are called in the buttons.
+    /// Como os dois lados são chamados nos botões.
     fn sides(&self) -> [&'static str; 2] {
         match self {
-            Self::Disk => ["Use the disk", "Use mine"],
+            Self::Disk => ["Use disk version", "Use editor version"],
             _ => ["Keep Local", "Use Remote"],
         }
     }
@@ -124,7 +128,7 @@ impl Tabs {
             stale: false,
         });
         self.active = Some(self.views.len() - 1);
-        // What changed is what one opens it for, not the top of the file.
+        // Abre-se para ver o que mudou, e não o alto do arquivo.
         self.views.last_mut().unwrap().edge(true);
     }
 
@@ -301,7 +305,7 @@ impl DiffView {
             } else {
                 if !whole && count != 0 {
                     let labels = if matches!(self.source, Source::Disk) {
-                        ["Use all from the disk", "Use all mine"]
+                        ["Use disk version for all", "Use editor version for all"]
                     } else {
                         ["Accept All Local", "Accept All Remote"]
                     };
@@ -317,7 +321,7 @@ impl DiffView {
                 if ui
                     .add_enabled(reason.is_none(), |ui: &mut Ui| {
                         let label = if matches!(self.source, Source::Disk) {
-                            "Join and save"
+                            "Merge and save"
                         } else {
                             "Apply & Mark Resolved"
                         };
@@ -582,7 +586,7 @@ impl Rows {
         let mut y = start.y;
         let clip = ui.clip_rect();
         let painter = ui.painter();
-        // Batch the allocation. Only visible short lines need a galley.
+        // Reserva tudo de uma vez. Só as linhas curtas à vista precisam ser compostas.
         for line in text.split_inclusive('\n') {
             let last = !line.ends_with('\n');
             let line = line.strip_suffix('\n').unwrap_or(line);
@@ -783,7 +787,8 @@ mod tests {
     }
     #[test]
     fn wrapped_toolbar_and_custom_editor_fit_both_styles() {
-        for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let c = Config {
                 ui_style: style.into(),
                 ..Default::default()

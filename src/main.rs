@@ -1,9 +1,17 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+//! O começo do programa: lê os argumentos e as configurações e abre a janela.
+//!
+//! Ideia central: nada demorado antes da primeira tela. As fontes do sistema e a
+//! limpeza do cache começam em outra linha de execução, e um arquivo de configuração
+//! com erro vira um aviso com o valor de fábrica, nunca um programa que não abre.
 
 use texterm_interface::*;
+use winit::event_loop::EventLoop;
 
 mod app;
 mod benchmark;
+mod cli;
+mod keys;
 mod pdf_sync;
 
 fn window_icon() -> egui::IconData {
@@ -21,8 +29,8 @@ static WINDOW_ICON: std::sync::LazyLock<std::sync::Arc<egui::IconData>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(window_icon()));
 
 const TRANSPARENT_VIEWPORT: bool = true;
-// Match the original transparent viewport. Let eframe choose the native
-// presentation backend and configure its surface at window creation.
+// Uma janela transparente desde o começo. O eframe escolhe como o sistema a apresenta e
+// configura a superfície ao criá-la.
 fn window_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         multisampling: 4,
@@ -36,104 +44,69 @@ fn window_options() -> eframe::NativeOptions {
     }
 }
 
-fn main() -> eframe::Result {
-    let mut args = std::env::args_os().skip(1);
-    let mut requested = None;
-    if let Some(flag) = args.next() {
-        // `texterm thesis.tex`, or "Open with" in a file manager.
-        requested = std::path::absolute(&flag).ok().filter(|path| path.exists());
-        #[cfg(all(windows, not(debug_assertions)))]
-        if flag == "--bench"
-            || flag == "--version"
-            || flag == "--check-fast-mode"
-            || flag == "serve"
-        {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn AttachConsole(process_id: u32) -> i32;
-            }
-            // Release GUI binaries need to attach to the invoking terminal.
-            unsafe { AttachConsole(u32::MAX) };
+/// Lê os ajustes, as receitas e os atalhos. O que falha vira um aviso e o
+/// programa abre com o valor de fábrica; o que era de outra versão foi
+/// copiado, e o aviso diz onde.
+fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
+    let (mut config, mut first_launch) = (config::Config::default(), false);
+    let (mut copies, mut errors) = (vec![], vec![]);
+    match config::Config::load() {
+        Ok((own, is_new, copy)) => {
+            (config, first_launch) = (own, is_new);
+            copies.extend(copy);
         }
-        if flag == "serve" {
-            if let Err(error) = collab::run(args) {
-                eprintln!("texterm serve: {error}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
-        if flag == "--version" {
-            println!("texterm {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
-        if flag == "--bench" {
-            let Some(path) = args.next() else {
-                eprintln!("Expected a TeX file path");
-                std::process::exit(2);
-            };
-            if let Err(error) = benchmark::run(std::path::Path::new(&path)) {
-                eprintln!("Benchmark failed: {error}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
-        if flag == "--check-fast-mode" {
-            let Some(path) = args.next() else {
-                eprintln!("Expected a TeX file path");
-                std::process::exit(2);
-            };
-            let source = benchmark::source(std::path::Path::new(&path)).unwrap_or_else(|error| {
-                eprintln!("Cannot read TeX file: {error}");
-                std::process::exit(1);
-            });
-            if args.next().is_some_and(|arg| arg == "--layout") {
-                benchmark::layout(&source, true);
-            } else {
-                preview::parser::Parser::default().parse(&ropey::Rope::from_str(&source));
-            }
-            return Ok(());
+        Err(error) => errors.push(error),
+    }
+    let strings = i18n::Strings::load(&config.language);
+    strings.activate();
+    for result in [
+        config.initialize_recipes(),
+        keybinds::initialize(),
+        theme::initialize(),
+    ] {
+        match result {
+            Ok(copy) => copies.extend(copy),
+            Err(error) => errors.push(error),
         }
     }
+    let mut notice: Vec<String> = errors
+        .iter()
+        .map(|error| i18n::message(&strings.config_error, "error", &error.to_string()))
+        .collect();
+    if !copies.is_empty() {
+        let text = "The following settings files belonged to another version and were updated. Compatible values were preserved. Backup copies:";
+        notice.push(i18n::tr(text).to_owned());
+        notice.extend(copies.iter().map(|path| path.display().to_string()));
+    }
+    (
+        config,
+        first_launch,
+        (!notice.is_empty()).then(|| notice.join("\n")),
+        strings,
+    )
+}
+
+fn main() -> eframe::Result {
+    let requested = cli::read(std::env::args_os().skip(1));
     ui::fonts::scan_in_background();
     let options = window_options();
-    let migration_error = migration::run().err().map(|error| error.to_string());
-    let (mut config, first_launch, config_error) = config::Config::start();
-    let config_error = migration_error.or(config_error);
+    let (config, first_launch, notice, strings) = load_settings();
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
-    let config_error =
-        config_error.or_else(|| config.initialize_recipes().err().map(|e| e.to_string()));
-    let config_error = config_error.or_else(|| keybinds::initialize().err().map(|e| e.to_string()));
-    let config_error = config_error.or_else(|| {
-        let text = std::fs::read_to_string(config::config_path()).ok()?;
-        let table = text.parse::<toml::Table>().ok()?;
-        if [
-            "keybinds",
-            "inline_math",
-            "display_math",
-            "recipes",
-            "compiler_cmd",
-        ]
-        .iter()
-        .any(|k| table.contains_key(*k))
-        {
-            config.save().err().map(|e| e.to_string())
-        } else {
-            None
-        }
-    });
-    let strings = i18n::Strings::load(&config.language);
-    strings.activate();
     let title = strings.app_title.clone();
-    eframe::run_native(
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let is_open = opened.clone();
+    let events = EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let app = eframe::create_native(
         &title,
         options,
         Box::new(move |context| {
+            is_open.set(true);
             context
                 .egui_ctx
                 .tessellation_options_mut(|options| options.feathering = true);
-            // Font definitions become available at the beginning of the first pass.
+            // As fontes ficam disponíveis no começo do primeiro quadro.
             let warm = std::sync::Once::new();
             let key_size = config.ui_font_size;
             context.egui_ctx.on_begin_pass(
@@ -154,7 +127,7 @@ fn main() -> eframe::Result {
                     });
                 }),
             );
-            let mut app = app::Texterm::new(context, config, strings, config_error, first_launch);
+            let mut app = app::Texterm::new(context, config, strings, notice, first_launch);
             if let Some(path) = requested {
                 app.open_argument(path, &context.egui_ctx);
             }
@@ -167,7 +140,15 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(app))
         }),
-    )
+        &events,
+    );
+    let modifiers = Default::default();
+    events.run_app(&mut keys::Keys { app, modifiers })?;
+    if !opened.get() {
+        eprintln!("texterm: no window could be opened. Check the graphics driver.");
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[test]

@@ -1,0 +1,9 @@
+# O site em Settings > Pages > Deploy from a branch > main, /docs.
+# O GitHub o monta sozinho a partir destes arquivos: não há passo na CI.
+title: texterm
+description: Editor nativo de LaTeX, Typst e Markdown
+lang: pt-BR
+exclude: [arquivo]
+defaults:
+  - scope: { path: "" }
+    values: { layout: default }

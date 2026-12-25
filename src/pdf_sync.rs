@@ -1,7 +1,7 @@
-//! Double-click jumps between the source and the PDF.
+//! Os saltos do duplo clique entre o código e o PDF.
 //!
-//! `compiler::alignment` pairs the words of the compiled text with the printed
-//! ones; this file follows the edits made after that build.
+//! `compiler::alignment` casa as palavras do texto compilado com as impressas; este
+//! arquivo segue as edições feitas depois daquela compilação.
 use crate::{
     compiler::{
         alignment::PrintedWord,
@@ -18,25 +18,25 @@ use std::{
     sync::Arc,
 };
 
-/// Where a PDF word lives in the source. `chars` indexes the editor rope.
+/// Onde uma palavra do PDF está no código. `chars` são posições na corda do editor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceHit {
     pub file: PathBuf,
     pub chars: Range<usize>,
-    /// The source changed after the PDF was built.
+    /// O código mudou depois que o PDF foi feito.
     pub is_stale: bool,
     pub has_errors: bool,
 }
 
 fn open_buffer<'a>(buffers: &'a [DocumentBuffer], path: &Path) -> Option<&'a DocumentBuffer> {
     buffers.iter().find(|buffer| {
-        // A buffer never saved is known by an empty path.
+        // Um documento nunca salvo é conhecido por um caminho vazio.
         let open = buffer.path.as_deref().unwrap_or(Path::new(""));
         buffer.kind == BufferKind::Document && same_source(open, path)
     })
 }
 
-/// PDF to source. Without a map, `buffers[0]` and `main` are searched instead.
+/// Do PDF ao código. Sem mapa, procura-se em `buffers[0]` e em `main`.
 pub fn find_source(
     index: Option<&Index>,
     target: &Destination,
@@ -95,8 +95,8 @@ pub fn find_source(
     }))
 }
 
-/// The compiled position of the word under the cursor, and the pages to read
-/// before asking for its place in the PDF.
+/// A posição compilada da palavra sob o cursor, e as páginas a ler antes de perguntar o
+/// lugar dela no PDF.
 pub fn prepare_print(
     index: &Index,
     buffer: &DocumentBuffer,
@@ -118,7 +118,7 @@ pub fn prepare_print(
     if changes.is_stale && compiled.confidence == 0. {
         return None;
     }
-    // The middle of the word: hyphens may split it into several printed ones.
+    // O meio da palavra: hifens podem parti-la em várias impressas.
     let position = compiled.chars.start + usize::from(!compiled.chars.is_empty());
     Some((position, index.pages_for(path, compiled.line)))
 }

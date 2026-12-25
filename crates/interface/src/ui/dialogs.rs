@@ -1,3 +1,8 @@
+//! As peças de toda janela que se abre sobre o editor.
+//!
+//! Ideia central: cabeçalho, conteúdo e rodapé são sempre os mesmos, com Esc e Enter
+//! fazendo o de sempre; uma janela nova só escreve o seu conteúdo. A que precisa de
+//! resposta não tem o X. Entra: o título e quem desenha. Sai: a escolha.
 use super::{styles, widgets};
 use crate::i18n::tr;
 use crate::{config::Config, theme};
@@ -19,7 +24,7 @@ pub fn invite_field(
         let input = if *visible {
             egui::TextEdit::multiline(text).desired_rows(2)
         } else {
-            egui::TextEdit::singleline(text).password(true)
+            widgets::field(ui, text).password(true)
         };
         let field = ui.add(
             input
@@ -44,7 +49,8 @@ pub fn invite_field(
 
 #[test]
 fn invite_visibility_keeps_unicode_text() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             ..Default::default()
@@ -86,12 +92,42 @@ pub fn modal_shell<R>(
     let width = (c.ui_font_size * 36.).clamp(440., 620.);
     sized_modal(ctx, c, id, title, width, body)
 }
-/// `width` is the most that the window takes.
+
+/// Uma pergunta que precisa de resposta: sem o botão de fechar.
+pub fn must_answer<R>(
+    ctx: &Context,
+    c: &Config,
+    id: &str,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> egui::ModalResponse<R> {
+    let width = (c.ui_font_size * 36.).clamp(440., 620.);
+    window(ctx, c, id, width, |ui| {
+        ui.heading(tr(title));
+        widgets::divider(ui);
+        body(ui)
+    })
+}
+
+/// `width` é o máximo que a janela ocupa.
 pub fn sized_modal<R>(
     ctx: &Context,
     c: &Config,
     id: &str,
     title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> egui::ModalResponse<R> {
+    window(ctx, c, id, width, |ui| {
+        modal_head(ui, c, title, |_| ());
+        body(ui)
+    })
+}
+
+fn window<R>(
+    ctx: &Context,
+    c: &Config,
+    id: &str,
     width: f32,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> egui::ModalResponse<R> {
@@ -111,17 +147,56 @@ pub fn sized_modal<R>(
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing.y =
                 style.row_height(c) * if style.terminal_labels() { 0.2 } else { 0.4 };
-            ui.heading(tr(title));
-            widgets::divider(ui);
             body(ui)
         })
+}
+
+/// O título, os botões da janela e o que a fecha. Uma janela responde ao
+/// fechar como responde ao Esc: por `should_close`.
+pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
+    let height = styles::active(c).row_height(c);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if super::shell::head_button(ui, c, "close", "Close", false).clicked() {
+                ui.close();
+            }
+            buttons(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let text = egui::RichText::new(tr(title)).heading();
+                ui.add(egui::Label::new(text).truncate().selectable(false));
+            });
+        },
+    );
+    widgets::divider(ui);
+}
+
+/// O que uma janela mostra quando não há nada a mostrar: o que é, por quê e a
+/// única coisa a fazer. Diz se o botão foi usado.
+pub fn nothing_yet(ui: &mut Ui, c: &Config, icon: &str, title: &str, why: &str, act: &str) -> bool {
+    let p = theme::palette(c);
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height().min(420.) * 0.22);
+        if !styles::active(c).terminal_labels() {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(44.), egui::Sense::hover());
+            super::icons::paint(ui.painter(), rect, icon, 36., p.muted);
+        }
+        ui.add_space(6.);
+        ui.heading(tr(title));
+        let why = egui::RichText::new(tr(why)).color(p.soft);
+        ui.add(egui::Label::new(why).wrap());
+        ui.add_space(10.);
+        !act.is_empty() && widgets::primary(ui, c, act).clicked()
+    })
+    .inner
 }
 pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&mut Ui)) {
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
     if style.has_shell() && !warning {
-        // A plain card: color is for what needs attention.
+        // Um cartão simples: a cor é para o que pede atenção.
         egui::Frame::new()
             .fill(p.bg)
             .stroke((1., p.border))
@@ -144,7 +219,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
-/// Names one below the other. A long list ends in how many are left.
+/// Nomes um embaixo do outro. Uma lista longa termina em quantos faltam.
 pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     const SHOWN: usize = 12;
     let rest = names.len().saturating_sub(SHOWN);
@@ -156,8 +231,8 @@ pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     }
 }
 
-/// An answer that says what it does. For questions where a wrong click costs
-/// text, a short button is not enough.
+/// Uma resposta que diz o que faz. Para perguntas em que um clique errado custa texto,
+/// um botão curto não basta.
 pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {
     let p = theme::palette(c);
     let style = styles::active(c);
@@ -191,11 +266,11 @@ pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
     egui::Frame::new()
         .fill(p.surface)
         .stroke((1., p.border))
-        .inner_margin(ui.spacing().button_padding.x + style.geometry().card_gap * 0.5)
+        .inner_margin(ui.spacing().button_padding.x)
         .corner_radius(style.button_radius(c))
 }
 
-/// A compact status or removable context tag. Keep its text on one row.
+/// Uma etiqueta de uma linha: um estado ou algo que sai com um clique.
 pub fn tag(
     ui: &mut Ui,
     c: &Config,
@@ -205,31 +280,31 @@ pub fn tag(
 ) -> egui::Response {
     let style = styles::active(c);
     let p = theme::palette(c);
-    let terminal = style.terminal_labels();
-    let label = if terminal {
-        style.button_label(text)
+    let sense = if interactive {
+        egui::Sense::click()
     } else {
-        text.to_owned()
+        egui::Sense::hover()
     };
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).small().monospace().color(color))
-            .truncate()
-            .fill(p.bg.lerp_to_gamma(color, 0.1))
-            .stroke((1., p.border.lerp_to_gamma(color, 0.45)))
-            .corner_radius(if terminal {
-                0
-            } else {
-                style.row_height(c) as u8
-            })
-            .sense(if interactive {
-                egui::Sense::click()
-            } else {
-                egui::Sense::hover()
-            }),
-    )
+    let text = style.button_label(text);
+    let button = if style.terminal_labels() {
+        egui::Button::new(egui::RichText::new(text).monospace().color(color)).frame(false)
+    } else {
+        let font = super::fonts::medium(ui.ctx(), c.ui_font_size * 12. / 13.);
+        egui::Button::new(egui::RichText::new(text).font(font).color(color))
+            .fill(p.panel.lerp_to_gamma(p.fg, 0.08).to_opaque())
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(6)
+    };
+    // Sem um `scope`: dentro dele a etiqueta não passa para a linha seguinte.
+    let before = ui.spacing().clone();
+    ui.spacing_mut().button_padding = egui::vec2(8., 3.);
+    ui.spacing_mut().interact_size.y = 0.;
+    let response = ui.add(button.truncate().sense(sense));
+    *ui.spacing_mut() = before;
+    response
 }
 
-/// Consume plain Enter before TextEdit sees it. Shift+Enter stays with the editor.
+/// Consome o Enter antes de o TextEdit o ver. Shift+Enter fica com o editor.
 pub fn submit_enter(ui: &Ui, id: Id) -> bool {
     ui.is_enabled()
         && ui.memory(|m| m.has_focus(id))
@@ -273,35 +348,7 @@ pub fn confirm_discard(
 }
 
 pub fn badge(ui: &mut Ui, c: &Config, text: &str) {
-    colored_badge(ui, c, text, theme::palette(c).accent);
-}
-pub fn colored_badge(ui: &mut Ui, c: &Config, text: &str, color: egui::Color32) {
-    let style = styles::active(c);
-    let p = theme::palette(c);
-    if style.terminal_labels() {
-        ui.label(
-            egui::RichText::new(format!("[{text}]"))
-                .monospace()
-                .color(color),
-        );
-    } else {
-        // Reserve the whole pill before painting so wrapped rows break between tags.
-        let font = egui::FontId::monospace(ui.text_style_height(&egui::TextStyle::Small));
-        let label = ui.painter().layout_no_wrap(text.into(), font, color);
-        let (rect, _) = ui.allocate_exact_size(
-            label.size() + 2. * ui.spacing().button_padding,
-            egui::Sense::hover(),
-        );
-        ui.painter().rect(
-            rect,
-            style.button_radius(c),
-            p.bg.lerp_to_gamma(p.fg, 0.08),
-            (1., p.border),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter()
-            .galley(rect.center() - label.size() * 0.5, label, color);
-    }
+    tag(ui, c, text, theme::palette(c).soft, false);
 }
 #[derive(Default)]
 pub struct Footer<'a> {

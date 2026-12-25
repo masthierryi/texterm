@@ -1,4 +1,11 @@
-//! Sidecars live in the existing per-document cache. TeX never writes into them.
+//! O que uma compilação deixa no disco, e quando isso pode ser trocado.
+//!
+//! Ideia central: o PDF e o mapa de saltos são um par. Cada compilação grava um par
+//! novo, com número próprio, e só depois de completo ele passa a ser o atual; o
+//! antigo fica até a tela soltá-lo. Um registro ao lado guarda de que textos o par
+//! saiu, e é ele que diz se ainda vale. O TeX nunca escreve nesses arquivos.
+//!
+//! Entra: a pasta de trabalho da compilação. Sai: o par que a tela pode abrir.
 use super::remap::Snapshot;
 use crate::files::paths::lookup_key;
 use flate2::read::GzDecoder;
@@ -83,8 +90,9 @@ impl Sidecar {
         self.backup = None;
     }
 
-    // The cancelled run cannot safely reuse even a complete-looking Biber
-    // or latexmk state. Do not run normal failure rollback over these files.
+    // A execução cancelada não pode reaproveitar com segurança nem um estado do Biber
+    // ou do latexmk que pareça completo. A volta comum de uma falha não passa por estes
+    // arquivos.
     pub fn cancel(&mut self) -> io::Result<()> {
         self.commit();
         let mut error = None;
@@ -98,16 +106,17 @@ impl Sidecar {
     }
 
     fn restore(&self, dir: &Path) {
-        // Only files with no usable preimage and evidence of a short write
-        // qualify for fallback. Preserve complete files, logs, formats and caches.
+        // Só os arquivos sem uma cópia anterior que sirva, e com sinal de escrita
+        // cortada, caem aqui. Os completos, os registros, os formatos e os caches
+        // ficam.
         let Ok(root) = self.root.canonicalize() else {
             return;
         };
         for (relative, size) in &self.files {
             let dest = self.root.join(relative);
             let mut parent = root.clone();
-            // A wrapper may have removed an include directory. Recreate
-            // missing components without following replacement symlinks.
+            // Um programa no meio pode ter removido uma pasta de inclusão. Recria o que
+            // falta sem seguir links postos no lugar.
             if !relative.parent().unwrap().components().all(|part| {
                 parent.push(part);
                 fs::create_dir(&parent).is_ok()
@@ -121,7 +130,7 @@ impl Sidecar {
         }
         let _ = visit(&self.root, AUX, &mut |p| {
             if !self.files.contains_key(p.strip_prefix(&self.root).unwrap()) {
-                // An empty new file has no pre-run copy to restore.
+                // Um arquivo novo e vazio não tem cópia de antes para voltar.
                 cleanup_truncated(p, 1);
             }
             Ok(())
@@ -212,8 +221,8 @@ pub fn active(root: &Path) -> Option<(Sources, bool)> {
     Some((serde_json::from_slice(&data).ok()?, build.has_errors))
 }
 
-// A viewer can still be reading the previous pair when the worker commits.
-// Defer retirement until the UI has released that pair, including its map.
+// O leitor pode ainda estar lendo o par anterior quando este é publicado. A retirada
+// espera a tela soltar o par, com o mapa.
 static VIEWED: Mutex<BTreeMap<PathBuf, (usize, bool)>> = Mutex::new(BTreeMap::new());
 
 pub struct Revision {
@@ -287,8 +296,8 @@ pub fn viewer(main: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-// Retired generations are never reused. The compiler scratch PDF, in
-// contrast, can be replaced on the very next pass.
+// Um número de geração retirado nunca volta. Já o PDF de trabalho pode ser trocado na
+// próxima passada.
 static LOCKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 type Stamp = (std::time::SystemTime, u64);
 static SCRATCH: Mutex<BTreeMap<PathBuf, Stamp>> = Mutex::new(BTreeMap::new());
@@ -374,9 +383,9 @@ fn remove_pair(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
-// Publication needs a complete gzip stream and trailer, not a full node
-// index. Input names can use the engine's native encoding on Windows.
-/// Read only a complete, bounded pair from the private host job directory.
+// Publicar pede um gzip completo, com o seu fim, e não um índice inteiro. No
+// Windows, os nomes podem vir na codificação do motor.
+/// Lê só um par completo e limitado da pasta privada de quem hospeda.
 pub fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     checked_pair(
         output.with_extension("pdf"),
@@ -424,8 +433,8 @@ pub fn install_guest(main: &Path, sources: &Sources, pdf: &[u8], map: &[u8]) -> 
     Ok(())
 }
 
-/// A complete map: gzip checks the contents, and TeX writes the last record
-/// only when it finishes. Engines disagree on the records in between.
+/// Um mapa completo: o gzip confere o conteúdo, e o TeX só grava o último registro ao
+/// terminar. Os motores discordam nos registros do meio.
 fn valid_map(path: &Path) -> io::Result<bool> {
     let mut reader = BufReader::new(GzDecoder::new(fs::File::open(path)?));
     let mut line = Vec::new();
@@ -443,8 +452,8 @@ fn valid_map(path: &Path) -> io::Result<bool> {
     }
 }
 
-// Check both classic xref tables and PDF 1.5 cross-reference streams without
-// requiring PDFium in a compiler-only installation.
+// Confere as tabelas xref clássicas e as correntes do PDF 1.5 sem precisar da PDFium em
+// uma instalação só de compilador.
 fn valid_pdf(path: &Path) -> io::Result<bool> {
     let mut file = fs::File::open(path)?;
     let size = file.metadata()?.len();
@@ -475,8 +484,8 @@ fn valid_pdf(path: &Path) -> io::Result<bool> {
     )
 }
 
-// Stage slow copies before taking the Stop lock. Undo compatibility aliases
-// in reverse order if any rename fails. The manifest is always replaced last.
+// Prepara as cópias lentas antes de tomar a trava de Parar. Se uma troca de nome falha,
+// desfaz as outras na ordem inversa. O manifesto é sempre o último.
 struct Replacement {
     target: PathBuf,
     dir: TempDir,
@@ -532,7 +541,7 @@ impl Publication {
         }
         let has_no_map = !valid_map(&map).unwrap_or(false);
         if has_no_map && errors {
-            // The engine stopped halfway: keep the last good pair.
+            // O motor parou no meio: fica o último par bom.
             return Ok(None);
         }
         let state = output.parent().unwrap().join(STATE);
@@ -541,9 +550,15 @@ impl Publication {
             .prefix("pair-")
             .tempdir_in(&state)?;
         let dir = generation.path();
-        fs::copy(pdf, dir.join("document.pdf"))?;
+        // O LaTeX lê o próprio PDF na próxima vez; os outros escrevem um novo, e
+        // mudar o nome poupa o disco de uma cópia a cada compilação.
+        let kept = dir.join("document.pdf");
+        let is_spare = crate::format::Format::of(source) != crate::format::Format::Latex;
+        if !is_spare || fs::rename(&pdf, &kept).is_err() {
+            fs::copy(pdf, kept)?;
+        }
         if has_no_map {
-            // The PDF is worth showing anyway.
+            // O PDF merece ser mostrado mesmo assim.
             let file = fs::File::create(dir.join("synctex.gz"))?;
             flate2::write::GzEncoder::new(file, flate2::Compression::fast()).finish()?;
         } else {
@@ -576,8 +591,8 @@ impl Publication {
             )?,
             Replacement::stage(&viewed, output.with_extension("viewer.pdf"), true)?,
         ];
-        // An external reader may deny replacement. Stage on the project
-        // volume, but never put this export in the cache transaction.
+        // Um leitor de fora pode impedir a troca. Prepara no volume do projeto, mas
+        // nunca inclui esta cópia na transação do cache.
         let project_pdf = source.with_extension("pdf");
         let copy = crate::files::stage_file(&project_pdf, |file| {
             io::copy(&mut fs::File::open(viewed)?, file)?;
@@ -632,7 +647,7 @@ impl Publication {
     }
 }
 
-/// Writes a tiny PDF and its SyncTeX file, as a compiler would.
+/// Grava um PDF mínimo e o SyncTeX dele, como faria um compilador.
 #[cfg(any(test, feature = "testing"))]
 pub fn write_test_pair(output: &Path, name: &str) -> io::Result<()> {
     use flate2::{Compression, write::GzEncoder};

@@ -1,3 +1,8 @@
+//! A linha de estado: o que o programa está fazendo e o que falta fazer.
+//!
+//! Ideia central: durante uma compilação, os passos dela aparecem com o tempo de cada
+//! um; fora dela, a linha diz a receita e o resultado da última. Cada item é também um
+//! botão para o que ele diz. Entra: o progresso. Sai: a ação escolhida.
 use crate::i18n::tr;
 use crate::{
     config::Config,
@@ -39,8 +44,8 @@ impl Steps {
         }
     }
 }
-/// How many people are in the session and how many messages wait. `true` when
-/// clicked, which opens the conversation.
+/// Quantas pessoas estão na sessão e quantas mensagens esperam. `true` quando clicado,
+/// o que abre a conversa.
 pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Config) -> bool {
     let Some(count) = count else {
         return false;
@@ -67,7 +72,8 @@ pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Conf
 
 #[test]
 fn collaborators_fit_both_styles_at_800() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let config = Config {
             ui_style: style.into(),
@@ -148,14 +154,14 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
-/// How to compile, chosen beside the run button.
+/// Como compilar, escolhido ao lado do botão.
 pub enum Way {
     Recipe(String),
-    /// What writes the PDF for Pandoc.
+    /// O que grava o PDF para o Pandoc.
     Engine(String),
     MarkdownStyle(String),
 }
-/// What the run button is going to use.
+/// O que o botão de compilar vai usar.
 pub fn way_label(c: &Config, format: Format) -> String {
     match format {
         Format::Typst => "Typst".into(),
@@ -167,14 +173,14 @@ pub fn way_label(c: &Config, format: Format) -> String {
 pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
     ("github", "GitHub"),
     ("academic", "Academic"),
-    ("plain", "Pandoc's own"),
+    ("plain", "Pandoc default"),
 ];
 
-/// The engines and styles of Markdown.
+/// Os motores e os estilos do Markdown.
 fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     use crate::compiler::runner::markup;
     let mut way = None;
-    // Looking for programs reads many folders: once each time it opens.
+    // Procurar programas lê muitas pastas: uma vez a cada abertura.
     let id = egui::Id::new("markdown_engines");
     let frame = ui.ctx().cumulative_frame_nr();
     let known = ui.data(|d| d.get_temp::<(u64, Vec<&'static str>)>(id));
@@ -190,7 +196,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
         }
     };
     ui.data_mut(|d| d.insert_temp(id, (frame, found.clone())));
-    ui.weak(tr("What writes the PDF"));
+    ui.weak(tr("PDF engine"));
     for engine in ["auto"].into_iter().chain(markup::ENGINES) {
         let is_here = if engine == "auto" {
             !found.is_empty()
@@ -227,7 +233,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     way
 }
 
-/// The recipes, and compiling on save. Returns also whether it is open.
+/// As receitas, e compilar ao salvar. Devolve também se está aberto.
 pub fn recipe_menu(
     button: &egui::Response,
     s: &Strings,
@@ -273,14 +279,14 @@ pub fn recipe_menu(
                             return;
                         }
                         _ => {
-                            // Out of the menu's justified layout, which spreads the words.
+                            // Fora da disposição justificada do menu, que espalha as palavras.
                             ui.vertical(|ui| {
-                                ui.weak(tr("Typst needs no recipe: `typst compile` does it all."))
+                                ui.weak(tr("Typst requires no recipe; `typst compile` performs the complete build."))
                             });
                             return;
                         }
                     }
-                    let is_auto = c.active_recipe == crate::config::AUTO_RECIPE;
+                    let is_auto = c.active_recipe == crate::recipes::AUTO_RECIPE;
                     let automatic = super::widgets::option_row(
                         ui,
                         "Automatic",
@@ -292,7 +298,7 @@ pub fn recipe_menu(
                         "Reads the document to choose the engine and the bibliography program.",
                     ));
                     if automatic.clicked() {
-                        recipe = Some(Way::Recipe(crate::config::AUTO_RECIPE.into()));
+                        recipe = Some(Way::Recipe(crate::recipes::AUTO_RECIPE.into()));
                         ui.close();
                     }
                     let current = c.recipe_label();
@@ -346,7 +352,7 @@ pub fn actions(
     if c.inline_preview && !running {
         let terminal = super::styles::active(c).terminal_labels();
         let width = if terminal {
-            // `[x]` and then the label, or an icon two cells wide.
+            // `[x]` e depois o nome, ou um ícone da largura de duas células.
             let label = if c.toolbar_style == "ascii" {
                 s.render_ascii.chars().count()
             } else {
@@ -407,7 +413,8 @@ pub fn actions(
                 continue;
             }
             let (rect, response) = if action == Compile && running {
-                // Match the combined run and recipe controls, which have zero spacing.
+                // Casa com os controles juntos de compilar e receita, que não têm espaço entre
+                // si.
                 let width = tool_width(size * 2.05)
                     + tool_width(size * 1.35)
                     + super::styles::active(c).icon_padding();
@@ -529,8 +536,9 @@ pub fn actions(
 
 #[test]
 fn stop_matches_armed_compile_and_arrow_at_800() {
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
-    for style in ["tui", "modern_gui"] {
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             auto_compile_on_save: true,
@@ -569,7 +577,7 @@ fn dropup_runs_once_above_the_status_bar() {
     let ctx = Context::default();
     let c = Config::default();
     let s = Strings::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
     let frame = |events| {
         let mut selected = None;
         let mut output = ctx.run_ui(

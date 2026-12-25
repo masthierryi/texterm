@@ -1,5 +1,12 @@
-use super::{dialogs, styles, widgets};
-use crate::i18n::tr;
+//! O painel da conversa com a IA.
+//!
+//! Ideia central: cada aba é uma conversa com o seu rascunho, e o que será enviado
+//! (anexos, trecho do texto, tamanho) está à vista antes de enviar. Uma sugestão de
+//! código traz um botão que a aplica no documento, e se desfaz como qualquer edição.
+//! Entra: o que se escreve. Sai: a resposta e, se pedido, uma `Edit`.
+use super::{dialogs, shell::head_button, styles, widgets};
+use crate::i18n::{tr, tr_message};
+use crate::modules::Module;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -83,7 +90,7 @@ impl AttachmentEstimate {
     }
 }
 
-// Build a canonical, project-scoped list only when a mention opens or the index changes.
+// Monta a lista canônica do projeto só quando uma menção se abre ou o índice muda.
 #[derive(Default)]
 struct Candidates {
     revision: Option<u64>,
@@ -91,7 +98,6 @@ struct Candidates {
     loading: Option<Receiver<Vec<String>>>,
 }
 
-const ATTACH: &str = "@ Attach file";
 impl Candidates {
     fn attach(
         &mut self,
@@ -103,7 +109,7 @@ impl Candidates {
     ) {
         let button = ui
             .add_enabled_ui(p.project_root.is_some(), |ui| {
-                widgets::tool_text(ui, c, ATTACH)
+                head_button(ui, c, "file", "Attach file", false)
             })
             .inner;
         if let Some(root) = &p.project_root {
@@ -405,39 +411,71 @@ impl Panel {
         let mut create = false;
         let style = styles::active(c);
         ui.spacing_mut().item_spacing.x = style.status_gap();
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                create = widgets::tool_text(ui, c, &s.key_plus)
-                    .on_hover_text(&s.ai_new)
-                    .clicked();
+        let height = if style.terminal_labels() {
+            widgets::row_height(ui)
+        } else {
+            style.tab_height(c)
+        };
+        let mut clear = false;
+        widgets::tab_bar(ui, palette, |ui| {
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            let size = egui::vec2(ui.available_width(), height);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                ui.spacing_mut().item_spacing.x = 1.;
+                ui.add_space(8.);
+                let more = head_button(ui, c, "more", "More", false);
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp("chat_more".into(), more.id));
+                widgets::dropdown(&more).show(|ui| {
+                    widgets::dropdown_spacing(ui);
+                    let state = Some(Some(c.ghost_text_enabled));
+                    let names = [tr("Inline completion"), &s.ai_refresh, &s.ai_clear];
+                    ui.set_min_width(widgets::rows_width(ui, names));
+                    if widgets::row(ui, names[0], "", state).clicked() {
+                        self.toggle_inline = true;
+                        ui.close();
+                    }
+                    if widgets::row(ui, names[1], "", None).clicked() {
+                        self.models.refresh(ui.ctx(), c);
+                        ui.close();
+                    }
+                    if widgets::row(ui, names[2], "", None).clicked() {
+                        clear = true;
+                        ui.close();
+                    }
+                });
+                create = head_button(ui, c, "plus", &s.ai_new, false).clicked();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ScrollArea::horizontal()
                         .id_salt("chat_tabs")
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            widgets::tab_bar(ui, palette, |ui| {
-                                for (i, tab) in self.tabs.iter().enumerate() {
-                                    let title = message(&s.ai_chat, "id", &tab.id.to_string());
-                                    let response =
-                                        widgets::tab(ui, palette, &title, i == self.active);
-                                    if response.clicked() {
-                                        self.active = i;
-                                        self.focus = true;
-                                    }
-                                    if i == self.active && self.focus {
-                                        response.scroll_to_me(None);
-                                    }
-                                    if widgets::tool_text(ui, c, style.symbol("×", "x"))
-                                        .on_hover_text(&s.close)
-                                        .clicked()
-                                    {
-                                        close = Some(i);
-                                    }
+                            for (i, tab) in self.tabs.iter().enumerate() {
+                                let title = message(&s.ai_chat, "id", &tab.id.to_string());
+                                let is_open = i == self.active;
+                                let response = widgets::tab_with_layout(
+                                    ui,
+                                    palette,
+                                    &title,
+                                    is_open,
+                                    |ui, button| ui.add(button.min_size(egui::vec2(0., height))),
+                                );
+                                if response.clicked() {
+                                    self.active = i;
+                                    self.focus = true;
                                 }
-                            });
+                                if is_open && self.focus {
+                                    response.scroll_to_me(None);
+                                }
+                                // Só a conversa aberta se fecha: um alvo por vez.
+                                if is_open && head_button(ui, c, "close", &s.close, false).clicked()
+                                {
+                                    close = Some(i);
+                                }
+                            }
                         });
                 });
-            })
+            });
         });
         if let Some(i) = close {
             let tab = self.tabs.remove(i);
@@ -469,67 +507,25 @@ impl Panel {
         let mut edit = None;
         let chat_id = (&self.root, tab.id);
         let render = |ui: &mut Ui| {
-            let mode = widgets::chat_mode(c);
-            let refresh = style.symbol("↻", "R");
-            let clear = style.symbol("⌫", "del");
-            let gap = ui.spacing().item_spacing.x;
-            let reserve =
-                widgets::tool_width(ui, c, refresh) + widgets::tool_width(ui, c, clear) + gap * 2.;
-            let stacked = ui.available_width()
-                < reserve + widgets::tool_width(ui, c, mode) + style.row_height(c) * 4.;
-            let badge = |ui: &mut Ui| {
+            tab.draft.confirm_clear |= clear;
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                let mode = widgets::chat_mode(c);
                 let tint = if mode == "Local" {
-                    palette.environment
+                    palette.success
                 } else {
                     palette.warning
                 };
-                dialogs::tag(ui, c, mode, tint, false).on_hover_text(&c.ai_base_url);
-            };
-            if stacked {
-                badge(ui);
-            }
-            ui.horizontal(|ui| {
-                if !stacked {
-                    badge(ui);
-                }
-                if self.models.field(
-                    ui,
-                    c,
-                    s,
-                    &mut tab.history.model,
-                    ui.available_width() - reserve,
-                    false,
-                ) {
-                    self.changed_model = Some(tab.history.model.clone());
+                dialogs::tag(ui, c, tr(mode), tint, false).on_hover_text(&c.ai_base_url);
+                let width = ui.available_width();
+                let model = &mut tab.history.model;
+                if self.models.field(ui, c, s, model, width, false) {
+                    self.changed_model = Some(model.clone());
                     tab.save(dir, s);
                 }
-                if widgets::tool_text(ui, c, refresh)
-                    .on_hover_text(&s.ai_refresh)
-                    .clicked()
-                {
-                    self.models.refresh(ui.ctx(), c);
-                }
-                if widgets::tool_text(ui, c, clear)
-                    .on_hover_text(&s.ai_clear)
-                    .clicked()
-                {
-                    tab.draft.confirm_clear = true;
-                }
             });
-            let (inline, tint) = if c.ghost_text_enabled {
-                ("Inline completion: On", palette.accent)
-            } else {
-                ("Inline completion: Off", palette.comment)
-            };
-            if dialogs::tag(ui, c, inline, tint, true)
-                .on_hover_text(&s.ai_inline)
-                .clicked()
-            {
-                self.toggle_inline = true;
-            }
-            widgets::divider(ui);
             let busy = tab.draft.pending.is_some();
-            let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+            let enabled = c.has(Module::Ai) && !busy && !tab.draft.confirm_clear;
             if enabled {
                 tab.draft.estimate.update(
                     ui.ctx(),
@@ -580,7 +576,15 @@ impl Panel {
                 self.focus = true;
             }
         };
-        ui.push_id(chat_id, render);
+        let margin = egui::Margin {
+            left: 8,
+            right: 8,
+            top: 0,
+            bottom: 8,
+        };
+        ui.push_id(chat_id, |ui| {
+            egui::Frame::new().inner_margin(margin).show(ui, render)
+        });
         edit
     }
 }
@@ -603,95 +607,48 @@ impl Composer<'_> {
         let candidates = &mut *self.candidates;
         let focus = &mut *self.focus;
         let prompt_id = &mut *self.prompt_id;
-        let style = styles::active(c);
         let palette = theme::palette(c);
         let busy = tab.draft.pending.is_some();
-        let enabled = c.ai_enabled && !busy && !tab.draft.confirm_clear;
+        let enabled = c.has(Module::Ai) && !busy && !tab.draft.confirm_clear;
         let mut send = false;
         let mut stop = false;
-        let gap = ui.spacing().item_spacing.x;
-        ui.add(
-            egui::Label::new(
-                RichText::new(style.symbol(
-                    "Enter send · Shift+Enter newline",
-                    "[Enter] send · [Shift+Enter] newline",
-                ))
-                .size(ui.text_style_height(&egui::TextStyle::Small) * 0.85)
-                .weak(),
-            )
-            .wrap(),
-        );
         dialogs::card(ui, c)
             .fill(ui.visuals().extreme_bg_color)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let span = context_span(b, tab.include_context(c));
-                let context = "context";
-                let label = if busy { "Stop" } else { &s.ai_send };
                 let tokens = message(&s.ai_tokens, "n", &estimate(tab, c, b).to_string());
                 let can_send = enabled && !tab.draft.prompt.trim().is_empty();
-                let mut actions = |ui: &mut Ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
                     ui.add_enabled_ui(enabled, |ui| {
                         candidates.attach(ui, c, p, &mut tab.draft, focus);
-                        if ui
-                            .add_enabled_ui(b.kind == BufferKind::Document && b.len() > 0, |ui| {
-                                widgets::choice_button(ui, c, context, span.is_some())
-                            })
-                            .inner
-                            .on_hover_text(tr(
-                                "Include the selection or the lines around the cursor",
-                            ))
-                            .clicked()
-                        {
-                            tab.draft.include_context = Some(span.is_none());
-                        }
+                        let is_possible = b.kind == BufferKind::Document && b.len() > 0;
+                        ui.add_enabled_ui(is_possible, |ui| {
+                            let button = head_button(ui, c, "code", "Context", span.is_some());
+                            let tip = "Include the selection or the lines around the cursor";
+                            if button.on_hover_text(tr(tip)).clicked() {
+                                tab.draft.include_context = Some(span.is_none());
+                            }
+                        });
                     });
-                };
-                let full = [ATTACH, context, label, &tokens]
-                    .iter()
-                    .map(|v| widgets::tool_width(ui, c, v) + gap)
-                    .sum::<f32>()
-                    <= ui.available_width();
-                ui.horizontal(|ui| {
-                    if full {
-                        actions(ui);
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if busy {
-                            stop = widgets::tinted_choice_button(
-                                ui,
-                                c,
-                                label,
-                                false,
-                                Some(palette.error),
-                            )
-                            .clicked();
+                            let tint = Some(palette.error);
+                            stop =
+                                widgets::tinted_choice_button(ui, c, "Stop", false, tint).clicked();
                         } else {
+                            let tip = tr("Enter sends · Shift+Enter starts a new line");
                             send = ui
-                                .add_enabled_ui(can_send, |ui| widgets::primary(ui, c, label))
+                                .add_enabled_ui(can_send, |ui| widgets::primary(ui, c, &s.ai_send))
                                 .inner
+                                .on_hover_text(tip)
                                 .clicked();
                         }
+                        ui.add_space(6.);
                         ui.add(egui::Label::new(RichText::new(tokens).small().weak()).truncate());
                     });
                 });
-                if !full {
-                    // Preserve both controls at the minimum dock width, even
-                    // with bracketed terminal captions or large UI fonts.
-                    if widgets::tool_width(ui, c, ATTACH)
-                        + widgets::tool_width(ui, c, context)
-                        + gap
-                        > ui.available_width()
-                    {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), 0.),
-                            egui::Layout::top_down(egui::Align::Min),
-                            actions,
-                        );
-                    } else {
-                        ui.horizontal(actions);
-                    }
-                }
                 let height = (ui.text_style_height(&egui::TextStyle::Body) * 3.5)
                     .min(ui.available_height() * 0.5);
                 ui.allocate_ui_with_layout(
@@ -736,8 +693,8 @@ impl Composer<'_> {
     }
 }
 
-// Plain layout jobs only: assistant markup cannot request remote images
-// or open links. Fenced snippets keep their original text.
+// Só texto simples: a resposta do modelo não pode pedir imagens da rede nem abrir
+// links. Os blocos de código mantêm o texto original.
 #[derive(Debug, PartialEq)]
 enum Markdown<'a> {
     Line(&'a str),
@@ -845,7 +802,7 @@ fn chips(
     let mut remove = None;
     let row = |ui: &mut Ui| {
         for name in names {
-            if dialogs::tag(ui, c, &format!("@{name} {close}"), p.accent, true)
+            if dialogs::tag(ui, c, &format!("{name} {close}"), p.fg, true)
                 .on_hover_text(&name)
                 .clicked()
             {
@@ -853,7 +810,7 @@ fn chips(
             }
         }
         if let Some(label) = context
-            && dialogs::tag(ui, c, &format!("{label} {close}"), p.fg, true).clicked()
+            && dialogs::tag(ui, c, &format!("{} {close}", tr_message(label)), p.fg, true).clicked()
         {
             remove = Some(Chip::Context);
         }
@@ -971,11 +928,11 @@ fn conversation(
 ) -> (Option<Edit>, Option<usize>) {
     let empty =
         tab.history.messages.is_empty() && tab.draft.pending.is_none() && tab.draft.error.is_none();
-    if empty && c.ai_enabled {
+    if empty && c.has(Module::Ai) {
         let height = styles::active(c).row_height(c);
         ui.add_space(((ui.available_height() - height * 4.) * 0.5).max(0.));
         ui.vertical_centered(|ui| {
-            ui.strong(tr("Ask about your project"));
+            ui.strong(tr("Questions about the project"));
             ui.weak(tr("Chat runs against your configured server. Attach files with @ or reference a selection."));
         });
         return (None, None);
@@ -987,7 +944,7 @@ fn conversation(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let action = transcript(ui, c, s, tab, b, dir);
-            if !c.ai_enabled {
+            if !c.has(Module::Ai) {
                 ui.weak(&s.ai_disabled);
             }
             if let Some(err) = &tab.draft.error {
@@ -1032,7 +989,7 @@ fn transcript(
                     ui.ctx().copy_text(m.content.clone());
                 }
                 if ui
-                    .add_enabled_ui(!busy && c.ai_enabled && i > 0, |ui| {
+                    .add_enabled_ui(!busy && c.has(Module::Ai) && i > 0, |ui| {
                         widgets::tool_text(ui, c, styles::active(c).symbol("↻", "R"))
                     })
                     .inner
@@ -1128,7 +1085,8 @@ fn fences_preserve_unicode_crlf_and_unclosed_bodies() {
 
 #[test]
 fn insert_button_applies_fenced_code_at_unicode_cursor() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: style.into(),
@@ -1274,6 +1232,7 @@ fn prompt(
                 .id(id)
                 .hint_text(&s.ai_prompt)
                 .desired_rows(3)
+                .frame(egui::Frame::NONE)
                 .desired_width(f32::INFINITY)
                 .show(ui)
         })
@@ -1300,7 +1259,7 @@ fn prompt(
                 .open(true)
                 .align(egui::RectAlign::TOP_START)
                 .width(output.response.rect.width())
-                // The style's popup frame, as in every other dropdown.
+                // A moldura do menu do estilo, como em todos os outros.
                 .frame(egui::Frame::menu(&ui.ctx().global_style()))
                 .show(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;

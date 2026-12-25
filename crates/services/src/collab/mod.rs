@@ -1,4 +1,12 @@
-//! Headless collaboration host. The editor's FileDoc lives under buffer::replica.
+//! O computador que hospeda uma sessão: `texterm serve`.
+//!
+//! Ideia central: quem hospeda tem o projeto e é a verdade; os outros têm cópias que se
+//! mantêm iguais. É um servidor WebSocket sem tela, que o programa abre como outro
+//! processo: se ele cair, o editor continua. Cada mensagem é conferida contra o papel de
+//! quem a mandou antes de fazer algo.
+//!
+//! Entra: conexões com um convite. Sai: edições, arquivos, cursores e o PDF. O que cada
+//! um pode fazer, e o que não se protege, está em `docs/seguranca.md`.
 pub mod auth;
 pub mod awareness;
 pub mod boundary;
@@ -19,7 +27,7 @@ use std::{
     io::{self, BufRead, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use storage::Project;
@@ -72,11 +80,7 @@ struct Options {
     policy: Policy,
 }
 
-pub fn redact(message: &str) -> String {
-    static SECRET: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)authorization[^\r\n]*|#[^\s]*").unwrap());
-    SECRET.replace_all(message, "[REDACTED]").into_owned()
-}
+pub use crate::privacy::redact;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, redact(message))
@@ -253,7 +257,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .block_on(serve(address, opts.policy, host, root))?;
     drop(copy_writer);
     drop(writer);
-    // The owning GUI handles comparison and resolution after child exit.
+    // A janela dona cuida da comparação e das escolhas depois que o processo termina.
     if opts.isolated && !opts.policy.stdio {
         resolve_console(&copy, false)?;
     }
@@ -316,7 +320,8 @@ fn reply(line: &str) -> io::Result<()> {
 fn control_input(enabled: bool) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel(16);
     if enabled {
-        // A blocking Tokio stdin task would prevent runtime shutdown on Ctrl+C.
+        // Uma tarefa parada na entrada padrão impediria o programa de fechar com
+        // Ctrl+C.
         std::thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
                 let stop = line.trim() == "SHUTDOWN";
@@ -442,7 +447,8 @@ async fn serve(
             }
             command = commands.recv(), if policy.stdio => {
                 let Some(command) = command else { break };
-                // Only the parent process has this pipe. Never accept disk paths from peers.
+                // Só o processo pai tem este canal. Nunca se aceita um caminho de disco vindo
+                // dos outros.
                 if let Some(data) = command.strip_prefix("OPEN ") {
                     let path: PathBuf = serde_json::from_str(data)?;
                     match server.open_text(&root, &path) {
@@ -515,8 +521,8 @@ enum Action<'a> {
     Confirm(u64, bool),
 }
 
-// Classify once, before touching a document, starting a transfer or publishing.
-// Viewers can initiate a state-vector exchange but never submit diffs.
+// Classifica uma vez, antes de tocar um documento, começar uma transferência ou
+// publicar. Quem só lê pode pedir o estado, mas nunca mandar diferenças.
 fn authorize(role: Role, frame: &Frame) -> Action<'_> {
     use Action::*;
     let writer = matches!(role, Role::Editor | Role::Host);
@@ -570,7 +576,7 @@ async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<
     let (mut socket, grant) =
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();
-    // Cover the whole session, including slow peers, bundle writes and approvals.
+    // Vale para a sessão inteira, com participantes lentos, gravações e aprovações.
     let mut visible = false;
     let result = tokio::select! {
         biased;

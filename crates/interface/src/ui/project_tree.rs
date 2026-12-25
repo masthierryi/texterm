@@ -1,4 +1,11 @@
+//! A árvore de arquivos do projeto.
+//!
+//! Ideia central: ela mostra a lista que `Project` já tem e guarda só o que é da tela
+//! (o que está aberto, escolhido ou sendo renomeado). Toda mudança vira um `Request`,
+//! que o programa cumpre, em um projeto comum ou em uma sessão. Entra: `Project`. Sai:
+//! pedidos.
 use crate::i18n::tr;
+use crate::modules::Module;
 use crate::{
     i18n::Strings,
     project::{Operation, Project},
@@ -14,7 +21,7 @@ pub enum Request {
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
     Folder,
-    /// The same thing done to several files, in order.
+    /// A mesma coisa feita a vários arquivos, em ordem.
     Many(Vec<Request>),
 }
 #[derive(Default)]
@@ -23,7 +30,7 @@ pub struct Tree {
     hosting: bool,
     offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
-    /// The last file clicked, and every file picked with Ctrl or Shift.
+    /// O último arquivo clicado, e todos os escolhidos com Ctrl ou Shift.
     selected: Option<PathBuf>,
     chosen: std::collections::BTreeSet<PathBuf>,
     focus: bool,
@@ -32,8 +39,8 @@ pub struct Tree {
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
-/// Git's folder and the trash: never part of the project, but shown with the
-/// hidden files. Only what is open is read, because Git keeps thousands.
+/// A pasta do Git e a lixeira: nunca são parte do projeto, mas aparecem com os arquivos
+/// ocultos. Só se lê o que está aberto, porque o Git guarda milhares.
 #[derive(Default)]
 struct Tucked {
     entries: Vec<PathBuf>,
@@ -78,8 +85,8 @@ fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool)
         })
 }
 
-// Project entries and cached deletions are both in component order. Missing
-// files are display-only, never targets for editor or filesystem actions.
+// As entradas do projeto e as exclusões guardadas estão na mesma ordem. Um arquivo que
+// falta é só mostrado, nunca alvo do editor nem do disco.
 fn tree_rows<'a>(
     entries: &'a [PathBuf],
     deleted: &'a [PathBuf],
@@ -111,8 +118,8 @@ impl Tree {
         egui::Id::new("project_tree_focus")
     }
 
-    /// What an action on `path` applies to: every chosen file when it is one
-    /// of them. A folder already takes what is inside it.
+    /// A que se aplica uma ação sobre `path`: a todos os escolhidos, se ele é um deles.
+    /// Uma pasta já leva o que está dentro.
     pub fn picked(&self, path: &Path) -> Vec<PathBuf> {
         if !self.chosen.contains(path) {
             return vec![path.to_owned()];
@@ -122,8 +129,8 @@ impl Tree {
         chosen.filter(|p| !is_inside(p)).cloned().collect()
     }
 
-    /// Ctrl adds or removes one file, Shift takes all from the last click on.
-    /// `rows` are the files on screen, from top to bottom.
+    /// Ctrl acrescenta ou tira um arquivo; Shift leva todos desde o último clique.
+    /// `rows` são os arquivos na tela, de cima para baixo.
     fn choose(&mut self, path: &Path, modifiers: egui::Modifiers, rows: &[&PathBuf]) {
         if modifiers.shift
             && let Some(from) = &self.selected
@@ -362,7 +369,7 @@ impl Tree {
         super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
     }
 
-    /// The menu of a file in Git's folder or in the trash.
+    /// O menu de um arquivo na pasta do Git ou na lixeira.
     fn tucked_actions(
         &mut self,
         ui: &mut Ui,
@@ -372,7 +379,7 @@ impl Tree {
         request: &mut Option<Request>,
     ) {
         super::widgets::popup_width(ui, &[tr("Put back in the project"), &s.reveal_file]);
-        // The trash holds one folder for each deletion.
+        // A lixeira tem uma pasta para cada exclusão.
         let from = path.strip_prefix(root).unwrap_or(path).components();
         let is_deleted = from.count() > 2 && !path.starts_with(root.join(".git"));
         if is_deleted
@@ -393,7 +400,7 @@ impl Tree {
         selected.map_or(root, |path| path).to_owned()
     }
 
-    /// The name of the project with the buttons beside it.
+    /// O nome do projeto com os botões ao lado.
     fn title(
         &mut self,
         ui: &mut Ui,
@@ -408,12 +415,12 @@ impl Tree {
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
         let (title, _) = pane_title(ui, &look, &name, |ui| {
-            if title_button(ui, &look, "hide", &s.close).clicked() {
+            if title_button(ui, &look, "hide", &s.close, false).clicked() {
                 c.show_project_tree = false;
             }
-            let filter = title_button(ui, &look, "filter", tr("Project tree filters"));
+            let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
             self.filters(&filter, c);
-            if title_button(ui, &look, "reveal", &s.reveal_file).clicked() {
+            if title_button(ui, &look, "reveal", &s.reveal_file, false).clicked() {
                 *request = Some(Request::Reveal(self.reveal_target(p, root)));
             }
             for (op, icon, label) in [
@@ -422,7 +429,7 @@ impl Tree {
             ] {
                 let is_enabled = !(self.offline || self.hosting && op == Operation::Folder);
                 let button =
-                    ui.add_enabled_ui(is_enabled, |ui| title_button(ui, &look, icon, label));
+                    ui.add_enabled_ui(is_enabled, |ui| title_button(ui, &look, icon, label, false));
                 if button.inner.clicked() {
                     self.begin(op, root, String::new());
                 }
@@ -524,7 +531,7 @@ impl Tree {
                     } else {
                         let p = |x, y| icon.center() + egui::vec2(x, y) * (icon.height() / 24.);
                         let stroke = egui::Stroke::new(1.3, colors.accent);
-                        // Leave the upper right corner open for the outgoing arrow.
+                        // Deixa aberto o canto de cima à direita, para a seta que sai.
                         let frame =
                             vec![p(-1., -6.), p(-7., -6.), p(-7., 7.), p(6., 7.), p(6., 1.)];
                         if c.toolbar_style == "filled" {
@@ -572,7 +579,7 @@ impl Tree {
             }
             let look = c.clone();
             super::shell::pane_title(ui, &look, &s.tree, |ui| {
-                if super::shell::title_button(ui, &look, "hide", &s.close).clicked() {
+                if super::shell::title_button(ui, &look, "hide", &s.close, false).clicked() {
                     c.show_project_tree = false;
                 }
             });
@@ -624,7 +631,7 @@ impl Tree {
         }
         self.drop_on(&header, root, &mut request);
         header.context_menu(|ui| {
-            if c.collab_enabled
+            if c.has(Module::Collab)
                 && !self.hosting
                 && ui.button(tr("Initialize collaborative session")).clicked()
             {
@@ -643,7 +650,7 @@ impl Tree {
         } else {
             Tucked::default()
         };
-        // The bars stay at the edges of the panel, not under the last file.
+        // As barras ficam nas bordas do painel, e não embaixo do último arquivo.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
         scroll.show(ui, |ui| {
@@ -717,7 +724,7 @@ impl Tree {
                     ),
                     egui::Sense::click_and_drag(),
                 );
-                // Highlight, indent guides and folder chevron belong to the style.
+                // O realce, as guias de recuo e a seta da pasta são do estilo.
                 let icon_x = super::styles::active(c).paint_tree_row(
                     ui.painter(),
                     rect,
@@ -729,7 +736,7 @@ impl Tree {
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
                 super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
-                // A picture carries the mark on its corner, a word before it.
+                // Uma imagem leva a marca no canto; uma palavra, antes dela.
                 let is_word = matches!(icons, super::styles::IconStyle::Ascii);
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);
                 if p.manual_main_tex.as_ref() == Some(path) {
@@ -770,7 +777,7 @@ impl Tree {
                     } else {
                         code.to_string()
                     };
-                    // At the right edge of the panel, over names that reach it.
+                    // Na borda direita do painel, sobre os nomes que chegam até lá.
                     let font = egui::FontId::monospace(c.ui_font_size);
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
@@ -812,7 +819,7 @@ impl Tree {
                         self.edit = None;
                     }
                     focus.request_focus();
-                    // The menu of one of the chosen files is about all of them.
+                    // O menu de um dos arquivos escolhidos é sobre todos eles.
                     if r.clicked() || !self.chosen.contains(path) {
                         picked = Some(path);
                     }
@@ -848,7 +855,7 @@ impl Tree {
                 };
                 self.choose(path, modifiers, &rows);
             }
-            // Below the last file: the project itself.
+            // Abaixo do último arquivo: o próprio projeto.
             let rest = ui.available_rect_before_wrap();
             if !rest.is_positive() {
                 return;
@@ -935,7 +942,7 @@ impl Tree {
                     ui.monospace(base.display().to_string());
                 });
                 let field = ui.add(
-                    egui::TextEdit::singleline(name)
+                    super::widgets::field(ui, name)
                         .id_salt("tree_name")
                         .desired_width(f32::INFINITY),
                 );
@@ -998,13 +1005,13 @@ fn several_files_are_chosen_and_changed_together() {
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone(), paths[4].clone()]);
-    // Outside the choice, only the file itself.
+    // Fora da escolha, só o próprio arquivo.
     assert_eq!(tree.picked(&paths[3]), [paths[3].clone()]);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone()]);
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[0], Modifiers::SHIFT, &rows);
-    // The folder takes its own file along.
+    // A pasta leva junto o arquivo dela.
     assert_eq!(tree.picked(&paths[0]), [paths[0].clone(), paths[2].clone()]);
     tree.transfer(egui::Key::C, &paths[0], true, false);
     let Some(Request::Many(copies)) = tree.transfer(egui::Key::V, root.path(), true, true) else {

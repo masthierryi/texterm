@@ -1,16 +1,20 @@
-//! Open documents: switching, saving, reloading and closing.
+//! Os documentos abertos: trocar, salvar, recarregar e fechar.
+//!
+//! Ideia central: a aba da frente é sempre `buffers[active]`, e um arquivo está aberto
+//! uma vez só. O que outro programa mudou é relido se não há nada a perder; se há, vira
+//! uma pergunta. Entra: um caminho. Sai: a aba certa na frente.
 use super::*;
 
 impl Texterm {
     pub(super) fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
-        // Restored input is untrusted. Never enter either preview renderer
-        // before the user has had a chance to inspect and save the source.
+        // O que se recupera não é de confiança. Nunca entra em nenhuma das prévias
+        // antes de a pessoa poder olhar e salvar o texto.
         self.config.inline_preview = false;
         self.config.live_preview_strip = false;
         self.fast_preview = None;
         self.layout_cache = Default::default();
         self.buffers = buffers;
-        self.hints = false;
+        self.home = None;
         self.switch(0);
     }
 
@@ -62,6 +66,7 @@ impl Texterm {
 
     pub(super) fn switch(&mut self, index: usize) {
         self.diffs.active = None;
+        self.home = None;
         if self.active != index && self.active == 0 {
             self.save_before_switch();
         }
@@ -78,7 +83,7 @@ impl Texterm {
             self.resolve_document();
         }
         self.completion = None;
-        self.find = None;
+        self.close_find();
         self.vim.reset();
         self.tabstops = None;
         self.focus_editor = true;
@@ -90,23 +95,31 @@ impl Texterm {
             self.switch(index);
             return;
         }
-        let themes;
-        let recipes;
-        let (path, template) = if kind == BufferKind::Recipes {
-            recipes = config::recipe_template(&self.config.recipes);
-            (config::recipes_path(), recipes.as_str())
-        } else if kind == BufferKind::Themes {
-            themes = crate::theme::template();
-            (crate::theme::path(), themes.as_str())
-        } else if kind == BufferKind::Keybinds {
-            (keybinds::path(), keybinds::TEMPLATE)
-        } else {
-            (
-                crate::snippets::store::path(),
-                crate::snippets::store::DEFAULT,
-            )
+        let (path, template) = match kind {
+            BufferKind::Recipes => (
+                crate::recipes::recipes_path(),
+                crate::recipes::recipe_template(&self.config.recipes),
+            ),
+            BufferKind::Themes => (crate::theme::path(), crate::theme::template()),
+            BufferKind::Keybinds => (keybinds::path(), keybinds::template().to_owned()),
+            BufferKind::Dictionary => {
+                let language = self.config.spell_languages.first();
+                let language = language.map_or("en", String::as_str);
+                match crate::personal::open(language) {
+                    Ok(text) => (crate::personal::path(), text),
+                    Err(error) => {
+                        self.report(&self.strings.open_error.clone(), &error.to_string());
+                        return;
+                    }
+                }
+            }
+            BufferKind::Snippets | BufferKind::Document => {
+                use crate::snippets::store;
+                (store::path(), store::DEFAULT.to_owned())
+            }
         };
-        let result = ensure_file(&path, template).and_then(|()| DocumentBuffer::open(path, kind));
+        let template = crate::i18n::tr_comments(&template);
+        let result = ensure_file(&path, &template).and_then(|()| DocumentBuffer::open(path, kind));
         match result {
             Ok(buffer) => {
                 self.buffers.push(buffer);
@@ -121,14 +134,16 @@ impl Texterm {
     }
 
     pub(super) fn save_as(&mut self, index: usize, ask: bool) -> bool {
+        let since = std::time::Instant::now();
         let saved = self.write_buffer(index, ask);
         if saved {
-            self.after_save(index);
+            self.after_save(index, since);
         }
         saved
     }
 
-    pub(super) fn after_save(&mut self, index: usize) {
+    /// `since` é a hora em que o arquivo começou a ser escrito.
+    pub(super) fn after_save(&mut self, index: usize, since: std::time::Instant) {
         self.diffs.recheck();
         if let Some(git) = &mut self.git {
             git.refresh = true;
@@ -147,17 +162,23 @@ impl Texterm {
                 crate::project::resolve_main_tex(path, self.project.project_root.as_deref(), chosen)
             };
             if crate::project::compiles(&main) {
-                // Only completed writes reach this point. A later save
-                // replaces the one pending deadline, even during cleanup.
+                // Só gravações completas chegam aqui. Um salvamento posterior toma o lugar do
+                // único prazo pendente, mesmo durante a limpeza.
                 if let Some(build) = &self.build
                     && build.automatic
                 {
                     build.control.cancel();
                 }
-                self.queued_compile = Some((
-                    main,
-                    std::time::Instant::now() + std::time::Duration::from_millis(800),
-                ));
+                // O Typst aberto já está compilando; o LaTeX é caro e espera
+                // para ver se há outro salvamento.
+                let pause = if Format::of(&main) == Format::Typst {
+                    0
+                } else {
+                    800
+                };
+                let now = std::time::Instant::now();
+                self.queued_since = Some(since);
+                self.queued_compile = Some((main, now + std::time::Duration::from_millis(pause)));
             }
         }
     }
@@ -170,12 +191,12 @@ impl Texterm {
         let buffer = &self.buffers[index];
         let old_path = buffer.path.clone();
         let format = match buffer.format() {
-            Format::Plain => Format::Latex,
+            Format::Plain => Format::untitled(),
             format => format,
         };
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            // The format of the document comes first in the list.
-            let mut formats = [Format::Latex, Format::Typst, Format::Markdown];
+            // O formato do documento vem primeiro na lista.
+            let mut formats: Vec<_> = Format::all_awake().collect();
             formats.sort_by_key(|other| *other != format);
             let dialog = crate::desktop::file_dialog();
             let dialog = formats.iter().fold(dialog, |dialog, format| {
@@ -212,43 +233,18 @@ impl Texterm {
             return false;
         }
         let buffer = &mut self.buffers[index];
-        let recipes = if buffer.kind == BufferKind::Recipes {
-            match config::parse_recipes(&buffer.rope().to_string()) {
-                Ok(recipes) => Some(recipes),
-                Err(e) => {
-                    self.notices = Some(message(
-                        &self.strings.recipes_error,
-                        "error",
-                        &e.to_string(),
-                    ));
-                    return false;
-                }
+        let loaded = match Loaded::read(buffer) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let text = match buffer.kind {
+                    BufferKind::Recipes => &self.strings.recipes_error,
+                    BufferKind::Themes => &self.strings.themes_error,
+                    BufferKind::Keybinds => &self.strings.keys_error,
+                    _ => tr("The file has an error and was not saved. {error}"),
+                };
+                self.notices = Some(message(text, "error", &error.to_string()));
+                return false;
             }
-        } else {
-            None
-        };
-        let catalog = if buffer.kind == BufferKind::Themes {
-            match crate::theme::Catalog::parse(&buffer.rope().to_string()) {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    self.notices =
-                        Some(message(&self.strings.themes_error, "error", &e.to_string()));
-                    return false;
-                }
-            }
-        } else {
-            None
-        };
-        let parsed = if buffer.kind == BufferKind::Keybinds {
-            match Bindings::parse(&buffer.rope().to_string()) {
-                Ok(keys) => Some(keys),
-                Err(e) => {
-                    self.notices = Some(message(&self.strings.keys_error, "error", &e.to_string()));
-                    return false;
-                }
-            }
-        } else {
-            None
         };
         if ask && buffer.kind != BufferKind::Document {
             if let Err(e) = crate::files::writer_lock::ProjectWriter::local(&path)
@@ -291,22 +287,21 @@ impl Texterm {
         let buffer = &self.buffers[index];
         if old_path != buffer.path {
             let _ = self.project.refresh();
-            self.pdf = self.loaded.pdf.then(PdfView::default);
+            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
         }
-        if let Some(recipes) = recipes {
-            self.config.install_recipes(recipes);
-        }
-        if let Some(themes) = catalog {
-            themes.install();
-        }
-        if let Some(keys) = parsed {
-            self.bindings = keys;
-        }
-        if buffer.kind == BufferKind::Snippets {
-            if let Err(err) = self.snippets.reload() {
-                self.notices = Some(message(&self.strings.open_error, "error", &err.to_string()));
+        match loaded {
+            Loaded::Recipes(recipes) => self.config.install_recipes(recipes),
+            Loaded::Themes(themes) => themes.install(),
+            Loaded::Keys(keys) => self.bindings = *keys,
+            Loaded::Snippets => {
+                if let Err(error) = self.snippets.reload() {
+                    let text = message(&self.strings.open_error, "error", &error.to_string());
+                    self.notices = Some(text);
+                }
+                self.tabstops = None;
             }
-            self.tabstops = None;
+            Loaded::Words => self.spelling.reload(),
+            Loaded::Nothing => {}
         }
         if buffer.kind == BufferKind::Document {
             self.resolve_document();
@@ -314,7 +309,7 @@ impl Texterm {
         true
     }
 
-    /// Why a file was not saved, and the way out.
+    /// Por que um arquivo não foi salvo, e a saída.
     fn save_problem(&self, index: usize, error: &io::Error) -> String {
         let mut text = message(&self.strings.save_error, "error", &error.to_string());
         if let Some(path) = &self.buffers[index].path {
@@ -329,9 +324,9 @@ impl Texterm {
         text
     }
 
-    /// Saving without being asked failed. It is said once in a window, then in
-    /// the status bar, and the same text is not tried again: a window that
-    /// comes back at every pause would lock the program.
+    /// Salvar sem ninguém pedir falhou. Diz-se uma vez em uma janela, depois na linha
+    /// de estado, e o mesmo texto não é tentado de novo: uma janela que volta a cada
+    /// pausa travaria o programa.
     fn autosave_failed(&mut self, index: usize, error: &io::Error) {
         let Some(path) = self.buffers[index].path.clone() else {
             return;
@@ -408,7 +403,8 @@ impl Texterm {
             .any(|b| b.dirty && b.path.as_ref().is_some_and(|p| p.starts_with(path)))
     }
 
-    /// Closes every buffer of a deleted file or folder. Slot 0 always holds a document.
+    /// Fecha todos os documentos de um arquivo ou pasta apagado. A posição 0 sempre tem
+    /// um documento.
     pub(super) fn close_buffers_under(&mut self, path: &Path) {
         self.buffers
             .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
@@ -454,8 +450,8 @@ impl Texterm {
             return;
         }
         if self.collaboration.owns(&path) {
-            // The host is the sole project writer. Wait for its SAVE ack
-            // before marking the buffer clean and queuing a build.
+            // Quem hospeda é o único que grava o projeto. Espera a confirmação de SAVE
+            // antes de marcar o documento como salvo e pôr uma compilação na fila.
             if b.shared_id().is_some() {
                 self.save(0);
             }
@@ -477,6 +473,7 @@ impl Texterm {
         let job = PendingSave {
             path: path.clone(),
             rope: rope.clone(),
+            since: std::time::Instant::now(),
             result,
         };
         std::thread::spawn(move || {
@@ -507,7 +504,8 @@ impl Texterm {
             if self.collaboration.owns(&job.path) {
                 continue;
             }
-            // Only publish if the same revision is still dirty, even after tab reordering.
+            // Só publica se a mesma revisão ainda não foi salva, também depois de as
+            // abas mudarem de lugar.
             let Some(index) = self.buffers.iter().position(|b| {
                 b.dirty
                     && !b.review_snapshot
@@ -532,7 +530,7 @@ impl Texterm {
                     if index == 0 {
                         self.resolve_document();
                     }
-                    self.after_save(index);
+                    self.after_save(index, job.since);
                     if let Some(recovery) = &mut self.recovery
                         && let Err(e) = recovery.update(&self.buffers, true)
                     {
@@ -583,9 +581,12 @@ impl Texterm {
             self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
-        if let Some(wait) =
-            std::time::Duration::from_millis(self.config.auto_save_delay_ms).checked_sub(elapsed)
-        {
+        // Com o Typst aberto, mostrar o resultado custa pouco: uma pausa curta.
+        let pause = match self.typst {
+            Some(_) => self.config.auto_save_delay_ms.min(250),
+            None => self.config.auto_save_delay_ms,
+        };
+        if let Some(wait) = std::time::Duration::from_millis(pause).checked_sub(elapsed) {
             ctx.request_repaint_after(wait);
         } else if self.notices.is_none() {
             self.queue_autosave();
@@ -609,6 +610,40 @@ impl Texterm {
             "error",
             &error.to_string(),
         ));
+    }
+}
+
+/// O que passa a valer quando um arquivo de ajustes é salvo. Um arquivo com
+/// erro não chega ao disco: o programa não abriria com ele.
+enum Loaded {
+    Recipes(Vec<crate::recipes::CompileRecipe>),
+    Themes(crate::theme::Catalog),
+    Keys(Box<Bindings>),
+    Snippets,
+    Words,
+    Nothing,
+}
+
+impl Loaded {
+    fn read(buffer: &DocumentBuffer) -> Result<Self, Box<dyn std::error::Error>> {
+        if buffer.kind == BufferKind::Document {
+            return Ok(Self::Nothing);
+        }
+        let text = buffer.rope().to_string();
+        Ok(match buffer.kind {
+            BufferKind::Recipes => Self::Recipes(crate::recipes::parse_recipes(&text)?),
+            BufferKind::Themes => Self::Themes(crate::theme::Catalog::parse(&text)?),
+            BufferKind::Keybinds => Self::Keys(Box::new(Bindings::parse(&text)?)),
+            BufferKind::Snippets => {
+                Snippets::parse(&text)?;
+                Self::Snippets
+            }
+            BufferKind::Dictionary => {
+                crate::personal::words(&text)?;
+                Self::Words
+            }
+            BufferKind::Document => Self::Nothing,
+        })
     }
 }
 

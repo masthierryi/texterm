@@ -1,6 +1,15 @@
-//! Everything that writes to disk: atomic saves, checked replacement, hashes.
+//! Tudo o que grava no disco passa por aqui.
+//!
+//! Ideia central: nunca se escreve por cima. O texto novo vai para um arquivo ao
+//! lado, é levado ao disco e só então toma o nome do antigo, em uma operação que o
+//! sistema faz inteira ou não faz: uma queda de energia deixa um ou outro. Ao salvar
+//! um documento, confere-se antes se quem está lá ainda é quem foi lido.
+//!
+//! Entra: um caminho e quem escreve nele. Sai: o arquivo trocado, ou um erro com o
+//! antigo no lugar.
 pub mod folders;
 pub mod paths;
+pub mod schema;
 pub mod watch;
 pub mod writer_lock;
 
@@ -11,9 +20,10 @@ use std::{
 
 use paths::confined_path;
 
-/// `write_file` for app data under the config, cache or recovery folders:
-/// creates missing parents first, since a fresh install has none of them yet
-/// (`os error 3`). User documents keep `write_file`, which never creates folders.
+/// O `write_file` dos dados do programa, nas pastas de configuração, cache e
+/// recuperação: cria antes as pastas que faltam, porque uma instalação nova não tem
+/// nenhuma (`os error 3`). Os documentos da pessoa usam `write_file`, que nunca cria
+/// pasta.
 pub fn write_data_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -34,8 +44,8 @@ pub fn write_file(
     Ok(())
 }
 
-/// Writes a temporary sibling of `path`, ready to replace it. Keeps the
-/// permissions of the file it replaces; new files are private to the user.
+/// Grava um temporário ao lado de `path`, pronto para tomar o lugar dele. Mantém as
+/// permissões do arquivo que troca; um novo é só da pessoa.
 pub fn stage_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -43,7 +53,7 @@ pub fn stage_file(
     stage(path, 0o600, write)
 }
 
-/// A save of the user's own document, staged next to the real file.
+/// O documento da pessoa prestes a ser salvo, ao lado do arquivo real.
 pub struct StagedDocument {
     temporary: tempfile::NamedTempFile,
     target: PathBuf,
@@ -58,8 +68,8 @@ impl StagedDocument {
     }
 }
 
-/// Saves through a symlink instead of replacing it, and gives new files the
-/// usual permissions.
+/// Salva através de um link simbólico em vez de trocá-lo, e dá as permissões de costume
+/// a um arquivo novo.
 pub fn stage_document(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -103,27 +113,6 @@ fn stage(
     Ok(temporary)
 }
 
-pub fn copy_missing(source: &Path, target: &Path) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(source) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if meta.is_dir() {
-        fs::create_dir_all(target)?;
-        for child in fs::read_dir(source)? {
-            let child = child?;
-            copy_missing(&child.path(), &target.join(child.file_name()))?;
-        }
-    } else if meta.is_file() && !target.try_exists()? {
-        fs::create_dir_all(target.parent().unwrap())?;
-        write_file(target, |out| {
-            io::copy(&mut fs::File::open(source)?, out).map(|_| ())
-        })?;
-    }
-    Ok(())
-}
-
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
@@ -139,7 +128,8 @@ fn file_hash(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-/// Digest the exact bytes used to build a comparison. Absence is distinct from an empty file.
+/// O resumo dos bytes exatos com que se fez a comparação. Não existir é diferente de
+/// estar vazio.
 #[derive(Clone, PartialEq)]
 pub struct DiskRevision {
     root: PathBuf,
@@ -162,8 +152,8 @@ impl DiskRevision {
     }
 }
 
-/// Verify the actual displaced file, including changes racing the last read.
-/// Never replace a second writer's new file, even during rollback.
+/// Confere o arquivo que saiu do lugar de fato, inclusive se mudou depois da última
+/// leitura. Nunca troca o arquivo novo de outro programa, nem ao desfazer.
 pub fn publish_checked(
     path: &Path,
     temp: Option<tempfile::NamedTempFile>,

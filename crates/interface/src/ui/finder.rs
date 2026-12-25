@@ -1,4 +1,10 @@
-//! Ctrl+P: one search for files, commands, sections and labels.
+//! Ctrl+P: uma busca só para arquivos, comandos, ajustes, seções e rótulos.
+//!
+//! `open` junta tudo em uma lista de `Entry`; as seções e os rótulos chegam
+//! depois, de uma thread que lê o projeto. Cada tecla refaz a ordem (`search`),
+//! e `show` devolve o que a pessoa escolheu (`Goal`), que o programa executa.
+//! O primeiro sinal digitado filtra: `>` comandos, `#` seções, `@` rótulos,
+//! `:` uma linha.
 use crate::{
     config::Config,
     editor::{
@@ -19,23 +25,25 @@ use std::{
 };
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-/// Rows drawn at most. Typing one more letter beats scrolling past these.
+/// O máximo de linhas desenhadas. Digitar mais uma letra é melhor que rolar além delas.
 const SHOWN: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Goal {
     File(PathBuf),
-    /// A line of a file, or of the current document when it has no name yet.
+    /// Uma linha de um arquivo, ou do documento atual quando ele ainda não tem nome.
     Line(Option<PathBuf>, usize),
     Command(Action),
     ChooseFolder,
+    /// Um ajuste, pelo nome dele na janela.
+    Setting(String),
 }
 
 struct Entry {
-    /// `>`, `#` or `@`; files have none.
+    /// `>`, `#` ou `@`; os arquivos não têm um.
     filter: Option<char>,
     text: String,
-    /// What the search compares: lowercase, without accents.
+    /// O que a busca compara: minúsculas, sem acento.
     plain: String,
     detail: String,
     goal: Goal,
@@ -51,24 +59,42 @@ impl Entry {
             goal,
         }
     }
+
+    fn icon(&self) -> &'static str {
+        match (&self.goal, self.filter) {
+            (Goal::Command(action), _) => super::menu_bar::icon_of(*action).unwrap_or("right"),
+            (Goal::Setting(_), _) => "sliders",
+            (Goal::ChooseFolder, _) => "folder",
+            (_, Some('#')) => "list",
+            (_, Some('@')) => "reference",
+            (Goal::Line(..), _) => "right",
+            (Goal::File(path), _) => match Format::of(path) {
+                Format::Latex => "tex",
+                Format::Typst => "typst",
+                Format::Markdown => "markdown",
+                Format::Plain => "file",
+            },
+        }
+    }
 }
 
 pub struct Finder {
     query: String,
     entries: Vec<Entry>,
     places: Option<Receiver<Vec<Entry>>>,
-    /// Indices of the entries that match, best first.
+    /// Os índices das entradas que casam, a melhor primeiro.
     matches: Vec<usize>,
     selected: usize,
-    /// The document on screen, for `:120`.
+    /// O documento na tela, para `:120`.
     current: Option<PathBuf>,
 }
 
 impl Finder {
-    /// Sections and labels arrive later, from a thread that reads the project.
-    /// Open documents win over their files, so unsaved text is found too.
+    /// Os títulos e rótulos chegam depois, de uma linha que lê o projeto. Um documento
+    /// aberto vale mais que o seu arquivo, e o texto não salvo também é achado.
     pub fn open(
         ctx: &egui::Context,
+        config: &Config,
         s: &Strings,
         keys: &Bindings,
         project: &Project,
@@ -90,10 +116,18 @@ impl Finder {
             .clone()
             .map(|path| Entry::new(None, name(path), String::new(), Goal::File(path.clone())))
             .collect();
-        entries.extend(COMMANDS.iter().map(|&action| {
+        let awake = COMMANDS
+            .iter()
+            .filter(|action| action.is_awake(crate::modules::awake()));
+        entries.extend(awake.map(|&action| {
             let label = crate::i18n::tr(action.label(s)).to_owned();
             let chord = keys.chord(action).to_owned();
             Entry::new(Some('>'), label, chord, Goal::Command(action))
+        }));
+        let settings = super::settings_modal::labels(config, s).into_iter();
+        entries.extend(settings.map(|name| {
+            let goal = Goal::Setting(name.clone());
+            Entry::new(None, name, tr("Setting").into(), goal)
         }));
         let open: Vec<_> = buffers
             .iter()
@@ -116,7 +150,7 @@ impl Finder {
             });
             let mut places = Vec::new();
             for (path, text) in open.chain(closed) {
-                let format = path.as_deref().map_or(Format::Latex, Format::of);
+                let format = path.as_deref().map_or_else(Format::untitled, Format::of);
                 for (line, kind, title) in landmarks(format, &text) {
                     let filter = match kind {
                         Landmark::Section => '#',
@@ -142,9 +176,9 @@ impl Finder {
         finder
     }
 
-    /// Opens it ready to receive the number of a line.
-    pub fn ask_line(&mut self) {
-        self.query = ":".into();
+    /// Abre já filtrado: `:` espera o número de uma linha, `>` um comando.
+    pub fn filter(&mut self, sign: &str) {
+        self.query = sign.into();
         self.search();
     }
 
@@ -181,7 +215,7 @@ impl Finder {
         self.selected = 0;
     }
 
-    /// `Some(None)` closes it without going anywhere.
+    /// `Some(None)` fecha sem ir a lugar nenhum.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -206,62 +240,95 @@ impl Finder {
             self.selected = (self.selected + shown + usize::from(down) - usize::from(up)) % shown;
         }
         let mut goal = None;
-        let modal = super::dialogs::modal_shell(ctx, c, "finder", &s.quick, |ui| {
-            let field = egui::TextEdit::singleline(&mut self.query)
-                .id("finder_query".into())
-                .hint_text(&s.finder_hint)
-                .desired_width(f32::INFINITY);
-            let field = ui.add(field);
-            field.request_focus();
-            if self.query == ":" {
-                // The colon stays; typing goes after it.
-                let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
-                let end = egui::text::CCursor::new(1);
-                let end = egui::text::CCursorRange::one(end);
-                state.cursor.set_char_range(Some(end));
-                egui::TextEdit::store_state(ui.ctx(), field.id, state);
-            }
-            if field.changed() {
-                self.search();
-            }
-            ui.weak(&s.finder_filters);
-            if !has_folder && super::widgets::tool_text(ui, c, &s.folder).clicked() {
-                goal = Some(Goal::ChooseFolder);
-            }
-            egui::ScrollArea::vertical()
-                .max_height(310.)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    for (row, &index) in self.matches.iter().take(SHOWN).enumerate() {
-                        let entry = &self.entries[index];
-                        let mark = entry.filter.map_or(String::new(), |c| format!("{c} "));
-                        let label = format!("{mark}{}", entry.text);
-                        let background = ui.painter().add(egui::Shape::Noop);
-                        let response = super::widgets::row(ui, &label, &entry.detail, None);
-                        if row == self.selected {
-                            let fill = crate::theme::palette(c).accent.gamma_multiply(0.2);
-                            let is_square = super::styles::active(c).terminal_labels();
-                            ui.painter().set(
-                                background,
-                                egui::Shape::rect_filled(
-                                    response.rect,
-                                    if is_square { 0 } else { 5 },
-                                    fill,
-                                ),
-                            );
-                            if up || down {
-                                response.scroll_to_me(None);
+        let palette = crate::theme::palette(c);
+        let style = super::styles::active(c);
+        let has_shell = style.has_shell();
+        let screen = ctx.content_rect();
+        let top = egui::vec2(0., (screen.height() * 0.09).min(72.));
+        let area = egui::Modal::default_area("finder".into())
+            .anchor(egui::Align2::CENTER_TOP, top)
+            .fade_in(false);
+        let frame = style.modal_frame(&ctx.global_style(), palette);
+        let modal = egui::Modal::new("finder".into())
+            .area(area)
+            .frame(frame.inner_margin(8))
+            .show(ctx, |ui| {
+                ui.set_width((c.ui_font_size * 46.).min(screen.width() - 60.));
+                let field = egui::TextEdit::singleline(&mut self.query)
+                    .id("finder_query".into())
+                    .hint_text(&s.finder_hint)
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                        left: if has_shell { 36 } else { 6 },
+                        right: 6,
+                        top: 9,
+                        bottom: 9,
+                    }))
+                    .desired_width(f32::INFINITY);
+                let field = ui.add(field);
+                if has_shell {
+                    let center = field.rect.left_center() + egui::vec2(18., 0.);
+                    let size = super::icons::SIZE;
+                    let place = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+                    super::icons::paint(ui.painter(), place, "search", size, palette.soft);
+                }
+                field.request_focus();
+                if self.query == ":" {
+                    // Os dois-pontos ficam; digita-se depois deles.
+                    let mut state =
+                        egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+                    let end = egui::text::CCursor::new(1);
+                    let end = egui::text::CCursorRange::one(end);
+                    state.cursor.set_char_range(Some(end));
+                    egui::TextEdit::store_state(ui.ctx(), field.id, state);
+                }
+                if field.changed() {
+                    self.search();
+                }
+                super::widgets::divider(ui);
+                egui::ScrollArea::vertical()
+                    .max_height((screen.height() * 0.6).clamp(160., 420.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.;
+                        for (row, &index) in self.matches.iter().take(SHOWN).enumerate() {
+                            let entry = &self.entries[index];
+                            let mark = entry.filter.filter(|_| !has_shell);
+                            let mark = mark.map_or(String::new(), |c| format!("{c} "));
+                            let label = format!("{mark}{}", entry.text);
+                            let background = ui.painter().add(egui::Shape::Noop);
+                            let icon = Some(entry.icon());
+                            let response =
+                                super::widgets::icon_row(ui, icon, &label, &entry.detail, None);
+                            if row == self.selected {
+                                let (fill, radius) = if has_shell {
+                                    (super::styles::graphic::press_fill(palette), 6)
+                                } else {
+                                    (palette.accent.gamma_multiply(0.2), 0)
+                                };
+                                let shape = egui::Shape::rect_filled(response.rect, radius, fill);
+                                ui.painter().set(background, shape);
+                                if up || down {
+                                    response.scroll_to_me(None);
+                                }
+                            }
+                            if response.clicked() || enter && row == self.selected {
+                                goal = Some(entry.goal.clone());
                             }
                         }
-                        if response.clicked() || enter && row == self.selected {
-                            goal = Some(entry.goal.clone());
+                        if self.matches.is_empty() && self.places.is_none() {
+                            ui.weak(&s.finder_empty);
                         }
-                    }
-                    if self.matches.is_empty() && self.places.is_none() {
-                        ui.weak(&s.finder_empty);
+                    });
+                super::widgets::divider(ui);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.);
+                    let help = egui::RichText::new(&s.finder_filters).small();
+                    ui.label(help.color(palette.muted));
+                    if !has_folder && super::widgets::tool_text(ui, c, &s.folder).clicked() {
+                        goal = Some(Goal::ChooseFolder);
                     }
                 });
-        });
+            });
         if goal.is_some() {
             Some(goal)
         } else {
@@ -270,7 +337,7 @@ impl Finder {
     }
 }
 
-/// `Introdução` becomes `introducao`, so it is found with or without accents.
+/// `Introdução` vira `introducao`, e é achada com ou sem acento.
 pub(super) fn plain(text: &str) -> String {
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -278,8 +345,8 @@ pub(super) fn plain(text: &str) -> String {
         .collect()
 }
 
-/// Higher is better. Whole pieces beat scattered letters, and matches at the
-/// start of a word beat those inside one.
+/// Maior é melhor. Um pedaço inteiro vence letras espalhadas, e o começo de uma palavra
+/// vence o meio.
 pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     let shorter_is_better = |base: i32| base - text.len().min(200) as i32;
     if let Some(at) = text.find(word) {
@@ -329,15 +396,16 @@ mod tests {
             BufferKind::Document,
             text,
         )];
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let s = Strings::default();
-        for style in [crate::ui::styles::TUI, crate::ui::styles::MODERN] {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
             let config = Config {
                 ui_style: style.into(),
                 ..Default::default()
             };
             let ctx = egui::Context::default();
-            let mut finder = Finder::open(&ctx, &s, &keys, &project, &buffers, 0);
+            let mut finder = Finder::open(&ctx, &config, &s, &keys, &project, &buffers, 0);
             let frame = |finder: &mut Finder, events| {
                 let input = egui::RawInput {
                     events,

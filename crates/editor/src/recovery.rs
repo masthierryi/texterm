@@ -1,3 +1,9 @@
+//! Devolve o que não foi salvo se o programa cair.
+//!
+//! Ideia central: um arquivo por janela, gravado fora da tela a cada pausa, com o texto
+//! de cada aba ainda não salva. Ao abrir, um arquivo cuja janela não existe mais é
+//! oferecido de volta; o de uma janela viva não é tocado. Ao salvar tudo, ele some.
+//! Entra: os documentos com mudanças. Sai: abas recuperadas.
 use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -21,7 +27,8 @@ struct Entry<T> {
     line_ending: Option<LineEnding>,
 }
 
-// One atomic file per session keeps untitled tabs distinct even when tabs move.
+// Um arquivo por sessão, trocado de uma vez, distingue abas sem nome mesmo que elas
+// mudem de lugar.
 struct Session {
     path: PathBuf,
     _lock: File,
@@ -90,7 +97,7 @@ impl Recovery {
             if !file.file_type()?.is_file() || path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            // Another running instance may own this file.
+            // Outra janela aberta pode ser a dona deste arquivo.
             if let Ok(session) = Session::claim(path)
                 && let Ok(data) = fs::read(&session.path)
                 && let Ok(entries) = serde_json::from_slice::<Vec<Entry<String>>>(&data)
@@ -154,7 +161,7 @@ impl Recovery {
                     }
                 }
             }
-            // Keep the previous snapshots until the current one is durable.
+            // As cópias anteriores ficam até a atual estar no disco.
             self.update(buffers, true)?;
         }
         while let Some((session, _)) = self.pending.last() {
@@ -171,7 +178,7 @@ impl Recovery {
     ) -> io::Result<Option<Duration>> {
         let mut entries = self.mirror.lock().unwrap_or_else(|e| e.into_inner());
         let old_len = entries.len();
-        // Rope clones share the editor's immutable storage until the next edit.
+        // As cópias da corda dividem a memória do editor até a próxima edição.
         let mut count = 0;
         for b in buffers.iter().filter(|b| b.dirty) {
             if let Some(entry) = entries.get_mut(count) {

@@ -1,3 +1,12 @@
+//! O leitor de PDF.
+//!
+//! Ideia central: desenhar a página é lento e a tela não espera. Uma linha de execução
+//! é dona do PDFium (que não aceita duas) e recebe pedidos; a tela mostra o que já
+//! chegou, esticado se preciso, e troca pela versão nítida quando ela vem. A página à
+//! vista passa na frente, e as vizinhas são adiantadas.
+//!
+//! Entra: um arquivo e o que a pessoa faz nele. Sai: `ViewerEvent`, como o salto para o
+//! código. Ao recompilar, a página e a rolagem ficam onde estavam.
 use crate::{
     config::Config,
     i18n::{Strings, message},
@@ -86,20 +95,22 @@ struct Position {
     pan: f32,
     zoom: f32,
     fit: Fit,
-    /// Scrolled by hand or by a jump. Until then the page stays in the middle
-    /// of the pane, also while the pane changes size.
+    /// Rolado à mão ou por um salto. Até lá a página fica no meio do painel, também
+    /// enquanto o painel muda de tamanho.
     free: bool,
 }
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
+use crate::files::watch::FileWatch;
+use crate::format::Format;
 use crate::i18n::tr;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 pub enum ViewerEvent {
     Action(PdfAction),
     Reload,
     External,
     Inverse(Destination),
-    /// Into a window of its own, or back beside the text.
+    /// Para uma janela própria, ou de volta ao lado do texto.
     Window,
 }
 type FileVersion = (std::time::SystemTime, u64);
@@ -115,8 +126,10 @@ pub struct PdfView {
     menu: Option<egui::Pos2>,
     image: Option<egui::TextureHandle>,
     next_check: Option<std::time::Instant>,
+    /// Quem avisa que o arquivo mudou, de qual arquivo e para qual janela.
+    watch: Option<(PathBuf, egui::ViewportId, FileWatch)>,
     missing: bool,
-    /// Version of the file on screen, and of a newer one still being written.
+    /// A versão do arquivo na tela, e a de uma mais nova que ainda está sendo gravada.
     shown: Option<FileVersion>,
     writing: Option<FileVersion>,
     inverse: Option<Destination>,
@@ -130,16 +143,17 @@ pub struct PdfView {
     page_extent: Vec2,
     position: Position,
     textures: HashMap<usize, (i32, egui::TextureHandle)>,
-    // Hold the last painted frame independently of cache eviction and reload.
+    // Guarda o último quadro pintado, sem depender do que sai do cache ou é relido.
     displayed: Vec<(Rect, egui::TextureHandle, usize)>,
     text: HashMap<usize, Vec<Glyph>>,
-    /// Words of the pages read so far, kept for jumps until the next build.
+    /// As palavras das páginas já lidas, guardadas para os saltos até a próxima
+    /// compilação.
     printed: HashMap<usize, Arc<[PrintedWord]>>,
     awaited: std::collections::HashSet<usize>,
     links: HashMap<usize, Vec<selection::Link>>,
-    /// The clicked link and when to follow it.
+    /// O link clicado e quando segui-lo.
     pressed_link: Option<(selection::LinkTarget, f64)>,
-    /// Where internal links were followed from.
+    /// De onde se seguiram os links internos.
     left: Vec<Position>,
     selection: Option<(TextPoint, TextPoint)>,
     colors: Colors,
@@ -147,14 +161,16 @@ pub struct PdfView {
     error: Option<String>,
     pub host_status: Option<String>,
     motion: f32,
-    /// Room of the scrollbar, and where its handle was grabbed.
+    /// O espaço da barra de rolagem, e onde a alça dela foi pega.
     bar: Option<Rect>,
     grab: f32,
-    /// The number being typed in place of the page counter.
+    /// O espaço em volta das folhas.
+    air: f32,
+    /// O número que se digita no lugar do contador de páginas.
     page_field: Option<String>,
     raster_due: Option<std::time::Instant>,
     pub sequence: Option<f64>,
-    /// Something outside of `show` gave it something new to draw.
+    /// Algo de fora de `show` lhe deu alguma coisa nova para desenhar.
     pub changed: bool,
 }
 
@@ -174,44 +190,73 @@ mod selection;
 pub use selection::read_words;
 use selection::{Glyph, TextPoint};
 
-/// The window of the viewer, when it is not beside the text.
+/// A janela do leitor, quando ele não está ao lado do texto.
 static WINDOW: std::sync::Mutex<Option<egui::ViewportId>> = std::sync::Mutex::new(None);
 pub fn set_apart(window: Option<egui::ViewportId>) {
     *WINDOW.lock().unwrap() = window;
 }
-/// Asks for a new frame of the window that shows the PDF, from any thread.
+/// Pede um quadro novo da janela que mostra o PDF, de qualquer linha de execução.
 fn repaint(ctx: &Context) {
     let window = *WINDOW.lock().unwrap();
     ctx.request_repaint_of(window.unwrap_or(egui::ViewportId::ROOT));
 }
 
 enum Request {
-    /// A picture of a page, plus its text when `true`.
+    /// A imagem de uma página, com o texto dela quando `true`.
     Page(RasterRequest, bool),
     Text(usize),
 }
+/// O que se leu de uma página: as letras, para selecionar e seguir links, ou
+/// só as palavras, para os saltos.
+enum Extracted {
+    Text(usize, selection::PageText),
+    Words(usize, Arc<[PrintedWord]>),
+}
 struct RasterWorker {
     send: std::sync::mpsc::Sender<Request>,
-    text: std::sync::mpsc::Receiver<(usize, selection::PageText)>,
+    text: std::sync::mpsc::Receiver<Extracted>,
     receive: std::sync::mpsc::Receiver<(RasterRequest, Result<egui::ColorImage, String>)>,
     busy: bool,
     failed: HashMap<RasterRequest, String>,
 }
 impl RasterWorker {
-    fn new(doc: PdfDocument<'static>, ctx: Context) -> Self {
+    /// `reads_ahead`: um documento sem mapa procura a palavra em qualquer
+    /// página, então as palavras de todas são lidas enquanto nada é pedido.
+    fn new(doc: PdfDocument<'static>, ctx: Context, reads_ahead: bool) -> Self {
         let (send, requests) = std::sync::mpsc::channel::<Request>();
         let (extracted, text) = std::sync::mpsc::channel();
         let (results, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let send_text = |index| {
                 let text = selection::extract(&doc, index).unwrap_or_default();
-                let is_sent = extracted.send((index, text)).is_ok();
-                // A jump from the editor may be waiting for it.
+                let is_sent = extracted.send(Extracted::Text(index, text)).is_ok();
+                // Um salto do editor pode estar esperando por ela.
                 ctx.request_repaint();
                 repaint(&ctx);
                 is_sent
             };
-            while let Ok(request) = requests.recv() {
+            let mut ahead = 0..if reads_ahead {
+                doc.pages().len() as usize
+            } else {
+                0
+            };
+            loop {
+                use std::sync::mpsc::TryRecvError::{Disconnected, Empty};
+                let request = match requests.try_recv() {
+                    Ok(request) => request,
+                    Err(Disconnected) => break,
+                    Err(Empty) => match ahead.next() {
+                        Some(page) => {
+                            let words = selection::read_words(&doc, page);
+                            let _ = extracted.send(Extracted::Words(page, words));
+                            continue;
+                        }
+                        None => match requests.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        },
+                    },
+                };
                 let (request, need_text) = match request {
                     Request::Page(request, need_text) => (request, need_text),
                     Request::Text(index) => {
@@ -266,8 +311,7 @@ fn original_page_ignores_theme() {
     };
     assert_eq!(page_paper(&c, Color32::BLACK), [255; 4]);
 }
-/// PDFium already clears to transparent. Only the paper and the canvas get
-/// the opacity of the window.
+/// A PDFium já começa transparente. Só o papel e a mesa recebem a opacidade da janela.
 fn surface(c: &Config, color: Color32) -> Color32 {
     if !c.pdf_transparency {
         color.to_opaque()
@@ -289,7 +333,8 @@ fn paper_surface(c: &Config, page: Color32) -> Color32 {
 
 #[test]
 fn original_paper_is_opaque_only_when_both_transforms_are_off() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         for (recolor, invert, expected) in [
             (false, false, Color32::WHITE),
             (false, true, Color32::BLACK),
@@ -318,7 +363,8 @@ fn original_paper_is_opaque_only_when_both_transforms_are_off() {
 }
 #[test]
 fn matched_pane_layers_preserve_ink() {
-    for style in ["tui", "modern_gui"] {
+    for style in &crate::ui::styles::names() {
+        let style = style.as_str();
         let c = Config {
             ui_style: style.into(),
             pdf_match_interface_opacity: true,
@@ -354,7 +400,7 @@ fn inverted(color: Color32) -> Color32 {
 }
 
 fn duotone(pixels: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<Color32> {
-    // Compute the color ramp and premultiply alpha only once per shade.
+    // Calcula a rampa de cores e multiplica pela transparência só uma vez por tom.
     let ramp: [Color32; 256] = std::array::from_fn(|light| {
         let [r, g, b, a] = std::array::from_fn(|i| {
             ((fg[i] as usize * (255 - light) + bg[i] as usize * light + 127) / 255) as u8
@@ -406,7 +452,7 @@ pub fn load(path: &Path) -> Result<PdfDocument<'static>, String> {
 const GAP: f32 = 12.;
 fn status_notice<'a>(
     sync_message: Option<&'a str>,
-    error: bool,
+    error: Option<&'a str>,
     host: Option<&'a str>,
 ) -> Option<&'a str> {
     if let Some(message) = sync_message {
@@ -417,10 +463,8 @@ fn status_notice<'a>(
         } else {
             tr(message)
         })
-    } else if error {
-        Some(tr("warning"))
     } else {
-        host.map(|text| {
+        error.or(host).map(|text| {
             if text.contains("stale") {
                 tr("stale")
             } else if text.contains("Host-compiled") {
@@ -433,20 +477,86 @@ fn status_notice<'a>(
 }
 
 #[test]
-fn narrow_status_keeps_warning_ahead_of_host() {
+fn narrow_status_keeps_error_ahead_of_host() {
     let host = Some("PDF: Host-compiled");
     assert_eq!(
-        status_notice(Some("No source match"), false, host),
+        status_notice(Some("No match in the source"), None, host),
         Some("no match")
     );
-    assert_eq!(status_notice(None, true, host), Some("warning"));
+    assert_eq!(status_notice(None, Some("Page 3"), host), Some("Page 3"));
     assert_eq!(
-        status_notice(None, false, Some("Host-compiled · stale PDF")),
+        status_notice(None, None, Some("Host-compiled · stale PDF")),
         Some("stale")
     );
-    assert_eq!(status_notice(None, false, host), Some("host compiled"));
+    assert_eq!(status_notice(None, None, host), Some("host compiled"));
 }
 const ZOOM_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
+fn window_tip(c: &Config) -> &'static str {
+    if c.pdf_window {
+        "Return the PDF to the main window"
+    } else {
+        "Open the PDF in a separate window"
+    }
+}
+
+/// O fundo atrás das folhas: um cinza que clareia no meio, como uma mesa sob
+/// uma luminária. Um leque de triângulos do centro à borda; a placa de vídeo
+/// faz a transição.
+fn desk(area: Rect, p: crate::theme::Palette) -> egui::Shape {
+    let (middle, edge) = if p.is_dark() {
+        (
+            p.bg.lerp_to_gamma(p.fg, 0.14),
+            p.bg.lerp_to_gamma(Color32::BLACK, 0.06),
+        )
+    } else {
+        (Color32::WHITE, p.frame.lerp_to_gamma(Color32::BLACK, 0.07))
+    };
+    let mut mesh = egui::Mesh::default();
+    let center = pos2(area.center().x, area.top() + area.height() * 0.44);
+    mesh.colored_vertex(center, middle.to_opaque());
+    // Do centro para fora em anéis: a cor cai com o quadrado da distância.
+    const RINGS: u32 = 6;
+    const SIDES: u32 = 48;
+    let reach = area.size() * 0.75;
+    for ring in 1..=RINGS {
+        let far = ring as f32 / RINGS as f32;
+        let color = middle
+            .lerp_to_gamma(edge, 1. - (1. - far).powi(2))
+            .to_opaque();
+        for side in 0..SIDES {
+            let angle = std::f32::consts::TAU * side as f32 / SIDES as f32;
+            let at = center + far * vec2(angle.cos() * reach.x, angle.sin() * reach.y);
+            mesh.colored_vertex(at, color);
+        }
+    }
+    let index = |ring: u32, side: u32| 1 + (ring - 1) * SIDES + side % SIDES;
+    for side in 0..SIDES {
+        mesh.add_triangle(0, index(1, side), index(1, side + 1));
+        for ring in 1..RINGS {
+            let (a, b) = (index(ring, side), index(ring, side + 1));
+            let (c, d) = (index(ring + 1, side), index(ring + 1, side + 1));
+            mesh.add_triangle(a, c, b);
+            mesh.add_triangle(b, c, d);
+        }
+    }
+    // O que os anéis não alcançam nos cantos é da cor da borda.
+    let ground = egui::Shape::rect_filled(area, 0., edge.to_opaque());
+    egui::Shape::Vec(vec![ground, mesh.into()])
+}
+
+/// Um aviso curto sobre as folhas, embaixo e no meio.
+fn floating_notice(ui: &Ui, painter: &egui::Painter, area: Rect, text: &str) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = Color32::from_gray(228);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((area.width() - 60.).max(40.));
+    let text = painter.layout_job(job);
+    let size = text.size() + vec2(24., 14.);
+    let place = Rect::from_center_size(area.center_bottom() - vec2(0., 16. + size.y / 2.), size);
+    painter.rect_filled(place, 8., Color32::from_rgb(16, 16, 16));
+    painter.galley(place.center() - text.size() / 2., text, color);
+}
+
 impl PdfView {
     pub fn id() -> Id {
         Id::new("pdf_viewer")
@@ -454,8 +564,29 @@ impl PdfView {
     pub fn page_count(&self) -> usize {
         self.sizes.len()
     }
-    /// The words printed on a page. `None` while they are being read.
+    /// Guarda o que o leitor já leu. Um salto pede isto do editor, sem esperar
+    /// que a janela do PDF se desenhe.
+    fn receive_text(&mut self) {
+        let Some(worker) = &self.document else { return };
+        for found in worker.text.try_iter() {
+            match found {
+                Extracted::Words(index, words) => _ = self.printed.insert(index, words),
+                Extracted::Text(index, (glyphs, links)) => {
+                    self.links.insert(index, links);
+                    if self.awaited.remove(&index)
+                        && let Some(size) = self.sizes.get(index)
+                    {
+                        let words = selection::printed_words(&glyphs, *size);
+                        self.printed.insert(index, words.into());
+                    }
+                    self.text.insert(index, glyphs);
+                }
+            }
+        }
+    }
+    /// As palavras impressas em uma página. `None` enquanto são lidas.
     pub fn words_on(&mut self, page: usize) -> Option<Arc<[PrintedWord]>> {
+        self.receive_text();
         if let Some(words) = self.printed.get(&page) {
             return Some(words.clone());
         }
@@ -501,8 +632,8 @@ impl PdfView {
         self.textures.clear();
         self.raster_due = None;
     }
-    /// Another program may have rebuilt the file. Waits until it stops changing
-    /// and is readable, so the old pages stay on screen until then.
+    /// Outro programa pode ter refeito o arquivo. Espera até que ele pare de mudar e
+    /// possa ser lido; até lá as páginas antigas ficam na tela.
     fn reload_rebuilt(&mut self, path: &Path) {
         let current = file_version(path);
         if self.shown.is_none() || current.is_none() || current == self.shown {
@@ -561,10 +692,16 @@ impl PdfView {
             self.page_extent = self.page_extent.max(*size);
         }
         self.position.page = self.position.page.min(self.sizes.len().saturating_sub(1));
-        self.document = Some(RasterWorker::new(doc, ctx.clone()));
+        self.document = Some(RasterWorker::new(
+            doc,
+            ctx.clone(),
+            self.source
+                .as_deref()
+                .is_some_and(|path| Format::of(path) != Format::Latex),
+        ));
         Ok(())
     }
-    /// Shows a page from its top, or in the middle when it is short.
+    /// Mostra uma página a partir do alto, ou no meio quando ela é curta.
     pub fn go_to(&mut self, page: usize) {
         self.motion = 0.;
         self.jump = None;
@@ -628,7 +765,7 @@ impl PdfView {
         }
     }
 
-    /// Where a page starts on the canvas. A page on its own starts at zero.
+    /// Onde uma página começa na mesa. Uma página sozinha começa em zero.
     fn page_top(&self, index: usize, zoom: f32, continuous: bool) -> f32 {
         if continuous {
             self.offsets[index] * zoom + index as f32 * GAP
@@ -637,13 +774,13 @@ impl PdfView {
         }
     }
 
-    /// The room above a page that is shorter than the pane.
+    /// O espaço acima de uma página mais baixa que o painel.
     fn margin(&self, index: usize, zoom: f32, height: f32) -> f32 {
-        ((height - self.sizes[index].y * zoom) * 0.5).max(0.)
+        ((height - self.sizes[index].y * zoom) * 0.5).max(self.air)
     }
 
-    /// The first and last positions of the pane on the canvas. The pages at
-    /// both ends can still reach the middle.
+    /// A primeira e a última posição do painel na mesa. As páginas das duas pontas
+    /// ainda chegam ao meio.
     fn scroll_range(&self, index: usize, zoom: f32, height: f32, continuous: bool) -> (f32, f32) {
         let (first, last) = if continuous {
             (0, self.sizes.len() - 1)
@@ -668,10 +805,11 @@ impl PdfView {
         let size = self.sizes[index];
         let extent = if continuous { self.page_extent } else { size };
         let width = extent.x;
-        let fit_width = r.width() / width;
+        let room = r.size() - Vec2::splat(2. * self.air);
+        let fit_width = room.x / width;
         let old = match self.position.fit {
             Fit::Width => fit_width,
-            Fit::Page => fit_width.min(r.height() / extent.y),
+            Fit::Page => fit_width.min(room.y / extent.y),
             Fit::Manual => self.position.zoom,
         }
         .max(0.001);
@@ -727,7 +865,7 @@ impl PdfView {
                 Rect::from_min_size(pos2(r.center().x - pan - size.x / 2., top), size),
             ));
         }
-        // The current page is the one in the middle of the pane.
+        // A página atual é a que está no meio do painel.
         let mut current = first;
         while current < last && end(current) + GAP * 0.5 <= y + height * 0.5 {
             current += 1;
@@ -738,9 +876,9 @@ impl PdfView {
         visible
     }
 
-    /// The bar at the right edge, dragged or clicked to go elsewhere. With one
-    /// page at a time it measures pages instead of points. Returns the handle
-    /// and how visible it is.
+    /// A barra na borda direita, arrastada ou clicada para ir a outro lugar. Com uma
+    /// página por vez, ela mede páginas em vez de pontos. Devolve a alça e o quanto ela
+    /// se vê.
     fn scrollbar(
         &mut self,
         ui: &Ui,
@@ -812,8 +950,9 @@ impl PdfView {
         Some((shown, strength))
     }
 
-    // Keep full resolution on either side and cheaper previews one jump further out.
-    // The same width buckets serve single and continuous mode, including mixed paper sizes.
+    // Mantém a resolução cheia dos dois lados e prévias mais baratas um salto adiante.
+    // As mesmas faixas de largura servem à página única e à rolagem contínua, também
+    // com papéis de tamanhos diferentes.
     fn requests(
         &self,
         visible: &[(usize, Rect)],
@@ -826,11 +965,12 @@ impl PdfView {
             return vec![];
         };
         let last = visible.last().unwrap().0;
+        let room = area.size() - Vec2::splat(2. * self.air);
         let request = |index: usize| {
             let size = self.sizes[index];
             let zoom = match self.position.fit {
-                Fit::Width if !continuous => area.width() / size.x,
-                Fit::Page if !continuous => (area.width() / size.x).min(area.height() / size.y),
+                Fit::Width if !continuous => room.x / size.x,
+                Fit::Page if !continuous => (room.x / size.x).min(room.y / size.y),
                 _ => self.position.zoom,
             };
             let pixels = (size.x * zoom * scale * 2.).round() as i32;
@@ -888,7 +1028,21 @@ impl PdfView {
         self.set_source(source);
         if !resizing && let Some(path) = path {
             let now = std::time::Instant::now();
-            let interval = std::time::Duration::from_secs(1);
+            let window = ui.ctx().viewport_id();
+            let is_watched = |watch: &(PathBuf, _, _)| watch.0 == path && watch.1 == window;
+            if !self.watch.as_ref().is_some_and(is_watched) {
+                let watch = FileWatch::file(path, ui.ctx().clone()).ok();
+                self.watch = watch.map(|watch| (path.to_owned(), window, watch));
+                self.next_check = None;
+            }
+            if self
+                .watch
+                .as_ref()
+                .is_some_and(|(.., watch)| watch.changed())
+                && self.writing.is_none()
+            {
+                self.next_check = None;
+            }
             if self.next_check.is_none_or(|next| next <= now) {
                 self.reload_rebuilt(path);
                 if !path.is_file() {
@@ -913,7 +1067,14 @@ impl PdfView {
                         }
                     });
                 }
-                self.next_check = Some(now + interval);
+                // Perguntar a cada segundo redesenhava a janela inteira para nada: sem um
+                // aviso, só se olha de novo enquanto o arquivo ainda está sendo gravado.
+                let is_settled = self.missing || file_version(path) == self.shown;
+                if is_settled {
+                    self.writing = None;
+                }
+                let is_quiet = is_settled && self.watch.is_some();
+                self.next_check = Some(now + Duration::from_secs(if is_quiet { 3600 } else { 1 }));
             }
             ui.ctx()
                 .request_repaint_after(self.next_check.unwrap().saturating_duration_since(now));
@@ -925,7 +1086,7 @@ impl PdfView {
             c.pdf_fg_color
         };
         let paper = page_paper(c, theme.bg);
-        // Paper alpha belongs to the background, never the ink ramp.
+        // A transparência é do fundo do papel, nunca da tinta.
         let colors = (c.pdf_recolor_enabled && self.image.is_none()).then(|| {
             let mut opaque = paper;
             opaque[3] = 255;
@@ -961,12 +1122,22 @@ impl PdfView {
             Color32::WHITE
         };
         let bounds = ui.available_rect_before_wrap();
+        let style = crate::ui::styles::active(c);
+        // A interface gráfica tem os controles em cima, na altura das abas do
+        // editor; o terminal tem uma linha de estado embaixo.
+        let has_header = style.has_shell();
+        self.air = if has_header { 16. } else { 0. };
+        let has_strip = c.show_status_bar && !has_header;
         let below_tabs = bounds.top() > ui.max_rect().top() + 0.5;
         ui.advance_cursor_after_rect(bounds);
         let mut area = bounds;
-        if c.show_status_bar {
+        if has_header {
+            area.min.y = (area.min.y + style.tab_height(c)).min(area.max.y);
+        }
+        if has_strip {
             area.max.y = (area.max.y - status_height).max(area.min.y);
         }
+        let header = Rect::from_min_max(bounds.min, pos2(bounds.max.x, area.min.y));
         let response = ui.interact(area, Self::id(), Sense::click_and_drag());
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -1073,6 +1244,7 @@ impl PdfView {
                 let ppp = ui.ctx().pixels_per_point();
                 let limit = ui.input(|i| i.max_texture_side.min(MAX_EDGE as usize).max(1)) as i32;
                 let requests = self.requests(&visible, area, continuous, ppp, limit);
+                self.receive_text();
                 let worker = self.document.as_mut().unwrap();
                 let wanted = |index| requests.iter().any(|r| r.index == index);
                 if !deferred {
@@ -1084,18 +1256,6 @@ impl PdfView {
                                 .selection
                                 .is_some_and(|(a, b)| (a.min(b).0..=a.max(b).0).contains(&index))
                     });
-                }
-                for (index, (glyphs, links)) in worker.text.try_iter() {
-                    self.links.insert(index, links);
-                    if self.awaited.remove(&index)
-                        && let Some(size) = self.sizes.get(index)
-                    {
-                        let words = selection::printed_words(&glyphs, *size);
-                        self.printed.insert(index, words.into());
-                    }
-                    if wanted(index) {
-                        self.text.insert(index, glyphs);
-                    }
                 }
                 if let Ok((request, result)) = worker.receive.try_recv() {
                     worker.busy = false;
@@ -1125,8 +1285,8 @@ impl PdfView {
                     .iter()
                     .find_map(|request| worker.failed.get(request))
                     .map(|error| message(&s.pdf_error, "error", error));
-                // Only one request in flight. Re-evaluate priorities after each
-                // result so rapid page jumps never enqueue a backlog.
+                // Um pedido por vez. As prioridades são refeitas depois de cada resposta, e
+                // saltos rápidos nunca enchem uma fila.
                 if !deferred && !worker.busy {
                     let mut best = None;
                     for (slot, &target) in requests.iter().enumerate() {
@@ -1143,8 +1303,8 @@ impl PdfView {
                                 next = target;
                             }
                         }
-                        // Fill missing pages first within each tier, so both
-                        // directions have a preview before refining either one.
+                        // Em cada nível, preenche primeiro as páginas que faltam, e os dois
+                        // sentidos têm uma prévia antes de qualquer um ser refinado.
                         let priority = (
                             slot >= visible.len(),
                             target.index.abs_diff(self.position.page) > 1,
@@ -1163,8 +1323,8 @@ impl PdfView {
                             .is_ok();
                     }
                 }
-                // Keep the previous page at its original position until the destination
-                // is ready. Never paint its contents into another page's rectangle.
+                // A página anterior fica no lugar dela até a de destino estar pronta. O
+                // conteúdo de uma nunca é pintado no retângulo de outra.
                 if visible
                     .first()
                     .is_some_and(|(i, _)| self.textures.contains_key(i))
@@ -1186,27 +1346,23 @@ impl PdfView {
         let canvas_fill = surface(c, bg);
         let paper_fill = paper_surface(c, page_bg);
         let base = crate::ui::styles::backdrop::pane_base(c);
-        let radius = crate::ui::styles::active(c)
-            .pane_frame(c, theme)
-            .map_or(0, |f| f.radius as u8);
-        let top = if below_tabs { 0 } else { radius };
-        // Below it comes the viewer's own status row, inside the same pane.
-        let above_status = c.show_status_bar && crate::ui::styles::active(c).has_shell();
-        let bottom = if above_status { 0 } else { radius };
+        let frame = style.pane_frame(c, theme);
+        let radius = frame.map_or(0, |f| f.radius as u8);
+        let top = if below_tabs || has_header { 0 } else { radius };
         let corners = egui::CornerRadius {
             nw: top,
             ne: top,
-            sw: bottom,
-            se: bottom,
+            sw: radius,
+            se: radius,
         };
         if radius > 0 {
-            // The workbench excludes this whole rectangle. Restore only
-            // the four cutouts, behind the rounded surface, exactly once.
+            // O fundo exclui este retângulo inteiro. Devolve só os quatro recortes,
+            // atrás da superfície arredondada, uma vez.
             painter.add(crate::ui::widgets::corner_masks(
                 area,
                 radius.into(),
                 base,
-                [!below_tabs, !below_tabs, !above_status, !above_status],
+                [top > 0, top > 0, true, true],
             ));
         }
         let paint_region = |rect: Rect, color: Color32| {
@@ -1223,7 +1379,25 @@ impl PdfView {
             .iter()
             .filter(|_| self.image.is_none())
             .map(|(rect, _, _)| *rect);
-        crate::ui::widgets::background_regions(area, pages, |r| paint_region(r, canvas_fill));
+        // Uma mesa cinza, mais clara no meio, com as folhas pousadas nela. Só
+        // quando a cor é a do tema e nada transparece.
+        let is_desk = has_header && c.pdf_canvas_match_theme && canvas_fill.a() == 255;
+        if is_desk {
+            painter.add(desk(area, theme));
+            if self.image.is_none() {
+                let shadow = egui::Shadow {
+                    offset: [0, 6],
+                    blur: 26,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if theme.is_dark() { 130 } else { 55 }),
+                };
+                for (rect, ..) in &self.displayed {
+                    painter.add(shadow.as_shape(*rect, 0.));
+                }
+            }
+        } else {
+            crate::ui::widgets::background_regions(area, pages, |r| paint_region(r, canvas_fill));
+        }
         let original = self.image.is_none() && colors.is_none() && !invert;
         if self.image.is_none() && !original {
             for (rect, _, _) in &self.displayed {
@@ -1234,7 +1408,7 @@ impl PdfView {
             painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), area, c));
         }
         for (rect, texture, _) in &self.displayed {
-            // Opaque source paper must cover the pane tint and grain completely.
+            // Um papel opaco precisa cobrir por inteiro a cor e o grão do painel.
             if original {
                 paint_region(*rect, paper_fill);
             }
@@ -1310,14 +1484,27 @@ impl PdfView {
             "pages",
             &count.to_string(),
         );
+        let notice = status_notice(
+            self.sync_message.as_deref(),
+            // Sem nenhuma página na tela, o erro já ocupa o meio dela.
+            self.error.as_deref().filter(|_| !self.displayed.is_empty()),
+            self.host_status.as_deref(),
+        )
+        .map(str::to_owned);
+        let mut asked = None;
+        if has_header {
+            asked = self.header(ui, header, c, s, &label, below_tabs, &response);
+            if let Some(notice) = &notice {
+                floating_notice(ui, &painter, area, notice);
+            }
+        }
         let mut is_window_asked = false;
-        if c.show_status_bar {
+        if has_strip {
             let strip = Rect::from_min_max(area.left_bottom(), bounds.max);
             let painter = ui.painter_at(strip);
             let background = match c.pdf_status_mode.as_str() {
                 "canvas" => canvas_fill,
                 "page" => paper_fill,
-                _ if above_status => surface(c, theme.panel),
                 _ => crate::ui::styles::backdrop::pane_base(c),
             };
             let ink = if c.pdf_status_mode == "theme" {
@@ -1327,48 +1514,24 @@ impl PdfView {
             } else {
                 Color32::WHITE
             };
-            let mut rounding = egui::CornerRadius::ZERO;
-            if above_status {
-                (rounding.sw, rounding.se) = (radius, radius);
-                let cutouts = [false, false, true, true];
-                let radius = radius.into();
-                painter.add(crate::ui::widgets::corner_masks(
-                    strip, radius, base, cutouts,
-                ));
-            }
-            painter.rect_filled(strip, rounding, background);
+            painter.rect_filled(strip, 0., background);
             if background.a() < 255 {
                 painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), strip, c));
             }
             let mut right = strip.right() - 8.;
             if self.document.is_some() {
-                let style = crate::ui::styles::active(c);
-                let (tip, icon, name) = if c.pdf_window {
-                    ("Put the PDF back beside the text", "dock", "Dock")
-                } else {
-                    ("Open the PDF in its own window", "window", "Window")
-                };
-                // The terminal style says it in words.
-                let text = style.terminal_labels().then(|| {
-                    let name = style.button_label(tr(name));
-                    painter.layout_no_wrap(name, font.clone(), Color32::PLACEHOLDER)
-                });
-                let height = strip.height();
-                let width = text.as_ref().map_or(height.min(20.), |text| text.size().x);
-                let corner = pos2(right - width, strip.top());
-                let place = Rect::from_min_size(corner, vec2(width, height));
+                let name = if c.pdf_window { "Dock" } else { "Window" };
+                let name = style.button_label(tr(name));
+                let text = painter.layout_no_wrap(name, font.clone(), Color32::PLACEHOLDER);
+                let corner = pos2(right - text.size().x, strip.top());
+                let place = Rect::from_min_size(corner, vec2(text.size().x, strip.height()));
                 let button = ui
                     .interact(place, Self::id().with("window"), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(tr(tip));
+                    .on_hover_text(tr(window_tip(c)));
                 let color = ink.gamma_multiply(if button.hovered() { 1. } else { 0.7 });
-                match text {
-                    Some(text) => {
-                        let place = place.center() - text.size() * 0.5;
-                        painter.galley(place, text, color);
-                    }
-                    None => crate::ui::icons::paint(&painter, place, icon, 14., color),
-                }
+                let at = place.center() - text.size() * 0.5;
+                painter.galley(at, text, color);
                 is_window_asked = button.clicked();
                 right = place.left() - 8.;
             }
@@ -1384,14 +1547,9 @@ impl PdfView {
             let mut left = strip.shrink2(vec2(8., 0.));
             left.max.x = zoom_rect.left() - 8.;
             if left.is_positive()
-                && let Some(message) = status_notice(
-                    self.sync_message.as_deref(),
-                    self.error.is_some(),
-                    self.host_status.as_deref(),
-                )
+                && let Some(message) = notice
             {
-                let mut job =
-                    egui::text::LayoutJob::simple_singleline(message.to_owned(), font, ink);
+                let mut job = egui::text::LayoutJob::simple_singleline(message, font, ink);
                 job.wrap.max_width = left.width();
                 job.wrap.max_rows = 1;
                 let text = painter.layout_job(job);
@@ -1406,16 +1564,168 @@ impl PdfView {
             Some(ViewerEvent::Reload)
         } else if is_window_asked {
             Some(ViewerEvent::Window)
+        } else if asked.is_some() && !resizing {
+            asked
         } else if resizing {
             None
         } else {
             self.popup(&response, s, c)
         };
-        // The strip paints its own background too. Exclude both from the window fill.
+        // A faixa também pinta o próprio fundo. Exclui os dois do preenchimento da
+        // janela.
         (bounds, event)
     }
 
-    /// `3 / 12` in the status row. A click turns it into a field to type a page.
+    /// Os controles em cima das folhas: as páginas à esquerda, o zoom e a cor à
+    /// direita. O que não cabe some, começando pelo que o menu também tem.
+    #[expect(clippy::too_many_arguments, reason = "One row of the viewer")]
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        c: &Config,
+        s: &Strings,
+        label: &str,
+        below_tabs: bool,
+        viewer: &egui::Response,
+    ) -> Option<ViewerEvent> {
+        use crate::ui::shell::title_button;
+        let theme = crate::theme::palette(c);
+        let style = crate::ui::styles::active(c);
+        let radius = style.pane_frame(c, theme).map_or(0, |f| f.radius as u8);
+        let painter = ui.painter_at(rect);
+        let mut corners = egui::CornerRadius::ZERO;
+        if radius > 0 && !below_tabs {
+            (corners.nw, corners.ne) = (radius, radius);
+            let base = crate::ui::styles::backdrop::pane_base(c);
+            let cut = [true, true, false, false];
+            painter.add(crate::ui::widgets::corner_masks(
+                rect,
+                radius.into(),
+                base,
+                cut,
+            ));
+        }
+        painter.rect_filled(rect, corners, surface(c, theme.panel));
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, (1., theme.border));
+        let mut asked = None;
+        let has_pages = self.document.is_some();
+        let inside = rect.shrink2(vec2(8., 0.));
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inside)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        row.set_clip_rect(rect.intersect(ui.clip_rect()));
+        row.spacing_mut().item_spacing.x = 2.;
+        let mut button = |ui: &mut Ui, icon, tip: &str, lit, event| {
+            if title_button(ui, c, icon, tip, lit).clicked() {
+                asked = Some(event);
+            }
+        };
+        let action = ViewerEvent::Action;
+        let icon = if c.pdf_window { "dock" } else { "external" };
+        if has_pages {
+            button(
+                &mut row,
+                icon,
+                tr(window_tip(c)),
+                false,
+                ViewerEvent::Window,
+            );
+        }
+        if has_pages && inside.width() > 420. {
+            let is_recolored = c.pdf_recolor_enabled;
+            button(
+                &mut row,
+                "palette",
+                &s.recolor,
+                is_recolored,
+                action(PdfAction::Recolor),
+            );
+            let is_continuous = c.pdf_view_mode == "continuous";
+            let tip = &s.pdf_continuous;
+            button(
+                &mut row,
+                "pages",
+                tip,
+                is_continuous,
+                action(PdfAction::Mode),
+            );
+        }
+        if self.document.is_some() || self.image.is_some() {
+            if inside.width() > 300. {
+                let fit = self.position.fit;
+                let tip = &s.pdf_fit_page;
+                button(
+                    &mut row,
+                    "fit",
+                    tip,
+                    fit == Fit::Page,
+                    action(PdfAction::Page),
+                );
+                let tip = &s.pdf_fit_width;
+                button(
+                    &mut row,
+                    "width",
+                    tip,
+                    fit == Fit::Width,
+                    action(PdfAction::Width),
+                );
+                row.add_space(6.);
+            }
+            button(
+                &mut row,
+                "plus",
+                &s.zoom_in,
+                false,
+                action(PdfAction::ZoomIn),
+            );
+            let zoom = format!("{:.0}%", self.position.zoom.max(0.05) * 100.);
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let size = vec2(crate::ui::styles::graphic::unit(c, 40.), rect.height());
+            let (place, text) = row.allocate_exact_size(size, Sense::click());
+            let ink = if text.hovered() { theme.fg } else { theme.soft };
+            let middle = egui::Align2::CENTER_CENTER;
+            painter.text(place.center(), middle, zoom, font, ink);
+            if text.on_hover_text(&s.pdf_reset_zoom).clicked() {
+                asked = Some(action(PdfAction::Reset));
+            }
+            let mut button = |ui: &mut Ui, icon, tip: &str, event| {
+                if title_button(ui, c, icon, tip, false).clicked() {
+                    asked = Some(event);
+                }
+            };
+            button(&mut row, "minus", &s.zoom_out, action(PdfAction::ZoomOut));
+            let left = row.max_rect().with_max_x(row.min_rect().left() - 8.);
+            if has_pages && left.width() > 70. {
+                let builder = egui::UiBuilder::new()
+                    .max_rect(left)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center));
+                let mut pages = ui.new_child(builder);
+                pages.spacing_mut().item_spacing.x = 2.;
+                if left.width() > 150. {
+                    let previous = action(PdfAction::Previous);
+                    button(&mut pages, "up", &s.pdf_previous, previous);
+                    button(&mut pages, "down", &s.pdf_next, action(PdfAction::Next));
+                    pages.add_space(6.);
+                }
+                let at = pages.cursor().left();
+                let strip = rect.with_min_x(at);
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let width = painter
+                    .layout_no_wrap(label.to_owned(), font, theme.soft)
+                    .size()
+                    .x;
+                let right = at + width;
+                self.page_counter(ui, &painter, strip, right, label, theme.soft, viewer);
+            }
+        }
+        asked
+    }
+
+    /// `3 / 12` na linha de estado. Um clique a transforma em um campo para digitar a
+    /// página.
     #[expect(clippy::too_many_arguments, reason = "One row of the viewer")]
     fn page_counter(
         &mut self,
@@ -1427,7 +1737,7 @@ impl PdfView {
         ink: Color32,
         viewer: &egui::Response,
     ) -> Rect {
-        let font = egui::TextStyle::Button.resolve(ui.style());
+        let font = egui::TextStyle::Body.resolve(ui.style());
         let text = painter.layout_no_wrap(label.to_owned(), font.clone(), ink);
         let place = Rect::from_min_size(
             pos2(right - text.size().x, strip.center().y - text.size().y / 2.),
@@ -1447,8 +1757,14 @@ impl PdfView {
             return place;
         };
         let place = Rect::from_min_max(
-            pos2(place.left().min(right - font.size * 4.), strip.top() + 2.),
-            pos2(right, strip.bottom() - 2.),
+            pos2(
+                place.left(),
+                strip.center().y - (strip.height() / 2. - 2.).min(font.size),
+            ),
+            pos2(
+                right.max(place.left() + font.size * 4.),
+                strip.center().y + (strip.height() / 2. - 2.).min(font.size),
+            ),
         );
         let id = Self::id().with("page_field");
         let is_new = ui.ctx().read_response(id).is_none();
@@ -1507,6 +1823,7 @@ fn recoloring_maps_luminance_and_alpha() {
 fn zoomed_neighbors_are_ready_in_both_directions() {
     for mode in ["continuous", "single"] {
         let mut config = Config {
+            ui_style: "tui".into(),
             pdf_view_mode: mode.into(),
             ..Default::default()
         };
@@ -1532,7 +1849,7 @@ fn zoomed_neighbors_are_ready_in_both_directions() {
             ..Default::default()
         };
         let ctx = Context::default();
-        let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
+        let keys = Bindings::parse(crate::keybinds::template()).unwrap();
         let draw = |view: &mut PdfView, config: &Config, resizing| {
             ctx.run_ui(
                 egui::RawInput {
@@ -1654,7 +1971,7 @@ fn pages_open_in_the_middle_and_clamp_at_both_ends() {
             let page = visible.iter().find(|(i, _)| *i == index).unwrap().1;
             assert!((page.center() - area.center()).length() < 0.01, "{mode}");
         }
-        // Still in the middle when the pane changes size.
+        // Ainda no meio quando o painel muda de tamanho.
         let taller = Rect::from_min_size(area.min, vec2(200., 640.));
         let visible = view.layout(taller, mode == "continuous", Vec2::ZERO, 0., area.center());
         let page = visible.iter().find(|(i, _)| *i == 1).unwrap().1;
@@ -1669,8 +1986,12 @@ fn pages_open_in_the_middle_and_clamp_at_both_ends() {
 fn images_share_zoom_pan_and_missing_file_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
-    let keys = Bindings::parse(crate::keybinds::TEMPLATE).unwrap();
-    let mut config = Config::default();
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
+    // O terminal não tem margem em volta das folhas: as contas são exatas.
+    let mut config = Config {
+        ui_style: "tui".into(),
+        ..Config::default()
+    };
     let mut view = PdfView::default();
     for ext in ["png", "jpg", "jpeg", "webp"] {
         let path = dir.path().join(format!("image.{ext}"));
@@ -1717,7 +2038,7 @@ fn images_share_zoom_pan_and_missing_file_recovery() {
         view.next_check = None;
         draw(&mut view, &config, false);
         assert!(view.image.is_some() && view.error.is_none());
-        // Rebuilt by another program: shown once the file stops changing.
+        // Refeito por outro programa: aparece quando o arquivo para de mudar.
         image::RgbImage::new(30, 60).save(&path).unwrap();
         let old = view.sizes.clone();
         view.next_check = None;
@@ -1742,8 +2063,8 @@ fn raster_requests_use_device_pixels_and_limit_both_axes() {
     assert_eq!(width(3., 1024), 768);
 }
 
-/// Slides are short: several fit in the pane. Centering one used to swing
-/// between two positions forever.
+/// Os slides são baixos, e vários cabem no painel. Centralizar um balançava entre duas
+/// posições para sempre.
 #[test]
 fn jumps_to_short_pages_arrive_and_stay() {
     let count = 24;

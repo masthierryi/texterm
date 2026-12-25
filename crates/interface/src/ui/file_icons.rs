@@ -1,8 +1,10 @@
-//! Project tree file-type icons in three looks: vector glyphs (Modern GUI),
-//! terminal badges (TUI) and single Unicode symbols.
+//! O ícone de cada tipo de arquivo na árvore.
+//!
+//! Ideia central: o nome do arquivo dá o tipo e o tipo dá o ícone, em três feições:
+//! desenho, etiqueta de terminal ou um caractere. Entra: o nome. Sai: o ícone pintado.
 use super::styles::IconStyle;
 use crate::{config::Config, i18n::Strings, theme::Palette};
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, vec2};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, vec2};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +27,8 @@ pub enum Kind {
     Other,
 }
 
-/// The icon of a tree entry. `build` marks intermediate build files.
+/// O ícone de uma entrada da árvore. `build` marca os arquivos intermediários da
+/// compilação.
 pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     if dir {
         return if expanded {
@@ -69,7 +72,7 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     }
 }
 
-/// The icon look from `icon_style`, following the interface style on `match`.
+/// A feição dos ícones em `icon_style`; com `match`, a do estilo da interface.
 pub fn resolve(c: &Config) -> IconStyle {
     match c.icon_style.as_str() {
         "vector" => IconStyle::Vector,
@@ -141,7 +144,7 @@ fn symbol(s: &Strings, kind: Kind) -> &str {
     }
 }
 
-/// Width of the icon column: 16 pt glyphs, or three cells of `font`.
+/// A largura da coluna dos ícones: 16 pt, ou três células de `font`.
 pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) -> f32 {
     match style {
         IconStyle::Ascii => painter
@@ -153,7 +156,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
     }
 }
 
-/// Paints the icon of `kind` with its left edge at `left`, centered vertically.
+/// Pinta o ícone de `kind` com a borda esquerda em `left`, centrado na altura.
 pub fn paint(
     painter: &Painter,
     left: Pos2,
@@ -197,130 +200,33 @@ pub fn paint(
                 color.gamma_multiply(0.83),
             );
         }
-        IconStyle::Vector => vector(painter, left - vec2(0., 8.), kind, color, s),
+        IconStyle::Vector => {
+            // A forma diz o tipo; a cor fica para o que muda, como o Git.
+            let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
+            super::icons::paint(painter, place, drawing(kind), 16., p.soft);
+        }
     }
 }
 
-/// Vector glyphs on a 16 pt grid whose top-left corner is `o`.
-fn vector(painter: &Painter, o: Pos2, kind: Kind, color: Color32, s: &Strings) {
-    let at = |x: f32, y: f32| o + vec2(x, y);
-    let rect = |x0, y0, x1, y1| Rect::from_min_max(at(x0, y0), at(x1, y1));
-    let stroke = Stroke::new(1.2, color);
-    let soft = color.gamma_multiply(0.85);
+/// O desenho de cada tipo em `icons.txt`.
+fn drawing(kind: Kind) -> &'static str {
     match kind {
-        Kind::FolderClosed => {
-            painter.rect_filled(rect(1., 3.5, 6.5, 6.), 1., soft);
-            painter.rect_filled(rect(1., 5., 15., 13.), 1.5, soft);
-        }
-        Kind::FolderOpen => {
-            painter.rect_filled(rect(1., 3.5, 6.5, 6.), 1., soft);
-            painter.rect_stroke(
-                rect(1., 5., 14., 13.),
-                1.5,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.add(Shape::convex_polygon(
-                vec![at(3.5, 8.), at(15.5, 8.), at(13., 13.), at(1., 13.)],
-                soft,
-                Stroke::NONE,
-            ));
-        }
-        Kind::Image => {
-            painter.rect_stroke(
-                rect(1.5, 2.5, 14.5, 13.5),
-                2.,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.circle_filled(at(5.5, 6.), 1.5, color);
-            for tri in [
-                [at(3., 12.), at(6.5, 7.5), at(10., 12.)],
-                [at(8., 12.), at(10.8, 8.8), at(13.5, 12.)],
-            ] {
-                painter.add(Shape::convex_polygon(tri.to_vec(), soft, Stroke::NONE));
-            }
-        }
-        Kind::Vector => {
-            painter.add(Shape::closed_line(
-                vec![at(8., 2.), at(14., 8.), at(8., 14.), at(2., 8.)],
-                stroke,
-            ));
-            painter.rect_filled(rect(6.5, 6.5, 9.5, 9.5), 0., color);
-        }
-        _ => {
-            // A document with a folded corner and a type mark inside.
-            painter.add(Shape::closed_line(
-                vec![
-                    at(3., 1.5),
-                    at(10., 1.5),
-                    at(13., 4.5),
-                    at(13., 14.5),
-                    at(3., 14.5),
-                ],
-                stroke,
-            ));
-            painter.add(Shape::line(
-                vec![at(10., 1.5), at(10., 4.5), at(13., 4.5)],
-                stroke,
-            ));
-            let mark = at(8., 9.5);
-            let letter = |text: &str| {
-                painter.text(
-                    mark,
-                    Align2::CENTER_CENTER,
-                    text,
-                    FontId::proportional(7.5),
-                    color,
-                );
-            };
-            match kind {
-                Kind::Tex => letter(&s.icon_tex),
-                Kind::Package => letter(&s.icon_style),
-                Kind::Bib => letter(&s.icon_bib),
-                Kind::Pdf => letter(&s.icon_pdf),
-                Kind::Markdown => letter(&s.icon_markdown),
-                Kind::Typst => letter(&s.icon_typst),
-                Kind::Text => {
-                    for y in [7., 9.5, 12.] {
-                        painter.hline(o.x + 5.0..=o.x + 11., o.y + y, Stroke::new(1., color));
-                    }
-                }
-                Kind::Config | Kind::Build => {
-                    painter.circle_stroke(mark, 1.8, Stroke::new(1., color));
-                    for i in 0..6 {
-                        let d = egui::Vec2::angled(std::f32::consts::FRAC_PI_3 * i as f32);
-                        painter.line_segment(
-                            [mark + d * 2.6, mark + d * 3.8],
-                            Stroke::new(1.2, color),
-                        );
-                    }
-                }
-                Kind::Code => {
-                    for side in [-1., 1.] {
-                        let x = 8. + 1.6 * side;
-                        let tip = 8. + 3.4 * side;
-                        painter.add(Shape::line(
-                            vec![at(x, 7.), at(tip, 9.5), at(x, 12.)],
-                            Stroke::new(1.1, color),
-                        ));
-                    }
-                }
-                Kind::Archive => {
-                    for (i, y) in [3., 5., 7.].into_iter().enumerate() {
-                        let x = if i % 2 == 0 { 7. } else { 8. };
-                        painter.rect_filled(rect(x, y, x + 1.5, y + 1.3), 0., color);
-                    }
-                    painter.rect_stroke(
-                        rect(6., 9.5, 10., 13.),
-                        0.5,
-                        Stroke::new(1., color),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                _ => {}
-            }
-        }
+        Kind::FolderOpen => "folder_open",
+        Kind::FolderClosed => "folder",
+        Kind::Tex => "tex",
+        Kind::Package => "package",
+        Kind::Bib => "bib",
+        Kind::Pdf => "pdf",
+        Kind::Image => "image",
+        Kind::Vector => "vector",
+        Kind::Markdown => "markdown",
+        Kind::Typst => "typst",
+        Kind::Text => "page",
+        Kind::Config => "config",
+        Kind::Code => "source",
+        Kind::Archive => "archive",
+        Kind::Build => "built",
+        Kind::Other => "file",
     }
 }
 
@@ -343,7 +249,10 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     assert_eq!(k("blob"), Kind::Other);
     assert_eq!(kind(Path::new("x.aux"), false, false, true), Kind::Build);
     assert_eq!(kind(Path::new("img"), true, true, false), Kind::FolderOpen);
-    let tui = Config::default();
+    let tui = Config {
+        ui_style: super::styles::TUI.into(),
+        ..Config::default()
+    };
     assert_eq!(resolve(&tui), IconStyle::Ascii);
     let modern = Config {
         ui_style: super::styles::MODERN.into(),

@@ -1,4 +1,11 @@
-//! Pairs each printed word of a PDF page with the source word behind it.
+//! Casa cada palavra impressa de uma página com a palavra da fonte.
+//!
+//! O jeito simples compara cada cópia de uma palavra com todas as leituras
+//! abertas: em 129 páginas sem mapa, um salto levava 331 s. Duas ideias:
+//! as leituras ficam em ordem, então a busca pela melhor para na primeira que
+//! já não alcança a achada; e sem mapa, `Anchors` diz antes que trecho da
+//! fonte cada página imprime, e só a página procurada é casada. O mesmo salto
+//! passou a 55 ms, e o de um documento com mapa, de 558 a 74 ms.
 //!
 //! SyncTeX says roughly where every source line landed. The words say the rest:
 //! a page is read in order and each word votes for its copies in the source,
@@ -9,39 +16,39 @@ use crate::{format::Format, latex::accent, symbols};
 use egui::Rect;
 use std::{collections::HashMap, ops::Range};
 
-/// A word on a page, in points from the top left corner.
+/// Uma palavra de uma página, em pontos a partir do canto de cima à esquerda.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrintedWord {
     pub text: String,
     pub bounds: Rect,
-    /// Hyphenated at the end of a line: the next word completes it.
+    /// Partida no fim de uma linha: a palavra seguinte a completa.
     pub is_split: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceWord {
     pub line: usize,
-    /// The line TeX records for it: the end of the slide it is in, because a
-    /// slide is read whole before any of it is typeset.
+    /// A linha que o TeX registra para ela: o fim do slide em que está, porque um slide
+    /// é lido inteiro antes de ser composto.
     pub boxes_at: usize,
     pub chars: Range<usize>,
     pub text: String,
-    /// Titles are printed again in the table of contents and page headers.
+    /// Os títulos são impressos de novo no sumário e no alto das páginas.
     is_title: bool,
-    /// Footnotes and floats are read apart from the text around them.
+    /// Notas e flutuantes são lidos à parte do texto em volta.
     stream: usize,
-    /// Position among the words of the same stream.
+    /// A posição entre as palavras da mesma corrente.
     order: usize,
 }
 
-/// Where a printed word came from: a document and a range of its characters.
+/// De onde veio uma palavra impressa: um documento e um trecho dos caracteres dele.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub document: usize,
     pub chars: Range<usize>,
 }
 
-/// Letters and digits, or one mathematical sign.
+/// Letras e algarismos, ou um sinal de matemática.
 pub fn is_word_letter(c: char) -> bool {
     c.is_alphanumeric()
 }
@@ -121,12 +128,12 @@ const TITLES: &[&str] = &[
     "preambulo",
     "tipotrabalho",
 ];
-/// Set in another part of the page than the text around them.
+/// Posta em outra parte da página que o texto em volta.
 const ASIDES: &[&str] = &["footnote", "marginpar", "thanks", "footnotetext"];
 const FLOATS: &[&str] = &["figure", "table", "figure*", "table*", "wrapfigure"];
 const VERBATIM: &[&str] = &["verbatim", "lstlisting", "minted", "Verbatim", "alltt"];
 
-/// The words of a document that can appear on paper, in order.
+/// As palavras de um documento que podem ir para o papel, em ordem.
 pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
     if !matches!(format, Format::Typst | Format::Markdown) {
         return source_words(text);
@@ -134,8 +141,8 @@ pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
     let chars: Vec<char> = text.chars().collect();
     let mut is_hidden = vec![false; chars.len()];
     for range in crate::editor::syntax::not_prose(&chars, format) {
-        // Quoted code and formulas do go to the paper, and so does what is in
-        // the header of Markdown and between the quotes of Typst: the title.
+        // O código citado e as fórmulas vão para o papel, e também o que está no
+        // cabeçalho do Markdown e entre as aspas do Typst: o título.
         let is_header = range.start == 0 && chars[0] == '-';
         if !matches!(chars[range.start], '`' | '~' | '$') && !is_header {
             is_hidden[range.clone()].fill(true);
@@ -181,7 +188,7 @@ pub fn words_of(text: &str, format: Format) -> Vec<SourceWord> {
     words
 }
 
-/// The words of a LaTeX file that can appear on paper, in order.
+/// As palavras de um arquivo LaTeX que podem ir para o papel, em ordem.
 pub fn source_words(text: &str) -> Vec<SourceWord> {
     let chars: Vec<char> = text.chars().collect();
     let mut words = Vec::new();
@@ -189,9 +196,9 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
     let mut depth = 0usize;
     let mut title_depth: Option<usize> = None;
     let mut verbatim = false;
-    // The first word of the open slide.
+    // A primeira palavra do slide aberto.
     let mut slide: Option<usize> = None;
-    // The text, then each footnote or float: where it opened and its number.
+    // O texto, e depois cada nota ou flutuante: onde se abriu e o seu número.
     let mut streams: Vec<(usize, usize)> = vec![(usize::MAX, 0)];
     let mut stream_count = 1;
     let group = |mut i: usize, open: char, close: char| -> usize {
@@ -302,7 +309,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                     && FLOATS.iter().any(|f| starts_with(i, &format!("{{{f}}}")))
                 {
                     if name == "begin" {
-                        // Closed by `\end`, never by a brace.
+                        // Fechado por `\end`, nunca por uma chave.
                         streams.push((usize::MAX, stream_count));
                         stream_count += 1;
                     } else if streams.len() > 1 {
@@ -332,7 +339,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                         order: 0,
                     });
                 } else if name == "texorpdfstring" && chars.get(i) == Some(&'{') {
-                    // Only the first argument is typeset.
+                    // Só o primeiro argumento é composto.
                     let end = group(i, '{', '}');
                     if chars.get(end) == Some(&'{') {
                         unprinted.push(end..group(end, '{', '}'));
@@ -354,7 +361,7 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
                     if chars.get(i) == Some(&'{') {
                         i = group(i, '{', '}');
                     }
-                    // The columns of `\begin{tabular}{lrr}` are not words.
+                    // As colunas de `\begin{tabular}{lrr}` não são palavras.
                     let environment: String = chars[name_start.min(i)..i].iter().collect();
                     let takes_more = [
                         "tabular",
@@ -397,32 +404,34 @@ pub fn source_words(text: &str) -> Vec<SourceWord> {
     words
 }
 
-/// Longest distance, in points, that still says something about the source line.
+/// A maior distância, em pontos, que ainda diz algo sobre a linha do código.
 const FAR: f32 = 100.;
-/// Alternatives kept open while reading a page.
+/// As alternativas mantidas abertas ao ler uma página.
 const BEAM: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Reading {
     word: Option<(usize, usize)>,
     score: f32,
-    /// Index of the previous step in the history.
+    /// O índice do passo anterior na história.
     step: usize,
 }
 
-/// `distance(document, line, bounds)` is how far a word is from the boxes
-/// SyncTeX recorded for a source line, or `None` when it has none on this page.
+/// `distance(document, line, bounds)` é a distância da palavra até as caixas que o
+/// SyncTeX registrou para uma linha do código, ou `None` quando não há nenhuma nesta
+/// página.
 pub fn align(
     printed: &[PrintedWord],
     documents: &[&[SourceWord]],
     distance: impl Fn(usize, usize, Rect) -> Option<f32>,
     is_on_page: impl Fn(usize, usize) -> bool,
 ) -> Vec<Option<Place>> {
+    let costs = OrderCosts::default();
     let mut nearby: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     let mut titles: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     for (d, words) in documents.iter().enumerate() {
         for (w, word) in words.iter().enumerate() {
-            if is_on_page(d, word.boxes_at) {
+            if is_on_page(d, w) {
                 nearby.entry(&word.text).or_default().push((d, w));
             }
             if word.is_title {
@@ -431,7 +440,7 @@ pub fn align(
         }
     }
     let folded: Vec<String> = printed.iter().map(|p| symbols::fold(&p.text)).collect();
-    // Hyphenated halves are read as the one word they form.
+    // As metades de uma palavra partida são lidas como a palavra que formam.
     let mut reading_order: Vec<(Range<usize>, String)> = Vec::new();
     let mut i = 0;
     while i < printed.len() {
@@ -456,7 +465,7 @@ pub fn align(
         let bounds = printed[pieces.start].bounds;
         let weight = 1.5 + 0.5 * text.chars().count().min(8) as f32;
         let copies = nearby.get(text.as_str()).into_iter().flatten();
-        // Of a word with hundreds of copies, only those that continue a reading.
+        // De uma palavra com centenas de cópias, só as que continuam uma leitura.
         let is_open = beam.iter().any(|r| r.word.is_some());
         let is_common = is_open && nearby.get(text.as_str()).is_some_and(|c| c.len() > BEAM);
         let continues = |id: &&(usize, usize)| {
@@ -466,35 +475,38 @@ pub fn align(
                     .filter_map(|r| r.word)
                     .any(|from| from.0 == id.0 && (from.1..from.1 + 40).contains(&id.1))
         };
+        // As cópias de uma mesma linha, que vêm juntas, têm as mesmas caixas.
+        let mut last = ((usize::MAX, 0), FAR);
         let options = copies.filter(continues).map(|&id| {
             let line = documents[id.0][id.1].boxes_at;
-            // A line's last word may be recorded on the line below or above.
-            let near = distance(id.0, line, bounds)
-                .into_iter()
-                .chain(distance(id.0, line + 1, bounds).map(|d| d + 8.))
-                .chain(
-                    line.checked_sub(1)
-                        .and_then(|l| distance(id.0, l, bounds))
-                        .map(|d| d + 8.),
-                )
-                .fold(FAR, f32::min);
-            (id, weight - near / 20.)
+            if last.0 != (id.0, line) {
+                // A última palavra de uma linha pode ter sido registrada na de baixo ou na de
+                // cima.
+                let above = line.checked_sub(1).and_then(|l| distance(id.0, l, bounds));
+                let beside = [distance(id.0, line + 1, bounds), above];
+                let beside = beside.into_iter().flatten().map(|d| d + 8.);
+                let own = distance(id.0, line, bounds).into_iter();
+                last = ((id.0, line), own.chain(beside).fold(FAR, f32::min));
+            }
+            (id, weight - last.1 / 20.)
         });
         let copies = titles.get(text.as_str()).into_iter().flatten();
-        // Contents and page headers repeat a title far from its boxes.
+        // O sumário e o alto das páginas repetem um título longe das caixas dele.
         let options = options.chain(copies.map(|&id| (id, weight - 1.5)));
         let mut next: Vec<Reading> = Vec::new();
         for (id, gain) in options {
-            let (score, step) = beam
-                .iter()
-                .map(|r| {
-                    (
-                        r.score + r.word.map_or(0., |from| step_cost(documents, from, id)),
-                        r.step,
-                    )
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .unwrap();
+            // Nenhum passo soma pontos, e as leituras vão da melhor à pior: a
+            // partir de uma que já começa abaixo da achada, nenhuma serve.
+            let (mut score, mut step) = (f32::MIN, 0);
+            for r in &beam {
+                if r.score < score {
+                    break;
+                }
+                let cost = r.word.map_or(0., |from| costs.step(documents, from, id));
+                if r.score + cost >= score {
+                    (score, step) = (r.score + cost, r.step);
+                }
+            }
             history.push((step, Some((position, id))));
             next.push(Reading {
                 word: Some(id),
@@ -505,7 +517,7 @@ pub fn align(
         next.extend(beam.iter().copied());
         next.sort_by(|a, b| b.score.total_cmp(&a.score));
         next.truncate(BEAM);
-        // No later word can make up for being this far behind.
+        // Nenhuma palavra adiante compensa estar tão atrás.
         let worst = next[0].score - 12.;
         next.truncate(next.partition_point(|r| r.score >= worst));
         beam = next;
@@ -529,8 +541,8 @@ pub fn align(
         })
         .collect();
     fill_gaps(&folded, documents, &chosen, &mut places);
-    // The names of the sections in the header of a slide, far from the text:
-    // leaving the reading for one word never pays off.
+    // Os nomes das seções no alto de um slide, longe do texto: deixar a leitura por uma
+    // palavra nunca vale a pena.
     for i in 0..printed.len() {
         let Some(&[(document, w)]) = titles.get(folded[i].as_str()).map(Vec::as_slice) else {
             continue;
@@ -548,25 +560,112 @@ pub fn align(
     places
 }
 
-/// The price of reading source word `to` right after `from`.
-fn step_cost(documents: &[&[SourceWord]], from: (usize, usize), to: (usize, usize)) -> f32 {
-    if from.0 != to.0 {
-        return -6.;
+/// O preço de ler uma palavra da fonte logo depois de outra. Os logaritmos se
+/// repetem milhões de vezes por página: ficam em duas tabelas curtas, porque
+/// depois de certa distância o preço para de subir.
+struct OrderCosts {
+    ahead: Vec<f32>,
+    back: Vec<f32>,
+}
+impl Default for OrderCosts {
+    fn default() -> Self {
+        let ahead = |n: usize| -(0.4 * (n.max(1) as f32).log2()).min(5.);
+        let back = |n: usize| -(4. + 0.3 * (1. + n as f32).log2()).min(7.);
+        Self {
+            ahead: (0..6000).map(ahead).collect(),
+            back: (0..1100).map(back).collect(),
+        }
     }
-    let [a, b] = [&documents[from.0][from.1], &documents[to.0][to.1]];
-    if a.stream != b.stream {
-        return -4.;
-    }
-    let distance = b.order as f32 - a.order as f32;
-    if distance >= 1. {
-        -(0.4 * distance.log2()).min(5.)
-    } else {
-        -(4. + 0.3 * (1. - distance).log2()).min(7.)
+}
+impl OrderCosts {
+    fn step(&self, documents: &[&[SourceWord]], from: (usize, usize), to: (usize, usize)) -> f32 {
+        if from.0 != to.0 {
+            return -6.;
+        }
+        let [a, b] = [&documents[from.0][from.1], &documents[to.0][to.1]];
+        if a.stream != b.stream {
+            return -4.;
+        }
+        let (table, distance) = if b.order > a.order {
+            (&self.ahead, b.order - a.order)
+        } else {
+            (&self.back, a.order - b.order)
+        };
+        table[distance.min(table.len() - 1)]
     }
 }
 
-/// Formulas and broken words rarely match whole. Between two paired words,
-/// compare what is left letter by letter.
+/// Onde cada sequência de três palavras aparece na fonte, quando é uma só vez.
+/// Numa página, essas são certezas, e o que está entre duas delas também.
+pub struct Anchors {
+    /// O hash da sequência; documento e palavra, ou nada se há duas.
+    places: HashMap<u64, Option<(usize, usize)>>,
+}
+
+const RUN: usize = 3;
+
+fn run_hashes<'a>(words: impl Iterator<Item = &'a str>) -> Vec<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let each = words.map(|word| {
+        let mut hasher = DefaultHasher::new();
+        word.hash(&mut hasher);
+        hasher.finish()
+    });
+    let each: Vec<u64> = each.collect();
+    let join = |run: &[u64]| {
+        let mix =
+            |sum: u64, one: &u64| sum.rotate_left(21).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ one;
+        run.iter().fold(0, mix)
+    };
+    each.windows(RUN).map(join).collect()
+}
+
+impl Anchors {
+    pub fn new(documents: &[&[SourceWord]]) -> Self {
+        let mut places = HashMap::new();
+        for (d, words) in documents.iter().enumerate() {
+            let hashes = run_hashes(words.iter().map(|w| w.text.as_str()));
+            for (w, hash) in hashes.into_iter().enumerate() {
+                let place = places.entry(hash).or_insert(Some((d, w)));
+                if *place != Some((d, w)) {
+                    *place = None;
+                }
+            }
+        }
+        Self { places }
+    }
+
+    /// O trecho de cada documento que a página imprime. Nada quando nenhuma
+    /// sequência dela é única: o resumo, uma tabela, só fórmulas.
+    pub fn window(&self, printed: &[PrintedWord]) -> Option<(usize, Range<usize>)> {
+        let folded: Vec<String> = printed.iter().map(|p| symbols::fold(&p.text)).collect();
+        let hashes = run_hashes(folded.iter().map(String::as_str));
+        let known = hashes.iter().enumerate().filter_map(|(at, hash)| {
+            let (document, word) = (*self.places.get(hash)?)?;
+            Some((document, word, at))
+        });
+        let known: Vec<_> = known.collect();
+        // Um título no cabeçalho ou no sumário está longe das outras: vale o
+        // meio, e o que não cabe em uma página em torno dele sai.
+        let mut middle: Vec<_> = known.iter().map(|k| (k.0, k.1)).collect();
+        middle.sort_unstable();
+        let (document, center) = *middle.get(middle.len() / 2)?;
+        let reach = printed.len() + 200;
+        let near = known
+            .iter()
+            .filter(|k| k.0 == document && k.1.abs_diff(center) <= reach);
+        let mut window = center..center;
+        for (_, word, at) in near {
+            // O que há na página antes e depois desta palavra.
+            window.start = window.start.min(word.saturating_sub(at + 60));
+            window.end = window.end.max(word + (printed.len() - at) + 60);
+        }
+        Some((document, window))
+    }
+}
+
+/// Fórmulas e palavras partidas raramente casam inteiras. Entre duas palavras casadas,
+/// compara-se o que sobrou letra a letra.
 fn fill_gaps(
     folded: &[String],
     documents: &[&[SourceWord]],
@@ -599,7 +698,7 @@ fn fill_gaps(
         let mut print: Vec<(char, usize)> = run
             .flat_map(|n| folded[n].chars().map(move |c| (c, n)))
             .collect();
-        // With one anchor, letters are matched outwards from it.
+        // Com uma âncora só, as letras são casadas a partir dela para fora.
         if before.is_none() {
             source.reverse();
             print.reverse();
@@ -635,7 +734,7 @@ fn fill_gaps(
             }
         }
         for (n, (count, chars)) in hits {
-            // Half of a word by chance proves nothing.
+            // Metade de uma palavra por acaso não prova nada.
             let size = folded[n].chars().count();
             if count * 3 >= size * 2 && chars.len() <= 12 * size + 40 {
                 places[n] = Some(Place { document, chars });

@@ -1,16 +1,21 @@
-//! Builds a formula from structures, with a live preview.
+//! A janela que monta uma fórmula a partir de peças.
+//!
+//! Ideia central: uma peça é um molde com lugares vazios (fração, soma, matriz); clicar
+//! põe o molde no lugar em que se está, e a fórmula aparece desenhada a cada letra. O
+//! código fica à vista e pode ser escrito direto. Entra: a fórmula sob o cursor, se
+//! houver. Sai: o código, em LaTeX ou Typst.
 use super::{Answer, Desk, Insertion, Panel, formula_area, formula_button};
 use crate::{
     format::Format,
     i18n::tr,
     symbols::search,
-    ui::{dialogs::*, widgets},
+    ui::{dialogs::*, shell, widgets},
 };
 
-/// A hole to fill in; Tab goes to the next one.
+/// Um lugar vazio a preencher; o Tab vai ao próximo.
 const HOLE: char = '□';
 
-/// What the button shows and what it inserts.
+/// O que o botão mostra e o que ele insere.
 pub(super) const STRUCTURES: &[&str] = &[
     r"\frac{□}{□}",
     r"\sqrt{□}",
@@ -51,6 +56,16 @@ enum Place {
     Display,
     Numbered,
     Aligned,
+}
+impl Place {
+    fn name(self) -> &'static str {
+        match self {
+            Place::Inline => "Inline",
+            Place::Display => "Display",
+            Place::Numbered => "Numbered",
+            Place::Aligned => "Aligned",
+        }
+    }
 }
 
 pub struct Equation {
@@ -135,7 +150,7 @@ impl Equation {
         if latex.contains("\\mathbb") {
             packages.push("amssymb");
         }
-        // Pandoc brings the packages that a Markdown document needs.
+        // O Pandoc traz os pacotes de que um documento em Markdown precisa.
         if is_markdown {
             packages.clear();
         }
@@ -148,8 +163,8 @@ impl Equation {
 }
 
 impl Equation {
-    /// The formula stays in LaTeX in this window, which draws it, and goes to
-    /// the document as Typst.
+    /// A fórmula fica em LaTeX nesta janela, que a desenha, e vai para o documento em
+    /// Typst.
     fn typst_code(&self) -> String {
         let latex = match self.place {
             Place::Aligned => format!("\\begin{{aligned}}{}\\end{{aligned}}", self.latex),
@@ -165,7 +180,8 @@ impl Equation {
     }
 }
 
-/// Puts `piece` over the selection. A selected text fills its first hole.
+/// Põe `piece` sobre a seleção. Um texto selecionado preenche o primeiro lugar vazio
+/// dela.
 fn insert(text: &mut String, range: std::ops::Range<usize>, piece: &str) -> std::ops::Range<usize> {
     let chars: Vec<char> = text.chars().collect();
     let range = range.start.min(chars.len())..range.end.min(chars.len());
@@ -218,7 +234,7 @@ impl Panel for Equation {
                 }
                 _ => self.latex.clone(),
             };
-            let hint = tr("Pick a structure, or type below as in LaTeX");
+            let hint = tr("Select a structure or enter LaTeX below");
             formula_area(ui, desk, &latex, hint);
             ui.add(
                 egui::TextEdit::multiline(&mut self.latex)
@@ -228,7 +244,7 @@ impl Panel for Equation {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );
-            ui.weak(tr("Tab goes to the next □"));
+            ui.weak(tr("Tab moves to the next □"));
             let side = config.ui_font_size * 3.6;
             let room = (ctx.content_rect().height() * 0.19).clamp(2. * side + 6., 4. * side + 12.);
             egui::ScrollArea::vertical()
@@ -238,7 +254,7 @@ impl Panel for Equation {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
                         for piece in STRUCTURES {
-                            // Letter styles are told apart by a letter.
+                            // Os estilos de letra se distinguem por uma letra.
                             let is_style =
                                 piece.starts_with(r"\math") || piece.starts_with(r"\text");
                             let sample = if is_style { "A" } else { r"\square " };
@@ -260,7 +276,7 @@ impl Panel for Equation {
             }
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    widgets::field(ui, &mut self.query)
                         .hint_text(tr("Symbol"))
                         .desired_width(110.),
                 );
@@ -277,19 +293,24 @@ impl Panel for Equation {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                for (place, name) in [
-                    (Place::Inline, "Inline"),
-                    (Place::Display, "Display"),
-                    (Place::Numbered, "Numbered"),
-                    (Place::Aligned, "Aligned"),
-                ] {
-                    // Pandoc numbers no formula of Markdown.
-                    if place == Place::Numbered && self.format == Format::Markdown {
-                        continue;
-                    }
-                    if widgets::choice_button(ui, &config, name, self.place == place).clicked() {
-                        self.place = place;
-                    }
+                // O Pandoc não numera fórmula de Markdown.
+                let places: &[_] = if self.format == Format::Markdown {
+                    &[Place::Inline, Place::Display, Place::Aligned]
+                } else {
+                    &[
+                        Place::Inline,
+                        Place::Display,
+                        Place::Numbered,
+                        Place::Aligned,
+                    ]
+                };
+                let names: Vec<_> = places.iter().map(|place| (place.name(), "")).collect();
+                let now = places.iter().position(|place| *place == self.place);
+                let height = widgets::row_height(ui);
+                let picked =
+                    shell::segmented(ui, &config, "place", &names, now.unwrap_or(0), height);
+                if let Some(i) = picked {
+                    self.place = places[i];
                 }
                 let has_label = match self.format {
                     Format::Markdown => false,
@@ -298,7 +319,7 @@ impl Panel for Equation {
                 };
                 if has_label {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.label)
+                        widgets::field(ui, &mut self.label)
                             .hint_text("eq:…")
                             .desired_width(110.),
                     );

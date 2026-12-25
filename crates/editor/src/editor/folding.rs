@@ -1,3 +1,11 @@
+//! Quais linhas aparecem: as dobras e o que o modo Fast esconde.
+//!
+//! Ideia central: a tela não mostra o texto, mostra uma projeção dele, uma lista de
+//! vãos entre o que se vê. Toda conta entre linha do texto e linha da tela passa por
+//! ela. Digitar em um parágrafo não muda as dobras, e nesse caso elas não são
+//! calculadas de novo. Entra: o texto. Sai: `Projection`.
+use crate::modules::Module;
+
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;
@@ -14,7 +22,8 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 fn literal_ends(text: &str, end: &str) -> bool {
-    // A percent sign is literal in listings, but comments out a TikZ closer.
+    // Um sinal de porcentagem é uma letra em uma listagem, mas comenta o que fecha um
+    // TikZ.
     let Some((before, _)) = text.split_once(end) else {
         return false;
     };
@@ -46,21 +55,22 @@ impl Default for FoldOptions {
 }
 impl From<&crate::config::Config> for FoldOptions {
     fn from(c: &crate::config::Config) -> Self {
+        let awake = |on| on && c.has(Module::Folding);
         Self {
             levels: [
-                c.fold_part,
-                c.fold_chapter,
-                c.fold_section,
-                c.fold_subsection,
-                c.fold_subsubsection,
-                c.fold_subsubsubsection,
-                c.fold_subsubsubsubsection,
+                awake(c.fold_part),
+                awake(c.fold_chapter),
+                awake(c.fold_section),
+                awake(c.fold_subsection),
+                awake(c.fold_subsubsection),
+                awake(c.fold_subsubsubsection),
+                awake(c.fold_subsubsubsubsection),
             ],
-            comments: c.fold_comments,
-            listings: c.fold_listings,
-            tikz: c.fold_tikz,
-            math: c.fold_math,
-            figures: c.fold_figures,
+            comments: awake(c.fold_comments),
+            listings: awake(c.fold_listings),
+            tikz: awake(c.fold_tikz && c.has(Module::Tikz)),
+            math: awake(c.fold_math),
+            figures: awake(c.fold_figures),
         }
     }
 }
@@ -216,8 +226,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    /// Headings of Markdown and Typst, down to the next one as high, and
-    /// blocks of code.
+    /// Os títulos do Markdown e do Typst, até o próximo da mesma altura, e os blocos de
+    /// código.
     fn heading_folds(&self) -> BTreeMap<usize, usize> {
         let format = self.format();
         let mut ranges = BTreeMap::new();
@@ -242,7 +252,7 @@ impl DocumentBuffer {
                         ranges.insert(start, last);
                     }
                 }
-                // `#` is a section, as in the levels of LaTeX.
+                // `#` é uma seção, como nos níveis do LaTeX.
                 let level = (depth + 1).min(6);
                 if self.fold_options.levels[level] {
                     stack.push((line, depth));
@@ -257,8 +267,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    // Ordinary prose edits cannot change the fold stack or separator placement.
-    // Be conservative with blank lines, banners and literal environment closers.
+    // Editar um texto comum não muda as dobras nem os separadores. Cuidado com linhas
+    // em branco, faixas de comentário e o fim de ambientes literais.
     pub(super) fn ordinary_line(&self, line: usize) -> bool {
         let text = std::borrow::Cow::from(self.rope().line(line));
         let body = text.trim_start();
@@ -301,7 +311,7 @@ impl DocumentBuffer {
         }
     }
 }
-// At a collapsed heading, the last visible character precedes the hidden body.
+// Em um título dobrado, o último caractere à vista vem antes do corpo escondido.
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Gap {
@@ -315,7 +325,8 @@ pub struct Gap {
 }
 #[derive(Clone)]
 pub struct Projection {
-    // Mixed raw/preview list row. Its character count matches the source row.
+    // Uma linha de lista meio código, meio desenho. Tem tantos caracteres quanto a do
+    // texto.
     pub inline_item: Option<(usize, Arc<str>)>,
     pub folds: Arc<BTreeMap<usize, usize>>,
     pub gaps: Arc<Vec<Gap>>,
@@ -372,8 +383,8 @@ impl Projection {
             .get(self.gaps.partition_point(|g| g.last < first))
             .is_some_and(|g| g.line <= last)
     }
-    // Only folded ranges and the preamble remove newlines. All other preview
-    // rows retain a separate cursor position, even in the middle of a block.
+    // Só as dobras e o preâmbulo tiram quebras de linha. As outras linhas desenhadas
+    // mantêm a sua posição de cursor, mesmo no meio de um bloco.
     pub fn reserve(
         &mut self,
         bounds: &[(usize, usize)],

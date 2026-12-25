@@ -1,3 +1,10 @@
+//! As cores do texto e o desenho das linhas que aparecem.
+//!
+//! Ideia central: só se mede o que está na janela, mais uma folga. Cada linha medida
+//! fica guardada até ela mudar; digitar refaz uma. A cor vem de um leitor simples de
+//! uma linha por vez, que não precisa do documento inteiro para acertar.
+//!
+//! Entra: o documento e a parte visível. Sai: o texto medido e colorido (`Galley`).
 use std::sync::LazyLock;
 
 use egui::{FontId, TextFormat, text::LayoutJob};
@@ -8,11 +15,6 @@ use super::syntax::Syntax;
 static TEX: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r#"(?P<comment>%[^\r\n]*)|(?P<envcommand>\\(?:begin|end))(?P<space>[ \t]*)\{(?P<name>[^{}%\r\n]*)\}|(?P<math>\${1,2}|\\[()\[\]])|(?P<command>\\(?:[A-Za-z@]+\*?|[^\r\n]))|(?P<brace>[{}\[\]()])|(?P<number>\d+(?:\.\d+)?)|(?P<literal>"(?:\\[^\r\n]|[^"\\%\r\n])*")"#,
-    )
-});
-static SNIPPETS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?P<comment>^[ \t]*#[^\r\n]*)|(?P<tabstop>\$(?:[0-9]+|\{(?:VISUAL|[0-9]+)(?::[^}\r\n]*)?\}))|(?P<environment>\b(?:math|env|comment|tabular)\([^)\r\n]*\))|(?P<keyword>^[ \t]*(?:context|snippet|endsnippet)\b)|(?P<literal>"(?:\\.|[^"\\\r\n])*")|(?P<flag>\s+[biwrAtmse!]+\s*$)"#,
     )
 });
 static KEYS: LazyLock<Regex> = LazyLock::new(|| {
@@ -40,7 +42,6 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
         Syntax::Latex => &*TEX,
         Syntax::Typst => &*TYPST,
         Syntax::Markdown => &*MARKDOWN,
-        Syntax::Snippets => &*SNIPPETS,
         Syntax::Code | Syntax::Plain => {
             let is_mark = syntax == Syntax::Code
                 && text.trim_start().starts_with(['`', '~', '-'])
@@ -92,7 +93,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 continue;
             }
             if token.name("text").is_some() && !line.contains(['#', '(', ':']) {
-                // Quotes in prose are quotes, not a text of code.
+                // Aspas em um texto corrido são aspas, e não um texto de código.
                 tail = matched.start();
                 continue;
             }
@@ -109,8 +110,6 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 ("literal", p.string),
                 ("comment", p.comment),
                 ("environment", p.environment),
-                ("flag", p.number),
-                ("tabstop", p.number),
             ]
             .into_iter()
             .find(|(key, _)| token.name(key).is_some())
@@ -118,7 +117,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
             let mut format = format(color);
             format.italics = token.name("emphasis").is_some();
             if token.name("strong").is_some() {
-                // egui has no bold: strong text takes a color.
+                // O egui não tem negrito: o texto forte leva uma cor.
                 format.color = p.environment;
             }
             job.append(matched.as_str(), 0.0, format);
@@ -168,6 +167,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 struct LayoutKey {
     comment_opacity: f32,
     preview: bool,
+    is_tight: bool,
     width_px: u32,
     font_size_bits: u32,
     family: egui::FontFamily,
@@ -178,11 +178,13 @@ struct LayoutKey {
 
 use super::heights::{CoveredLines, HeightMap};
 
-// Unmeasured lines occupy one row. Shape only the visible window and overscan.
+// Uma linha não medida ocupa uma. Só se compõe o que está na janela, com uma folga.
 #[derive(Default)]
 pub struct Viewport {
     inline_item: Option<(usize, Arc<str>)>,
     pub comment_opacity: Option<f32>,
+    /// Um bloco ocupa só o que desenha, sem as linhas do código dele.
+    pub is_tight: bool,
     active_line: usize,
     source: Option<ropey::Rope>,
     key: Option<LayoutKey>,
@@ -191,15 +193,15 @@ pub struct Viewport {
     row: f32,
     map: HeightMap,
     layouts: HashMap<usize, Arc<Galley>>,
-    /// Lines between ``` marks: a mark above changes the lines below.
+    /// As linhas entre marcas ```: uma marca acima muda as linhas de baixo.
     code: Vec<Range<usize>>,
     window: Option<(Range<usize>, Arc<Galley>)>,
     pub extent: f32,
     pub scroll: f32,
 }
 impl Viewport {
-    // Replacing egui's font atlas invalidates glyph UVs even if the editor
-    // family and size are unchanged. Keep the map to recover the scroll anchor.
+    // Trocar o atlas de fontes do egui invalida os desenhos ainda que a família e o
+    // tamanho sejam os mesmos. O mapa fica, para recuperar a rolagem.
     pub fn fonts_reloaded(&mut self) {
         self.key = None;
         self.layouts.clear();
@@ -239,6 +241,7 @@ impl Viewport {
         let key = LayoutKey {
             comment_opacity,
             preview: view.preview,
+            is_tight: self.is_tight,
             width_px: (width * scale).round() as u32,
             font_size_bits: font.size.to_bits(),
             family: font.family.clone(),
@@ -252,8 +255,8 @@ impl Viewport {
         if same_style && same_source && self.gaps == view.gaps {
             return None;
         }
-        // A line split and its undo are inverse edits. Keep the measured
-        // prefix and suffix in both directions, even outside the viewport.
+        // Dividir uma linha e desfazer isso são edições inversas. As medidas do começo
+        // e do fim valem nos dois sentidos, também fora da janela.
         let first = previous_line.min(self.active_line);
         let removed = previous_line - first;
         let inserted = self.active_line - first;
@@ -273,8 +276,8 @@ impl Viewport {
                 self.lines = lines;
             }
         }
-        // Character offsets can shift without moving the displayed rows. Keep
-        // measured heights as estimates until those rows are visible again.
+        // As posições podem andar sem que as linhas da tela se movam. As alturas
+        // medidas ficam como estimativa até as linhas voltarem a aparecer.
         if same_style && self.lines == lines {
             self.source = Some(b.rope().clone());
             self.gaps.clone_from(&view.gaps);
@@ -296,6 +299,7 @@ impl Viewport {
             inline_item: view.inline_item.clone(),
             active_line: b.line(),
             comment_opacity: self.comment_opacity,
+            is_tight: self.is_tight,
             source: Some(b.rope().clone()),
             key: Some(key),
             gaps: view.gaps.clone(),
@@ -345,9 +349,11 @@ impl Viewport {
         for card in covered {
             let start = view.display_line(card.start);
             let end = view.display_line(card.end);
-            let height = self.map.block_line(end, start, end, card.height);
-            // A long block may enter the viewport halfway through. Discard
-            // wrapped source heights across its entire span on first entry.
+            let height = self
+                .map
+                .block_line(end, start, end, card.height, self.is_tight);
+            // Um bloco longo pode entrar na janela pela metade. Ao entrar, as alturas
+            // de código quebrado de toda a extensão dele são esquecidas.
             if self
                 .window
                 .as_ref()
@@ -355,6 +361,11 @@ impl Viewport {
             {
                 for line in start..end {
                     self.map.set(line, self.row);
+                }
+            }
+            if self.is_tight {
+                for line in start..end {
+                    self.map.set(line, height);
                 }
             }
             if self
@@ -400,6 +411,7 @@ impl Viewport {
                         view.display_line(c.start),
                         view.display_line(c.end),
                         c.height,
+                        self.is_tight,
                     )
                 });
             let mut text = None;
@@ -432,7 +444,8 @@ impl Viewport {
                     if text.is_empty() {
                         job.append("", 0., TextFormat::simple(font.clone(), palette.fg));
                     }
-                    // Keep wrapped baselines stable when syntax spans and fallback glyphs change.
+                    // Mantém as linhas de base no lugar quando as cores ou as letras de reserva
+                    // mudam.
                     for section in &mut job.sections {
                         section.format.line_height = Some(height.unwrap_or(self.row));
                         if height.is_some() {

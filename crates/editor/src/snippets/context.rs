@@ -1,3 +1,8 @@
+//! Diz se o cursor está em uma fórmula, em um ambiente ou em um comentário.
+//!
+//! É o que faz `ff` virar `\frac` em uma fórmula e continuar `ff` em um texto. Ideia
+//! central: ler do começo do documento até o cursor com uma pilha de ambientes, uma
+//! linha por vez e sem copiar o texto. Entra: o texto e o cursor. Sai: o contexto.
 use crate::latex::display_math;
 use regex::Regex;
 use ropey::Rope;
@@ -26,7 +31,7 @@ impl Context {
         let mut groups = Vec::new();
         let mut delimiters = Vec::new();
         let mut env_modes = Vec::new();
-        // Process complete lines separately to avoid allocating the entire document prefix.
+        // Lê linha por linha, sem copiar todo o começo do documento.
         for line in rope.slice(..cursor.min(rope.len_chars())).lines() {
             state.comment = false;
             let text = std::borrow::Cow::from(line);
@@ -121,6 +126,7 @@ impl Expression<'_> {
         let (name, tail) = self.rest.trim_start().split_once('(')?;
         self.rest = tail.trim_start();
         let result = match name.trim_end() {
+            "text" => !self.state.math && !self.state.comment,
             "math" => self.state.math,
             "comment" => self.state.comment,
             "tabular" => self.state.environments.iter().any(|s| {
@@ -162,6 +168,7 @@ pub fn eval_context(expr: &str, rope: &Rope, cursor_char_idx: usize) -> bool {
 fn context_precedence_comments_and_nested_modes() {
     let check = |s: &str, e: &str| eval_context(e, &Rope::from_str(s), s.chars().count());
     assert!(check(r"λ \$ \%", "!math() and not comment()"));
+    assert!(check(r"λ \$ \%", "text()") && !check("$", "text()") && !check("%", "text()"));
     assert!(check(r"λ % $", "comment() && !math()"));
     assert!(check("% $ \nabc", "not comment()"));
     assert!(check(
