@@ -3280,7 +3280,8 @@ fn isolated_main_conflict_preserves_both_revisions() -> io::Result<()> {
             init_session_git(&root);
         }
         app.open_folder(root.clone(), false);
-        app.collaboration = crate::ui::collaboration::Collaboration::test_host_mode(&root, true)?;
+        app.collaboration =
+            crate::ui::collaboration::Collaboration::test_host_mode(&root, "isolated")?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while app.buffers.len() != 2 || app.buffers.iter().any(|b| b.shared_id().is_none()) {
             app.collaboration

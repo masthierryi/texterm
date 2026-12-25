@@ -33,7 +33,9 @@ schema_version = 1
 display_name = "" # shown to the others in a session
 offline = false # no access to the network at all, except for the line below
 offline_blocks_session = true # false: a collaboration session still works while offline
-collab_bind_mode = "Localhost"
+collab_bind_mode = "Localhost" # Localhost, Tailscale, or Direct (people on any network, through iroh)
+# Only for Direct. What helps the two computers find each other: public (run by n0, the makers of iroh), none, or the address of yours
+collab_relay = "public"
 collab_port = 8420
 collab_host_compile = false
 collab_isolated_copy = false
@@ -321,6 +323,8 @@ pub enum CollabBindMode {
     #[default]
     Localhost,
     Tailscale,
+    /// Computers on any network, joined by iroh.
+    Direct,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +335,7 @@ pub struct Config {
     pub offline: bool,
     pub offline_blocks_session: bool,
     pub collab_bind_mode: CollabBindMode,
+    pub collab_relay: String,
     pub collab_port: u16,
     pub collab_host_compile: bool,
     pub collab_isolated_copy: bool,

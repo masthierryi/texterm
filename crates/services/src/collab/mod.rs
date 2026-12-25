@@ -13,6 +13,11 @@ pub mod boundary;
 pub mod bundle;
 pub mod guest;
 pub mod isolation;
+#[cfg(feature = "p2p")]
+pub mod peer;
+#[cfg(not(feature = "p2p"))]
+#[path = "no_peer.rs"]
+pub mod peer;
 pub mod storage;
 pub mod sync;
 pub mod tailscale;
@@ -48,12 +53,16 @@ const HELP: &str = "Usage: texterm serve [OPTIONS]
   --isolated-session-copy  Confirm a persistent local working copy before hosting
   --initialize       Share current eligible project files and reconcile on restart
   --tailscale        Bind to this device's active Tailscale IPv4
+  --direct <relay>   Invite people outside this network, through iroh. The relay is
+                     public, none, or the address of yours. Each guest knocks first
+                     with --stdio-control; without it the invite is enough
   --host-compile     Enable host compilation requests (off by default)
   --compile-timeout <seconds>  Host timeout (default 60)
   --max-bundle-bytes <bytes>  Combined PDF and SyncTeX limit (default 64 MiB)
   --allow-latexmkrc  Permit project latexmkrc for host compilation (off by default)
   --stdio-control    Accept ROTATE_TOKEN, GET_INVITE [viewer|editor|host],
-                     CONFIRM_COMPILE <id> <allow|deny> and SHUTDOWN on stdin.
+                     CONFIRM_COMPILE <id> <allow|deny>, ADMIT <id> <allow|deny>
+                     and SHUTDOWN on stdin.
                      A new editor link is printed at launch. Control replies go to stdout.
   -h, --help         Print help
 
@@ -75,6 +84,8 @@ struct Options {
     bind: IpAddr,
     port: u16,
     tailscale: bool,
+    /// The relay of a direct session.
+    direct: Option<String>,
     initialize: bool,
     isolated: bool,
     policy: Policy,
@@ -94,6 +105,7 @@ impl Options {
             bind: Ipv4Addr::LOCALHOST.into(),
             port: 8420,
             tailscale: false,
+            direct: None,
             initialize: false,
             isolated: false,
             policy: Policy::default(),
@@ -123,6 +135,9 @@ impl Options {
                 Some("--initialize") => opts.initialize = true,
                 Some("--isolated-session-copy") => opts.isolated = true,
                 Some("--tailscale") => opts.tailscale = true,
+                Some("--direct") => {
+                    opts.direct = Some(value()?.to_string_lossy().into_owned());
+                }
                 Some("--compile-timeout") => {
                     opts.policy.timeout_secs = Some(
                         value()?
@@ -254,7 +269,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(address, opts.policy, host, root))?;
+        .block_on(serve(address, opts.policy, host, root, opts.direct))?;
     drop(copy_writer);
     drop(writer);
     // A janela dona cuida da comparação e das escolhas depois que o processo termina.
@@ -344,6 +359,40 @@ struct Compiles {
     pending: HashMap<u64, oneshot::Sender<bool>>,
 }
 
+/// The way in from outside this network, when the session has one.
+#[derive(Default)]
+struct Outside {
+    door: Option<Arc<peer::Door>>,
+    next: u64,
+    knocking: HashMap<u64, oneshot::Sender<bool>>,
+}
+
+impl Outside {
+    /// Who hosts enters by the address of this computer; the others, by the door.
+    fn invite(&self, link: String, role: Role) -> io::Result<String> {
+        match &self.door {
+            Some(door) if role != Role::Host => door.invite(&link),
+            _ => Ok(link),
+        }
+    }
+
+    fn knock(&mut self, knock: peer::Knock) -> io::Result<()> {
+        self.knocking.retain(|_, answer| !answer.is_closed());
+        self.next += 1;
+        self.knocking.insert(self.next, knock.answer);
+        let who = serde_json::to_string(&(self.next, knock.name, knock.code))?;
+        reply(&format!("KNOCK {who}"))
+    }
+
+    fn admit(&mut self, id: &str, allow: bool) -> &'static str {
+        let answer = id.parse().ok().and_then(|id| self.knocking.remove(&id));
+        match answer.is_some_and(|answer| answer.send(allow).is_ok()) {
+            true => "OK ADMIT",
+            false => "ERROR nobody is waiting",
+        }
+    }
+}
+
 struct Server {
     project: Mutex<Project>,
     presence: broadcast::Sender<(u64, Frame)>,
@@ -371,9 +420,9 @@ impl Server {
         })
     }
 
-    fn invite(&self, address: SocketAddr, role: Role) -> io::Result<()> {
+    fn invite(&self, address: SocketAddr, role: Role, outside: &Outside) -> io::Result<()> {
         let link = self.access.invite(address, &self.project_id, role)?;
-        reply(&format!("INVITE {link}"))
+        reply(&format!("INVITE {}", outside.invite(link, role)?))
     }
 
     fn rotate(&self) -> io::Result<()> {
@@ -421,6 +470,7 @@ async fn serve(
     policy: Policy,
     project: Project,
     root: PathBuf,
+    relay: Option<String>,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
@@ -434,7 +484,16 @@ async fn serve(
     if policy.stdio {
         reply(&format!("READY ws://{address}"))?;
     }
-    server.invite(address, Role::Editor)?;
+    let mut outside = Outside::default();
+    let (person, mut knocks) = mpsc::channel(8);
+    let mut watching = JoinSet::new();
+    if let Some(relay) = relay {
+        let door = Arc::new(peer::Door::open(&relay).await?);
+        outside.door = Some(door.clone());
+        let person = policy.stdio.then_some(person);
+        watching.spawn(async move { door.watch(address, person).await });
+    }
+    server.invite(address, Role::Editor, &outside)?;
     let mut tick = tokio::time::interval(Duration::from_millis(75));
     loop {
         tokio::select! {
@@ -479,15 +538,19 @@ async fn serve(
                         server.rotate()?;
                         reply("OK ROTATE_TOKEN")?;
                     }
-                    ["GET_INVITE"] | ["GET_INVITE", "editor"] => server.invite(address, Role::Editor)?,
-                    ["GET_INVITE", "viewer"] => server.invite(address, Role::Viewer)?,
-                    ["GET_INVITE", "host"] => server.invite(address, Role::Host)?,
+                    ["GET_INVITE"] | ["GET_INVITE", "editor"] => server.invite(address, Role::Editor, &outside)?,
+                    ["GET_INVITE", "viewer"] => server.invite(address, Role::Viewer, &outside)?,
+                    ["GET_INVITE", "host"] => server.invite(address, Role::Host, &outside)?,
                     ["CONFIRM_COMPILE", id, verdict @ ("allow" | "deny")] => {
                         reply(server.confirm(id.parse().unwrap_or_default(), *verdict == "allow"))?;
+                    }
+                    ["ADMIT", id, verdict @ ("allow" | "deny")] => {
+                        reply(outside.admit(id, *verdict == "allow"))?;
                     }
                     _ => reply("ERROR invalid control command")?,
                 }
             }
+            Some(knock) = knocks.recv() => outside.knock(knock)?,
             Some(_) = sessions.join_next() => {}
             connection = listener.accept(), if sessions.len() < 64 => {
                 let (stream, _) = connection?;

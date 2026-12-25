@@ -249,6 +249,7 @@ impl SettingOption for crate::config::CollabBindMode {
         match self {
             Self::Localhost => "Listen only on this computer.",
             Self::Tailscale => "Listen on the Tailscale network.",
+            Self::Direct => "Invite people on any network, without a server.",
         }
     }
 }
@@ -729,8 +730,16 @@ fn collaboration(
                 &[
                     (CollabBindMode::Localhost, "Localhost"),
                     (CollabBindMode::Tailscale, "Tailscale"),
+                    (CollabBindMode::Direct, "Direct"),
                 ],
             );
+            if c.collab_bind_mode == CollabBindMode::Direct {
+                text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
+                if query(ui).is_empty() {
+                    let text = "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists.";
+                    ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+                }
+            }
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
                 let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.collab_port.to_string());

@@ -235,6 +235,10 @@ impl Texterm {
             self.approve_compile_dialog(ctx);
             return;
         }
+        if self.collaboration.at_the_door().is_some() {
+            self.door_dialog(ctx);
+            return;
+        }
         if self.collaboration.dialog.is_some() && self.pending.is_none() && self.notices.is_none() {
             self.join_dialog(ctx);
             return;
@@ -406,6 +410,31 @@ impl Texterm {
         }
     }
 
+    /// Someone with the invite of a direct session waits for an answer.
+    fn door_dialog(&mut self, ctx: &Context) {
+        use ui::dialogs::*;
+        let Some(who) = self.collaboration.at_the_door() else {
+            return;
+        };
+        let title = "Someone wants to join";
+        let modal = modal_shell(ctx, &self.config, "door", title, |ui| {
+            ui.strong(&who.name);
+            ui.label(message(tr("Code: {code}"), "code", &who.code));
+            let text = "The other person sees the same code. Allow only if you sent the invite to this person.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+            Footer {
+                cancel: "Refuse",
+                primary: "Allow",
+                ..Default::default()
+            }
+            .modal_footer(ui, &self.config)
+            .map(|choice| choice == Choice::Primary)
+        });
+        if let Some(allow) = modal.inner {
+            self.collaboration.admit(allow);
+        }
+    }
+
     fn join_dialog(&mut self, ctx: &Context) {
         use ui::dialogs::*;
 
@@ -421,6 +450,10 @@ impl Texterm {
                 }
                 if c.joining() {
                     ui.label(tr("Connecting and downloading project…"));
+                    if let Some(code) = c.knocking_code() {
+                        ui.label(tr("The host has to allow your entry, and sees this code:"));
+                        ui.strong(code);
+                    }
                 } else {
                     ui.label(crate::i18n::tr_message(&format!(
                         "Display name · {}",

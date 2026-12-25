@@ -116,7 +116,7 @@ pub const LIST: [Info; 26] = [
         ..info(Git, "git", "Project", "Git", "Commits, branches and synchronization") },
     Info { starts_on: false, network: "The address of the AI service, which may be local",
         ..info(Ai, "ai", "Project", "AI assistant", "Chat and suggestions with the selected model") },
-    Info { starts_on: false, network: "Participants of the session, on the local network or Tailscale",
+    Info { starts_on: false, network: "Participants of the session, on Tailscale or, in a direct session, on any network, with the help of a relay",
         ..info(Collab, "collaboration", "Project", "Collaboration", "Simultaneous editing, hosted by this computer") },
     Info { starts_on: false,
         ..info(Sounds, "sounds", "Views", "Interface sounds", "Notification at the end of a build or on an error") },
