@@ -1,0 +1,53 @@
+# What tells the files apart, over the sheet that each icon set draws: name | colour | SVG in a
+# grid of 24, where the sheet leaves free from 7 to 17 across and from 9 to 19 down. The tools
+# have a colour too, for the sets that paint them. Drawn for texterm.
+tex | 3b7ddd | <path d="M8 11.500h8M12 11.500v7"/>
+package | 8b5bd6 | <path d="m8 12.500 4-2 4 2v4.500l-4 2-4-2zM8 12.500l4 2 4-2M12 14.500V19"/>
+bib | c9771e | <path d="M12 12.500c-1.200-.9-2.600-1.200-4.500-1.200v6c1.900 0 3.300.3 4.500 1.200 1.200-.9 2.600-1.200 4.500-1.200v-6c-1.900 0-3.300.3-4.500 1.200zv6"/>
+pdf | d6403a | <path d="M9 18.500v-7h3.300a2.200 2.200 0 0 1 0 4.400H9"/>
+image | 2f9e5b | <path d="m7.500 18 3-4 2 2.400 1.500-1.900 2.500 3.500zM9.500 11.200v.1"/>
+vector | b14fc4 | <path d="M8.200 17.800c0-4 3-6.300 7.600-6.300M7 16.600h2.400V19H7zM14.600 10.300H17v2.400h-2.400z"/>
+markdown | 5b6b7f | <path d="M8 18v-6.500l4 4.200 4-4.200V18"/>
+typst | 1b98a6 | <path d="M11.200 9.500v6.700c0 1.800 1.600 2.600 3.600 1.600M8.800 12.300h5.600"/>
+page | 7b8794 | <path d="M8 11.500h8M8 14.700h8M8 18h5"/>
+config | 6d7480 | <path d="M8 12.500h8M8 17h8M10.500 11v3M13.800 15.500v3"/>
+source | 4f63d2 | <path d="M10 11.500 7.500 15l2.500 3.500M14 11.500l2.500 3.500-2.500 3.500"/>
+archive | 9a6b3f | <path d="M12 9v1.500M12 12.300v1.500M10.600 15.500h2.800v3h-2.800z"/>
+built | 8d99a6 | <path d="M12 12.700a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zM12 10.700v1.500M12 17.800v1.500M7.700 15h1.500M14.800 15h1.500"/>
+file | 93a0ad |
+folder | 3b8eea |
+folder_open | 3b8eea |
+branch | e0603c |
+symbols | c2479b |
+equation | 4f63d2 |
+table | 2f9e5b |
+reference | d6403a |
+problems | e59a12 |
+history | 1b98a6 |
+ai | 8b5bd6 |
+chat | 34b35a |
+people | 3b7ddd |
+settings | 7b8794 |
+palette | e0558a |
+info | 3b7ddd |
+help | 3b7ddd |
+sliders | 6d7480 |
+keyboard | 5b6b7f |
+spelling | 2f9e5b |
+language | 1b98a6 |
+modules | 8b5bd6 |
+book | c9771e |
+sound | e0558a |
+pages | d6403a |
+offline | 7b8794 |
+online | 34b35a |
+code | 4f63d2 |
+terminal | 3c4650 |
+cube | 9a6b3f |
+layers | 1b98a6 |
+target | d6403a |
+new_file | 3b7ddd |
+new_folder | 3b8eea |
+comment | e59a12 |
+note | e59a12 |
+lock | 6d7480 |

@@ -39,7 +39,7 @@ One file adds one thing:
 | An environment that Fast Mode draws | Its name in `BLOCKS` and a case in `environment`, in `preview/parser.rs` |
 | A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
-| An icon | A line in `crates/interface/data/icons.txt` |
+| An icon | A line in `crates/interface/data/icons/line.txt` |
 | A tool window button | A `Tool` in `left_bar` or `right_bar` of `src/app/shell.rs` |
 | An interface style | A line in `LOOKS` of `crates/interface/src/ui/styles/graphic.rs`, or a `.toml` in the user's `styles` folder |
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |

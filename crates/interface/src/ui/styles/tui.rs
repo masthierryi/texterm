@@ -41,6 +41,7 @@ impl UiStyle for Tui {
             // elevação.
             ("corner_radius", Value::Integer(0)),
             ("pin_window_controls", Value::Boolean(false)),
+            ("window_controls_side", Value::String("right".into())),
             ("panel_elevation", Value::Float(0.)),
         ])
     }

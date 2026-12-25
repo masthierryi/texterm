@@ -113,7 +113,10 @@ problems_panel_height = 150.0
 project_tree_width = 250.0
 remember_project_state = true
 window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
-icon_style = "match" # project tree icons: match (the interface style's), vector, ascii, or symbols
+window_controls_side = "right" # or left
+# match (the interface style's), vector, tiles, drafting, pixels or stickers;
+# ascii and symbols change only the icons of the project tree
+icon_style = "match"
 show_status_bar = true
 show_menu_hint = false
 border_width = 1.0
@@ -413,6 +416,7 @@ pub struct Config {
     pub remember_project_state: bool,
     pub show_project_tree: bool,
     pub window_controls_style: String,
+    pub window_controls_side: String,
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
@@ -685,7 +689,7 @@ impl Config {
         config.recipes = recipe_presets();
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.auto_save_delay_ms = config.auto_save_delay_ms.clamp(100, 60000);
-        config.corner_radius = config.corner_radius.min(12);
+        config.corner_radius = config.corner_radius.min(16);
         config.image_default_width = config
             .image_default_width
             .trim_end_matches(r"\linewidth")
@@ -704,8 +708,12 @@ impl Config {
             ),
             (
                 &mut config.icon_style,
-                &["match", "vector", "ascii", "symbols"],
+                &[
+                    "match", "vector", "tiles", "drafting", "pixels", "stickers", "ascii",
+                    "symbols",
+                ],
             ),
+            (&mut config.window_controls_side, &["right", "left"]),
             (&mut config.editor_mode, &["standard", "vim"]),
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
             (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),

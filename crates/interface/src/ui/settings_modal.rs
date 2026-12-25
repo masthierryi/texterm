@@ -1432,9 +1432,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
-        if !advanced(ui, &p) {
-            return;
-        }
         choice(
             ui,
             &s.icon_style_label,
@@ -1442,6 +1439,10 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &[
                 ("match", &s.match_style),
                 ("vector", &s.icons_vector),
+                ("tiles", tr("Tiles")),
+                ("drafting", tr("Drafting")),
+                ("pixels", tr("Pixels")),
+                ("stickers", tr("Stickers")),
                 ("ascii", &s.icons_ascii),
                 ("symbols", &s.icons_symbols),
             ],

@@ -2,7 +2,7 @@
 //!
 //! Ideia central: o nome do arquivo dá o tipo e o tipo dá o ícone, em três feições:
 //! desenho, etiqueta de terminal ou um caractere. Entra: o nome. Sai: o ícone pintado.
-use super::styles::IconStyle;
+use super::{icons, styles::IconStyle};
 use crate::{config::Config, i18n::Strings, theme::Palette};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, vec2};
 use std::path::Path;
@@ -75,10 +75,12 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
 /// A feição dos ícones em `icon_style`; com `match`, a do estilo da interface.
 pub fn resolve(c: &Config) -> IconStyle {
     match c.icon_style.as_str() {
-        "vector" => IconStyle::Vector,
         "ascii" => IconStyle::Ascii,
         "symbols" => IconStyle::Symbols,
-        _ => super::styles::active(c).icon_style(),
+        name => match icons::SETS.iter().find(|(known, _)| *known == name) {
+            Some((_, set)) => IconStyle::Drawn(*set),
+            None => super::styles::active(c).icon_style(),
+        },
     }
 }
 
@@ -152,7 +154,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Vector | IconStyle::Symbols => 16.,
+        IconStyle::Drawn(_) | IconStyle::Symbols => 16.,
     }
 }
 
@@ -200,15 +202,15 @@ pub fn paint(
                 color.gamma_multiply(0.83),
             );
         }
-        IconStyle::Vector => {
+        IconStyle::Drawn(_) => {
             // A forma diz o tipo; a cor fica para o que muda, como o Git.
             let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
-            super::icons::paint(painter, place, drawing(kind), 16., p.soft);
+            icons::paint(painter, place, drawing(kind), 16., p.soft);
         }
     }
 }
 
-/// O desenho de cada tipo em `icons.txt`.
+/// O desenho de cada tipo em `icons/line.txt`.
 fn drawing(kind: Kind) -> &'static str {
     match kind {
         Kind::FolderOpen => "folder_open",
@@ -258,10 +260,10 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         ui_style: super::styles::MODERN.into(),
         ..Config::default()
     };
-    assert_eq!(resolve(&modern), IconStyle::Vector);
+    assert_eq!(resolve(&modern), IconStyle::Drawn(icons::Set::Lines));
     let manual = Config {
         icon_style: "symbols".into(),
-        ..modern
+        ..modern.clone()
     };
     assert_eq!(resolve(&manual), IconStyle::Symbols);
     let ctx = egui::Context::default();
@@ -269,7 +271,7 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     let p = crate::theme::palette(&tui);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        for style in [IconStyle::Vector, IconStyle::Ascii, IconStyle::Symbols] {
+        for style in [resolve(&modern), IconStyle::Ascii, IconStyle::Symbols] {
             assert!(width(ui.painter(), style, &s, &font) >= 16.);
             for kind in [
                 Kind::FolderOpen,

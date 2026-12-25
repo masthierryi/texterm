@@ -401,8 +401,8 @@ impl Contents {
         let name = self.scene.name(&self.tabs);
         let font = FontId::new(config.ui_font_size, self.font.clone());
         let mut job = egui::text::LayoutJob::simple_singleline(name, font, palette.soft);
-        let left = row.left() + 14.;
-        job.wrap.max_width = row.right() - ui::window_controls::width(config) - left - 8.;
+        let left = row.left() + ui::window_controls::room(config, "left") + 14.;
+        job.wrap.max_width = row.right() - ui::window_controls::room(config, "right") - left - 8.;
         job.wrap.max_rows = 1;
         let text = ui.painter().layout_job(job);
         let place = pos2(left, row.center().y - text.size().y * 0.5);

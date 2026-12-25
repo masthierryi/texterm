@@ -53,44 +53,28 @@ const COLORS: [[u32; 6]; 16] = [
     [0xfdf6e3, 0x586e75, 0x2175aa, 0x605bb0, 0x607600, 0x926900],
     [0x1f1f28, 0xdcd7ba, 0x7e9cd8, 0x957fb8, 0x98bb6c, 0xe6c384],
 ];
-/// Os temas feitos para um estilo da interface: vêm sempre, como os do Zed.
-const OF_STYLES: [(&str, [u32; 6]); 8] = [
-    (
-        "Orchard Dark",
-        [0x1e1e20, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d],
-    ),
-    (
-        "Orchard Light",
-        [0xfbfbfd, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400],
-    ),
-    (
-        "Studio Dark",
-        [0x1f1f23, 0xdcdcdc, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070],
-    ),
-    (
-        "Studio Light",
-        [0xffffff, 0x1f1f24, 0x5a3fc0, 0x8a2f94, 0x1d6f52, 0x9a4a12],
-    ),
-    (
-        "Blocks Night",
-        [0x2b2622, 0xefe6d8, 0x7cc04b, 0xc59be0, 0x8fd06a, 0xe8b04a],
-    ),
-    (
-        "Blocks Day",
-        [0xf0e4cc, 0x3a2f26, 0x3f7d22, 0x7a4a9a, 0x3f6d1c, 0x9a5410],
-    ),
-    (
-        "Doll Night",
-        [0x2d1626, 0xffe6f3, 0xff6fb5, 0xd6a2ff, 0x8fe3c4, 0xffc46b],
-    ),
-    (
-        "Doll Day",
-        [0xfff3f9, 0x55203c, 0xd61f7f, 0x8b3fb8, 0x1d7a62, 0xa8541a],
-    ),
+/// The themes made for a style of the interface: they always come, as those of Zed. The
+/// six colours of `COLORS`, then the frame and the panels.
+#[rustfmt::skip]
+const OF_STYLES: [(&str, [u32; 8]); 8] = [
+    ("Orchard Dark",  [0x1c1c21, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d, 0x26262e, 0x25252c]),
+    ("Orchard Light", [0xfdfdff, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400, 0xe9edf6, 0xf4f6fb]),
+    ("Studio Dark",   [0x1b1b22, 0xdcdce4, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070, 0x25252e, 0x212129]),
+    ("Studio Light",  [0xffffff, 0x1f1f24, 0x5a3fc0, 0x8a2f94, 0x1d6f52, 0x9a4a12, 0xeceaf6, 0xf6f5fb]),
+    ("Blocks Night",  [0x26221f, 0xefe6d8, 0x86cc52, 0xc59be0, 0x8fd06a, 0xf0b850, 0x3a3430, 0x322d29]),
+    ("Blocks Day",    [0xfbf3df, 0x3a2f26, 0x3f7d22, 0x7a4a9a, 0x3f6d1c, 0x9a5410, 0xd9c9a8, 0xf0e4c8]),
+    ("Doll Night",    [0x2b1424, 0xffe6f3, 0xff6fb5, 0xd6a2ff, 0x8fe3c4, 0xffc46b, 0x54204a, 0x381a30]),
+    ("Doll Day",      [0xfffafd, 0x55203c, 0xe0217f, 0x8b3fb8, 0x1d7a62, 0xa8541a, 0xffc9e2, 0xfff0f7]),
 ];
 
 fn of_styles() -> impl Iterator<Item = (String, Palette)> {
-    let mixed = OF_STYLES.iter().map(|(name, colors)| (*name, mix(*colors)));
+    let mixed = OF_STYLES.iter().map(|(name, colors)| {
+        let [a, b, c, d, e, f, frame, panel] = *colors;
+        let mut palette = mix([a, b, c, d, e, f]);
+        (palette.frame, palette.panel) = (rgb(frame), rgb(panel));
+        palette.raised = palette.panel.lerp_to_gamma(palette.fg, 0.11);
+        (*name, palette)
+    });
     let all = GRAPHITE.iter().map(|(name, p)| (*name, *p)).chain(mixed);
     all.map(|(name, palette)| (name.to_owned(), palette))
 }

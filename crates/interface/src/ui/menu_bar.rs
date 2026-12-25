@@ -452,7 +452,7 @@ pub fn show(
                     .is_some();
             }
             let mut empty = ui.available_rect_before_wrap();
-            let controls = super::window_controls::width(c);
+            let controls = super::window_controls::room(c, "right");
             empty.max.x = empty
                 .right()
                 .min(ui.ctx().viewport_rect().right() - controls);

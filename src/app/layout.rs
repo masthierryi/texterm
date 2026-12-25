@@ -7,12 +7,13 @@
 use super::*;
 use crate::panels::{Hide, Panel, Side};
 use egui::Color32;
-use ui::styles::PaneFrame;
+use ui::styles::{PaneFrame, graphic::Brush};
 
 /// O que os painéis de um quadro dividem enquanto são dispostos.
 pub(super) struct Panes {
     /// Como o estilo gráfico emoldura cada painel.
     frame: Option<PaneFrame>,
+    shadow: Option<egui::Shadow>,
     /// Metade do espaço entre dois painéis.
     gap: f32,
     row_height: f32,
@@ -25,9 +26,14 @@ pub(super) struct Panes {
 impl Panes {
     pub(super) fn new(config: &Config) -> Self {
         let style = ui::styles::active(config);
-        let frame = style.pane_frame(config, crate::theme::palette(config));
+        let palette = crate::theme::palette(config);
+        let frame = style.pane_frame(config, palette);
         Self {
             frame,
+            shadow: style
+                .skin()
+                .pane_shadow(palette)
+                .filter(|_| frame.is_some()),
             gap: frame.map_or(0., |f| (f.gap / 2.).round()),
             row_height: style.row_height(config),
             rects: vec![],
@@ -102,6 +108,10 @@ impl Panes {
         };
         let radius = frame.radius as u8;
         let mut shapes = vec![];
+        if let Some(shadow) = self.shadow {
+            let around = self.rects.iter();
+            shapes.extend(around.map(|(rect, _)| shadow.as_shape(*rect, radius).into()));
+        }
         for &(mut rect, fill) in &self.rects {
             // Painéis encostados têm a borda em comum: o do PDF contém o meio dele.
             let is_viewer = rect.contains(self.canvas.center());
@@ -162,6 +172,10 @@ impl Texterm {
         config.enable_viewer_tabs &= self.sees(Panel::Tabs);
         // Sem a barra de cima, os botões da janela ficariam sobre o texto.
         config.pin_window_controls &= self.sees(Panel::Menu);
+        if !self.sees(Panel::Menu) {
+            // On the left they would be over the first button of the side bar.
+            config.window_controls_side = "right".into();
+        }
         config
     }
 
@@ -194,6 +208,16 @@ impl Texterm {
             .round()
             .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
+        let palette = crate::theme::palette(&self.config);
+        // A translucent window shows what is behind it, not a pattern.
+        if style.has_shell() && background.a() == 255 {
+            let painter = ui.painter();
+            let brush = Brush {
+                painter,
+                p: palette,
+            };
+            style.skin().window(brush, ui.max_rect());
+        }
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
         let mut panes = Panes::new(&self.config);
@@ -297,7 +321,6 @@ impl Texterm {
                 self.settings.as_ref().unwrap_or(&self.config),
             ),
         );
-        let palette = crate::theme::palette(&self.config);
         if self.config.padding > 0. && self.config.padding_border {
             let inner = frame
                 .response
@@ -314,6 +337,12 @@ impl Texterm {
             for (rect, _) in &panes.rects {
                 ui.painter()
                     .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
+                let painter = ui.painter();
+                let brush = Brush {
+                    painter,
+                    p: palette,
+                };
+                style.skin().pane(brush, *rect, f.radius);
             }
         }
         let enabled = !self.menu_open

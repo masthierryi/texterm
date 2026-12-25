@@ -21,9 +21,21 @@ fn size(c: &Config) -> egui::Vec2 {
     }
 }
 
-/// O espaço que os controles tomam da linha de cima.
-pub fn width(c: &Config) -> f32 {
+fn width(c: &Config) -> f32 {
     4. * size(c).x
+}
+
+/// What the controls take from one side of the first row.
+pub fn room(c: &Config, side: &str) -> f32 {
+    if c.window_controls_side == side {
+        width(c)
+    } else {
+        0.
+    }
+}
+
+fn is_left(c: &Config) -> bool {
+    c.window_controls_side == "left"
 }
 
 /// A altura da linha de cima.
@@ -35,7 +47,7 @@ pub fn height(c: &Config) -> f32 {
 /// up under the pointer even when nothing is there, so no button may stay below them.
 pub fn overlap(ctx: &Context, rect: Rect, c: &Config) -> f32 {
     let area = zone(ctx.viewport_rect(), c);
-    if area.shrink(1.).intersects(rect) {
+    if !is_left(c) && area.shrink(1.).intersects(rect) {
         (rect.right() - area.left()).max(0.)
     } else {
         0.
@@ -44,17 +56,32 @@ pub fn overlap(ctx: &Context, rect: Rect, c: &Config) -> f32 {
 
 fn zone(rect: Rect, c: &Config) -> Rect {
     let size = vec2(width(c), size(c).y);
-    Rect::from_min_size(rect.right_top() - vec2(size.x, 0.), size)
+    let right = if is_left(c) {
+        rect.left() + size.x
+    } else {
+        rect.right()
+    };
+    Rect::from_min_size(pos2(right - size.x, rect.top()), size)
+}
+
+/// Pin, minimize, maximize and close, from left to right; on the left of the window,
+/// close comes first, as people who have them there expect.
+fn order(index: usize, c: &Config) -> usize {
+    if is_left(c) {
+        [3, 1, 2, 0][index]
+    } else {
+        index
+    }
 }
 
 pub fn hit(rect: Rect, pos: Pos2, c: &Config) -> Option<usize> {
     let area = zone(rect, c);
-    area.contains(pos)
-        .then(|| (((pos.x - area.left()) / (area.width() / 4.)) as usize).min(3))
+    let place = (((pos.x - area.left()) / (area.width() / 4.)).max(0.) as usize).min(3);
+    area.contains(pos).then(|| order(place, c))
 }
 
-fn slot_x(area: Rect, index: usize) -> f32 {
-    area.left() + area.width() / 4. * (index as f32 + 0.5)
+fn slot_x(area: Rect, index: usize, c: &Config) -> f32 {
+    area.left() + area.width() / 4. * (order(index, c) as f32 + 0.5)
 }
 
 fn paint_pin_backing(
@@ -118,7 +145,7 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
         .enumerate()
     {
         let slot = Rect::from_center_size(
-            pos2(slot_x(area, i), area.center().y),
+            pos2(slot_x(area, i, c), area.center().y),
             vec2(area.width() / 4., area.height()),
         );
         let response = ui.interact(
@@ -150,11 +177,11 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     for i in 0..4 {
         let (x, opacity) = if i == 0 && c.always_on_top {
             (
-                egui::lerp(slot_x(area, 3)..=slot_x(area, 0), reveal_t),
+                egui::lerp(slot_x(area, 3, c)..=slot_x(area, 0, c), reveal_t),
                 egui::lerp(0.18..=1.0, reveal_t),
             )
         } else {
-            (slot_x(area, i), reveal_t)
+            (slot_x(area, i, c), reveal_t)
         };
         if opacity <= 0. {
             continue;
@@ -227,6 +254,26 @@ fn paint_control(
         );
         return;
     }
+    let icon = ["pin", "minimize", "maximize", "close"][i];
+    let icon = if icon == "maximize" && is_maximized {
+        "restore"
+    } else {
+        icon
+    };
+    if kind == "own" {
+        let slot = Rect::from_center_size(center, size(c));
+        let skin = ui_style.skin();
+        skin.window_button(
+            super::styles::graphic::Brush { painter, p },
+            slot,
+            i,
+            hover,
+            opacity,
+        );
+        let ink = skin.window_ink(p, i, hover);
+        super::icons::paint(painter, slot, icon, 14., ink.gamma_multiply(opacity));
+        return;
+    }
     if symbols && ui_style.has_shell() {
         let slot = Rect::from_center_size(center, vec2(28., 28.));
         let is_close = i == 3;
@@ -236,12 +283,6 @@ fn paint_control(
             super::styles::graphic::hover_fill(p)
         };
         painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
-        let icon = ["pin", "minimize", "maximize", "close"][i];
-        let icon = if icon == "maximize" && is_maximized {
-            "restore"
-        } else {
-            icon
-        };
         let is_pinned = i == 0 && c.always_on_top;
         let resting = if is_pinned { p.accent } else { p.soft };
         let lit = if is_close { Color32::WHITE } else { p.fg };
@@ -314,7 +355,7 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
         let area = zone(rect, &c);
         let run = |time, index| {
-            let pointer = pos2(slot_x(area, index), area.center().y);
+            let pointer = pos2(slot_x(area, index, &c), area.center().y);
             ctx.run_ui(
                 egui::RawInput {
                     time: Some(time),
@@ -345,7 +386,7 @@ mod tests {
                         time: Some(time),
                         screen_rect: Some(rect),
                         events: vec![egui::Event::PointerMoved(pos2(
-                            slot_x(area, index),
+                            slot_x(area, index, &c),
                             area.center().y,
                         ))],
                         ..Default::default()
@@ -391,13 +432,13 @@ mod tests {
         };
         let area = zone(Rect::from_min_size(Pos2::ZERO, vec2(400., 200.)), &c);
         let tint = |slot| {
-            let pointer = pos2(slot_x(area, slot), area.center().y);
+            let pointer = pos2(slot_x(area, slot, &c), area.center().y);
             render(&Context::default(), &c, Some(pointer))
                 .into_iter()
                 .find_map(|shape| match shape {
                     egui::Shape::Mesh(icon) => {
                         let at = icon.calc_bounds().center();
-                        let pin = pos2(slot_x(area, 0), area.center().y);
+                        let pin = pos2(slot_x(area, 0, &c), area.center().y);
                         assert!(at.distance(pin) <= 1., "{at:?} {pin:?}");
                         Some(icon.vertices[0].color)
                     }
@@ -435,7 +476,7 @@ mod tests {
         assert_eq!(rest.len(), 1);
         let rest_x = rest[0].visual_bounding_rect().center().x;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 200.));
-        assert!((rest_x - slot_x(zone(rect, &c), 3)).abs() < 0.5);
+        assert!((rest_x - slot_x(zone(rect, &c), 3, &c)).abs() < 0.5);
 
         let hovered = render(&ctx, &c, Some(pos2(390., 10.)));
         // 1 círculo e 4 pontos.

@@ -243,7 +243,12 @@ impl Texterm {
             match change {
                 Ok(mut config) => {
                     config.install_recipes(self.config.recipes.clone());
-                    ui::styles::load(&mut config, true);
+                    if config.ui_style == self.config.ui_style {
+                        ui::styles::load(&mut config, true);
+                    } else {
+                        let old = self.config.ui_style.clone();
+                        ui::styles::switch(&mut config, &old);
+                    }
                     self.project.reload_defaults(&mut config, &self.config);
                     self.set_config(config, ctx)
                 }

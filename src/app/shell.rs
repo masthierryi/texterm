@@ -7,7 +7,10 @@
 //! dentro, na ordem das constantes.
 use super::*;
 use crate::panels::Panel;
-use ui::shell::{self, Tool};
+use ui::{
+    shell::{self, Tool},
+    styles::graphic::{Bar, Brush},
+};
 
 /// A largura da janela a partir da qual cada peça cabe.
 const ROOM_FOR_SEARCH: f32 = 1080.;
@@ -36,32 +39,35 @@ impl Texterm {
                 .exact_size(size)
                 .frame(UiFrame::NONE)
         };
+        let skin = ui::styles::active(&config).skin();
+        let p = crate::theme::palette(&config);
+        let paint = |ui: &Ui, which: Bar| {
+            let painter = ui.painter();
+            skin.bar(Brush { painter, p }, ui.max_rect(), which);
+        };
         let height = shell::toolbar_height(&config);
         if self.sees(Panel::Menu) {
-            bar(egui::Panel::top("main_toolbar"), height)
-                .show(ui, |ui| self.main_toolbar(ui, show_menu));
+            bar(egui::Panel::top("main_toolbar"), height).show(ui, |ui| {
+                paint(ui, Bar::Top);
+                self.main_toolbar(ui, show_menu)
+            });
         }
         let is_typing_command = config.editor_mode == "vim" && self.vim.mode == VimMode::Command;
         if config.show_status_bar || is_typing_command {
-            let style = ui::styles::active(&config);
-            let fill = style.status_fill(crate::theme::palette(&config));
             let height = ui::styles::graphic::unit(&config, 28.);
-            let bottom = bar(egui::Panel::bottom("status_bar"), height)
-                .frame(UiFrame::NONE.fill(fill.unwrap_or(egui::Color32::TRANSPARENT)))
-                .show(ui, |ui| self.status_bar(ui));
-            let edge = bottom.response.rect;
-            let color = crate::theme::palette(&config).border;
-            ui.painter()
-                .hline(edge.x_range(), edge.top() + 0.5, (1., color));
+            bar(egui::Panel::bottom("status_bar"), height).show(ui, |ui| {
+                paint(ui, Bar::Status);
+                self.status_bar(ui)
+            });
         }
         let width = shell::side_width(&config);
-        let line = (1., crate::theme::palette(&config).border);
         let mut action = None;
         if self.sees(Panel::LeftBar) {
             let left = bar(egui::Panel::left("left_bar"), width);
-            let left = left.show(ui, |ui| self.left_bar(ui));
-            let edge = left.response.rect;
-            ui.painter().vline(edge.right() - 0.5, edge.y_range(), line);
+            let left = left.show(ui, |ui| {
+                paint(ui, Bar::Left);
+                self.left_bar(ui)
+            });
             action = left.inner;
         }
         if let Some(action) = action {
@@ -160,7 +166,7 @@ impl Texterm {
         let mut right_edge = bar.right();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.;
-            ui.add_space(ui::window_controls::width(c) + 6.);
+            ui.add_space(ui::window_controls::room(c, "right") + 6.);
             let button = |ui: &mut Ui, icon, action: Action, is_open| {
                 let tip = self.tip(action, action.label(&self.strings));
                 if shell::icon_button(ui, c, icon, &tip, is_open).clicked() {
@@ -229,7 +235,7 @@ impl Texterm {
             .layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(left, |ui| {
             ui.spacing_mut().item_spacing.x = 4.;
-            ui.add_space(8.);
+            ui.add_space(ui::window_controls::room(c, "left") + 8.);
             let logo = shell::logo_button(ui, c, tr("Main menu"), self.menu_expanded);
             if logo.clicked() {
                 self.menu_expanded = !self.menu_expanded;
@@ -290,9 +296,6 @@ impl Texterm {
                 }
             }
         }
-        let p = crate::theme::palette(c);
-        ui.painter()
-            .hline(bar.x_range(), bar.bottom() - 0.5, (1., p.border));
         if let Some(action) = chosen.get() {
             self.toolbar_action(action, ui.ctx());
         }

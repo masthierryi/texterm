@@ -121,11 +121,38 @@ impl Home {
                 }
                 let p = theme::palette(c);
                 let side = unit(c, 236.).min(whole.width() * 0.36);
-                let (left, right) = whole.split_left_right_at_x(whole.left() + side);
-                ui.painter().rect_filled(whole, 0., p.panel.to_opaque());
-                ui.painter().rect_filled(left, 0., p.frame.to_opaque());
-                ui.painter()
-                    .vline(left.right(), left.y_range(), (1., p.border));
+                let (mut left, mut right) = whole.split_left_right_at_x(whole.left() + side);
+                let style = super::styles::active(c);
+                let frame = style.pane_frame(c, p).filter(|frame| frame.gap > 0.);
+                if let Some(frame) = frame {
+                    // Two cards over the scene of the style, which shows around them.
+                    let painter = ui.painter();
+                    let skin = style.skin();
+                    let b = super::styles::graphic::Brush { painter, p };
+                    painter.rect_filled(whole, 0., p.frame.to_opaque());
+                    skin.scene(b, whole);
+                    let floor = (whole.height() * 0.14).min(130.);
+                    let top = whole.top() + super::shell::toolbar_height(c) - 4.;
+                    let card = |rect: Rect, left: f32, right: f32| {
+                        let min = pos2(rect.left() + left, top);
+                        Rect::from_min_max(min, pos2(rect.right() - right, whole.bottom() - floor))
+                    };
+                    (left, right) = (card(left, 20., 0.), card(right, 18., 20.));
+                    for (rect, fill) in [(left, p.panel), (right, p.bg)] {
+                        if let Some(shadow) = skin.pane_shadow(p) {
+                            painter.add(shadow.as_shape(rect, frame.radius));
+                        }
+                        painter.rect_filled(rect, frame.radius, fill.to_opaque());
+                        let inside = StrokeKind::Inside;
+                        painter.rect_stroke(rect, frame.radius, frame.stroke, inside);
+                        skin.pane(b, rect, frame.radius);
+                    }
+                } else {
+                    ui.painter().rect_filled(whole, 0., p.panel.to_opaque());
+                    ui.painter().rect_filled(left, 0., p.frame.to_opaque());
+                    ui.painter()
+                        .vline(left.right(), left.y_range(), (1., p.border));
+                }
                 let inside = UiBuilder::new().max_rect(left.shrink(12.));
                 go = ui
                     .scope_builder(inside, |ui| self.side(ui, c, has_work))
@@ -851,7 +878,6 @@ fn shortcut(ui: &mut Ui, c: &Config, label: &str, chord: &str) {
 /// Os estilos como miniaturas da janela, cada uma nas cores do seu tema.
 fn style_cards(ui: &mut Ui, c: &mut Config) {
     let p = theme::palette(c);
-    let is_dark = p.is_dark();
     let names = styles::names();
     let gap = 12.;
     let columns = (((ui.available_width() + gap) / 160.) as usize).clamp(2, 6);
@@ -863,15 +889,18 @@ fn style_cards(ui: &mut Ui, c: &mut Config) {
             for id in row {
                 let look = styles::look(id);
                 let name = look.map_or_else(|| id.to_uppercase(), |look| look.name.into());
-                let themes = look.and_then(|look| look.themes);
-                let colors = themes
-                    .and_then(|pair| theme::find(pair[usize::from(!is_dark)]))
-                    .unwrap_or(p);
+                let own = styles::named(id);
+                let ([dark, light], is_light) = own.themes();
+                let colors = theme::find(if is_light { light } else { dark }).unwrap_or(p);
                 let picture = width * 0.56;
                 let size = vec2(width, picture + unit(c, 28.));
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                 let space = Rect::from_min_size(rect.min, vec2(width, picture));
-                paint_window(ui.painter(), space, colors, card_radius(c));
+                paint_window(ui.painter(), space, &own, colors);
+                let corners = [true; 4];
+                let round = card_radius(c);
+                ui.painter()
+                    .add(widgets::corner_masks(space, round, p.bg, corners));
                 let is_on = c.ui_style == *id;
                 let ring = match (is_on, response.hovered()) {
                     (true, _) => (2., p.hot),
@@ -904,28 +933,37 @@ fn style_cards(ui: &mut Ui, c: &mut Config) {
     }
 }
 
-/// A janela em miniatura: a barra, a árvore e o texto nas cores do tema.
-fn paint_window(painter: &egui::Painter, rect: Rect, p: Palette, radius: f32) {
-    painter.rect_filled(rect, radius, p.frame);
-    let bar = rect.height() * 0.2;
-    let body = Rect::from_min_max(rect.min + vec2(0., bar), rect.max).shrink(1.);
+/// A small window of a style in its own colours: the bar, the tree and the text.
+fn paint_window(painter: &egui::Painter, rect: Rect, style: &styles::Style, p: Palette) {
+    use styles::graphic::{Bar, Brush, Touch};
+    let painter = &painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let b = Brush { painter, p };
+    let skin = style.skin();
+    let gap = skin.look().gap * 0.5;
+    painter.rect_filled(rect, 0., p.frame);
+    skin.window(b, rect);
+    let bar = rect.with_max_y(rect.top() + if gap > 0. { 26. } else { rect.height() * 0.2 });
+    skin.bar(b, bar, Bar::Top);
+    let body = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max).shrink(gap.max(1.));
     let split = body.left() + body.width() * 0.3;
-    let tree = body.with_max_x(split - 0.5);
-    let text = body.with_min_x(split + 0.5);
-    let corner = radius as u8;
-    let round = |sw, se| egui::CornerRadius {
-        nw: 0,
-        ne: 0,
-        sw,
-        se,
+    let tree = body.with_max_x(split - gap / 2. - 0.5);
+    let text = body.with_min_x(split + gap / 2. + 0.5);
+    let radius = if gap > 0. {
+        f32::from(skin.look().radius) * 0.5
+    } else {
+        0.
     };
-    painter.rect_filled(tree, round(corner, 0), p.panel);
-    painter.rect_filled(text, round(0, corner), p.bg);
-    let pill = Rect::from_center_size(
-        pos2(rect.right() - 20., rect.top() + bar / 2.),
-        vec2(22., bar * 0.44),
+    for (pane, fill) in [(tree, p.panel), (text, p.bg)] {
+        painter.rect_filled(pane, radius, fill);
+        let line = skin.pane_line(p);
+        let line = egui::Stroke::new(line.width * 0.6, line.color);
+        painter.rect_stroke(pane, radius, line, StrokeKind::Inside);
+    }
+    let button = Rect::from_center_size(
+        pos2(rect.right() - 24., bar.top() + bar.height() * 0.4),
+        vec2(30., 12.),
     );
-    painter.rect_filled(pill, bar * 0.22, p.accent);
+    skin.button(b, button, styles::ButtonKind::Primary, Touch::Rest, 6.);
     let stripe = |x: f32, y: f32, width: f32, color| {
         let line = Rect::from_min_size(pos2(x, y), vec2(width, 2.5));
         painter.rect_filled(line, 1., color);
