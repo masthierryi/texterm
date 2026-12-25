@@ -66,7 +66,7 @@ jobs:
           cargo test --locked --workspace --no-fail-fast -- --ignored \
             --skip speed --skip dictionaries --skip every_engine --skip readme \
             --skip the_monkey --skip with_broken_settings \
-            --skip system_vault --skip real_documents
+            --skip a_relay_is_enough --skip system_vault --skip real_documents
       - name: A letter fits in a frame
         env:
           LETTER_LIMIT_MS: 16

@@ -351,6 +351,39 @@ mod tests {
         assert!(relay_mode("not an address").is_err());
     }
 
+    /// With no direct path, the relay carries the text: `RELAY=http://127.0.0.1:3340` and
+    /// `iroh-relay --dev` running.
+    #[tokio::test]
+    #[ignore = "Requires a relay"]
+    async fn a_relay_is_enough() {
+        let session = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let inside = session.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = session.accept().await.unwrap();
+            let _ = stream.read_u8().await;
+            let _ = stream.write_all("ação 🙂".as_bytes()).await;
+        });
+        let relay = std::env::var("RELAY").expect("RELAY");
+        let door = Door::open(&relay).await.unwrap();
+        let link = door.invite(LINK).unwrap();
+        let (start, rest) = link.split_once('?').unwrap();
+        let (places, token) = rest.split_once('#').unwrap();
+        let only = places.split('&').find(|place| place.starts_with("relay="));
+        let link = format!(
+            "{start}?{}#{token}",
+            only.expect("the relay is in the invite")
+        );
+        tokio::spawn(async move { door.watch(inside, None).await });
+        let tunnel = Tunnel::enter(&link, "Zé", |_| {}).await.unwrap();
+        let (address, ..) = super::super::guest::parse_invite(&tunnel.link).unwrap();
+        let mut text = String::new();
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        // The guest always speaks first: a stream of QUIC only exists when it has bytes.
+        stream.write_u8(1).await.unwrap();
+        stream.read_to_string(&mut text).await.unwrap();
+        assert_eq!(text, "ação 🙂");
+    }
+
     /// Two computers in one: the text goes through the tunnel and back, someone refused does
     /// not get in, and who was allowed comes back without knocking.
     #[tokio::test]
