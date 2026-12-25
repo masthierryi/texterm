@@ -1,4 +1,6 @@
 //! `peer` in a build without the feature `p2p`: it says so, and nothing else.
+//! The names are the ones of `peer`, so that no other file asks which of the two it has. In:
+//! what `peer` receives. Out: always the same error.
 use std::{io, net::SocketAddr};
 use tokio::sync::{mpsc, oneshot};
 

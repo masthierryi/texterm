@@ -1,58 +1,122 @@
+{%- assign lang = "en" -%}{%- if page.url contains "/pt/" -%}{%- assign lang = "pt" -%}{%- endif -%}
+{%- assign here = page.url | split: "/" | last | remove: ".html" -%}
+{%- assign tone = "#3067f0" -%}
+{%- for item in site.menu[lang] -%}{%- if here == item[0] -%}{%- assign tone = item[2] -%}{%- endif -%}{%- endfor -%}
+{%- assign shots = "https://raw.githubusercontent.com/masthierryi/texterm/main/assets/" -%}
 <!doctype html>
-<html lang="{{ site.lang }}">
+<html lang="{% if lang == 'pt' %}pt-BR{% else %}en{% endif %}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% if page.title %}{{ page.title }} · {% endif %}texterm</title>
 <meta name="description" content="{{ site.description }}">
 <style>
-  /* A mesma escala do programa: cinza neutro, grade de 4, a cor só para o que tem significado. */
+  /* The scale of the program: a grid of 4, neutral gray, and color where it means something. */
   :root {
     color-scheme: light dark;
-    --bg: light-dark(#ffffff, #1e1e1e); --panel: light-dark(#f5f5f5, #262626);
-    --line: light-dark(#e0e0e0, #383838); --fg: light-dark(#1c1c1c, #e6e6e6);
-    --soft: light-dark(#5c5c5c, #a3a3a3); --accent: light-dark(#204dcc, #7ea2ff);
+    --bg: light-dark(#ffffff, #1b1c1f); --panel: light-dark(#f6f7f9, #232529);
+    --line: light-dark(#e2e4e9, #363940); --grid: light-dark(#eef1f6, #24262b);
+    --fg: light-dark(#1c1d21, #e7e8ea); --soft: light-dark(#5b5f69, #a2a6b0);
+    --blue: light-dark(#204dcc, #7ea2ff); --green: light-dark(#13694f, #5cc9a3);
+    --amber: light-dark(#93500f, #e6a35c); --red: light-dark(#ad3328, #f08a7e); --violet: light-dark(#5f36b8, #b69bf5);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 Inter, system-ui, sans-serif; }
-  header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
-  header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; min-height: 64px; }
-  header b { margin-right: auto; }
-  header a, footer a { color: var(--soft); text-decoration: none; }
-  header a:hover, footer a:hover { color: var(--fg); }
-  main { padding-bottom: 64px; }
-  a { color: var(--accent); }
-  h1 { font-size: 32px; line-height: 1.2; margin: 40px 0 16px; letter-spacing: -.01em; }
-  h2 { font-size: 21px; margin: 40px 0 12px; }
-  h3 { font-size: 16px; margin: 28px 0 8px; }
-  img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 Inter, system-ui, sans-serif; }
+  a { color: var(--blue); }
+  .page { display: grid; grid-template-columns: 232px minmax(0, 1fr); max-width: 1160px; margin: 0 auto; }
+  aside { padding: 24px 16px 48px 24px; position: sticky; top: 0; height: 100vh; overflow-y: auto; font-size: 14.5px; }
+  aside a { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-radius: 8px; color: var(--soft); text-decoration: none; }
+  aside a:hover { color: var(--fg); background: var(--panel); }
+  aside a[aria-current] { color: var(--fg); background: var(--panel); font-weight: 600; }
+  aside i { width: 8px; height: 8px; border-radius: 3px; background: var(--dot); flex: none; }
+  aside .brand { color: var(--fg); font-weight: 700; font-size: 18px; padding: 4px 12px; margin-bottom: 20px; }
+  aside .brand:hover { background: none; }
+  aside small { display: block; margin: 24px 12px 6px; color: var(--soft); }
+  main { padding: 32px 40px 80px; min-width: 0; max-width: 860px; }
+  h1 { font-size: 36px; line-height: 1.15; margin: 8px 0 20px; letter-spacing: -.02em; text-wrap: balance; }
+  main > h1::after { content: ""; display: block; width: 56px; height: 5px; border-radius: 3px; margin-top: 16px; background: var(--tone); }
+  h2 { font-size: 23px; margin: 56px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); letter-spacing: -.01em; }
+  h3 { font-size: 17px; margin: 32px 0 8px; }
+  img { display: block; max-width: 100%; height: auto; margin: 20px 0; border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 8px 28px light-dark(#1c1d2114, #0006); }
   table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 14.5px; margin: 16px 0; }
-  th, td { text-align: left; vertical-align: top; padding: 8px 16px 8px 0; border-bottom: 1px solid var(--line); }
+  th, td { text-align: left; vertical-align: top; padding: 9px 20px 9px 0; border-bottom: 1px solid var(--line); }
   th { color: var(--soft); font-weight: 500; }
-  code { font: 13.5px/1.5 "JetBrains Mono", ui-monospace, monospace; background: var(--panel); padding: 2px 6px; border-radius: 4px; }
-  pre { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
-  pre code { background: none; padding: 0; }
-  .lead { font-size: 19px; color: var(--soft); max-width: 44em; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 40px; }
-  .actions a { padding: 8px 20px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: var(--fg); }
+  td:first-child { font-weight: 500; }
+  code { font: 13.5px/1.5 "JetBrains Mono", ui-monospace, monospace; background: var(--panel); padding: 2px 6px; border-radius: 5px; }
+  td code, p code, li code { color: var(--violet); }
+  pre { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .highlight .c, .highlight .c1 { color: var(--soft); font-style: italic; }
+  .highlight .s, .highlight .s1, .highlight .s2 { color: var(--green); }
+  .highlight .k, .highlight .nb, .highlight .nt, .highlight .nh { color: var(--violet); }
+  .highlight .py, .highlight .n, .highlight .nn { color: var(--blue); }
+  .highlight .mi, .highlight .mf, .highlight .kc { color: var(--amber); }
+  blockquote { margin: 20px 0; padding: 12px 20px; border-left: 4px solid var(--mark, var(--line)); border-radius: 4px 10px 10px 4px; background: color-mix(in srgb, var(--mark, var(--soft)) 9%, var(--bg)); }
+  blockquote p { margin: 0; }
+  blockquote:has(.note) { --mark: var(--blue); }
+  blockquote:has(.tip) { --mark: var(--green); }
+  blockquote:has(.important) { --mark: var(--violet); }
+  blockquote:has(.warning) { --mark: var(--amber); }
+  blockquote:has(.caution) { --mark: var(--red); }
+  details { border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 20px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  .mermaid { margin: 24px 0; }
+  main > h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 12px; vertical-align: 2px; background: var(--tone); }
+  .hero { margin: -32px -40px 40px; padding: 72px 40px 40px; background: linear-gradient(var(--grid) 1px, transparent 1px) 0 -1px / 24px 24px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) -1px 0 / 24px 24px; border-bottom: 1px solid var(--line); }
+  .hero h1 { font-size: clamp(34px, 6vw, 54px); max-width: 13em; }
+  .lead { font-size: 19px; color: var(--soft); max-width: 40em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 8px; }
+  .actions a { padding: 9px 20px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--fg); background: var(--bg); }
   .actions a:first-child { background: #3067f0; border-color: #3067f0; color: #fff; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px 32px; margin: 40px 0; }
-  .grid h3 { margin: 0 0 4px; }
-  .grid p { margin: 0; color: var(--soft); }
-  footer { border-top: 1px solid var(--line); padding-top: 16px; padding-bottom: 32px; font-size: 14px; color: var(--soft); }
+  .show { display: grid; gap: 8px 40px; align-items: center; margin: 48px 0; }
+  .show h2 { border: 0; margin: 0; padding: 0; }
+  .show p { color: var(--soft); margin: 8px 0; }
+  .show img { margin: 8px 0; }
+  footer { margin-top: 72px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--soft); }
+  @media (max-width: 860px) {
+    .page { display: block; }
+    aside { position: static; height: auto; padding: 12px 16px; display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+    aside a { padding: 4px 10px; white-space: nowrap; }
+    aside .brand { margin: 0; }
+    aside small { display: none; }
+    main { padding: 24px 20px 64px; }
+    .hero { margin: -24px -20px 32px; padding: 48px 20px 32px; }
+  }
 </style>
-<header>
-  <b><a href="{{ '/' | relative_url }}" style="color:inherit">texterm</a></b>
-  <a href="{{ '/tutorial.html' | relative_url }}">Tutorial</a>
-  <a href="{{ '/recursos.html' | relative_url }}">Recursos</a>
-  <a href="{{ '/configuracao.html' | relative_url }}">Configuração</a>
-  <a href="{{ '/problemas.html' | relative_url }}">Problemas</a>
-  <a href="{{ '/arquitetura.html' | relative_url }}">Arquitetura</a>
-  <a href="https://github.com/masthierryi/texterm">Código</a>
-</header>
-<main>{{ content }}</main>
-<footer>Licença MIT ou Apache 2.0. Este site não usa cookies nem conta visitas.</footer>
+<div class="page">
+<aside>
+  <a class="brand" href="{% if lang == 'pt' %}{{ '/pt/' | relative_url }}{% else %}{{ '/' | relative_url }}{% endif %}">
+    <svg width="24" height="24" viewBox="0 0 100 100" fill="none" stroke="currentColor" aria-hidden="true">
+      <rect x="6" y="6" width="88" height="88" rx="18" stroke-width="8"/>
+      <path d="M24 66C27 84 38 80 43 50S59 16 62 34" stroke-width="9" stroke-linecap="round"/>
+      <path d="M57 75H81" stroke="#3067f0" stroke-width="9"/>
+    </svg>texterm</a>
+  {%- for item in site.menu[lang] %}
+  <a style="--dot:{{ item[2] }}" href="{{ '/' | append: lang | append: '/' | append: item[0] | append: '.html' | relative_url }}"{% if here == item[0] %} aria-current="page"{% endif %}><i></i>{{ item[1] }}</a>
+  {%- endfor %}
+  <small>{% if lang == 'pt' %}Para quem contribui{% else %}For contributors{% endif %}</small>
+  {%- for item in site.menu.code %}
+  <a style="--dot:{{ item[2] }}" href="{{ '/en/' | append: item[0] | append: '.html' | relative_url }}"{% if here == item[0] %} aria-current="page"{% endif %}><i></i>{{ item[1] }}</a>
+  {%- endfor %}
+  <small>&nbsp;</small>
+  <a style="--dot:#8a8f99" href="https://github.com/masthierryi/texterm"><i></i>GitHub</a>
+  {%- if lang == 'pt' %}
+  <a style="--dot:#8a8f99" href="{{ page.url | replace: '/pt/', '/en/' | replace: '/en/index.html', '/' | relative_url }}" lang="en"><i></i>English</a>
+  {%- else %}
+  {%- assign translated = false %}{% for item in site.menu.pt %}{% if here == item[0] %}{% assign translated = true %}{% endif %}{% endfor %}
+  <a style="--dot:#8a8f99" href="{% if translated %}{{ page.url | replace: '/en/', '/pt/' | relative_url }}{% else %}{{ '/pt/' | relative_url }}{% endif %}" lang="pt-BR"><i></i>Português</a>
+  {%- endif %}
+</aside>
+<main style="--tone:{{ tone }}">
+{{ content
+  | replace: '../../assets/', shots
+  | replace: '<p>[!NOTE]', '<p class="note">' | replace: '<p>[!TIP]', '<p class="tip">'
+  | replace: '<p>[!IMPORTANT]', '<p class="important">' | replace: '<p>[!WARNING]', '<p class="warning">'
+  | replace: '<p>[!CAUTION]', '<p class="caution">' }}
+<footer>{% if lang == 'pt' %}Licença MIT ou Apache 2.0. Este site não usa cookies nem conta visitas.{% else %}MIT or Apache 2.0 license. This site uses no cookies and counts no visits.{% endif %}</footer>
+</main>
+</div>
 <script type="module">
-  // O GitHub desenha os diagramas no repositório; aqui é preciso pedir.
+  // GitHub draws the diagrams in the repository; here they have to be asked for.
   const blocks = document.querySelectorAll("code.language-mermaid");
   if (blocks.length) {
     const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");

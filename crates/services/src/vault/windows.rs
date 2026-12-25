@@ -1,5 +1,6 @@
 //! The Credential Manager of Windows, which encrypts with the login of the person.
 //! The entries appear in Control Panel > Credential Manager as `texterm/…`.
+//! In: a name and a secret. Out: the same secret on the next opening.
 use windows_sys::Win32::{
     Foundation::{ERROR_NOT_FOUND, GetLastError},
     Security::Credentials::{

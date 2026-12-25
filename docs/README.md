@@ -1,19 +1,28 @@
-# Documentação
+# Documentation · Documentação
 
-| Para | Leia |
+![The start page](../assets/screenshots/home.png)
+
+| | English | Português |
+| --- | --- | --- |
+| 📦 | [Install](en/install.md) | [Instalar](pt/install.md) |
+| 🎓 | [Tutorial](en/tutorial.md): from zero to a PDF | [Tutorial](pt/tutorial.md): do zero ao PDF |
+| ✨ | [Features](en/features.md), with the limits of each | [Recursos](pt/features.md), com os limites de cada um |
+| 🎛️ | [Configuration](en/configuration.md) | [Configuração](pt/configuration.md) |
+| 👥 | [Writing together](en/collaboration.md) | [Escrever com outras pessoas](pt/collaboration.md) |
+| 🔒 | [Privacy and network](en/privacy.md) | [Privacidade e rede](pt/privacy.md) |
+| 🩹 | [Troubleshooting](en/troubleshooting.md) | [Problemas](pt/troubleshooting.md) |
+
+For contributors, in English:
+
+| | |
 | --- | --- |
-| Instalar e escrever o primeiro documento | [Tutorial](tutorial.md) |
-| Saber o que o programa faz, e o que não faz | [Recursos](recursos.md) |
-| Ajustar atalhos, cores, receitas, snippets e modelos | [Configuração](configuracao.md) |
-| Resolver um problema | [Perguntas e problemas](problemas.md) |
-| Escrever com outras pessoas | [Colaboração](colaboracao.md) |
-| Saber o que sai do computador | [Privacidade e rede](privacidade.md) |
-| Avaliar o risco de abrir ou hospedar um projeto | [Modelo de ameaças](seguranca.md) |
-| Conferir as medidas e repeti-las | [Desempenho](desempenho.md) |
-| Entender o código | [Arquitetura](arquitetura.md) |
-| Saber o que ficou fora desta versão | [Escopo](escopo.md) |
+| 🧭 | [Architecture](en/architecture.md): the path of a key, a build and a session |
+| 📏 | [Performance](en/performance.md): each number, with the command that repeats it |
+| 🛡️ | [Threat model](en/security.md): what is protected, from whom, and what is not |
+| ✂️ | [Scope](en/scope.md): what stayed out, and why |
+| 🌐 | [NETWORK.md](https://github.com/masthierryi/texterm/blob/main/NETWORK.md): everything that uses the network |
 
-Dentro do programa: **Ajuda > Primeiros passos** apresenta o essencial, `F11` lista
-todos os atalhos e snippets, e `Ctrl+Shift+P` executa qualquer comando pelo nome.
+`archive/` keeps notes of earlier versions, without updates.
 
-`arquivo/` guarda notas de versões anteriores, sem atualização.
+Inside the program, **Help > Getting started** shows the essential, `F11` lists every shortcut
+and snippet, and `Ctrl+Shift+P` runs any command by its name.

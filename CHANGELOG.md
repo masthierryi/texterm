@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.6.1-beta.1
+
+Install over the earlier version. The first opening moves your keys from `secrets.toml` to the credential store of the system and deletes that file.
+
+### Added
+
+- **Blank projects** on the start page, in LaTeX, Typst or Markdown, beside the templates; and **more templates** from a gallery on the internet, asked only on a click.
+- **Direct sessions.** People on any network, with nothing to install or configure, encrypted from end to end by [iroh](https://iroh.computer). Who has the invite knocks first, and you open or not. A relay of your own takes one `docker compose up` ([how](docs/en/collaboration.md)).
+- **Only the accounts you list** enter a session on Tailscale, confirmed by it: the login of a university or company.
+- **Suggested changes,** through Git or a cloud folder, one file for each person, or as a conversation in a session.
+- **The AI explains an error** and proposes the correction. Every code it suggests opens as a comparison: nothing is written until you accept.
+- **Mendeley,** beside Zotero: search, cite and copy the library.
+- **People with access** to the repository on GitHub, GitLab, Gitea and Forgejo: list, invite and remove.
+- **Import and export** of Word, LibreOffice, HTML and others, with Pandoc, with the list of what did not cross.
+- **A drawing in its own program:** the TikZ or CeTZ at the cursor opens in TikZiT, KTikZ or another, and each save there comes back.
+- **Outline** of the document across its files (`Ctrl+Shift+O`), and a selection that becomes a file of its own (`Ctrl+Shift+X`).
+- **Checks between files:** references and citations that nothing defines, and commands whose package is missing, added with one click. Colors and completion in `.bib`.
+- **Packages for macOS,** Apple Silicon and Intel, built by the release workflow. Nobody has opened them on a real Mac yet.
+
+### Changed
+
+- **Styles with a personality.** Orchard is glass, Studio a drafting table, Blocks made of pixels and Doll a toy box; each opens with a dark and a light theme of its own and remembers its options.
+- **The terminal style** is one line of words, like Neovim and zathura.
+- The controls of the PDF are below the page, away from the buttons of the window. `pdf_bar = "top"` puts them back.
+- **Keys and tokens** live in the Credential Manager, Keychain or Secret Service, one for each address.
+- A `latexmkrc` never takes part in a session, not even with an option: `--allow-latexmkrc` is gone.
+- **Everything in English:** the comments of the code, the scripts and the documentation, which has a Portuguese version for who uses the program. The pages are now in `docs/en` and `docs/pt`.
+- `NETWORK.md` is back, with everything that uses the network, and tests that keep it true: one reads the code, and another opens the program and fails on any connection.
+
+### Fixed
+
+- Builds on GitHub for Windows, Linux and macOS.
+- One save that Typst did not notice turned its fast path off until the program closed.
+- Code shown in the windows is monospaced in every style.
+
+### Faster and smaller
+
+| What | Before | Now |
+| --- | ---: | ---: |
+| Pause before a Typst preview, short document | 250 ms | 60 ms |
+| Memory of an idle window, drawn by the processor | 180 MiB | 160 MiB |
+
+Direct sessions cost 10 MB in the program and about 230 crates in the build; `--no-default-features` leaves them out.
+
 ## 0.6.0-alpha.1
 
 Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and color themes are converted, and each old file keeps a copy beside it (`config.toml.v0.bak`). A notice lists the copies.
@@ -34,7 +78,7 @@ Coming from an earlier alpha: install over it. Settings, shortcuts, recipes and 
 - Collaboration sessions are kept in SQLite, one row for each file. Old sessions are converted when opened.
 - The AI and Zotero keys, passwords, invites and network addresses are masked in every log.
 - Files that say their format version: `config.toml`, `keybinds.toml`, `recipes.toml`, `snippets.toml`, `themes.toml` and `dictionary.toml`.
-- `HANDOFF.md`, `NETWORK.md` and `docs/collab.md` were replaced by `docs/arquitetura.md`, `docs/privacidade.md`, `docs/seguranca.md` and `docs/colaboracao.md`. Older notes are in `docs/arquivo`.
+- `HANDOFF.md`, `NETWORK.md` and `docs/collab.md` were replaced by pages in `docs/`. Older notes are in `docs/archive`.
 
 ### Fixed
 
@@ -58,7 +102,7 @@ Nothing is drawn while nothing happens. With a PDF open the window was redrawn e
 | Structure check of 1 MB | 28.7 ms | 3.8 ms |
 | Saving a session revision, 40 files | 27 ms | 3 ms |
 
-How each one was measured: `docs/desempenho.md`.
+How each one was measured: [Performance](docs/en/performance.md).
 
 ## 0.5.0-alpha.1
 

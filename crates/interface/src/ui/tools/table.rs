@@ -1,11 +1,12 @@
 //! Edits a table or a matrix as a grid, with merged cells. `grid.rs` draws the cells and
-//! follows the keyboard and the pointer; `table_code.rs` reads and writes the code.
+//! follows the keyboard and the pointer; `table_code.rs` reads and writes the code. In: the
+//! table under the cursor, a pasted one or none. Out: its code, in the format of the document.
 use super::{Answer, Desk, Panel, formula_area, formula_button, tool_button};
 use crate::{
     config::Config,
     format::Format,
     i18n::{message, tr},
-    ui::{dialogs::*, shell, widgets},
+    ui::{dialogs::*, shell, widgets, window_controls},
 };
 use egui::{Event, vec2};
 use std::ops::{Range, RangeInclusive};
@@ -93,6 +94,8 @@ pub struct Table {
     pub(super) row_start: Option<usize>,
     /// The grid takes the keyboard in the next frame.
     pub(super) wants_focus: bool,
+    /// The height of the window without the grid, measured in the last frame.
+    around: f32,
     /// The selection moved and has to be on the screen.
     pub(super) wants_view: bool,
     /// What the text bar had is already in `undo`.
@@ -123,6 +126,7 @@ impl Table {
             redo: vec![],
             row_start: None,
             wants_focus: true,
+            around: 460.,
             wants_view: false,
             is_bar_kept: false,
         }
@@ -962,7 +966,10 @@ impl Panel for Table {
         let width = (screen.x - 60.).min(1120.);
         // The code stays beside the grid where both fit.
         let is_wide = width >= 900.;
-        let mut failed = None;
+        // The buttons of the main window stay free: the space on top is kept below too.
+        let free = 2. * window_controls::height(&config);
+        let height = (screen.y - free - self.around).clamp(120., 440.);
+        let (mut failed, mut used) = (None, height);
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let now = usize::from(self.mode != Mode::Table);
@@ -992,23 +999,20 @@ impl Panel for Table {
             });
             self.tools(ui, &config);
             self.text_bar(ui);
-            let mut others = if self.mode == Mode::Table { 390. } else { 550. };
-            if !is_wide {
-                others += 90.;
-            }
-            let height = (screen.y - others).clamp(120., 440.);
             let grid = |table: &mut Self, ui: &mut egui::Ui, math: &mut _| {
                 egui::ScrollArea::both()
                     .max_height(height)
                     .auto_shrink([false, !is_wide])
-                    .show(ui, |ui| table.grid(ui, &config, math));
+                    .show(ui, |ui| table.grid(ui, &config, math))
+                    .inner_rect
+                    .height()
             };
             if is_wide {
                 ui.horizontal_top(|ui| {
                     let code = ui.available_width() * 0.36;
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width() - code - 12.);
-                        grid(self, ui, desk.math);
+                        used = grid(self, ui, desk.math);
                     });
                     ui.vertical(|ui| {
                         let title = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
@@ -1016,7 +1020,7 @@ impl Panel for Table {
                     });
                 });
             } else {
-                grid(self, ui, desk.math);
+                used = grid(self, ui, desk.math);
             }
             ui.weak(tr(
                 "Enter moves down · Tab moves right · Drag to select · Right-click for options · Accepts data pasted from spreadsheets and table code",
@@ -1025,7 +1029,7 @@ impl Panel for Table {
                 Mode::Table => self.table_settings(ui, desk),
                 Mode::Matrix(kind) => self.matrix_settings(ui, desk, kind),
             }
-            if !is_wide {
+            if !is_wide && screen.y >= 760. {
                 self.code_panel(ui, &config, 76.);
             }
             Footer {
@@ -1035,6 +1039,7 @@ impl Panel for Table {
             }
             .modal_footer(ui, &config)
         });
+        self.around = modal.response.rect.height() - used;
         if let Some(error) = failed {
             let title = &desk.strings.open_error;
             return Some(Answer::Failed(message(title, "error", &error.to_string())));

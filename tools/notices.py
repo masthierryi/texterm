@@ -19,7 +19,7 @@ from collections import defaultdict
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "THIRD_PARTY_NOTICES.md"
-TARGETS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+TARGETS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 COPYRIGHT = re.compile(r"^\W*(copyright|©|\(c\)).*\d.*$", re.I | re.M)
 
 

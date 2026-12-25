@@ -922,7 +922,8 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     let mut md = String::from(
         "# texterm style specification\n\n\
          A style changes the structure of the interface (geometry, framing, buttons, \
-         icons). Colors belong to themes (`themes/*.toml`), never to styles.\n\n\
+         icons). Its colors come from the theme in use: `themes.toml` or a Zed theme in \
+         `themes/`. Each built-in style opens with a dark and a light theme of its own.\n\n\
          Save a style as `styles/<name>.toml` next to this file. Names use letters, \
          digits, `-`, `_` and spaces, may not start with `_`, and may not be the \
          name of a built-in style or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\

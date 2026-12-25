@@ -263,7 +263,7 @@ mod tests {
     fn every_shipped_template_has_a_cover() {
         let (root, all) = shipped();
         for template in all {
-            let picture = cover(&template.path).unwrap();
+            let picture = cover(&template.path, 560).unwrap();
             assert_eq!(picture.size[0], 560, "{template:?}");
         }
         let folder = root.path().join("templates/ação 🙂");
@@ -274,10 +274,10 @@ mod tests {
             (mine.name.as_str(), mine.format),
             ("Meu -> 1", Format::Typst)
         );
-        assert!(cover(&folder).is_none());
+        assert!(cover(&folder, 560).is_none());
         let picture = image::RgbImage::new(1120, 1500);
         picture.save(folder.join("cover.png")).unwrap();
-        assert_eq!(cover(&folder).unwrap().size, [560, 750]);
+        assert_eq!(cover(&folder, 560).unwrap().size, [560, 750]);
         let main = mine.create(&root.path().join("novo")).unwrap();
         assert_eq!(std::fs::read_to_string(main).unwrap(), "= Olá\n");
     }

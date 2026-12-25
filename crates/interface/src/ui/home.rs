@@ -466,7 +466,7 @@ impl Home {
                             let template = &self.templates[i];
                             let cover = match template.is_blank() {
                                 true => None,
-                                false => self.covers.get(&template.path),
+                                false => self.covers.get(&template.path, pixels(ui, width)),
                             };
                             let is_on = i == self.chosen;
                             let card = template_card(ui, c, template, cover, width, is_on);
@@ -695,7 +695,14 @@ fn project_row(ui: &mut Ui, c: &Config, own: &Recent, covers: &mut Covers) -> Op
         ui.painter().rect_filled(rect, 8., hover_fill(p));
     }
     let picture = Rect::from_min_size(rect.min + vec2(8., 8.), vec2(82., height - 16.));
-    paint_cover(ui, c, picture, covers.get(&own.path), "folder", 6.);
+    paint_cover(
+        ui,
+        c,
+        picture,
+        covers.get(&own.path, pixels(ui, picture.width())),
+        "folder",
+        6.,
+    );
     let left = picture.right() + 16.;
     let right = rect.right() - 48.;
     let middle = rect.center().y;
@@ -794,7 +801,7 @@ fn paint_cover(
         return;
     };
     let size = cover.size_vec2();
-    let margin = space.width() * 0.1;
+    let margin = space.width() * MARGIN;
     let page = size * ((space.width() - 2. * margin) / size.x);
     let top = ((space.height() - page.y) / 2.).max(margin * 0.8);
     let corner = space.min + vec2(margin, top);
@@ -1098,38 +1105,49 @@ fn paint_window(painter: &egui::Painter, rect: Rect, style: &styles::Style, p: P
     }
 }
 
-/// The width of a cover in pixels: twice what a card shows.
-const COVER: u32 = 560;
+/// The margin of a cover at each side, of the width of its place.
+const MARGIN: f32 = 0.1;
+
+/// The width to ask for a cover shown in `space` points. egui shrinks a texture by skipping
+/// pixels, and thin letters turn into dots: the image is made in the size of the screen, in
+/// steps, so that resizing the window does not read it again each time.
+fn pixels(ui: &Ui, space: f32) -> u32 {
+    let width = space * (1. - 2. * MARGIN) * ui.ctx().pixels_per_point();
+    (width as u32).div_ceil(64) * 64
+}
 
 /// The covers already read and the thread that reads the others.
 #[derive(Default)]
 struct Covers {
     /// `None` is in the queue, or has no cover.
-    ready: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    worker: Option<(mpsc::Sender<PathBuf>, mpsc::Receiver<Read>)>,
+    ready: HashMap<Wanted, Option<egui::TextureHandle>>,
+    worker: Option<(mpsc::Sender<Wanted>, mpsc::Receiver<Read>)>,
 }
-type Read = (PathBuf, Option<egui::ColorImage>);
+/// Whose cover, and its width in pixels.
+type Wanted = (PathBuf, u32);
+type Read = (Wanted, Option<egui::ColorImage>);
 
 impl Covers {
-    fn get(&mut self, path: &Path) -> Option<egui::TextureHandle> {
-        if let Some(known) = self.ready.get(path) {
+    fn get(&mut self, path: &Path, width: u32) -> Option<egui::TextureHandle> {
+        let wanted = (path.to_owned(), width);
+        if let Some(known) = self.ready.get(&wanted) {
             return known.clone();
         }
-        self.ready.insert(path.to_owned(), None);
+        self.ready.insert(wanted.clone(), None);
         let (ask, _) = self.worker.get_or_insert_with(|| {
-            let (ask, asked) = mpsc::channel::<PathBuf>();
+            let (ask, asked) = mpsc::channel::<Wanted>();
             let (answer, answers) = mpsc::channel();
             std::thread::spawn(move || {
-                for path in asked {
-                    let picture = cover(&path);
-                    if answer.send((path, picture)).is_err() {
+                for wanted in asked {
+                    let picture = cover(&wanted.0, wanted.1);
+                    if answer.send((wanted, picture)).is_err() {
                         break;
                     }
                 }
             });
             (ask, answers)
         });
-        let _ = ask.send(path.to_owned());
+        let _ = ask.send(wanted);
         None
     }
 
@@ -1137,11 +1155,11 @@ impl Covers {
         let Some((_, answers)) = &self.worker else {
             return;
         };
-        for (path, picture) in answers.try_iter().collect::<Vec<_>>() {
-            let options = egui::TextureOptions::LINEAR.with_mipmap_mode(None);
-            let name = path.display().to_string();
+        for (wanted, picture) in answers.try_iter().collect::<Vec<_>>() {
+            let options = egui::TextureOptions::LINEAR;
+            let name = wanted.0.display().to_string();
             let texture = picture.map(|picture| ctx.load_texture(name, picture, options));
-            self.ready.insert(path, texture);
+            self.ready.insert(wanted, texture);
         }
         // Who reads does not know the window: it looks again while the screen is open and
         // one is missing.
@@ -1153,7 +1171,7 @@ impl Covers {
 
 /// The picture of a folder (`cover.png`, or the first page of the main PDF) or of a loose
 /// file (the picture or the PDF with the same name).
-pub fn cover(path: &Path) -> Option<egui::ColorImage> {
+pub fn cover(path: &Path, width: u32) -> Option<egui::ColorImage> {
     let is_folder = path.is_dir();
     let pictures = if is_folder {
         ["cover.png", "cover.jpg", "cover.jpeg"].map(|name| path.join(name))
@@ -1161,9 +1179,9 @@ pub fn cover(path: &Path) -> Option<egui::ColorImage> {
         ["png", "jpg", "jpeg"].map(|extension| path.with_extension(extension))
     };
     if let Some(image) = pictures.iter().find_map(|file| image::open(file).ok()) {
-        let height = COVER * image.height() / image.width().max(1);
-        let image = match image.width() > COVER {
-            true => image.thumbnail(COVER, height.max(1)),
+        let height = width * image.height() / image.width().max(1);
+        let image = match image.width() > width {
+            true => image.thumbnail(width, height.max(1)),
             false => image,
         };
         let pixels = image.to_rgba8();
@@ -1179,7 +1197,7 @@ pub fn cover(path: &Path) -> Option<egui::ColorImage> {
         path.with_extension("pdf")
     };
     let pdf = crate::pdf_viewer::load(&pdf).ok()?;
-    let mut page = crate::pdf_viewer::render(&pdf, 0, COVER as i32, None).ok()?;
+    let mut page = crate::pdf_viewer::render(&pdf, 0, width as i32, None).ok()?;
     for pixel in &mut page.pixels {
         *pixel = Color32::WHITE.blend(*pixel);
     }
