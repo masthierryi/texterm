@@ -34,6 +34,8 @@ display_name = "" # shown to the others in a session
 offline = false # no access to the network at all, except for the line below
 offline_blocks_session = true # false: a collaboration session still works while offline
 collab_bind_mode = "Localhost" # Localhost, Tailscale, or Direct (people on any network, through iroh)
+# Only for Tailscale. The accounts that may enter, verified by Tailscale: "ana@ufmg.br, *@ime.usp.br". Empty: everyone with the invite
+collab_logins = ""
 # Only for Direct. What helps the two computers find each other: public (run by n0, the makers of iroh), none, or the address of yours
 collab_relay = "public"
 collab_port = 8420
@@ -334,6 +336,7 @@ pub struct Config {
     pub offline: bool,
     pub offline_blocks_session: bool,
     pub collab_bind_mode: CollabBindMode,
+    pub collab_logins: String,
     pub collab_relay: String,
     pub collab_port: u16,
     pub collab_host_compile: bool,

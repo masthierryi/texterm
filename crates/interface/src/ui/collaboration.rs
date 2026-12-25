@@ -186,7 +186,12 @@ fn command(exe: PathBuf, root: &Path, c: &Config) -> Command {
     ]);
     match c.collab_bind_mode {
         CollabBindMode::Localhost => {}
-        CollabBindMode::Tailscale => _ = cmd.arg("--tailscale"),
+        CollabBindMode::Tailscale => {
+            cmd.arg("--tailscale");
+            if !c.collab_logins.trim().is_empty() {
+                cmd.args(["--logins", c.collab_logins.trim()]);
+            }
+        }
         CollabBindMode::Direct => _ = cmd.args(["--direct", c.collab_relay.trim()]),
     }
     if c.collab_host_compile {

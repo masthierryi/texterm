@@ -53,6 +53,8 @@ const HELP: &str = "Usage: texterm serve [OPTIONS]
   --isolated-session-copy  Confirm a persistent local working copy before hosting
   --initialize       Share current eligible project files and reconcile on restart
   --tailscale        Bind to this device's active Tailscale IPv4
+  --logins <list>    With --tailscale, let in only these accounts, verified by Tailscale:
+                     ana@ufmg.br,*@ime.usp.br
   --direct <relay>   Invite people outside this network, through iroh. The relay is
                      public, none, or the address of yours. Each guest knocks first
                      with --stdio-control; without it the invite is enough
@@ -84,6 +86,8 @@ struct Options {
     tailscale: bool,
     /// The relay of a direct session.
     direct: Option<String>,
+    /// The accounts of Tailscale that may enter; empty, all of the tailnet with the invite.
+    logins: String,
     initialize: bool,
     isolated: bool,
     policy: Policy,
@@ -104,6 +108,7 @@ impl Options {
             port: 8420,
             tailscale: false,
             direct: None,
+            logins: String::new(),
             initialize: false,
             isolated: false,
             policy: Policy::default(),
@@ -133,6 +138,7 @@ impl Options {
                 Some("--initialize") => opts.initialize = true,
                 Some("--isolated-session-copy") => opts.isolated = true,
                 Some("--tailscale") => opts.tailscale = true,
+                Some("--logins") => opts.logins = value()?.to_string_lossy().into_owned(),
                 Some("--direct") => {
                     opts.direct = Some(value()?.to_string_lossy().into_owned());
                 }
@@ -170,6 +176,11 @@ impl Options {
     }
 
     fn address(&self) -> io::Result<SocketAddr> {
+        if !self.logins.is_empty() && !self.tailscale {
+            return Err(invalid(
+                "--logins needs --tailscale, which verifies the accounts",
+            ));
+        }
         let status = if self.tailscale || (!self.bind.is_loopback() && !self.bind.is_unspecified())
         {
             tailscale::detect(&tailscale::SystemRunner)
@@ -265,7 +276,13 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(address, opts.policy, host, root, opts.direct))?;
+        .block_on(serve(
+            address,
+            opts.policy,
+            host,
+            root,
+            (opts.direct, opts.logins),
+        ))?;
     drop(copy_writer);
     drop(writer);
     // A janela dona cuida da comparação e das escolhas depois que o processo termina.
@@ -394,6 +411,7 @@ struct Server {
     sequence: std::sync::atomic::AtomicU64,
     project_id: String,
     access: Access,
+    logins: String,
     policy: Policy,
     compiles: Mutex<Compiles>,
     events: broadcast::Sender<(u64, Arc<Frame>)>,
@@ -409,6 +427,7 @@ impl Server {
             project: Mutex::new(project),
             policy,
             access: Access::new()?,
+            logins: String::new(),
             compiles: Mutex::default(),
             events: broadcast::channel(256).0,
         })
@@ -432,6 +451,17 @@ impl Server {
         } else {
             "ERROR unknown compile request"
         }
+    }
+
+    /// Whether who connects from this address uses an account of the list. The host connects
+    /// from the same address the session listens to.
+    async fn knows(&self, peer: SocketAddr, own: SocketAddr) -> bool {
+        if self.logins.is_empty() || peer.ip() == own.ip() {
+            return true;
+        }
+        let who = move || tailscale::login_of(&tailscale::SystemRunner, peer);
+        let login = tokio::task::spawn_blocking(who).await.ok().flatten();
+        login.is_some_and(|login| tailscale::is_listed(&login, &self.logins))
     }
 
     async fn approve(&self) -> io::Result<bool> {
@@ -459,11 +489,13 @@ async fn serve(
     policy: Policy,
     project: Project,
     root: PathBuf,
-    relay: Option<String>,
+    (relay, logins): (Option<String>, String),
 ) -> io::Result<()> {
     let listener = TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
-    let server = Arc::new(Server::new(project, policy)?);
+    let mut server = Server::new(project, policy)?;
+    server.logins = logins;
+    let server = Arc::new(server);
     let mut commands = control_input(policy.stdio);
     let mut sessions = JoinSet::new();
     let mut next_id = 0;
@@ -625,6 +657,12 @@ fn authorize(role: Role, frame: &Frame) -> Action<'_> {
 
 async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<()> {
     stream.set_nodelay(true)?;
+    if !server
+        .knows(stream.peer_addr()?, stream.local_addr()?)
+        .await
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let (mut socket, grant) =
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();

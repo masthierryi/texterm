@@ -733,6 +733,10 @@ fn collaboration(
                     (CollabBindMode::Direct, "Direct"),
                 ],
             );
+            if c.collab_bind_mode == CollabBindMode::Tailscale {
+                let hint = "ana@ufmg.br, *@ime.usp.br";
+                text_row(ui, "Only these accounts", &mut c.collab_logins, hint);
+            }
             if c.collab_bind_mode == CollabBindMode::Direct {
                 text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
                 if query(ui).is_empty() {
