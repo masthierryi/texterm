@@ -38,6 +38,8 @@ pub struct Repository {
     pub branch: String,
     pub remote: String,
     pub no_remote: bool,
+    /// The address of `origin`, or of the first remote.
+    pub address: String,
     pub ahead: usize,
     pub behind: usize,
     pub preflight: Option<String>,
@@ -604,7 +606,13 @@ impl Runner<'_> {
 
     fn refresh(&self) -> Result<Repository, String> {
         let mut repo = self.working_tree()?;
-        repo.no_remote = self.run(&["remote"])?.trim().is_empty();
+        let remotes = self.run(&["remote"])?;
+        let first = remotes.lines().find(|name| *name == "origin");
+        if let Some(name) = first.or(remotes.lines().next()) {
+            let address = self.run(&["remote", "get-url", name]);
+            repo.address = address.unwrap_or_default().trim().into();
+        }
+        repo.no_remote = remotes.trim().is_empty();
         repo.preflight = self.tracking().err();
         if repo.preflight.is_none() && repo.conflicts().next().is_some() {
             repo.preflight = Some(self.s.git_conflict_error.clone());
@@ -1465,6 +1473,7 @@ pub struct Git {
     pub blocked: Option<String>,
     pub sync_requested: bool,
     pub remote_url: String,
+    pub people: super::forge::People,
     pub synced: bool,
     session_review: bool,
     pub session_files: Vec<String>,

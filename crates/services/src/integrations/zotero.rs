@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(entries[249].field("title"), "Marés 249");
         // As páginas repetem chaves; o arquivo não.
         assert_eq!(entries[249].key, "souza_mares_49b");
-        let keys: HashSet<_> = entries.iter().map(|e| &e.key).collect();
+        let keys: std::collections::HashSet<_> = entries.iter().map(|e| &e.key).collect();
         assert_eq!(keys.len(), 250);
         assert_eq!(library.sync(folder.path()), Ok(None));
         assert_eq!(asked.try_iter().count(), 1);

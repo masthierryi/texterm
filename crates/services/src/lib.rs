@@ -34,8 +34,15 @@ fn the_network_page_tells_everything() {
                 continue;
             }
             let text = std::fs::read_to_string(path).unwrap();
-            // The tests of a file are at its end.
-            let code = text.split("\n#[test]").next().unwrap();
+            // The tests of a file are at its end, and a comment asks nothing.
+            let code = text
+                .split("\n#[test]")
+                .next()
+                .unwrap()
+                .split("\n#[cfg(test)]\nmod ");
+            let code = code.into_iter().next().unwrap().lines();
+            let code: Vec<_> = code.filter(|line| !line.trim().starts_with("//")).collect();
+            let code = code.join("\n");
             let ways = ["ureq::", "TcpStream::connect", "UdpSocket::"];
             if !ways.iter().any(|way| code.contains(way)) {
                 continue;

@@ -23,6 +23,7 @@ Three things keep this true:
 | Spell check | On **Download**, or with `texterm --install-dictionary` | `raw.githubusercontent.com/wooorm/dictionaries` | The language |
 | AI assistant (off by default) | On a message, on a refresh of the models and, if you turn it on, when typing pauses | The address you set; from the start `localhost:11434` (Ollama). Shortcuts fill in `api.openai.com`, `generativelanguage.googleapis.com` or `openrouter.ai` | The conversation, the files you attach, the text around the cursor if allowed, and your key in the header |
 | Git | On fetch, pull and push | The remote of the repository | What `git` sends |
+| Git, people with access | On opening that list in the Git panel, inviting and removing | The server of the remote: `api.github.com`, or your GitLab, Gitea or Forgejo | The name of the repository, who you invite, and your token for that server. The page that creates a token opens in the browser, at `github.com` or in your server |
 | Collaboration (off by default) | While a session is open | The participants, on the local network or Tailscale | The text, the figures, the cursor and the name you chose |
 | Typst | On compiling a document that imports `@preview/…` | `packages.typst.org`, by the `typst` program | The name of the package |
 | Markdown to PDF | On compiling a document with an image or a style from another address | The address in the document, by Pandoc | A plain request |

@@ -22,6 +22,7 @@ pub mod keybinds_modal;
 pub mod menu_bar;
 pub mod outline;
 pub mod pdf_cheatsheet_modal;
+pub mod people;
 pub mod problems_panel;
 pub mod project_tree;
 pub mod settings_modal;

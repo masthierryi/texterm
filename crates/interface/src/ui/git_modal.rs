@@ -629,6 +629,10 @@ pub fn show(
                             ));
                         }
                     });
+                    if let Some(repo) = git.repo.as_ref().filter(|repo| !repo.address.is_empty()) {
+                        git.people.follow(&repo.address);
+                        super::people::show(ui, &mut git.people, c);
+                    }
                     if git.visible_result(&access).is_some() {
                         style.section(ui, c, tr("Last result"), &mut |ui| {
                             ui.horizontal_wrapped(|ui| {
