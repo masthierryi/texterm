@@ -75,7 +75,7 @@ A [tutorial](docs/tutorial.md) goes from the installation to the first PDF in ea
 | | LaTeX | Typst | Markdown |
 | --- | --- | --- | --- |
 | PDF | automatic, or recipes | `typst` | Pandoc with LaTeX, Typst, WeasyPrint or wkhtmltopdf |
-| Compile on save | yes | yes, about 130 ms to the screen | yes |
+| Compile on save | yes | yes, about 0.12 s | yes |
 | Fast Mode | yes | no: its PDF is the preview | yes, HTML and CSS included |
 | Word jumps | exact, by SyncTeX | best effort | best effort |
 
@@ -105,7 +105,18 @@ Off by default. Chat and inline suggestions work with a local Ollama model, with
 
 ## Measurements
 
-BENCHMARKS
+On a virtual machine with 2 cores of a 2.3 GHz Xeon and **no graphics card**, so the processor draws the window too:
+
+| | |
+| --- | ---: |
+| First window, on the first run of a new user | 0.4 s |
+| CPU while nothing happens, PDF open | 0.0 % |
+| A letter, from the key to the finished frame | 0.45 ms |
+| A letter in Fast Mode, in a file of 20,401 lines | 5.0 ms |
+| Typst, from saving to the new PDF | 0.12 s |
+| LaTeX example thesis: first build, build after an edit | 0.79 s, 0.33 s |
+| Memory of the process, software drawing included | 140 MiB |
+| The same, with every module asleep but LaTeX | 129 MiB |
 
 Method, environment and commands: [docs/desempenho.md](docs/desempenho.md). Results of the `0.1.0` alpha on Windows, with TeXworks, VS Code and Overleaf beside it: [bench/COMPARISON.md](bench/COMPARISON.md). There is no claim here of being faster than another editor.
 

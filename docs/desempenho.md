@@ -11,7 +11,17 @@ comum, o que depende da tela tende a ser menor.
 
 ## Abrir, memória e CPU parada
 
-@@WINDOW@@
+| Mediana de 5 | Até a janela pronta | Memória própria | Com a parte dividida | CPU parada |
+| --- | ---: | ---: | ---: | ---: |
+| Tela inicial | 456 ms | 138 MiB | 158 MiB | 0,0 % |
+| Um arquivo LaTeX | 418 ms | 140 MiB | 160 MiB | 0,0 % |
+| O mesmo, no Modo Rápido | 389 ms | 138 MiB | 158 MiB | 0,0 % |
+| O mesmo, só com o LaTeX acordado | 378 ms | 129 MiB | 149 MiB | 0,0 % |
+| O mesmo, com o PDF (tempo desde o `F8`) | 110 ms | 152 MiB | 172 MiB | 0,0 % |
+
+Cada abertura é a primeira, com a pasta pessoal vazia: o tempo inclui escrever os
+arquivos de configuração e os modelos. A mesma versão, em outra hora da mesma máquina, abriu em
+350 a 400 ms.
 
 ```sh
 bench/window.py target/dist/texterm examples/thesis_benchmark/main.tex
@@ -34,7 +44,17 @@ existe](escopo.md).
 Da tecla ao desenho pronto para a placa, com o programa inteiro e a janela em 1440 × 900. A
 60 quadros por segundo há 16,7 ms para tudo.
 
-@@FRAME@@
+| Linhas | Vista | Letra, mediana | Letra, 99 % | Quadro sem novidade | Rolagem, 99 % |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 681 | Código | 0,45 ms | 0,72 ms | 0,12 ms | 0,78 ms |
+| 681 | Modo Rápido | 0,78 ms | 1,33 ms | 0,17 ms | 0,77 ms |
+| 681 | Página ao lado | 1,14 ms | 1,80 ms | 0,30 ms | 1,34 ms |
+| 20.401 | Código | 0,35 ms | 0,73 ms | 0,12 ms | 1,16 ms |
+| 20.401 | Modo Rápido | 5,01 ms | 7,32 ms | 0,13 ms | 1,04 ms |
+| 20.401 | Página ao lado | 6,03 ms | 6,72 ms | 0,32 ms | 1,83 ms |
+
+Antes desta versão, uma letra no Modo Rápido em 20.401 linhas custava 7,60 ms, e no código
+em 681 linhas, 1,07 ms.
 
 ```sh
 cargo test --release frame_speed -- --ignored --nocapture
@@ -46,7 +66,15 @@ mas só interpreta o parágrafo que mudou.
 
 ## Compilar
 
-@@BENCH@@
+| Mediana de 5 | |
+| --- | ---: |
+| Ler configurações, temas e snippets | 1,3 ms |
+| Ler e medir a tese no Modo Rápido | 6,2 ms |
+| Primeira compilação (pdfLaTeX e BibTeX) | 789 ms |
+| Compilação depois de uma mudança | 332 ms |
+| Memória de pico, sem janela | 28 MiB |
+
+A tese de exemplo tem 9 páginas.
 
 ```sh
 target/dist/texterm --bench examples/thesis_benchmark/main.tex
@@ -60,7 +88,9 @@ PDF, e tira as passadas que não mudariam nada.
 
 **Typst.** De salvar ao PDF pronto, em um documento de 200 seções:
 
-@@TYPST@@
+| | |
+| --- | ---: |
+| Mediana de 3 | 118 ms |
 
 ```sh
 cargo test --release -p texterm-editor only_what_changed_is_compiled_again -- --ignored --nocapture
