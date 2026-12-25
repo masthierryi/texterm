@@ -162,6 +162,8 @@ pub struct PdfView {
     invert: bool,
     error: Option<String>,
     pub host_status: Option<String>,
+    /// What the PDF is called in the project, for the line of the terminal style.
+    pub name: String,
     motion: f32,
     /// The space of the scroll bar, and where its handle was grabbed.
     bar: Option<Rect>,
@@ -1561,8 +1563,7 @@ impl PdfView {
             );
             let mut left = strip.shrink2(vec2(8., 0.));
             left.max.x = zoom_rect.left() - 8.;
-            let name = path.and_then(Path::file_name).unwrap_or_default();
-            let message = notice.unwrap_or_else(|| name.to_string_lossy().into_owned());
+            let message = notice.unwrap_or_else(|| self.name.clone());
             if left.is_positive() {
                 let mut job = egui::text::LayoutJob::simple_singleline(message, font, ink);
                 job.wrap.max_width = left.width();

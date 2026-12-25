@@ -802,7 +802,7 @@ impl Collaboration {
     pub fn begin_join(&mut self) -> io::Result<()> {
         let link = std::mem::take(&mut self.invite_input);
         check_invite(&link)?;
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::Builder::new().prefix("session-").tempdir()?;
         let mut guest = Self {
             name: self.name.clone(),
             ..Default::default()

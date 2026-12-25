@@ -184,6 +184,7 @@ impl Scene {
         }
         let selected = tabs.selected.clone();
         view.host_status = self.overlay.clone().filter(|_| selected.is_none());
+        view.name = self.name(tabs);
         let path = selected.clone().or_else(|| self.built.clone());
         let source = selected.or_else(|| self.main.clone());
         let row = self.row_height;

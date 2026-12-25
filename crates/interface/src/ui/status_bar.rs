@@ -139,6 +139,7 @@ pub fn build_label(ui: &mut Ui, status: &str) {
             p.circle_filled(r.center(), 4., ink);
         }
     }
+    ui.add_space(6.);
     ui.add(egui::Label::new(label).truncate());
 }
 #[test]
