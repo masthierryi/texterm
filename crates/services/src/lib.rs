@@ -1,7 +1,7 @@
-//! O que fala com o mundo de fora: a sessão, o Git, a IA, o Zotero e as buscas.
+//! What talks to the world outside: the session, Git, the AI, Zotero and the searches.
 //!
-//! É o terceiro crate. Tudo aqui corre fora da tela e responde por um canal, e todo
-//! pedido à rede passa por `network::allow`.
+//! It is the third crate. Everything here runs off the screen and answers through a
+//! channel, and every request to the network goes through `network::allow`.
 pub use texterm_editor::*;
 
 pub mod collab;

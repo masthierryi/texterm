@@ -1,8 +1,9 @@
-//! O menu Inserir, e os nomes que o completar oferece.
+//! The Insert menu, and the names completion offers.
 //!
-//! Ideia central: a janela devolve o código e aqui ele entra no texto, com o recuo da
-//! linha e o `\usepackage` de que precisa. Os nomes do projeto são lidos fora da tela,
-//! com o que ainda não foi salvo. Entra: `Answer`. Sai: o texto e o `.bib` mudados.
+//! The idea: the window gives back the code and here it enters the text, with the
+//! indentation of the line and the `\usepackage` it needs. The names of the project are
+//! read off the screen, with what was not saved yet. In: `Answer`. Out: the text and the
+//! `.bib` changed.
 use super::*;
 use crate::{
     bibtex,
@@ -29,7 +30,7 @@ pub(super) struct Tools {
     /// The same, for what is on the screen, and since when it does not change.
     pub seen: Option<(ropey::Rope, u64)>,
     pub seen_at: Instant,
-    /// Uma pasta recém-feita de um modelo, à espera de ser aberta.
+    /// A folder just made from a template, waiting to be opened.
     pub new_project: Option<PathBuf>,
 }
 
@@ -58,7 +59,7 @@ impl Tools {
     }
 }
 
-/// Os nomes são lidos de novo, quando preciso, depois deste tempo.
+/// The names are read again, when needed, after this time.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Texterm {
@@ -159,7 +160,7 @@ impl Texterm {
         }
     }
 
-    /// Abre o arquivo ou a pasta dada na linha de comando.
+    /// Opens the file or the folder given on the command line.
     pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
         self.home = None;
         self.focus_editor = true;
@@ -178,7 +179,7 @@ impl Texterm {
             BufferKind::Document => buffer.format(),
             _ => Format::Latex,
         };
-        // Sem nada selecionado, abre-se a tabela ou a fórmula em volta do cursor.
+        // With nothing selected, the table or the formula around the cursor opens.
         if buffer.selected().is_empty() && matches!(tool, Tool::Table | Tool::Equation) {
             let text = buffer.rope().to_string();
             let at = buffer.rope().char_to_byte(buffer.cursor);
@@ -250,7 +251,7 @@ impl Texterm {
         }
     }
 
-    /// Põe o código sobre a seleção, com os pacotes de que precisa.
+    /// Puts the code over the selection, with the packages it needs.
     pub(super) fn insert(&mut self, insertion: Insertion) {
         let buffer = &mut self.buffers[self.active];
         let mut range = buffer.selected();
@@ -271,7 +272,7 @@ impl Texterm {
                 .take_while(|c| matches!(c, ' ' | '\t'))
                 .collect();
             text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
-            // Um bloco começa em uma linha própria.
+            // A block starts on a line of its own.
             if !before.trim().is_empty() {
                 text = format!("{}{indent}{text}", buffer.newline());
             }
@@ -286,7 +287,7 @@ impl Texterm {
         }
     }
 
-    /// Acrescenta um `\\usepackage` ao documento que tem o preâmbulo.
+    /// Adds a `\\usepackage` to the document that has the preamble.
     pub(super) fn require_package(&mut self, package: &str) {
         let has_preamble = |b: &DocumentBuffer| b.rope().to_string().contains("\\documentclass");
         let main = self.build_path();
@@ -325,7 +326,7 @@ impl Texterm {
         buffer.move_to(cursor, false);
     }
 
-    /// Grava uma referência na bibliografia do projeto e a cita aqui.
+    /// Writes a reference in the bibliography of the project and cites it here.
     pub(super) fn cite(&mut self, entry: bibtex::Entry) {
         let folder = self
             .build_path()
@@ -349,7 +350,7 @@ impl Texterm {
             Some(i) => self.buffers[i].rope().to_string(),
             None => fs::read_to_string(&path).unwrap_or_default(),
         };
-        // Já no projeto, em qualquer arquivo: só falta citar.
+        // Already in the project, in any file: it is only left to cite.
         let known = self.tools.references.iter();
         let known = known.clone().find(|e| e.is_same_work(&entry));
         let (changed, key) = match known {
@@ -384,7 +385,7 @@ impl Texterm {
         });
     }
 
-    /// Desenha o caractere de um símbolo na lista de completar.
+    /// Draws the character of a symbol in the completion list.
     pub(super) fn draw_sign(math: &mut MathCache, ui: &egui::Ui, area: Rect, character: char) {
         let text = character.to_string();
         let size = ui.text_style_height(&egui::TextStyle::Body);

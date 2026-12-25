@@ -1,8 +1,8 @@
-//! A janela do Git.
+//! The Git window.
 //!
-//! Ideia central: o que mudou à esquerda, a mensagem embaixo e um botão que diz o que
-//! vai acontecer; o que é raro fica no menu do cabeçalho. As palavras são as de quem
-//! escreve, não as do manual do Git. Entra: `Repository`. Sai: um `Job`.
+//! The idea: what changed at the left, the message below and a button that says what is
+//! going to happen; what is rare stays in the menu of the header. The words are the ones
+//! of who writes, not the ones of the Git manual. In: `Repository`. Out: a `Job`.
 use super::{
     dialogs::{badge, modal_callout},
     help_modals, widgets,
@@ -504,8 +504,9 @@ pub fn show(
                 1080.
             };
             ui.set_width((ctx.content_rect().width() - 70.).clamp(270., width));
-            // Uma janela lembra o tamanho anterior. Refaz a conta ao redimensionar,
-            // para a rolagem não herdar a altura antiga e menor.
+            // A window remembers its previous size. Does the arithmetic again on
+            // resizing, so that the scrolling does not inherit the old and smaller
+            // height.
             ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
             super::dialogs::modal_head(ui, c, "Git Panel", |ui| {
                 ui.add_enabled_ui(!busy, |ui| {

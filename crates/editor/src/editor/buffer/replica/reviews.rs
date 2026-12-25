@@ -1,9 +1,9 @@
-//! Os comentários na margem.
+//! The comments of the margin.
 //!
-//! Ideia central: nada se reescreve. Cada resposta, resolução e reabertura é uma linha
-//! nova em um diário compartilhado, e a conversa é o diário lido na ordem; duas pessoas
-//! que respondem juntas não apagam uma à outra. Entra: ações. Sai: conversas presas a
-//! trechos do texto.
+//! The idea: nothing is rewritten. Each reply, resolution and reopening is a new line in
+//! a shared journal, and the conversation is the journal read in order; two people who
+//! answer together do not erase each other. In: actions. Out: conversations tied to
+//! stretches of the text.
 use super::*;
 use serde::{Deserialize, Serialize};
 use yrs::{Assoc, IndexedSequence, Map, StickyIndex, updates::encoder::Encode};
@@ -54,8 +54,9 @@ pub struct Thread {
 }
 
 impl FileDoc {
-    // Entradas que não mudam mantêm respostas simultâneas e estados em disputa. Lê-las
-    // na ordem do tempo faz valer o último, sem depender dos conflitos do Y.Map.
+    // Entries that do not change keep simultaneous replies and disputed states. Reading
+    // them in the order of time makes the last one count, without depending on the
+    // conflicts of Y.Map.
     fn events(&self) -> Vec<Event> {
         let txn = self.doc.transact();
         let mut events: Vec<Event> = self

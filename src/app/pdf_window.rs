@@ -1,6 +1,6 @@
-//! O leitor em uma janela própria, para um segundo monitor. O editor deixa aqui tudo de
-//! que a janela precisa, e ela se desenha quando quer: nenhum dos dois espera a tela do
-//! outro.
+//! The reader in a window of its own, for a second monitor. The editor leaves here
+//! everything the window needs, and the window draws itself when it wants: neither waits
+//! for the screen of the other.
 use super::{pdf_view::Scene, window::resize_zone, *};
 use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
 use std::{
@@ -13,19 +13,19 @@ fn id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of(ID)
 }
 
-/// O que aconteceu na janela, para o editor responder.
+/// What happened in the window, for the editor to answer.
 enum Asked {
     Viewer(ViewerEvent),
     Pdf(PdfAction),
     App(Action),
-    /// De volta ao lado do texto.
+    /// Back beside the text.
     Dock,
-    /// A última aba foi fechada.
+    /// The last tab was closed.
     Hide,
 }
 
 struct Contents {
-    /// Ausente enquanto o editor o usa.
+    /// Absent while the editor uses it.
     view: Option<PdfView>,
     tabs: ui::tabs::Viewer,
     scene: Scene,
@@ -34,7 +34,7 @@ struct Contents {
     keys: Bindings,
     font: FontFamily,
     asked: Vec<Asked>,
-    /// A mensagem no canto quando o editor tomou o leitor.
+    /// The message in the corner when the editor took the reader.
     said: Option<String>,
     is_pinned: bool,
     resize: Option<ResizeDrag>,
@@ -52,8 +52,8 @@ impl PdfWindow {
         Some(contents.lock().unwrap_or_else(|broken| broken.into_inner()))
     }
 
-    /// Cuida do que move, redimensiona ou fecha a janela. Verdadeiro quando `input` não
-    /// é para o editor.
+    /// Takes care of what moves, resizes or closes the window. True when `input` is not
+    /// for the editor.
     pub(super) fn input(&self, ctx: &Context, input: &mut egui::RawInput) -> bool {
         if input.viewport_id != id() {
             return false;
@@ -66,7 +66,7 @@ impl PdfWindow {
 }
 
 impl Texterm {
-    /// Toma o leitor de volta da janela e responde ao que aconteceu nela.
+    /// Takes the reader back from the window and answers to what happened in it.
     pub(super) fn bring_pdf(&mut self, ctx: &Context) {
         let Some(mut contents) = self.pdf_window.lock() else {
             return;
@@ -95,7 +95,8 @@ impl Texterm {
         }
     }
 
-    /// Deixa o leitor na janela dele, e só a redesenha quando há algo novo para ver.
+    /// Leaves the reader in its window, and only redraws it when there is something new
+    /// to see.
     pub(super) fn leave_pdf(&mut self, ctx: &Context) {
         let is_open = self.show_pdf && self.config.pdf_window;
         crate::pdf_viewer::set_apart(ctx, is_open.then(id));
@@ -186,8 +187,8 @@ impl Contents {
         }
     }
 
-    /// Os mesmos gestos da janela principal: as bordas e o Alt com o botão direito
-    /// redimensionam; o título e o Alt com o esquerdo movem.
+    /// The same gestures as the main window: the edges and Alt with the right button
+    /// resize; the title and Alt with the left one move.
     fn grab(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         let Some(rect) = input.screen_rect else {
             return;
@@ -285,9 +286,9 @@ impl Contents {
         }
     }
 
-    /// As teclas do leitor, e as do editor que fazem sentido aqui.
+    /// The keys of the reader, and the ones of the editor that make sense here.
     fn keys(&mut self, ctx: &Context) {
-        // O número da página está sendo digitado.
+        // The page number is being typed.
         if ctx.egui_wants_keyboard_input() && !PdfView::focused(ctx) {
             return;
         }
@@ -330,7 +331,7 @@ impl Contents {
         if self.size.0 != size {
             self.size = (size, Instant::now());
         }
-        // As páginas são desenhadas de novo quando a janela para de mudar.
+        // The pages are drawn again when the window stops changing.
         let wait = Duration::from_millis(120).checked_sub(self.size.1.elapsed());
         if let Some(wait) = wait {
             ctx.request_repaint_after(wait);
@@ -430,7 +431,7 @@ mod tests {
         (ctx, app)
     }
 
-    /// Desenha o editor. Devolve as saídas das janelas.
+    /// Draws the editor. Gives back the outputs of the windows.
     fn frame(ctx: &Context, app: &mut Texterm) -> egui::OrderedViewportIdMap<egui::ViewportOutput> {
         let mut frame = eframe::Frame::_new_kittest();
         let input = egui::RawInput {
@@ -452,7 +453,7 @@ mod tests {
             (Some(false), Some(true))
         );
         assert!(app.pdf.is_none() && app.pdf_window.lock().unwrap().view.is_some());
-        // Ela se desenha sozinha, e sem nada novo o editor a deixa em paz.
+        // It draws itself, and with nothing new the editor leaves it alone.
         for _ in 0..4 {
             let output = frame(&ctx, &mut app);
             let draw = output[&id()].viewport_ui_cb.clone().unwrap();
@@ -475,7 +476,7 @@ mod tests {
         app.config.theme = "Ayu Light".into();
         frame(&ctx, &mut app);
         assert_eq!(*asked.lock().unwrap(), 1);
-        // A tecla apertada lá chega ao editor.
+        // The key pressed there reaches the editor.
         app.pdf_window
             .lock()
             .unwrap()
@@ -515,7 +516,7 @@ mod tests {
         use PointerButton::{Primary, Secondary};
         let (commands, _) = send(&mut app, vec![press(100., 10., Primary, true, false)]);
         assert_eq!(commands, [ViewportCommand::StartDrag]);
-        // De novo em seguida: foi um duplo clique.
+        // Again right after: it was a double click.
         let (commands, _) = send(&mut app, vec![press(100., 10., Primary, true, false)]);
         assert_eq!(commands, [ViewportCommand::Maximized(true)]);
         let (commands, _) = send(&mut app, vec![press(698., 899., Primary, true, false)]);
@@ -526,7 +527,7 @@ mod tests {
         let (commands, _) = send(&mut app, vec![press(350., 400., Primary, true, true)]);
         assert_eq!(commands, [ViewportCommand::StartDrag]);
         send(&mut app, vec![press(350., 400., Primary, false, true)]);
-        // Um clique comum é da página.
+        // A common click belongs to the page.
         let click = [true, false].map(|down| press(350., 400., Primary, down, false));
         assert_eq!(send(&mut app, click.to_vec()), (vec![], 2));
         send(&mut app, vec![press(650., 850., Secondary, true, true)]);
@@ -541,7 +542,7 @@ mod tests {
             let (commands, _) = send(&mut app, vec![press(x, 12., Primary, true, false)]);
             assert_eq!(commands, [command]);
         }
-        // O editor fica com os próprios eventos.
+        // The editor keeps its own events.
         let mut input = egui::RawInput {
             events: vec![press(350., 400., Primary, true, false)],
             ..Default::default()

@@ -1,10 +1,10 @@
-//! As cores do texto e o desenho das linhas que aparecem.
+//! The colors of the text and the drawing of the lines that appear.
 //!
-//! Ideia central: só se mede o que está na janela, mais uma folga. Cada linha medida
-//! fica guardada até ela mudar; digitar refaz uma. A cor vem de um leitor simples de
-//! uma linha por vez, que não precisa do documento inteiro para acertar.
+//! The idea: only what is in the window is measured, plus some slack. Each measured line
+//! is kept until it changes; typing redoes one. The color comes from a simple reader of
+//! one line at a time, which does not need the whole document to be right.
 //!
-//! Entra: o documento e a parte visível. Sai: o texto medido e colorido (`Galley`).
+//! In: the document and the visible part. Out: the text measured and colored (`Galley`).
 use std::sync::LazyLock;
 
 use egui::{FontId, TextFormat, text::LayoutJob};
@@ -117,7 +117,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
                 continue;
             }
             if token.name("text").is_some() && !line.contains(['#', '(', ':']) {
-                // Aspas em um texto corrido são aspas, e não um texto de código.
+                // Quotes in running text are quotes, and not a string of code.
                 tail = matched.start();
                 continue;
             }
@@ -141,7 +141,7 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
             let mut format = format(color);
             format.italics = token.name("emphasis").is_some();
             if token.name("strong").is_some() {
-                // O egui não tem negrito: o texto forte leva uma cor.
+                // egui has no bold: strong text gets a color.
                 format.color = p.environment;
             }
             job.append(matched.as_str(), 0.0, format);
@@ -202,12 +202,13 @@ struct LayoutKey {
 
 use super::heights::{CoveredLines, HeightMap};
 
-// Uma linha não medida ocupa uma. Só se compõe o que está na janela, com uma folga.
+// A line that was not measured takes one. Only what is in the window is laid out, with
+// some slack.
 #[derive(Default)]
 pub struct Viewport {
     inline_item: Option<(usize, Arc<str>)>,
     pub comment_opacity: Option<f32>,
-    /// Um bloco ocupa só o que desenha, sem as linhas do código dele.
+    /// A block takes only what it draws, without the lines of its code.
     pub is_tight: bool,
     active_line: usize,
     source: Option<ropey::Rope>,
@@ -217,15 +218,15 @@ pub struct Viewport {
     row: f32,
     map: HeightMap,
     layouts: HashMap<usize, Arc<Galley>>,
-    /// As linhas entre marcas ```: uma marca acima muda as linhas de baixo.
+    /// The lines between ``` marks: a mark above changes the lines below.
     code: Vec<Range<usize>>,
     window: Option<(Range<usize>, Arc<Galley>)>,
     pub extent: f32,
     pub scroll: f32,
 }
 impl Viewport {
-    // Trocar o atlas de fontes do egui invalida os desenhos ainda que a família e o
-    // tamanho sejam os mesmos. O mapa fica, para recuperar a rolagem.
+    // Replacing the font atlas of egui invalidates the drawings even if the family and
+    // the size are the same. The map stays, to recover the scrolling.
     pub fn fonts_reloaded(&mut self) {
         self.key = None;
         self.layouts.clear();
@@ -279,8 +280,8 @@ impl Viewport {
         if same_style && same_source && self.gaps == view.gaps {
             return None;
         }
-        // Dividir uma linha e desfazer isso são edições inversas. As medidas do começo
-        // e do fim valem nos dois sentidos, também fora da janela.
+        // Splitting a line and undoing that are inverse edits. The measures of the
+        // beginning and the end are valid both ways, also outside the window.
         let first = previous_line.min(self.active_line);
         let removed = previous_line - first;
         let inserted = self.active_line - first;
@@ -300,8 +301,8 @@ impl Viewport {
                 self.lines = lines;
             }
         }
-        // As posições podem andar sem que as linhas da tela se movam. As alturas
-        // medidas ficam como estimativa até as linhas voltarem a aparecer.
+        // The positions may move without the lines of the screen moving. The measured
+        // heights stay as an estimate until the lines appear again.
         if same_style && self.lines == lines {
             self.source = Some(b.rope().clone());
             self.gaps.clone_from(&view.gaps);
@@ -376,8 +377,8 @@ impl Viewport {
             let height = self
                 .map
                 .block_line(end, start, end, card.height, self.is_tight);
-            // Um bloco longo pode entrar na janela pela metade. Ao entrar, as alturas
-            // de código quebrado de toda a extensão dele são esquecidas.
+            // A long block may enter the window halfway. When it enters, the heights of
+            // wrapped code of its whole extent are forgotten.
             if self
                 .window
                 .as_ref()
@@ -468,8 +469,8 @@ impl Viewport {
                     if text.is_empty() {
                         job.append("", 0., TextFormat::simple(font.clone(), palette.fg));
                     }
-                    // Mantém as linhas de base no lugar quando as cores ou as letras de reserva
-                    // mudam.
+                    // Keeps the baselines in place when the colors or the fallback
+                    // letters change.
                     for section in &mut job.sections {
                         section.format.line_height = Some(height.unwrap_or(self.row));
                         if height.is_some() {

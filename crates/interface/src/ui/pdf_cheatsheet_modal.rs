@@ -1,7 +1,7 @@
-//! A folha de atalhos do leitor de PDF.
+//! The shortcut sheet of the PDF reader.
 //!
-//! Ideia central: as teclas do leitor só valem com ele em foco, por isso têm uma página
-//! própria, aberta de dentro dele. Entra: os atalhos em uso. Sai: a página.
+//! The idea: the keys of the reader are only valid with it in focus, so they have a page
+//! of their own, opened from inside it. In: the shortcuts in use. Out: the page.
 use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{
     editor::keymap::Action::*,

@@ -1,8 +1,8 @@
-//! A sessão vista pelo programa: o que muda quando se hospeda ou se entra.
+//! The session seen by the program: what changes when one hosts or joins.
 //!
-//! Ideia central: os documentos são os mesmos e só passam a ouvir os outros; o que é
-//! diferente (quem compila, quem salva, quem pode trocar um arquivo) está todo aqui.
-//! Entra: os acontecimentos da sessão. Sai: documentos e arquivos em dia.
+//! The idea: the documents are the same and only start to listen to the others; what is
+//! different (who compiles, who saves, who may replace a file) is all here. In: the
+//! events of the session. Out: documents and files up to date.
 use super::*;
 
 impl Texterm {
@@ -194,8 +194,8 @@ impl Texterm {
             return;
         }
         if let Some(original) = self.collaboration.take_reopen() {
-            // Só os documentos compartilhados são do servidor. Os outros rascunhos
-            // passam pela troca da cópia para o original sem serem gravados.
+            // Only the shared documents belong to the server. The other drafts go through
+            // the change from the copy to the original without being written.
             let mut drafts = Vec::new();
             if self.sync_after_copy.is_some() {
                 for b in &mut self.buffers {
@@ -250,8 +250,8 @@ impl Texterm {
             }
             let entered = root.is_some_and(|p| self.collaboration.is_copy(p));
             if entered && !std::mem::take(&mut self.discard_on_stop) {
-                // Primeiro esvazia o que o Yrs tem na fila. Espera a confirmação de SAVE de
-                // cada réplica aberta antes de fechar a conexão dela.
+                // First drains what Yrs has in the queue. Waits for the confirmation of
+                // SAVE of each open replica before closing its connection.
                 self.collaboration
                     .sync_buffers(&mut self.buffers, self.active, &mut self.tabstops);
                 for index in 0..self.buffers.len() {
@@ -317,8 +317,8 @@ impl Texterm {
             "Recovered {count} file{plural} from the isolated session"
         ));
         for relative in recovered.sources {
-            // Confere de novo depois de qualquer pergunta sobre texto não salvo. Nunca
-            // segue um link posto no lugar.
+            // Checks again after any question about unsaved text. Never follows a link
+            // put in the place.
             if let Ok(path) = crate::files::paths::confined_path(&root, &relative)
                 && path.is_file()
                 && self.tex_buffer_index(&path).is_none()
@@ -361,7 +361,7 @@ impl Texterm {
         ctx.request_repaint();
     }
 
-    /// Aplica o que a sessão mandou.
+    /// Applies what the session sent.
     pub(super) fn poll_session(&mut self, ctx: &Context) {
         if !self.config.has(Module::Collab) {
             self.collaboration.stop();
@@ -385,7 +385,7 @@ impl Texterm {
         if let Some(path) = file {
             self.project_request(Request::Open(path));
         }
-        // O servidor está de pé: as configurações acabaram, e a conversa tem o convite.
+        // The server is up: the settings are done, and the conversation has the invite.
         self.server_starting &= self.collaboration.running();
         if self.server_starting && self.collaboration.invite().is_some() {
             self.server_starting = false;

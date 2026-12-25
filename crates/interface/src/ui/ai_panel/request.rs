@@ -1,8 +1,9 @@
-//! O pedido em andamento de uma conversa.
+//! The request in progress of a conversation.
 //!
-//! Ideia central: o texto em volta do cursor é tirado na hora do envio e vai com o nome
-//! do arquivo e as linhas, para que a resposta possa citá-las. A resposta chega aos
-//! pedaços por um canal; parar é largar o canal. Entra: o rascunho. Sai: a resposta.
+//! The idea: the text around the cursor is taken at the moment of sending and goes with
+//! the name of the file and the lines, so that the answer can cite them. The answer
+//! arrives in pieces through a channel; to stop is to drop the channel. In: the draft.
+//! Out: the answer.
 use super::*;
 use crate::modules::Module;
 use std::{
@@ -36,8 +37,8 @@ pub(super) fn context_label(b: &DocumentBuffer, span: &Range<usize>) -> String {
 
 type Answer = Result<(Vec<String>, String), String>;
 
-// Um pedido é dono dos próprios canais. Fechar a aba, trocar de projeto, limpar ou
-// parar larga quem recebe, e nem uma resposta atrasada entra.
+// A request owns its channels. Closing the tab, changing the project, clearing or
+// stopping drops who receives, and not even a late answer enters.
 pub(super) struct Pending {
     pub user: Message,
     pub partial: String,

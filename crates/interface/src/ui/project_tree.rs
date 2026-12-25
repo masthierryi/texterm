@@ -1,9 +1,9 @@
-//! A árvore de arquivos do projeto.
+//! The tree of files of the project.
 //!
-//! Ideia central: ela mostra a lista que `Project` já tem e guarda só o que é da tela
-//! (o que está aberto, escolhido ou sendo renomeado). Toda mudança vira um `Request`,
-//! que o programa cumpre, em um projeto comum ou em uma sessão. Entra: `Project`. Sai:
-//! pedidos.
+//! The idea: it shows the list `Project` already has and keeps only what belongs to the
+//! screen (what is open, chosen or being renamed). Every change becomes a `Request`,
+//! which the program fulfills, in a common project or in a session. In: `Project`. Out:
+//! requests.
 use crate::i18n::tr;
 use crate::modules::Module;
 use crate::{
@@ -21,7 +21,7 @@ pub enum Request {
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
     Folder,
-    /// A mesma coisa feita a vários arquivos, em ordem.
+    /// The same thing done to several files, in order.
     Many(Vec<Request>),
 }
 #[derive(Default)]
@@ -30,7 +30,7 @@ pub struct Tree {
     hosting: bool,
     offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
-    /// O último arquivo clicado, e todos os escolhidos com Ctrl ou Shift.
+    /// The last clicked file, and all the ones chosen with Ctrl or Shift.
     selected: Option<PathBuf>,
     chosen: std::collections::BTreeSet<PathBuf>,
     focus: bool,
@@ -39,8 +39,8 @@ pub struct Tree {
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
-/// A pasta do Git e a lixeira: nunca são parte do projeto, mas aparecem com os arquivos
-/// ocultos. Só se lê o que está aberto, porque o Git guarda milhares.
+/// The Git folder and the trash: never part of the project, but they appear with the
+/// hidden files. Only what is open is read, because Git keeps thousands.
 #[derive(Default)]
 struct Tucked {
     entries: Vec<PathBuf>,
@@ -85,8 +85,8 @@ fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool)
         })
 }
 
-// As entradas do projeto e as exclusões guardadas estão na mesma ordem. Um arquivo que
-// falta é só mostrado, nunca alvo do editor nem do disco.
+// The entries of the project and the kept deletions are in the same order. A missing file
+// is only shown, never a target of the editor nor of the disk.
 fn tree_rows<'a>(
     entries: &'a [PathBuf],
     deleted: &'a [PathBuf],
@@ -118,8 +118,8 @@ impl Tree {
         egui::Id::new("project_tree_focus")
     }
 
-    /// A que se aplica uma ação sobre `path`: a todos os escolhidos, se ele é um deles.
-    /// Uma pasta já leva o que está dentro.
+    /// What an action on `path` applies to: all the chosen ones, if it is one of them. A
+    /// folder already takes what is inside.
     pub fn picked(&self, path: &Path) -> Vec<PathBuf> {
         if !self.chosen.contains(path) {
             return vec![path.to_owned()];
@@ -129,8 +129,8 @@ impl Tree {
         chosen.filter(|p| !is_inside(p)).cloned().collect()
     }
 
-    /// Ctrl acrescenta ou tira um arquivo; Shift leva todos desde o último clique.
-    /// `rows` são os arquivos na tela, de cima para baixo.
+    /// Ctrl adds or removes a file; Shift takes all since the last click. `rows` are the
+    /// files on the screen, from top to bottom.
     fn choose(&mut self, path: &Path, modifiers: egui::Modifiers, rows: &[&PathBuf]) {
         if modifiers.shift
             && let Some(from) = &self.selected
@@ -369,7 +369,7 @@ impl Tree {
         super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
     }
 
-    /// O menu de um arquivo na pasta do Git ou na lixeira.
+    /// The menu of a file in the Git folder or in the trash.
     fn tucked_actions(
         &mut self,
         ui: &mut Ui,
@@ -379,7 +379,7 @@ impl Tree {
         request: &mut Option<Request>,
     ) {
         super::widgets::popup_width(ui, &[tr("Put back in the project"), &s.reveal_file]);
-        // A lixeira tem uma pasta para cada exclusão.
+        // The trash has a folder for each deletion.
         let from = path.strip_prefix(root).unwrap_or(path).components();
         let is_deleted = from.count() > 2 && !path.starts_with(root.join(".git"));
         if is_deleted
@@ -400,7 +400,7 @@ impl Tree {
         selected.map_or(root, |path| path).to_owned()
     }
 
-    /// O nome do projeto com os botões ao lado.
+    /// The name of the project with the buttons beside.
     fn title(
         &mut self,
         ui: &mut Ui,
@@ -562,7 +562,7 @@ impl Tree {
         } else {
             Tucked::default()
         };
-        // As barras ficam nas bordas do painel, e não embaixo do último arquivo.
+        // The bars stay at the edges of the panel, and not below the last file.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
         scroll.show(ui, |ui| {
@@ -645,7 +645,8 @@ impl Tree {
                     ),
                     egui::Sense::click_and_drag(),
                 );
-                // O realce, as guias de recuo e a seta da pasta são do estilo.
+                // The highlight, the indentation guides and the arrow of the folder
+                // belong to the style.
                 let icon_x = super::styles::active(c).paint_tree_row(
                     ui.painter(),
                     rect,
@@ -659,7 +660,7 @@ impl Tree {
                 if !is_bare {
                     super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
                 }
-                // Uma imagem leva a marca no canto; uma palavra, antes dela.
+                // An image carries the mark in the corner; a word, before it.
                 let is_word = matches!(icons, super::styles::IconStyle::Ascii);
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);
                 if p.manual_main_tex.as_ref() == Some(path) {
@@ -700,7 +701,7 @@ impl Tree {
                     } else {
                         code.to_string()
                     };
-                    // Na borda direita do painel, sobre os nomes que chegam até lá.
+                    // At the right edge of the panel, over the names that reach there.
                     let font = egui::FontId::monospace(c.ui_font_size);
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
@@ -742,7 +743,7 @@ impl Tree {
                         self.edit = None;
                     }
                     focus.request_focus();
-                    // O menu de um dos arquivos escolhidos é sobre todos eles.
+                    // The menu of one of the chosen files is about all of them.
                     if r.clicked() || !self.chosen.contains(path) {
                         picked = Some(path);
                     }
@@ -778,7 +779,7 @@ impl Tree {
                 };
                 self.choose(path, modifiers, &rows);
             }
-            // Abaixo do último arquivo: o próprio projeto.
+            // Below the last file: the project itself.
             let rest = ui.available_rect_before_wrap();
             if !rest.is_positive() {
                 return;
@@ -928,13 +929,13 @@ fn several_files_are_chosen_and_changed_together() {
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone(), paths[4].clone()]);
-    // Fora da escolha, só o próprio arquivo.
+    // Outside the choice, only the file itself.
     assert_eq!(tree.picked(&paths[3]), [paths[3].clone()]);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone()]);
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[0], Modifiers::SHIFT, &rows);
-    // A pasta leva junto o arquivo dela.
+    // The folder takes its file along.
     assert_eq!(tree.picked(&paths[0]), [paths[0].clone(), paths[2].clone()]);
     tree.transfer(egui::Key::C, &paths[0], true, false);
     let Some(Request::Many(copies)) = tree.transfer(egui::Key::V, root.path(), true, true) else {

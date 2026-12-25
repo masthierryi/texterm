@@ -1,11 +1,11 @@
-//! Corretor ortográfico, sem rede, em várias línguas ao mesmo tempo.
+//! Spell checker, without a network, in several languages at the same time.
 //!
-//! Ideia central: usar os dicionários do Hunspell, que existem para quase toda língua,
-//! com um leitor próprio: as palavras prontas em uma tabela e as regras de sufixo
-//! aplicadas só na hora da dúvida. Uma palavra está certa se uma das línguas ligadas a
-//! aceita. Só o texto corrido é conferido: comandos, fórmulas e código ficam de fora.
+//! The idea: to use the dictionaries of Hunspell, which exist for almost every language,
+//! with a reader of our own: the ready words in a table and the suffix rules applied only
+//! in doubt. A word is right if one of the languages turned on accepts it. Only running
+//! text is checked: commands, formulas and code stay out.
 //!
-//! Entra: o texto e os dicionários. Sai: as palavras estranhas e o que propor.
+//! In: the text and the dictionaries. Out: the strange words and what to propose.
 use crate::{
     compiler::alignment::words_of,
     files::folders::config_dir,
@@ -22,7 +22,7 @@ use std::{
     sync::Mutex,
 };
 
-/// Os idiomas que podem ser baixados: código, nome e de onde vêm.
+/// The languages that can be downloaded: code, name and where they come from.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("pt", "Português (Brasil)"),
     ("pt-PT", "Português (Portugal)"),
@@ -38,21 +38,21 @@ pub fn folder() -> PathBuf {
     config_dir().join("dictionaries")
 }
 
-/// Finais de palavra, ou começos, que uma entrada do dicionário aceita.
+/// Word endings, or beginnings, that an entry of the dictionary accepts.
 struct Rule {
     flag: u32,
     is_suffix: bool,
-    /// Pode se juntar com um da outra ponta da palavra.
+    /// May join one of the other end of the word.
     crosses: bool,
     strip: String,
     add: String,
     condition: Vec<(bool, String)>,
-    /// As marcas que a palavra tem depois de isto ser acrescentado.
+    /// The marks the word has after this is added.
     next: Vec<u32>,
 }
 
 impl Rule {
-    /// A palavra sem este final ou começo.
+    /// The word without this ending or beginning.
     fn undo(&self, word: &str) -> Option<String> {
         let stem = if self.is_suffix {
             format!("{}{}", word.strip_suffix(self.add.as_str())?, self.strip)
@@ -77,10 +77,10 @@ impl Rule {
 pub struct Dictionary {
     words: HashMap<Box<str>, Box<[u32]>>,
     rules: Vec<Rule>,
-    /// As regras pela última letra que acrescentam, ou pela primeira nos começos.
+    /// The rules by the last letter they add, or by the first in the beginnings.
     suffixes: HashMap<Option<char>, Vec<usize>>,
     prefixes: HashMap<Option<char>, Vec<usize>>,
-    /// Erros comuns e o que se queria.
+    /// Common mistakes and what was meant.
     replacements: Vec<(String, String)>,
     letters: Vec<char>,
     needs_affix: Option<u32>,
@@ -133,7 +133,7 @@ fn condition(text: &str) -> Vec<(bool, String)> {
 impl Dictionary {
     pub fn load(path: &Path) -> io::Result<Self> {
         let rules = std::fs::read(path.with_extension("aff"))?;
-        // Os dicionários antigos estão em Latin-1.
+        // The old dictionaries are in Latin-1.
         let is_latin =
             String::from_utf8_lossy(&rules[..rules.len().min(4096)]).contains("ISO8859-1");
         let decode = |bytes: Vec<u8>| {
@@ -243,7 +243,7 @@ impl Dictionary {
         with_letter.chain(empty).map(|i| &self.rules[*i])
     }
 
-    /// Exatamente esta grafia, com as maiúsculas.
+    /// Exactly this spelling, with the upper case.
     fn has(&self, word: &str) -> bool {
         if let Some(flags) = self.words.get(word) {
             let has = |flag: Option<u32>| flag.is_some_and(|f| flags.contains(&f));
@@ -268,7 +268,7 @@ impl Dictionary {
             if accepts(&stem, &[suffix.flag]) {
                 return true;
             }
-            // Dois finais, um depois do outro.
+            // Two endings, one after the other.
             for inner in self.rules_for(&self.suffixes, last(&stem)) {
                 if inner.next.contains(&suffix.flag)
                     && inner
@@ -305,7 +305,7 @@ impl Dictionary {
             return true;
         }
         let lower = word.to_lowercase();
-        // `casa` permite `Casa` e `CASA`, mas `Brasil` não permite `brasil`.
+        // `casa` allows `Casa` and `CASA`, but `Brasil` does not allow `brasil`.
         lower != word && {
             let mut letters = lower.chars();
             let title: String = letters
@@ -320,16 +320,16 @@ impl Dictionary {
 #[derive(Default)]
 pub struct Speller {
     dictionaries: Vec<Dictionary>,
-    /// O primeiro idioma escolhido: onde uma palavra nova é gravada.
+    /// The first chosen language: where a new word is written.
     language: String,
-    /// Um idioma escolhido ainda não tem dicionário.
+    /// A chosen language still has no dictionary.
     lacks_language: bool,
     personal: Mutex<HashSet<String>>,
     checked: Mutex<HashMap<String, bool>>,
 }
 
 impl Speller {
-    /// Carrega os dicionários instalados entre estes idiomas.
+    /// Loads the installed dictionaries among these languages.
     pub fn load(languages: &[String]) -> io::Result<Self> {
         let mut speller = Self::default();
         for language in languages {
@@ -340,7 +340,7 @@ impl Speller {
             }
         }
         speller.language = languages.first().map_or("en", String::as_str).to_owned();
-        // Um erro de digitação no arquivo não desliga o corretor.
+        // A typing mistake in the file does not turn the spell checker off.
         if let Ok(words) = personal::words(&personal::open(&speller.language)?) {
             speller.personal = Mutex::new(words);
         }
@@ -363,14 +363,14 @@ impl Speller {
         known
     }
 
-    /// Acrescenta uma palavra ao dicionário da pessoa.
+    /// Adds a word to the dictionary of the person.
     pub fn learn(&self, word: &str) -> io::Result<()> {
         self.personal.lock().unwrap().insert(word.to_owned());
         self.checked.lock().unwrap().clear();
         personal::learn(&self.language, word)
     }
 
-    /// Até sete correções, a mais provável primeiro.
+    /// Up to seven corrections, the most likely first.
     pub fn suggest(&self, word: &str) -> Vec<String> {
         const ACCENTS: &[&str] = &[
             "aáàãâäå",
@@ -407,7 +407,7 @@ impl Speller {
                 .find(|set| set.contains(c))
                 .map_or("", |set| *set)
         };
-        // Acentos que faltam ou sobram vêm primeiro: `acao` é `ação`.
+        // Missing or extra accents come first: `acao` is `ação`.
         for i in 0..letters.len() {
             for a in accents(letters[i]).chars() {
                 keep(with(i, a).into_iter().collect());
@@ -467,7 +467,7 @@ impl Speller {
                     .unwrap_or_default();
             }
         }
-        // As mesmas letras sem acento: com certeza a mesma palavra.
+        // The same letters without accents: certainly the same word.
         found.sort_by_key(|candidate| fold(candidate) != fold(word));
         found
     }
@@ -476,12 +476,12 @@ impl Speller {
         self.dictionaries.iter().any(|d| d.knows(word))
     }
 
-    /// As palavras erradas de um documento, em caracteres.
+    /// The wrong words of a document, in characters.
     pub fn check(&self, text: &str, format: Format) -> Vec<Range<usize>> {
         let mut wrong = self.unknown_words(text, format);
         if self.lacks_language {
-            // Uma linha em que um terço das palavras é desconhecido não está errada:
-            // está no idioma cujo dicionário falta.
+            // A line in which a third of the words is unknown is not wrong: it is in the
+            // language whose dictionary is missing.
             let mut start = 0;
             for line in text.split_inclusive('\n') {
                 let end = start + line.chars().count();
@@ -511,7 +511,7 @@ impl Speller {
             {
                 continue;
             }
-            // `don't` é uma palavra só; em `l'eau`, só a segunda parte é conferida.
+            // `don't` is a single word; in `l'eau`, only the second part is checked.
             let with_next = is_quote(range.end)
                 .then(|| words.get(i + 1))
                 .flatten()
@@ -538,8 +538,8 @@ impl Speller {
     }
 }
 
-/// Os caracteres do texto e, neles, as palavras que são prosa: nem fórmula, nem
-/// código, nem `width=`, `user@site`, `a/b.tex` ou `x_1`.
+/// The characters of the text and, in them, the words that are prose: neither formula,
+/// nor code, nor `width=`, `user@site`, `a/b.tex` or `x_1`.
 pub fn prose(text: &str, format: Format) -> (Vec<char>, Vec<Range<usize>>) {
     let chars: Vec<char> = text.chars().collect();
     let skipped = match format {
@@ -565,7 +565,7 @@ pub fn prose(text: &str, format: Format) -> (Vec<char>, Vec<Range<usize>>) {
     (chars, words)
 }
 
-/// A palavra que um pedaço do código imprime, com os acentos.
+/// The word a piece of code prints, with the accents.
 pub fn decode(chars: &[char]) -> String {
     let mut text = String::new();
     let mut i = 0;
@@ -583,7 +583,7 @@ pub fn decode(chars: &[char]) -> String {
     text
 }
 
-/// A matemática, o código e o preâmbulo, em ordem.
+/// The mathematics, the code and the preamble, in order.
 fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let starts_with = |at: usize, text: &str| {
         text.chars()
@@ -637,7 +637,7 @@ fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
             close.chars().count()
         };
         while i < chars.len() && !starts_with(i, &close) {
-            // `\$` não fecha, e um `$` aberto termina com o parágrafo.
+            // `\$` does not close, and an open `$` ends with the paragraph.
             if chars[i] == '\\' && close.starts_with('$') {
                 i += 1;
             } else if close == "$" && starts_with(i, "\n\n") {
@@ -651,7 +651,7 @@ fn unchecked_ranges(chars: &[char]) -> Vec<Range<usize>> {
     ranges
 }
 
-/// O `.dic` de um idioma: o da pessoa, ou um que o sistema tem.
+/// The `.dic` of a language: the one of the person, or one the system has.
 pub fn installed(language: &str) -> Option<PathBuf> {
     let own = folder().join(format!("{language}.dic"));
     let names: &[&str] = match language {
@@ -721,7 +721,7 @@ mod tests {
             .collect();
         assert_eq!(wrong, ["eror", "casaz"]);
         let found = |text, format| speller().check(text, format).len();
-        // Um `%` só é comentário no LaTeX.
+        // A `%` is only a comment in LaTeX.
         assert_eq!(found("10% casaz `eror`", Format::Markdown), 1);
         assert_eq!(found("#set eror(casaz: 1)\ncasas casaz", Format::Typst), 1);
         let labels = "$ x $ <eror:casaz>\nação 🙂 @eror:casaz: casas @casaz";
@@ -740,7 +740,7 @@ mod tests {
         assert!(speller.check(text, Format::Latex).len() > 4);
     }
 
-    /// `TEXTERM_DICTIONARIES` é uma pasta com `pt.dic` e `en.dic`.
+    /// `TEXTERM_DICTIONARIES` is a folder with `pt.dic` and `en.dic`.
     #[test]
     #[ignore = "Requires the Portuguese and English dictionaries"]
     fn real_dictionaries_know_common_words() {

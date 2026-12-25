@@ -1,13 +1,13 @@
-//! Lê os arquivos de tema do Zed (https://zed.dev/schema/themes/v0.2.0.json).
+//! Reads the theme files of Zed (https://zed.dev/schema/themes/v0.2.0.json).
 //!
-//! Ideia central: há centenas deles prontos, e o formato é público; traduzem-se só as
-//! chaves que a nossa `Palette` tem. Entra: o JSON. Sai: um tema por variante.
+//! The idea: there are hundreds of them ready, and the format is public; only the keys
+//! our `Palette` has are translated. In: the JSON. Out: one theme for each variant.
 use super::{C, Palette, color};
 use serde_json::Value;
 use std::{path::Path, sync::OnceLock};
 
-/// De `assets/themes` do Zed, só com as cores que o texterm usa. MIT; as licenças estão
-/// ao lado dos arquivos.
+/// From `assets/themes` of Zed, with only the colors texterm uses. MIT; the licenses are
+/// beside the files.
 const SHIPPED: [&str; 3] = [
     include_str!("../../data/themes/one.json"),
     include_str!("../../data/themes/ayu.json"),
@@ -27,7 +27,7 @@ pub fn shipped() -> Vec<(String, Palette)> {
         .clone()
 }
 
-/// Os temas de cada `.json` de uma pasta. Um arquivo com defeito é pulado.
+/// The themes of each `.json` of a folder. A faulty file is skipped.
 pub fn installed(folder: &Path) -> Vec<(String, Palette)> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return vec![];
@@ -60,8 +60,8 @@ pub fn parse(text: &str) -> Vec<(String, Palette)> {
         .collect()
 }
 
-/// `text` sem comentários e sem vírgula antes de um colchete que fecha: o Zed aceita os
-/// dois, e o JSON não.
+/// `text` without comments and without a comma before a closing bracket: Zed accepts
+/// both, and JSON does not.
 fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -105,7 +105,8 @@ fn plain_json(text: &str) -> String {
 
 fn read(style: &Value, is_dark: bool) -> Palette {
     let parse = |value: &Value| value.as_str().and_then(|text| color(text).ok());
-    // A primeira cor que o tema tem. As transparentes são postas sobre a do editor.
+    // The first color the theme has. The transparent ones are put over the one of the
+    // editor.
     let over = |back: C, names: &[&str]| {
         let found = names
             .iter()

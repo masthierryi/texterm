@@ -1,13 +1,13 @@
-//! O que não pode aparecer em um texto que a pessoa vai copiar e mandar.
+//! What cannot appear in a text the person is going to copy and send.
 //!
-//! Um registro do compilador ou uma mensagem de erro é o que se cola ao pedir
-//! ajuda, e leva junto o nome da pessoa (na pasta dela) e, às vezes, uma chave.
-//! Ideia central: uma função só, aplicada onde o texto aparece e não onde ele
-//! nasce, para que um erro novo já saia limpo. O texto original continua
-//! intacto para quem precisa dele, como o leitor do registro.
+//! A compiler log or an error message is what people paste to ask for help, and it takes
+//! along the name of the person (in the folder) and, at times, a key. The idea: a single
+//! function, applied where the text appears and not where it is born, so that a new error
+//! comes out clean already. The original text stays intact for who needs it, as the
+//! reader of the log.
 //!
-//! Entra: um texto qualquer. Sai: o mesmo, com `~` no lugar da pasta e
-//! `[REDACTED]` no de chaves, senhas, convites e endereços de rede.
+//! In: any text. Out: the same, with `~` in the place of the folder and `[REDACTED]` in
+//! the place of keys, passwords, invites and network addresses.
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -19,7 +19,7 @@ pub fn redact(text: &str) -> String {
 }
 
 fn without_home(text: &str, home: &str) -> String {
-    // Também as outras formas dela, como os nomes curtos do Windows.
+    // Also its other forms, such as the short names of Windows.
     static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:\b[a-z]:)?[\\/](?:users|home)[\\/][^\\/\s"'()]+"#).unwrap()
     });
@@ -33,16 +33,16 @@ fn without_home(text: &str, home: &str) -> String {
 }
 
 fn without_secrets(text: &str) -> String {
-    // Cada regra guarda no grupo 1, e no `end`, o que pode ficar.
+    // Each rule keeps in group 1, and in `end`, what may stay.
     static RULES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
             r"(?i)()\bauthorization\b[^\r\n]*",
             r"(?i)(\bbearer\s+)\S+",
-            // O usuário e a senha de um endereço: https://ana:senha@servidor
+            // The user and password of an address: https://ana:password@server
             r"(\b[a-z][a-z0-9+.-]*://)[^\s/@]+(?<end>@)",
-            // O convite de uma sessão: servidor:porta/projeto#segredo
+            // The invite of a session: server:port/project#secret
             r"(\S+:\d+/[^\s#]*#)\S+",
-            // As chaves de quem as escreve com um começo próprio.
+            // The keys of who writes them with a beginning of their own.
             r"()\b(?:sk|pk|rk|gsk|xai|ghp|gho|ghu|ghs|ghr|github_pat|glpat|hf)[-_][A-Za-z0-9_-]{12,}",
             r"()\bAIza[A-Za-z0-9_-]{20,}",
             r#"(?i)(\b(?:api[_-]?key|token|password|passwd|senha|secret)["']?\s*[=:]\s*["']?)[^\s"'&,;]+"#,
@@ -51,8 +51,8 @@ fn without_secrets(text: &str) -> String {
         .map(|rule| Regex::new(rule).unwrap())
         .collect()
     });
-    // Um endereço de rede, reconhecido pela porta ou pelo `//` antes dele: sem
-    // isso a versão 1.2.3.4 de um pacote também seria um.
+    // A network address, recognized by the port or by the `//` before it: without this
+    // the version 1.2.3.4 of a package would be one too.
     static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(//)?(\b(?:\d{1,3}\.){3}\d{1,3}\b|\[[0-9a-f:]{3,}\])(:\d+)?").unwrap()
     });

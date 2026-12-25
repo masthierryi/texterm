@@ -1,12 +1,12 @@
-//! Tudo o que grava no disco passa por aqui.
+//! Everything that writes to the disk goes through here.
 //!
-//! Ideia central: nunca se escreve por cima. O texto novo vai para um arquivo ao
-//! lado, é levado ao disco e só então toma o nome do antigo, em uma operação que o
-//! sistema faz inteira ou não faz: uma queda de energia deixa um ou outro. Ao salvar
-//! um documento, confere-se antes se quem está lá ainda é quem foi lido.
+//! The idea: nothing is ever written over. The new text goes to a file beside, is taken
+//! to the disk and only then takes the name of the old one, in an operation the system
+//! does whole or does not do: a power cut leaves one or the other. When saving a
+//! document, it first checks that who is there is still who was read.
 //!
-//! Entra: um caminho e quem escreve nele. Sai: o arquivo trocado, ou um erro com o
-//! antigo no lugar.
+//! In: a path and who writes to it. Out: the file replaced, or an error with the old one
+//! in place.
 pub mod folders;
 pub mod paths;
 pub mod schema;
@@ -20,10 +20,10 @@ use std::{
 
 use paths::confined_path;
 
-/// O `write_file` dos dados do programa, nas pastas de configuração, cache e
-/// recuperação: cria antes as pastas que faltam, porque uma instalação nova não tem
-/// nenhuma (`os error 3`). Os documentos da pessoa usam `write_file`, que nunca cria
-/// pasta.
+/// The `write_file` of the data of the program, in the folders of settings, cache and
+/// recovery: first creates the folders that are missing, because a new installation has
+/// none (`os error 3`). The documents of the person use `write_file`, which never creates
+/// a folder.
 pub fn write_data_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -44,8 +44,8 @@ pub fn write_file(
     Ok(())
 }
 
-/// Grava um temporário ao lado de `path`, pronto para tomar o lugar dele. Mantém as
-/// permissões do arquivo que troca; um novo é só da pessoa.
+/// Writes a temporary file beside `path`, ready to take its place. Keeps the permissions
+/// of the file it replaces; a new one belongs only to the person.
 pub fn stage_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -53,7 +53,7 @@ pub fn stage_file(
     stage(path, 0o600, write)
 }
 
-/// O documento da pessoa prestes a ser salvo, ao lado do arquivo real.
+/// The document of the person about to be saved, beside the real file.
 pub struct StagedDocument {
     temporary: tempfile::NamedTempFile,
     target: PathBuf,
@@ -68,8 +68,8 @@ impl StagedDocument {
     }
 }
 
-/// Salva através de um link simbólico em vez de trocá-lo, e dá as permissões de costume
-/// a um arquivo novo.
+/// Saves through a symbolic link instead of replacing it, and gives the usual permissions
+/// to a new file.
 pub fn stage_document(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -128,8 +128,8 @@ fn file_hash(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-/// O resumo dos bytes exatos com que se fez a comparação. Não existir é diferente de
-/// estar vazio.
+/// The digest of the exact bytes the comparison was made with. Not existing is different
+/// from being empty.
 #[derive(Clone, PartialEq)]
 pub struct DiskRevision {
     root: PathBuf,
@@ -152,8 +152,8 @@ impl DiskRevision {
     }
 }
 
-/// Confere o arquivo que saiu do lugar de fato, inclusive se mudou depois da última
-/// leitura. Nunca troca o arquivo novo de outro programa, nem ao desfazer.
+/// Checks the file that actually left the place, also if it changed after the last read.
+/// Never replaces the new file of another program, not even when undoing.
 pub fn publish_checked(
     path: &Path,
     temp: Option<tempfile::NamedTempFile>,

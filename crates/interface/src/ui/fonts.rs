@@ -1,18 +1,18 @@
-//! As fontes: as que vêm com o programa e as do sistema.
+//! The fonts: the ones that come with the program and the ones of the system.
 //!
-//! Ideia central: ler as fontes do sistema leva tempo, e isso começa junto com o
-//! programa, em outra linha de execução; a janela abre com as embutidas. Uma família que
-//! não existe cai na embutida, sem aviso. Entra: os nomes escolhidos. Sai: as fontes
-//! registradas no egui.
+//! The idea: reading the fonts of the system takes time, and that starts together with
+//! the program, on another thread; the window opens with the built-in ones. A family that
+//! does not exist falls back to the built-in one, without a notice. In: the chosen names.
+//! Out: the fonts registered in egui.
 use egui::{Context, FontFamily, FontId};
 
-/// A letra da interface: a média entre a Inter e a Inter Display, feita pelo
-/// fea (`tools/fonte_tela.py`) para uma tela densa em corpo 13.
+/// The letter of the interface: the average between Inter and Inter Display, made by fea
+/// (`tools/fonte_tela.py`) for a dense screen at size 13.
 pub const SCREEN: &str = "Tela";
 pub const PIXEL: &str = "Pixelify Sans";
 pub const ROUND: &str = "Nunito";
-/// As fontes que vêm no programa, para ele ser igual em toda máquina. Todas têm
-/// a licença SIL OFL, guardada ao lado dos arquivos.
+/// The fonts that come in the program, so that it is equal on every machine. All of them
+/// have the SIL OFL license, kept beside the files.
 const SHIPPED: [(&str, &[u8]); 4] = [
     (SCREEN, include_bytes!("../../data/fonts/Tela-Normal.otf")),
     (
@@ -28,8 +28,8 @@ const SHIPPED: [(&str, &[u8]); 4] = [
         include_bytes!("../../data/fonts/JetBrainsMono-Regular.ttf"),
     ),
 ];
-/// Os outros pesos da letra da interface. As outras fontes têm um peso só, e
-/// então estes nomes levam a ela mesma.
+/// The other weights of the letter of the interface. The other fonts have a single
+/// weight, and then these names lead to it.
 const WEIGHTS: [(&str, &[u8]); 2] = [
     (MEDIUM, include_bytes!("../../data/fonts/Tela-Media.otf")),
     (STRONG, include_bytes!("../../data/fonts/Tela-Forte.otf")),
@@ -37,11 +37,11 @@ const WEIGHTS: [(&str, &[u8]); 2] = [
 const MEDIUM: &str = "ui_medium";
 const STRONG: &str = "ui_strong";
 
-/// A letra de botões e do item escolhido.
+/// The letter of buttons and of the chosen item.
 pub fn medium(ctx: &Context, size: f32) -> FontId {
     weight(ctx, MEDIUM, size)
 }
-/// A letra dos títulos.
+/// The letter of the titles.
 pub fn strong(ctx: &Context, size: f32) -> FontId {
     weight(ctx, STRONG, size)
 }
@@ -61,7 +61,7 @@ fn family(
     family_or(definitions, database, family, FontFamily::Monospace)
 }
 
-/// Registra a `family` instalada, ou devolve `fallback` quando ela não existe.
+/// Registers the installed `family`, or gives back `fallback` when it does not exist.
 fn family_or(
     definitions: &mut egui::FontDefinitions,
     database: &fontdb::Database,
@@ -118,7 +118,7 @@ fn register_cheatsheet(defs: &mut egui::FontDefinitions) {
 }
 
 fn database() -> &'static fontdb::Database {
-    // Percorrer as pastas de fontes é lento; faz-se uma vez por processo.
+    // Going through the font folders is slow; it is done once for each process.
     static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -127,12 +127,12 @@ fn database() -> &'static fontdb::Database {
     })
 }
 
-/// Começa a leitura cedo, para ter acabado quando a janela precisar de uma fonte.
+/// Starts the reading early, to have finished when the window needs a font.
 pub fn scan_in_background() {
     std::thread::spawn(database);
 }
 
-/// Os nomes das famílias instaladas, em ordem e sem repetição.
+/// The names of the installed families, in order and without repetition.
 pub fn families() -> Vec<String> {
     let mut names: Vec<String> = database()
         .faces()
@@ -144,8 +144,8 @@ pub fn families() -> Vec<String> {
     names
 }
 
-/// Uma família que desenha `name` na própria letra, ou `None` até ela ser registrada no
-/// começo do próximo quadro.
+/// A family that draws `name` in its own letter, or `None` until it is registered at the
+/// beginning of the next frame.
 pub fn preview(ctx: &Context, name: &str) -> Option<FontFamily> {
     let key = format!("preview:{name}");
     let named = FontFamily::Name(key.as_str().into());

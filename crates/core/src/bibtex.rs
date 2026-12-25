@@ -1,11 +1,11 @@
-//! Lê, arruma e compara entradas de BibTeX.
+//! Reads, tidies and compares BibTeX entries.
 //!
-//! Ideia central: uma `Entry` é o tipo, a chave e os campos na ordem em que vieram,
-//! com o texto de cada campo intacto; o LaTeX dentro dele não é interpretado, só
-//! tirado na hora de comparar títulos. Duas entradas são a mesma obra pelo DOI ou,
-//! sem ele, pelo título sem acento nem pontuação.
+//! The idea: an `Entry` is the type, the key and the fields in the order they came, with
+//! the text of each field untouched; the LaTeX inside is not interpreted, only removed
+//! when titles are compared. Two entries are the same work by the DOI or, without one, by
+//! the title without accents or punctuation.
 //!
-//! Entra: o texto de um `.bib`. Sai: entradas, ou o mesmo arquivo alinhado.
+//! In: the text of a `.bib`. Out: entries, or the same file aligned.
 use crate::symbols::fold;
 use std::ops::Range;
 
@@ -13,11 +13,11 @@ use std::ops::Range;
 pub struct Entry {
     pub kind: String,
     pub key: String,
-    /// O nome em minúsculas e o valor sem as chaves ou aspas de fora.
+    /// The name in lower case and the value without the outer braces or quotes.
     pub fields: Vec<(String, String)>,
-    /// Os bytes da entrada inteira no texto de onde foi lida.
+    /// The bytes of the whole entry in the text it was read from.
     pub span: Range<usize>,
-    /// Valores emendados, como `jan # "~1"`, precisam voltar como eram.
+    /// Joined values, such as `jan # "~1"`, have to come back as they were.
     raw: Vec<String>,
 }
 
@@ -42,7 +42,7 @@ impl Entry {
         found.map_or("", |(_, value)| value)
     }
 
-    /// `Souza, Costa (2024). Marés`: uma linha para reconhecer a entrada.
+    /// `Souza, Costa (2024). Marés`: one line to recognize the entry.
     pub fn summary(&self) -> String {
         let people = [self.field("author"), self.field("editor")];
         let people = people.into_iter().find(|p| !p.is_empty()).unwrap_or("");
@@ -67,7 +67,7 @@ impl Entry {
         }
     }
 
-    /// Os campos na ordem de costume, um por linha, alinhados.
+    /// The fields in the usual order, one per line, aligned.
     pub fn format(&self) -> String {
         const ORDER: &[&str] = &[
             "author",
@@ -134,7 +134,7 @@ impl Entry {
         wanted.iter().filter(is_empty).map(first).collect()
     }
 
-    /// A mesma obra, ainda que as chaves sejam outras.
+    /// The same work, even if the keys differ.
     pub fn is_same_work(&self, other: &Self) -> bool {
         let doi = |e: &Self| {
             fold(e.field("doi"))
@@ -164,7 +164,7 @@ fn last_name(person: &str) -> String {
     }
 }
 
-/// `souza2024mares`: autor, ano e a primeira palavra longa do título.
+/// `souza2024mares`: author, year and the first long word of the title.
 pub fn suggest_key(authors: &str, year: &str, title: &str) -> String {
     let word = |text: &str| -> String {
         fold(text)
@@ -187,7 +187,7 @@ pub fn suggest_key(authors: &str, year: &str, title: &str) -> String {
     }
 }
 
-/// O texto sem chaves e com os acentos decodificados.
+/// The text without braces and with the accents decoded.
 pub fn plain(value: &str) -> String {
     let chars: Vec<char> = value.chars().collect();
     let mut text = String::new();
@@ -208,7 +208,7 @@ pub fn plain(value: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// O fim do valor que começa em `at`, logo antes da `,` ou da chave que fecha.
+/// The end of the value that starts at `at`, right before the `,` or the closing brace.
 fn value_end(bytes: &[u8], mut at: usize) -> Option<usize> {
     let (mut depth, mut quoted) = (0usize, false);
     while let Some(byte) = bytes.get(at) {
@@ -225,7 +225,7 @@ fn value_end(bytes: &[u8], mut at: usize) -> Option<usize> {
     None
 }
 
-/// Toda entrada completa. `@comment`, `@string` e `@preamble` ficam de fora.
+/// Every complete entry. `@comment`, `@string` and `@preamble` stay out.
 pub fn parse(text: &str) -> Vec<Entry> {
     let bytes = text.as_bytes();
     let mut entries = Vec::new();
@@ -286,7 +286,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
     entries
 }
 
-/// Arruma as entradas e não toca no que há entre elas.
+/// Tidies the entries and does not touch what is between them.
 pub fn format(text: &str) -> String {
     let mut result = String::new();
     let mut last = 0;

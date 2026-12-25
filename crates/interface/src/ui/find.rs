@@ -1,8 +1,9 @@
-//! A barra de procurar e trocar, acima do texto.
+//! The bar of find and replace, above the text.
 //!
-//! Ideia central: as ocorrências são achadas uma vez por texto e por busca e ficam em
-//! uma lista; andar entre elas e pintar as visíveis é ler a lista. Trocar todas é uma
-//! edição só. Entra: o que se procura, com ou sem expressão regular. Sai: a seleção.
+//! The idea: the occurrences are found once for each text and each search and stay in a
+//! list; walking between them and painting the visible ones is reading the list.
+//! Replacing all is a single edit. In: what is searched, with or without a regular
+//! expression. Out: the selection.
 use super::widgets;
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use egui::{Id, Key, Modifiers, Ui};
@@ -14,12 +15,12 @@ pub struct Find {
     replacement: String,
     focused: bool,
     starts_replacing: bool,
-    /// Todos os lugares em que o texto foi achado, em caracteres.
+    /// All the places where the text was found, in characters.
     matches: Vec<Range<usize>>,
     searched: Option<(ropey::Rope, String)>,
 }
 
-/// Minúsculas também acham maiúsculas. Uma maiúscula torna a busca exata.
+/// Lower case also finds upper case. An upper case letter makes the search exact.
 fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
     let is_exact = query.chars().any(char::is_uppercase);
     let fold = |c: char| match is_exact {
@@ -42,7 +43,7 @@ fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
 }
 
 impl Find {
-    /// Anda para o próximo lugar sem abrir a barra.
+    /// Walks to the next place without opening the bar.
     pub fn step(&mut self, b: &mut DocumentBuffer, back: bool) -> bool {
         self.search(b);
         let from = if back {
@@ -57,7 +58,7 @@ impl Find {
         &self.query
     }
 
-    /// Continua uma busca que já tinha sido fechada.
+    /// Goes on with a search that had already been closed.
     pub fn again(query: &str) -> Self {
         Self {
             query: query.into(),
@@ -65,13 +66,13 @@ impl Find {
         }
     }
 
-    /// Põe o cursor no campo de troca, quando já há o que procurar.
+    /// Puts the cursor in the replace field, when there is already something to search.
     pub fn replacing(mut self) -> Self {
         self.starts_replacing = !self.query.is_empty();
         self
     }
 
-    /// Começa com o que está selecionado, quando é parte de uma linha.
+    /// Starts with what is selected, when it is part of a line.
     pub fn open(buffer: &DocumentBuffer) -> Self {
         let selected = buffer.rope().slice(buffer.selected()).to_string();
         let is_short = selected.chars().count() < 200 && !selected.contains('\n');
@@ -88,7 +89,7 @@ impl Find {
         })
     }
 
-    /// Os lugares dentro de um trecho, para serem pintados.
+    /// The places inside a stretch, to be painted.
     pub fn matches_in(&self, window: Range<usize>) -> &[Range<usize>] {
         let first = self.matches.partition_point(|m| m.end <= window.start);
         let last = self.matches.partition_point(|m| m.start < window.end);
@@ -106,7 +107,7 @@ impl Find {
         }
     }
 
-    /// Seleciona o próximo lugar a partir de uma posição, dando a volta no fim.
+    /// Selects the next place from a position on, going around at the end.
     fn go(&self, b: &mut DocumentBuffer, from: usize, back: bool) -> bool {
         let next = if back {
             self.matches.iter().rev().find(|m| m.end <= from)
@@ -194,7 +195,7 @@ impl Find {
                     self.search(b);
                 }
                 let from = if previous || query.changed() {
-                    // Enquanto se digita, a busca fica onde começou.
+                    // While typing, the search stays where it started.
                     b.selected().start
                 } else {
                     b.selected().end

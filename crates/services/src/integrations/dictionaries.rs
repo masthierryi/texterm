@@ -1,10 +1,10 @@
-//! Baixa os dicionários de ortografia.
+//! Downloads the spelling dictionaries.
 //!
-//! Eles não vêm com o programa: cada um tem a sua licença, que fica gravada ao
-//! lado. Ideia central: três arquivos por idioma, e a lista de palavras por
-//! último, porque é ela que diz que o dicionário existe; um pedido cortado no
-//! meio não deixa um dicionário pela metade. Entra: o idioma. Sai: os arquivos
-//! na pasta do corretor e, na tela, o estado do pedido.
+//! They do not come with the program: each has its own license, which is written beside
+//! it. The idea: three files for each language, and the word list last, because it is
+//! what says that the dictionary exists; a request cut in the middle does not leave half
+//! a dictionary. In: the language. Out: the files in the folder of the spell checker and,
+//! on the screen, the state of the request.
 use crate::{integrations::background, spelling::folder};
 use std::{
     collections::HashMap,
@@ -14,7 +14,7 @@ use std::{
 };
 
 const SOURCE: &str = "https://raw.githubusercontent.com/wooorm/dictionaries/main/dictionaries";
-/// Maior que qualquer um deles.
+/// Larger than any of them.
 const LIMIT: u64 = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -48,7 +48,7 @@ pub fn download(ctx: &egui::Context, language: &str) {
     });
 }
 
-/// Baixa e espera; a janela faz isto em outra linha de execução.
+/// Downloads and waits; the window does this on another thread.
 pub fn install(language: &str) -> Result<(), String> {
     fetch(SOURCE, language)
 }
@@ -59,8 +59,7 @@ fn fetch(source: &str, language: &str) -> Result<(), String> {
         .timeout(Duration::from_secs(120))
         .build();
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
-    // A lista de palavras vai por último: é ela que faz o dicionário contar como
-    // instalado.
+    // The word list goes last: it is what makes the dictionary count as installed.
     for (remote, local) in [
         ("license", "license"),
         ("index.aff", "aff"),

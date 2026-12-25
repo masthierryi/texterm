@@ -1,17 +1,17 @@
-//! Onde cada painel fica e o que as teclas F1 a F4 escondem.
+//! Where each panel stays and what the keys F1 to F4 hide.
 //!
-//! Ideia central: uma lista só, da borda da janela para o meio, diz a ordem e
-//! o lado de cada painel que se move. O editor ocupa o que sobra. No
-//! `config.toml` ela é `panels = ["tree:left", "chat:auto", …]`.
+//! The idea: a single list, from the edge of the window to the middle, says the order and
+//! the side of each panel that moves. The editor takes what is left. In `config.toml` it
+//! is `panels = ["tree:left", "chat:auto", …]`.
 //!
-//! `auto` é para os painéis do miolo. Conta-se o total de painéis acordados,
-//! com o editor: se for par, o painel vai para a direita; se for ímpar, vai
-//! para o lado com menos painéis, e no empate para a direita. Conta os
-//! acordados, e não os abertos, para que abrir um painel não mude outro de lado.
+//! `auto` is for the panels of the core. The total of awake panels is counted, with the
+//! editor: if even, the panel goes to the right; if odd, to the side with fewer panels,
+//! and on a tie to the right. It counts the awake ones, and not the open ones, so that
+//! opening a panel does not move another to the other side.
 //!
-//! F1 a F4 seguem `hjkl` do Vim: esquerda, baixo, cima, direita. Cada tecla
-//! pode esconder um lado inteiro ou um painel só (`Hide`). Um lado inteiro
-//! nunca leva o PDF nem a faixa de prévia: sobram eles e o editor.
+//! F1 to F4 follow the `hjkl` of Vim: left, down, up, right. Each key may hide a whole
+//! side or a single panel (`Hide`). A whole side never takes the PDF nor the preview
+//! strip: they and the editor are what is left.
 use crate::modules::{Module, Modules};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
@@ -45,7 +45,7 @@ const SIDES: [(Side, &str); 4] = [
     (Side::Right, "right"),
 ];
 
-/// O nome no arquivo e o lugar de fábrica; `None` é `auto`.
+/// The name in the file and the factory place; `None` is `auto`.
 const PANELS: [(Panel, &str, Option<Side>); 10] = [
     (Panel::Tree, "tree", Some(Side::Left)),
     (Panel::Chat, "chat", None),
@@ -61,7 +61,7 @@ const PANELS: [(Panel, &str, Option<Side>); 10] = [
 pub const MOVABLE: usize = 6;
 
 impl Panel {
-    /// O módulo sem o qual o painel não existe.
+    /// The module without which the panel does not exist.
     fn module(self) -> Option<Module> {
         match self {
             Self::Chat => Some(Module::Ai),
@@ -99,13 +99,13 @@ impl Side {
             Self::Right => "Right",
         }
     }
-    /// Acima ou abaixo do texto, e não ao lado.
+    /// Above or below the text, and not beside it.
     pub fn is_row(self) -> bool {
         matches!(self, Self::Top | Self::Bottom)
     }
 }
 
-/// Os painéis que se movem, da borda para o meio, e o lado de cada um.
+/// The panels that move, from the edge to the middle, and the side of each.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Places(pub Vec<(Panel, Option<Side>)>);
 
@@ -121,12 +121,12 @@ impl Default for Places {
 }
 
 impl Places {
-    /// Cada painel acordado com o seu lado, na ordem em que são postos.
+    /// Each awake panel with its side, in the order they are placed.
     pub fn sides(&self, modules: Modules) -> Vec<(Panel, Side)> {
         let awake = || self.0.iter().filter(|(panel, _)| panel.is_awake(modules));
         // The outline goes with the tree: it does not weigh where the others go.
         let counted = || awake().filter(|(panel, _)| *panel != Panel::Outline);
-        let total = counted().count() + 1; // e o editor
+        let total = counted().count() + 1; // and the editor
         let count = |side| counted().filter(|(_, own)| *own == Some(side)).count();
         let (mut left, mut right) = (count(Side::Left), count(Side::Right));
         let place = |&(panel, side): &(Panel, Option<Side>)| {
@@ -140,7 +140,7 @@ impl Places {
         awake().map(place).collect()
     }
 
-    /// Troca de lugar com o vizinho, para a borda ou para o meio.
+    /// Trades places with the neighbor, to the edge or to the middle.
     pub fn shift(&mut self, panel: Panel, inward: bool) {
         let Some(at) = self.0.iter().position(|(own, _)| *own == panel) else {
             return;
@@ -161,7 +161,7 @@ impl Serialize for Places {
     }
 }
 
-/// Um painel que falta na lista volta ao lugar de fábrica, no fim dela.
+/// A panel missing from the list goes back to the factory place, at its end.
 impl<'de> Deserialize<'de> for Places {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut places: Vec<(Panel, Option<Side>)> = Vec::new();
@@ -197,7 +197,7 @@ fn panel_key(panel: Panel) -> &'static str {
     PANELS[panel as usize].1
 }
 
-/// O que uma tecla esconde.
+/// What a key hides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hide {
     Side(Side),
@@ -215,7 +215,7 @@ impl Hide {
             Self::Panel(panel) => panel_key(panel),
         }
     }
-    /// Se esconde este painel, que está neste lado.
+    /// Whether it hides this panel, which is on this side.
     pub fn covers(self, panel: Panel, side: Side) -> bool {
         match self {
             Self::Panel(own) => own == panel,
@@ -224,7 +224,7 @@ impl Hide {
     }
 }
 
-/// O lado de um painel fixo.
+/// The side of a fixed panel.
 pub fn fixed_side(panel: Panel) -> Side {
     PANELS[panel as usize].2.unwrap_or(Side::Right)
 }
@@ -253,14 +253,14 @@ fn the_middle_goes_right_when_even_and_balances_when_odd() {
             .map(|(_, side)| side)
     };
     let places = Places::default();
-    // Seis painéis com o editor: o miolo vai para a direita.
+    // Six panels with the editor: the core goes to the right.
     assert_eq!(side(&places, all, Panel::Pdf), Some(Side::Right));
     assert_eq!(side(&places, all, Panel::Chat), Some(Side::Right));
-    // Cinco, sem a IA: a árvore já ocupa a esquerda.
+    // Five, without the AI: the tree already takes the left.
     let without_ai = all.with(Module::Ai, false);
     assert_eq!(side(&places, without_ai, Panel::Pdf), Some(Side::Right));
     assert_eq!(side(&places, without_ai, Panel::Chat), None);
-    // Com a árvore à direita, o PDF equilibra.
+    // With the tree at the right, the PDF balances.
     let mut places = places;
     places.0[0].1 = Some(Side::Right);
     assert_eq!(side(&places, without_ai, Panel::Pdf), Some(Side::Left));

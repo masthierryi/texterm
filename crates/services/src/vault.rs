@@ -1,6 +1,6 @@
 //! API keys and tokens: in the vault of the system, never in a file of the program.
 //!
-//! Idea: a name, such as `ai api.openai.com`, and a text. The vault is the Credential
+//! The idea: a name, such as `ai api.openai.com`, and a text. The vault is the Credential
 //! Manager on Windows, the Keychain on macOS and the Secret Service (GNOME Keyring,
 //! KWallet) on Linux. What was read stays in memory, so that the vault is asked once.
 //! Where there is no vault, the key lives until the program closes, and the screen says so:

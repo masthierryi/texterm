@@ -1,8 +1,8 @@
-//! A linha de estado: o que o programa está fazendo e o que falta fazer.
+//! The status line: what the program is doing and what is left to do.
 //!
-//! Ideia central: durante uma compilação, os passos dela aparecem com o tempo de cada
-//! um; fora dela, a linha diz a receita e o resultado da última. Cada item é também um
-//! botão para o que ele diz. Entra: o progresso. Sai: a ação escolhida.
+//! The idea: during a compilation, its steps appear with the time of each; outside it,
+//! the line says the recipe and the result of the last one. Each item is also a button
+//! for what it says. In: the progress. Out: the chosen action.
 use crate::i18n::tr;
 use crate::{
     config::Config,
@@ -44,8 +44,8 @@ impl Steps {
         }
     }
 }
-/// Quantas pessoas estão na sessão e quantas mensagens esperam. `true` quando clicado,
-/// o que abre a conversa.
+/// How many people are in the session and how many messages wait. `true` when clicked,
+/// which opens the conversation.
 pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Config) -> bool {
     let Some(count) = count else {
         return false;
@@ -154,14 +154,14 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
-/// Como compilar, escolhido ao lado do botão.
+/// How to compile, chosen beside the button.
 pub enum Way {
     Recipe(String),
-    /// O que grava o PDF para o Pandoc.
+    /// What writes the PDF for Pandoc.
     Engine(String),
     MarkdownStyle(String),
 }
-/// O que o botão de compilar vai usar.
+/// What the compile button is going to use.
 pub fn way_label(c: &Config, format: Format) -> String {
     match format {
         Format::Typst => "Typst".into(),
@@ -176,11 +176,11 @@ pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
     ("plain", "Pandoc default"),
 ];
 
-/// Os motores e os estilos do Markdown.
+/// The engines and the styles of Markdown.
 fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     use crate::compiler::runner::markup;
     let mut way = None;
-    // Procurar programas lê muitas pastas: uma vez a cada abertura.
+    // Looking for programs reads many folders: once for each opening.
     let id = egui::Id::new("markdown_engines");
     let frame = ui.ctx().cumulative_frame_nr();
     let known = ui.data(|d| d.get_temp::<(u64, Vec<&'static str>)>(id));
@@ -233,7 +233,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     way
 }
 
-/// As receitas, e compilar ao salvar. Devolve também se está aberto.
+/// The recipes, and compiling on save. Also gives back whether it is open.
 pub fn recipe_menu(
     button: &egui::Response,
     s: &Strings,
@@ -279,7 +279,8 @@ pub fn recipe_menu(
                             return;
                         }
                         _ => {
-                            // Fora da disposição justificada do menu, que espalha as palavras.
+                            // Outside the justified layout of the menu, which spreads the
+                            // words.
                             ui.vertical(|ui| {
                                 ui.weak(tr("Typst requires no recipe; `typst compile` performs the complete build."))
                             });

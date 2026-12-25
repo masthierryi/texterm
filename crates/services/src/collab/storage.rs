@@ -1,13 +1,13 @@
-//! O que uma sessão guarda entre uma abertura e outra: a identidade de cada
-//! arquivo, os comentários e as revisões, em um SQLite (`session.db`).
+//! What a session keeps between one opening and another: the identity of each file, the
+//! comments and the revisions, in a SQLite (`session.db`).
 //!
-//! O jeito anterior era um JSON escrito inteiro a cada mudança, com os bytes
-//! das revisões em decimal. Ideia central: uma linha para cada arquivo, e só a
-//! linha que mudou é escrita, numa transação. Com 40 arquivos revisados, uma
-//! revisão nova custava 27 ms (8,4 MB escritos) e custa 3 ms (`storage_speed`).
+//! The previous way was a JSON written whole on each change, with the bytes of the
+//! revisions in decimal. The idea: one line for each file, and only the line that changed
+//! is written, in a transaction. With 40 reviewed files, a new revision cost 27 ms (8.4
+//! MB written) and costs 3 ms (`storage_speed`).
 //!
-//! Os PDFs ficam fora, em arquivos com o nome do próprio hash. Senhas, convites
-//! e a conversa da sessão nunca são gravados. O banco só abre com uma sessão.
+//! The PDFs stay outside, in files named by their own hash. Passwords, invites and the
+//! conversation of the session are never written. The database only opens with a session.
 use super::{
     boundary::{self, Boundary},
     sync::Shared,
@@ -37,7 +37,7 @@ pub struct Metadata {
     pub main_id: Option<String>,
     pub files: BTreeMap<String, PathBuf>,
     pub comments: Vec<Comment>,
-    // Uma atualização completa do Yrs mantém as identidades que o StickyIndex cita.
+    // A complete update of Yrs keeps the identities StickyIndex cites.
     #[serde(default)]
     pub reviews: BTreeMap<String, Vec<u8>>,
 }
@@ -72,7 +72,8 @@ impl Metadata {
     }
 }
 
-/// Todo estado do projeto que muda está atrás da mesma trava que ordena os comandos.
+/// Every state of the project that changes is behind the same lock that orders the
+/// commands.
 pub struct Project {
     pub id: String,
     pub isolated: bool,
@@ -113,9 +114,9 @@ impl Project {
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
-        // Uma migração é uma lista dos arquivos de agora, nunca a repetição do
-        // histórico local. Casa primeiro os caminhos iguais. Conteúdo igual, sozinho,
-        // nunca diz que é o mesmo arquivo.
+        // A migration is a list of the files of now, never the repetition of the local
+        // history. Matches the equal paths first. Equal content, alone, never says it is
+        // the same file.
         if meta.initialized {
             let mut known = HashMap::new();
             for (id, relative) in &meta.files {
@@ -235,8 +236,8 @@ fn project_id(root: &Path) -> io::Result<String> {
     ))
 }
 
-/// Só é chamada com a trava exclusiva do projeto original. Os comentários ficam em
-/// Metadata; os pacotes são os únicos objetos à parte deste formato.
+/// It is only called with the exclusive lock of the original project. The comments stay
+/// in Metadata; the packages are the only objects apart in this format.
 pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     use crate::files::paths::confined_path;
     if let Some(dir) = explicit {
@@ -265,7 +266,7 @@ pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBu
     }
     let stage = tempfile::tempdir_in(&base)?;
     {
-        // Fechado antes de a pasta mudar de nome: o Windows não move um arquivo aberto.
+        // Closed before the folder changes its name: Windows does not move an open file.
         let (store, _) = Storage::open(stage.path())?;
         store.save(&meta)?;
         if store.load()? != meta {
@@ -303,7 +304,7 @@ pub enum BundleKind {
 }
 
 const FILE: &str = "session.db";
-/// O arquivo das versões anteriores.
+/// The file of the earlier versions.
 const OLD_FILE: &str = "collab_meta.json";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -386,7 +387,7 @@ impl Storage {
         read().map_err(failed)
     }
 
-    /// Grava a diferença, ou nada: uma queda no meio deixa o estado anterior.
+    /// Writes the difference, or nothing: a fall in the middle leaves the previous state.
     pub fn save(&self, meta: &Metadata) -> io::Result<()> {
         meta.validate()?;
         let old = self.load()?;

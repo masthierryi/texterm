@@ -1,12 +1,12 @@
-//! O Git, pelo programa `git` que a pessoa já tem.
+//! Git, through the `git` program the person already has.
 //!
-//! Ideia central: rodar o comando que ela rodaria, com a saída feita para programas
-//! (`--porcelain`), em vez de outra implementação que discorde dele. O trabalho sai da
-//! tela, o estado é relido depois de cada comando, e o que pode perder algo pede
-//! confirmação e guarda antes uma versão do projeto. Um erro é dito sem mostrar o
-//! endereço, que pode ter senha.
+//! The idea: to run the command the person would run, with the output made for programs
+//! (`--porcelain`), instead of another implementation that disagrees with it. The work
+//! leaves the screen, the state is read again after each command, and what may lose
+//! something asks for confirmation and keeps a version of the project first. An error is
+//! told without showing the address, which may have a password.
 //!
-//! Entra: a pasta e um `Job`. Sai: `Repository`, com o que mudou.
+//! In: the folder and a `Job`. Out: `Repository`, with what changed.
 use super::background;
 use crate::diff::{DiffDocument, Resolution};
 use crate::{
@@ -55,7 +55,7 @@ pub struct Repository {
 }
 pub struct Commit {
     pub hash: String,
-    /// Em segundos desde 1970.
+    /// In seconds since 1970.
     pub when: u64,
     pub subject: String,
 }
@@ -114,7 +114,7 @@ fn local_minute() -> String {
         fn GetLocalTime(time: *mut SYSTEMTIME);
     }
     let mut time = SYSTEMTIME::default();
-    // SAFETY: GetLocalTime preenche um SYSTEMTIME gravável, na hora.
+    // SAFETY: GetLocalTime fills a writable SYSTEMTIME, at once.
     unsafe { GetLocalTime(&mut time) };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
@@ -245,7 +245,8 @@ impl Access {
         if let Some(reason) = self.blocked() {
             return Err(reason.into());
         }
-        // Segura a mesma trava de `serve` durante a operação inteira, com a rede.
+        // Holds the same lock as `serve` during the whole operation, including the
+        // network.
         let lease = ProjectWriter::acquire(project).map_err(|e| e.to_string())?;
         check_workspace(project)?;
         Ok(lease)
@@ -291,8 +292,8 @@ fn numstat(raw: &str) -> Stats {
         else {
             continue;
         };
-        // Com -z, uma troca de nome tem um terceiro campo vazio e depois o nome antigo
-        // e o novo.
+        // With -z, a rename has an empty third field and then the old name and the new
+        // one.
         if path.is_empty() {
             let (Some(_), Some(new)) = (rows.next(), rows.next()) else {
                 break;
@@ -516,8 +517,8 @@ impl Runner<'_> {
         if !output.status.success()
             && !(args.contains(&"--no-index") && output.status.code() == Some(1))
         {
-            // Evita mostrar credenciais de endereços remotos ou a saída traduzida de
-            // ganchos.
+            // Avoids showing credentials of remote addresses or the translated output of
+            // hooks.
             let error = String::from_utf8_lossy(&output.stderr).to_lowercase();
             if args.first() == Some(&"rev-parse") && error.contains("not a git repository") {
                 return Err(self.s.git_none.clone());
@@ -686,11 +687,11 @@ impl Runner<'_> {
         let project_dir = project.canonicalize().map_err(|e| e.to_string())?;
         let repo_dir = self.root.canonicalize().map_err(|e| e.to_string())?;
         if project_dir != repo_dir {
-            // A trava do projeto já cobre os servidores das pastas acima. Confere
-            // também a sessão da árvore de trabalho.
+            // The lock of the project already covers the servers of the folders above.
+            // Also checks the session of the working tree.
             check_workspace(&self.root)?;
-            // Um commit leva o índice inteiro. O trabalho de um projeto vizinho não é
-            // publicado junto.
+            // A commit takes the whole index. The work of a neighbor project is not
+            // published along.
             if matches!(job, Job::Sync(_)) {
                 let prefix = project_dir
                     .strip_prefix(&repo_dir)
@@ -902,8 +903,8 @@ impl Runner<'_> {
         history
             .before_git_sync()
             .map_err(|e| format!("Cannot save the Git Sync recovery checkpoint: {e}"))?;
-        // Só prepara caminhos do estado que foi revisto, nunca o que surgiu durante a
-        // cópia.
+        // Only stages paths of the state that was reviewed, never what appeared during
+        // the copy.
         for files in repo.changes.chunks(32) {
             let mut args = vec!["add", "-A", "--"];
             args.extend(files.iter().map(|f| f.path.as_str()));
@@ -944,7 +945,7 @@ impl Runner<'_> {
             &tracking.remote,
             &tracking.branch,
         ])?;
-        // Só junta o ramo que acabou de buscar, nunca uma referência antiga dele.
+        // Only merges the branch it just fetched, never an old reference to it.
         let fetched = self.run(&["rev-parse", "--verify", "FETCH_HEAD"])?;
         if fetched != self.run(&["rev-parse", "--verify", &tracking.upstream])? {
             return Err(
@@ -1019,8 +1020,8 @@ impl Runner<'_> {
             }
         }
         if let Some(e) = unavailable {
-            // Uma leitura que falha nunca prova uma exclusão. Só recorre ao arquivo de
-            // trabalho quando ele tem as próprias marcas de conflito.
+            // A failed read never proves a deletion. Only falls back to the working file
+            // when it has conflict marks of its own.
             if !listed[1]
                 || !listed[2]
                 || !work.as_deref().is_some_and(|b| {
@@ -1550,7 +1551,7 @@ impl Git {
         self.session_review && !self.busy() && !self.refresh
     }
 
-    /// Espera o estado de depois do fechamento; nunca decide por um guardado.
+    /// Waits for the state after the closing; never decides by a kept one.
     pub fn show_session_review(&mut self, files: Vec<String>) -> bool {
         if self
             .repo

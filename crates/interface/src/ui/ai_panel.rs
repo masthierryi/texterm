@@ -1,9 +1,9 @@
-//! O painel da conversa com a IA.
+//! The panel of the conversation with the AI.
 //!
-//! Ideia central: cada aba é uma conversa com o seu rascunho, e o que será enviado
-//! (anexos, trecho do texto, tamanho) está à vista antes de enviar. Uma sugestão de
-//! código traz um botão que a aplica no documento, e se desfaz como qualquer edição.
-//! Entra: o que se escreve. Sai: a resposta e, se pedido, uma `Edit`.
+//! The idea: each tab is a conversation with its draft, and what is going to be sent
+//! (attachments, stretch of the text, size) is in sight before sending. A suggestion of
+//! code brings a button that compares it with the document. In: what is written. Out: the
+//! answer and, if asked, an `Edit`.
 use super::{dialogs, shell::head_button, styles, widgets};
 use crate::i18n::{tr, tr_message};
 use crate::modules::Module;
@@ -90,7 +90,8 @@ impl AttachmentEstimate {
     }
 }
 
-// Monta a lista canônica do projeto só quando uma menção se abre ou o índice muda.
+// Builds the canonical list of the project only when a mention opens or the index
+// changes.
 #[derive(Default)]
 struct Candidates {
     revision: Option<u64>,
@@ -485,7 +486,8 @@ impl Panel {
                                 if is_open && self.focus {
                                     response.scroll_to_me(None);
                                 }
-                                // Só a conversa aberta se fecha: um alvo por vez.
+                                // Only the open conversation closes: one target at a
+                                // time.
                                 if is_open && head_button(ui, c, "close", &s.close, false).clicked()
                                 {
                                     close = Some(i);
@@ -711,8 +713,8 @@ impl Composer<'_> {
     }
 }
 
-// Só texto simples: a resposta do modelo não pode pedir imagens da rede nem abrir
-// links. Os blocos de código mantêm o texto original.
+// Only plain text: the answer of the model cannot ask for images from the network nor
+// open links. The code blocks keep the original text.
 #[derive(Debug, PartialEq)]
 enum Markdown<'a> {
     Line(&'a str),
@@ -1288,7 +1290,7 @@ fn prompt(
                 .open(true)
                 .align(egui::RectAlign::TOP_START)
                 .width(output.response.rect.width())
-                // A moldura do menu do estilo, como em todos os outros.
+                // The frame of the menu of the style, as in all the others.
                 .frame(egui::Frame::menu(&ui.ctx().global_style()))
                 .show(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;

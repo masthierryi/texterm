@@ -1,9 +1,9 @@
-//! Prende cursores e paradas de snippet ao texto, e não a um número.
+//! Ties cursors and snippet stops to the text, and not to a number.
 //!
-//! Quando outra pessoa escreve antes do seu cursor, ele precisa andar. Ideia central:
-//! guarda-se ao lado de que caractere ele está, e o Yrs diz onde esse caractere foi
-//! parar; se foi apagado, a última posição conhecida responde. Entra: posições. Sai:
-//! as mesmas, depois das edições dos outros.
+//! When somebody else writes before your cursor, it has to move. The idea: it keeps which
+//! character it is beside of, and Yrs says where that character went; if it was deleted,
+//! the last known position answers. In: positions. Out: the same, after the edits of the
+//! others.
 use super::{DocumentBuffer, FileDoc, Positions, Tabstops};
 use std::ops::Range;
 use yrs::{Assoc, IndexedSequence, StickyIndex, Transact};
@@ -22,8 +22,8 @@ impl FileDoc {
     }
 }
 
-// Um item apagado ainda pode levar ao vão em que estava. Guarda também o trecho de
-// antes da edição, para distinguir esse vão de um campo vivo.
+// A deleted item may still lead to the gap where it was. Also keeps the stretch from
+// before the edit, to tell that gap from a live field.
 struct Field {
     bytes: Range<usize>,
     start: StickyIndex,
@@ -44,8 +44,8 @@ impl Anchors {
         let byte = |pos| Some(file.lf.char_to_byte(map.source(pos)?));
         let field = |range: &Range<usize>| {
             let bytes = byte(range.start)?..byte(range.end)?;
-            // A ligação à direita segue o próximo caractere. Uma parada vazia passa
-            // adiante do que os outros inserem no mesmo vão, também no fim do arquivo.
+            // The tie to the right follows the next character. An empty stop moves past
+            // what others insert in the same gap, also at the end of the file.
             let start = file
                 .text
                 .sticky_index(&txn, bytes.start.try_into().ok()?, Assoc::After)?;

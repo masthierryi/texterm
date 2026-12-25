@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Refaz THIRD_PARTY_NOTICES.md a partir do Cargo.lock.
+"""Makes THIRD_PARTY_NOTICES.md again from Cargo.lock.
 
-Quase todo crate pede a mesma coisa: que o seu aviso de direitos e a sua licença
-vão junto com o programa. Ideia central: a licença sem as linhas de copyright é
-o mesmo texto em centenas deles; escreve-se cada texto uma vez, seguido de quem o
-usa e dos avisos de cada um.
+Almost every crate asks for the same thing: that its notice of rights and its license go
+along with the program. The idea: a license without its copyright lines is the same text
+in hundreds of them; each text is written once, followed by who uses it and by the notices
+of each.
 
-Entra: `cargo metadata` e os arquivos LICENSE de cada crate baixado, mais
-tools/notices_extra.md com o que não é crate (PDFium, fontes, temas).
-Sai: THIRD_PARTY_NOTICES.md. `--check` só diz se ele está em dia.
+In: `cargo metadata` and the LICENSE files of each downloaded crate, plus
+tools/notices_extra.md with what is not a crate (PDFium, fonts, themes).
+Out: THIRD_PARTY_NOTICES.md. `--check` only says whether it is up to date.
 """
 import json
 import pathlib
@@ -24,7 +24,7 @@ COPYRIGHT = re.compile(r"^\W*(copyright|©|\(c\)).*\d.*$", re.I | re.M)
 
 
 def shipped(target):
-    """Os crates que entram no programa: sem os de teste e os de compilar."""
+    """The crates that enter the program: without the ones of tests and of building."""
     command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target]
     data = json.loads(subprocess.check_output(command, cwd=ROOT))
     packages = {p["id"]: p for p in data["packages"]}
@@ -46,7 +46,7 @@ def license_files(package):
     names = [f for f in folder.iterdir() if f.is_file()]
     wanted = re.compile(r"^(licen[sc]e|copying|unlicense|notice)", re.I)
     files = sorted(f for f in names if wanted.match(f.name))
-    # Quem oferece MIT ou Apache vai pela MIT, que é a mais curta.
+    # Who offers MIT or Apache goes by MIT, which is the shortest.
     mit = [f for f in files if "mit" in f.name.lower()]
     if mit and "MIT" in (package["license"] or ""):
         return mit

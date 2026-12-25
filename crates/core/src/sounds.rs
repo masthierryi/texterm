@@ -1,12 +1,11 @@
-//! Os sons da interface: o fim de uma compilação, um erro, um aviso.
+//! The sounds of the interface: the end of a build, an error, a notice.
 //!
-//! Ideia central: um som é uma lista de notas `(frequência, começo)`, e não um
-//! arquivo. Cada nota é uma senoide que some; a soma vira um WAV de 0,3 s em
-//! memória, feito uma vez. Assim não há arquivo de áudio nem biblioteca, e com
-//! o módulo dormindo nada é calculado.
+//! The idea: a sound is a list of notes `(frequency, start)`, and not a file. Each note
+//! is a sine that fades; the sum becomes a WAV of 0.3 s in memory, made once. So there is
+//! no audio file and no library, and with the module sleeping nothing is computed.
 //!
-//! Quem toca é o sistema: `PlaySoundW` no Windows e, no Linux, o primeiro de
-//! `pw-play`, `paplay` e `aplay` que houver. Sem nenhum, não há som nem erro.
+//! Who plays is the system: `PlaySoundW` on Windows and, on Linux, the first of
+//! `pw-play`, `paplay` and `aplay` there is. Without any, there is no sound and no error.
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,7 +16,7 @@ pub enum Sound {
 }
 
 const RATE: usize = 22_050;
-/// Baixo: é um aviso, não um alarme.
+/// Low: it is a notice, not an alarm.
 const VOLUME: f32 = 0.16;
 
 static WAVES: LazyLock<[Vec<u8>; 3]> = LazyLock::new(|| {
@@ -38,7 +37,7 @@ fn wave(notes: &[(f32, f32)]) -> Vec<u8> {
             .filter(|(_, start)| time >= *start)
             .map(|(pitch, start)| {
                 let age = time - start;
-                // Sobe em 4 ms, para não estalar, e some.
+                // Rises in 4 ms, so as not to click, and fades.
                 let level = (age / 0.004).min(1.) * (-age * 22.).exp();
                 (age * pitch * std::f32::consts::TAU).sin() * level
             })
@@ -53,7 +52,7 @@ fn wave(notes: &[(f32, f32)]) -> Vec<u8> {
     file.extend((36 + size).to_le_bytes());
     file.extend(b"WAVEfmt ");
     file.extend(16_u32.to_le_bytes());
-    // PCM, um canal, bytes por segundo, bytes por amostra, bits.
+    // PCM, one channel, bytes per second, bytes per sample, bits.
     for value in [1_u16, 1] {
         file.extend(value.to_le_bytes());
     }
@@ -72,7 +71,7 @@ fn wave(notes: &[(f32, f32)]) -> Vec<u8> {
 pub fn play(sound: Sound) {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     let wave = &WAVES[sound as usize];
-    // SAFETY: o WAV é estático, então continua lá enquanto o sistema o toca.
+    // SAFETY: the WAV is static, so it is still there while the system plays it.
     unsafe {
         PlaySoundW(
             wave.as_ptr().cast(),
@@ -114,7 +113,7 @@ fn a_sound_is_a_short_quiet_wav() {
         assert!(samples.len() < RATE / 2);
         let loudest = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
         assert!((1_000..12_000).contains(&loudest));
-        // Começa e termina em silêncio.
+        // Starts and ends in silence.
         assert!(samples[0] == 0 && samples.last().unwrap().unsigned_abs() < 60);
     }
 }

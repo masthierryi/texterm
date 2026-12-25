@@ -1,8 +1,9 @@
-//! A lista que aparece ao escrever: comandos, ambientes, rótulos, citações, arquivos.
+//! The list that appears while writing: commands, environments, labels, citations, files.
 //!
-//! Ideia central: o que vem antes do cursor diz o que se quer (dentro de `\cite{`, uma
-//! citação); procura-se só ali, por começo e depois por letras em ordem. Entra: o
-//! texto, o cursor e os nomes do projeto. Sai: as opções, e a troca que cada uma faz.
+//! The idea: what comes before the cursor says what is wanted (inside `\cite{`, a
+//! citation); only there is searched, by beginning and then by letters in order. In: the
+//! text, the cursor and the names of the project. Out: the options, and the replacement
+//! each one makes.
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;
@@ -14,7 +15,7 @@ use crate::{
 };
 use egui::{Event, Key};
 const COMMANDS: &str = "section{} subsection{} subsubsection{} textbf{} textit{} textcolor{}{} texttt{} underline{} emph{} frac{}{} sqrt{} sum int lim usepackage[]{} label{} ref{} eqref{} cite{} citep{} citet{} cref{} Cref{} includegraphics[]{} begin{} end{} documentclass[]{} title{} author{} date{} maketitle item chapter{} paragraph{} caption{} footnote{} href{}{} url{} input{} include{} newcommand{}{} part{} color{} SI{}{} qty{}{} left right times cdot infty partial nabla sin cos tan log exp alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega";
-/// Comandos cujo argumento cita algo que o projeto define.
+/// Commands whose argument cites something the project defines.
 const REFERENCES: &[&str] = &[
     "ref", "eqref", "pageref", "autoref", "cref", "Cref", "nameref", "vref",
 ];
@@ -56,7 +57,7 @@ const FIELDS: &str = "abstract address annote author booktitle chapter crossref 
 enum Kind {
     Command,
     Environment,
-    /// Um rótulo, uma citação ou um arquivo entre chaves.
+    /// A label, a citation or a file between braces.
     Name,
     /// A new entry of a bibliography, which comes with its fields.
     Entry,
@@ -66,7 +67,7 @@ enum Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Item {
-    /// O que se digitou, sem a barra invertida do comando.
+    /// What was typed, without the backslash of the command.
     text: String,
     detail: String,
     sign: Option<char>,
@@ -111,8 +112,8 @@ impl Completion {
         }
         let environment = suffix.strip_prefix("begin{");
         let env = environment.is_some();
-        // Digitar '}' passa pela chave que se fechou sozinha. Ela entra no trecho
-        // trocado, mas nunca no nome do ambiente procurado.
+        // Typing '}' steps over the brace that closed itself. It enters the replaced
+        // stretch, but never the name of the environment searched.
         let fragment = environment.unwrap_or(suffix);
         let closed = environment.and_then(|name| name.strip_suffix('}'));
         let prefix = closed.unwrap_or(fragment);
@@ -139,7 +140,7 @@ impl Completion {
                 sign: symbols::character(&format!("\\{text}")).filter(|_| !env),
             })
             .collect();
-        // Os símbolos também atendem por sinônimos: `\somat` acha `\sum`.
+        // The symbols also answer to synonyms: `\somat` finds `\sum`.
         if !env && prefix.chars().all(char::is_alphabetic) && prefix.chars().count() > 1 {
             for symbol in symbols::search(prefix) {
                 let name = &symbol.command[1..];
@@ -168,7 +169,7 @@ impl Completion {
         })
     }
 
-    /// `\cite{a,b|` completa `b`; os acentos e as palavras do título contam.
+    /// `\cite{a,b|` completes `b`; the accents and the words of the title count.
     fn name(b: &DocumentBuffer, suffix: &str, names: &Names) -> Option<Self> {
         let (command, typed) = suffix.split_once('{')?;
         let command = command.split('[').next()?.trim_end_matches('*');
@@ -223,7 +224,7 @@ impl Completion {
         })
     }
 
-    /// `@key`, os arquivos entre aspas e as funções do Typst.
+    /// `@key`, the files between quotes and the functions of Typst.
     fn markup(b: &DocumentBuffer, line: &str, names: &Names, format: Format) -> Option<Self> {
         let is_name = |c: char| c.is_alphanumeric() || "_-:.".contains(c);
         let before = line.trim_end_matches(is_name);
@@ -294,7 +295,7 @@ impl Completion {
         })
     }
 
-    /// Se o cursor está onde os nomes do projeto são necessários.
+    /// Whether the cursor is where the names of the project are needed.
     pub fn wants_names(b: &DocumentBuffer) -> bool {
         let line = b
             .rope()
@@ -376,7 +377,7 @@ impl Completion {
                 .as_mut()
                 .filter(|s| s.mirrors_active(self.start..self.end))
         {
-            // O snippet do ambiente já é dono do corpo e do \end.
+            // The snippet of the environment already owns the body and the \end.
             b.replace(self.start..self.end, item);
             if !fields.advance(b) || fields.finished() {
                 *stops = None;
@@ -441,7 +442,7 @@ impl Completion {
     pub fn layer() -> egui::LayerId {
         egui::LayerId::new(egui::Order::Foreground, "completion".into())
     }
-    /// `draw_sign` pinta um caractere de matemática dentro de um retângulo.
+    /// `draw_sign` paints a mathematical character inside a rectangle.
     pub fn show(
         &self,
         ctx: &egui::Context,

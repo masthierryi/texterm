@@ -1,6 +1,6 @@
 //! Where an API key is typed, for the AI, Zotero and every other service.
 //!
-//! Idea: a key enters and does not come back. The field takes it, "Save" sends it to the
+//! The idea: a key enters and does not come back. The field takes it, "Save" sends it to the
 //! vault of the system (`services::vault`), and from then on the screen only says where it
 //! is and offers to remove it. The settings file never sees it.
 use super::widgets;

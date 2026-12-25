@@ -5,7 +5,7 @@
 //! would be public in this repository: the person registers one, free, at
 //! <https://dev.mendeley.com/myapps.html>, and the secret goes to the vault.
 //!
-//! Idea: `connect` opens the page of Mendeley in the browser and waits for it to come back
+//! The idea: `connect` opens the page of Mendeley in the browser and waits for it to come back
 //! to this computer with a code (OAuth 2.0, authorization code), which becomes a permission
 //! kept in the vault. The API has no search in the library of a person, so the whole
 //! library comes as BibTeX, stays in memory for some minutes, and the search is here.

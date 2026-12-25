@@ -1,12 +1,12 @@
-//! As divisas entre os painéis: quanto cada um ocupa e como se arrasta.
+//! The dividers between the panels: how much each takes and how it is dragged.
 //!
-//! Um painel encosta num lado (`Side`) do espaço que sobrou (`bounds`) e tem
-//! um tamanho nesse eixo. `limits` guarda a única tabela de tamanhos. Cada
-//! divisa reserva o mínimo do editor e dos painéis que ainda vêm depois dela;
-//! numa janela pequena demais, a falta é repartida.
+//! A panel leans on a side (`Side`) of the space that was left (`bounds`) and has a size
+//! on that axis. `limits` keeps the only table of sizes. Each divider reserves the
+//! minimum of the editor and of the panels that still come after it; in a window that is
+//! too small, what is missing is shared.
 //!
-//! Entram o espaço, a lista de painéis e os tamanhos guardados do projeto;
-//! sai um `Divider`, que se desenha e vira um `Drag` quando o mouse o pega.
+//! In: the space, the list of panels and the saved sizes of the project; out: a
+//! `Divider`, which draws itself and becomes a `Drag` when the mouse grabs it.
 use crate::{
     config::{Config, SplitSizes},
     panels::{Panel, Side},
@@ -17,8 +17,8 @@ use egui::{CursorIcon, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2};
 const EDITOR_WIDTH: f32 = 200.;
 const EDITOR_HEIGHT: f32 = 160.;
 
-/// O tamanho de fábrica, o menor e o maior de um painel num eixo que tem
-/// `space` pontos. O PDF é medido como fração dele.
+/// The factory size, the smallest and the largest of a panel on an axis that has `space`
+/// points. The PDF is measured as a fraction of it.
 fn limits(panel: Panel, is_row: bool, space: f32, c: &Config) -> [f32; 3] {
     let most = space * 0.8;
     match (panel, is_row) {
@@ -47,7 +47,7 @@ pub struct Divider {
 }
 
 impl Divider {
-    /// `later` são os painéis que ainda vão tirar a sua parte de `bounds`.
+    /// `later` are the panels that are still going to take their part of `bounds`.
     pub fn new(
         (pane, side): (Panel, Side),
         bounds: Rect,
@@ -85,7 +85,7 @@ impl Divider {
         }
     }
 
-    /// A mesma, com o tamanho que o conteúdo pediu.
+    /// The same, with the size the content asked for.
     pub fn sized(mut self, size: f32) -> Self {
         self.size = size.clamp(self.min, self.max);
         self
@@ -114,8 +114,8 @@ impl Divider {
         }
     }
 
-    /// Pinta a divisa e diz se começou a ser arrastada. Entre painéis com uma
-    /// folga (`has_gap`) não há fio.
+    /// Paints the divider and says whether it started to be dragged. Between panels with
+    /// a gap (`has_gap`) there is no line.
     pub fn show(self, ui: &Ui, palette: Palette, enabled: bool, has_gap: bool) -> Option<Drag> {
         let edge = self.edge();
         let grip = Rect::from_two_pos(edge[0], edge[1])
@@ -128,7 +128,7 @@ impl Divider {
             if hovered {
                 ui.ctx().set_cursor_icon(self.cursor());
             }
-            // O mouse pode já ter saído da divisa no quadro em que apertou.
+            // The mouse may have left the divider in the frame in which it pressed.
             if let Some(press) = ui.input(|i| {
                 i.pointer
                     .button_pressed(PointerButton::Primary)
@@ -183,10 +183,10 @@ impl Drag {
             .line_segment(d.edge(), Stroke::new(2., palette.hot));
     }
 
-    /// Guarda o tamanho novo; diz se mudou.
+    /// Keeps the new size; says whether it changed.
     pub fn finish(self, pos: Pos2, sizes: &mut SplitSizes) -> bool {
         let d = self.at(pos);
-        // Um clique numa divisa espremida não pode apagar a preferência.
+        // A click on a squeezed divider cannot erase the preference.
         if d.size == self.initial.size {
             return false;
         }
@@ -229,7 +229,7 @@ fn every_panel_on_every_side_leaves_room_for_the_editor() {
                 columns: [size; MOVABLE],
                 rows: [size; MOVABLE],
             };
-            // Uma tela de 1600x1200 cabe tudo, até cinco no mesmo lado.
+            // A screen of 1600x1200 fits everything, up to five on the same side.
             let mut r = Rect::from_min_max(pos2(20., 100.), pos2(1580., 1180.));
             for (i, dock) in docks.iter().enumerate() {
                 let d = Divider::new(*dock, r, &c, sizes, &docks[i + 1..]);
@@ -241,7 +241,7 @@ fn every_panel_on_every_side_leaves_room_for_the_editor() {
                     Side::Top => r.min.y += d.size,
                     Side::Bottom => r.max.y -= d.size,
                 }
-                // Um clique sem arrastar não muda nada.
+                // A click without dragging changes nothing.
                 let press = d.edge()[0];
                 let mut same = sizes;
                 assert!(!Drag { initial: d, press }.finish(press, &mut same) && same == sizes);

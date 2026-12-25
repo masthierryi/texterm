@@ -1,8 +1,8 @@
-//! Os temas de cores: os embutidos, `themes.toml` e os arquivos de tema do Zed.
+//! The color themes: the built-in ones, `themes.toml` and the theme files of Zed.
 //!
-//! Ideia central: um tema diz poucas cores e o resto é derivado delas (moldura,
-//! painel, texto fraco), então um tema curto já serve à interface inteira.
-//! A paleta em uso é uma só para o programa. Entra: TOML ou JSON. Sai: `Palette`.
+//! The idea: a theme says a few colors and the rest is derived from them (frame, panel,
+//! weak text), so a short theme already serves the whole interface. There is one palette
+//! in use for the program. In: TOML or JSON. Out: `Palette`.
 use crate::{config::Config, files::schema};
 use egui::Color32 as C;
 use serde::{Deserialize, Serialize};
@@ -85,10 +85,10 @@ const fn rgb(v: u32) -> C {
     C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-/// O tema de sempre, com as cores do fea (`theme.h`). A moldura é cinza neutro
-/// para não puxar a cor do documento. Azul é seleção e ação, verde é certo,
-/// âmbar é cuidado e vermelho é erro. No texto do editor as cores são as das
-/// séries de gráfico, na mesma claridade.
+/// The usual theme, with the colors of fea (`theme.h`). The frame is a neutral gray, so
+/// as not to pull the color of the document. Blue is selection and action, green is
+/// right, amber is care and red is error. In the text of the editor the colors are the
+/// ones of the chart series, in the same lightness.
 #[rustfmt::skip]
 const GRAPHITE: [(&str, Palette); 2] = [
     ("Graphite Dark", Palette {
@@ -113,8 +113,8 @@ const GRAPHITE: [(&str, Palette); 2] = [
     }),
 ];
 
-/// As cores de um tema e como `themes.toml` as escreve. Um arquivo pode omitir as que
-/// vêm depois do `;`: elas são derivadas das outras.
+/// The colors of a theme and how `themes.toml` writes them. A file may leave out the ones
+/// after the `;`: they are derived from the others.
 macro_rules! palette {
     ($($name:ident)*; $($extra:ident)*) => {
         #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,8 +157,8 @@ macro_rules! palette {
 palette! {
     bg fg accent surface border muted line selection cursor
     keyword command environment brace math comment string number error warning;
-    // A moldura, os painéis, o texto apagado e "deu certo"; depois o fundo do
-    // que se escolhe ou alterna, a linha forte e o destaque como tinta.
+    // The frame, the panels, the faded text and "it worked"; then the background of what
+    // is chosen or toggled, the strong line and the highlight as ink.
     frame panel soft success raised strong hot
 }
 
@@ -168,7 +168,7 @@ impl Palette {
         0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 128.
     }
 
-    /// As cores que um tema pode não dizer, tiradas das que ele diz.
+    /// The colors a theme may not say, taken from the ones it says.
     fn derive(&mut self) {
         let (bg, fg) = (self.bg, self.fg);
         self.frame = bg.lerp_to_gamma(fg, if self.is_dark() { 0.11 } else { 0.13 });
@@ -185,7 +185,7 @@ fn builtin(index: usize) -> Palette {
     mix(COLORS[index])
 }
 
-/// Seis cores bastam: as outras são misturas delas.
+/// Six colors are enough: the others are mixes of them.
 fn mix(colors: [u32; 6]) -> Palette {
     let [bg, fg, accent, purple, green, orange] =
         colors.map(|v| C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
@@ -222,7 +222,7 @@ fn mix(colors: [u32; 6]) -> Palette {
 }
 
 static LOADED: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
-/// Se o sistema pede janelas claras.
+/// Whether the system asks for light windows.
 static SYSTEM_IS_LIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize)]
@@ -238,16 +238,17 @@ fn hex(c: C) -> String {
 pub fn path() -> PathBuf {
     crate::files::folders::config_dir().join("themes.toml")
 }
-/// Os temas do Zed postos aqui entram na lista com os outros.
+/// The themes of Zed put here enter the list with the others.
 pub fn folder() -> PathBuf {
     crate::files::folders::config_dir().join("themes")
 }
 
-/// A versão do formato de `themes.toml`.
+/// The version of the format of `themes.toml`.
 const SCHEMA: i64 = 1;
 
-/// Escreve o arquivo da primeira vez. Os alfas não diziam a versão, e o formato é o
-/// mesmo: as cores que a pessoa fez ficam. Diz onde ficou a cópia do arquivo anterior.
+/// Writes the file of the first time. The alphas did not say the version, and the format
+/// is the same: the colors the person made stay. Says where the copy of the previous file
+/// went.
 pub fn initialize() -> io::Result<Option<PathBuf>> {
     initialize_at(&path())
 }
@@ -302,8 +303,8 @@ impl Catalog {
         Ok(Self(themes))
     }
 
-    /// Lista estes temas, depois os do Zed da pessoa e depois os que vêm com o
-    /// programa. De nomes iguais, vale o primeiro.
+    /// Lists these themes, then the Zed ones of the person and then the ones that come
+    /// with the program. Of equal names, the first counts.
     pub fn install(self) {
         let mut all = self.0;
         for (name, palette) in zed::installed(&folder()).into_iter().chain(zed::shipped()) {
@@ -324,7 +325,7 @@ pub fn reload() -> io::Result<String> {
     Ok(text)
 }
 
-/// Todos os temas, os escuros primeiro, por nome.
+/// All the themes, the dark ones first, by name.
 pub fn all() -> Vec<(String, Palette)> {
     let mut all = LOADED.read().unwrap().clone();
     if all.is_empty() {
@@ -342,7 +343,7 @@ pub fn set_system_light(is_light: bool) {
     SYSTEM_IS_LIGHT.store(is_light, Ordering::Relaxed);
 }
 
-/// O nome do tema em uso.
+/// The name of the theme in use.
 pub fn current(c: &Config) -> &str {
     if c.theme_mode != "system" {
         &c.theme
@@ -353,7 +354,7 @@ pub fn current(c: &Config) -> &str {
     }
 }
 
-/// Usa um tema e o guarda como o claro ou o escuro.
+/// Uses a theme and keeps it as the light or the dark one.
 pub fn choose(c: &mut Config, name: &str) {
     let is_dark = find(name).is_none_or(|p| p.is_dark());
     let slot = if is_dark {
@@ -363,13 +364,13 @@ pub fn choose(c: &mut Config, name: &str) {
     };
     *slot = name.to_owned();
     if current(c) != name {
-        // Um tema claro em um sistema escuro, ou o contrário.
+        // A light theme on a dark system, or the opposite.
         c.theme_mode = "single".into();
     }
     c.theme = name.to_owned();
 }
 
-/// Vai do tema escuro ao claro, ou volta.
+/// Goes from the dark theme to the light one, or back.
 pub fn toggle_light(c: &mut Config) {
     let next = if find(current(c)).is_none_or(|p| p.is_dark()) {
         c.theme_light.clone()
@@ -428,7 +429,7 @@ fn editable_catalog() {
     assert_eq!(color("#11223380").unwrap().a(), 128);
 }
 
-/// Quem vem de um alfa fica com as cores que fez.
+/// Who comes from an alpha keeps the colors they made.
 #[test]
 fn an_alpha_file_keeps_its_palettes() {
     let folder = tempfile::tempdir().unwrap();
@@ -463,7 +464,7 @@ fn themes_follow_the_system_only_when_asked() {
     assert_eq!(current(&c), c.theme_dark);
     choose(&mut c, "Ayu Dark");
     assert_eq!((current(&c), c.theme_mode.as_str()), ("Ayu Dark", "system"));
-    // O sistema é escuro: um tema claro só aparece sozinho.
+    // The system is dark: a light theme only appears alone.
     choose(&mut c, "Ayu Light");
     assert_eq!(
         (current(&c), c.theme_mode.as_str()),

@@ -1,14 +1,13 @@
-//! Os snippets da pessoa: um arquivo, `snippets.toml`, com uma tabela para
-//! cada formato.
+//! The snippets of the person: one file, `snippets.toml`, with a table for each format.
 //!
-//! Ideia central: um snippet é uma linha (`{ on = "mk", to = "$$1$$0" }`)
-//! dentro de uma categoria, e a ordem do arquivo decide quem vence. O arquivo
-//! nasce com os do programa (`assets/snippets.toml`) e dali em diante é da
-//! pessoa: apagar um é apagar uma linha.
+//! The idea: a snippet is a line (`{ on = "mk", to = "$$1$$0" }`) inside a category, and
+//! the order of the file decides who wins. The file is born with the ones of the program
+//! (`assets/snippets.toml`) and from then on belongs to the person: to delete one is to
+//! delete a line.
 //!
-//! Quem vem do UltiSnips (Vim, ou uma versão anterior daqui) põe os arquivos
-//! `.snippets` na pasta `snippets/`: na próxima abertura eles entram no TOML,
-//! uma vez, e o original fica ao lado com outro nome.
+//! Who comes from UltiSnips (Vim, or an earlier version of this) puts the `.snippets`
+//! files in the `snippets/` folder: on the next opening they enter the TOML, once, and
+//! the original stays beside with another name.
 use super::{
     engine::{self, Tabstops},
     parser::{self, Definition, Entry},
@@ -31,7 +30,7 @@ const FORMATS: [(&str, Format); 3] = [
     ("md", Format::Markdown),
 ];
 
-/// Um snippet como a folha o explica.
+/// A snippet as the sheet explains it.
 pub struct Reference<'a> {
     pub format: Format,
     pub typed: String,
@@ -53,7 +52,7 @@ pub struct SnippetStore {
     watch: Option<FileWatch>,
 }
 
-/// O erro diz a linha: é a pessoa que escreve este arquivo.
+/// The error says the line: it is the person who writes this file.
 fn read(source: &str) -> io::Result<Vec<Definition>> {
     let wrong = |text: String| io::Error::new(io::ErrorKind::InvalidData, text);
     let document: toml_edit::DocumentMut = source.parse().map_err(|e| wrong(format!("{e}")))?;
@@ -76,7 +75,7 @@ fn read(source: &str) -> io::Result<Vec<Definition>> {
 }
 
 impl SnippetStore {
-    /// Os que vêm com o programa.
+    /// The ones that come with the program.
     pub fn shipped() -> Self {
         Self::parse(DEFAULT).expect("The shipped snippets are right")
     }
@@ -88,7 +87,7 @@ impl SnippetStore {
         })
     }
 
-    /// Abre o arquivo e passa a vigiá-lo.
+    /// Opens the file and starts to watch it.
     pub fn open(path: &Path, ctx: egui::Context) -> io::Result<Self> {
         schema::open(path, 1, |_| DEFAULT.to_owned())?;
         import(path, &path.with_extension(""))?;
@@ -108,7 +107,7 @@ impl SnippetStore {
         Ok(())
     }
 
-    /// Um arquivo com erro deixa valendo os que já estavam carregados.
+    /// A file with an error leaves the ones already loaded in force.
     pub fn reload(&mut self) -> io::Result<()> {
         if let Some(path) = &self.path {
             self.definitions = read(&fs::read_to_string(path)?)?;
@@ -145,8 +144,8 @@ impl SnippetStore {
     }
 }
 
-/// Leva os arquivos do UltiSnips da pasta para o fim do TOML. Os que são
-/// iguais a um que o programa traz ficam de fora.
+/// Takes the files of UltiSnips from the folder to the end of the TOML. The ones equal to
+/// one the program brings stay out.
 fn import(path: &Path, folder: &Path) -> io::Result<()> {
     let Ok(files) = fs::read_dir(folder) else {
         return Ok(());
@@ -158,7 +157,7 @@ fn import(path: &Path, folder: &Path) -> io::Result<()> {
     let mut text = fs::read_to_string(path)?;
     for file in files {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
-        // O nome diz o formato: `typst.snippets`, `markdown.snippets`.
+        // The name says the format: `typst.snippets`, `markdown.snippets`.
         let key = match name.to_lowercase() {
             name if name.starts_with("typst") => "typ",
             name if name.starts_with("markdown") => "md",
@@ -180,10 +179,10 @@ fn import(path: &Path, folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O texto com mais uma categoria no começo da tabela do formato.
+/// The text with one more category at the beginning of the table of the format.
 fn with(text: &str, key: &str, category: &str, entries: &[(String, Entry)]) -> String {
     let value = |text: &str| {
-        // Aspas simples não interpretam `\`, que é o que mais há aqui.
+        // Single quotes do not interpret `\`, which is what there is the most of here.
         if text.contains("'''") || text.contains('\'') && !text.contains('\n') {
             toml::Value::String(text.to_owned()).to_string()
         } else if text.contains('\n') {

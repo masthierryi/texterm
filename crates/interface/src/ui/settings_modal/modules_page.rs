@@ -1,8 +1,8 @@
-//! A aba "Modules": o único lugar que mostra o que dorme.
+//! The "Modules" tab: the only place that shows what sleeps.
 //!
-//! Lê a tabela `modules::LIST` e desenha um botão por módulo, em grupos. O
-//! que muda vai para o rascunho dos ajustes; quem acorda e adormece de fato é
-//! `Texterm::set_config`, na hora de salvar, sem reiniciar o programa.
+//! Reads the `modules::LIST` table and draws a button for each module, in groups. What
+//! changes goes to the draft of the settings; who actually wakes and puts to sleep is
+//! `Texterm::set_config`, on saving, without restarting the program.
 use super::*;
 use crate::modules::LIST;
 
@@ -43,7 +43,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
     }
 }
 
-/// O botão de um módulo. O último formato acordado não pode dormir.
+/// The button of a module. The last format awake cannot sleep.
 pub(in crate::ui) fn module_toggle(ui: &mut Ui, c: &mut Config, module: Module) {
     let info = &LIST[module as usize];
     let is_last = c.modules.is_last_format(module);

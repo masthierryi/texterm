@@ -1,12 +1,12 @@
-//! O menu, a linha de estado e a moldura da janela no estilo TUI.
+//! The menu, the status line and the frame of the window in the TUI style.
 //!
-//! Ideia central: a mesma informação da barra gráfica (`shell.rs`), em texto e em uma
-//! linha. O que não cabe some pela ordem de importância, e o modo nunca some. Entra: o
-//! estado. Sai: ações.
+//! The idea: the same information as the graphical bar (`shell.rs`), in text and in one
+//! line. What does not fit disappears by order of importance, and the mode never
+//! disappears. In: the state. Out: actions.
 use super::*;
 
 impl Texterm {
-    /// Se o menu aparece agora: sempre, enquanto aberto ou sob o ponteiro.
+    /// Whether the menu appears now: always, while open or under the pointer.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
             return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
@@ -23,7 +23,7 @@ impl Texterm {
         self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
     }
 
-    /// Diz como trazer de volta o menu escondido.
+    /// Says how to bring the hidden menu back.
     pub(super) fn menu_hint(&mut self, ctx: &Context, show_menu: bool) {
         if let Some(end) = self.menu_tip_until {
             let remaining = end - ctx.input(|i| i.time);
@@ -138,8 +138,8 @@ impl Texterm {
         }
     }
 
-    /// O lualine diz `NORMAL` e `12:4`; os editores com menus dizem `Vim: Normal` e `Ln
-    /// 12, Col 4`.
+    /// lualine says `NORMAL` and `12:4`; editors with menus say `Vim: Normal` and `Ln 12,
+    /// Col 4`.
     pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
         let terminal = ui::styles::active(&self.config).terminal_labels();

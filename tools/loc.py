@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Conta as linhas de código de cada módulo.
+"""Counts the lines of code of each module.
 
-O tamanho é um orçamento: o núcleo precisa caber em um fim de semana de leitura,
-e uma linha a mais tem de valer o que custa. Só conta o que se lê para entender o
-programa: fora os testes, os comentários e as linhas em branco.
+The size is a budget: the core has to fit in a weekend of reading, and one more line has
+to be worth what it costs. Only what is read to understand the program counts: tests,
+comments and blank lines stay out.
 
-  tools/loc.py           a tabela por módulo e os maiores arquivos
-  tools/loc.py --check   falha se o total passar de LIMIT ou se um arquivo não
-                         começar dizendo o que resolve; quem precisa de mais
-                         linhas muda o LIMIT no mesmo commit, à vista
+  tools/loc.py           the table by module and the largest files
+  tools/loc.py --check   fails if the total goes over LIMIT or if a file does not start by
+                         saying what it solves; who needs more lines changes LIMIT in the
+                         same commit, in sight
 """
 import collections
 import pathlib
@@ -22,8 +22,8 @@ TEST = re.compile(r"\s*#\[(cfg\((test|any\(test, .*)\)|test|tokio::test.*)\]$")
 
 
 def count(text):
-    """Código, comentários e testes. O rustfmt fecha um item na mesma coluna em
-    que o abriu, e é assim que se acha o fim de um teste."""
+    """Code, comments and tests. rustfmt closes an item in the same column where it
+    opened, and that is how the end of a test is found."""
     code = comments = tests = 0
     until = None
     for line in text.split("\n"):

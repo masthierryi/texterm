@@ -1,8 +1,9 @@
-//! As perguntas que param o que se ia fazer.
+//! The questions that stop what was going to be done.
 //!
-//! Ideia central: fechar, abrir ou trocar com algo não salvo vira uma pendência; a
-//! pergunta aparece, e só a resposta a cumpre. Uma por vez, na ordem de quem pode
-//! perder algo. Entra: a pendência. Sai: ela cumprida ou esquecida.
+//! The idea: closing, opening or changing with something unsaved becomes a pending
+//! action; the question appears, and only the answer fulfills it. One at a time, in the
+//! order of who may lose something. In: the pending action. Out: it is fulfilled or
+//! forgotten.
 use super::*;
 use crate::i18n::tr;
 
@@ -21,7 +22,7 @@ impl Texterm {
         }
     }
 
-    /// Se a ação pendente faria perder o documento.
+    /// Whether the pending action would lose the document.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
         match pending {
             Pending::Open => index == 0,
@@ -519,8 +520,8 @@ impl Texterm {
         )
         .inner;
         if let Some(restore) = decision {
-            // Resolve em uma cópia, e uma recuperação lida pela metade não troca o
-            // editor atual se falhar.
+            // Resolves in a copy, and a recovery read halfway does not replace the
+            // current editor if it fails.
             let mut buffers = self.buffers.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 recovery.resolve(&mut buffers, restore)
@@ -773,7 +774,7 @@ impl Texterm {
                     .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Uma busca olha todas as folhas, seja qual for a aberta.
+                        // A search looks at all the sheets, whichever is open.
                         let is_search = !ui::help_modals::query(ui).is_empty();
                         let is_shown = |tab| is_search || action == tab;
                         let top = ui.cursor().top();
@@ -995,7 +996,7 @@ impl Texterm {
         }
     }
 
-    /// A tela inicial, por cima do documento, e o que se pediu nela.
+    /// The first screen, over the document, and what was asked in it.
     pub(super) fn home_page(&mut self, ctx: &Context) {
         use ui::home::Go;
         let Some(mut home) = self.home.take() else {
@@ -1034,7 +1035,7 @@ impl Texterm {
         ctx.request_repaint();
     }
 
-    /// Abre uma pasta como o menu abre, depois de perguntar do texto não salvo.
+    /// Opens a folder as the menu does, after asking about the unsaved text.
     fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
         self.tools.new_project = Some(folder);
         self.request(Pending::Folder, ctx);
@@ -1125,7 +1126,7 @@ impl Texterm {
         }
     }
 
-    /// Uma janela que precisa manter o teclado e a rolagem longe do editor.
+    /// A window that needs to keep the keyboard and the scrolling away from the editor.
     pub(super) fn modal_open(&self) -> bool {
         self.settings.is_some()
             || self.info.is_some()

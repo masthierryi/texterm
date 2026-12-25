@@ -1,6 +1,6 @@
 //! The people with access to the repository, inside the Git panel.
 //!
-//! Idea: closed until someone opens it, because opening it asks the server. One line for
+//! The idea: closed until someone opens it, because opening it asks the server. One line for
 //! each person, with the role in the words of the server; who did not answer the invitation
 //! yet says so. Removing takes a second click in the same place. In and out: `People`, which
 //! does the requests (`services::integrations::forge`).

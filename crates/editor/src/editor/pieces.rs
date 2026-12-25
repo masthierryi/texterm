@@ -1,11 +1,12 @@
-//! O código de uma figura, de um arquivo incluído e de uma citação em cada formato.
+//! The code of a figure, of an included file and of a citation in each format.
 //!
-//! Ideia central: a janela pede "uma figura" e não sabe LaTeX; aqui há uma função por
-//! peça, com um caso por formato. Entra: o que a peça tem. Sai: o texto a inserir.
+//! The idea: the window asks for "a figure" and knows no LaTeX; here there is one
+//! function for each piece, with one case for each format. In: what the piece has. Out:
+//! the text to insert.
 use crate::{config::Config, format::Format, i18n::Strings};
 use std::{ops::Range, path::Path};
 
-/// Uma figura, com o lugar das partes dela, em caracteres.
+/// A figure, with the place of its parts, in characters.
 pub struct FigureCode {
     pub text: String,
     pub path: Range<usize>,
@@ -14,7 +15,7 @@ pub struct FigureCode {
     pub label: Option<Range<usize>>,
 }
 
-/// `0.5` da linha é `50%` no Typst e no Markdown. Uma medida fica como é.
+/// `0.5` of the line is `50%` in Typst and Markdown. A measure stays as it is.
 fn width_for(format: Format, width: &str) -> String {
     match width.trim().parse::<f32>() {
         Ok(part) if format != Format::Latex => format!("{}%", (part * 100.).round()),
@@ -22,7 +23,7 @@ fn width_for(format: Format, width: &str) -> String {
     }
 }
 
-/// As letras que um rótulo pode ter em todos os formatos.
+/// The letters a label may have in all the formats.
 pub fn label_for(name: &str) -> String {
     name.chars()
         .map(|c| {
@@ -42,7 +43,7 @@ pub fn figure(format: Format, path: &str, c: &Config, s: &Strings) -> FigureCode
     let tab = " ".repeat(c.indent_width);
     let (has_caption, has_label) = (c.image_include_caption, c.image_include_label);
     let when = |on: bool, text: &str| if on { text.to_owned() } else { String::new() };
-    // «nomes» são as partes que a pessoa edita.
+    // «names» are the parts the person edits.
     let plan = match format {
         Format::Typst => {
             let caption = when(has_caption, &format!("{tab}caption: [«caption»],\n"));
@@ -98,7 +99,7 @@ pub fn figure(format: Format, path: &str, c: &Config, s: &Strings) -> FigureCode
     code
 }
 
-/// Só a imagem, sem legenda em volta.
+/// Only the image, without a caption around.
 pub fn picture(format: Format, path: &str, c: &Config) -> String {
     let width = width_for(format, &c.image_default_width);
     match format {
@@ -109,8 +110,8 @@ pub fn picture(format: Format, path: &str, c: &Config) -> String {
     }
 }
 
-/// Traz outro documento do projeto, ou as referências dele. `None` para um arquivo que
-/// o formato não lê.
+/// Brings another document of the project, or its references. `None` for a file the
+/// format does not read.
 pub fn include(format: Format, path: &str) -> Option<String> {
     let file = Path::new(path);
     let is_references = file
@@ -136,8 +137,8 @@ pub fn include(format: Format, path: &str) -> Option<String> {
     })
 }
 
-/// Cita `key`. Dentro de uma lista de chaves, sendo `before` o que a linha tem até o
-/// cursor, só a chave é acrescentada.
+/// Cites `key`. Inside a list of keys, `before` being what the line has up to the cursor,
+/// only the key is added.
 pub fn citation(format: Format, key: &str, before: &str) -> String {
     let open = match format {
         Format::Latex => before

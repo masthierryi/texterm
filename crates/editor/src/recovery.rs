@@ -1,9 +1,9 @@
-//! Devolve o que não foi salvo se o programa cair.
+//! Gives back what was not saved if the program falls.
 //!
-//! Ideia central: um arquivo por janela, gravado fora da tela a cada pausa, com o texto
-//! de cada aba ainda não salva. Ao abrir, um arquivo cuja janela não existe mais é
-//! oferecido de volta; o de uma janela viva não é tocado. Ao salvar tudo, ele some.
-//! Entra: os documentos com mudanças. Sai: abas recuperadas.
+//! The idea: one file for each window, written off the screen at each pause, with the
+//! text of each tab not saved yet. On opening, a file whose window no longer exists is
+//! offered back; the one of a live window is not touched. On saving everything, it
+//! disappears. In: the documents with changes. Out: recovered tabs.
 use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,8 @@ struct Entry<T> {
     line_ending: Option<LineEnding>,
 }
 
-// Um arquivo por sessão, trocado de uma vez, distingue abas sem nome mesmo que elas
-// mudem de lugar.
+// One file for each session, replaced at once, tells unnamed tabs apart even if they
+// change place.
 struct Session {
     path: PathBuf,
     _lock: File,
@@ -97,7 +97,7 @@ impl Recovery {
             if !file.file_type()?.is_file() || path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            // Outra janela aberta pode ser a dona deste arquivo.
+            // Another open window may be the owner of this file.
             if let Ok(session) = Session::claim(path)
                 && let Ok(data) = fs::read(&session.path)
                 && let Ok(entries) = serde_json::from_slice::<Vec<Entry<String>>>(&data)
@@ -161,7 +161,7 @@ impl Recovery {
                     }
                 }
             }
-            // As cópias anteriores ficam até a atual estar no disco.
+            // The previous copies stay until the current one is on the disk.
             self.update(buffers, true)?;
         }
         while let Some((session, _)) = self.pending.last() {
@@ -178,7 +178,7 @@ impl Recovery {
     ) -> io::Result<Option<Duration>> {
         let mut entries = self.mirror.lock().unwrap_or_else(|e| e.into_inner());
         let old_len = entries.len();
-        // As cópias da corda dividem a memória do editor até a próxima edição.
+        // The copies of the rope share the memory of the editor until the next edit.
         let mut count = 0;
         for b in buffers.iter().filter(|b| b.dirty) {
             if let Some(entry) = entries.get_mut(count) {

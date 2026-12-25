@@ -1,25 +1,24 @@
-//! A revisão gramatical, sem rede e sem modelo: uma tabela de erros comuns.
+//! The grammar check, without a network and without a model: a table of common mistakes.
 //!
-//! Ideia central: um erro é uma sequência curta de palavras que quase nunca
-//! está certa ("haviam muitos", "could of"). `data/grammar.txt` tem uma linha
-//! para cada um, e este arquivo só sabe comparar palavras. Uma regra é achada
-//! pela primeira palavra, então o custo é o de passar uma vez pelo texto,
-//! qualquer que seja o número de regras.
+//! The idea: a mistake is a short sequence of words that is almost never right ("haviam
+//! muitos", "could of"). `data/grammar.txt` has one line for each, and this file only
+//! knows how to compare words. A rule is found by its first word, so the cost is that of
+//! going once through the text, whatever the number of rules.
 //!
-//! Entram as palavras de prosa do documento (`spelling::prose`) e os idiomas
-//! ligados; saem os trechos, em caracteres, com a proposta e o motivo. Duas
-//! regras não cabem na tabela e estão em código: a palavra repetida e o
-//! `a`/`an` do inglês. Um parágrafo só é lido pelas regras do idioma dele.
+//! In: the words of prose of the document (`spelling::prose`) and the languages turned
+//! on; out: the stretches, in characters, with the proposal and the reason. Two rules do
+//! not fit the table and are in code: the repeated word and the `a`/`an` of English. A
+//! paragraph is only read by the rules of its language.
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
 
 pub struct Mistake {
     pub chars: Range<usize>,
     pub proposal: String,
-    /// Em inglês, para `tr`.
+    /// In English, for `tr`.
     pub why: &'static str,
 }
 
-/// Uma palavra da regra: as alternativas e o que a separa da anterior.
+/// A word of the rule: the alternatives and what separates it from the previous one.
 struct Part {
     options: Vec<&'static str>,
     glue: char,
@@ -34,7 +33,7 @@ struct Rule {
 #[derive(Default)]
 struct Language {
     marks: Vec<&'static str>,
-    /// Pela primeira palavra.
+    /// By the first word.
     rules: HashMap<&'static str, Vec<Rule>>,
 }
 
@@ -65,7 +64,7 @@ fn read(table: &'static str) -> HashMap<&'static str, Language> {
                 rest = rest.get(end + 1..).unwrap_or("");
             }
         }
-        // Cada alternativa da primeira palavra leva à mesma regra.
+        // Each alternative of the first word leads to the same rule.
         let first = std::mem::take(&mut parts[0].options);
         for word in first {
             let parts = parts.iter().map(|part| Part {
@@ -82,12 +81,13 @@ fn read(table: &'static str) -> HashMap<&'static str, Language> {
     languages
 }
 
-/// Uma palavra do texto, como se lê.
+/// A word of the text, as it is read.
 struct Word {
     text: String,
     lower: String,
     chars: Range<usize>,
-    /// O que há entre ela e a anterior: espaço, hífen, apóstrofo ou outra coisa.
+    /// What there is between it and the previous one: space, hyphen, apostrophe or
+    /// something else.
     glue: char,
 }
 
@@ -133,7 +133,7 @@ pub fn check(chars: &[char], prose: &[Range<usize>], languages: &[String]) -> Ve
         }
     }
     found.sort_by_key(|mistake| (mistake.chars.start, std::cmp::Reverse(mistake.chars.end)));
-    // De dois que se cobrem fica o maior.
+    // Of two that overlap, the longest stays.
     let mut last = 0;
     found.retain(|mistake| {
         let is_free = mistake.chars.start >= last;
@@ -143,7 +143,7 @@ pub fn check(chars: &[char], prose: &[Range<usize>], languages: &[String]) -> Ve
     found
 }
 
-/// `¶` no fim de um parágrafo, espaço dentro de uma linha ou entre duas.
+/// `¶` at the end of a paragraph, a space inside a line or between two.
 fn glue(between: &[char]) -> char {
     match between {
         ['-'] => '-',
@@ -160,8 +160,8 @@ fn glue(between: &[char]) -> char {
     }
 }
 
-/// O idioma cujas palavras curtas mais aparecem. Sem duas a mais que as do
-/// segundo colocado, não há certeza.
+/// The language whose short words appear the most. Without two more than the runner-up,
+/// there is no certainty.
 fn language_of<'a>(words: &[Word], codes: &[&'a str]) -> Option<&'a str> {
     let mut votes: Vec<_> = codes
         .iter()
@@ -178,7 +178,7 @@ fn language_of<'a>(words: &[Word], codes: &[&'a str]) -> Option<&'a str> {
 }
 
 fn repeated(words: &[Word]) -> impl Iterator<Item = Mistake> {
-    // "se se considera", "had had" e "logo logo" estão certos.
+    // "se se considera", "had had" and "logo logo" are right.
     const TWICE: &[&str] = &["se", "that", "had", "logo", "quase", "muito", "bem"];
     words.windows(2).filter_map(|pair| {
         let [first, second] = pair else { return None };
@@ -195,7 +195,7 @@ fn repeated(words: &[Word]) -> impl Iterator<Item = Mistake> {
     })
 }
 
-/// `a apple` e `an book`. O que conta é o som: `an hour`, `a user`.
+/// `a apple` and `an book`. What counts is the sound: `an hour`, `a user`.
 fn article(pair: &[Word]) -> Option<Mistake> {
     const VOWEL_SOUND: &[&str] = &["hour", "honor", "honour", "honest", "heir"];
     const CONSONANT_SOUND: &[&str] = &[
@@ -203,7 +203,7 @@ fn article(pair: &[Word]) -> Option<Mistake> {
     ];
     let [article, word] = pair else { return None };
     let next = word.lower.as_str();
-    // Siglas, nomes e símbolos se leem de outro jeito.
+    // Acronyms, names and symbols are read in another way.
     if word.glue != ' ' || word.text != next || next.len() < 3 || !next.is_ascii() {
         return None;
     }
@@ -228,7 +228,7 @@ impl Rule {
     fn matches(&self, words: &[Word]) -> Option<Mistake> {
         let words = words.get(..self.parts.len())?;
         for (part, word) in self.parts.iter().zip(words).skip(1) {
-            // Uma maiúscula no meio é um nome: "de El Salvador".
+            // An upper case letter in the middle is a name: "de El Salvador".
             let is_name = word.text.chars().next().is_some_and(char::is_uppercase);
             let is_one = |option: &&str| match option.strip_prefix('*') {
                 Some(end) => word.lower.len() > end.len() && word.lower.ends_with(end),
@@ -245,7 +245,7 @@ impl Rule {
         })
     }
 
-    /// Troca `$1` pela palavra e `*ções` pelo começo da que tinha `*`.
+    /// Replaces `$1` by the word and `*ções` by the beginning of the one that had `*`.
     fn propose(&self, words: &[Word]) -> String {
         let stem = self.parts.iter().zip(words).find_map(|(part, word)| {
             let ends = part.options.iter().filter_map(|o| o.strip_prefix('*'));
@@ -259,7 +259,7 @@ impl Rule {
     }
 }
 
-/// Com a maiúscula do que estava escrito.
+/// With the upper case of what was written.
 fn like(written: &str, text: &str) -> String {
     let mut letters = text.chars();
     match letters.next() {
@@ -331,7 +331,7 @@ mod tests {
             "The fact that that is a unique user of a European one is in its important role for the unit.",
             "It is an MRI and a UFO from the U.S. with an x-ray that had had an honest use.",
             "Las leyes de El Salvador son para el que no se opone, y el corazón del que lo pide.",
-            // Em português, "a outra" não é um artigo inglês.
+            // In Portuguese, "a outra" is not an English article.
             "A outra coisa que se vê é que a ideia de a equação não ser a ideal para os dados.",
         ] {
             assert_eq!(proposals(right), [""; 0], "{right}");
@@ -347,7 +347,7 @@ mod tests {
             found(text, Format::Markdown),
             [("de\nde".into(), "de".into())]
         );
-        // Uma vírgula ou um parágrafo entre as duas não é repetição.
+        // A comma or a paragraph between the two is not a repetition.
         assert!(proposals("Os que são, são de que\n\nque não para os de com.").is_empty());
     }
 

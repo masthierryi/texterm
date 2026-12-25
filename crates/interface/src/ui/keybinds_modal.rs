@@ -1,7 +1,7 @@
-//! A folha de atalhos.
+//! The shortcut sheet.
 //!
-//! Ideia central: um cartão por categoria do `keybinds.toml`, só com os comandos que
-//! têm tecla e cujo módulo está acordado. Entra: os atalhos em uso. Sai: a página.
+//! The idea: a card for each category of `keybinds.toml`, only with the commands that
+//! have a key and whose module is awake. In: the shortcuts in use. Out: the page.
 use super::help_modals::{columns, entry, render_cheatsheet_card};
 use crate::{
     i18n::{Strings, tr},

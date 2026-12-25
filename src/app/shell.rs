@@ -1,10 +1,10 @@
-//! A barra de cima, a barra de ícones e a linha de estado da interface
-//! gráfica: o que cada uma mostra agora. As peças estão em `ui::shell`.
+//! The bar on top, the bar of icons and the status line of the graphical interface: what
+//! each shows now. The pieces are in `ui::shell`.
 //!
-//! Da esquerda para a direita: o símbolo (menu), o projeto, o arquivo e o Git;
-//! no meio, o modo de trabalho; à direita, a busca, compilar ao gravar, a
-//! receita, compilar, os painéis da direita e os ajustes. Em uma janela estreita somem de fora para
-//! dentro, na ordem das constantes.
+//! From left to right: the symbol (menu), the project, the file and Git; in the middle,
+//! the working mode; at the right, the search, compiling on save, the recipe, compiling,
+//! the panels of the right and the settings. In a narrow window they disappear from the
+//! outside in, in the order of the constants.
 use super::*;
 use crate::panels::Panel;
 use ui::{
@@ -12,7 +12,7 @@ use ui::{
     styles::graphic::{Bar, Brush},
 };
 
-/// A largura da janela a partir da qual cada peça cabe.
+/// The width of the window from which each piece fits.
 const ROOM_FOR_SEARCH: f32 = 1080.;
 const ROOM_FOR_RECIPE: f32 = 860.;
 const ROOM_FOR_MODES: f32 = 760.;
@@ -29,7 +29,7 @@ impl Texterm {
         }
     }
 
-    /// Dispõe tudo o que está em volta dos painéis.
+    /// Lays out everything around the panels.
     pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) {
         let config = self.seen_config();
         let bar = |panel: egui::Panel, size: f32| {
@@ -151,7 +151,7 @@ impl Texterm {
         let config = self.config.clone();
         let c = &config;
         let bar = ui.max_rect();
-        // O que não tem botão move a janela, como faz uma barra de título.
+        // What has no button moves the window, as a title bar does.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
         if drag.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -187,7 +187,7 @@ impl Texterm {
                 button(ui, "ai", Action::Ai, is_open);
             }
             if self.collaboration.running() || self.collaboration.guest() {
-                // Não é um comando: a conversa da sessão não tem atalho.
+                // It is not a command: the conversation of the session has no shortcut.
                 let is_open = self.session_chat.open;
                 let chat = shell::icon_button(ui, c, "chat", tr("Session chat"), is_open);
                 if self.collaboration.unread() + self.session_chat.unread_news > 0 {
@@ -263,7 +263,7 @@ impl Texterm {
             }
             left_edge = ui.min_rect().right();
         });
-        // No meio da janela, ou do que sobrou entre os dois lados.
+        // In the middle of the window, or of what was left between both sides.
         if !show_menu && is_document && c.has(Module::Fast) && width > ROOM_FOR_MODES {
             let modes = [
                 ("Source", "The text of the file, with its code"),
@@ -313,7 +313,7 @@ impl Texterm {
         }
     }
 
-    /// O projeto e o ramo dele.
+    /// The project and its branch.
     fn project_names(&self, ui: &mut Ui, width: f32) -> Option<Action> {
         let c = &self.config;
         let s = &self.strings;
@@ -372,7 +372,7 @@ impl Texterm {
         chosen
     }
 
-    /// Onde está o arquivo aberto, do projeto para baixo.
+    /// Where the open file is, from the project down.
     pub(super) fn file_trail(&self) -> Vec<String> {
         let name = |path: &Path| {
             path.file_name()
@@ -394,8 +394,8 @@ impl Texterm {
         }
     }
 
-    /// O que a compilação diz, ou o que há de errado no texto, ou que está tudo
-    /// certo: a cor do ponto e a frase.
+    /// What the compilation says, or what is wrong in the text, or that everything is
+    /// right: the color of the dot and the sentence.
     fn document_state(&self) -> (egui::Color32, String) {
         let p = crate::theme::palette(&self.config);
         if let Some(status) = &self.build_status {
@@ -408,7 +408,7 @@ impl Texterm {
                 "■" => return (p.warning, tr("Build canceled").into()),
                 _ => return (p.warning, status.clone()),
             };
-            // Quantos passos rodaram fica no registro da compilação.
+            // How many steps ran stays in the log of the compilation.
             let time = match mark {
                 "✓" => time.rsplit(" · ").next().unwrap_or(time),
                 _ => time,

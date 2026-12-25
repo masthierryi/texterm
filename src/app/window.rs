@@ -1,8 +1,9 @@
-//! Mover e redimensionar uma janela sem moldura.
+//! Moving and resizing a window without a frame.
 //!
-//! Ideia central: as bordas são uma faixa invisível de alguns pontos; o sistema faz o
-//! arrasto quando sabe, e nós o fazemos onde não. Enquanto se arrasta, o desenho espera
-//! o tamanho novo para não tremer. Entra: o ponteiro. Sai: pedidos ao sistema.
+//! The idea: the edges are an invisible strip of a few points; the system does the
+//! dragging when it knows how, and we do it where it does not. While dragging, the
+//! drawing waits for the new size so as not to tremble. In: the pointer. Out: requests to
+//! the system.
 use super::*;
 use crate::i18n::tr;
 use crate::panels::Panel;
@@ -99,7 +100,7 @@ impl ResizeDrag {
     }
 }
 pub(super) struct WindowResize {
-    /// A janela que está sendo redimensionada.
+    /// The window being resized.
     pub(super) viewport: egui::ViewportId,
     pub(super) outer: Rect,
     pub(super) inner_size: egui::Vec2,
@@ -141,7 +142,7 @@ impl WindowResize {
 }
 
 impl Texterm {
-    /// Atende aos pedidos de mover, fechar ou mudar o estilo da janela.
+    /// Serves the requests to move, close or change the style of the window.
     pub(super) fn window_requests(&mut self, ctx: &Context) {
         if ctx.input(|input| !input.focused) {
             self.split_drag = None;
@@ -189,8 +190,8 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
         }
     }
 
-    /// Segue o redimensionar da janela. Verdadeiro quando se pintou uma imagem do
-    /// último quadro em vez de dispor tudo de novo.
+    /// Follows the resizing of the window. True when an image of the last frame was
+    /// painted instead of laying everything out again.
     pub(super) fn follow_window_resize(&mut self, ui: &mut Ui, ctx: &Context) -> bool {
         let viewport = ctx.viewport_rect().size();
         let changing = self.last_viewport != viewport
@@ -206,8 +207,8 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
             self.resize_cache.paint(ui, ui.max_rect());
             return true;
         }
-        // Espera a janela confirmar o último comando. Um gerenciador com limites pode
-        // escolher outro tamanho.
+        // Waits for the window to confirm the last command. A manager with limits may
+        // choose another size.
         let committing = self.resize_commit.is_some();
         if let Some((size, deadline)) = self.resize_commit {
             if (viewport - size).abs().max_elem() > 1. && now < deadline {
@@ -246,7 +247,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
         false
     }
 
-    /// Segue o arrasto de um divisor entre painéis, como `follow_window_resize`.
+    /// Follows the drag of a divider between panels, like `follow_window_resize`.
     pub(super) fn follow_divider(&mut self, ui: &mut Ui, ctx: &Context) -> bool {
         if let Some(drag) = self.split_drag {
             let (pointer, down, released) = ctx.input(|i| {
@@ -257,8 +258,8 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
                 )
             });
             if down {
-                // Repete o quadro do clique enquanto se arrasta. Só a guia anda; o editor, o
-                // PDF e os outros painéis são dispostos de novo ao soltar.
+                // Repeats the frame of the click while dragging. Only the guide moves;
+                // the editor, the PDF and the other panels are laid out again on release.
                 self.resize_cache.paint(ui, ui.max_rect());
                 if let Some(pos) = pointer {
                     drag.preview(ui, pos, crate::theme::palette(&self.config));
@@ -281,7 +282,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
                         ));
                     }
                 } else {
-                    // Mantém os valores de fábrica dos documentos sem projeto.
+                    // Keeps the factory values of the documents without a project.
                     let mut c = self.config.clone();
                     let splits = &mut self.project.splits;
                     let (tree, problems) = (Panel::Tree as usize, Panel::Problems as usize);
@@ -301,7 +302,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
         false
     }
 
-    /// Tira a imagem que os próximos quadros de um redimensionar vão pintar.
+    /// Takes the image that the next frames of a resize are going to paint.
     pub(super) fn capture_resize(&mut self, ui: &mut Ui, ctx: &Context) {
         let palette = crate::theme::palette(&self.config);
         if self.split_drag.is_some()
@@ -309,7 +310,7 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
             || self.secondary_resize.is_some()
         {
             self.resize_cache.capture(ui);
-            // A linha que se move fica fora do conteúdo guardado do painel.
+            // The line that moves stays out of the kept content of the panel.
             if let Some(drag) = self.split_drag
                 && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
             {

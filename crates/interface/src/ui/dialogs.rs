@@ -1,8 +1,8 @@
-//! As peças de toda janela que se abre sobre o editor.
+//! The pieces of every window that opens over the editor.
 //!
-//! Ideia central: cabeçalho, conteúdo e rodapé são sempre os mesmos, com Esc e Enter
-//! fazendo o de sempre; uma janela nova só escreve o seu conteúdo. A que precisa de
-//! resposta não tem o X. Entra: o título e quem desenha. Sai: a escolha.
+//! The idea: header, content and footer are always the same, with Esc and Enter doing the
+//! usual; a new window only writes its content. The one that needs an answer has no X.
+//! In: the title and who draws. Out: the choice.
 use super::{styles, widgets};
 use crate::i18n::tr;
 use crate::{config::Config, theme};
@@ -93,7 +93,7 @@ pub fn modal_shell<R>(
     sized_modal(ctx, c, id, title, width, body)
 }
 
-/// Uma pergunta que precisa de resposta: sem o botão de fechar.
+/// A question that needs an answer: without the close button.
 pub fn must_answer<R>(
     ctx: &Context,
     c: &Config,
@@ -109,7 +109,7 @@ pub fn must_answer<R>(
     })
 }
 
-/// `width` é o máximo que a janela ocupa.
+/// `width` is the most the window takes.
 pub fn sized_modal<R>(
     ctx: &Context,
     c: &Config,
@@ -151,8 +151,8 @@ fn window<R>(
         })
 }
 
-/// O título, os botões da janela e o que a fecha. Uma janela responde ao
-/// fechar como responde ao Esc: por `should_close`.
+/// The title, the buttons of the window and what closes it. A window answers to closing
+/// as it answers to Esc: through `should_close`.
 pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
     let height = styles::active(c).row_height(c);
     ui.allocate_ui_with_layout(
@@ -172,8 +172,8 @@ pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mu
     widgets::divider(ui);
 }
 
-/// O que uma janela mostra quando não há nada a mostrar: o que é, por quê e a
-/// única coisa a fazer. Diz se o botão foi usado.
+/// What a window shows when there is nothing to show: what it is, why and the only thing
+/// to do. Says whether the button was used.
 pub fn nothing_yet(ui: &mut Ui, c: &Config, icon: &str, title: &str, why: &str, act: &str) -> bool {
     let p = theme::palette(c);
     ui.vertical_centered(|ui| {
@@ -196,7 +196,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
     if style.has_shell() && !warning {
-        // Um cartão simples: a cor é para o que pede atenção.
+        // A plain card: color is for what asks for attention.
         egui::Frame::new()
             .fill(p.bg)
             .stroke((1., p.border))
@@ -219,7 +219,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
-/// Nomes um embaixo do outro. Uma lista longa termina em quantos faltam.
+/// Names one below the other. A long list ends with how many are missing.
 pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     const SHOWN: usize = 12;
     let rest = names.len().saturating_sub(SHOWN);
@@ -231,8 +231,8 @@ pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     }
 }
 
-/// Uma resposta que diz o que faz. Para perguntas em que um clique errado custa texto,
-/// um botão curto não basta.
+/// An answer that says what it does. For questions in which a wrong click costs text, a
+/// short button is not enough.
 pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {
     let p = theme::palette(c);
     let style = styles::active(c);
@@ -270,7 +270,7 @@ pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
         .corner_radius(style.button_radius(c))
 }
 
-/// Uma etiqueta de uma linha: um estado ou algo que sai com um clique.
+/// A label of one line: a state or something that leaves with a click.
 pub fn tag(
     ui: &mut Ui,
     c: &Config,
@@ -295,7 +295,7 @@ pub fn tag(
             .stroke(egui::Stroke::NONE)
             .corner_radius(6)
     };
-    // Sem um `scope`: dentro dele a etiqueta não passa para a linha seguinte.
+    // Without a `scope`: inside it the label does not go to the next line.
     let before = ui.spacing().clone();
     ui.spacing_mut().button_padding = egui::vec2(8., 3.);
     ui.spacing_mut().interact_size.y = 0.;
@@ -304,7 +304,7 @@ pub fn tag(
     response
 }
 
-/// Consome o Enter antes de o TextEdit o ver. Shift+Enter fica com o editor.
+/// Consumes Enter before the TextEdit sees it. Shift+Enter stays with the editor.
 pub fn submit_enter(ui: &Ui, id: Id) -> bool {
     ui.is_enabled()
         && ui.memory(|m| m.has_focus(id))

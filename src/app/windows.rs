@@ -1,8 +1,8 @@
-//! Só no Windows: mensagens da janela de que o egui não cuida.
+//! Only on Windows: messages of the window that egui does not take care of.
 //!
-//! Ideia central: ouvir a janela antes dele e responder só ao que falta, como o Alt
-//! sozinho, que abriria um menu que não existe. Entra: mensagens do sistema. Sai: a
-//! resposta, ou a mensagem adiante.
+//! The idea: to listen to the window before it and answer only what is missing, such as
+//! Alt alone, which would open a menu that does not exist. In: messages of the system.
+//! Out: the answer, or the message passed on.
 use super::*;
 
 thread_local! {
@@ -36,8 +36,9 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             IsZoomed, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
         };
         match event {
-            // O winit precisa da ativação E do foco do teclado para emitir Focused. -1
-            // impede o sistema de pintar a moldura sem engolir a ativação.
+            // winit needs the activation AND the keyboard focus to emit Focused. -1
+            // prevents the system from painting the frame without swallowing the
+            // activation.
             WM_NCACTIVATE => return unsafe { DefSubclassProc(window, event, wparam, -1) },
             WM_NCPAINT => return 0,
             windows_sys::Win32::UI::WindowsAndMessaging::WM_GETMINMAXINFO if lparam != 0 => {
@@ -47,7 +48,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                     },
                     UI::WindowsAndMessaging::MINMAXINFO,
                 };
-                // Mantém os limites do winit, mas também limita a moldura de fora.
+                // Keeps the limits of winit, but also limits the outer frame.
                 let result = unsafe { DefSubclassProc(window, event, wparam, lparam) };
                 let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
                 let mut info = MONITORINFO {
@@ -65,8 +66,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                 return result;
             }
             WM_NCCALCSIZE => {
-                // O primeiro RECT tem o mesmo endereço nas duas formas de WM_NCCALCSIZE. Uma
-                // moldura grossa maximizada passa da área útil do monitor.
+                // The first RECT has the same address in both forms of WM_NCCALCSIZE. A
+                // thick maximized frame goes beyond the useful area of the monitor.
                 if lparam != 0 && unsafe { IsZoomed(window) } != 0 {
                     use windows_sys::Win32::Graphics::Gdi::{
                         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
@@ -89,8 +90,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         if resize_outline::handle(window, event, wparam, lparam) {
             return 0;
         }
-        // Mantém o mover do sistema, e volta ao redimensionar dele se o contorno
-        // falhar.
+        // Keeps the moving of the system, and goes back to its resizing if the outline
+        // fails.
         if event == windows_sys::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN {
             use windows_sys::Win32::{
                 Foundation::{POINT, RECT},
@@ -141,7 +142,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             }
         }
         if event == WM_STYLECHANGING && wparam as i32 == GWL_STYLE {
-            // Impede que as mudanças de estilo do winit tragam de volta WS_CAPTION e
+            // Prevents the style changes of winit from bringing back WS_CAPTION and
             // WS_SYSMENU.
             let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
             styles.styleNew = (styles.styleNew & !(WS_POPUP | WS_CAPTION | WS_SYSMENU))
@@ -153,7 +154,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         if event == WM_SYSCOMMAND && wparam & 0xfff0 == SC_KEYMENU as usize {
             return 0;
         }
-        // O Windows chama isto na linha da janela, com o identificador vivo.
+        // Windows calls this on the thread of the window, with the live handle.
         unsafe {
             if event == WM_NCDESTROY {
                 crate::desktop::set_dialog_owner(None);
@@ -166,7 +167,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     if let Ok(window) = context.window_handle()
         && let RawWindowHandle::Win32(window) = window.as_raw()
     {
-        // O eframe cria a janela nesta linha antes de construir o programa.
+        // eframe creates the window on this thread before building the program.
         unsafe {
             if SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0) != 0 {
                 crate::desktop::set_dialog_owner(Some(window));

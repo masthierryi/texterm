@@ -1,11 +1,12 @@
-; Instalador do texterm para Windows (NSIS 3, Unicode).
+; Installer of texterm for Windows (NSIS 3, Unicode).
 ;
-; Instala só para quem o roda, sem pedir administrador. O que não é do texterm
-; (TeX, Typst, Pandoc, dicionários) não vem embutido: cada item diz de onde sai,
-; começa desmarcado e é baixado do próprio autor. Os contratos deles são aceitos
-; por quem instala, na janela de cada um; aqui nada se aceita em nome de ninguém.
+; It installs only for who runs it, without asking for an administrator. What does not
+; belong to texterm (TeX, Typst, Pandoc, dictionaries) does not come embedded: each item
+; says where it comes from, starts unchecked and is downloaded from its own author.
+; Their contracts are accepted by who installs, in the window of each; nothing is
+; accepted here on behalf of anybody.
 ;
-; Entra: a pasta `DIST` com o programa pronto. Sai: `OUT`. Quem o chama é
+; In: the `DIST` folder with the program ready. Out: `OUT`. Who calls it is
 ; packaging/package.sh.
 
 Unicode true
@@ -39,7 +40,7 @@ ShowInstDetails show
 !define MUI_FINISHPAGE_RUN "$INSTDIR\texterm.exe"
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 
-; Os textos que vêm com o NSIS em português são de conversa ("pra", "seu").
+; The texts that come with NSIS in Portuguese are conversational ("pra", "seu").
 !define MUI_WELCOMEPAGE_TITLE "texterm ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "$(WELCOME)"
 !define MUI_LICENSEPAGE_TEXT_TOP " "
@@ -62,7 +63,7 @@ ShowInstDetails show
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
-; O primeiro é o que vale em um Windows de outro idioma.
+; The first is the one that counts on a Windows in another language.
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
@@ -73,7 +74,7 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "MIT OR Apache-2.0"
 
-; Cada texto nos dois idiomas, lado a lado.
+; Each text in both languages, side by side.
 !macro TEXT name english portuguese
   LangString ${name} ${LANG_ENGLISH} "${english}"
   LangString ${name} ${LANG_PORTUGUESEBR} "${portuguese}"
@@ -110,7 +111,7 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "MIT OR Apache-2.0"
 Section "$(PROGRAM)" SEC_PROGRAM
   SectionIn RO
   SetOutPath "$INSTDIR"
-  ; Uma versão nova por cima da antiga: o arquivo aberto não se troca.
+  ; A new version over the old one: the open file cannot be replaced.
   ${While} ${FileExists} "$INSTDIR\texterm.exe"
     ClearErrors
     Delete "$INSTDIR\texterm.exe"
@@ -142,7 +143,7 @@ Section "$(PROGRAM)" SEC_PROGRAM
   SetDetailsPrint both
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" "$0"
-  ; `texterm` no Executar e em `start texterm`, sem mexer no PATH.
+  ; `texterm` in Run and in `start texterm`, without touching the PATH.
   WriteRegStr HKCU "${APP_PATH}" "" "$INSTDIR\texterm.exe"
 SectionEnd
 
@@ -168,8 +169,8 @@ Section "$(OPEN)" SEC_OPEN
   ${RefreshShellIcons}
 SectionEnd
 
-; O winget mostra a própria janela, com a licença e o andamento. Sem ele, ou se
-; ele falhar, resta a página do autor.
+; winget shows its own window, with the license and the progress. Without it, or if it
+; fails, the page of the author remains.
 !macro WINGET name package page
   DetailPrint "winget install --exact --id ${package}"
   ClearErrors
@@ -187,7 +188,7 @@ SectionGroup /e "$(TOOLS)" SEC_TOOLS
     nsExec::ExecToLog '"$SYSDIR\curl.exe" --fail --location --silent --show-error --output "$TEMP\install-tl-windows.exe" https://tug.ctan.org/systems/texlive/tlnet/install-tl-windows.exe'
     Pop $0
     ${If} $0 == 0
-      ; Leva horas: segue sozinho, em janela própria.
+      ; It takes hours: it goes on alone, in a window of its own.
       Exec '"$TEMP\install-tl-windows.exe"'
     ${Else}
       MessageBox MB_YESNO|MB_ICONQUESTION "TeX Live $(NOT_DONE)$\r$\nhttps://tug.org/texlive/windows.html" /SD IDNO IDNO +2
@@ -205,7 +206,7 @@ SectionGroup /e "$(TOOLS)" SEC_TOOLS
   SectionEnd
 SectionGroupEnd
 
-; Quem baixa é o próprio programa, do mesmo jeito que nas configurações.
+; Who downloads is the program itself, in the same way as in the settings.
 !macro DICTIONARY language
   nsExec::ExecToLog '"$INSTDIR\texterm.exe" --install-dictionary ${language}'
   Pop $0
@@ -236,7 +237,7 @@ SectionGroupEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_EN} $(WORDS_HELP)
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
-; O que já está no computador aparece assim, e não se instala de novo.
+; What is already on the computer appears like this, and is not installed again.
 !macro DETECT program section name
   SearchPath $0 "${program}"
   ${If} $0 != ""
@@ -253,7 +254,7 @@ Function .onInit
 FunctionEnd
 
 Section "Uninstall"
-  ; Um por um: a pasta pode ter sido escolhida com outras coisas dentro.
+  ; One by one: the folder may have been chosen with other things inside.
   Delete "$INSTDIR\texterm.exe"
   Delete "$INSTDIR\pdfium.dll"
   Delete "$INSTDIR\LICENSE"

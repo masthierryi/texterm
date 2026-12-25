@@ -1,15 +1,15 @@
-//! SyncText v1: versão, operação, o file_id com o tamanho em u16 na frente (BE, UTF-8),
-//! o GUID da réplica do mesmo jeito, e o corpo da operação.
+//! SyncText v1: version, operation, the file_id with its u16 size in front (BE, UTF-8),
+//! the GUID of the replica in the same way, and the body of the operation.
 //!
-//! O GUID distingue um documento apagado e recriado de uma réplica que já existia.
-//! Ninguém manda caminhos. HELLO leva um vetor de estado v1. STATE devolve o fim de
-//! linha, o vetor do servidor com o tamanho na frente e encode_diff_v1. UPDATE e SAVE
-//! levam diferenças v1; ACK, o vetor junto. As exclusões pendentes sempre vão, ainda
-//! que os dois vetores pareçam iguais.
+//! The GUID tells a deleted and created again document from a replica that already
+//! existed. Nobody sends paths. HELLO carries a v1 state vector. STATE gives back the
+//! line ending, the vector of the server with its size in front and encode_diff_v1.
+//! UPDATE and SAVE carry v1 differences; ACK, the merged vector. Pending deletions always
+//! go, even if both vectors look equal.
 //!
-//! Um pedido Control LIST_TEXT devolve um mapa JSON dos identificadores para os nomes
-//! mostrados. Só textos registrados entram na lista. Um nome mandado por um cliente
-//! nunca é procurado no disco.
+//! A Control LIST_TEXT request gives back a JSON map from the identifiers to the names
+//! shown. Only registered texts enter the list. A name sent by a client is never looked
+//! for on the disk.
 use super::{Frame, FrameKind, Server, transport};
 use crate::{
     editor::buffer::{BufferKind, DocumentBuffer},
@@ -148,8 +148,8 @@ impl Shared {
         {
             self.buffer = restored;
         } else {
-            // O disco vale. Nunca se adivinha qual das ocorrências de um trecho foi
-            // editada.
+            // The disk counts. Which of the occurrences of a stretch was edited is never
+            // guessed.
             self.buffer.import_orphaned(&restored);
             *update = self.buffer.shared_diff(&StateVector::default());
         }
@@ -185,8 +185,8 @@ impl Shared {
         temp.as_file()
             .set_permissions(fs::metadata(&path)?.permissions())?;
         temp.as_file().sync_all()?;
-        // Mantém o original intacto durante uma violação de trava do Windows. Uma
-        // tentativa que falha deixa a gravação marcada para a próxima volta.
+        // Keeps the original intact during a lock violation of Windows. An attempt that
+        // fails leaves the write marked for the next turn.
         for delay in [5, 15, 45, 0] {
             if boundary.file(relative)? != path || !path.is_file() {
                 return Err(io::ErrorKind::NotFound.into());
@@ -306,7 +306,7 @@ impl Server {
         {
             return Err(invalid());
         }
-        // Confere o tamanho da junção antes de mudar a réplica que vale.
+        // Checks the size of the merge before changing the replica that counts.
         let mut trial = DocumentBuffer::new(None, BufferKind::Document, "");
         trial.join_shared_text(
             file.id(),
@@ -323,7 +323,7 @@ impl Server {
         super::boundary::check_size(size, other)?;
         if trial.has_reviews() || meta.reviews.contains_key(p.key) {
             let update = trial.shared_diff(&StateVector::default());
-            // Garante que quem chega agora ainda possa receber o STATE inteiro.
+            // Makes sure that who arrives now can still receive the whole STATE.
             if update.len()
                 + trial.file_doc().unwrap().state_vector().encode_v1().len()
                 + 11
@@ -362,8 +362,8 @@ pub fn subscribed(subscriptions: &HashMap<String, String>, frame: &Frame) -> boo
             .is_ok_and(|p| subscriptions.get(p.key).is_some_and(|guid| guid == p.guid))
 }
 
-/// Um só plano de novas tentativas por conexão, sejam quantas abas forem. Chame begin
-/// em todo ClientFile aberto depois de cada conexão feita.
+/// A single plan of new attempts for each connection, however many tabs there are. Call
+/// begin on every open ClientFile after each connection made.
 #[derive(Default)]
 pub struct Reconnect {
     attempts: u32,
@@ -405,9 +405,10 @@ impl Reconnect {
     }
 }
 
-/// Um por editor aberto. O FileDoc ligado é a fila de quem está sem rede, na memória:
-/// sair do programa sem conexão perde o que não foi enviado. Uma queda nunca zera o
-/// documento nem a revisão não confirmada, só o estado da conexão.
+/// One for each open editor. The connected FileDoc is the queue of who is without a
+/// network, in memory: leaving the program without a connection loses what was not sent.
+/// A fall never clears the document nor the unconfirmed revision, only the state of the
+/// connection.
 pub struct ClientFile {
     key: String,
     server: StateVector,
@@ -496,8 +497,8 @@ impl ClientFile {
         self.dirty = false;
         Ok(Some(frame))
     }
-    /// Devolve verdadeiro quando o servidor não é mais dono desta aba. Uma edição
-    /// pendente fica no editor, agora em um rascunho sem nome e não salvo.
+    /// Gives back true when the server no longer owns this tab. A pending edit stays in
+    /// the editor, now in an unnamed and unsaved draft.
     pub fn receive(
         &mut self,
         b: &mut DocumentBuffer,

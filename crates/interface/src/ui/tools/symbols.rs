@@ -1,8 +1,8 @@
-//! A paleta de símbolos.
+//! The symbol palette.
 //!
-//! Ideia central: procura-se pelo nome ou pelo sentido ("não igual", "somatório") na
-//! mesma tabela que o completar usa, e cada símbolo aparece desenhado. Entra: a busca.
-//! Sai: o comando e o pacote de que ele precisa.
+//! The idea: one searches by the name or by the meaning ("not equal", "sum") in the same
+//! table completion uses, and each symbol appears drawn. In: the search. Out: the command
+//! and the package it needs.
 use super::{Answer, Desk, Insertion, Panel, formula_button, paint_formula};
 use crate::{
     format::Format,
@@ -24,7 +24,7 @@ impl Symbols {
 }
 
 pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
-    // O Typst lê o próprio caractere, no texto e na matemática.
+    // Typst reads the character itself, in the text and in mathematics.
     if matches!(format, Format::Typst | Format::Plain) {
         return Insertion {
             text: symbol.character.to_string(),
@@ -33,7 +33,7 @@ pub fn insertion(symbol: &Symbol, format: Format) -> Insertion {
     }
     let is_text = symbol.group == "Text";
     Insertion {
-        // Um espaço separa `\alpha` da próxima letra.
+        // A space separates `\alpha` from the next letter.
         text: format!("{} ", symbol.command),
         packages: symbol
             .package

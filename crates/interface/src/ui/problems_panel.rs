@@ -1,9 +1,9 @@
-//! O painel de problemas e o registro do compilador.
+//! The problems panel and the log of the compiler.
 //!
-//! Ideia central: a lista diz o que está errado e onde, em uma linha clicável; o
-//! registro inteiro fica na aba ao lado para quem quiser. O registro mostrado e copiado
-//! passa por `privacy`, porque é ele que se cola ao pedir ajuda. Entra: os diagnósticos
-//! e o registro. Sai: o problema escolhido, e o sublinhado no texto.
+//! The idea: the list says what is wrong and where, in a clickable line; the whole log
+//! stays in the tab beside for who wants it. The log shown and copied goes through
+//! `privacy`, because it is what people paste to ask for help. In: the diagnostics and
+//! the log. Out: the chosen problem, and the underline in the text.
 use super::widgets;
 use crate::{
     editor::linter::Diagnostic,
@@ -13,8 +13,8 @@ use crate::{
 };
 use egui::{Ui, pos2};
 
-/// O registro sem a pasta da pessoa, chaves e endereços: é ele que se cola ao
-/// pedir ajuda. Guardado, porque pode ter megabytes.
+/// The log without the folder of the person, keys and addresses: it is what people paste
+/// to ask for help. Kept, because it may have megabytes.
 #[derive(Default)]
 struct Mask;
 type Masked = egui::cache::FrameCache<std::sync::Arc<str>, Mask>;
@@ -39,7 +39,7 @@ pub fn panel(
     items: &[Diagnostic],
     s: &Strings,
     config: &crate::config::Config,
-    // A aba do compilador está aberta; o registro dela esconde o nome da pessoa.
+    // The tab of the compiler is open; its log hides the name of the person.
     (compiler, hide_user): (&mut bool, &mut bool),
     output: (&str, &str),
     base: Option<&std::path::Path>,
@@ -93,7 +93,7 @@ pub fn panel(
     (close, selected)
 }
 
-/// As abas à esquerda e, à direita, copiar, ocultar o nome e fechar.
+/// The tabs at the left and, at the right, copy, hide the name and close.
 fn head(
     ui: &mut Ui,
     items: &[Diagnostic],
@@ -136,7 +136,7 @@ fn head(
                     *hide_user = !*hide_user;
                 }
             }
-            // As abas ficam com o que sobrou: os botões nunca saem da tela.
+            // The tabs get what is left: the buttons never leave the screen.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 ui.add_space(8.);
@@ -159,8 +159,8 @@ fn head(
     close
 }
 
-/// Um problema: a cor diz a gravidade, o texto cabe no que houver e o lugar fica
-/// à direita. O clique vai até ele; o botão direito copia.
+/// A problem: the color says the severity, the text fits what there is and the place
+/// stays at the right. The click goes to it; the right button copies.
 fn row(
     ui: &mut Ui,
     d: &Diagnostic,
@@ -258,8 +258,8 @@ fn row(
     pick.or(is_chosen.then(|| Pick::Go(d.clone())))
 }
 
-/// O registro como um campo em que ninguém escreve: seleciona, copia com Ctrl+C e tem o
-/// próprio menu, como qualquer texto.
+/// The log as a field nobody writes in: it selects, copies with Ctrl+C and has its own
+/// menu, as any text.
 fn output_text(ui: &mut Ui, log: &str, config: &crate::config::Config) {
     use egui::{Id, TextEdit, text::LayoutJob};
     let id = Id::new("compiler_output");
@@ -287,7 +287,7 @@ fn output_text(ui: &mut Ui, log: &str, config: &crate::config::Config) {
         state.cursor.set_char_range(range);
         state.store(ui.ctx(), id);
     };
-    // O botão direito abre o menu e deixa a seleção como estava.
+    // The right button opens the menu and leaves the selection as it was.
     if field.contains_pointer() && ui.input(|i| i.pointer.secondary_down()) {
         select(ui, before);
     }
@@ -381,7 +381,7 @@ pub fn paint(
     }
 }
 
-// Mantém parado o último conteúdo pintado enquanto a guia do divisor anda.
+// Keeps the last painted content still while the guide of the divider moves.
 #[derive(Default)]
 pub struct PaneCache {
     shapes: Vec<egui::epaint::ClippedShape>,

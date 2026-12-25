@@ -1,13 +1,13 @@
-//! A porta da rede: todo pedido passa por aqui antes de sair.
+//! The door of the network: every request goes through here before it leaves.
 //!
-//! Ideia central: o modo offline é uma pergunta feita no lugar em que o pedido
-//! sai, e não na tela. Assim nenhum botão some, nenhum caminho esquecido
-//! escapa, e quem tentou recebe a explicação. O próprio computador não é a
-//! rede: uma IA ou um Zotero em `localhost` continua respondendo.
+//! The idea: the offline mode is a question asked where the request leaves, and not on
+//! the screen. So no button disappears, no forgotten path escapes, and who tried gets the
+//! explanation. This computer is not the network: an AI or a Zotero in `localhost` keeps
+//! answering.
 //!
-//! O programa só pede algo à rede quando a pessoa pede; não há telemetria nem
-//! busca de versão. Os pontos de saída estão em `docs/privacidade.md` e, na
-//! tela, em Configurações > Geral > Rede (`modules::LIST` diz o de cada módulo).
+//! The program only asks the network for something when the person asks; there is no
+//! telemetry and no update check. The ways out are in `NETWORK.md` and, on the screen, in
+//! Settings > General > Network (`modules::LIST` says the one of each module).
 use std::{
     process::Command,
     sync::atomic::{AtomicU8, Ordering},
@@ -17,7 +17,7 @@ const OFFLINE: u8 = 1;
 const BLOCKS_SESSION: u8 = 2;
 static STATE: AtomicU8 = AtomicU8::new(0);
 
-/// O que vale para o programa inteiro, a cada mudança das configurações.
+/// What is valid for the whole program, on each change of the settings.
 pub fn publish(offline: bool, blocks_session: bool) {
     let state = u8::from(offline) * OFFLINE + u8::from(blocks_session) * BLOCKS_SESSION;
     STATE.store(state, Ordering::Relaxed);
@@ -32,7 +32,7 @@ pub const REFUSED: &str =
 pub const REFUSED_SESSION: &str =
     "Offline mode also blocks sessions. Settings > General has an option for each.";
 
-/// Se um pedido pode sair para este endereço.
+/// Whether a request may leave for this address.
 pub fn allow(address: &str) -> Result<(), String> {
     match is_offline() && !is_this_computer(address) {
         true => Err(REFUSED.into()),
@@ -40,8 +40,8 @@ pub fn allow(address: &str) -> Result<(), String> {
     }
 }
 
-/// Se uma sessão pode abrir ou entrar em outra. Ela fica na rede local ou na
-/// Tailscale, por isso há quem a queira mesmo com o resto fora da rede.
+/// Whether a session may open, or enter another. It stays on Tailscale or between the two
+/// computers, so there are people who want it even with the rest offline.
 pub fn allow_session() -> Result<(), &'static str> {
     match STATE.load(Ordering::Relaxed) == OFFLINE + BLOCKS_SESSION {
         true => Err(REFUSED_SESSION),
@@ -63,9 +63,9 @@ pub fn is_this_computer(address: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Um compilador baixa pacotes por conta própria (o Typst, os `@preview`; o
-/// MiKTeX, os que faltam; o Pandoc, imagens). Offline, ele recebe um proxy em
-/// uma porta fechada, e o pedido falha na hora em vez de sair.
+/// A compiler downloads packages by itself (Typst, the `@preview` ones; MiKTeX, the
+/// missing ones; Pandoc, images). Offline, it gets a proxy on a closed port, and the
+/// request fails at once instead of leaving.
 pub fn confine(command: &mut Command) {
     if is_offline() {
         cut(command);

@@ -1,6 +1,6 @@
 //! Templates of a gallery on the internet, copied to the templates folder.
 //!
-//! Idea: a gallery is an `index.toml` with the name and the files of each template, and the
+//! The idea: a gallery is an `index.toml` with the name and the files of each template, and the
 //! files beside it. Nothing of it is trusted: the names are of the kinds a session may
 //! share, the sizes are limited, and each file has to have the SHA-256 the index says. The
 //! template is written apart and enters the folder whole, or does not enter. From then on it

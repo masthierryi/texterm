@@ -1,7 +1,7 @@
-//! Compila documentos de verdade com cada motor e cada programa de bibliografia.
+//! Compiles real documents with each engine and each bibliography program.
 //!
-//! Precisa do TeX Live no PATH, por isso não roda sozinho:
-//! `cargo test engine_matrix_ -- --ignored --nocapture`.
+//! Needs TeX Live on the PATH, so it does not run by itself: `cargo test engine_matrix_
+//! -- --ignored --nocapture`.
 use super::*;
 use std::sync::Mutex;
 
@@ -199,8 +199,8 @@ fn engine_matrix_latexmk_auto() {
 #[test]
 #[ignore = "Requires LuaLaTeX and BibTeX"]
 fn engine_matrix_thesis_benchmark() {
-    // Mantém o PDF publicado na cópia temporária. Os capítulos e as referências
-    // intactos são achados por TEXINPUTS e BIBINPUTS.
+    // Keeps the published PDF in the temporary copy. The untouched chapters and
+    // references are found by TEXINPUTS and BIBINPUTS.
     let mut project = Project::new(
         "main.tex",
         include_str!("../../../../../examples/thesis_benchmark/main.tex"),
@@ -294,7 +294,7 @@ fn engine_matrix_switch_and_edit() {
     let mut builtin = Config::default();
     assert_eq!(builtin.selected_recipe().steps.len(), 1);
     builtin.active_recipe = builtin.recipes[1].name.clone();
-    // A receita do Biber roda o BibTeX quando é ele que o documento usa.
+    // The Biber recipe runs BibTeX when that is what the document uses.
     let (ok, report) = project.build(&builtin).unwrap();
     assert!(ok && report.log.contains("needs bibtex"), "{}", report.log);
     project.check(&classic, true);
@@ -349,7 +349,7 @@ fn engine_matrix_halts_on_errors() {
     }
 }
 
-/// Uma receita feita para outro documento, e nenhuma.
+/// A recipe made for another document, and none.
 #[test]
 #[ignore = "Requires pdfLaTeX, LuaLaTeX, BibTeX, biblatex and Biber"]
 fn engine_matrix_any_recipe_follows_the_document() {

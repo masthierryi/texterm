@@ -1,6 +1,6 @@
 //! A session between two computers that are not on the same network, without a server.
 //!
-//! Idea: a tunnel, and nothing else of the session changes. iroh connects the two computers
+//! The idea: a tunnel, and nothing else of the session changes. iroh connects the two computers
 //! by the public key of each, through the NAT of both, encrypted from end to end; when no
 //! direct path exists, a relay passes the sealed packets on. Here each connection of the
 //! guest to a port of its own computer becomes a stream of that tunnel, and the host gives

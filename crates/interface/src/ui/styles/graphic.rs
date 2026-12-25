@@ -789,7 +789,7 @@ fn status_items_ellipsize_instead_of_overlapping() {
     output.textures_delta.clear();
     assert!(rects[0].width() <= 120.5, "{rects:?}");
     assert!(rects[1].left() >= rects[0].right() - 0.5, "{rects:?}");
-    // O nome longo foi cortado com reticências.
+    // The long name was cut with an ellipsis.
     assert!(output.shapes.iter().any(|s| matches!(
         &s.shape,
         egui::Shape::Text(t) if t.galley.elided

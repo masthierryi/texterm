@@ -1,11 +1,11 @@
-//! Leva uma posição de uma versão do texto para outra.
+//! Takes a position from one version of the text to another.
 //!
-//! O PDF é de alguns segundos atrás; o texto já andou. Ideia central: comparam-se as
-//! duas versões e a posição segue o trecho em que está. Uma palavra que não existe no
-//! outro lado não tem par, e isso é dito; nunca se procura outra igual. Linhas contam
-//! de zero e posições são em caracteres, com `\n`.
+//! The PDF is from a few seconds ago; the text already moved. The idea: the two versions
+//! are compared and the position follows the stretch it is in. A word that does not exist
+//! on the other side has no pair, and that is said; an equal one is never looked for.
+//! Lines count from zero and positions are in characters, with `\n`.
 //!
-//! Entra: as duas versões e um lugar. Sai: o lugar na outra, ou nada.
+//! In: the two versions and a place. Out: the place in the other, or nothing.
 use crate::files::sha256_hex;
 use crate::line_endings::normalize_source_lf;
 use ropey::Rope;
@@ -19,8 +19,8 @@ pub struct Snapshot {
     sha256: String,
 }
 
-/// Um número de sequência vale dentro da sessão de quem hospeda. As cópias continuam
-/// presas à compilação exata, ainda que cheguem edições entre as duas descidas.
+/// A sequence number is valid inside the session of who hosts. The copies stay tied to
+/// the exact build, even if edits arrive between the two downloads.
 #[derive(Clone, Copy, Default)]
 pub struct GuestRevision {
     pub build_version: u64,
@@ -139,8 +139,9 @@ impl Remap {
     }
 
     fn translate(&self, from: usize, span: Range<usize>) -> Mapped {
-        // No começo, prende-se à direita; no fim, que não se inclui, à esquerda. Uma
-        // palavra inserida não tem par, e nunca se procura outra cópia dela.
+        // At the beginning, it holds on to the right; at the end, which is not included,
+        // to the left. An inserted word has no pair, and another copy of it is never
+        // looked for.
         let boundary = |pos: usize, end: bool| {
             let count = self.edits.partition_point(|pair| {
                 let a = &pair[from];

@@ -1,11 +1,12 @@
-//! As teclas que a área de transferência engoliria.
+//! The keys the clipboard would swallow.
 //!
-//! O egui responde a Ctrl com C, X ou V com "copiar", "recortar" e "colar" sem olhar o
-//! Shift e o Alt, e não diz nada quando não há texto a colar: `Ctrl+Shift+V` colaria em
-//! vez de abrir o Modo Rápido, e `Ctrl+Alt+V` não veria a imagem copiada. Ideia central:
-//! ficar entre a janela e o egui, e pegar só essas teclas antes dele.
+//! egui answers to Ctrl with C, X or V with "copy", "cut" and "paste" without looking at
+//! Shift and Alt, and says nothing when there is no text to paste: `Ctrl+Shift+V` would
+//! paste instead of opening Fast Mode, and `Ctrl+Alt+V` would not see the copied image.
+//! The idea: to stay between the window and egui, and take only these keys before it.
 //!
-//! Entra: os eventos da janela. Sai: `held()`, que o programa lê no começo do quadro.
+//! In: the events of the window. Out: `held()`, which the program reads at the beginning
+//! of the frame.
 use eframe::{EframeWinitApplication, UserEvent, egui};
 use std::cell::{Cell, RefCell};
 use winit::{
@@ -18,7 +19,7 @@ use winit::{
 
 thread_local! {
     static HELD: RefCell<Vec<egui::Event>> = const { RefCell::new(Vec::new()) };
-    /// A árvore do projeto cola arquivos, e aí o Ctrl+V também é dela.
+    /// The project tree pastes files, and then Ctrl+V also belongs to it.
     pub static TREE_FOCUSED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -39,7 +40,7 @@ fn command_key(modifiers: ModifiersState) -> bool {
     }
 }
 
-/// Qual das três teclas é, quando o egui a tomaria por outra coisa.
+/// Which of the three keys it is, when egui would take it for something else.
 fn stolen(
     letter: &str,
     place: PhysicalKey,
@@ -47,7 +48,7 @@ fn stolen(
     in_tree: bool,
 ) -> Option<egui::Key> {
     let is_latin = !letter.is_empty() && letter.is_ascii();
-    // O lugar da tecla vale quando a letra dela não é latina, como o egui faz.
+    // The place of the key counts when its letter is not Latin, as egui does.
     let key = match (letter.to_ascii_lowercase().as_str(), place) {
         ("c", _) => egui::Key::C,
         ("x", _) => egui::Key::X,
@@ -88,7 +89,7 @@ impl ApplicationHandler<UserEvent> for Keys<'_> {
                     modifiers,
                 })
             });
-            // Um quadro já, para a tecla não esperar o próximo evento.
+            // A frame now, so that the key does not wait for the next event.
             self.app
                 .window_event(events, window, WindowEvent::RedrawRequested);
             return;
@@ -96,7 +97,7 @@ impl ApplicationHandler<UserEvent> for Keys<'_> {
         self.app.window_event(events, window, event);
     }
 
-    // O resto passa como veio.
+    // The rest passes as it came.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         self.app.resumed(events);
     }
@@ -136,9 +137,9 @@ fn only_what_the_clipboard_would_take_is_held() {
     let ask = |letter, modifiers| stolen(letter, v, modifiers, false);
     assert_eq!(ask("V", COMMAND | M::SHIFT), Some(egui::Key::V));
     assert_eq!(ask("v", COMMAND | M::ALT), Some(egui::Key::V));
-    // No teclado russo, a tecla do V escreve outra letra.
+    // On the Russian keyboard, the V key writes another letter.
     assert_eq!(ask("м", COMMAND | M::SHIFT), Some(egui::Key::V));
-    // Colar continua sendo colar, e uma letra que caiu no lugar do V não é ele.
+    // Pasting is still pasting, and a letter that fell in the place of V is not it.
     assert_eq!(ask("v", COMMAND), None);
     assert_eq!(ask("v", M::SHIFT), None);
     assert_eq!(ask("k", COMMAND | M::SHIFT), None);

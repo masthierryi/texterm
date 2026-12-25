@@ -1,11 +1,11 @@
-//! Trabalha com um só fim de linha e devolve as posições no texto original.
+//! Works with a single line ending and gives back the positions in the original text.
 //!
-//! Ideia central: quem compara ou sincroniza texto quer `\n`; o arquivo pode ter
-//! `\r\n`, e misturados. Troca-se na entrada e guarda-se onde cada `\r` estava,
-//! em vez de ensinar dois fins de linha a cada módulo. Entra: o texto do arquivo.
-//! Sai: o texto com `\n` e um `OffsetMap` entre os dois.
+//! The idea: who compares or synchronizes text wants `\n`; the file may have `\r\n`, and
+//! mixed. It is replaced at the entrance and the place of each `\r` is kept, instead of
+//! teaching two line endings to every module. In: the text of the file. Out: the text
+//! with `\n` and an `OffsetMap` between the two.
 
-/// A posição no editor de cada fronteira do texto normalizado.
+/// The position in the editor of each boundary of the normalized text.
 #[derive(Debug)]
 pub struct OffsetMap {
     boundaries: Vec<usize>,
@@ -38,7 +38,7 @@ impl LineEnding {
     }
 }
 
-/// Converte um pedaço sem tomar um U+FEFF do meio por assinatura de arquivo.
+/// Converts a piece without taking a U+FEFF in the middle for a file signature.
 pub fn fragment_lf(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\r') {
         text.replace("\r\n", "\n").replace('\r', "\n").into()
@@ -67,12 +67,12 @@ pub fn normalize_source_lf(raw: &str) -> (String, OffsetMap) {
 }
 
 impl OffsetMap {
-    /// O texto do editor pode manter o BOM e o CRLF do disco.
+    /// The text of the editor may keep the BOM and the CRLF of the disk.
     pub fn to_editor_char_offset(&self, source: usize) -> Option<usize> {
         self.boundaries.get(source).copied()
     }
 
-    /// O meio de um CRLF vai para a fronteira anterior, e o BOM para zero.
+    /// The middle of a CRLF goes to the boundary before it, and the BOM to zero.
     pub fn from_editor_char_offset(&self, editor: usize) -> Option<usize> {
         if editor > *self.boundaries.last()? {
             return None;

@@ -1,10 +1,11 @@
-//! Mede e desenha os blocos do modo Fast no meio do texto.
+//! Measures and draws the blocks of Fast Mode in the middle of the text.
 //!
-//! Ideia central: um cartão ocupa exatamente as linhas do código que desenha, e some
-//! quando o cursor entra nelas; por isso ver e editar são a mesma tela. Só se mede o
-//! que está à vista, e um desenho vale até o bloco, a largura ou o tema mudarem.
+//! The idea: a card takes exactly the lines of the code it draws, and disappears when the
+//! cursor enters them; that is why seeing and editing are the same screen. Only what is
+//! in sight is measured, and a drawing is valid until the block, the width or the theme
+//! changes.
 //!
-//! Entra: os blocos e a projeção das linhas. Sai: cartões com altura e formas.
+//! In: the blocks and the projection of the lines. Out: cards with height and shapes.
 
 pub(super) mod rich;
 use super::parser::{ColumnPart, LabelKind, LabelTarget, Metadata};
@@ -82,21 +83,21 @@ pub struct Style<'a> {
     pub left: [bool; 5],
     pub palette: Palette,
     pub font: FontId,
-    /// A letra do código, que na folha não é a do texto.
+    /// The letter of the code, which on the sheet is not the one of the text.
     pub mono: FontId,
     pub strings: &'a Strings,
     pub root: Option<&'a Path>,
     pub parent: Option<PathBuf>,
     pub wrap: bool,
-    /// Sobre folhas, com as quebras de página entre elas.
+    /// On sheets, with the page breaks between them.
     pub is_page: bool,
     pub comment_opacity: f32,
     pub project_revision: u64,
     pub files: &'a [PathBuf],
 }
 impl Preview {
-    /// Só para ler: nenhuma linha mostra o código por estar sob o cursor, e um parágrafo
-    /// é um texto só.
+    /// Only to read: no line shows its code for being under the cursor, and a paragraph
+    /// is a single text.
     pub fn only_read(&mut self) {
         self.parser.is_reading = true;
     }
@@ -168,8 +169,9 @@ impl Preview {
                 continue;
             }
             if start <= last && end >= first {
-                // A projeção reserva linhas inteiras do código. As marcas e o recuo vêm da
-                // lista completa ao abrir só as linhas do item escolhido.
+                // The projection reserves whole lines of the code. The marks and the
+                // indentation come from the complete list when only the lines of the
+                // chosen item are opened.
                 if let Kind::ListBlock { ordered, items } = &*block.kind {
                     let same_line = &items[items.partition_point(|item| start + item.line < first)
                         ..items.partition_point(|item| start + item.line <= first)];
@@ -200,9 +202,9 @@ impl Preview {
                     let mut row = start;
                     let mut remaining = items.as_slice();
                     while row <= end {
-                        // Um item de várias linhas pode terminar na mesma linha física da
-                        // próxima marca. O grupo ligado é consumido inteiro antes de avançar, e
-                        // nenhum item cai em uma linha vazia mais adiante.
+                        // An item of several lines may end on the same physical line as
+                        // the next mark. The connected group is consumed whole before
+                        // moving on, and no item falls on an empty line further ahead.
                         let mut through = row;
                         let mut count = 0;
                         for item in remaining {
@@ -310,7 +312,7 @@ impl Preview {
         }
         if arrived {
             for picture in self.images.values_mut() {
-                // Um arquivo com defeito aparece como um que falta.
+                // A faulty file appears as a missing one.
                 picture.take_if(|p| p.loading.is_none() && p.texture.is_none());
             }
             self.drawings.clear();
@@ -328,7 +330,7 @@ impl Preview {
             next_equation: 1,
             bibliography: &mut self.bibliography,
         };
-        // Guarda só o que está à vista. As fórmulas, que são caras, têm o próprio
+        // Keeps only what is in sight. The formulas, which are expensive, have their own
         // cache.
         let mut visible = HashMap::new();
         for card in cards {
@@ -386,7 +388,7 @@ impl Card {
             .iter()
             .find_map(|(range, line)| range.contains(&y).then_some(self.start + line))
     }
-    /// Se aqui uma folha acaba e outra começa.
+    /// Whether a sheet ends here and another starts.
     pub fn ends_page(&self) -> bool {
         matches!(&*self.kind, Kind::Divider(Cut::Page))
     }
@@ -402,8 +404,8 @@ impl Card {
             Kind::ListingBlock { .. } | Kind::TikzPlaceholder { .. }
         )
     }
-    // Resolve o clique contra o texto como foi composto, com linhas quebradas e
-    // legendas centradas. O mapa só é feito quando o ponteiro precisa.
+    // Resolves the click against the text as it was laid out, with wrapped lines and
+    // centered captions. The map is only made when the pointer needs it.
     pub fn accent_target(&self, b: &DocumentBuffer, point: Vec2, height: f32) -> Option<usize> {
         let drawing = self.drawing.as_ref()?;
         if !matches!(
@@ -434,7 +436,7 @@ impl Card {
             let Part::Shape(Shape::Text(run)) = part else {
                 continue;
             };
-            // O negrito sintético desenha uma segunda cópia um pixel à direita.
+            // Synthetic bold draws a second copy one pixel to the right.
             if run.pos != Pos2::ZERO {
                 continue;
             }
@@ -492,7 +494,7 @@ impl Card {
             return;
         }
         let painter = ui.painter().with_clip_rect(clip);
-        // O mapa de alturas pode reservar mais linhas do que as imagens precisam.
+        // The map of heights may reserve more lines than the images need.
         if self.has_subfigures() {
             painter.rect_stroke(
                 rect,
@@ -597,8 +599,7 @@ impl Drawing {
         self.place(child, x, self.size.y);
     }
     fn bounded_frame(mut self, width: f32, pad: f32, p: Palette, stroke: f32) -> Self {
-        // Uma única letra grande demais não pode empurrar a moldura para fora da
-        // janela.
+        // A single letter that is too large cannot push the frame out of the window.
         self.size.x = self.size.x.min((width - 2. * pad).max(0.));
         self.frame(width, pad, p, stroke)
     }
@@ -655,7 +656,7 @@ impl Builder<'_> {
         };
         let color = self.style.palette.fg;
         drawing.shape(Shape::galley(Pos2::ZERO, g.clone(), color));
-        // O peso sintético mantém as medidas da família escolhida para o editor.
+        // The synthetic weight keeps the measures of the family chosen for the editor.
         if bold {
             drawing.shape(Shape::galley(pos2(1. / self.ppp, 0.), g, color));
         }
@@ -802,7 +803,7 @@ impl Builder<'_> {
                     f.underline = Stroke::new(1. / self.ppp, p.accent);
                     if label.is_empty() { url } else { label }
                 }
-                // Quem dá uma linha própria à fórmula em destaque é `body`.
+                // Who gives a line of its own to the displayed formula is `body`.
                 InlineSpan::RawMath(raw) | InlineSpan::Display(_, raw) => {
                     out.push(self.fallback(raw));
                     continue;
@@ -874,8 +875,8 @@ impl Builder<'_> {
                 if run.drawing.size.x <= width {
                     out.push(run);
                 } else {
-                    // Um caminho ou uma palavra longa sem quebra não pode cobrir a célula
-                    // vizinha.
+                    // A path or a long word without a break cannot cover the neighbor
+                    // cell.
                     let mut wrapped = LayoutJob::default();
                     wrapped.wrap.max_width = width;
                     wrapped.wrap.break_anywhere = true;
@@ -951,8 +952,8 @@ impl Builder<'_> {
             .iter()
             .find(|r| !r.math)
             .map_or(self.base * 0.8, |r| r.baseline);
-        // Uma linha de base comum dá às frações e aos índices o espaço que de fato
-        // ocupam. Nos títulos, o texto comum fica na sua própria linha.
+        // A common baseline gives fractions and subscripts the space they actually take.
+        // In the titles, common text stays on its own line.
         let baseline = if heading {
             text_baseline
         } else {
@@ -974,7 +975,7 @@ impl Builder<'_> {
         drawing.size.y = drawing.size.y.max(top + height);
     }
 
-    /// Texto corrido, com as fórmulas em destaque em linhas próprias.
+    /// Running text, with the displayed formulas on lines of their own.
     fn body(&mut self, spans: &[InlineSpan], width: f32) -> Drawing {
         let ink = self.style.palette.fg;
         let is_display = |span: &InlineSpan| matches!(span, InlineSpan::Display(..));
@@ -1075,7 +1076,7 @@ impl Builder<'_> {
                     }
                 }
             }
-            // Na folha, um título se conhece pelo tamanho.
+            // On the sheet, a title is known by its size.
             Kind::Section { level, title, .. } if self.style.is_page => {
                 let grown = [1.7, 1.7, 1.4, 1.2, 1.][usize::from(*level).min(4)];
                 let mut font = self.style.font.clone();
@@ -1170,8 +1171,8 @@ impl Builder<'_> {
                 }
             }
             Kind::TikzPlaceholder { caption } => {
-                // Em um ambiente curto, diminui a folga antes de crescer para caber uma legenda
-                // quebrada ou uma letra grande.
+                // In a short environment, reduces the slack before growing to fit a
+                // wrapped caption or a large letter.
                 let pad = pad.min(((span - 3. * self.base - 4.) * 0.5).max(px));
                 let inner = (width - 2. * pad).max(1.);
                 let badge_width = self.badge(&mut d, "TikZ", inner);
@@ -1231,7 +1232,7 @@ impl Builder<'_> {
                     let x = (indent - n.size.x - 12.).max(0.);
                     d.place(n, x, y);
                     let mut job = code_job(line, self.style);
-                    // Uma listagem é um cartão com limite mesmo quando o texto não quebra.
+                    // A listing is a card with a limit even when the text does not wrap.
                     job.wrap.max_width = (inner - indent).max(1.);
                     job.wrap.break_anywhere = true;
                     d.place(self.text(job, false).drawing, indent, y);
@@ -1409,7 +1410,7 @@ fn code_job(code: &str, style: &Style) -> LayoutJob {
     job.append(&code[prev..], 0., fmt(p.fg));
     job
 }
-/// Uma figura. O tamanho se sabe na hora; os pontos são decodificados fora da tela.
+/// A figure. The size is known at once; the pixels are decoded off the screen.
 struct Picture {
     size: Vec2,
     name: String,
@@ -1440,7 +1441,7 @@ impl Picture {
         })
     }
 
-    /// Recebe os pontos decodificados. Devolve se a decodificação acabou.
+    /// Receives the decoded pixels. Gives back whether the decoding ended.
     fn receive(&mut self, ctx: &egui::Context) -> bool {
         match self.loading.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(image)) => {
@@ -1500,7 +1501,7 @@ mod tests {
         };
         assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
         assert_eq!(cards("a.typ"), []);
-        // O mesmo texto em LaTeX tem outros blocos.
+        // The same text in LaTeX has other blocks.
         assert_eq!(cards("a.tex"), [(0, 0), (2, 2), (3, 3), (5, 7)]);
         assert_eq!(cards("a.md"), [(0, 0), (2, 3), (5, 7)]);
     }
@@ -1618,7 +1619,7 @@ let raw = r"$\frac{1}{";
             "\\begin{itemize}\r\n\\item ç ã é 🙂\r\ncontinued \\item two\r\n\\end{itemize}",
         ] {
             let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
-            // Com a linha 0 ativa, o laço antigo emitia 1..=2 e depois 3..=2.
+            // With line 0 active, the old loop emitted 1..=2 and then 3..=2.
             for pos in 0..=b.len() {
                 b.move_to(pos, false);
                 let mut view = Projection::new(&mut b);

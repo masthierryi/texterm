@@ -1,9 +1,9 @@
-//! Os textos da interface. O inglês fica no código; um arquivo de idioma o substitui.
+//! The texts of the interface. The English is in the code; a language file replaces it.
 //!
-//! Os textos dos menus e das configurações têm nome (`interface_texts!`). Qualquer
-//! outro é a própria chave: escreve-se em inglês e mostra-se com `tr`. Os idiomas de
-//! `crates/core/locales` vêm com o programa, e um arquivo de mesmo nome na pasta
-//! `locales` da pessoa troca textos avulsos deles.
+//! The texts of the menus and settings have a name (`interface_texts!`). Any other is its
+//! own key: it is written in English and shown with `tr`. The languages of
+//! `crates/core/locales` come with the program, and a file of the same name in the
+//! `locales` folder of the person replaces single texts of them.
 use std::{
     collections::HashMap,
     fs,
@@ -12,7 +12,7 @@ use std::{
 
 use crate::files::folders::config_dir;
 
-/// Declara cada texto uma vez: o nome e o inglês de fábrica.
+/// Declares each text once: the name and the factory English.
 macro_rules! interface_texts {
     ($($name:ident = $english:expr;)*) => {
         #[derive(Clone)]
@@ -41,7 +41,7 @@ macro_rules! interface_texts {
 }
 
 impl Strings {
-    /// `auto` segue o sistema.
+    /// `auto` follows the system.
     pub fn load(language: &str) -> Self {
         let language = if language == "auto" {
             system_language()
@@ -69,7 +69,7 @@ impl Strings {
         strings
     }
 
-    /// Faz `tr` responder no idioma destes textos.
+    /// Makes `tr` answer in the language of these texts.
     pub fn activate(&self) {
         *TEXTS.write().unwrap() = Box::leak(Box::new(self.texts.clone()));
     }
@@ -85,8 +85,7 @@ impl Strings {
                 self.texts.extend(texts);
                 continue;
             }
-            // Arquivos gravados antes da mudança de nome ainda chamam o programa de
-            // termtex.
+            // Files written before the change of name still call the program termtex.
             if let toml::Value::String(text) = text
                 && !text.contains("termtex")
             {
@@ -96,14 +95,15 @@ impl Strings {
     }
 }
 
-/// Os idiomas que vêm com o programa: nome do arquivo, nome no próprio idioma, textos.
+/// The languages that come with the program: name of the file, name in the language
+/// itself, texts.
 const SHIPPED: &[(&str, &str, &str)] = &[(
     "pt-BR",
     "Português (BR)",
     include_str!("../locales/pt-BR.toml"),
 )];
 
-/// O idioma chamado pelo próprio nome, ou pelo nome do arquivo.
+/// The language called by its own name, or by the name of the file.
 pub fn language_name(language: &str) -> &str {
     if language == "en" {
         return "English";
@@ -116,7 +116,8 @@ pub fn shipped_languages() -> impl Iterator<Item = &'static str> {
     std::iter::once("en").chain(SHIPPED.iter().map(|l| l.0))
 }
 
-/// O idioma do sistema entre os que vêm com o programa, para a primeira vez.
+/// The language of the system among the ones that come with the program, for the first
+/// time.
 pub fn system_language() -> &'static str {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -156,20 +157,20 @@ type Texts = HashMap<String, String>;
 static TEXTS: LazyLock<RwLock<&'static Texts>> =
     LazyLock::new(|| RwLock::new(Box::leak(Box::default())));
 
-/// O texto no idioma em uso, ou ele mesmo se não tem tradução.
+/// The text in the language in use, or itself if it has no translation.
 pub fn tr(english: &str) -> &str {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     texts.get(english).map_or(english, String::as_str)
 }
 
-/// Onde começa a nota de uma linha de ajustes, depois de `# `. Uma opção desligada
-/// (`# nome = "" # nota`) tem dois sinais, e a nota vem no último.
+/// Where the note of a settings line starts, after `# `. An option turned off (`# name =
+/// "" # note`) has two signs, and the note comes in the last.
 fn note_at(line: &str) -> Option<usize> {
     let at = line.rfind(" # ").map(|at| at + 3);
     at.or_else(|| line.starts_with("# ").then_some(2))
 }
 
-/// Um arquivo de ajustes novo, com os comentários no idioma em uso.
+/// A new settings file, with the comments in the language in use.
 pub fn tr_comments(text: &str) -> String {
     let translated = |line: &str| {
         let (code, note) = line.split_at(note_at(line).unwrap_or(line.len()));
@@ -178,7 +179,7 @@ pub fn tr_comments(text: &str) -> String {
     text.lines().map(translated).collect()
 }
 
-/// As notas sem tradução para o português. Uma linha com `=` é um exemplo.
+/// The notes without a translation to Portuguese. A line with `=` is an example.
 #[cfg(any(test, feature = "testing"))]
 pub fn untranslated_comments(text: &str) -> Vec<&str> {
     let portuguese: toml::Table = SHIPPED[0].2.parse().unwrap();
@@ -192,8 +193,8 @@ pub fn untranslated_comments(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// O `tr` das mensagens montadas com valores: `Could not read a.tex` é traduzida pela
-/// entrada `Could not read {}`.
+/// The `tr` of the messages made with values: `Could not read a.tex` is translated by the
+/// entry `Could not read {}`.
 pub fn tr_message(english: &str) -> String {
     let texts: &'static Texts = *TEXTS.read().unwrap();
     translate_message(texts, english)
@@ -236,7 +237,7 @@ fn translate_message(texts: &Texts, english: &str) -> String {
     result
 }
 
-/// Mantém em dia uma lista dos textos em inglês, para quem traduz copiar.
+/// Keeps up to date a list of the texts in English, for who translates to copy.
 fn write_template(directory: &std::path::Path) {
     let english: toml::Table = Strings::ENGLISH
         .iter()
@@ -248,7 +249,7 @@ fn write_template(directory: &std::path::Path) {
     if fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return;
     }
-    // É só uma comodidade: o programa funciona sem ela.
+    // It is only a convenience: the program works without it.
     let _ = crate::files::write_data_file(&path, |file| {
         std::io::Write::write_all(file, text.as_bytes())
     });
@@ -938,7 +939,7 @@ fn shipped_languages_are_complete() {
             .iter()
             .filter_map(|n| n.as_str())
             .collect();
-        // Símbolos e abreviações não precisam de tradução.
+        // Symbols and abbreviations need no translation.
         let is_word = |text: &str| {
             text.split(|c: char| !c.is_alphabetic())
                 .any(|w| w.len() > 3)
@@ -977,7 +978,7 @@ fn shipped_languages_are_complete() {
     }
 }
 
-/// Quem abre um arquivo de ajustes lê os comentários no idioma da interface.
+/// Who opens a settings file reads the comments in the language of the interface.
 #[test]
 fn settings_files_explain_themselves_in_portuguese() {
     let recipes = crate::recipes::recipe_template(&crate::recipes::recipe_presets());

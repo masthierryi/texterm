@@ -1,6 +1,6 @@
 //! Suggested changes that travel in a file, through Git or any other way.
 //!
-//! Idea: who suggests writes nothing in the document. The suggestion goes to
+//! The idea: who suggests writes nothing in the document. The suggestion goes to
 //! `suggestions/<author>.toml`, one file for each person, so that two people never touch the
 //! same one and Git has nothing to join. It carries the words it replaces and the ones around
 //! them, because the document will have changed by the time somebody reads it.

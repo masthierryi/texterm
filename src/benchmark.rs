@@ -1,8 +1,9 @@
-//! Mede o editor com um documento real, sem janela: `texterm --bench tese.tex`.
+//! Measures the editor with a real document, without a window: `texterm --bench
+//! thesis.tex`.
 //!
-//! Ideia central: medir o que a pessoa espera (ler as configurações, desenhar o modo
-//! Fast, compilar do zero e de novo), cinco vezes cada, e dizer a mediana.
-//! Entra: um `.tex`. Sai: uma tabela em Markdown, com a máquina e a versão.
+//! The idea: to measure what the person waits for (reading the settings, drawing Fast
+//! Mode, compiling from nothing and again), five times each, and tell the median. In: a
+//! `.tex`. Out: a table in Markdown, with the machine and the version.
 use std::{fs, io, path::Path, time::Instant};
 
 pub fn source(path: &Path) -> io::Result<String> {
@@ -67,7 +68,7 @@ pub fn peak_rss_mb() -> Option<f64> {
         cb: std::mem::size_of::<Counters>() as u32,
         ..Default::default()
     };
-    // A função grava exatamente cb bytes nesta estrutura do C, do tamanho certo.
+    // The function writes exactly cb bytes in this C structure, of the right size.
     (unsafe {
         GetProcessMemoryInfo(
             GetCurrentProcess(),
@@ -94,7 +95,7 @@ pub fn peak_rss_mb() -> Option<f64> {
 #[cfg(target_os = "macos")]
 pub fn peak_rss_mb() -> Option<f64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // O getrusage preenche a estrutura quando dá certo; o Darwin responde em bytes.
+    // getrusage fills the structure when it succeeds; Darwin answers in bytes.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
         Some(unsafe { usage.assume_init() }.ru_maxrss as f64 / 1_048_576.0)
     } else {
@@ -132,7 +133,7 @@ pub fn layout(source: &str, report: bool) {
         preview::renderer::{Preview, Style},
     };
     let mut buffer = DocumentBuffer::new(None, BufferKind::Document, source);
-    // Deixa ativa a última linha, vazia, para a primeira poder ser um sumário.
+    // Leaves the last line, empty, active, so that the first can be a table of contents.
     buffer.move_to(buffer.len(), false);
     let mut view = Projection::new(&mut buffer);
     let mut preview = Preview::default();
@@ -185,7 +186,7 @@ pub fn layout(source: &str, report: bool) {
     std::hint::black_box((cards, heights));
 }
 
-/// Uma compilação como o botão faz, do documento ao PDF.
+/// A compilation as the button does it, from the document to the PDF.
 fn build(main: &Path) -> io::Result<f64> {
     use crate::{
         compiler::{detect, runner},
@@ -290,8 +291,8 @@ pub fn run(path: &Path) -> io::Result<()> {
         Ok(())
     })?;
     println!("| Fast Mode HeightMap + math layout | {fast:.3} ms |");
-    // Como o programa faz: a escolha automática, a pasta própria e as passadas que o TeX
-    // pedir. Cada vez é um projeto novo, que ninguém compilou.
+    // As the program does: the automatic choice, a folder of its own and the passes TeX
+    // asks for. Each time is a new project, which nobody compiled.
     let compile = || -> io::Result<[f64; 2]> {
         let folder = tempfile::Builder::new()
             .prefix("texterm-bench-")
@@ -311,7 +312,7 @@ pub fn run(path: &Path) -> io::Result<()> {
                 println!("| {name} | {:.0} ms |", median(times));
             }
         }
-        // Sem TeX, o resto da medida ainda serve.
+        // Without TeX, the rest of the measure is still useful.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             println!("| Build | no TeX engine (skipped) |");
         }

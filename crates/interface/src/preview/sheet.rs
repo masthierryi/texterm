@@ -1,20 +1,20 @@
-//! A folha do modo Fast: o texto em uma coluna, sobre papel, com as quebras.
+//! The sheet of Fast Mode: the text in one column, on paper, with the breaks.
 //!
-//! Ideia central: a folha é só o fundo. O texto continua sendo o do editor, com
-//! as mesmas linhas e a mesma medida, e por isso nada é diagramado de novo: uma
-//! quebra de página é uma linha mais alta, e o vão entre duas folhas é o pedaço
-//! dela que não se pinta. Onde a página acabaria sozinha só o TeX sabe; aqui
-//! aparecem as quebras que a pessoa escreveu.
+//! The idea: the sheet is only the background. The text is still the one of the editor,
+//! with the same lines and the same measure, and so nothing is laid out again: a page
+//! break is a taller line, and the gap between two sheets is the piece of it that is not
+//! painted. Only TeX knows where the page would end by itself; here appear the breaks the
+//! person wrote.
 //!
-//! Entra: a coluna do texto e as linhas de quebra visíveis. Sai: as molduras.
+//! In: the column of the text and the visible break lines. Out: the frames.
 use crate::config::Config;
 use egui::{Rangef, Rect, Shape, Stroke, StrokeKind, pos2};
 
-/// Do texto à borda da folha.
+/// From the text to the edge of the sheet.
 pub const MARGIN: f32 = 32.;
-/// Entre uma folha e a seguinte.
+/// Between one sheet and the next.
 const GAP: f32 = 20.;
-/// A altura de uma linha de quebra: o fim de uma folha e o começo de outra.
+/// The height of a break line: the end of a sheet and the beginning of another.
 pub const BREAK: f32 = 2. * MARGIN + GAP;
 
 pub fn shapes(text: Rect, breaks: &[Rangef], clip: Rect, c: &Config) -> Shape {
@@ -22,7 +22,7 @@ pub fn shapes(text: Rect, breaks: &[Rangef], clip: Rect, c: &Config) -> Shape {
     let radius = crate::ui::styles::active(c).button_radius(c);
     let (left, right) = (text.left() - MARGIN, text.right() + MARGIN);
     let mut top = text.top() - MARGIN;
-    // O papel é sempre o mais claro: em um tema claro, a mesa escurece.
+    // The paper is always the lightest: in a light theme, the desk gets darker.
     let mut sheets = Vec::new();
     let paper = match palette.is_dark() {
         true => palette.surface,

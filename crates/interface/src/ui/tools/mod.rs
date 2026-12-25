@@ -1,8 +1,8 @@
-//! As janelas do menu Inserir.
+//! The windows of the Insert menu.
 //!
-//! Ideia central: cada uma é um arquivo que implementa `Panel` e uma linha em `open`. A
-//! janela não conhece o documento: recebe o que pode ler em `Desk` e devolve uma
-//! `Answer`, e o programa é quem insere. Entra: `Desk`. Sai: `Answer`.
+//! The idea: each one is a file that implements `Panel` and a line in `open`. The window
+//! does not know the document: it receives what it may read in `Desk` and gives back an
+//! `Answer`, and the program is who inserts. In: `Desk`. Out: `Answer`.
 mod equation;
 mod grid;
 mod references;
@@ -16,44 +16,44 @@ use crate::{
     preview::math::MathCache,
 };
 
-/// O código a pôr no cursor.
+/// The code to put at the cursor.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Insertion {
     pub text: String,
-    /// Quantos caracteres do começo de `text` até onde o cursor deve parar.
+    /// How many characters from the beginning of `text` to where the cursor should stop.
     pub cursor: Option<usize>,
-    /// Acrescentado ao preâmbulo quando falta.
+    /// Added to the preamble when it is missing.
     pub packages: Vec<&'static str>,
-    /// Fica entre `$` fora da matemática.
+    /// It goes between `$` outside mathematics.
     pub is_math: bool,
 }
 
 pub enum Answer {
     Close,
     Insert(Insertion),
-    /// Insere e deixa a janela aberta.
+    /// Inserts and leaves the window open.
     InsertAnother(Insertion),
-    /// Grava a referência no projeto e a cita.
+    /// Writes the reference in the project and cites it.
     Cite(Entry),
-    /// Os arquivos `.bib` mudaram: lê-os de novo e deixa a janela aberta.
+    /// The `.bib` files changed: reads them again and leaves the window open.
     Reread,
-    /// Diz o que deu errado e deixa a janela aberta.
+    /// Says what went wrong and leaves the window open.
     Failed(String),
 }
 
-/// O que uma janela pode ler enquanto se desenha.
+/// What a window may read while it is drawn.
 pub struct Desk<'a> {
     pub config: &'a mut Config,
     pub strings: &'a Strings,
     pub math: &'a mut MathCache,
-    /// As referências dos arquivos `.bib` do projeto.
+    /// The references of the `.bib` files of the project.
     pub references: &'a [Entry],
-    /// A pasta do projeto, quando há uma aberta.
+    /// The folder of the project, when one is open.
     pub root: Option<&'a std::path::Path>,
 }
 
-/// O trecho da tabela em volta de um byte do texto, quando a janela de tabela sabe
-/// lê-la.
+/// The range of the table around a byte of the text, when the table window knows how to
+/// read it.
 pub fn table_around(text: &str, at: usize, format: Format) -> Option<std::ops::Range<usize>> {
     let range = table_code::around(text, at, format)?;
     let is_known = table::Table::read(&text[range.clone()], format).is_some();
@@ -64,7 +64,7 @@ pub trait Panel {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer>;
 }
 
-/// `selection` é o texto selecionado, que as janelas de tabela e de fórmula abrem.
+/// `selection` is the selected text, which the table and formula windows open.
 pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
     match tool {
         Tool::Symbols => Box::new(symbols::Symbols::new(format)),
@@ -74,7 +74,7 @@ pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
     }
 }
 
-/// Tudo o que estas janelas escrevem em Typst, lido pelo próprio Typst.
+/// Everything these windows write in Typst, read by Typst itself.
 #[test]
 #[ignore = "Requires Typst"]
 fn typst_reads_what_the_windows_write() {
@@ -107,8 +107,8 @@ fn typst_reads_what_the_windows_write() {
     }
 }
 
-/// Um botão que diz o que faz: um ícone onde o estilo desenha ícones, e o nome no
-/// estilo de terminal.
+/// A button that says what it does: an icon where the style draws icons, and the name in
+/// the terminal style.
 fn tool_button(
     ui: &mut egui::Ui,
     config: &Config,
@@ -126,8 +126,8 @@ fn tool_button(
     }
 }
 
-/// Desenha uma fórmula no meio de `area`, menor quando não cabe. Falso quando a fórmula
-/// não é válida.
+/// Draws a formula in the middle of `area`, smaller when it does not fit. False when the
+/// formula is not valid.
 pub fn paint_formula(
     ui: &egui::Ui,
     math: &mut MathCache,
@@ -156,7 +156,7 @@ pub fn paint_formula(
     true
 }
 
-/// A fórmula do maior tamanho que couber, ou `hint` quando ainda não há uma.
+/// The formula in the largest size that fits, or `hint` when there is none yet.
 fn formula_area(ui: &mut egui::Ui, desk: &mut Desk<'_>, latex: &str, hint: &str) {
     let screen = ui.ctx().content_rect().height();
     let size = egui::vec2(ui.available_width(), (screen * 0.26).clamp(110., 220.));
@@ -179,7 +179,7 @@ fn formula_area(ui: &mut egui::Ui, desk: &mut Desk<'_>, latex: &str, hint: &str)
     ui.painter().text(area.center(), middle, text, font, color);
 }
 
-/// Um botão quadrado com uma fórmula, para símbolos e estruturas.
+/// A square button with a formula, for symbols and structures.
 fn formula_button(
     ui: &mut egui::Ui,
     math: &mut MathCache,

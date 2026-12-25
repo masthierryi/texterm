@@ -1,8 +1,8 @@
-//! A linguagem de um documento, dita pelo nome do arquivo.
+//! The language of a document, told by the name of the file.
 //!
-//! Ideia central: menus, atalhos, cores e compilador perguntam aqui antes de supor
-//! LaTeX, e assim um formato novo é uma variante nova e não um `if` em cada tela.
-//! Entra: um caminho, ou o texto. Sai: o `Format`, os trechos de código e os títulos.
+//! The idea: menus, shortcuts, colors and compiler ask here before assuming LaTeX, and so
+//! a new format is a new variant and not an `if` on each screen. In: a path, or the text.
+//! Out: the `Format`, the stretches of code and the titles.
 use crate::{
     latex::Landmark,
     modules::{self, Module},
@@ -12,11 +12,11 @@ use std::{borrow::Cow, ops::Range, path::Path, sync::LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Format {
-    /// Também `.bib`, `.sty` e parecidos.
+    /// Also `.bib`, `.sty` and the like.
     Latex,
     Typst,
     Markdown,
-    /// Qualquer outro texto, ou um formato cujo módulo dorme.
+    /// Any other text, or a format whose module sleeps.
     Plain,
 }
 
@@ -28,14 +28,14 @@ impl Format {
         }
     }
 
-    /// As linguagens cujo módulo está acordado.
+    /// The languages whose module is awake.
     pub fn all_awake() -> impl Iterator<Item = Self> {
         [Self::Latex, Self::Typst, Self::Markdown]
             .into_iter()
             .filter(|format| format.is_awake())
     }
 
-    /// A linguagem de um documento que ainda não tem nome.
+    /// The language of a document that has no name yet.
     pub fn untitled() -> Self {
         Self::all_awake().next().unwrap_or(Self::Plain)
     }
@@ -50,7 +50,7 @@ impl Format {
         modules::awake().has_format(module)
     }
 
-    /// O mesmo, com todos os módulos acordados.
+    /// The same, with all the modules awake.
     pub fn by_name(path: &Path) -> Self {
         let extension = path.extension().map(|e| e.to_ascii_lowercase());
         match extension.as_deref().and_then(|e| e.to_str()) {
@@ -64,7 +64,7 @@ impl Format {
         }
     }
 
-    /// Se vira um PDF.
+    /// Whether it becomes a PDF.
     pub fn compiles(self) -> bool {
         match self {
             Self::Latex | Self::Typst => self.is_awake(),
@@ -73,8 +73,8 @@ impl Format {
         }
     }
 
-    /// Se o modo Fast o desenha. O Typst compila tão depressa que o próprio PDF é a
-    /// prévia.
+    /// Whether Fast Mode draws it. Typst compiles so quickly that the PDF itself is the
+    /// preview.
     pub fn has_fast_mode(self) -> bool {
         let awake = modules::awake();
         match self {
@@ -84,7 +84,7 @@ impl Format {
         }
     }
 
-    /// Texto para pessoas, ainda que não compile.
+    /// Text for people, even if it does not compile.
     pub fn is_prose(self) -> bool {
         matches!(self, Self::Typst | Self::Markdown)
     }
@@ -98,7 +98,7 @@ impl Format {
         }
     }
 
-    /// O nome de um documento novo.
+    /// The name of a new document.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Latex => "tex",
@@ -108,7 +108,7 @@ impl Format {
         }
     }
 
-    /// O começo e o fim de uma linha comentada.
+    /// The beginning and the end of a commented line.
     pub fn comment(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Latex => Some(("%", "")),
@@ -118,13 +118,13 @@ impl Format {
         }
     }
 
-    /// Se o que está entre `$` é LaTeX.
+    /// Whether what is between `$` is LaTeX.
     pub fn has_latex_math(self) -> bool {
         matches!(self, Self::Latex | Self::Markdown)
     }
 }
 
-/// As linhas entre marcas ```, com elas, e um cabeçalho YAML.
+/// The lines between ``` marks, with them, and a YAML header.
 pub fn code_lines<'a>(
     lines: impl Iterator<Item = Cow<'a, str>>,
     format: Format,
@@ -155,7 +155,7 @@ pub fn code_lines<'a>(
             continue;
         }
         let mark: String = text.chars().take_while(|c| text.starts_with(*c)).collect();
-        // ```uma linha``` se fecha sozinha.
+        // ```one line``` closes itself.
         let is_open = mark.len() > 2 && !text[mark.len()..].contains(&mark);
         if is_open && (mark.starts_with(['`', '~']) || is_header && text == "---") {
             open = Some((line, mark));
@@ -169,7 +169,7 @@ pub fn code_lines<'a>(
     found
 }
 
-/// `= Título` e `# Título`: a profundidade de um título.
+/// `= Title` and `# Title`: the depth of a title.
 pub fn heading(line: &str, format: Format) -> Option<usize> {
     let sign = match format {
         Format::Markdown => '#',
@@ -182,7 +182,7 @@ pub fn heading(line: &str, format: Format) -> Option<usize> {
     (depth > 0 && (format == Format::Typst || depth < 7) && has_text).then_some(depth)
 }
 
-/// Os títulos e os rótulos de um arquivo, com as linhas.
+/// The titles and the labels of a file, with the lines.
 pub fn landmarks(format: Format, text: &str) -> Vec<(usize, Landmark, String)> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([\w:.-]+)>").unwrap());
     if format == Format::Latex {

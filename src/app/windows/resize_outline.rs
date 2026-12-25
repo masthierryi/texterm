@@ -1,8 +1,8 @@
-//! Só no Windows: a moldura que se vê ao redimensionar.
+//! Only on Windows: the frame seen while resizing.
 //!
-//! Redesenhar a cada ponto do arrasto fica atrás do ponteiro. Ideia central: enquanto se
-//! arrasta, mostra-se um contorno, e a janela muda uma vez, no fim. Entra: as mensagens
-//! do arrasto. Sai: o contorno e o tamanho final.
+//! Redrawing at each point of the drag stays behind the pointer. The idea: while
+//! dragging, an outline is shown, and the window changes once, at the end. In: the
+//! messages of the drag. Out: the outline and the final size.
 use super::{WINDOW_SCALE, WindowResize, resize_direction, resize_zone};
 use egui::{Pos2, Rect, ResizeDirection, pos2};
 use std::{cell::Cell, ptr::null_mut};
@@ -34,13 +34,14 @@ fn gesture(event: u32, alt: bool, client: Rect, pointer: Pos2) -> Option<(Resize
 }
 
 thread_local! {
-    // Toma posse antes de chamar o Windows, que pode entrar de novo aqui na mesma hora.
+    // Takes ownership before calling Windows, which may enter here again at the same
+    // moment.
     static ACTIVE: Cell<Option<Outline>> = const { Cell::new(None) };
 }
 
 impl Drop for Outline {
     fn drop(&mut self) {
-        // Os dois identificadores são da linha da janela que roda esta subclasse.
+        // Both handles belong to the thread of the window that runs this subclass.
         unsafe {
             if GetCapture() == self.window {
                 ReleaseCapture();
@@ -55,8 +56,8 @@ impl Drop for Outline {
 impl Outline {
     fn begin(window: HWND, event: u32, point: Pos2) -> Option<Self> {
         let mut bounds = RECT::default();
-        // O editor usa uma janela sem borda. A geometria fica em pontos até a conversão
-        // final para pixels.
+        // The editor uses a window without a border. The geometry stays in points until
+        // the final conversion to pixels.
         unsafe {
             if IsZoomed(window) != 0 || GetWindowRect(window, &mut bounds) == 0 {
                 return None;
@@ -118,8 +119,8 @@ impl Outline {
         let edge = (1.5 * self.scale).round().max(1.) as i32;
         let x = (rect.left() * self.scale).round() as i32;
         let y = (rect.top() * self.scale).round() as i32;
-        // Move quatro tiras fixas em uma atualização só. Nada de janela inteira, região
-        // nova nem fundo repintado a cada movimento.
+        // Moves four fixed strips in a single update. No whole window, new region or
+        // repainted background on each movement.
         let strips = [
             (x, y, width, edge),
             (x, y + height - edge, width, edge),
@@ -184,12 +185,12 @@ pub(super) fn handle(window: HWND, event: u32, wparam: WPARAM, lparam: LPARAM) -
     if matches!(event, WM_KEYDOWN | WM_SYSKEYDOWN) && wparam == VK_ESCAPE as usize {
         return true;
     }
-    // O botão que começou é dono do arrasto, ainda que o Alt seja solto antes.
+    // The button that started owns the drag, even if Alt is released first.
     if event == outline.release {
         let rect = outline.drag.target(point / outline.scale);
         let scale = outline.scale;
         drop(outline);
-        // Move e redimensiona a janela de verdade em uma operação só, ao soltar.
+        // Moves and resizes the real window in a single operation, on release.
         unsafe {
             SetWindowPos(
                 window,

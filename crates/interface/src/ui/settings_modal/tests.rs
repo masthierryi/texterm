@@ -1,5 +1,5 @@
-//! A janela de ajustes desenhada sem tela, nos dois estilos e em janelas
-//! pequenas: nada sai da janela, a busca acha, e o que dorme some.
+//! The settings window drawn without a screen, in both styles and in small windows:
+//! nothing leaves the window, the search finds, and what sleeps disappears.
 use super::*;
 use crate::modules::Modules;
 
@@ -341,12 +341,12 @@ fn settings_tabs_fit_short_windows() {
     }
 }
 
-/// Os textos desenhados com estas opções.
+/// The texts drawn with these options.
 fn texts(config: &mut Config, tab: Tab) -> String {
     let ctx = Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 2400.));
     let mut found = String::new();
-    // A janela só sabe o seu tamanho no segundo quadro.
+    // The window only knows its size in the second frame.
     for _ in 0..3 {
         let input = egui::RawInput {
             screen_rect: Some(screen),
@@ -407,7 +407,7 @@ fn a_sleeping_module_leaves_only_its_switch() {
         left,
         [&always[..], &[Tab::Compilation, Tab::Markup]].concat()
     );
-    // A aba aberta dormiu: a janela mostra onde acordá-la.
+    // The open tab fell asleep: the window shows where to wake it.
     let asleep = texts(&mut config, Tab::Collaboration);
     assert!(asleep.contains("Version history"), "{asleep}");
     let editor = texts(&mut config, Tab::Editor);

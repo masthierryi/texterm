@@ -1,14 +1,14 @@
-//! Comparar com o disco ou com o Git, e levar o resultado ao documento.
+//! Comparing with the disk or with Git, and taking the result to the document.
 //!
-//! Ideia central: outro programa mudou o arquivo e há texto não salvo; em vez de
-//! perguntar qual dos dois perder, mostram-se os dois e juntam-se. Entra: um documento
-//! em conflito. Sai: o texto junto, como uma edição que se desfaz.
+//! The idea: another program changed the file and there is unsaved text; instead of
+//! asking which of the two to lose, both are shown and merged. In: a document in
+//! conflict. Out: the merged text, as an edit that can be undone.
 use super::*;
 use crate::integrations::git::{Comparison, Job, Visit};
 use ui::diff_view::{Action as DiffAction, Source};
 
 impl Texterm {
-    /// Abre o texto não salvo de um documento contra o arquivo dele.
+    /// Opens the unsaved text of a document against its file.
     pub(super) fn compare_with_disk(&mut self, index: usize) {
         let buffer = &self.buffers[index];
         let Some(path) = buffer.path.clone() else {
@@ -19,7 +19,7 @@ impl Texterm {
             Err(e) => return self.report(&self.strings.open_error.clone(), &e.to_string()),
         };
         let name = path.to_string_lossy();
-        // A origem distingue um estado do arquivo de outro.
+        // The origin tells one state of the file from another.
         let source = format!("disk {}", crate::files::sha256_hex(&disk));
         let document = crate::diff::DiffDocument::disk(
             &name,
@@ -33,7 +33,7 @@ impl Texterm {
         self.diffs.open(document, Source::Disk);
     }
 
-    /// Grava o que se combinou em uma comparação com o disco.
+    /// Writes what was combined in a comparison with the disk.
     pub(super) fn join_with_disk(&mut self, view: usize) {
         let document = &self.diffs.views[view].document;
         let path = PathBuf::from(&document.relative_path);
@@ -50,7 +50,7 @@ impl Texterm {
         };
         let source = format!("disk {}", crate::files::sha256_hex(disk.as_bytes()));
         if source != document.source_ref {
-            // Mudou mais uma vez enquanto a comparação estava aberta.
+            // It changed once more while the comparison was open.
             self.compare_with_disk(index);
             self.notices = Some("The file changed again. Here is the new comparison.".into());
             return;

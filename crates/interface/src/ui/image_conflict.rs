@@ -1,8 +1,8 @@
-//! A pergunta de quando já existe uma imagem com o mesmo nome.
+//! The question for when there is already an image with the same name.
 //!
-//! Ideia central: mostrar as duas, a que está e a que chega, com o tamanho de cada uma,
-//! em vez de só o nome. Entra: `Conflict`. Sai: trocar, guardar com outro nome ou
-//! desistir.
+//! The idea: to show both, the one that is there and the one that arrives, with the size
+//! of each, instead of only the name. In: `Conflict`. Out: replace, keep with another
+//! name or give up.
 use crate::i18n::tr;
 use crate::{
     editor::clipboard_image::{Conflict, Decision},

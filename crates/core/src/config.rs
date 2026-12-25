@@ -1,13 +1,13 @@
-//! Os ajustes do programa, que moram em `config.toml`.
+//! The settings of the program, which live in `config.toml`.
 //!
-//! Ideia central: `Config` é uma struct de dados simples, igual ao arquivo.
-//! `parse` lê, põe cada número na faixa e cada escolha entre as conhecidas;
-//! `update_document` escreve de volta sem mexer nos comentários de quem edita
-//! à mão. O programa clona a struct, muda e grava: não há sinal nem evento.
+//! The idea: `Config` is a struct of plain data, equal to the file. `parse` reads, puts
+//! each number in its range and each choice among the known ones; `update_document`
+//! writes back without touching the comments of who edits by hand. The program clones the
+//! struct, changes it and saves: there is no signal and no event.
 //!
-//! Entram os textos de `config.toml` e `recipes.toml`; sai um `Config` válido.
-//! `SplitSizes` são os tamanhos dos painéis, guardados por projeto.
-//! `ConfigWatch` avisa quando outro programa mudou o arquivo.
+//! In: the texts of `config.toml` and `recipes.toml`; out: a valid `Config`. `SplitSizes`
+//! are the sizes of the panels, kept for each project. `ConfigWatch` tells when another
+//! program changed the file.
 use crate::{
     files::{
         folders::{config_dir, local_dir, project_hash},
@@ -22,7 +22,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, sync::LazyLock};
 
-/// A versão do formato de `config.toml`.
+/// The version of the format of `config.toml`.
 pub const SCHEMA: i64 = 1;
 
 const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
@@ -236,7 +236,7 @@ pdf_selection_color = [100, 170, 255, 85]
 # Keyboard shortcuts are stored in keybinds.toml.
 "#;
 
-/// O arquivo da primeira vez, com a tabela de módulos no fim.
+/// The file of the first time, with the table of modules at the end.
 pub fn template() -> String {
     let mut text = format!(
         "{PLAIN_CONFIG}\n# A module that sleeps uses no memory and leaves no button.\n[modules]\n"
@@ -258,7 +258,7 @@ pub enum UndoGrouping {
     Character,
 }
 
-/// Quando um colchete em uma fórmula cresce com o que tem dentro.
+/// When a bracket in a formula grows with what is inside.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MathDelimiters {
@@ -268,15 +268,15 @@ pub enum MathDelimiters {
     Plain,
 }
 
-/// O modo Fast como página.
+/// Fast Mode as a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageView {
     #[default]
     Off,
-    /// No lugar do código.
+    /// In the place of the code.
     Single,
-    /// À direita do código, só para ler.
+    /// At the right of the code, only to read.
     Beside,
 }
 
@@ -360,18 +360,18 @@ pub struct Config {
     pub ai_base_url: String,
     pub ai_model: String,
     pub theme: String,
-    /// `single`, ou `system` para seguir o claro e o escuro dele.
+    /// `single`, or `system` to follow its light and dark.
     pub theme_mode: String,
     pub theme_light: String,
     pub theme_dark: String,
     pub relative_line_numbers: bool,
     pub ui_style: String,
-    /// As opções de cada estilo: gravadas em `styles/<id>.toml` e copiadas aqui.
+    /// The options of each style: saved in `styles/<id>.toml` and copied here.
     pub padding_border: bool,
-    /// Os botões da janela sempre à vista, e não só com o ponteiro perto.
+    /// The window buttons always in sight, and not only with the pointer near.
     pub pin_window_controls: bool,
     pub panel_elevation: f32,
-    /// As opções não salvas dos estilos por que o rascunho já passou.
+    /// The unsaved options of the styles the draft went through.
     #[serde(skip)]
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
@@ -388,7 +388,7 @@ pub struct Config {
     pub enable_viewer_tabs: bool,
     pub hide_build_files: bool,
     pub image_default_dir: String,
-    /// Uma imagem solta entra em uma figura, com legenda e rótulo.
+    /// A dropped image enters inside a figure, with caption and label.
     pub image_drop_figure: bool,
     pub image_placement: String,
     pub image_default_width: String,
@@ -430,9 +430,9 @@ pub struct Config {
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
-    /// A fonte da interface; vazio é a do estilo em uso.
+    /// The font of the interface; empty is the one of the style in use.
     pub interface_font: String,
-    /// Os ícones da árvore: `match`, `vector`, `ascii` ou `symbols`.
+    /// The icons of the tree: `match`, `vector`, `ascii` or `symbols`.
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
@@ -477,7 +477,7 @@ pub struct Config {
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
     pub synctex_focus_pdf: bool,
-    /// A marca de um salto, no texto e no PDF.
+    /// The mark of a jump, in the text and in the PDF.
     pub synctex_color: [u8; 4],
     pub pdf_scrollbar: String,
     pub pdf_invert_colors: bool,
@@ -515,7 +515,7 @@ pub struct Config {
     pub pdf_selection_color: [u8; 4],
 }
 
-/// Os valores de fábrica são os do arquivo da primeira vez: uma lista só.
+/// The factory values are the ones of the file of the first time: a single list.
 impl Default for Config {
     fn default() -> Self {
         static CONFIG: LazyLock<Config> = LazyLock::new(|| Config::parse("").expect("template"));
@@ -523,9 +523,9 @@ impl Default for Config {
     }
 }
 
-/// O tamanho que a pessoa deu a cada painel móvel, arrastando a divisa. Um
-/// valor por `Panel`, à parte para quando ele é coluna e quando é linha; zero
-/// é "nunca mexido". O PDF guarda a fração que ocupa, os outros, pontos.
+/// The size the person gave to each movable panel by dragging the divider. One value for
+/// each `Panel`, apart for when it is a column and when it is a row; zero is "never
+/// touched". The PDF keeps the fraction it takes, the others, points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SplitSizes {
@@ -655,7 +655,7 @@ impl Config {
             self.fast_blocks_opacity
         }
     }
-    /// Se um módulo está acordado: a única pergunta que o programa faz.
+    /// Whether a module is awake: the only question the program asks.
     pub fn has(&self, module: Module) -> bool {
         self.modules.has(module)
     }
@@ -665,8 +665,8 @@ impl Config {
         width.bytes().all(|b| b.is_ascii_digit() || b == b'.')
             && width.parse::<f32>().is_ok_and(|v| v.is_finite() && v > 0.)
     }
-    /// Lê o texto do arquivo por cima do de fábrica, então o que falta tem o
-    /// valor de fábrica. Um valor do tipo errado é um erro que diz qual foi.
+    /// Reads the text of the file over the factory one, so what is missing has the
+    /// factory value. A value of the wrong type is an error that says which one.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         static DEFAULTS: LazyLock<toml::Table> =
             LazyLock::new(|| template().parse().expect("valid template"));
@@ -706,7 +706,7 @@ impl Config {
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
         config.page_columns = config.page_columns.clamp(40, 200);
-        // Uma escolha desconhecida vira a primeira.
+        // An unknown choice becomes the first.
         for (value, choices) in [
             (
                 &mut config.window_controls_style,
@@ -736,7 +736,7 @@ impl Config {
                 *value = choices[0].into();
             }
         }
-        // Um valor que não é número volta ao da última coluna.
+        // A value that is not a number goes back to the one in the last column.
         for (value, range, fallback) in [
             (&mut config.backdrop_noise, 0.0..=1., 0.),
             (&mut config.cursor_width, 1.0..=8., 2.),
@@ -780,7 +780,7 @@ impl Config {
             .or_else(|| self.recipes.iter().find(|r| r.name == LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
-    /// Roda com esta receita daqui em diante.
+    /// Runs with this recipe from here on.
     pub fn choose_recipe(&mut self, name: &str) {
         if self.active_recipe == "last_used" && name != AUTO_RECIPE {
             self.last_used_recipe = name.into();
@@ -788,7 +788,7 @@ impl Config {
             self.active_recipe = name.into();
         }
     }
-    /// O que o botão de compilar diz que vai usar.
+    /// What the compile button says it is going to use.
     pub fn recipe_label(&self) -> &str {
         if self.active_recipe == AUTO_RECIPE {
             crate::i18n::tr("Automatic")
@@ -808,11 +808,11 @@ impl Config {
         self.install_recipes(recipes::parse_recipes(&file.text)?);
         Ok(file.backup)
     }
-    /// Lê o arquivo, ou escreve o da primeira vez. Diz se é a primeira vez e
-    /// onde ficou a cópia de um arquivo de outra versão.
+    /// Reads the file, or writes the one of the first time. Says whether it is the first
+    /// time and where the copy of a file of another version went.
     pub fn load() -> io::Result<(Self, bool, Option<PathBuf>)> {
         let file = schema::open(&config_path(), SCHEMA, |old| {
-            // O idioma ainda não foi lido, e os comentários já saem nele.
+            // The language was not read yet, and the comments already come out in it.
             let old_table = old.and_then(|old| old.parse::<toml::Table>().ok());
             let language = old_table
                 .as_ref()
@@ -824,8 +824,8 @@ impl Config {
         Ok((config, file.is_new, file.backup))
     }
 
-    /// O arquivo novo com o que ainda vale do antigo: cada opção que existe e
-    /// aceita o valor antigo fica com ele.
+    /// The new file with what is still valid of the old one: each option that exists and
+    /// accepts the old value keeps it.
     fn salvage(old: &str) -> String {
         let fresh = template();
         let known: toml::Table = fresh.parse().expect("valid template");
@@ -856,9 +856,8 @@ impl Config {
         Ok(())
     }
 
-    /// O texto do arquivo com os valores de agora. Comentários e ordem ficam
-    /// como estavam; uma opção que não existe mais, ou que voltou a ficar
-    /// vazia, sai.
+    /// The text of the file with the values of now. Comments and order stay as they were;
+    /// an option that no longer exists, or that is empty again, leaves.
     fn update_document(&self, existing: &str) -> io::Result<String> {
         let values = toml::Table::try_from(self).map_err(io::Error::other)?;
         let mut document = existing
@@ -943,7 +942,7 @@ impl ConfigWatch {
     }
 }
 
-/// Muda tudo o que dá para mudar sem sair da faixa.
+/// Changes everything that can change without leaving its range.
 #[cfg(test)]
 fn changed_everywhere() -> Config {
     let mut table = toml::Table::try_from(Config::default()).unwrap();
@@ -970,7 +969,7 @@ fn every_setting_goes_to_the_file_and_back() {
     for existing in ["", &template()] {
         let text = config.update_document(existing).unwrap();
         assert_eq!(Config::parse(&text).unwrap(), config);
-        // De volta ao que era: o que era vazio sai do arquivo.
+        // Back to what it was: what was empty leaves the file.
         let back = Config::default().update_document(&text).unwrap();
         assert!(!back.contains("\nbg_color ="), "{back}");
         assert_eq!(Config::parse(&back).unwrap(), Config::default());
@@ -1005,7 +1004,7 @@ fn a_wrong_value_names_its_option() {
     assert!(error.contains("word_wrap"), "{error}");
 }
 
-/// Um arquivo da versão alfa perde só o que mudou de nome ou de tipo.
+/// A file of the alpha version loses only what changed name or type.
 #[test]
 fn an_alpha_file_keeps_what_is_still_understood() {
     let old = "theme = 'Nord'\ngit_mode = 'disabled'\nai_enabled = true\neditor_font_size = 17.0\n";
@@ -1023,7 +1022,7 @@ fn an_alpha_file_keeps_what_is_still_understood() {
     );
 }
 
-/// O que a primeira vez não pode ter: rede, IA ou sessão sem ninguém pedir.
+/// What the first time cannot have: network, AI or a session that nobody asked for.
 #[test]
 fn nothing_talks_to_the_network_by_default() {
     let config = Config::default();

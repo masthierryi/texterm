@@ -1,6 +1,6 @@
-//! A janela tem uma trava compartilhada, que exclui o servidor, mesmo na primeira vez
-//! em que ele começa. O arquivo da trava fica no lugar: apagá-lo travado deixaria outro
-//! programa travar um arquivo diferente com o mesmo nome.
+//! The window has a shared lock, which excludes the server, even the first time it
+//! starts. The lock file stays in place: deleting it while locked would let another
+//! program lock a different file with the same name.
 use super::{
     folders::{canonical_project_hash, collaboration_dir},
     paths,
@@ -19,8 +19,8 @@ struct Lease(File);
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        // Um processo que nasce ao mesmo tempo pode herdar o arquivo aberto até o exec.
-        // A trava é solta no fim da operação mesmo nesse intervalo.
+        // A process born at the same time may inherit the open file until the exec. The
+        // lock is released at the end of the operation even in that interval.
         let _ = self.0.unlock();
     }
 }
@@ -67,8 +67,8 @@ impl ProjectWriter {
         Self::leases(&root, true)
     }
 
-    /// Salvar pode atingir um arquivo mais fundo ou um caminho novo, sem projeto
-    /// aberto. Travam-se todos os projetos que podem contê-lo antes de gravar.
+    /// Saving may reach a deeper file or a new path, without an open project. All the
+    /// projects that may contain it are locked before writing.
     pub fn local(path: &Path) -> io::Result<Self> {
         let absolute = std::path::absolute(path)?;
         let mut dir = absolute.as_path();
@@ -78,7 +78,7 @@ impl ProjectWriter {
         Self::leases(&dir.canonicalize()?, false)
     }
 
-    /// Só uma indicação para a tela. Quem muda algo ainda precisa da trava de verdade.
+    /// Only a hint for the screen. Who changes something still needs the real lock.
     pub fn server_active(project: &Path) -> io::Result<bool> {
         let base = collaboration_dir()?.join("collab");
         for dir in canonical_project(project)?.ancestors() {
@@ -98,7 +98,7 @@ impl ProjectWriter {
     }
 
     fn leases(dir: &Path, server: bool) -> io::Result<Self> {
-        // Uma trava ao lado não cria a pasta de metadados antes da migração.
+        // A lock beside does not create the metadata folder before the migration.
         let base = collaboration_dir()?.join("collab");
         fs::create_dir_all(&base).map_err(at(&base))?;
         let mut locks = Vec::new();

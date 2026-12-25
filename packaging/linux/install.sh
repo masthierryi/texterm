@@ -1,13 +1,13 @@
 #!/bin/sh
-# Instala o texterm para quem o roda, sem administrador:
+# Installs texterm for who runs it, without an administrator:
 #
-#   ./install.sh               instala e pergunta sobre os programas que faltam
-#   ./install.sh --yes         instala só o texterm, sem perguntar
-#   ./install.sh --uninstall   remove o texterm; as configurações ficam
+#   ./install.sh               installs and asks about the missing programs
+#   ./install.sh --yes         installs only texterm, without asking
+#   ./install.sh --uninstall   removes texterm; the settings stay
 #
-# O TeX, o Pandoc e o Typst não vêm junto. Se faltam, o script pergunta e usa o
-# gerenciador de pacotes do sistema, mostrando o comando antes; é ele que pede a
-# senha. Nada é baixado de outro lugar.
+# TeX, Pandoc and Typst do not come along. If they are missing, the script asks and uses
+# the package manager of the system, showing the command first; that is what asks for
+# the password. Nothing is downloaded from anywhere else.
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -17,7 +17,7 @@ bin=$HOME/.local/bin
 icon=$share/icons/hicolor/256x256/apps/texterm.png
 entry=$share/applications/texterm.desktop
 
-# Português ou inglês, conforme o sistema.
+# Portuguese or English, according to the system.
 case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in pt*) pt=1 ;; *) pt= ;; esac
 say() { if [ "$pt" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 ask() {
@@ -49,14 +49,14 @@ esac
     exit 1
 }
 mkdir -p "$home" "$bin" "$(dirname "$icon")" "$(dirname "$entry")"
-# Um programa aberto não se sobrescreve, mas se substitui.
+# An open program cannot be overwritten, but it can be replaced.
 install -m 755 "$here/texterm" "$home/texterm.new"
 mv -f "$home/texterm.new" "$home/texterm"
 install -m 644 "$here/libpdfium.so" "$here"/LICENSE* "$here/THIRD_PARTY_NOTICES.md" "$home/"
 cp -R "$here/licenses" "$home/"
 ln -sf "$home/texterm" "$bin/texterm"
 install -m 644 "$here/texterm.png" "$icon"
-# O caminho inteiro: nem todo ambiente gráfico tem ~/.local/bin no PATH.
+# The whole path: not every desktop has ~/.local/bin on the PATH.
 sed "s|^Exec=texterm|Exec=\"$home/texterm\"|" "$here/texterm.desktop" >"$entry"
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$(dirname "$entry")" 2>/dev/null || true
@@ -68,7 +68,7 @@ case :$PATH: in *":$bin:"*) ;; *)
     ;;
 esac
 
-# packages <apt> <dnf> <pacman> <zypper>: instala com o que houver.
+# packages <apt> <dnf> <pacman> <zypper>: installs with what there is.
 packages() {
     if command -v apt-get >/dev/null; then
         set -- apt-get install "$1"
@@ -86,7 +86,7 @@ packages() {
     [ "${command##* }" != - ] || return 1
     if [ "$(id -u)" != 0 ]; then command="sudo $command"; fi
     printf '+ %s\n' "$command"
-    # Cada lista de pacotes é uma palavra por pacote.
+    # Each list of packages is one word for each package.
     # shellcheck disable=SC2086
     $command
 }
@@ -108,7 +108,7 @@ if missing pandoc && ask \
     packages pandoc pandoc pandoc-cli pandoc || failed https://pandoc.org/installing.html
 fi
 if missing typst && ask "Install Typst?" "Instalar o Typst?"; then
-    # Só alguns sistemas o têm entre os seus pacotes.
+    # Only some systems have it among their packages.
     if command -v snap >/dev/null && missing pacman; then
         printf '+ sudo snap install typst\n'
         sudo snap install typst || failed https://github.com/typst/typst/releases

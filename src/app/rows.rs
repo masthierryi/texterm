@@ -1,21 +1,21 @@
-//! Subir, descer, Home e End dentro de uma linha que quebra na tela.
+//! Up, down, Home and End inside a line that wraps on the screen.
 //!
-//! Ideia central: a tecla anda pelo que se vê, não pelas linhas do arquivo; usa-se o
-//! texto medido do quadro anterior para saber o que está acima e abaixo. Entra: a tecla
-//! e o desenho. Sai: o cursor.
+//! The idea: the key walks through what is seen, not through the lines of the file; the
+//! measured text of the previous frame says what is above and below. In: the key and the
+//! drawing. Out: the cursor.
 use super::*;
 use crate::editor::folding::Projection;
 use std::sync::Arc;
 
-/// O texto como foi desenhado da última vez.
+/// The text as it was drawn the last time.
 pub(super) struct Rows {
     pub text: ropey::Rope,
     pub galley: Arc<egui::Galley>,
     pub view: Projection,
 }
 
-/// Para onde a tecla leva, ou `None` quando a linha não quebra ali e vale o movimento
-/// comum por linhas. `goal` guarda a coluna da primeira.
+/// Where the key leads, or `None` when the line does not wrap there and the common
+/// movement by lines is valid. `goal` keeps the column of the first.
 pub(super) fn move_by_row(
     rows: &Rows,
     key: Key,
@@ -45,7 +45,7 @@ pub(super) fn move_by_row(
             galley.cursor_begin_of_row(&here)
         }
         Key::End if ends_inside => {
-            // O fim de uma linha quebrada também é o começo da seguinte.
+            // The end of a wrapped line is also the beginning of the next.
             let end = galley.cursor_end_of_row(&here);
             let last = CCursor::new(usize::from(end.index).saturating_sub(1));
             if usize::from(last.index) <= usize::from(here.index) {
@@ -60,7 +60,7 @@ pub(super) fn move_by_row(
 }
 
 impl Texterm {
-    /// Cuida da tecla quando o cursor está em uma linha quebrada.
+    /// Takes care of the key when the cursor is on a wrapped line.
     pub(super) fn move_on_screen(&mut self, event: &Event) -> bool {
         let Event::Key {
             key,
@@ -72,7 +72,7 @@ impl Texterm {
             return false;
         };
         if matches!(key, Key::PageUp | Key::PageDown) && !modifiers.command && !modifiers.alt {
-            // Duas linhas ficam na tela, para não se perder o lugar.
+            // Two lines stay on the screen, so as not to lose the place.
             let shown = self.editor_rect.height() / self.layout_cache.base_height().max(1.);
             let lines = (shown as isize).saturating_sub(2).max(1);
             let offset = if *key == Key::PageUp { -lines } else { lines };

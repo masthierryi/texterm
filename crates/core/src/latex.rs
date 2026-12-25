@@ -1,12 +1,12 @@
-//! As poucas regras do LaTeX de que vários módulos precisam.
+//! The few rules of LaTeX that several modules need.
 //!
-//! Ideia central: ninguém aqui expande macros; são perguntas pequenas sobre o texto
-//! (onde há comentário, título, arquivo incluído, preâmbulo) respondidas do mesmo
-//! jeito para o editor, a árvore e o compilador. Entra: o texto. Sai: posições nele.
+//! The idea: nobody here expands macros; these are small questions about the text (where
+//! there is a comment, a title, an included file, the preamble) answered in the same way
+//! for the editor, the tree and the compiler. In: the text. Out: positions in it.
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Ambientes cujo conteúdo é texto, e não LaTeX.
+/// Environments whose content is text, and not LaTeX.
 pub const LITERAL_ENVIRONMENTS: [&str; 7] = [
     "lstlisting",
     "lstlisting*",
@@ -17,11 +17,11 @@ pub const LITERAL_ENVIRONMENTS: [&str; 7] = [
     "comment",
 ];
 
-/// Comandos cujo argumento pode ter `%` como uma letra comum.
+/// Commands whose argument may have `%` as a common letter.
 const URL_COMMANDS: [&str; 4] = ["url", "href", "path", "nolinkurl"];
 
-/// De um texto que começa em uma barra invertida, o tamanho de `\url{...}` e parentes
-/// até a chave que fecha o endereço.
+/// Of a text that starts with a backslash, the size of `\url{...}` and its relatives up
+/// to the brace that closes the address.
 pub fn url_length(text: &str) -> Option<usize> {
     let name = text.strip_prefix('\\')?;
     let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic())?];
@@ -48,7 +48,7 @@ pub fn url_length(text: &str) -> Option<usize> {
     None
 }
 
-/// Mantém o número de linhas, para que ainda correspondam às do arquivo.
+/// Keeps the number of lines, so that they still match the ones of the file.
 pub fn strip_comments(text: &str) -> String {
     let mut code = String::new();
     for line in text.lines() {
@@ -147,7 +147,7 @@ fn prose_keeps_every_place() {
     }
 }
 
-/// Um documento completo, e não um arquivo feito para ser incluído.
+/// A complete document, and not a file made to be included.
 pub fn standalone(text: &str) -> bool {
     static CLASS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}").unwrap());
@@ -156,14 +156,14 @@ pub fn standalone(text: &str) -> bool {
         .is_some_and(|c| c[1].trim() != "subfiles")
 }
 
-/// Um lugar para onde vale a pena ir.
+/// A place worth going to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landmark {
     Section,
     Label,
 }
 
-/// Cada título e cada rótulo, com a linha. Os comentados não contam.
+/// Each title and each label, with the line. The commented ones do not count.
 pub fn landmarks(text: &str) -> Vec<(usize, Landmark, String)> {
     static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:(part|chapter|(?:sub){0,2}section|label)\*?)\s*(?:\[[^\]]*\])?\s*\{")
@@ -192,7 +192,8 @@ pub fn landmarks(text: &str) -> Vec<(usize, Landmark, String)> {
     found
 }
 
-/// Os nomes dados a `\input` e `\include`, em ordem. Espera o código sem comentários.
+/// The names given to `\input` and `\include`, in order. Expects the code without
+/// comments.
 pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(?:input|include)\b\s*(?:\{([^}]+)\}|([^\s{}]+))").unwrap()
@@ -203,7 +204,7 @@ pub fn included_files(code: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// O arquivo principal dito por `% !TeX root = main.tex` ou `%%% TeX-master: "main"`.
+/// The main file told by `% !TeX root = main.tex` or `%%% TeX-master: "main"`.
 pub fn root_directive(text: &str) -> Option<&str> {
     static ROOT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)^[ \t]*%+[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(.+?)[ \t]*\r?$").unwrap()
@@ -237,7 +238,7 @@ pub fn display_math(name: &str) -> bool {
     )
 }
 
-/// Decodifica um acento do TeX e diz quantos caracteres do código ele ocupava.
+/// Decodes an accent of TeX and says how many characters of the code it took.
 pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     if chars.next()? != '\\' {
         return None;
@@ -257,7 +258,7 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     let mut i = 2;
     let mut base = chars.next()?;
     if command.is_ascii_alphabetic() && base.is_ascii_alphabetic() {
-        return None; // como \chapter
+        return None; // such as \chapter
     }
     while matches!(base, ' ' | '\t') {
         i += 1;
@@ -278,7 +279,7 @@ pub fn accent(mut chars: impl Iterator<Item = char>) -> Option<(char, usize)> {
     Some((value, i + 1))
 }
 
-/// Se o preâmbulo carrega um pacote, sozinho ou em uma lista.
+/// Whether the preamble loads a package, alone or in a list.
 pub fn has_package(text: &str, name: &str) -> bool {
     static LOAD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}")
@@ -289,8 +290,8 @@ pub fn has_package(text: &str, name: &str) -> bool {
         .any(|found| found[1].split(',').any(|package| package.trim() == name))
 }
 
-/// O byte em que entra uma linha `\\usepackage` nova: depois da última, ou depois da
-/// classe. `None` quando o texto não tem preâmbulo.
+/// The byte where a new `\\usepackage` line enters: after the last one, or after the
+/// class. `None` when the text has no preamble.
 pub fn package_position(text: &str) -> Option<usize> {
     let end = text.find("\\begin{document}").unwrap_or(text.len());
     let preamble = &text[..end];
@@ -304,13 +305,13 @@ pub fn package_position(text: &str) -> Option<usize> {
             !preamble[line..*at].contains('%')
         })
         .last();
-    // As opções podem ocupar várias linhas, até a chave que fecha o nome.
+    // The options may take several lines, up to the brace that closes the name.
     let start = last.unwrap_or(class);
     let close = text[start..].find('}').map_or(start, |n| start + n);
     Some(after_line(close))
 }
 
-/// Os bytes do mais interno destes ambientes em volta de uma posição.
+/// The bytes of the innermost of these environments around a position.
 pub fn enclosing(text: &str, at: usize, environments: &[&str]) -> Option<std::ops::Range<usize>> {
     let ranges = environments.iter().filter_map(|name| {
         let (open, close) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));

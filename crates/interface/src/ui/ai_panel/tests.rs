@@ -86,7 +86,8 @@ fn inline_pill_changes_real_setting_in_both_styles() {
             vec![],
             "Questions about the project",
         );
-        // O menu da conversa abre pelo botão, que no estilo gráfico é um ícone.
+        // The menu of the conversation opens by the button, which in the graphical style
+        // is an icon.
         draw(&ctx, &mut panel, &c, 202., vec![], "Send");
         let more = ctx.read_response(ctx.data(|d| d.get_temp("chat_more".into())).unwrap());
         let more = more.unwrap().rect.center();

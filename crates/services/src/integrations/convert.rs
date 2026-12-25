@@ -3,7 +3,7 @@
 //! No conversion is perfect, so what did not cross is part of the answer: Pandoc says what
 //! it skipped, and here that becomes a short list.
 //!
-//! Idea: nothing of the document is trusted. A LaTeX file may name any file of the computer
+//! The idea: nothing of the document is trusted. A LaTeX file may name any file of the computer
 //! and any address, and Pandoc would open them. So the document is read in two steps. First
 //! Pandoc turns the text into a tree inside its `--sandbox`, where it opens nothing else.
 //! Then the figures of the tree are looked at here: the ones inside the project stay, the

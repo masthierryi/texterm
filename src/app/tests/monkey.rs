@@ -1,16 +1,16 @@
-//! Alguém que nunca leu o manual: aperta tudo, em qualquer ordem.
+//! Somebody who never read the manual: presses everything, in any order.
 //!
-//! Ideia central: uma sequência sorteada de teclas, cliques, comandos e tamanhos de
-//! janela sobre o programa inteiro, sem tela e sem rede. Nada pode derrubá-lo, e
-//! depois de cada quadro o cursor está dentro do texto e o que se desfaz volta. O
-//! sorteio sai de um número, dito quando algo quebra, então todo erro se repete.
+//! The idea: a random sequence of keys, clicks, commands and window sizes over the whole
+//! program, without a screen and without a network. Nothing can take it down, and after
+//! each frame the cursor is inside the text and what is undone comes back. The draw comes
+//! from a number, told when something breaks, so every error can be repeated.
 //!
-//! `MONKEY=20000 cargo test monkey` faz uma sessão longa; sem isso, uma curta.
+//! `MONKEY=20000 cargo test monkey` makes a long session; without it, a short one.
 use super::*;
 use crate::config::PageView;
 use crate::editor::keymap::{COMMANDS, Tool};
 
-/// O xorshift de Marsaglia: três linhas, e o bastante para isto.
+/// The xorshift of Marsaglia: three lines, and enough for this.
 struct Dice(u64);
 
 impl Dice {
@@ -25,7 +25,7 @@ impl Dice {
     }
 }
 
-/// Diz como repetir, se o teste cair no meio.
+/// Says how to repeat, if the test falls in the middle.
 struct Trail {
     seed: u64,
     step: usize,
@@ -69,7 +69,7 @@ fn action(dice: &mut Dice) -> Option<Action> {
         2 => Action::SetVim(dice.roll(2) == 0),
         _ => dice.pick(COMMANDS),
     };
-    // O que abre uma janela do sistema, fecha o programa ou roda o TeX.
+    // What opens a window of the system, closes the program or runs TeX.
     let is_outside = matches!(
         action,
         Action::Open
@@ -172,7 +172,7 @@ fn events(dice: &mut Dice, size: egui::Vec2) -> Vec<Event> {
             button(PointerButton::Secondary, true),
             button(PointerButton::Secondary, false),
         ],
-        // Aperta aqui e solta onde a próxima rodada cair.
+        // Presses here and releases where the next round falls.
         10 => vec![
             Event::PointerMoved(at),
             button(PointerButton::Primary, dice.roll(2) == 0),
@@ -248,7 +248,7 @@ fn session(seed: u64, steps: usize) {
         assert!(buffer.cursor <= buffer.len());
         assert!(buffer.selection.is_none_or(|at| at <= buffer.len()));
     }
-    // Desfazer tudo e refazer tudo dão os dois textos de antes.
+    // Undoing everything and redoing everything give both texts from before.
     let buffer = &mut app.buffers[app.active];
     let last = buffer.rope().to_string();
     let mut redos = 0;
@@ -266,7 +266,8 @@ fn session(seed: u64, steps: usize) {
     assert_eq!(buffer.rope().to_string(), last);
 }
 
-/// O macaco liga e desliga módulos e troca o tema, e isso vale para o programa inteiro.
+/// The monkey turns modules on and off and changes the theme, and that is valid for the
+/// whole program.
 #[test]
 fn a_monkey_does_not_break_it() {
     apart("app::tests::monkey::the_monkey");

@@ -1,6 +1,6 @@
 //! Who has access to the repository, on GitHub, GitLab and Gitea (or Forgejo, Codeberg).
 //!
-//! Idea: the address of the remote says the server and the repository; each server has its
+//! The idea: the address of the remote says the server and the repository; each server has its
 //! own words for the same four questions (who is in, who was invited, invite, remove), and
 //! only this file knows them. Nothing is asked until the person opens the list, and
 //! nothing changes without a click on a person. The token stays in the vault, one for each

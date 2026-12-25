@@ -1,17 +1,18 @@
-//! Um Typst que fica aberto entre uma compilação e outra.
+//! A Typst that stays open between one compilation and the next.
 //!
-//! O jeito simples é chamar `typst compile` a cada vez: o programa lê as
-//! fontes, lê o documento e compõe tudo de novo. `typst watch` guarda na
-//! memória o que já compôs e refaz só o que mudou. Num texto de 200 seções
-//! (560 KB de PDF), de 750 ms para 95 a 220 ms, e sem ler fontes do disco.
+//! The simple way is to call `typst compile` each time: the program reads the fonts,
+//! reads the document and typesets everything again. `typst watch` keeps in memory what
+//! it already typeset and does again only what changed. In a text of 200 sections, from
+//! 750 ms to about 125 ms, of which 100 are a fixed wait of Typst itself, and without
+//! reading fonts from the disk.
 //!
-//! Ideia central: o processo compila sozinho quando um arquivo muda; aqui só
-//! se espera a compilação que começou depois do salvamento pedido. Entram o
-//! comando e a hora do salvamento; saem as mensagens, como as de
-//! `typst compile`. Se o processo não nota a mudança (uma pasta de rede, por
-//! exemplo), quem chama compila do jeito simples e este não é mais usado.
+//! The idea: the process compiles by itself when a file changes; here only the
+//! compilation that started after the requested save is waited for. In: the command and
+//! the moment of the save; out: the messages, as the ones of `typst compile`. If the
+//! process does not notice the change (a network folder, for example), who calls compiles
+//! in the simple way and this one is no longer used.
 //!
-//! O processo vive enquanto alguém tem um `Live`: soltá-lo encerra o Typst.
+//! The process lives while somebody has a `Live`: dropping it ends Typst.
 use super::Control;
 use std::{
     ffi::OsString,
@@ -25,10 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Quanto esperar o Typst notar um arquivo salvo, e abrir pela primeira vez.
+/// How long to wait for Typst to notice a saved file, and to open the first time.
 const NOTICE: Duration = Duration::from_millis(900);
 const OPENING: Duration = Duration::from_secs(10);
-/// As mensagens vêm logo depois da linha que diz como terminou.
+/// The messages come right after the line that says how it ended.
 const SILENCE: Duration = Duration::from_millis(40);
 
 #[derive(Clone, Default)]
@@ -42,7 +43,7 @@ pub struct Live {
 #[derive(Default)]
 struct State {
     watch: Option<Watch>,
-    /// Um comando que não notou uma mudança.
+    /// A command that did not notice a change.
     deaf: Option<Vec<OsString>>,
 }
 
@@ -103,7 +104,7 @@ impl Watch {
         })
     }
 
-    /// Espera a compilação que começou depois de `since`.
+    /// Waits for the compilation that started after `since`.
     fn wait(
         &self,
         since: Instant,
@@ -113,7 +114,7 @@ impl Watch {
     ) -> io::Result<Option<(bool, String)>> {
         let asked = Instant::now();
         let mut started = None;
-        // Como terminou, as mensagens e até quando esperar por mais uma.
+        // How it ended, the messages and until when to wait for one more.
         let mut end: Option<(bool, String, Instant)> = None;
         loop {
             if control.cancelled() {
@@ -164,7 +165,7 @@ impl Live {
         Duration::from_millis((2 * self.took.load(Relaxed)).clamp(60, 250))
     }
 
-    /// Nada quando é preciso compilar do jeito simples.
+    /// Nothing when it is necessary to compile in the simple way.
     pub fn compile(
         &self,
         cmd: Command,
@@ -181,7 +182,7 @@ impl Live {
             watch.command == command && matches!(watch.child.try_wait(), Ok(None))
         });
         if !is_same {
-            // O antigo escreve no mesmo arquivo: sai antes de entrar o novo.
+            // The old one writes to the same file: it leaves before the new one enters.
             state.watch = None;
             state.watch = Some(Watch::open(cmd, command.clone())?);
         }

@@ -1,9 +1,9 @@
-//! Compila um projeto da sessão e distribui o resultado.
+//! Compiles a project of the session and distributes the result.
 //!
-//! Ideia central: o que se compila é uma cópia congelada, e é essa que foi aprovada; a
-//! pasta viva pode mudar entre o sim e o TeX. Os arquivos vão pela rede com o seu
-//! SHA-256 por nome, e quem já tem um não o pede. Entra: o pedido de alguém. Sai: o PDF
-//! e o mapa, para todos.
+//! The idea: what is compiled is a frozen copy, and that is the one that was approved;
+//! the live folder may change between the yes and TeX. The files go through the network
+//! with their SHA-256 for a name, and who already has one does not ask for it. In: the
+//! request of somebody. Out: the PDF and the map, for all.
 use super::{
     Frame, FrameKind, Project, Server, boundary,
     storage::{BundleKind, Storage},
@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-// Um começo virtual tira os caminhos do anfitrião do mapa do SyncTeX.
+// A virtual beginning removes the paths of the host from the SyncTeX map.
 pub const SAVED_ROOT: &str = "/texterm-saved";
 
 #[derive(Clone)]
@@ -210,8 +210,8 @@ impl Job {
     }
 
     fn run(self, version: u64, policy: super::Policy) -> io::Result<Published> {
-        // Mantém congelada a cópia permitida que se compila. Um anfitrião isolado deixa
-        // até esse rascunho no volume da sessão.
+        // Keeps frozen the permitted copy that is compiled. An isolated host leaves even
+        // this draft on the volume of the session.
         let dir = if let Some(workspace) = self.workspace {
             let scratch =
                 crate::files::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
@@ -315,10 +315,10 @@ impl Server {
         }
     }
 
-    // Cada sessão só pode ter um pedido na fila. A vez sobrevive à conexão e fica com
-    // quem compila até os processos terminarem. Só o canal privado da janela que
-    // hospeda pode anunciar uma geração local. Nunca vem da rede um caminho de cache,
-    // um comando ou um código a compilar.
+    // Each session can only have one request in the queue. The turn survives the
+    // connection and stays with who compiles until the processes end. Only the private
+    // channel of the window that hosts may announce a local generation. A cache path, a
+    // command or a code to compile never comes from the network.
     pub async fn publish_saved(
         self: Arc<Self>,
         main: std::path::PathBuf,
@@ -409,8 +409,8 @@ impl super::Policy {
     }
 }
 
-// Um quadro por volta, alternando entre as transferências. Nenhum pedaço de arquivo
-// ocupa a fila de edições.
+// One frame for each turn, alternating between the transfers. No piece of a file takes
+// the queue of edits.
 #[derive(Default)]
 pub struct Transfers(VecDeque<(u64, Arc<Vec<u8>>, Option<usize>)>);
 impl Transfers {

@@ -1,11 +1,11 @@
-//! Hospedar a partir de uma cópia, quando a pasta original é sincronizada.
+//! Hosting from a copy, when the original folder is synchronized.
 //!
-//! O OneDrive e a sessão escrevendo no mesmo arquivo não acabam bem. Ideia central: a
-//! sessão trabalha em uma cópia que guarda o resumo de cada arquivo no começo; no fim,
-//! o que só mudou de um lado volta sozinho e o que mudou nos dois é perguntado. Nenhum
-//! participante escolhe o caminho da pasta original.
+//! OneDrive and the session writing to the same file does not end well. The idea: the
+//! session works on a copy that keeps the digest of each file at the start; at the end,
+//! what changed on only one side returns by itself and what changed on both is asked. No
+//! participant chooses the path of the original folder.
 //!
-//! Entra: o projeto. Sai: a cópia e, depois, a junção.
+//! In: the project. Out: the copy and, later, the merge.
 use super::boundary::{self, Boundary};
 use crate::{
     files::{
@@ -115,7 +115,7 @@ pub struct Preflight {
     skipped: Vec<(u64, String)>,
 }
 
-/// Mantém os maiores.
+/// Keeps the largest ones.
 fn keep(files: &mut Vec<(u64, String)>, limit: usize, bytes: u64, name: String) {
     files.push((bytes, name));
     files.sort_unstable_by(|a, b| b.cmp(a));
@@ -123,7 +123,7 @@ fn keep(files: &mut Vec<(u64, String)>, limit: usize, bytes: u64, name: String) 
 }
 
 impl Preflight {
-    /// Uma linha para cada coisa a saber, com os arquivos em lista.
+    /// One line for each thing to know, with the files in a list.
     pub fn summary(&self) -> String {
         let item = |text: &str| format!("  • {text}");
         let files = |files: &[(u64, String)]| {
@@ -163,8 +163,8 @@ impl Preflight {
 
 #[derive(Serialize, Deserialize)]
 struct Baseline {
-    // Os manifestos de sessões antigas só têm resumos e usam a comparação de dois
-    // lados.
+    // The manifests of old sessions only have digests and use the comparison of two
+    // sides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     sha256: String,
@@ -200,7 +200,7 @@ fn ending(name: &str, bytes: &[u8]) -> Ending {
 struct Manifest {
     original: PathBuf,
     data: PathBuf,
-    // Caminhos portáteis a partir da raiz, com todos os arquivos binários.
+    // Portable paths from the root, with all the binary files.
     files: BTreeMap<String, Baseline>,
     #[serde(default)]
     resolved: BTreeMap<String, (Option<String>, Option<String>)>,
@@ -217,8 +217,8 @@ fn scan(boundary: &Boundary) -> io::Result<Files> {
     Ok(files)
 }
 
-/// Grava os arquivos e espera o disco tê-los, vários ao mesmo tempo: um a um, uma pasta
-/// com milhares deles custa o mesmo número de esperas.
+/// Writes the files and waits for the disk to have them, several at the same time: one by
+/// one, a folder with thousands of them costs the same number of waits.
 fn write_all(root: &Path, files: &Files) -> io::Result<()> {
     let files: Vec<_> = files.iter().collect();
     let write = |(name, bytes): &(&String, &Vec<u8>)| {
@@ -238,7 +238,7 @@ fn write_all(root: &Path, files: &Files) -> io::Result<()> {
     })
 }
 
-/// Quem chama tem a trava do original desde a aprovação até o fim da sessão.
+/// Who calls holds the lock of the original from the approval to the end of the session.
 pub fn prepare(
     original: &Path,
     data: &Path,
@@ -270,8 +270,8 @@ pub fn prepare(
     let mut read = 0;
     for path in paths {
         let name = boundary::portable(&path)?;
-        // Com arquivos grandes demais, ainda examina as referências das fontes dentro
-        // do limite de leitura de sempre. Os grandes nunca são carregados.
+        // With files that are too large, still examines the references of the sources
+        // within the usual reading limit. The large ones are never loaded.
         if report.blocked
             && (!crate::project::tex(&path)
                 || boundary::check_size(source.file(&path)?.metadata()?.len(), read).is_err())
@@ -295,8 +295,8 @@ pub fn prepare(
     if !confirm(&report)? {
         return Ok(None);
     }
-    // Publica a pasta completa em uma troca de nome. Uma queda durante a cópia não pode
-    // transformar meia árvore em um monte de exclusões.
+    // Publishes the complete folder in one rename. A fall during the copy cannot turn
+    // half a tree into a pile of deletions.
     let stage = tempfile::tempdir_in(base)?;
     let mut manifest = Manifest {
         original: original.to_owned(),
@@ -333,7 +333,7 @@ fn load(dir: &Path) -> io::Result<Manifest> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let m: Manifest =
-        // De uma leitura só: byte a byte, um projeto grande levava meio minuto.
+        // In a single read: byte by byte, a large project took half a minute.
         serde_json::from_slice(&fs::read(confined_path(dir, Path::new(MANIFEST))?)?)?;
     if !m.original.is_absolute()
         || workspace(&m.original)? != dir
@@ -344,8 +344,8 @@ fn load(dir: &Path) -> io::Result<Manifest> {
     Ok(m)
 }
 
-// Procurar nunca pode tomar, nem por um instante, a trava de quem salva ou junta. Esta
-// outra só vive enquanto o anfitrião vive, também em uma queda.
+// Looking can never take, not even for an instant, the lock of who saves or merges. This
+// other one only lives while the host lives, also in a fall.
 fn activity_path(dir: &Path) -> io::Result<PathBuf> {
     let name = dir.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     Ok(crate::files::folders::collaboration_dir()?
@@ -404,8 +404,8 @@ pub enum Resolution {
 }
 use std::sync::Arc;
 
-/// Congela exatamente as revisões comparadas. A tela não pode reabrir um caminho que
-/// talvez já seja outra revisão da nuvem.
+/// Freezes exactly the compared revisions. The screen cannot open again a path that may
+/// already be another revision of the cloud.
 #[derive(Clone, PartialEq)]
 pub struct Conflict {
     pub name: String,
@@ -560,16 +560,15 @@ fn install(
     })
 }
 
-/// As escolhas são conferidas contra os dois resumos, e uma edição feita com a janela
-/// aberta anula a aprovação. Os arquivos sem conflito podem ser gravados à parte.
+/// The choices are checked against both digests, and an edit made with the window open
+/// cancels the approval. The files without a conflict may be written apart.
 pub fn merge(dir: &Path, choices: &Decisions) -> io::Result<Vec<Conflict>> {
     Ok(merge_report(dir, choices)?.conflicts)
 }
 
 pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> {
     let mut m = load(dir)?;
-    // No Windows, as travas de outro processo podem durar um instante depois do fim
-    // dele.
+    // On Windows, the locks of another process may last an instant after its end.
     let acquire = |path: &Path| {
         let start = std::time::Instant::now();
         loop {
@@ -603,7 +602,7 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        // A maioria dos arquivos não mudou, e saber isso não precisa de resumo.
+        // Most files did not change, and knowing it does not need a digest.
         if disk.is_some() && session.get(name) == disk.as_ref() {
             continue;
         }
@@ -661,8 +660,8 @@ pub fn merge_report(dir: &Path, choices: &Decisions) -> io::Result<MergeReport> 
                     manual = Some(text.as_bytes().to_vec());
                 }
                 None => {
-                    // As revisões originais congeladas entram no mesmo limite de memória dos
-                    // backups, mesmo em conflitos não resolvidos.
+                    // The frozen original revisions enter the same memory limit as the
+                    // backups, even in unresolved conflicts.
                     size += disk.as_ref().map_or(0, |bytes| bytes.len() as u64);
                     conflicts.push(conflict);
                     continue;
@@ -743,8 +742,8 @@ fn retire(dir: &Path, discard: bool) -> io::Result<()> {
     if discard {
         fs::remove_dir_all(dir)
     } else {
-        // Guarda os arquivos não acompanhados (inclusive os PDFs gerados) e as versões
-        // exatas da sessão, mesmo que a escolha tenha sido o original.
+        // Keeps the files that are not followed (including the generated PDFs) and the
+        // exact versions of the session, even if the choice was the original.
         let archive = local.join("session-archive");
         fs::create_dir_all(&archive)?;
         fs::rename(dir, archive.join(yrs::uuid_v4().to_string()))

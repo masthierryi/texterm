@@ -1,8 +1,8 @@
-//! Pergunta à Tailscale o endereço deste computador na rede dela.
+//! Asks Tailscale for the address of this computer in its network.
 //!
-//! Ideia central: só vale o que o programa `tailscale` diz agora; um endereço com cara
-//! de Tailscale sem o serviço ligado não é cifrado, e disso se avisa. Entra: nada.
-//! Sai: o estado e o endereço em que escutar.
+//! The idea: only what the `tailscale` program says now counts; an address that looks
+//! like Tailscale without the service on is not encrypted, and that is told. In: nothing.
+//! Out: the state and the address to listen on.
 use serde::Deserialize;
 use std::{
     io::{self, Read},
@@ -67,7 +67,7 @@ impl CommandRunner for SystemRunner {
             .stderr(Stdio::null())
             .spawn()?;
         let stdout = child.stdout.take().unwrap();
-        // Esvazia enquanto espera. O estado de uma rede grande pode encher o canal.
+        // Drains while waiting. The state of a large network may fill the channel.
         let reader = thread::spawn(move || io::read_to_string(stdout.take(16 * 1024 * 1024)));
         let start = Instant::now();
         loop {
@@ -153,7 +153,7 @@ pub fn detect(runner: &impl CommandRunner) -> Status {
         "Running" => {}
         _ => return Status::Stopped,
     }
-    // Self e `ip -4` podem manter um endereço antigo depois de desconectar.
+    // Self and `ip -4` may keep an old address after disconnecting.
     let ip = report.ips.into_iter().flatten().find_map(|ip| match ip {
         IpAddr::V4(v4) if usable(v4) => Some(v4),
         _ => None,

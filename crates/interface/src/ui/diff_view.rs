@@ -1,8 +1,8 @@
-//! A aba que compara duas versões de um arquivo, lado a lado ou em uma coluna.
+//! The tab that compares two versions of a file, side by side or in one column.
 //!
-//! Ideia central: é uma aba do editor que não é um documento; as escolhas de um
-//! conflito ficam nela até serem aplicadas, e fechar sem aplicar não muda nada. Entra:
-//! um `DiffDocument`. Sai: o texto resolvido, ou o trecho a preparar no Git.
+//! The idea: it is a tab of the editor that is not a document; the choices of a conflict
+//! stay in it until they are applied, and closing without applying changes nothing. In: a
+//! `DiffDocument`. Out: the resolved text, or the stretch to stage in Git.
 use super::{history_modal, widgets};
 use crate::i18n::tr;
 use crate::{
@@ -19,14 +19,14 @@ pub enum Source {
     Git(Box<git::Revision>),
     GitSnapshot(bool),
     Session,
-    /// Outro programa mudou um arquivo com edições não salvas aqui.
+    /// Another program changed a file with unsaved edits here.
     Disk,
     /// Written by the AI for this text.
     Proposal(ropey::Rope),
 }
 
 impl Source {
-    /// Como os dois lados são chamados nos botões.
+    /// How both sides are called on the buttons.
     fn sides(&self) -> [&'static str; 2] {
         match self {
             Self::Disk => ["Use disk version", "Use editor version"],
@@ -131,7 +131,7 @@ impl Tabs {
             stale: false,
         });
         self.active = Some(self.views.len() - 1);
-        // Abre-se para ver o que mudou, e não o alto do arquivo.
+        // It is opened to see what changed, and not the top of the file.
         self.views.last_mut().unwrap().edge(true);
     }
 
@@ -599,7 +599,7 @@ impl Rows {
         let mut y = start.y;
         let clip = ui.clip_rect();
         let painter = ui.painter();
-        // Reserva tudo de uma vez. Só as linhas curtas à vista precisam ser compostas.
+        // Reserves everything at once. Only the short lines in sight need to be laid out.
         for line in text.split_inclusive('\n') {
             let last = !line.ends_with('\n');
             let line = line.strip_suffix('\n').unwrap_or(line);

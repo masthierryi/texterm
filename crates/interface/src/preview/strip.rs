@@ -1,8 +1,8 @@
-//! A faixa que mostra a fórmula ou a tabela em que se está escrevendo.
+//! The strip that shows the formula or the table being written.
 //!
-//! Ideia central: o editor mostra código e a faixa mostra só aquele bloco, desenhado
-//! pelo modo Fast a cada letra; não há nada para compilar nem outra janela para olhar.
-//! Entra: o texto e o cursor. Sai: a altura que ela quer e o desenho.
+//! The idea: the editor shows code and the strip shows only that block, drawn by Fast
+//! Mode on each letter; there is nothing to compile nor another window to look at. In:
+//! the text and the cursor. Out: the height it wants and the drawing.
 use super::renderer::{Card, Preview, Style};
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use ropey::Rope;
@@ -20,8 +20,8 @@ pub struct Strip {
     current: Option<(usize, Card)>,
 }
 
-// Todos os delimitadores são ASCII. Percorre as posições direto, sem um texto do
-// tamanho do documento nem nada novo por ambiente.
+// All the delimiters are ASCII. Goes through the positions directly, without a text of
+// the size of the document nor anything new for each environment.
 fn blocks(
     text: ropey::RopeSlice<'_>,
     has_comments: bool,
@@ -57,8 +57,8 @@ fn blocks(
                 text.get_slice(at..at + token.len())
                     .is_some_and(|s| s == token)
             };
-            // Depois de uma fórmula incompleta, retoma em uma nova. Uma tabela com um
-            // tabular dentro continua dona do trecho todo.
+            // After an incomplete formula, resumes at a new one. A table with a tabular
+            // inside still owns the whole stretch.
             if (ch == '\\' || ch == '$' && matches("$$"))
                 && open.is_some_and(|(_, close)| !close.contains("tab"))
                 && (PAIRS.iter().any(|(token, _)| matches(token))
@@ -123,8 +123,8 @@ impl Strip {
         }
         let has_comments = b.is_latex();
         if self.source.as_ref().is_none_or(|old| !b.same_revision(old)) {
-            // Mantém o desenho antigo ao digitar só se o mesmo bloco ainda contém o
-            // cursor, mesmo que o tamanho dele mude.
+            // Keeps the old drawing while typing only if the same block still contains
+            // the cursor, even if its size changes.
             if let (Some((id, _)), Some(old)) = (&self.current, &self.source) {
                 let range = &mut self.ranges[*id];
                 let end = range
@@ -174,9 +174,9 @@ impl Strip {
         true
     }
 
-    /// A altura que a fórmula ou tabela sob o cursor pede nesta largura, ou
-    /// nada quando não há uma. `chosen` é a altura que a pessoa arrastou: uma
-    /// faixa mais alta existe para ler melhor, então o texto cresce com ela.
+    /// The height the formula or table under the cursor asks for at this width, or
+    /// nothing when there is none. `chosen` is the height the person dragged: a taller
+    /// strip exists to be read better, so the text grows with it.
     pub fn height(
         &mut self,
         ui: &egui::Ui,
@@ -210,7 +210,7 @@ impl Strip {
         Some(chosen.unwrap_or((card.height + 6.).clamp(22., 132.)))
     }
 
-    /// Desenha o que `height` mediu.
+    /// Draws what `height` measured.
     pub fn paint(&mut self, ui: &mut egui::Ui, c: &Config) {
         let Some((_, card)) = &mut self.current else {
             return;

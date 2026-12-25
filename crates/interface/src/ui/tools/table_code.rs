@@ -1,9 +1,9 @@
-//! Lê e escreve o código de uma tabela.
+//! Reads and writes the code of a table.
 //!
-//! Ideia central: a janela trabalha com uma grade de células; aqui estão as três
-//! linguagens dela, `tabular` e parentes no LaTeX, `#table` no Typst e linhas com `|` no
-//! Markdown. O que não se sabe ler faz a janela não abrir a tabela, em vez de perder um
-//! pedaço ao gravar. Entra: código ou células. Sai: o outro.
+//! The idea: the window works with a grid of cells; here are its three languages,
+//! `tabular` and its relatives in LaTeX, `#table` in Typst and lines with `|` in
+//! Markdown. What cannot be read makes the window not open the table, instead of losing a
+//! piece on writing. In: code or cells. Out: the other.
 use super::{
     Insertion,
     table::{Cell, LIMIT, Lines, MATRICES, Mode, STYLES, Table, Width},
@@ -11,7 +11,7 @@ use super::{
 use crate::{format::Format, typst_math};
 use std::ops::Range;
 
-/// As cores de uma célula, com os nomes no LaTeX e no Typst.
+/// The colors of a cell, with the names in LaTeX and in Typst.
 pub(super) const COLORS: [(&str, &str, [u8; 3]); 8] = [
     ("gray", "gray", [128, 128, 128]),
     ("red", "red", [255, 65, 54]),
@@ -24,7 +24,7 @@ pub(super) const COLORS: [(&str, &str, [u8; 3]); 8] = [
 ];
 const TABULARS: [&str; 5] = ["tabularx", "tabular*", "tabular", "longtable", "tblr"];
 
-/// Negrito, itálico e sublinhado, como cada formato os escreve.
+/// Bold, italic and underline, as each format writes them.
 fn marks(format: Format, style: usize) -> (&'static str, &'static str) {
     match format {
         Format::Typst => [("*", "*"), ("_", "_"), ("#underline[", "]")][style],
@@ -37,7 +37,7 @@ fn marks(format: Format, style: usize) -> (&'static str, &'static str) {
     }
 }
 
-/// Os caracteres que significam algo para o formato.
+/// The characters that mean something to the format.
 fn specials(format: Format) -> &'static str {
     match format {
         Format::Typst => "\\*_#$@<[]`~",
@@ -46,7 +46,7 @@ fn specials(format: Format) -> &'static str {
     }
 }
 
-/// O texto de uma planilha, sem perigo para o formato.
+/// The text of a spreadsheet, without danger to the format.
 pub(super) fn escape(format: Format, text: &str) -> String {
     let mut result = String::new();
     for c in text.chars() {
@@ -58,7 +58,7 @@ pub(super) fn escape(format: Format, text: &str) -> String {
     result
 }
 
-/// `10\%` é `10%` para uma planilha e para os olhos.
+/// `10\%` is `10%` for a spreadsheet and for the eyes.
 pub(super) fn plain(format: Format, text: &str) -> String {
     let mut plain = String::new();
     let mut chars = text.chars().peekable();
@@ -73,8 +73,8 @@ pub(super) fn plain(format: Format, text: &str) -> String {
     plain
 }
 
-/// O texto de uma célula de um formato, escrito em outro. As fórmulas de LaTeX viram
-/// Typst; não há volta.
+/// The text of a cell of one format, written in another. LaTeX formulas become Typst;
+/// there is no way back.
 fn translate(text: &str, from: Format, to: Format) -> String {
     if from == to {
         return text.to_owned();
@@ -95,8 +95,8 @@ fn translate(text: &str, from: Format, to: Format) -> String {
     parts.collect()
 }
 
-/// Divide onde `mark` diz o tamanho de uma marca, fora de chaves. O que vem depois de
-/// `\` é um caractere, e não uma marca.
+/// Splits where `mark` says the size of a mark, outside braces. What comes after `\` is a
+/// character, and not a mark.
 fn split_outside(text: &str, mark: impl Fn(&str) -> usize) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut depth, mut start, mut i) = (0, 0, 0);
@@ -131,7 +131,7 @@ fn split_top<'a>(text: &'a str, mark: &str) -> Vec<&'a str> {
     })
 }
 
-/// O que há dentro quando o texto inteiro está entre estas marcas.
+/// What there is inside when the whole text is between these marks.
 fn wrapped<'a>(text: &'a str, (open, close): (&str, &str)) -> Option<&'a str> {
     if close == "}" {
         let (inside, rest) = argument(text.strip_prefix(open.trim_end_matches('{'))?)?;
@@ -144,7 +144,7 @@ fn wrapped<'a>(text: &'a str, (open, close): (&str, &str)) -> Option<&'a str> {
     is_whole.then_some(inside)
 }
 
-/// `{dentro} resto`, contando as chaves internas.
+/// `{inside} rest`, counting the inner braces.
 fn argument(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
     let mut depth = 0;
@@ -167,7 +167,7 @@ fn argument(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// `|l|p{3cm}|>{\centering}X|` tem as colunas `l`, `l` e `c`.
+/// `|l|p{3cm}|>{\centering}X|` has the columns `l`, `l` and `c`.
 fn plain_columns(mut text: &str) -> Vec<char> {
     let mut columns = Vec::new();
     let mut before = "";
@@ -200,7 +200,7 @@ fn remove_rules(line: &str) -> String {
 }
 
 impl Cell {
-    /// Tira do texto o negrito, o itálico, o sublinhado e a cor.
+    /// Removes from the text bold, italic, underline and color.
     fn from_code(format: Format, code: &str) -> Self {
         let mut cell = Self::default();
         let mut text = code.trim();
@@ -238,7 +238,7 @@ impl Cell {
 }
 
 impl Table {
-    /// Lê uma tabela ou uma matriz escrita em qualquer dos formatos.
+    /// Reads a table or a matrix written in any of the formats.
     pub(super) fn read(text: &str, format: Format) -> Option<Self> {
         let mut found = None;
         if TABULARS
@@ -305,7 +305,7 @@ impl Table {
             Some((argument(&text[at + name.len()..])?.0.to_owned(), at))
         };
         let caption = command("\\caption");
-        // Abaixo, há linhas antes dela.
+        // Below, there are lines before it.
         table.is_caption_below = caption
             .as_ref()
             .is_some_and(|(_, at)| *at > start && text[start..*at].contains("\\\\"));
@@ -336,7 +336,7 @@ impl Table {
                 }
                 let mut cell = Cell::from_code(Format::Latex, code);
                 (cell.columns, cell.rows) = (columns, rows);
-                // O cabeçalho já é negrito.
+                // The header is already bold.
                 cell.styles[0] &= !(table.has_header && table.cells.is_empty());
                 *row.get_mut(column)? = cell;
                 column += columns;
@@ -346,7 +346,7 @@ impl Table {
         table.finish()
     }
 
-    /// O último passo de todo leitor: um tamanho que caiba.
+    /// The last step of every reader: a size that fits.
     fn finish(mut self) -> Option<Self> {
         let (rows, columns) = (self.cells.len(), self.columns.len());
         if rows == 0 || rows > LIMIT || columns == 0 || columns > LIMIT {
@@ -356,7 +356,7 @@ impl Table {
         Some(self)
     }
 
-    /// Lê uma matriz, sozinha ou entre `$`.
+    /// Reads a matrix, alone or between `$`.
     fn read_matrix(text: &str) -> Option<Self> {
         let (kind, body) = MATRICES.iter().enumerate().find_map(|(i, name)| {
             let (_, rest) = text.split_once(&format!("\\begin{{{name}}}"))?;
@@ -381,7 +381,7 @@ impl Table {
         table.finish()
     }
 
-    /// Lê as linhas com `|` do Markdown, e a legenda depois delas.
+    /// Reads the `|` lines of Markdown, and the caption after them.
     fn read_pipes(text: &str) -> Option<Self> {
         let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         let split = |line: &str| -> Vec<String> {
@@ -434,7 +434,7 @@ impl Table {
         table.finish()
     }
 
-    /// Lê o que `typst_code` escreve, e as tabelas parecidas que as pessoas escrevem.
+    /// Reads what `typst_code` writes, and the similar tables people write.
     fn read_typst(text: &str) -> Option<Self> {
         let at = text.find("table(")? + "table".len();
         let (arguments, _) = call(&text[at..])?;
@@ -514,7 +514,7 @@ impl Table {
                 && named("fill", part).is_none()
                 && named("gutter", part).is_none()
             {
-                // Código que gera células: só o Typst sabe o que sai.
+                // Code that generates cells: only Typst knows what comes out.
                 return None;
             }
         }
@@ -522,7 +522,7 @@ impl Table {
         for (i, column) in table.columns.iter_mut().enumerate() {
             *column = aligns.get(i % aligns.len().max(1)).copied().unwrap_or('l');
         }
-        // Cada célula vai para o primeiro lugar que nenhuma outra cobre.
+        // Each cell goes to the first place no other covers.
         table.cells.clear();
         let mut taken: Vec<Vec<bool>> = Vec::new();
         let mut at = 0;
@@ -565,7 +565,7 @@ impl Table {
         table.finish()
     }
 
-    /// A matriz em uma fórmula. `empty` preenche as células sem texto.
+    /// The matrix in a formula. `empty` fills the cells without text.
     pub(super) fn matrix(&self, kind: usize, empty: &str) -> String {
         let name = MATRICES[kind];
         let rows = self.cells.iter().map(|row| {
@@ -696,7 +696,7 @@ impl Table {
                 });
             }
             let row = row.join(", ");
-            // Um cabeçalho se repete a cada página, e nenhuma célula pode sair dele.
+            // A header repeats on each page, and no cell can leave it.
             let is_header = r == 0 && self.has_header;
             if is_header && self.cells[0].iter().all(|cell| cell.rows == 1) {
                 lines.push(format!("table.header({row}),"));
@@ -810,7 +810,7 @@ impl Table {
         }
         packages.sort_unstable();
         packages.dedup();
-        // Primeiro o `xcolor`, que o `colortbl` usa.
+        // First `xcolor`, which `colortbl` uses.
         packages.sort_by_key(|name| *name != "xcolor");
         let (name, before) = match self.width {
             Width::Natural => ("tabular", ""),
@@ -845,7 +845,7 @@ impl Table {
         (text, packages)
     }
 
-    /// `\hline`, ou pedaços de `\cline` em volta das células mescladas para baixo.
+    /// `\hline`, or pieces of `\cline` around the cells merged downwards.
     fn partial_rule(&self, row: usize) -> String {
         let is_open = |c: usize| self.owner(row, c).0 == row;
         let count = self.columns.len();
@@ -868,8 +868,8 @@ impl Table {
     }
 }
 
-/// `(a, b)resto` do Typst: as partes entre vírgulas, e o que vem depois. Dentro de
-/// `[…]` só contam os colchetes, porque o resto é texto.
+/// `(a, b)rest` of Typst: the parts between commas, and what comes after. Inside `[…]`
+/// only the brackets count, because the rest is text.
 fn call(text: &str) -> Option<(Vec<&str>, &str)> {
     let mut parts = Vec::new();
     let mut open: Vec<char> = Vec::new();
@@ -901,14 +901,14 @@ fn call(text: &str) -> Option<(Vec<&str>, &str)> {
     }
     None
 }
-/// O texto entre `[` e o seu `]`.
+/// The text between `[` and its `]`.
 fn content(text: &str) -> Option<&str> {
     let text = text.trim();
     let (_, rest) = call(text)?;
     text.get(1..text.len() - rest.len() - 1)
 }
 
-/// A tabela em volta de um byte do texto, com a legenda.
+/// The table around a byte of the text, with the caption.
 pub(super) fn around(text: &str, at: usize, format: Format) -> Option<Range<usize>> {
     match format {
         Format::Latex => {

@@ -1,7 +1,7 @@
-//! O ícone de cada tipo de arquivo na árvore.
+//! The icon of each kind of file in the tree.
 //!
-//! Ideia central: o nome do arquivo dá o tipo e o tipo dá o ícone, em três feições:
-//! desenho, etiqueta de terminal ou um caractere. Entra: o nome. Sai: o ícone pintado.
+//! The idea: the name of the file gives the kind and the kind gives the icon, in three
+//! looks: drawing, terminal label or one character. In: the name. Out: the painted icon.
 use super::{icons, styles::IconStyle};
 use crate::{config::Config, i18n::Strings, theme::Palette};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, vec2};
@@ -27,8 +27,8 @@ pub enum Kind {
     Other,
 }
 
-/// O ícone de uma entrada da árvore. `build` marca os arquivos intermediários da
-/// compilação.
+/// The icon of an entry of the tree. `build` marks the intermediate files of the
+/// compilation.
 pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     if dir {
         return if expanded {
@@ -72,7 +72,7 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     }
 }
 
-/// A feição dos ícones em `icon_style`; com `match`, a do estilo da interface.
+/// The look of the icons in `icon_style`; with `match`, the one of the interface style.
 pub fn resolve(c: &Config) -> IconStyle {
     match c.icon_style.as_str() {
         "ascii" => IconStyle::Ascii,
@@ -146,7 +146,7 @@ fn symbol(s: &Strings, kind: Kind) -> &str {
     }
 }
 
-/// A largura da coluna dos ícones: 16 pt, ou três células de `font`.
+/// The width of the column of icons: 16 pt, or three cells of `font`.
 pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) -> f32 {
     match style {
         IconStyle::Ascii => painter
@@ -158,7 +158,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
     }
 }
 
-/// Pinta o ícone de `kind` com a borda esquerda em `left`, centrado na altura.
+/// Paints the icon of `kind` with the left edge at `left`, centered in the height.
 pub fn paint(
     painter: &Painter,
     left: Pos2,
@@ -203,14 +203,14 @@ pub fn paint(
             );
         }
         IconStyle::Drawn(_) => {
-            // A forma diz o tipo; a cor fica para o que muda, como o Git.
+            // The shape says the kind; color is left for what changes, as Git.
             let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
             icons::paint(painter, place, drawing(kind), 16., p.soft);
         }
     }
 }
 
-/// O desenho de cada tipo em `icons/line.txt`.
+/// The drawing of each kind in `icons/line.txt`.
 fn drawing(kind: Kind) -> &'static str {
     match kind {
         Kind::FolderOpen => "folder_open",

@@ -1,12 +1,12 @@
-//! A tela inicial: projetos, documento novo, primeiros passos.
+//! The first screen: projects, new document, first steps.
 //!
-//! Cobre a janela, e o projeto aberto continua atrás: voltar a ele não relê
-//! nada. À esquerda, as páginas; à direita, a escolhida. `Home` guarda o que a
-//! pessoa digitou enquanto a tela está aberta e nada mais; `show` desenha e
-//! devolve o que ela pediu (`Go`), que o programa executa.
+//! It covers the window, and the open project stays behind: going back to it reads
+//! nothing again. At the left, the pages; at the right, the chosen one. `Home` keeps what
+//! the person typed while the screen is open and nothing else; `show` draws and gives
+//! back what was asked (`Go`), which the program executes.
 //!
-//! As capas (a primeira página do PDF de um projeto, ou `cover.png`) são lidas
-//! em outra thread, uma por vez, na ordem em que aparecem.
+//! The covers (the first page of the PDF of a project, or `cover.png`) are read on
+//! another thread, one at a time, in the order they appear.
 use super::{
     fonts, icons, settings_modal,
     shell::{nav_row, segmented, symbol},
@@ -49,7 +49,7 @@ pub enum Page {
     Start,
 }
 
-/// O que a pessoa pediu.
+/// What the person asked for.
 pub enum Go {
     Back,
     Settings,
@@ -65,7 +65,7 @@ pub struct Home {
     filter: String,
     templates: Vec<Template>,
     chosen: usize,
-    /// Só os modelos deste formato.
+    /// Only the templates of this format.
     format: Option<Format>,
     name: String,
     /// The name asks for the keyboard: Enter then creates the project.
@@ -105,7 +105,7 @@ impl Home {
         home
     }
 
-    /// O primeiro "projeto-N" que ainda não existe no lugar escolhido.
+    /// The first "project-N" that does not exist yet in the chosen place.
     fn free_name(&self) -> String {
         let names = (1..).map(|n| format!("{}-{n}", tr("project")));
         let mut free = names.filter(|name| !self.place.join(name).exists());
@@ -121,7 +121,7 @@ impl Home {
         self.error.clear();
     }
 
-    /// `has_work` diz se há um documento atrás da tela para onde voltar.
+    /// `has_work` says whether there is a document behind the screen to go back to.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -138,7 +138,7 @@ impl Home {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (whole, back) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-                // O alto da tela move a janela, como a barra de título.
+                // The top of the screen moves the window, like the title bar.
                 let is_top = back
                     .interact_pointer_pos()
                     .is_some_and(|at| at.y < whole.top() + unit(c, 52.));
@@ -209,7 +209,7 @@ impl Home {
         go
     }
 
-    /// O nome do programa, as páginas e, embaixo, a volta e o que há instalado.
+    /// The name of the program, the pages and, below, the way back and what is installed.
     fn side(&mut self, ui: &mut Ui, c: &Config, has_work: bool) -> Option<Go> {
         let p = theme::palette(c);
         let mut go = None;
@@ -377,7 +377,7 @@ impl Home {
         go
     }
 
-    /// Os modelos à esquerda; à direita, o nome e o lugar do escolhido.
+    /// The templates at the left; at the right, the name and the place of the chosen one.
     fn new_project(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
         headline(ui, c, "New project");
         let area = ui.available_rect_before_wrap();
@@ -393,7 +393,7 @@ impl Home {
         };
         let is_back = ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
         if is_back {
-            // A pessoa pode ter mexido na pasta de modelos.
+            // The person may have touched the templates folder.
             self.templates = Template::all();
         }
         let create = ui
@@ -618,13 +618,13 @@ impl Home {
         super::shell::wide_button(ui, c, "Create project").clicked() || is_enter
     }
 
-    /// Diz por que o que se pediu não deu certo.
+    /// Says why what was asked did not work.
     pub fn fail(&mut self, error: String) {
         self.error = error;
     }
 }
 
-/// A pasta onde nasce um projeto: Documentos, ou a pessoal.
+/// The folder where a project is born: Documents, or the home one.
 fn documents() -> PathBuf {
     let base = dirs::document_dir().or_else(dirs::home_dir);
     base.unwrap_or_default().join("texterm")
@@ -640,8 +640,8 @@ fn card_radius(c: &Config) -> f32 {
     f32::from(styles::active(c).button_radius(c)) * 10. / 6.
 }
 
-/// Onde está um programa. Olha de novo a cada poucos segundos: a pessoa pode
-/// estar instalando um agora.
+/// Where a program is. Looks again every few seconds: the person may be installing one
+/// now.
 fn found(ui: &Ui, name: &str, c: &Config) -> Option<PathBuf> {
     let find = |name: &str| match name {
         "LaTeX" => settings_modal::tex_folder(c),
@@ -661,7 +661,7 @@ fn found(ui: &Ui, name: &str, c: &Config) -> Option<PathBuf> {
     path
 }
 
-/// Os programas que fazem o PDF dos formatos ligados, e de onde vêm.
+/// The programs that make the PDF of the formats turned on, and where they come from.
 fn programs(c: &Config) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
         (Module::Latex, "LaTeX", "https://tug.org/texlive"),
@@ -768,7 +768,7 @@ fn project_row(ui: &mut Ui, c: &Config, own: &Recent, covers: &mut Covers) -> Op
     chosen
 }
 
-/// Um texto de uma linha centrado em `at`, com reticências se não couber.
+/// A text of one line centered at `at`, with an ellipsis if it does not fit.
 fn line(ui: &Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32, width: f32) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.));
@@ -777,7 +777,7 @@ fn line(ui: &Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32, width
         .galley(at - vec2(0., galley.size().y / 2.), galley, color);
 }
 
-/// A capa no retângulo, com o alto da página à vista, ou um ícone.
+/// The cover in the rectangle, with the top of the page in sight, or an icon.
 fn paint_cover(
     ui: &Ui,
     c: &Config,
@@ -864,8 +864,8 @@ fn template_card(
     response
 }
 
-/// Primeiros passos: o estilo, o modo de edição, os programas, os módulos e os
-/// atalhos que valem a pena saber no primeiro dia.
+/// First steps: the style, the editing mode, the programs, the modules and the shortcuts
+/// worth knowing on the first day.
 fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
     headline(ui, c, "Getting started");
     egui::ScrollArea::vertical()
@@ -940,7 +940,7 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
         });
 }
 
-/// Um programa: onde está, ou de onde vem.
+/// A program: where it is, or where it comes from.
 fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &str) {
     let p = theme::palette(c);
     let height = ui.spacing().interact_size.y;
@@ -987,7 +987,7 @@ fn shortcut(ui: &mut Ui, c: &Config, label: &str, chord: &str) {
         .text(at, Align2::RIGHT_CENTER, chord, font, p.soft);
 }
 
-/// Os estilos como miniaturas da janela, cada uma nas cores do seu tema.
+/// The styles as miniatures of the window, each in the colors of its theme.
 fn style_cards(ui: &mut Ui, c: &mut Config) {
     let p = theme::palette(c);
     let names = styles::names();
@@ -1098,13 +1098,13 @@ fn paint_window(painter: &egui::Painter, rect: Rect, style: &styles::Style, p: P
     }
 }
 
-/// A largura de uma capa em pixels: o dobro do que um cartão mostra.
+/// The width of a cover in pixels: twice what a card shows.
 const COVER: u32 = 560;
 
-/// As capas já lidas e a thread que lê as outras.
+/// The covers already read and the thread that reads the others.
 #[derive(Default)]
 struct Covers {
-    /// `None` está na fila, ou não tem capa.
+    /// `None` is in the queue, or has no cover.
     ready: HashMap<PathBuf, Option<egui::TextureHandle>>,
     worker: Option<(mpsc::Sender<PathBuf>, mpsc::Receiver<Read>)>,
 }
@@ -1143,16 +1143,16 @@ impl Covers {
             let texture = picture.map(|picture| ctx.load_texture(name, picture, options));
             self.ready.insert(path, texture);
         }
-        // Quem lê não conhece a janela: ela volta a olhar enquanto a tela está
-        // aberta e falta alguma.
+        // Who reads does not know the window: it looks again while the screen is open and
+        // one is missing.
         if self.ready.values().any(Option::is_none) {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
     }
 }
 
-/// A figura de uma pasta (`cover.png`, ou a primeira página do PDF principal)
-/// ou de um arquivo solto (a figura ou o PDF de mesmo nome).
+/// The picture of a folder (`cover.png`, or the first page of the main PDF) or of a loose
+/// file (the picture or the PDF with the same name).
 pub fn cover(path: &Path) -> Option<egui::ColorImage> {
     let is_folder = path.is_dir();
     let pictures = if is_folder {

@@ -1,12 +1,12 @@
-//! O computador que hospeda uma sessão: `texterm serve`.
+//! The computer that hosts a session: `texterm serve`.
 //!
-//! Ideia central: quem hospeda tem o projeto e é a verdade; os outros têm cópias que se
-//! mantêm iguais. É um servidor WebSocket sem tela, que o programa abre como outro
-//! processo: se ele cair, o editor continua. Cada mensagem é conferida contra o papel de
-//! quem a mandou antes de fazer algo.
+//! The idea: who hosts has the project and is the truth; the others have copies that are
+//! kept equal. It is a WebSocket server without a screen, which the program opens as
+//! another process: if it falls, the editor goes on. Each message is checked against the
+//! role of who sent it before doing anything.
 //!
-//! Entra: conexões com um convite. Sai: edições, arquivos, cursores e o PDF. O que cada
-//! um pode fazer, e o que não se protege, está em `docs/seguranca.md`.
+//! In: connections with an invite. Out: edits, files, cursors and the PDF. What each one
+//! can do, and what is not protected, is in `docs/en/security.md`.
 pub mod auth;
 pub mod awareness;
 pub mod boundary;
@@ -285,7 +285,8 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         ))?;
     drop(copy_writer);
     drop(writer);
-    // A janela dona cuida da comparação e das escolhas depois que o processo termina.
+    // The owner window takes care of the comparison and of the choices after the process
+    // ends.
     if opts.isolated && !opts.policy.stdio {
         resolve_console(&copy, false)?;
     }
@@ -348,7 +349,7 @@ fn reply(line: &str) -> io::Result<()> {
 fn control_input(enabled: bool) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel(16);
     if enabled {
-        // Uma tarefa parada na entrada padrão impediria o programa de fechar com
+        // A task stopped on standard input would prevent the program from closing with
         // Ctrl+C.
         std::thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -527,8 +528,8 @@ async fn serve(
             }
             command = commands.recv(), if policy.stdio => {
                 let Some(command) = command else { break };
-                // Só o processo pai tem este canal. Nunca se aceita um caminho de disco vindo
-                // dos outros.
+                // Only the parent process has this channel. A disk path coming from the
+                // others is never accepted.
                 if let Some(data) = command.strip_prefix("OPEN ") {
                     let path: PathBuf = serde_json::from_str(data)?;
                     match server.open_text(&root, &path) {
@@ -605,8 +606,8 @@ enum Action<'a> {
     Confirm(u64, bool),
 }
 
-// Classifica uma vez, antes de tocar um documento, começar uma transferência ou
-// publicar. Quem só lê pode pedir o estado, mas nunca mandar diferenças.
+// Classifies once, before touching a document, starting a transfer or publishing. Who
+// only reads may ask for the state, but never send differences.
 fn authorize(role: Role, frame: &Frame) -> Action<'_> {
     use Action::*;
     let writer = matches!(role, Role::Editor | Role::Host);
@@ -666,7 +667,7 @@ async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<
     let (mut socket, grant) =
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();
-    // Vale para a sessão inteira, com participantes lentos, gravações e aprovações.
+    // Valid for the whole session, with slow participants, writes and approvals.
     let mut visible = false;
     let result = tokio::select! {
         biased;

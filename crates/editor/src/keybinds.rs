@@ -1,13 +1,13 @@
-//! Os atalhos de teclado, que moram em `keybinds.toml`.
+//! The keyboard shortcuts, which live in `keybinds.toml`.
 //!
-//! Ideia central: a tabela `KEYS` é a única lista. Dela saem o arquivo de
-//! fábrica (os atalhos ativos primeiro e os sem tecla comentados embaixo, em
-//! cada categoria), a leitura do arquivo e a busca da tecla apertada.
+//! The idea: the `KEYS` table is the only list. From it come the factory file (the active
+//! shortcuts first and the ones without a key commented below, in each category), the
+//! reading of the file and the search for the pressed key.
 //!
-//! Um atalho é um texto como "Ctrl+Shift+K"; alternativas são separadas por
-//! `|`. Entra um evento do egui em `mode_shortcut` ou `pdf_shortcut`; sai a
-//! ação. `problems` confere o que a pessoa escreveu: nomes que não existem,
-//! teclas que não existem e a mesma tecla em dois comandos.
+//! A shortcut is a text such as "Ctrl+Shift+K"; alternatives are separated by `|`. In: an
+//! event of egui, in `mode_shortcut` or `pdf_shortcut`; out: the action. `problems`
+//! checks what the person wrote: names that do not exist, keys that do not exist and the
+//! same key in two commands.
 use crate::{
     config::PageView,
     editor::keymap::{Action, Tool, matches_chord},
@@ -15,7 +15,7 @@ use crate::{
 };
 use std::{io, path::PathBuf, sync::LazyLock};
 
-/// A versão do formato de `keybinds.toml`.
+/// The version of the format of `keybinds.toml`.
 pub const SCHEMA: i64 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +66,7 @@ enum Bound {
     Pdf(PdfAction),
 }
 
-/// Categoria, nome no arquivo, teclas de fábrica, explicação e comando.
+/// Category, name in the file, factory keys, explanation and command.
 type Key = (
     &'static str,
     &'static str,
@@ -243,7 +243,7 @@ const KEYS: &[Key] = &[
     pdf("cheatsheet", "", "the shortcuts of the PDF", PdfAction::Help),
 ];
 
-/// O arquivo da primeira vez.
+/// The file of the first time.
 pub fn template() -> &'static str {
     static TEXT: LazyLock<String> = LazyLock::new(|| {
         let mut text = format!("{} = {SCHEMA}\n{HEADER}", schema::KEY);
@@ -294,12 +294,12 @@ pub fn path() -> PathBuf {
 pub struct Bindings {
     entries: Vec<(Action, String)>,
     pdf: Vec<(PdfAction, String)>,
-    /// O que não serve no arquivo, para mostrar a quem o escreveu.
+    /// What is not valid in the file, to show to who wrote it.
     pub problems: Vec<String>,
 }
 
-/// As teclas com Ctrl que são do Vim fora do modo de inserção: refazer, meia
-/// página e página.
+/// The keys with Ctrl that belong to Vim outside the insert mode: redo, half page and
+/// page.
 const VIM_KEYS: [egui::Key; 4] = [egui::Key::R, egui::Key::D, egui::Key::U, egui::Key::B];
 
 fn parse_key(name: &str) -> Option<egui::Key> {
@@ -308,7 +308,7 @@ fn parse_key(name: &str) -> Option<egui::Key> {
 }
 
 impl Bindings {
-    /// O que falta no arquivo tem as teclas de fábrica.
+    /// What is missing from the file has the factory keys.
     pub fn parse(text: &str) -> io::Result<Self> {
         let file: toml::Table = toml::from_str(text).map_err(io::Error::other)?;
         let own = |group: &str, name: &str| file.get(group)?.as_table()?.get(name)?.as_str();
@@ -338,7 +338,7 @@ impl Bindings {
                 }
             }
         }
-        // Duas ações na mesma tecla: vale a primeira, e a outra nunca roda.
+        // Two actions on the same key: the first counts, and the other never runs.
         let mut taken: Vec<(&str, &str)> = vec![];
         let of_app = KEYS.iter().filter(|key| matches!(key.4, Bound::App(_)));
         for ((_, name, ..), (action, chords)) in of_app.zip(&self.entries) {
@@ -355,7 +355,7 @@ impl Bindings {
                     .iter()
                     .find(|(own, _)| own.eq_ignore_ascii_case(chord));
                 match other {
-                    // F5 compila, ou desenha no modo rápido.
+                    // F5 compiles, or draws in Fast Mode.
                     Some(_) if *action == Action::ToggleRender => {}
                     Some((_, other)) => found.push(format!("{chord}: both {other} and {name}")),
                     None => taken.push((chord, name)),
@@ -365,7 +365,7 @@ impl Bindings {
         found
     }
 
-    /// Os comandos com tecla, por categoria, para as folhas de atalhos.
+    /// The commands with a key, by category, for the shortcut sheets.
     pub fn groups(&self, fast: bool) -> Vec<(&'static str, Vec<(Action, String)>)> {
         let names = KEYS
             .iter()
@@ -510,7 +510,7 @@ impl Bindings {
         {
             return None;
         }
-        // Com Shift, os teclados americanos mandam o outro sinal da tecla.
+        // With Shift, American keyboards send the other sign of the key.
         let key = match key {
             egui::Key::OpenCurlyBracket => egui::Key::OpenBracket,
             egui::Key::CloseCurlyBracket => egui::Key::CloseBracket,
@@ -534,9 +534,9 @@ impl Bindings {
     }
 }
 
-/// O arquivo como está, ou o de fábrica quando não há um desta versão. Diz
-/// onde ficou a cópia do antigo: as teclas mudaram de lugar, e misturar as
-/// duas listas deixaria duas ações na mesma tecla.
+/// The file as it is, or the factory one when there is none of this version. Says where
+/// the copy of the old one went: the keys changed place, and mixing the two lists would
+/// leave two actions on the same key.
 pub fn initialize() -> io::Result<Option<PathBuf>> {
     Ok(schema::open(&path(), SCHEMA, |_| template().to_owned())?.backup)
 }
@@ -573,7 +573,7 @@ fn the_factory_file_lists_every_command_and_has_no_problem() {
             "{name}"
         );
     }
-    // Cada comando da paleta tem um nome no arquivo.
+    // Each command of the palette has a name in the file.
     for action in crate::editor::keymap::COMMANDS {
         let has_name = KEYS.iter().any(|key| key.4 == Bound::App(*action));
         assert!(has_name || *action == Action::PdfRef, "{action:?}");
@@ -624,7 +624,7 @@ fn chords_run_their_commands() {
     let bold = press(Key::B, ctrl);
     assert_eq!(keys.shortcut(&bold, true), None);
     assert_eq!(keys.shortcut(&bold, false), Some(Action::Bold));
-    // No modo rápido F5 desenha, e F6 a F8 não têm o que fazer.
+    // In Fast Mode F5 draws, and F6 to F8 have nothing to do.
     let fast = |key| keys.mode_shortcut(&press(key, Modifiers::NONE), false, true);
     assert_eq!(fast(Key::F5), Some(Action::ToggleRender));
     assert_eq!([fast(Key::F6), fast(Key::F7), fast(Key::F8)], [None; 3]);

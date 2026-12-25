@@ -1,8 +1,8 @@
-# Os traços dos ícones: nome | elementos SVG, em uma grade de 24 com pontas redondas. "*" antes
-# do nome: o interior é cheio. ui/icons.rs desenha cada um no tamanho pedido, com traço de 1,75.
+# The strokes of the icons: name | SVG elements, on a grid of 24 with round ends. "*" before
+# the name: the inside is filled. ui/icons.rs draws each one at the asked size, stroke 1.75.
 #
-# Vêm da Lucide (licença ISC; parte da Feather, MIT; ver Lucide-LICENSE.txt), pela seleção do fea.
-# Os marcados com "+" são nossos, no mesmo traço.
+# They come from Lucide (ISC license; part from Feather, MIT; see Lucide-LICENSE.txt), by the
+# selection of fea. The ones marked with "+" are ours, in the same stroke.
 menu | <path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/>
 search | <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
 settings | <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>

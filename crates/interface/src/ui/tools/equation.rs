@@ -1,9 +1,9 @@
-//! A janela que monta uma fórmula a partir de peças.
+//! The window that builds a formula from pieces.
 //!
-//! Ideia central: uma peça é um molde com lugares vazios (fração, soma, matriz); clicar
-//! põe o molde no lugar em que se está, e a fórmula aparece desenhada a cada letra. O
-//! código fica à vista e pode ser escrito direto. Entra: a fórmula sob o cursor, se
-//! houver. Sai: o código, em LaTeX ou Typst.
+//! The idea: a piece is a mold with empty places (fraction, sum, matrix); clicking puts
+//! the mold in the current place, and the formula appears drawn on each letter. The code
+//! stays in sight and can be written directly. In: the formula under the cursor, if there
+//! is one. Out: the code, in LaTeX or Typst.
 use super::{Answer, Desk, Insertion, Panel, formula_area, formula_button};
 use crate::{
     format::Format,
@@ -12,10 +12,10 @@ use crate::{
     ui::{dialogs::*, shell, widgets},
 };
 
-/// Um lugar vazio a preencher; o Tab vai ao próximo.
+/// An empty place to fill; Tab goes to the next.
 const HOLE: char = '□';
 
-/// O que o botão mostra e o que ele insere.
+/// What the button shows and what it inserts.
 pub(super) const STRUCTURES: &[&str] = &[
     r"\frac{□}{□}",
     r"\sqrt{□}",
@@ -150,7 +150,7 @@ impl Equation {
         if latex.contains("\\mathbb") {
             packages.push("amssymb");
         }
-        // O Pandoc traz os pacotes de que um documento em Markdown precisa.
+        // Pandoc brings the packages a Markdown document needs.
         if is_markdown {
             packages.clear();
         }
@@ -163,8 +163,8 @@ impl Equation {
 }
 
 impl Equation {
-    /// A fórmula fica em LaTeX nesta janela, que a desenha, e vai para o documento em
-    /// Typst.
+    /// The formula stays in LaTeX in this window, which draws it, and goes to the
+    /// document in Typst.
     fn typst_code(&self) -> String {
         let latex = match self.place {
             Place::Aligned => format!("\\begin{{aligned}}{}\\end{{aligned}}", self.latex),
@@ -180,8 +180,7 @@ impl Equation {
     }
 }
 
-/// Põe `piece` sobre a seleção. Um texto selecionado preenche o primeiro lugar vazio
-/// dela.
+/// Puts `piece` over the selection. A selected text fills its first empty place.
 fn insert(text: &mut String, range: std::ops::Range<usize>, piece: &str) -> std::ops::Range<usize> {
     let chars: Vec<char> = text.chars().collect();
     let range = range.start.min(chars.len())..range.end.min(chars.len());
@@ -254,7 +253,7 @@ impl Panel for Equation {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
                         for piece in STRUCTURES {
-                            // Os estilos de letra se distinguem por uma letra.
+                            // The letter styles are told apart by one letter.
                             let is_style =
                                 piece.starts_with(r"\math") || piece.starts_with(r"\text");
                             let sample = if is_style { "A" } else { r"\square " };
@@ -293,7 +292,7 @@ impl Panel for Equation {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                // O Pandoc não numera fórmula de Markdown.
+                // Pandoc does not number Markdown formulas.
                 let places: &[_] = if self.format == Format::Markdown {
                     &[Place::Inline, Place::Display, Place::Aligned]
                 } else {

@@ -1,8 +1,8 @@
-//! A janela de referências: procura, grava no `.bib` do projeto e cita.
+//! The references window: searches, writes in the `.bib` of the project and cites.
 //!
-//! Ideia central: uma lista só, e o que muda é de onde ela vem: o projeto, o
-//! Crossref, o arXiv ou o Zotero. Pedidos correm fora da tela e a resposta
-//! chega por um canal. Entra: `Desk`. Sai: `Answer::Cite`.
+//! The idea: a single list, and what changes is where it comes from: the project,
+//! Crossref, arXiv, Zotero or Mendeley. Requests run off the screen and the answer
+//! arrives through a channel. In: `Desk`. Out: `Answer::Cite`.
 use super::{Answer, Desk, Panel};
 use crate::{
     bibtex::Entry,
@@ -20,13 +20,13 @@ use crate::{
 use std::{path::Path, sync::mpsc::Receiver};
 
 type Found = Result<Vec<Entry>, String>;
-/// Quantos itens a biblioteca trouxe; `None` se nada mudou.
+/// How many items the library brought; `None` if nothing changed.
 type Synced = Result<Option<usize>, String>;
 
 pub struct References {
     library: Library,
     query: String,
-    /// O que `found` responde.
+    /// What `found` answers.
     asked: String,
     found: Found,
     waiting: Option<Receiver<Found>>,
@@ -63,7 +63,7 @@ impl References {
 }
 
 impl References {
-    /// O botão que copia a biblioteca, e o que aconteceu com a última cópia.
+    /// The button that copies the library, and what happened with the last copy.
     fn sync_row(&mut self, ui: &mut egui::Ui, config: &Config, root: Option<&Path>) {
         ui.horizontal(|ui| {
             let is_ready = root.is_some() && self.syncing.is_none();

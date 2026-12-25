@@ -1,9 +1,9 @@
-//! Desenha fórmulas de LaTeX, sem TeX.
+//! Draws LaTeX formulas, without TeX.
 //!
-//! Ideia central: uma fórmula é a mesma até o texto dela mudar. O desenho fica guardado
-//! pelo texto, com um limite, e uma tela cheia delas não custa nada para rolar. Uma
-//! fórmula errada mostra o código, e não um erro. Entra: a fórmula, a cor e o tamanho.
-//! Sai: as formas para a tela.
+//! The idea: a formula is the same until its text changes. The drawing is kept by the
+//! text, with a limit, and a screen full of them costs nothing to scroll. A wrong formula
+//! shows its code, and not an error. In: the formula, the color and the size. Out: the
+//! shapes for the screen.
 use egui::{Color32, Pos2, Shape, Vec2, emath::TSTransform};
 use latex_rust::{Color, Dim, EguiOptions, MathFont, MathStyle};
 use std::{
@@ -28,8 +28,8 @@ pub struct MathCache {
     clock: u64,
 }
 
-// Só troca palavras de controle inteiras. Um comando desconhecido não pode esconder um
-// argumento malformado nem mudar um comando mais longo com o mesmo começo.
+// Only replaces whole control words. An unknown command cannot hide a malformed argument
+// nor change a longer command with the same beginning.
 fn parse_formula(source: &str) -> Option<latex_rust::MathNode> {
     static CONTROL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)\\(?:[A-Za-z]+|.)?|[{}]").unwrap());
@@ -47,7 +47,7 @@ fn parse_formula(source: &str) -> Option<latex_rust::MathNode> {
         }
         latex.push_str(match cmd {
             r"\bm" => r"\mathbf",
-            // Usa o leitor de texto para as palavras em pé, com os espaços entre elas.
+            // Uses the text reader for the upright words, with the spaces between them.
             r"\textrm" => r"\text",
             _ => cmd,
         });
@@ -67,8 +67,8 @@ fn parse_formula(source: &str) -> Option<latex_rust::MathNode> {
                 if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphabetic()) {
                     return None;
                 }
-                // Também serve dentro de um trecho de texto, onde \backslash seria ele mesmo um
-                // comando de matemática desconhecido.
+                // It also serves inside a stretch of text, where \backslash would itself
+                // be an unknown command of mathematics.
                 let literal = format!(r"\text{{\textbackslash{{}}{name}}}");
                 let replaced = CONTROL.replace_all(&latex, |cap: &regex::Captures<'_>| {
                     if cap[0] == cmd {
@@ -113,7 +113,7 @@ impl MathCache {
             .font
             .get_or_init(|| MathFont::stix_two_math().ok())
             .as_ref()?;
-        // Guarda também as falhas, e uma fórmula pela metade é tentada uma vez só.
+        // Keeps the failures too, and a half-written formula is tried only once.
         let result = std::panic::catch_unwind(|| {
             let ast = parse_formula(latex)?;
             let options = EguiOptions {
@@ -133,7 +133,7 @@ impl MathCache {
             if shapes.is_empty() {
                 return None;
             }
-            // Inclui o que as letras têm para fora, além do avanço e da profundidade do
+            // Includes what the letters have outside, beyond the advance and the depth of
             // TeX.
             for shape in &shapes {
                 bounds |= shape.visual_bounding_rect();

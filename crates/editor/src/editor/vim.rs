@@ -1,11 +1,11 @@
-//! O modo Vim.
+//! Vim mode.
 //!
-//! Ideia central: um comando do Vim é uma frase, `d2w`: verbo, quantidade e alvo. As
-//! teclas se juntam até a frase estar completa; o alvo vira um trecho, e o verbo age
-//! nele. Assim um movimento novo já serve a todos os verbos. Um comando `:` devolve
-//! uma `Action`, a mesma do menu.
+//! The idea: a command of Vim is a sentence, `d2w`: verb, count and target. The keys
+//! gather until the sentence is complete; the target becomes a range, and the verb acts
+//! on it. So a new motion already serves all the verbs. A `:` command gives back an
+//! `Action`, the same as the menu.
 //!
-//! Entra: teclas. Sai: o texto mudado, o cursor e o modo.
+//! In: keys. Out: the text changed, the cursor and the mode.
 use crate::modules::Module;
 use egui::{Event, ImeEvent, Key};
 use std::ops::Range;
@@ -45,7 +45,8 @@ pub struct VimKeyHandler {
     pub(super) register: String,
     register_linewise: bool,
     last_search: String,
-    /// Os eventos do comando que se digita, e os do último que mudou o texto.
+    /// The events of the command being typed, and the ones of the last that changed the
+    /// text.
     recording: Vec<Event>,
     last_change: Vec<Event>,
     changed: bool,
@@ -228,7 +229,7 @@ impl VimKeyHandler {
         }
     }
 
-    /// Edições de uma tecla, mais o caractere que o `r` espera.
+    /// Edits of a single key, plus the character `r` waits for.
     fn quick_edit(&mut self, character: char, buffer: &mut DocumentBuffer) -> bool {
         if self.mode == VimMode::Visual {
             return false;
@@ -601,7 +602,7 @@ impl KeyHandler for VimKeyHandler {
         self.mode == VimMode::Insert
     }
 
-    /// Faz o evento e o guarda, para o `.` repetir a última mudança.
+    /// Does the event and keeps it, so that `.` repeats the last change.
     fn handle(&mut self, event: &Event, buffer: &mut DocumentBuffer, config: &Config) -> Outcome {
         let idle = |vim: &Self| vim.mode == VimMode::Normal && vim.showcmd.is_empty();
         let text = match event {
@@ -822,7 +823,7 @@ impl VimKeyHandler {
     }
 }
 
-/// O primeiro caractere de uma linha que não é recuo.
+/// The first character of a line that is not indentation.
 fn first_text(buffer: &DocumentBuffer, line: usize) -> usize {
     let start = buffer.rope().line_to_char(line);
     let end = buffer.line_end(line);
@@ -831,7 +832,7 @@ fn first_text(buffer: &DocumentBuffer, line: usize) -> usize {
         .unwrap_or(end)
 }
 
-/// A próxima ocorrência a partir do cursor, dando a volta no documento.
+/// The next occurrence from the cursor on, going around the document.
 fn search(buffer: &DocumentBuffer, query: &str, forward: bool) -> Option<usize> {
     if query.is_empty() {
         return None;
@@ -852,7 +853,7 @@ fn search(buffer: &DocumentBuffer, query: &str, forward: bool) -> Option<usize> 
     found.map(|index| buffer.rope().byte_to_char(index))
 }
 
-/// A linha em branco que termina o parágrafo na direção dada.
+/// The blank line that ends the paragraph in the given direction.
 fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
     let blank = |line: &usize| first_text(buffer, *line) == buffer.line_end(*line);
     let line = buffer.line();
@@ -869,7 +870,7 @@ fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
     }
 }
 
-/// O par do primeiro colchete a partir do cursor nesta linha.
+/// The pair of the first bracket from the cursor on in this line.
 fn matching_bracket(buffer: &DocumentBuffer) -> Option<usize> {
     const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
     let rope = buffer.rope();
@@ -973,7 +974,7 @@ mod tests {
     use super::*;
     use crate::editor::buffer::BufferKind;
 
-    /// Digita `keys`, em que `<` vale por Escape, e marca o cursor com `|`.
+    /// Types `keys`, in which `<` stands for Escape, and marks the cursor with `|`.
     fn after(text: &str, keys: &str) -> String {
         let config = Config::default();
         let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);

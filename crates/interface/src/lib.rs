@@ -1,8 +1,9 @@
-//! Tudo o que se desenha: painéis, janelas, o modo Fast e o leitor de PDF.
+//! Everything that is drawn: panels, windows, Fast Mode and the PDF reader.
 //!
-//! É o quarto crate, sobre os outros três; o programa, em `src/`, junta as peças e
-//! decide quando cada uma aparece. `ui::styles` diz como as peças se parecem, `ui`
-//! as monta, `preview` desenha o documento sem compilar e `pdf_viewer` mostra o PDF.
+//! It is the fourth crate, over the other three; the program, in `src/`, joins the pieces
+//! and decides when each appears. `ui::styles` says what the pieces look like, `ui`
+//! builds them, `preview` draws the document without compiling and `pdf_viewer` shows the
+//! PDF.
 pub use texterm_services::*;
 
 pub mod emoji;

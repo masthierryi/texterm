@@ -1,9 +1,9 @@
-//! Saltar do código para o PDF e do PDF para o código.
+//! Jumping from the code to the PDF and from the PDF to the code.
 //!
-//! Ideia central: o mapa pode estar sendo lido, o PDF pode ser de antes da última
-//! edição e o alvo pode estar em outro arquivo; o salto guarda o que quer e se completa
-//! quando as partes chegam, sem travar a tela. Entra: um lugar em um dos lados. Sai: o
-//! lugar no outro, com um brilho em cima dele.
+//! The idea: the map may still be being read, the PDF may be from before the last edit
+//! and the target may be in another file; the jump keeps what it wants and completes
+//! itself when the parts arrive, without locking the screen. In: a place on one of the
+//! sides. Out: the place on the other, with a glow over it.
 use super::*;
 use crate::compiler::synctex::{self, Destination};
 use crate::files::paths;
@@ -15,7 +15,7 @@ use std::ops::Range;
 pub(super) struct Jumps {
     pub failed: Option<PathBuf>,
     pub(super) focus: Option<Id>,
-    /// Um salto para o PDF à espera do texto das páginas em que pode cair.
+    /// A jump to the PDF waiting for the text of the pages where it may land.
     forward: Option<Forward>,
 }
 impl Jumps {
@@ -31,7 +31,7 @@ struct Forward {
     pages: Vec<usize>,
     asked: std::time::Instant,
 }
-/// Um PDF que demora mais para ler recebe a posição aproximada do SyncTeX.
+/// A PDF that takes longer to read receives the approximate position of SyncTeX.
 const READING_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn pdf_state(stale: bool, errors: bool) -> Option<String> {
@@ -76,8 +76,7 @@ impl Texterm {
             return;
         };
         if pages.is_empty() {
-            // Sem mapa, como no Markdown e no Typst: as palavras de qualquer página
-            // podem responder.
+            // Without a map, as in Markdown and Typst: the words of any page may answer.
             pages = (0..self.pdf.as_ref().map_or(0, PdfView::page_count)).collect();
         }
         self.jumps.forward = Some(Forward {
@@ -90,7 +89,7 @@ impl Texterm {
         self.finish_forward();
     }
 
-    /// Completa um salto para o PDF depois que as páginas foram lidas.
+    /// Completes a jump to the PDF after the pages were read.
     pub(super) fn finish_forward(&mut self) {
         let (Some(jump), Some(pdf)) = (&self.jumps.forward, &mut self.pdf) else {
             return;
@@ -136,8 +135,8 @@ impl Texterm {
             .map(|pdf| crate::project::source_of(pdf))
             .or_else(|| self.build_path())
         else {
-            // Um rascunho não tem caminho no projeto. Só se aceita um contexto local
-            // único.
+            // A draft has no path in the project. Only a unique local context is
+            // accepted.
             let buffer = &self.buffers[..1];
             if !buffer[0].dirty
                 && let Ok(Some(hit)) = find_source(None, &target, &printed, buffer, None)
@@ -312,8 +311,8 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
             None,
             false,
         );
-        // Uma configuração salva em outro teste não pode trocar as abas e o foco entre
-        // o primeiro quadro e o clique.
+        // A setting saved in another test cannot change the tabs and the focus between
+        // the first frame and the click.
         app.watch = None;
         app.notices = None;
         app.bindings = Bindings::parse(keybinds::template()).unwrap();
@@ -362,7 +361,7 @@ fn jump_to_closed_child_keeps_selection_focus_and_undo() {
         run(&mut app, vec![]);
         check(&app, first);
 
-        // Salta de novo para o mesmo filho, agora aberto e dobrado.
+        // Jumps again to the same child, now open and folded.
         app.buffers[0].collapsed.insert(1);
         assert!(app.open_project_file(main.clone()));
         assert!(app.active().selected().is_empty());

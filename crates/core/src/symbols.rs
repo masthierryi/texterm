@@ -1,8 +1,9 @@
-//! A tabela de símbolos do LaTeX: a paleta, o completar e a busca no PDF leem dela.
+//! The table of symbols of LaTeX: the palette, completion and the search in the PDF read
+//! it.
 //!
-//! Ideia central: uma linha por símbolo em `data/symbols.txt`, com o comando, o
-//! caractere e as palavras por que se procura, nas duas línguas. Entra: uma palavra,
-//! com ou sem acento. Sai: os símbolos, os de nome mais parecido primeiro.
+//! The idea: one line for each symbol in `data/symbols.txt`, with the command, the
+//! character and the words to look for it, in both languages. In: a word, with or without
+//! accents. Out: the symbols, the ones with the most similar name first.
 use std::{collections::HashMap, sync::LazyLock};
 
 pub struct Symbol {
@@ -43,12 +44,12 @@ pub static SYMBOLS: LazyLock<Vec<Symbol>> = LazyLock::new(|| {
 static BY_COMMAND: LazyLock<HashMap<&str, char>> =
     LazyLock::new(|| SYMBOLS.iter().map(|s| (s.command, s.character)).collect());
 
-/// O caractere que um comando como `\alpha` imprime.
+/// The character a command such as `\alpha` prints.
 pub fn character(command: &str) -> Option<char> {
     BY_COMMAND.get(command).copied()
 }
 
-/// Minúsculas sem acentos nem ligaduras, para `Equações` casar com `equac¸o˜es`.
+/// Lower case without accents or ligatures, so that `Equações` matches `equac¸o˜es`.
 pub fn fold(text: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     text.nfkd()
@@ -57,7 +58,7 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
-/// Os símbolos que têm todas as palavras de `query`, o melhor primeiro.
+/// The symbols that have all the words of `query`, the best first.
 pub fn search(query: &str) -> Vec<&'static Symbol> {
     let query = fold(query);
     let terms: Vec<_> = query.split_whitespace().collect();
@@ -71,7 +72,7 @@ pub fn search(query: &str) -> Vec<&'static Symbol> {
             } else if name.starts_with(term) {
                 1
             } else if symbol.words.iter().any(|w| w == term)
-                // `inte` está no caminho de `\int` até "integral".
+                // `inte` is on the way from `\int` to "integral".
                 || name.len() > 2 && term.starts_with(&name)
             {
                 2

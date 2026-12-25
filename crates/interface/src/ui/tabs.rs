@@ -1,8 +1,8 @@
-//! As abas, do editor e do leitor.
+//! The tabs, of the editor and of the reader.
 //!
-//! Ideia central: uma faixa só para as duas, com o nome mais curto que ainda distingue
-//! os arquivos abertos. O leitor abre aqui também imagens e textos do projeto. Entra:
-//! a lista e a aberta. Sai: escolher ou fechar uma.
+//! The idea: a single strip for both, with the shortest name that still tells the open
+//! files apart. The reader also opens images and texts of the project here. In: the list
+//! and the open one. Out: choosing or closing one.
 use super::widgets;
 use crate::{
     config::{Config, TabSizing},
@@ -19,7 +19,7 @@ pub struct Tab<'a> {
     pub caption: Option<String>,
 }
 
-/// O espaço do ícone do arquivo.
+/// The space of the icon of the file.
 const ICON_ROOM: egui::Vec2 = egui::vec2(16., 16.);
 
 pub enum Action {
@@ -120,7 +120,7 @@ pub fn strip(
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            // A mesma altura de linha do resto da interface.
+            // The same line height as the rest of the interface.
             let style = super::styles::active(config);
             let height = style.tab_height(config);
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
@@ -201,8 +201,8 @@ pub fn strip(
         .response
         .rect
     });
-    // O retângulo interno de uma rolagem horizontal pode incluir o painel do PDF
-    // inteiro. Só a linha de fato é da faixa e do seu divisor.
+    // The inner rectangle of a horizontal scroll may include the whole PDF panel. Only
+    // the actual line belongs to the strip and its divider.
     let bar = egui::Rect::from_x_y_ranges(line, scroll.inner.y_range());
     let open = widgets::take_active_tab(ui.ctx());
     super::styles::active(config).paint_tab_track(
@@ -345,7 +345,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // As abas do TUI: um separador `│` por aba, todos na mesma linha.
+        // The tabs of the TUI: one `│` separator for each tab, all on the same line.
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
         let accents: Vec<_> = output
@@ -360,10 +360,10 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // Só a aba ativa tem o indicador: um traço em cima.
+        // Only the active tab has the indicator: a stroke on top.
         assert_eq!(accents.len(), 1, "{accents:?}");
         assert!(accents[0] <= rows[0].0 + 2., "{accents:?} {rows:?}");
-        // As abas inativas são transparentes, sem fundo.
+        // The inactive tabs are transparent, without a background.
         assert!(!output.shapes.iter().any(|item| matches!(&item.shape,
             egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT
                 && (r.fill == palette.selection || r.fill == palette.accent))));
@@ -379,7 +379,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // Um fio contínuo cruza a barra inteira embaixo das abas.
+        // A continuous line crosses the whole bar below the tabs.
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
             lines[0].0 >= rows[0].1 - 1. && lines[0].1 >= 600.,

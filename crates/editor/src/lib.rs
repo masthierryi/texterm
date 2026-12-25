@@ -1,8 +1,8 @@
-//! O texto e o que se faz com ele: editar, colorir, completar, corrigir e compilar.
+//! The text and what is done with it: edit, color, complete, correct and compile.
 //!
-//! É o segundo crate, em cima de `core`. Nada aqui abre janela; o que precisa do
-//! egui usa dele só o texto medido e as teclas. Quem lê começa por `editor::buffer`,
-//! que guarda o texto, e por `compiler::runner`, que faz o PDF.
+//! It is the second crate, on top of `core`. Nothing here opens a window; what needs egui
+//! only uses its measured text and its keys. Who reads begins with `editor::buffer`,
+//! which keeps the text, and with `compiler::runner`, which makes the PDF.
 pub use texterm_core::*;
 
 pub mod compiler;

@@ -1,14 +1,14 @@
-//! Emoji em cores, em todo texto da interface.
+//! Emoji in colors, in every text of the interface.
 //!
-//! O egui desenha emoji como letra, em uma cor só. Ideia central: no fim do
-//! quadro, com tudo já desenhado, cada emoji encontrado em um texto perde a sua
-//! letra e ganha a figura da fonte de emoji do sistema no mesmo lugar. A medida
-//! do texto não muda; cursor, seleção e quebra de linha não sabem de nada.
-//! Um texto sem byte `E2` ou maior, como quase todos, nem chega a ser lido; uma
-//! tela cheia de texto custa 17 µs por quadro, e 35 µs com 90 emoji nela.
+//! egui draws emoji as letters, in a single color. The idea: at the end of the frame,
+//! with everything drawn, each emoji found in a text loses its letter and gets the
+//! picture of the emoji font of the system in the same place. The measure of the text
+//! does not change; cursor, selection and line wrapping know nothing. A text without a
+//! byte `E2` or greater, as almost all, is not even read; a screen full of text costs 17
+//! µs for each frame, and 35 µs with 90 emoji in it.
 //!
-//! Entra: as formas do quadro. Sai: as mesmas, com as figuras por cima. Sem
-//! fonte de emoji no sistema, o texto fica como o egui o fez.
+//! In: the shapes of the frame. Out: the same, with the pictures on top. Without an emoji
+//! font in the system, the text stays as egui made it.
 use egui::{
     Color32, ColorImage, Context, FullOutput, Rect, Shape, TextureHandle, epaint::ClippedShape,
 };
@@ -33,7 +33,7 @@ const JOINER: char = '\u{200d}';
 #[derive(Default)]
 pub struct Emoji {
     font: OnceLock<Option<FontData>>,
-    /// Por sequência e tamanho em pixels. `None`: a fonte não a tem.
+    /// By sequence and size in pixels. `None`: the font does not have it.
     figures: HashMap<(String, u32), Option<TextureHandle>>,
 }
 
@@ -59,7 +59,7 @@ impl egui::Plugin for Emoji {
 }
 
 impl Emoji {
-    /// Tira as letras dos emoji de cada texto e junta as figuras.
+    /// Removes the letters of the emoji of each text and gathers the pictures.
     fn color(&mut self, ctx: &Context, shape: &mut Shape, figures: &mut Vec<Shape>) {
         let text = match shape {
             Shape::Vec(shapes) => {
@@ -81,7 +81,8 @@ impl Emoji {
         for row in 0..text.galley.rows.len() {
             let placed = &text.galley.rows[row];
             let glyphs = &placed.row.glyphs;
-            // Um glifo por letra, mas em uma sequência todos dizem ser a primeira.
+            // One glyph for each letter, but in a sequence they all claim to be the
+            // first.
             let line: Vec<char> = chars.by_ref().take(glyphs.len()).collect();
             if placed.ends_with_newline {
                 chars.next();
@@ -93,7 +94,7 @@ impl Emoji {
                 let glyphs = &glyphs[range];
                 let area = glyphs.iter().map(egui::epaint::text::Glyph::logical_rect);
                 let area = area.reduce(Rect::union).unwrap_or(Rect::NOTHING);
-                // Um emoji que a fonte de texto não tem ocupa menos do que devia.
+                // An emoji the text font does not have takes less than it should.
                 let side = (area.width() * 1.6)
                     .min(glyphs[0].font_height * 0.88)
                     .max(1.);
@@ -110,7 +111,7 @@ impl Emoji {
             if hidden.is_empty() {
                 continue;
             }
-            // Quatro cantos no mesmo ponto não pintam nada.
+            // Four corners at the same point paint nothing.
             let row = Arc::make_mut(&mut Arc::make_mut(&mut text.galley).rows[row].row);
             for first in hidden {
                 let corners = &mut row.visuals.mesh.vertices[first..first + 4];
@@ -120,8 +121,8 @@ impl Emoji {
         }
     }
 
-    /// Uma figura nova só existe para a placa de vídeo no quadro seguinte; até
-    /// lá fica a letra.
+    /// A new picture only exists for the graphics card in the next frame; until then the
+    /// letter stays.
     fn figure(&mut self, ctx: &Context, name: String, pixels: u32) -> Option<egui::TextureId> {
         let key = (name, pixels);
         if let Some(known) = self.figures.get(&key) {
@@ -138,8 +139,8 @@ impl Emoji {
     }
 }
 
-/// Os trechos que são emoji: um, com a sua variante, o tom de pele e os que se
-/// ligam a ele; ou as duas letras de uma bandeira.
+/// The stretches that are emoji: one, with its variant, the skin tone and the ones tied
+/// to it; or the two letters of a flag.
 fn sequences(text: &[char]) -> Vec<Range<usize>> {
     let is_letter = |c: &char| ('\u{1f1e6}'..='\u{1f1ff}').contains(c);
     let is_tone = |c: &char| ('\u{1f3fb}'..='\u{1f3ff}').contains(c);
@@ -172,8 +173,8 @@ fn sequences(text: &[char]) -> Vec<Range<usize>> {
     found
 }
 
-/// Os que o Unicode manda desenhar em cores mesmo sem a variante. Os demais,
-/// como ☀ e ✔, são símbolos de texto e só mudam quando ela é pedida.
+/// The ones Unicode orders to draw in colors even without the variant. The others, such
+/// as ☀ and ✔, are text symbols and only change when it is asked for.
 fn is_emoji(c: char) -> bool {
     const BASIC: &str = "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕";
     const TEXT: [Range<u32>; 5] = [
@@ -197,7 +198,7 @@ fn system_font() -> Option<FontData> {
     } else if cfg!(target_os = "macos") {
         "/System/Library/Fonts/Apple Color Emoji.ttc".into()
     } else {
-        // A fonte que o próprio sistema escolheria.
+        // The font the system itself would choose.
         let mut command = std::process::Command::new("fc-match");
         let output = command.args(["-f", "%{file}", ":lang=und-zsye"]).output();
         String::from_utf8(output.ok()?.stdout).ok()?.into()
@@ -208,12 +209,12 @@ fn system_font() -> Option<FontData> {
     has_color.then(|| FontData::new(Blob::new(Arc::new(data)), 0))
 }
 
-/// A figura da sequência, sem margem, em um quadrado de `pixels`.
+/// The picture of the sequence, without a margin, in a square of `pixels`.
 fn draw(font: &FontData, name: &str, pixels: u16) -> Option<ColorImage> {
     let face = FontRef::from_index(font.data.as_ref(), font.index).ok()?;
     let map = face.charmap();
     let glyph = |c: char| Some(GlyphId16::try_from(map.map(c)?).ok()?).filter(|id| id.to_u16() > 0);
-    // As fontes guardam as sequências sem o pedido de cor.
+    // The fonts keep the sequences without the request for color.
     let parts: Option<Vec<_>> = name.chars().filter(|c| *c != VARIANT).map(glyph).collect();
     let first = glyph(name.chars().next()?)?;
     let whole = parts.as_deref().and_then(|parts| match parts {
@@ -221,10 +222,10 @@ fn draw(font: &FontData, name: &str, pixels: u16) -> Option<ColorImage> {
         [first, rest @ ..] => ligature(&face, *first, rest),
         [] => None,
     });
-    // Sem a sequência, o primeiro dela a representa. Uma bandeira não tem um.
+    // Without the sequence, its first one represents it. A flag does not have one.
     let is_flag = name.starts_with(|c| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c));
     let id = whole.or((!is_flag).then_some(first))?;
-    // Desenha com folga e recorta: cada fonte põe a figura em um lugar da linha.
+    // Draws with slack and crops: each font puts the picture in a place of the line.
     let size = pixels.saturating_mul(2).max(8);
     let mut context = RenderContext::new(size, size);
     let glyph = Glyph {
@@ -248,7 +249,7 @@ fn draw(font: &FontData, name: &str, pixels: u16) -> Option<ColorImage> {
     square(&image, usize::from(pixels))
 }
 
-/// A parte pintada da imagem, no meio de um quadrado de `side`.
+/// The painted part of the image, in the middle of a square of `side`.
 fn square(image: &ColorImage, side: usize) -> Option<ColorImage> {
     let [width, height] = image.size;
     let is_painted = |x: usize, y: usize| image[(x, y)].a() > 0;
@@ -271,7 +272,7 @@ fn square(image: &ColorImage, side: usize) -> Option<ColorImage> {
     Some(result)
 }
 
-/// O glifo que a fonte tem para esta sequência inteira.
+/// The glyph the font has for this whole sequence.
 fn ligature(face: &FontRef<'_>, first: GlyphId16, rest: &[GlyphId16]) -> Option<GlyphId16> {
     let list = face.gsub().ok()?.lookup_list().ok()?;
     for lookup in list.lookups().iter().flatten() {
@@ -321,7 +322,7 @@ fn the_system_font_draws_in_color() {
         image.pixels.iter().filter(is_colored).count()
     };
     assert!(colors("🌊") > 200);
-    // A sequência é uma figura só, e não a primeira pessoa dela.
+    // The sequence is a single picture, and not its first person.
     let (family, man) = (draw(&font, "👨‍👩‍👧", 32), draw(&font, "👨", 32));
     if !cfg!(windows) {
         assert!(family.unwrap().pixels != man.unwrap().pixels);
@@ -358,7 +359,7 @@ fn a_text_keeps_its_place_and_gains_the_figure() {
     assert!(area.contains_rect(shapes[at].shape.visual_bounding_rect()));
 }
 
-/// Medida: `cargo test --release -p texterm-interface emoji_speed -- --ignored
+/// Measure: `cargo test --release -p texterm-interface emoji_speed -- --ignored
 /// --nocapture`.
 #[test]
 #[ignore]

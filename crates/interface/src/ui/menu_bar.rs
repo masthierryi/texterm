@@ -1,8 +1,9 @@
-//! O menu do programa.
+//! The menu of the program.
 //!
-//! Ideia central: o menu é uma tabela de `Action`; o nome, o ícone, o atalho e se está
-//! disponível vêm da própria ação, e o que é de um módulo que dorme não aparece. Entra:
-//! a configuração e o formato do documento. Sai: a ação escolhida.
+//! The idea: the menu is a table of `Action`; the name, the icon, the shortcut and
+//! whether it is available come from the action itself, and what belongs to a sleeping
+//! module does not appear. In: the settings and the format of the document. Out: the
+//! chosen action.
 use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
@@ -31,8 +32,8 @@ pub enum ToolAction {
     Context,
 }
 
-/// O ícone de uma ação nos menus. As que ligam e desligam algo não têm: a
-/// coluna é da marca.
+/// The icon of an action in the menus. The ones that turn something on and off have none:
+/// the column belongs to the mark.
 pub fn icon_of(action: Action) -> Option<&'static str> {
     Some(match action {
         Open => "file",
@@ -80,7 +81,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
 
 const OPEN_FIRST: &str = "open_first_menu";
 
-/// O próximo quadro que mostrar o menu abre o primeiro grupo dele.
+/// The next frame that shows the menu opens its first group.
 pub fn open_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(OPEN_FIRST.into(), true));
 }
@@ -193,7 +194,7 @@ pub fn show(
             ],
         ),
     ];
-    // O que dorme sai do menu, e um menu que fica vazio sai da barra.
+    // What sleeps leaves the menu, and a menu that becomes empty leaves the bar.
     let tools = tr("Tools");
     let has = |module| c.has(module);
     let has_tools = has(Module::Git) || has(Module::Ai) || has(Module::Collab) || collab.running();
@@ -221,8 +222,8 @@ pub fn show(
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
-            // Usa a largura natural dos nomes, e o menu a mais cabe em janelas
-            // estreitas.
+            // Uses the natural width of the names, and the extra menu fits narrow
+            // windows.
             ui.spacing_mut().item_spacing.x = 4.;
 
             let ids: Vec<_> = groups

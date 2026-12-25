@@ -1,15 +1,15 @@
-//! Mandar compilar e receber o que sai.
+//! Asking for a compilation and receiving what comes out.
 //!
-//! Ideia central: salvar, escolher o documento principal, rodar fora da tela e, no fim,
-//! trocar o PDF sem mudar a página em que se está. Um pedido durante uma compilação não
-//! se perde: espera a vez, e vale o texto mais novo. Entra: um pedido ou um salvamento.
-//! Sai: o PDF novo, os problemas e, se pedido, um som.
+//! The idea: save, choose the main document, run off the screen and, at the end, replace
+//! the PDF without changing the page one is on. A request during a compilation is not
+//! lost: it waits its turn, and the newest text counts. In: a request or a save. Out: the
+//! new PDF, the problems and, if asked, a sound.
 use super::*;
 use crate::sounds::Sound;
 
 impl Texterm {
-    /// O formato do documento que está na tela. Um arquivo de configuração não tem um;
-    /// nele vale o do documento aberto.
+    /// The format of the document on the screen. A settings file has none; there, the one
+    /// of the open document counts.
     pub(super) fn format(&self) -> Format {
         let active = self.active();
         if active.kind == BufferKind::Document {
@@ -19,12 +19,12 @@ impl Texterm {
         }
     }
 
-    /// Se o texto é desenhado agora pelo modo Fast.
+    /// Whether the text is drawn now by Fast Mode.
     pub(super) fn is_fast(&self) -> bool {
         self.config.inline_preview && self.format().has_fast_mode()
     }
 
-    /// As configurações como as barras as mostram: sem modo Fast onde não há um.
+    /// The settings as the bars show them: without Fast Mode where there is none.
     pub(super) fn shown_config(&self) -> Config {
         Config {
             inline_preview: self.is_fast(),
@@ -32,7 +32,7 @@ impl Texterm {
         }
     }
 
-    /// Compila do jeito escolhido no menu, que fica para a próxima vez.
+    /// Compiles in the way chosen in the menu, which stays for the next time.
     pub(super) fn build_as(&mut self, ctx: &Context, way: ui::status_bar::Way) {
         use ui::status_bar::Way;
         let mut config = self.config.clone();
@@ -61,8 +61,8 @@ impl Texterm {
                 return;
             }
         }
-        // Um documento com nome é compilado a partir do disco. Só um sem nome pede para
-        // ser salvo antes.
+        // A named document is compiled from the disk. Only an unnamed one asks to be
+        // saved first.
         if self.buffers[0].path.is_none() && !self.write_buffer(0, true) {
             self.build_status = Some(self.strings.save_cancelled.clone());
             return;
@@ -78,12 +78,12 @@ impl Texterm {
         self.run_recipe(ctx, path, mode, recipe, false);
     }
 
-    /// Grava todos os arquivos editados do projeto antes de compilar. `false` quando um
-    /// deles precisa de uma resposta antes.
+    /// Writes all the edited files of the project before compiling. `false` when one of
+    /// them needs an answer first.
     pub(super) fn save_all(&mut self) -> bool {
         for index in 0..self.buffers.len() {
             let buffer = &self.buffers[index];
-            // Quem hospeda uma sessão grava sozinho os arquivos dela.
+            // Who hosts a session writes its files alone.
             let is_mine = buffer
                 .path
                 .as_deref()
@@ -96,7 +96,7 @@ impl Texterm {
     }
 
     pub(super) fn poll_compile(&mut self, ctx: &Context, now: std::time::Instant) {
-        // O Typst aberto sai com o documento dele ou com a compilação automática.
+        // The open Typst leaves with its document or with the automatic compilation.
         if self.typst.is_some()
             && !(self.config.auto_compile_on_save
                 && self.config.has(Module::Typst)
@@ -200,7 +200,7 @@ impl Texterm {
         self.build_summary.clear();
         let is_latex = Format::of(&path) == Format::Latex;
         if let Some(name) = recipe.filter(|_| is_latex) {
-            // Escolher uma receita também a faz valer nas próximas vezes.
+            // Choosing a recipe also makes it count the next times.
             let mut config = self.config.clone();
             config.choose_recipe(&name);
             if let Some(draft) = &mut self.settings {
@@ -309,7 +309,7 @@ impl Texterm {
                     self.build_status =
                         Some(finished.steps.finished(seconds, matches!(result, Ok(true))));
                     let has_error = self.compiler_issues.iter().any(|d| !d.warning);
-                    // O que se compila sozinho enquanto se escreve fica calado.
+                    // What compiles by itself while one writes stays quiet.
                     if !finished.automatic {
                         self.sound(if matches!(result, Ok(true)) {
                             Sound::Done
@@ -345,8 +345,8 @@ impl Texterm {
                         if !finished.automatic {
                             self.reveal(crate::panels::Panel::Problems);
                             self.config.show_problems_panel = true;
-                            // Com o erro localizado, a lista leva até ele; sem
-                            // isso, só o registro do compilador explica.
+                            // With the error located, the list leads to it; without that,
+                            // only the log of the compiler explains.
                             self.compiler_tab = !has_error;
                         }
                         let reason = match result {
@@ -400,7 +400,7 @@ impl Texterm {
         }
     }
 
-    /// Refaz a lista de problemas só quando uma das origens dela mudou.
+    /// Makes the list of problems again only when one of its origins changed.
     pub(super) fn collect_issues(&mut self) {
         let revision = (self.analyzer.revision, self.live.revision);
         if self.issues_revision == revision

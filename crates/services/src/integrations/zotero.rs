@@ -1,13 +1,13 @@
-//! A biblioteca do Zotero: procurar nela e espelhá-la no projeto.
+//! The Zotero library: to search in it and to mirror it in the project.
 //!
-//! Ideia central: a sincronização tem um só sentido e um arquivo só seu, o
-//! `zotero.bib`. Quem edita é o Zotero; aqui o arquivo é refeito inteiro, e por
-//! isso não há conflito a resolver nem dado da pessoa a perder. A primeira
-//! linha guarda a versão da biblioteca: sem mudança, o servidor responde 304 e
-//! nada mais é pedido.
+//! The idea: the synchronization has a single direction and a file only for it,
+//! `zotero.bib`. Who edits is Zotero; here the file is made again whole, and so there is
+//! no conflict to resolve nor data of the person to lose. The first line keeps the
+//! version of the library: without a change, the server answers 304 and nothing else is
+//! asked.
 //!
-//! Entra: o Zotero aberto neste computador ou, com chave, o zotero.org.
-//! Sai: entradas de BibTeX. Só há pedido quando a pessoa pede.
+//! In: the Zotero open on this computer or, with a key, zotero.org. Out: BibTeX entries.
+//! There is only a request when the person asks.
 use super::references::{Asked, ask, encode, mirror};
 use crate::{
     bibtex::{self, Entry},
@@ -17,10 +17,10 @@ use crate::{
 use std::{io::Write, path::Path};
 
 const HERE: &str = "http://127.0.0.1:23119/api/users/0";
-/// O arquivo da sincronização. O que se cita em outro lugar vai para outro.
+/// The file of the synchronization. What is cited from elsewhere goes to another one.
 pub const MIRROR: &str = "zotero.bib";
 const HEAD: &str = "% zotero version ";
-/// O máximo que o zotero.org entrega por pedido.
+/// The most zotero.org delivers for each request.
 const PAGE: usize = 100;
 
 struct Library {
@@ -43,7 +43,7 @@ impl Library {
         Self { address, key }
     }
 
-    /// O próprio Zotero escreve o BibTeX: as chaves de citação são as dele.
+    /// Zotero itself writes the BibTeX: the citation keys are its own.
     fn items(&self, query: &[(&str, &str)], known: Option<u64>) -> Result<Asked, String> {
         let known = known.map(|version| version.to_string());
         let mut headers = vec![
@@ -70,14 +70,14 @@ impl Library {
         })
     }
 
-    /// Refaz o espelho. `None`: nada mudou desde a última vez.
+    /// Makes the mirror again. `None`: nothing changed since the last time.
     fn sync(&self, folder: &Path) -> Result<Option<usize>, String> {
         let path = folder.join(MIRROR);
         let old = std::fs::read_to_string(&path).unwrap_or_default();
         let known = old
             .strip_prefix(HEAD)
             .and_then(|rest| rest.lines().next()?.trim().parse().ok());
-        // Se a biblioteca mudar entre duas páginas, a soma delas não existiu.
+        // If the library changes between two pages, the sum of them never existed.
         for _ in 0..3 {
             let first = self.page(0, known)?;
             if first.status == 304 {
@@ -107,8 +107,8 @@ impl Library {
         Err("The library keeps changing. Try again when Zotero finishes its own sync.".into())
     }
 
-    /// Na ordem em que os itens entraram: um novo vai para o fim e não troca a
-    /// chave de quem já foi citado.
+    /// In the order the items entered: a new one goes to the end and does not change the
+    /// key of one already cited.
     fn page(&self, start: usize, known: Option<u64>) -> Result<Asked, String> {
         let (start, limit) = (start.to_string(), PAGE.to_string());
         let query = [
@@ -126,7 +126,7 @@ pub fn search(query: &str, count: &str, config: &Config) -> Result<Vec<Entry>, S
     Ok(bibtex::parse(&found.text))
 }
 
-/// Traz a biblioteca inteira para `zotero.bib`, na pasta do projeto.
+/// Brings the whole library to `zotero.bib`, in the folder of the project.
 pub fn sync(folder: &Path, config: &Config) -> Result<Option<usize>, String> {
     Library::of(config).sync(folder)
 }
@@ -136,8 +136,8 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    /// Um zotero.org de mentira com `total` itens. Devolve o endereço e o que
-    /// foi pedido, na ordem.
+    /// A pretended zotero.org with `total` items. Gives back the address and what was
+    /// asked, in order.
     fn server(total: usize, version: u64) -> (String, std::sync::mpsc::Receiver<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/users/7", listener.local_addr().unwrap());
@@ -197,7 +197,7 @@ mod tests {
         assert!(text.starts_with("% zotero version 41\n") && !text.contains("secret"));
         assert_eq!(entries.len(), 250);
         assert_eq!(entries[249].field("title"), "Marés 249");
-        // As páginas repetem chaves; o arquivo não.
+        // The pages repeat keys; the file does not.
         assert_eq!(entries[249].key, "souza_mares_49b");
         let keys: std::collections::HashSet<_> = entries.iter().map(|e| &e.key).collect();
         assert_eq!(keys.len(), 250);

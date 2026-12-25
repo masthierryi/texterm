@@ -1,8 +1,8 @@
-//! Os comentários na margem: o balão, o painel e as respostas.
+//! The comments of the margin: the balloon, the panel and the replies.
 //!
-//! Ideia central: a conversa é presa a um trecho e aparece ao lado dele; se o trecho
-//! foi apagado, ela continua no painel e diz isso. Entra: cliques na margem. Sai: ações
-//! no diário de comentários.
+//! The idea: the conversation is tied to a stretch and appears beside it; if the stretch
+//! was deleted, it goes on in the panel and says so. In: clicks on the margin. Out:
+//! actions in the journal of comments.
 use super::{Collaboration, Config, DocumentBuffer};
 use crate::i18n::tr;
 use crate::{
@@ -232,8 +232,8 @@ impl Collaboration {
         self.review.as_ref().is_some_and(|panel| panel.confirm)
     }
 
-    // Roda antes do editor e das abas, também nos quadros em que outra vista ocupa o
-    // lugar. Uma decisão pendente é sempre dona do rascunho.
+    // Runs before the editor and the tabs, also in the frames in which another view takes
+    // the place. A pending decision always owns the draft.
     pub fn review_guard(&mut self, ctx: &Context, c: &Config) -> Option<String> {
         let panel = self.review.as_mut()?;
         if !panel.confirm
@@ -291,8 +291,8 @@ impl Collaboration {
         };
         let max_height = ctx.content_rect().height() * 0.4;
         let Some(panel) = &mut self.review else {
-            // Só com o ponteiro em cima não há rascunho, ação, pedido de foco nem área
-            // clicável.
+            // With only the pointer over it there is no draft, action, focus request nor
+            // clickable area.
             if let Some((row, pos)) = preview {
                 let threads: Vec<_> = b
                     .reviews()
@@ -322,7 +322,7 @@ impl Collaboration {
             return;
         }
         let mut threads = b.reviews();
-        // Segue o lugar atual do comentário escolhido depois de edições simultâneas.
+        // Follows the current place of the chosen comment after simultaneous edits.
         if let Some(t) = threads.iter().find(|t| Some(&t.id) == panel.reply.as_ref()) {
             panel.row = row_of(t);
         }
@@ -350,7 +350,8 @@ impl Collaboration {
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     let current = Some(&t.id) == panel.reply.as_ref();
-                                    // Com uma conversa só, o botão de baixo responde a ela.
+                                    // With a single conversation, the button below
+                                    // answers it.
                                     if threads.len() > 1
                                         && ui
                                             .add_enabled_ui(

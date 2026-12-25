@@ -1,9 +1,9 @@
-//! O programa: junta o texto, a compilação, o PDF e as janelas.
+//! The program: joins the text, the compilation, the PDF and the windows.
 //!
-//! Ideia central: `Texterm` é dono de todo o estado, e cada quadro é o mesmo passeio:
-//! receber o que chegou dos canais, ler as teclas, desenhar, cumprir o que foi pedido.
-//! Nenhuma tela muda outra; ela devolve uma ação, e quem a cumpre está em um dos
-//! arquivos de `src/app/`, um por assunto.
+//! The idea: `Texterm` owns all the state, and each frame is the same walk: receive what
+//! arrived from the channels, read the keys, draw, fulfill what was asked. No screen
+//! changes another; it gives back an action, and who fulfills it is in one of the files
+//! of `src/app/`, one for each subject.
 mod bars;
 mod build;
 mod conversion;
@@ -96,7 +96,7 @@ struct PendingSave {
     since: std::time::Instant,
     result: Receiver<std::io::Result<crate::files::StagedDocument>>,
 }
-/// Um salvamento que parou porque outro programa mudou o arquivo.
+/// A save that stopped because another program changed the file.
 struct DiskConflict {
     path: PathBuf,
     overwrite: bool,
@@ -122,38 +122,38 @@ pub struct Texterm {
     analyzer: crate::editor::linter::Analyzer,
     live: crate::compiler::diagnostics::Live,
     find: Option<crate::ui::Find>,
-    /// O que a última busca procurava, para Ctrl+F3.
+    /// What the last search looked for, for Ctrl+F3.
     last_find: String,
-    /// Os arquivos das abas fechadas, a última no fim.
+    /// The files of the closed tabs, the last one at the end.
     closed: Vec<PathBuf>,
     standard: StandardKeyHandler,
     vim: VimKeyHandler,
     snippets: Snippets,
     image_conflict: Option<crate::editor::clipboard_image::Conflict>,
     disk_conflict: Option<DiskConflict>,
-    /// O texto que não pôde ser salvo sozinho, para não insistir nele.
+    /// The text that could not be saved by itself, so as not to insist on it.
     unsaved: Option<(PathBuf, ropey::Rope)>,
     figure: Option<crate::snippets::engine::Figure>,
     tabstops: Option<Tabstops>,
     notices: Option<String>,
     build_status: Option<String>,
-    /// O que F1 a F4 escondem agora; não é gravado.
+    /// What F1 to F4 hide now; it is not written.
     hidden: Vec<crate::panels::Hide>,
     queued_compile: Option<(PathBuf, std::time::Instant)>,
-    /// Quando o último arquivo foi salvo, para o Typst que fica aberto.
+    /// When the last file was saved, for the Typst that stays open.
     queued_since: Option<std::time::Instant>,
     typst: Option<runner::typst_live::Live>,
     build: Option<Build>,
     revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
-    /// O mapa da última compilação, sendo lido.
+    /// The map of the last compilation, being read.
     index_loading: Option<(
         PathBuf,
         Receiver<io::Result<crate::compiler::synctex::Index>>,
     )>,
     sync_highlight: Option<(std::ops::Range<usize>, f64)>,
-    /// A tela inicial, quando está por cima do documento.
+    /// The first screen, when it is over the document.
     home: Option<ui::home::Home>,
     first_launch: bool,
     menu_tip_until: Option<f64>,
@@ -196,7 +196,7 @@ pub struct Texterm {
     themes: Option<ui::themes::Selector>,
     tools: tools::Tools,
     session_chat: ui::collaboration::Chat,
-    /// Pedido nas configurações, que fecham quando o servidor está pronto.
+    /// Asked for in the settings, which close when the server is ready.
     server_starting: bool,
     rows: Option<rows::Rows>,
     row_goal: Option<f32>,
@@ -207,14 +207,14 @@ pub struct Texterm {
     compiler_issues: Vec<Diagnostic>,
     issues: Vec<Diagnostic>,
     issues_revision: (u64, u64),
-    /// Onde começa a parte do compilador em `issues`.
+    /// Where the part of the compiler starts in `issues`.
     first_compiler_issue: usize,
     autosave: Option<(ropey::Rope, std::time::Instant)>,
     saving: Vec<PendingSave>,
     focus_away: bool,
     show_pdf: bool,
     viewer: ui::tabs::Viewer,
-    /// Guarda `pdf` e `viewer` entre dois quadros do editor.
+    /// Keeps `pdf` and `viewer` between two frames of the editor.
     pdf_window: pdf_window::PdfWindow,
     restore_pdf_focus: bool,
     pdf: Option<PdfView>,
@@ -245,10 +245,9 @@ pub struct Texterm {
     focus_editor: bool,
     last_field: Option<Id>,
     selection_drag: Option<(egui::Id, usize, bool)>,
-    /// A palavra ou linha em que começou um duplo ou triplo clique; `true` para uma
-    /// linha.
+    /// The word or line where a double or triple click started; `true` for a line.
     drag_unit: Option<(std::ops::Range<usize>, bool)>,
-    /// Quando e onde foi o último clique, e quantos seguidos.
+    /// When and where the last click was, and how many in a row.
     clicks: (f64, Pos2, u8),
     reveal_cursor: bool,
     scroll_rows: i32,
@@ -257,7 +256,7 @@ pub struct Texterm {
     cheatsheet: Action,
 }
 
-/// O que o arquivo de atalhos tem de errado, para quem o escreveu.
+/// What is wrong in the shortcuts file, for who wrote it.
 fn shortcut_problems(keys: &Bindings) -> Option<String> {
     let title = tr("Conflicts in keybinds.toml:");
     (!keys.problems.is_empty()).then(|| format!("{title}\n{}", keys.problems.join("\n")))
@@ -287,8 +286,8 @@ impl Texterm {
         apply_window_level(ctx, config.always_on_top);
         if !cfg!(test) {
             ui::styles::refresh();
-            // As opções de estilo ficam em styles/<id>.toml; na primeira vez, os
-            // valores vêm da configuração.
+            // The style options stay in styles/<id>.toml; the first time, the values come
+            // from the settings.
             ui::styles::load(&mut config, true);
         }
         ui::styles::backdrop::preload(ctx);
@@ -489,8 +488,8 @@ impl Texterm {
         &self.buffers[self.active]
     }
 
-    // O documento é ele mesmo um TextEdit com um teclado próprio. Todos os outros são
-    // donos do que se digita neles, inclusive os campos que o egui cria.
+    // The document is itself a TextEdit with a keyboard of its own. All the others own
+    // what is typed in them, including the fields egui creates.
     fn field_focused(&self, ctx: &Context) -> bool {
         !ctx.memory(|m| m.has_focus(self.editor_id())) && ctx.text_edit_focused()
     }
@@ -698,13 +697,13 @@ impl Texterm {
             self.settings.as_ref().unwrap_or(&self.config),
             self.ui_font.clone(),
         );
-        // O fundo de um menu fica opaco desde o primeiro quadro em que aparece.
+        // The background of a menu is opaque from the first frame in which it appears.
         let animation_time = ctx.global_style().animation_time;
         ctx.global_style_mut(|style| style.animation_time = 0.);
         ui::widgets::sync_style(&ctx, &self.config);
         *ui.style_mut() = (*ctx.global_style()).clone();
         self.poll_services(&ctx);
-        // O editor toma o Escape para si, então os menus são fechados antes.
+        // The editor takes Escape for itself, so the menus are closed before.
         if self.menu_expanded || egui::Popup::is_any_open(&ctx) {
             let is_escape = ctx.input_mut(|i| i.consume_key(Default::default(), Key::Escape));
             if is_escape {
@@ -757,7 +756,7 @@ impl Texterm {
 }
 
 impl Texterm {
-    /// Recebe o que outros programas mudaram no disco.
+    /// Receives what other programs changed on the disk.
     fn poll_files(&mut self, ctx: &Context) {
         self.reload(ctx);
         let revision = self.project.revision;
@@ -780,7 +779,7 @@ impl Texterm {
         }
     }
 
-    /// Recebe o que o Git, a IA e os comentários terminaram.
+    /// Receives what Git, the AI and the comments finished.
     fn poll_services(&mut self, ctx: &Context) {
         if !self.config.show_project_tree {
             self.tree.edit = None;
@@ -827,7 +826,7 @@ impl Texterm {
         }
     }
 
-    /// Procura problemas e sugestões depois de uma edição.
+    /// Looks for problems and suggestions after an edit.
     fn analyze(&mut self, ctx: &Context) {
         if !self.inline_ready(ctx) {
             if let Some(copilot) = &mut self.copilot {

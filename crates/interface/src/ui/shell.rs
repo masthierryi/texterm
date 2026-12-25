@@ -1,9 +1,9 @@
-//! O que fica em volta dos painéis na interface gráfica: as peças da barra de
-//! cima, das barras de ícones dos lados e da linha de estado.
+//! What is around the panels in the graphical interface: the pieces of the bar on top, of
+//! the icon bars at the sides and of the status line.
 //!
-//! São funções que recebem um `Ui` e desenham uma peça com as medidas do padrão
-//! (`unit`: barra 52, botão 32, ícone 18). Nenhuma guarda estado: quem chama
-//! diz o que está ligado e recebe a `Response` ou a escolha.
+//! They are functions that receive a `Ui` and draw a piece with the measures of the
+//! standard (`unit`: bar 52, button 32, icon 18). None keeps state: who calls says what
+//! is on and receives the `Response` or the choice.
 use super::{
     fonts,
     icons::{self, SIZE},
@@ -34,12 +34,12 @@ fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static dyn Skin, Brush<'a>) {
     (super::styles::active(c).skin(), brush)
 }
 
-/// O lado de um botão de ícone e a altura do que fica na barra de cima.
+/// The side of an icon button and the height of what stays in the bar on top.
 fn button_size(c: &Config) -> f32 {
     unit(c, 32.)
 }
 
-/// Um botão quadrado com um ícone. `lit` diz que o que ele abre está aberto.
+/// A square button with an icon. `lit` says that what it opens is open.
 pub fn icon_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     let size = button_size(c).min(ui.available_height().max(22.));
     square_button(ui, c, icon, tip, lit, size, false)
@@ -81,8 +81,8 @@ fn square_button(
     response.on_hover_text(tip)
 }
 
-/// A ação principal da janela: a única pílula cheia da barra. Enquanto compila,
-/// ela para a compilação e diz isso.
+/// The main action of the window: the only filled pill of the bar. While compiling, it
+/// stops the compilation and says so.
 pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: bool) -> Response {
     let p = theme::palette(c);
     let style = super::styles::active(c);
@@ -129,7 +129,7 @@ pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: b
     response.on_hover_text(tip)
 }
 
-/// Um nome na barra que abre um menu: projeto, ramo, receita.
+/// A name in the bar that opens a menu: project, branch, recipe.
 pub fn name_button(
     ui: &mut Ui,
     c: &Config,
@@ -168,7 +168,7 @@ pub fn name_button(
     response
 }
 
-/// Uma página de uma coluna de navegação: ícone e nome.
+/// A page of a navigation column: icon and name.
 pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) -> Response {
     let p = theme::palette(c);
     if super::styles::active(c).terminal_labels() {
@@ -210,7 +210,7 @@ pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) ->
     response
 }
 
-/// A ação principal de uma página, da largura da coluna.
+/// The main action of a page, with the width of the column.
 pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
     let p = theme::palette(c);
     let style = super::styles::active(c);
@@ -232,7 +232,7 @@ pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
     response
 }
 
-/// O símbolo do programa, que abre o menu.
+/// The symbol of the program, which opens the menu.
 pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     let p = theme::palette(c);
     let height = button_size(c);
@@ -246,8 +246,8 @@ pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     response.on_hover_text(tip)
 }
 
-/// O símbolo do programa em volta de `center`, o mesmo de `assets/logo`: uma
-/// integral dentro de um quadrado e, depois dela, o cursor de um terminal.
+/// The symbol of the program around `center`, the same as in `assets/logo`: an integral
+/// inside a square and, after it, the cursor of a terminal.
 pub fn symbol(painter: &egui::Painter, center: egui::Pos2, size: f32, p: theme::Palette) {
     let at = |x: f32, y: f32| center + vec2(x - 0.5, y - 0.5) * size;
     let line = |width: f32| egui::Stroke::new(size * width, p.fg);
@@ -268,8 +268,9 @@ pub fn symbol(painter: &egui::Painter, center: egui::Pos2, size: f32, p: theme::
     painter.rect_filled(cursor, 0., p.accent);
 }
 
-/// Opções lado a lado das quais uma vale: o trilho é um campo e a escolhida, uma
-/// peça clara que desliza. No terminal, são botões. Devolve a nova, se mudou.
+/// Options side by side of which one counts: the track is a field and the chosen one a
+/// light piece that slides. In the terminal, they are buttons. Gives back the new one, if
+/// it changed.
 pub fn segmented(
     ui: &mut Ui,
     c: &Config,
@@ -300,7 +301,7 @@ pub fn segmented(
     };
     let widths: Vec<f32> = options.iter().map(|(text, _)| measure(text)).collect();
     let total = widths.iter().sum::<f32>();
-    // Em um painel estreito as opções dividem o que há.
+    // In a narrow panel the options share what there is.
     let shrink = (ui.available_width() / total).min(1.);
     let (rect, _) = ui.allocate_exact_size(vec2(total * shrink, height), Sense::hover());
     let (skin, b) = brush(ui, c);
@@ -341,7 +342,7 @@ pub fn segmented(
     chosen
 }
 
-/// O que parece um campo de busca e abre a paleta de comandos.
+/// What looks like a search field and opens the command palette.
 pub fn search_box(ui: &mut Ui, c: &Config, width: f32, chord: &str, tip: &str) -> Response {
     let p = theme::palette(c);
     let (rect, response) = ui.allocate_exact_size(vec2(width, button_size(c)), Sense::click());
@@ -366,22 +367,22 @@ pub fn search_box(ui: &mut Ui, c: &Config, width: f32, chord: &str, tip: &str) -
     response.on_hover_text(tip)
 }
 
-/// Um ponto no canto de um botão: há algo para ver ali.
+/// A dot in the corner of a button: there is something to see there.
 pub fn alert_dot(ui: &Ui, button: &Response, color: Color32, c: &Config) {
     let at = button.rect.right_top() + vec2(-7., 7.);
     ui.painter().circle_filled(at, 4.5, theme::palette(c).frame);
     ui.painter().circle_filled(at, 3., color);
 }
 
-/// Um botão de uma barra lateral.
+/// A button of a side bar.
 pub struct Tool<'a> {
     pub icon: &'static str,
     pub label: &'a str,
     pub action: Action,
     pub is_open: bool,
-    /// Algo para ver ali, como um erro.
+    /// Something to see there, such as an error.
     pub alert: Option<Color32>,
-    /// Por que não faz nada aqui.
+    /// Why it does nothing here.
     pub misfit: Option<String>,
 }
 
@@ -403,8 +404,8 @@ impl<'a> Tool<'a> {
     }
 }
 
-/// Botões ao longo de um lado da janela: os de `top`, um vão e os de `bottom`. `None` é
-/// um traço entre dois grupos.
+/// Buttons along a side of the window: the ones of `top`, a gap and the ones of `bottom`.
+/// `None` is a line between two groups.
 pub fn side_bar(
     ui: &mut Ui,
     c: &Config,
@@ -418,7 +419,7 @@ pub fn side_bar(
         ui.spacing_mut().item_spacing.y = 4.;
         ui.add_space(8.);
         for tool in tools {
-            // Uma janela baixa mostra o que cabe.
+            // A short window shows what fits.
             let size = side_width(c) - unit(c, 16.);
             if ui.available_height() < size {
                 break;
@@ -457,7 +458,7 @@ pub fn side_bar(
     chosen
 }
 
-/// A primeira linha de uma janela de ferramenta: o título e os botões à direita.
+/// The first line of a tool window: the title and the buttons at the right.
 pub fn pane_title<R>(
     ui: &mut Ui,
     c: &Config,
@@ -495,13 +496,13 @@ pub fn pane_title<R>(
     (title, result)
 }
 
-/// Um botão pequeno de ícone no título de uma janela de ferramenta.
+/// A small icon button in the title of a tool window.
 pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     square_button(ui, c, icon, tip, lit, unit(c, 28.), false)
 }
 
-/// Um botão da cabeça de um painel ou de uma janela: um ícone com dica ou, no
-/// terminal, a palavra.
+/// A button of the head of a panel or of a window: an icon with a hint or, in the
+/// terminal, the word.
 pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -> Response {
     if !super::styles::active(c).terminal_labels() {
         return title_button(ui, c, icon, tr(name), lit);
@@ -519,7 +520,7 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
     widgets::word(ui, c, tr(word), color).on_hover_text(tr(name))
 }
 
-/// `projeto > capitulos > intro.tex`, em que a última parte é a aberta.
+/// `project > chapters > intro.tex`, in which the last part is the open one.
 pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
     let font: FontId = egui::TextStyle::Small.resolve(ui.style());
     let p = theme::palette(c);
@@ -537,7 +538,7 @@ pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
     }
 }
 
-/// O estado do documento: um ponto da cor do que há e o texto.
+/// The state of the document: a dot in the color of what there is and the text.
 pub fn state_label(ui: &mut Ui, c: &Config, color: Color32, text: &str, tip: &str) -> Response {
     let p = theme::palette(c);
     let ink = super::styles::active(c).skin().status_ink(p);

@@ -1,12 +1,12 @@
-//! Lê Markdown para o modo Fast. A sintaxe é a do Pandoc, que grava o PDF.
+//! Reads Markdown for Fast Mode. The syntax is the one of Pandoc, which writes the PDF.
 //!
-//! Como no LaTeX, cada linha de um parágrafo continua sendo uma linha, e editar uma
-//! nunca abre as vizinhas.
+//! As in LaTeX, each line of a paragraph remains a line, and editing one never opens its
+//! neighbors.
 use super::parser::{ColAlign, Cut, InlineSpan, Kind, ListItem, Picture, TabularRow};
 use regex::Regex;
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
 
-/// O texto de cada nota de rodapé, pelo nome.
+/// The text of each footnote, by its name.
 pub(super) type Notes = HashMap<String, String>;
 
 macro_rules! regex {
@@ -25,7 +25,7 @@ fn is_rule(line: &str) -> bool {
         && line.chars().all(|c| c == mark || c.is_whitespace())
         && line.matches(mark).count() >= 3
 }
-/// ` ``` ` ou `~~~`, e o que vem depois.
+/// ` ``` ` or `~~~`, and what comes after.
 fn fence(line: &str) -> Option<(&str, &str)> {
     let line = line.trim_start();
     let mark = line.chars().next().filter(|c| "`~".contains(*c))?;
@@ -33,7 +33,7 @@ fn fence(line: &str) -> Option<(&str, &str)> {
     let (marks, name) = line.split_at(count);
     (count >= 3 && !name.contains('`')).then_some((marks, name.trim()))
 }
-/// `|---|:-:|` embaixo dos nomes das colunas.
+/// `|---|:-:|` below the names of the columns.
 fn alignments(line: &str) -> Option<Vec<ColAlign>> {
     if !line.contains('-') || !line.contains('|') {
         return None;
@@ -76,7 +76,7 @@ fn cells(line: &str) -> Vec<String> {
 fn table_caption(line: &str) -> Option<&str> {
     line.strip_prefix("Table:").or(line.strip_prefix(": "))
 }
-/// O valor de um atributo de uma tag de HTML.
+/// The value of an attribute of an HTML tag.
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let at = tag.find(&format!(" {name}="))? + name.len() + 2;
     let quote = tag[at..].chars().next().filter(|c| matches!(c, '"' | '\''));
@@ -85,8 +85,8 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         None => tag[at..].split([' ', '>']).next(),
     }
 }
-/// `![legenda](caminho){width=50%}` ou `<img src="caminho" alt="legenda">` sozinho na
-/// linha, também dentro de `<p align="center">`.
+/// `![caption](path){width=50%}` or `<img src="path" alt="caption">` alone on the line,
+/// also inside `<p align="center">`.
 fn picture(line: &str) -> Option<(String, String)> {
     if let Some(tag) =
         regex!(r"^(?:<p[^>]*>)?\s*(<img\s[^<>]*>)\s*(?:</p>)?$").captures(line.trim())
@@ -101,8 +101,8 @@ fn picture(line: &str) -> Option<(String, String)> {
     Some((found[1].to_owned(), path.to_owned()))
 }
 
-/// As linhas de cada bloco. O que ainda está aberto, como uma cerca sem o fim, por
-/// enquanto é uma linha comum.
+/// The lines of each block. What is still open, such as a fence without its end, is for
+/// now a common line.
 pub(super) fn blocks(lines: &[&str]) -> Vec<Range<usize>> {
     let mut blocks: Vec<Range<usize>> = Vec::new();
     let mut i = 0;
@@ -151,7 +151,7 @@ pub(super) fn blocks(lines: &[&str]) -> Vec<Range<usize>> {
                 && line.starts_with('>')
             {
                 end += 1;
-                // Uma linha vazia começa outro parágrafo.
+                // An empty line starts another paragraph.
                 if !is_alert && line[1..].trim().is_empty() {
                     break;
                 }
@@ -199,7 +199,7 @@ fn starts_block(line: &str) -> bool {
         || is_rule(line)
 }
 
-/// `[^nome]: texto` em qualquer lugar do documento.
+/// `[^name]: text` anywhere in the document.
 pub(super) fn notes(lines: &[&str]) -> Notes {
     let definition = regex!(r"^\[\^([^\]]+)\]:[ \t]*(.*)$");
     let found = lines.iter().filter_map(|line| definition.captures(line));
@@ -208,7 +208,7 @@ pub(super) fn notes(lines: &[&str]) -> Notes {
         .collect()
 }
 
-/// O valor de `name:` no cabeçalho, também uma lista.
+/// The value of `name:` in the header, also a list.
 fn header(lines: &[&str], name: &str) -> Option<String> {
     let clean = |text: &str| text.trim().trim_matches(['"', '\'']).to_owned();
     let at = lines.iter().position(|line| {
@@ -249,7 +249,7 @@ pub(super) fn kind(lines: &[&str], start: usize, notes: &Notes) -> Kind {
         };
     }
     if let Some((_, name)) = fence(first).filter(|_| lines.len() > 1) {
-        // `{.python caption="…"}` é como o Pandoc escreve atributos.
+        // `{.python caption="…"}` is how Pandoc writes attributes.
         let name = name.trim_matches(['{', '}']);
         let name = name.split_whitespace().next().unwrap_or_default();
         let name = name.trim_start_matches('.');
@@ -348,7 +348,7 @@ fn table(lines: &[&str], alignments: Vec<ColAlign>, notes: &Notes) -> Kind {
         TabularRow::Cells(cells.take(alignments.len()).collect())
     };
     let mut rows = vec![TabularRow::Rule(None)];
-    // Uma tabela sem cabeçalho tem nomes vazios.
+    // A table without a header has empty names.
     if cells(lines[0]).iter().any(|cell| !cell.is_empty()) {
         rows.push(row(lines[0], true));
         rows.push(TabularRow::Rule(None));
@@ -378,7 +378,7 @@ fn quote(lines: &[&str], notes: &Notes) -> Kind {
     });
     let text = inside.collect::<Vec<_>>().join(" ");
     let text = text.trim();
-    // O `> [!NOTE]` do GitHub.
+    // The `> [!NOTE]` of GitHub.
     let alert = text
         .strip_prefix("[!")
         .and_then(|rest| rest.split_once(']'));
@@ -409,7 +409,7 @@ fn list(lines: &[&str], notes: &Notes) -> Kind {
         let size = |c| if c == '\t' { 4 } else { 1 };
         space.chars().map(size).sum()
     };
-    // O recuo de cada nível aberto, e o próximo número dele.
+    // The indentation of each open level, and its next number.
     let mut levels: Vec<(usize, Option<usize>)> = Vec::new();
     let mut items: Vec<ListItem> = Vec::new();
     let mut texts: Vec<String> = Vec::new();
@@ -436,7 +436,7 @@ fn list(lines: &[&str], notes: &Notes) -> Kind {
         let mark = match (written, found.get(3)) {
             (_, Some(task)) if task.as_str().starts_with("[ ]") => "☐".to_owned(),
             (_, Some(_)) => "☑".to_owned(),
-            // O primeiro número conta; o Pandoc continua a partir dele.
+            // The first number counts; Pandoc goes on from it.
             (Some(written), _) => {
                 let next = &mut levels[depth].1;
                 let number = next.map_or(written, |last| last + 1);
@@ -464,13 +464,13 @@ fn list(lines: &[&str], notes: &Notes) -> Kind {
         items[i].body = spans(&texts[i], notes);
     }
     Kind::ListBlock {
-        // Cada item leva a própria marca.
+        // Each item carries its own mark.
         ordered: false,
         items,
     }
 }
 
-/// O texto sem marcas, para os lugares que leem LaTeX: legendas e títulos.
+/// The text without marks, for the places that read LaTeX: captions and titles.
 fn printed(text: &str, notes: &Notes) -> String {
     fn write(spans: &[InlineSpan], text: &mut String) {
         for span in spans {
@@ -499,8 +499,8 @@ fn printed(text: &str, notes: &Notes) -> String {
     printed
 }
 
-/// O fim de uma parte que se abriu com `mark`: onde o texto para e onde a próxima
-/// começa.
+/// The end of a part opened with `mark`: where the text stops and where the next one
+/// starts.
 fn close(text: &str, mark: &str) -> Option<usize> {
     let mut before = ' ';
     let mut i = 0;
@@ -522,10 +522,10 @@ fn close(text: &str, mark: &str) -> Option<usize> {
             let run = rest.chars().take_while(|next| *next == c).count();
             let after = rest[mark.len()..].chars().next();
             let is_inside_word = mark == "_" && after.is_some_and(char::is_alphanumeric);
-            // Um `**` dentro de `*…*` é de outra parte.
+            // A `**` inside `*…*` belongs to another part.
             let is_other = mark.len() == 1 && run == 2 && "*_~".contains(c);
             if !is_inside_word && !is_other {
-                // `***` fecha primeiro a parte de dentro.
+                // `***` closes the part inside first.
                 let extra = run.saturating_sub(mark.len());
                 return Some(
                     i + if mark.len() == 2 && run == 3 {
@@ -539,7 +539,7 @@ fn close(text: &str, mark: &str) -> Option<usize> {
             before = c;
             continue;
         }
-        // Depois de um espaço ele abre outra parte, com todas as marcas juntas.
+        // After a space it opens another part, with all the marks together.
         let is_mark = mark.starts_with(c) && c.is_ascii();
         let run = rest
             .chars()
@@ -584,7 +584,7 @@ fn parts(text: &str, notes: &Notes, depth: u8) -> Vec<InlineSpan> {
     spans
 }
 
-/// A parte que começa aqui e o tamanho dela, ou `None` para uma letra comum.
+/// The part that starts here and its size, or `None` for a common letter.
 fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpan, usize)> {
     use InlineSpan::*;
     let c = rest.chars().next()?;
@@ -600,7 +600,7 @@ fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpa
             if next.is_ascii_punctuation() {
                 return Some((Text(next.to_string()), 1 + next.len_utf8()));
             }
-            // O Pandoc passa os comandos do LaTeX para o PDF.
+            // Pandoc passes the commands of LaTeX to the PDF.
             let end = regex!(r"^\\[A-Za-z]+\*?(?:\[[^\]]*\]|\{[^{}]*\})*")
                 .find(rest)?
                 .end();
@@ -612,7 +612,7 @@ fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpa
             let code = rest[size..].find(marks)?;
             let code = &rest[size..size + code];
             let mut end = 2 * size + code.len();
-            // `x`{.python} tem atributos.
+            // `x`{.python} has attributes.
             if let Some(attributes) = regex!(r"^\{[^}]*\}").find(&rest[end..]) {
                 end += attributes.end();
             }
@@ -749,7 +749,7 @@ fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpa
                 return None;
             }
             let end = close(body, mark)?;
-            // `a^2 b^` e `~10 ~20` não são marcas de uma palavra.
+            // `a^2 b^` and `~10 ~20` are not marks of a word.
             if end == 0 || "~^".contains(mark) && body[..end].contains(char::is_whitespace) {
                 return None;
             }
@@ -759,7 +759,7 @@ fn part(rest: &str, before: char, notes: &Notes, depth: u8) -> Option<(InlineSpa
     }
 }
 
-/// `[texto](endereço)`, `[@chave; @outra]`, `[^nota]` e `[texto]{.underline}`.
+/// `[text](address)`, `[@key; @other]`, `[^note]` and `[text]{.underline}`.
 fn bracket(
     rest: &str,
     notes: &Notes,
@@ -773,7 +773,7 @@ fn bracket(
     let (inside, after) = (&rest[1..end], &rest[end + 1..]);
     if let Some(name) = inside.strip_prefix('^') {
         let body = notes.get(name).cloned().unwrap_or_default();
-        // A própria definição: `[^nome]: texto`.
+        // The definition itself: `[^name]: text`.
         if after.starts_with(':') {
             return None;
         }
@@ -827,7 +827,7 @@ fn bracket(
 mod tests {
     use super::*;
 
-    /// Um nome curto para cada bloco, com as linhas dele.
+    /// A short name for each block, with its lines.
     fn outline(text: &str) -> Vec<String> {
         let lines: Vec<&str> = text.lines().collect();
         let notes = notes(&lines);
@@ -863,7 +863,7 @@ mod tests {
                 "DisplayMath 37-37",
             ]
         );
-        // O que ainda se está digitando ocupa só a própria linha.
+        // What is still being typed takes only its own line.
         for open in [
             "```rust",
             "$$",

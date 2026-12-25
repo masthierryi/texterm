@@ -1,8 +1,8 @@
-//! O desenho dos blocos maiores: tabelas, figuras, algoritmos, teoremas e listas.
+//! The drawing of the larger blocks: tables, figures, algorithms, theorems and lists.
 //!
-//! Ideia central: cada bloco é uma função que empilha desenhos menores e devolve um
-//! desenho, então um bloco cabe dentro de outro sem caso especial. Entra: o bloco e a
-//! largura. Sai: `Drawing`, com o tamanho.
+//! The idea: each block is a function that stacks smaller drawings and gives back a
+//! drawing, so a block fits inside another without a special case. In: the block and the
+//! width. Out: `Drawing`, with its size.
 use super::*;
 use crate::{
     bibtex,
@@ -27,7 +27,7 @@ pub(super) fn theorem<'a>(kind: &'a str, s: &'a Strings) -> &'a str {
         "problem" => &s.block_problem,
         "solution" => &s.block_solution,
         "theorem" => &s.block_theorem,
-        // Um nome que o documento declarou.
+        // A name the document declared.
         _ => kind,
     }
 }
@@ -315,7 +315,7 @@ impl Builder<'_> {
         let px = 1. / self.ppp;
         let inner = (width - 16.).max(1.);
         match kind {
-            // Na folha, a quebra é o vão entre duas delas.
+            // On the sheet, the break is the gap between two of them.
             Kind::Divider(Cut::Page) if self.style.is_page => {
                 d.size = vec2(width, super::super::sheet::BREAK);
             }

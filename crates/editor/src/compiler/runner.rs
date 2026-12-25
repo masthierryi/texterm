@@ -1,12 +1,12 @@
-//! Roda o TeX até o documento ficar pronto.
+//! Runs TeX until the document is ready.
 //!
-//! Ideia central: compilar fora da pasta do projeto, em uma pasta por documento, e só
-//! copiar de volta o PDF. O número de passadas não é fixo: roda-se de novo enquanto o
-//! TeX pedir e a bibliografia só quando o que ela lê mudou. Parar derruba o grupo
-//! inteiro de processos, porque o TeX chama outros.
+//! The idea: to compile outside the folder of the project, in one folder for each
+//! document, and only copy the PDF back. The number of passes is not fixed: it runs again
+//! while TeX asks, and the bibliography only when what it reads changed. Stopping takes
+//! down the whole group of processes, because TeX calls others.
 //!
-//! Entra: o documento, a receita e as configurações. Sai: um canal de `Progress`,
-//! da primeira linha do registro ao par final.
+//! In: the document, the recipe and the settings. Out: a channel of `Progress`, from the
+//! first line of the log to the final pair.
 use super::build_state::{self, Publication, Sidecar};
 use super::diagnostics;
 use crate::editor::linter::Diagnostic;
@@ -60,7 +60,7 @@ pub struct Cache {
     pub root: Option<PathBuf>,
     source: PathBuf,
     mode: BuildMode,
-    /// Um Typst aberto que compila o que foi salvo nesta hora.
+    /// An open Typst that compiles what was saved at this moment.
     pub live: Option<(typst_live::Live, std::time::Instant)>,
 }
 
@@ -182,7 +182,7 @@ pub fn clean_build(main: &Path, root: Option<&Path>) -> io::Result<()> {
         fs::remove_dir_all(cache)?;
     }
     if Format::of(main) != Format::Latex {
-        // Só o TeX deixa arquivos ao lado do documento: um `.log` ali não é nosso.
+        // Only TeX leaves files beside the document: a `.log` there is not ours.
         return Ok(());
     }
     let parent = main
@@ -252,15 +252,14 @@ impl Cache {
             .join(self.source.file_name().unwrap_or_default())
     }
 }
-/// Proteção parcial, só entre colaboradores de confiança. Uma receita fixa evita herdar
-/// o shell escape do TikZ local, comandos próprios ou formatos prontos. O Tectonic tem
-/// outra linha de comando e nunca entra no lugar desta receita.
+/// Partial protection, only between trusted collaborators. A fixed recipe avoids
+/// inheriting the shell escape of the local TikZ, commands of its own or ready formats.
+/// Tectonic has another command line and never takes the place of this recipe.
 ///
-/// No Windows, o TeX Live 2026 aceitou as regras estritas de arquivo com o cache de
-/// fontes do Lua gravável, como de costume; um cache só de leitura quebra o começo do
-/// luaotfload. O LuaHBTeX ainda leu um arquivo da pasta de cima com io.open e
-/// shell_escape=0: nem o kpathsea nem a regra do motor prendem o Lua ou um Perl
-/// aprovado.
+/// On Windows, TeX Live 2026 accepted the strict file rules with the font cache of Lua
+/// writable, as usual; a read-only cache breaks the start of luaotfload. LuaHBTeX still
+/// read a file of the folder above with io.open and shell_escape=0: neither kpathsea nor
+/// the rule of the engine holds Lua.
 fn host_command(source: &Path) -> io::Result<Command> {
     let mut cmd = Tools::default().command("latexmk");
     let name = source
@@ -301,7 +300,7 @@ fn host_command(source: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-// A saída do compilador fica em casa. Só uma mensagem fixa atravessa.
+// The output of the compiler stays at home. Only a fixed message crosses.
 pub fn host_missing_input(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
         && error.get_ref().is_some_and(|e| e.is::<MissingInput>())
@@ -523,8 +522,8 @@ fn tex_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// O TeX lê a primeira linha até um espaço, e uma pasta como `C:/Users/John Doe`
-/// precisa de aspas ali.
+/// TeX reads the first line up to a space, and a folder such as `C:/Users/John Doe` needs
+/// quotes there.
 fn first_line_path(path: &Path) -> String {
     let path = tex_path(path);
     if path.contains(' ') {
@@ -534,7 +533,7 @@ fn first_line_path(path: &Path) -> String {
     }
 }
 
-/// O MiKTeX também põe o `-fmt` nessa primeira linha, onde aspas não ajudam.
+/// MiKTeX also puts the `-fmt` in that first line, where quotes do not help.
 fn format_path(path: &Path) -> String {
     let path = path.with_extension("");
     #[cfg(windows)]
@@ -574,7 +573,7 @@ fn command(cache: &Cache, program: &str, tikz: bool) -> Command {
             .map(PathBuf::as_path)
             .chain([parent])
             .chain(cache.root.as_deref())
-            // O LuaTeX não procura figuras na pasta de saída.
+            // LuaTeX does not look for figures in the output folder.
             .chain(tikz.then_some(cache.directory.as_path()))
         {
             paths.push(tex_path(dir));
@@ -594,7 +593,7 @@ fn dump_command(cache: &Cache, step: &CompileStep, job: &str, input: &Path) -> C
     cmd.args(["-ini", "-interaction=nonstopmode"])
         .arg(format!("-output-directory={}", tex_path(&cache.directory)))
         .arg(format!("-jobname={job}"))
-        // O INITEX precisa do formato base do LaTeX logo antes da entrada.
+        // INITEX needs the base format of LaTeX right before the input.
         .arg(format!("&{}", program(step)))
         .arg(first_line_path(input));
     cmd
@@ -635,7 +634,7 @@ fn signal_group(pid: u32, signal: &str) -> bool {
             "-KILL" => libc::SIGKILL,
             _ => 0,
         };
-        // SAFETY: o filho lidera o seu grupo e ainda não foi recolhido.
+        // SAFETY: the child leads its group and was not collected yet.
         unsafe { libc::killpg(pid as libc::pid_t, sig) == 0 }
     }
     #[cfg(not(target_os = "macos"))]
@@ -709,8 +708,8 @@ fn execute(
         };
         let output = scope.spawn(move || read(&mut stdout));
         let errors = scope.spawn(move || read(&mut stderr));
-        // Um programa no meio pode terminar antes de um filho dele fechar os canais
-        // herdados. O PID e a árvore inteira são nossos até os dois canais acabarem.
+        // A program in the middle may end before a child of it closes the inherited
+        // channels. The PID and the whole tree are ours until both channels end.
         loop {
             if control.cancelled() {
                 #[cfg(windows)]
@@ -805,8 +804,8 @@ fn arguments(
         if tex {
             cmd.arg(format!("-jobname={stem}"));
             if let Some(fmt) = format {
-                // O MiKTeX pode ignorar uma linha %&. Um caminho escrito também funciona quando
-                // o gancho do TikZ vem antes da entrada na linha de comando.
+                // MiKTeX may ignore a %& line. A written path also works when the hook of
+                // TikZ comes before the input on the command line.
                 cmd.arg(format!("-fmt={}", format_path(fmt)));
             }
         }
@@ -814,8 +813,8 @@ fn arguments(
         cmd.arg(format!("--input-directory={directory}"))
             .arg(format!("--output-directory={directory}"));
     } else if tool == "bibtex" {
-        // O BibTeX lê o .aux e grava o .bbl e o .blg na pasta em que roda. BIBINPUTS e
-        // BSTINPUTS continuam apontando para o projeto.
+        // BibTeX reads the .aux and writes the .bbl and the .blg in the folder where it
+        // runs. BIBINPUTS and BSTINPUTS keep pointing to the project.
         cmd.current_dir(&cache.directory);
     }
     let mut skip_value = false;
@@ -889,13 +888,13 @@ fn tikz_hook(cache: &Cache, step: &CompileStep) -> io::Result<String> {
     };
     let dir = tex_path(&cache.directory);
     fs::create_dir_all(cache.directory.join("tikz"))?;
-    // Com openout_any=p, um \openout absoluto é recusado, inclusive o .md5 do TikZ. O
-    // começo relativo é resolvido na mesma pasta de saída nos dois trabalhos.
+    // With openout_any=p, an absolute \openout is refused, including the .md5 of TikZ.
+    // The relative beginning resolves to the same output folder in both jobs.
     let output = format!(r#"-output-directory="{dir}" "#);
     let hook =
         r"\AddToHook{package/tikz/after}{\usetikzlibrary{external}\tikzexternalize[prefix=tikz/]";
-    // O \texsource do TikZ reabre o trabalho pelo nome. Um arquivo intermediário,
-    // primeiro no TEXINPUTS, faz o filho extrair uma figura em vez do PDF inteiro.
+    // The \texsource of TikZ opens the job again by its name. An intermediate file, first
+    // in TEXINPUTS, makes the child extract one figure instead of the whole PDF.
     let wrapper = cache.directory.join("tikz-input");
     fs::create_dir_all(&wrapper)?;
     fs::write(
@@ -923,7 +922,7 @@ fn format_error_summary(text: &str) -> Option<String> {
 }
 
 fn format_failure(log: &Path, output: &str, strings: &crate::i18n::Strings) -> String {
-    // Um formato estragado pode falhar antes de o motor abrir o registro.
+    // A damaged format may fail before the engine opens the log.
     let contents = fs::read(log).unwrap_or_default();
     let bytes = if contents.is_empty() {
         output.as_bytes()
@@ -1016,7 +1015,7 @@ fn publish(
     emit: &(impl Fn(Progress) + Sync),
 ) -> io::Result<()> {
     let pending = Publication::prepare(&cache.output(), &cache.source, sources, false, false)?;
-    // Parar e publicar não acontecem juntos. Aqui nenhum processo está vivo.
+    // Stopping and publishing do not happen together. Here no process is alive.
     let mut state = control.0.lock().unwrap();
     if state.dirty_after_cancel {
         return Err(io::ErrorKind::Interrupted.into());
@@ -1068,7 +1067,7 @@ fn build(
     if config.selected_recipe().option == Some(RecipeOption::Draft) {
         job.mode = BuildMode::Draft;
     }
-    // As receitas são do LaTeX: os outros formatos têm um programa cada.
+    // The recipes belong to LaTeX: the other formats have one program each.
     let format = Format::of(&cache.source);
     let steps = if format == Format::Latex {
         build_steps(&job, config, strings)?
@@ -1076,8 +1075,8 @@ fn build(
         &[]
     };
     if cache.tools.hosted {
-        // Nunca carrega regras do TeX que estejam no projeto, nem comandos auxiliares,
-        // em nome de um colaborador.
+        // Never loads rules of TeX that are in the project, nor auxiliary commands, on
+        // behalf of a collaborator.
         if cache
             .source
             .parent()
@@ -1110,8 +1109,8 @@ fn build(
     let _lock = build_lock(&cache.directory)?;
     let mut sidecar = Sidecar::begin(&cache.directory, clean)?;
     let result = run_steps(cache, config, steps, emit, strings, packages, control);
-    // Nada novo começa até que o anterior tenha recolhido os processos e arrumado a
-    // pasta, com a trava. Uma falha comum mantém a volta de antes.
+    // Nothing new starts until the previous one has collected the processes and tidied
+    // the folder, with the lock. A common failure keeps the way back from before.
     control.0.lock().unwrap().finished = true;
     if control.cancelled() {
         if let Err(error) = sidecar.cancel() {
@@ -1185,7 +1184,7 @@ fn run_steps(
         let is_backend =
             tool == "bibtex" || tool == "biber" && !step.args.iter().any(|arg| arg == "--tool");
         if is_backend {
-            // Quem decide é o documento. Uma receita feita para outro ainda funciona.
+            // The document decides. A recipe made for another still works.
             let Some(needed) = bibliography::backend(&output)? else {
                 emit(Progress::Line(
                     "This document has no bibliography to process.".into(),
@@ -1298,8 +1297,8 @@ fn run_steps(
             && (!success || !pdf.is_file())
         {
             emit(Progress::Line(format_failure(&log, &text, strings)));
-            // Uma passada que falha pode ser um erro do documento. O formato só é
-            // descartado se a receita inteira der certo sem ele.
+            // A pass that fails may be an error of the document. The format is only
+            // discarded if the whole recipe succeeds without it.
             rejected_format = Some(fmt.path.clone());
             drop(fmt);
             build_state::clear_scratch(&pdf)?;
@@ -1871,7 +1870,7 @@ Test
     assert!(pipeline(&cache, &c, &report).unwrap());
     let log = fs::read_to_string(cache.output().with_extension("log")).unwrap();
     assert!(log.contains("preamble_"), "{}", &log[..log.len().min(300)]);
-    // Um formato estragado não pode impedir uma compilação comum.
+    // A damaged format cannot prevent a common compilation.
     let fmt = fs::read_dir(&cache.directory)
         .unwrap()
         .flatten()
@@ -2188,7 +2187,7 @@ fn thesis_compiles_under_a_user_folder_with_a_space() {
     .unwrap();
     let book = "@book{knuth,title={The TeXbook},author={Donald Knuth},year={1984},publisher={AW},address={X}}";
     fs::write(main.with_file_name("refs.bib"), book).unwrap();
-    // Deixado por outro programa, para outra versão do documento.
+    // Left by another program, for another version of the document.
     fs::write(main.with_extension("bbl"), "\\OLDBIBLIOGRAPHY").unwrap();
     let mut cache = Cache::new(main.clone(), BuildMode::Full).unwrap();
     cache.directory = home.path().join("cache");

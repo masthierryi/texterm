@@ -1,9 +1,9 @@
-//! Conversa com um modelo de linguagem, daqui ou de um serviço.
+//! Talks to a language model, on this computer or of a service.
 //!
-//! Ideia central: quase todos falam o mesmo protocolo, o da OpenAI; um endereço e uma
-//! chave bastam. A resposta é mostrada enquanto chega. O que vai junto é o que a pessoa
-//! anexou e, se ela deixou, o texto em volta do cursor, com um limite que se vê antes de
-//! enviar. Entra: as mensagens. Sai: o texto e quanto custou.
+//! The idea: almost all of them speak the same protocol, the one of OpenAI; an address
+//! and a key are enough. The answer is shown while it arrives. What goes along is what
+//! the person attached and, if allowed, the text around the cursor, with a limit that is
+//! seen before sending. In: the messages. Out: the text and how much it cost.
 use crate::{
     config::Config,
     i18n::{Strings, message},
@@ -47,7 +47,7 @@ pub struct Message {
     pub truncated: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    // O histórico é só para a tela. payload() envia apenas o papel e o conteúdo.
+    // The history is only for the screen. payload() sends only the role and the content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,8 +272,8 @@ impl Client {
         self.request(s, CHAT, self.payload(messages, inline), None)
     }
 
-    /// Preenche o vão entre dois textos, com um modelo feito para isso. `None` quando
-    /// não é um deles.
+    /// Fills the gap between two texts, with a model made for it. `None` when it is not
+    /// one of them.
     pub fn fill(&self, s: &Strings, before: &str, after: &str) -> Option<Result<String, String>> {
         const MODELS: [&str; 8] = [
             "coder",
@@ -289,8 +289,7 @@ impl Client {
         if !MODELS.iter().any(|name| model.contains(name)) {
             return None;
         }
-        // O Ollama, o DeepSeek e outros seguem a OpenAI; a Mistral tem o seu próprio
-        // caminho.
+        // Ollama, DeepSeek and others follow OpenAI; Mistral has its own path.
         let path = if self.url.contains("mistral.ai") {
             "/fim/completions"
         } else {
@@ -320,7 +319,7 @@ impl Client {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::AgentBuilder::new()
                 .redirects(0)
-                // Limita o silêncio, não o tamanho: uma resposta lenta pode chegar por minutos.
+                // Limits the silence, not the size: a slow answer may arrive for minutes.
                 .timeout_connect(Duration::from_secs(15))
                 .timeout_read(Duration::from_secs(90))
                 .build()
@@ -343,8 +342,8 @@ impl Client {
         let header = |key| response.header(key).and_then(|v| v.parse::<u64>().ok());
         let remaining = header("x-ratelimit-remaining-requests");
         let limit = header("x-ratelimit-limit-requests");
-        // Alguns servidores locais no formato da OpenAI devolvem um objeto JSON só,
-        // mesmo quando se pede a resposta aos pedaços.
+        // Some local servers in the format of OpenAI give back a single JSON object, even
+        // when the answer is asked for in pieces.
         let data: Value = if status < 300
             && response.content_type() == "text/event-stream"
             && let Some(emit) = emit
@@ -423,7 +422,7 @@ impl Client {
     }
 
     fn payload(&self, messages: &[Message], inline: bool) -> Value {
-        // Os exemplos de uma sugestão não são uma conversa.
+        // The examples of a suggestion are not a conversation.
         let first = match inline {
             true => 0,
             false => messages.len().saturating_sub(MAX_HISTORY_TURNS),
@@ -439,8 +438,8 @@ impl Client {
 
 type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
 
-// Para de ler, e larga a resposta, assim que a aba cancela. Um fim sem a marca de
-// término é uma resposta partida, nunca uma completa.
+// Stops reading, and drops the answer, as soon as the tab cancels. An end without the
+// closing mark is a broken answer, never a complete one.
 fn read_stream(
     reader: impl BufRead,
     s: &Strings,
