@@ -114,7 +114,6 @@ fn integrations_share_settings_edges() {
             let mut c = Config {
                 ui_style: style.into(),
                 modules: Modules::ALL,
-                ai_api_key: "x".repeat(256),
                 ai_model: "é🙂".repeat(100),
                 ai_base_url: format!("https://localhost/{}", "a".repeat(256)),
                 ..Default::default()

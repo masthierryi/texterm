@@ -66,9 +66,7 @@ impl Texterm {
             copilot.dismiss();
         }
         if let Some(chat) = &mut self.chat {
-            if self.config.ai_base_url != config.ai_base_url
-                || self.config.ai_api_key != config.ai_api_key
-            {
+            if self.config.ai_base_url != config.ai_base_url {
                 chat.models = Default::default();
             }
             if self.config.ai_model != config.ai_model

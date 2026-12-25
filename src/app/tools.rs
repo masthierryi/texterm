@@ -221,9 +221,7 @@ impl Texterm {
                 root: self.project.project_root.as_deref(),
             },
         );
-        if (&config.zotero_user, &config.zotero_key)
-            != (&self.config.zotero_user, &self.config.zotero_key)
-        {
+        if config.zotero_user != self.config.zotero_user {
             self.persist(config, ctx);
         }
         let Some(answer) = answer else { return };

@@ -477,9 +477,7 @@ interface_texts! {
     ai_url = "Base URL";
     ai_model = "Model";
     ai_api_key = "API key";
-    ai_reveal = "Show API key";
-    ai_mask = "Hide API key";
-    ai_env = "Leave blank to use the provider’s environment variable. A saved key is stored in plain text in settings.";
+    ai_env = "Leave blank to use the provider’s environment variable. Each address has its own key, sent only to it.";
     ai_openai = "OpenAI";
     ai_gemini = "Gemini";
     ai_router = "OpenRouter";

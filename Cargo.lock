@@ -4123,9 +4123,11 @@ dependencies = [
  "texterm-editor",
  "tokio",
  "tokio-tungstenite",
+ "toml",
  "ureq",
  "windows-sys 0.61.2",
  "yrs",
+ "zbus",
 ]
 
 [[package]]

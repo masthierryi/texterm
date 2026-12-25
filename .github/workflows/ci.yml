@@ -31,6 +31,9 @@ jobs:
       # A newer Rust brings new lints: they show up here without stopping the tests.
       - run: cargo clippy --locked --workspace --all-targets
       - run: cargo test --locked --workspace
+      - name: A key in the vault of the system
+        if: runner.os != 'Linux'
+        run: cargo test --locked -p texterm-services system_vault -- --ignored
       - run: cargo build --release --locked
       - name: The program without a screen
         timeout-minutes: 5
@@ -62,7 +65,8 @@ jobs:
         run: |
           cargo test --locked --workspace --no-fail-fast -- --ignored \
             --skip speed --skip dictionaries --skip every_engine --skip readme \
-            --skip the_monkey --skip with_broken_settings
+            --skip the_monkey --skip with_broken_settings \
+            --skip system_vault --skip real_documents
       - name: A letter fits in a frame
         env:
           LETTER_LIMIT_MS: 16

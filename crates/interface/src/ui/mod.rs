@@ -17,6 +17,7 @@ pub mod history_modal;
 pub mod home;
 pub mod icons;
 pub mod image_conflict;
+pub mod key_field;
 pub mod keybinds_modal;
 pub mod menu_bar;
 pub mod outline;

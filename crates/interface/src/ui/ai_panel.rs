@@ -1034,12 +1034,9 @@ fn transcript(
 }
 
 #[test]
-fn load_saved_tabs_without_keys_or_drafts() {
+fn load_saved_tabs_without_drafts() {
     let folder = tempfile::tempdir().unwrap();
-    let c = Config {
-        ai_api_key: "fake-secret".into(),
-        ..Config::default()
-    };
+    let c = Config::default();
     let s = Strings::default();
     let mut panel = Panel {
         dir: Some(folder.path().into()),
@@ -1054,7 +1051,7 @@ fn load_saved_tabs_without_keys_or_drafts() {
     panel.set_model("test-model", &s);
     panel.new_tab(&c, &s);
     let saved = fs::read_to_string(folder.path().join("chat_1.json")).unwrap();
-    assert!(!saved.contains("fake-secret") && !saved.contains("unsent"));
+    assert!(!saved.contains("unsent"));
     let mut restored = Panel {
         dir: panel.dir,
         ..Default::default()

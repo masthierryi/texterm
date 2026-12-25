@@ -6,6 +6,7 @@ pub use texterm_editor::*;
 
 pub mod collab;
 pub mod integrations;
+pub mod vault;
 
 /// The promise of `NETWORK.md`, kept by reading the code: who reaches the network passes
 /// by `core::network`, and every address and module that does is on that page.

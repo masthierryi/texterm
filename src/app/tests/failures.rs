@@ -32,7 +32,6 @@ fn with_broken_settings() {
             "snippets.toml",
             "dictionary.toml",
             "themes.toml",
-            "secrets.toml",
             "styles/modern.toml",
         ];
         for name in names {

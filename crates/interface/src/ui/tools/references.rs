@@ -156,8 +156,8 @@ impl Panel for References {
                     ui.weak(tr("Leave empty to use the Zotero open on this computer."));
                     let user = widgets::field(ui, &mut desk.config.zotero_user);
                     ui.add(user.hint_text(tr("User number")));
-                    let key = widgets::field(ui, &mut desk.config.zotero_key);
-                    ui.add(key.password(true).hint_text(&desk.strings.ai_api_key));
+                    ui.label(&desk.strings.ai_api_key);
+                    super::super::key_field::show(ui, desk.config, crate::vault::ZOTERO);
                 });
                 self.sync_row(ui, desk.config, desk.root);
             }

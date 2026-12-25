@@ -948,9 +948,8 @@ impl Models {
             return;
         }
         let url = self.source.clone();
-        let key = c.ai_api_key.clone();
         self.pending = Some(crate::integrations::background(ctx, move || {
-            crate::integrations::ai::fetch_available_models(&url, &key)
+            crate::integrations::ai::fetch_available_models(&url)
         }));
     }
     pub fn selector(
@@ -961,9 +960,10 @@ impl Models {
         model: &mut String,
         width: f32,
     ) -> bool {
-        let width = width - tool_width(ui, c, &s.ai_refresh) - ui.spacing().item_spacing.x;
+        let width = width - tool_width(ui, c, tr("Refresh")) - ui.spacing().item_spacing.x;
         let changed = self.field(ui, c, s, model, width, true);
-        if tool_text(ui, c, &s.ai_refresh).clicked() {
+        let refresh = tool_text(ui, c, tr("Refresh"));
+        if refresh.on_hover_text(&s.ai_refresh).clicked() {
             self.refresh(ui.ctx(), c);
         }
         changed

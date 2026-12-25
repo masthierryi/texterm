@@ -12,6 +12,7 @@ use super::references::{Asked, ask, encode};
 use crate::{
     bibtex::{self, Entry},
     config::Config,
+    vault::{self, Secret},
 };
 use std::{collections::HashSet, io::Write, path::Path};
 
@@ -22,31 +23,31 @@ const HEAD: &str = "% zotero version ";
 /// O máximo que o zotero.org entrega por pedido.
 const PAGE: usize = 100;
 
-struct Library<'a> {
+struct Library {
     address: String,
-    key: Option<&'a str>,
+    key: Option<Secret>,
 }
 
-impl<'a> Library<'a> {
-    fn of(config: &'a Config) -> Self {
-        let (user, key) = (config.zotero_user.trim(), config.zotero_key.trim());
-        match key.is_empty() {
-            true => Self {
-                address: HERE.into(),
-                key: None,
-            },
-            false => Self {
-                address: format!("https://api.zotero.org/users/{}", encode(user)),
-                key: Some(key),
-            },
-        }
+impl Library {
+    /// The one of zotero.org when there is a user number and a key.
+    fn of(config: &Config) -> Self {
+        let user = config.zotero_user.trim();
+        let key = match user.is_empty() {
+            true => None,
+            false => vault::read(vault::ZOTERO),
+        };
+        let address = match key {
+            Some(_) => format!("https://api.zotero.org/users/{}", encode(user)),
+            None => HERE.into(),
+        };
+        Self { address, key }
     }
 
     /// O próprio Zotero escreve o BibTeX: as chaves de citação são as dele.
     fn items(&self, query: &[(&str, &str)], known: Option<u64>) -> Result<Asked, String> {
         let known = known.map(|version| version.to_string());
         let mut headers = vec![
-            ("Zotero-API-Key", self.key),
+            ("Zotero-API-Key", self.key.as_ref().map(Secret::expose)),
             ("Zotero-API-Version", Some("3")),
         ];
         headers.push(("If-Modified-Since-Version", known.as_deref()));
@@ -207,7 +208,7 @@ mod tests {
         let (address, asked) = server(250, 41);
         let library = Library {
             address,
-            key: Some("secret"),
+            key: Some(Secret::new("secret")),
         };
         assert_eq!(library.sync(folder.path()), Ok(Some(250)));
         assert_eq!(asked.try_iter().count(), 3);
@@ -229,7 +230,7 @@ mod tests {
         let (address, asked) = server(1, 1);
         let library = Library {
             address,
-            key: Some("secret"),
+            key: Some(Secret::new("secret")),
         };
         let found = library
             .items(&[("q", "tex é"), ("limit", "20")], None)

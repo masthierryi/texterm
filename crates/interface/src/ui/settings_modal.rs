@@ -608,9 +608,6 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
                         .zip(PROVIDERS)
                 {
                     if widgets::tool_text(ui, c, label).clicked() {
-                        if c.ai_base_url.trim_end_matches('/') != url {
-                            c.ai_api_key.clear();
-                        }
                         c.ai_base_url = url.into();
                         c.ai_model = model.into();
                         models.refresh(ui.ctx(), c);
@@ -670,28 +667,8 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
             });
         });
         row(ui, &s.ai_api_key, |ui| {
-            ui.horizontal(|ui| {
-                let id = "show_api_key".into();
-                let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-                ui.add(
-                    super::widgets::field(ui, &mut c.ai_api_key)
-                        .id_salt("settings_ai_api_key")
-                        .password(!visible)
-                        .desired_width(
-                            (ui.available_width()
-                                - widgets::visibility_width(ui, &p, visible)
-                                - ui.spacing().item_spacing.x)
-                                .max(0.),
-                        ),
-                );
-                let button = widgets::visibility_button(ui, c, visible);
-                if button
-                    .on_hover_text(if visible { &s.ai_mask } else { &s.ai_reveal })
-                    .clicked()
-                {
-                    ui.data_mut(|d| d.insert_temp(id, !visible));
-                }
-            });
+            let name = crate::integrations::ai::key_name(&c.ai_base_url);
+            super::key_field::show(ui, &p, &name);
         });
         if visible(ui, &s.ai_api_key) {
             ui.add(egui::Label::new(egui::RichText::new(&s.ai_env).weak()).wrap());

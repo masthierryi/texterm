@@ -105,6 +105,11 @@ fn main() -> eframe::Result {
     ui::fonts::scan_in_background();
     let options = window_options();
     let (config, first_launch, notice, strings) = load_settings();
+    let old_keys = files::folders::local_dir().join("secrets.toml");
+    if old_keys.exists() {
+        let ai_address = config.ai_base_url.clone();
+        std::thread::spawn(move || vault::adopt(&old_keys, &ai_address));
+    }
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }

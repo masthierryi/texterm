@@ -347,9 +347,6 @@ pub struct Config {
     pub ghost_text_enabled: bool,
     pub ai_include_active_context: bool,
     pub ai_base_url: String,
-    /// Guardada em `secrets.toml`.
-    #[serde(skip)]
-    pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
     /// `single`, ou `system` para seguir o claro e o escuro dele.
@@ -433,9 +430,6 @@ pub struct Config {
     pub grammar_check: bool,
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
-    /// Guardada em `secrets.toml`.
-    #[serde(skip)]
-    pub zotero_key: String,
     pub editor_font_size: f32,
     pub editor_font_family: String,
     pub bg_color: Option<[u8; 4]>,
@@ -635,19 +629,6 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     Ok(())
 }
 
-/// As chaves ficam fora do `config.toml`, que muita gente publica com os seus
-/// dotfiles, num arquivo que só o usuário lê.
-#[derive(Serialize, Deserialize, Default, PartialEq)]
-#[serde(default)]
-struct Secrets {
-    ai_api_key: String,
-    zotero_key: String,
-}
-
-fn secrets_path() -> PathBuf {
-    local_dir().join("secrets.toml")
-}
-
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
@@ -826,7 +807,7 @@ impl Config {
             old.map_or_else(template, Self::salvage)
         })?;
         let config = Self::parse(&file.text).map_err(io::Error::other)?;
-        Ok((config.with_secrets(), file.is_new, file.backup))
+        Ok((config, file.is_new, file.backup))
     }
 
     /// O arquivo novo com o que ainda vale do antigo: cada opção que existe e
@@ -847,34 +828,7 @@ impl Config {
         config.update_document(&fresh).unwrap_or(fresh)
     }
 
-    fn with_secrets(mut self) -> Self {
-        let text = fs::read_to_string(secrets_path()).unwrap_or_default();
-        let kept: Secrets = toml::from_str(&text).unwrap_or_default();
-        self.ai_api_key = kept.ai_api_key;
-        self.zotero_key = kept.zotero_key;
-        self
-    }
-
-    fn save_secrets(&self) -> io::Result<()> {
-        let secrets = Secrets {
-            ai_api_key: self.ai_api_key.clone(),
-            zotero_key: self.zotero_key.clone(),
-        };
-        let path = secrets_path();
-        let old = fs::read_to_string(&path).unwrap_or_default();
-        let text = toml::to_string(&secrets).map_err(io::Error::other)?;
-        let is_empty = secrets == Secrets::default();
-        if old == text || old.is_empty() && is_empty {
-            return Ok(());
-        }
-        if is_empty {
-            return fs::remove_file(path);
-        }
-        write_data_file(&path, |file| io::Write::write_all(file, text.as_bytes()))
-    }
-
     pub fn save(&self) -> io::Result<()> {
-        self.save_secrets()?;
         let path = config_path();
         let existing = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -971,11 +925,7 @@ impl ConfigWatch {
             return None;
         }
         self.last_read = Some(text.clone());
-        Some(
-            Config::parse(&text)
-                .map(Config::with_secrets)
-                .map_err(|error| error.to_string()),
-        )
+        Some(Config::parse(&text).map_err(|error| error.to_string()))
     }
 }
 
@@ -1057,17 +1007,6 @@ fn an_alpha_file_keeps_what_is_still_understood() {
         Config::parse(&Config::salvage("not toml [")).unwrap(),
         Config::default()
     );
-}
-
-#[test]
-fn secrets_never_reach_the_settings_file() {
-    let config = Config {
-        ai_api_key: "segredo".into(),
-        zotero_key: "segredo".into(),
-        ..Default::default()
-    };
-    let text = config.update_document("ai_api_key = 'segredo'").unwrap();
-    assert!(!text.contains("segredo"), "{text}");
 }
 
 /// O que a primeira vez não pode ter: rede, IA ou sessão sem ninguém pedir.

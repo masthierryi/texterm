@@ -141,28 +141,32 @@ fn parse_models(data: &Value) -> Option<BTreeMap<String, bool>> {
     Some(models)
 }
 
-fn resolve_key(url: &str, key: &str) -> String {
-    if !key.trim().is_empty() {
-        return key.trim().into();
-    }
-    PROVIDERS
-        .iter()
-        .find(|p| p.0 == url && !p.2.is_empty())
-        .and_then(|p| std::env::var(p.2).ok())
-        .unwrap_or_default()
+/// The name of the key of this provider in the vault.
+pub fn key_name(base_url: &str) -> String {
+    crate::vault::name_for("ai", base_url)
 }
 
-pub fn fetch_available_models(base_url: &str, api_key: &str) -> Option<BTreeMap<String, bool>> {
+/// The header with the key of the address: from the vault, or from the environment.
+fn authorization(url: &str) -> Option<String> {
+    let from_environment = || {
+        let provider = PROVIDERS.iter().find(|p| p.0 == url && !p.2.is_empty())?;
+        std::env::var(provider.2).ok().filter(|key| !key.is_empty())
+    };
+    let key = crate::vault::read(&key_name(url));
+    let key = key.map(|key| key.expose().to_owned());
+    Some(format!("Bearer {}", key.or_else(from_environment)?))
+}
+
+pub fn fetch_available_models(base_url: &str) -> Option<BTreeMap<String, bool>> {
     let url = base_url.trim().trim_end_matches('/');
     crate::network::allow(url).ok()?;
-    let key = resolve_key(url, api_key);
     let mut request = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(15))
         .build()
         .get(&format!("{url}/models"));
-    if !key.is_empty() {
-        request = request.set("Authorization", &format!("Bearer {key}"));
+    if let Some(key) = authorization(url) {
+        request = request.set("Authorization", &key);
     }
     let models = parse_models(&request.call().ok()?.into_json().ok()?)?;
     let mut prices = PRICES.lock().unwrap();
@@ -176,16 +180,13 @@ const CHAT: &str = "/chat/completions";
 
 pub struct Client {
     url: String,
-    key: String,
     model: String,
 }
 impl Client {
     pub fn new(c: &Config, model: &str) -> Self {
         let url = c.ai_base_url.trim().trim_end_matches('/');
-        let key = resolve_key(url, &c.ai_api_key);
         Self {
             url: url.into(),
-            key,
             model: model.trim().into(),
         }
     }
@@ -257,8 +258,8 @@ impl Client {
         }
         crate::network::allow(&self.url).map_err(|text| crate::i18n::tr(&text).to_owned())?;
         let mut req = AGENT.post(&format!("{}{path}", self.url));
-        if !self.key.is_empty() {
-            req = req.set("Authorization", &format!("Bearer {}", self.key));
+        if let Some(key) = authorization(&self.url) {
+            req = req.set("Authorization", &key);
         } else if PROVIDERS[..3].iter().any(|p| p.0 == self.url) {
             return Err(s.ai_no_key.clone());
         }
@@ -595,9 +596,11 @@ mod tests {
             let reply = r#"{"choices":[{"message":{"content":"answer"}}]}"#;
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nx-ratelimit-remaining-requests: 48\r\nx-ratelimit-limit-requests: 60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
         });
+        // The key of this address goes; the one of another does not.
+        crate::vault::write(&key_name(&url), "test-token");
+        crate::vault::write(&key_name("https://api.openai.com/v1"), "of-another");
         let client = Client {
             url,
-            key: "test-token".into(),
             model: "test".into(),
         };
         let result = client.complete(
