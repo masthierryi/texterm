@@ -101,7 +101,7 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
     let glyphs = text
         .chars()
         .iter()
-        .filter_map(|c| {
+        .flat_map(|c| {
             let ch = c.unicode_char()?;
             let bounds =
                 c.loose_bounds()
@@ -114,10 +114,57 @@ pub(super) fn extract(doc: &PdfDocument<'_>, index: usize) -> Result<PageText, P
                     });
             // Um slide esconde o que vem depois pondo-o fora do papel.
             let is_hidden = bounds.is_positive() && !bounds.intersects(sheet);
-            (!is_hidden).then_some(Glyph { ch, bounds })
+            (!is_hidden).then(|| letters(ch, bounds))
         })
+        .flatten()
         .collect();
     Ok((glyphs, links))
+}
+
+/// As letras de um sinal impresso. Uma fonte sem tabela de Unicode, como as que o pdfTeX
+/// desenha ponto a ponto, dá o código do TeX: `ffi` é 0x1e em T1 e 0x0e em OT1. Sem isto,
+/// "coefficients" seria duas palavras, e o salto marcaria meia.
+fn letters(ch: char, bounds: Rect) -> Vec<Glyph> {
+    let printed = match ch {
+        '\u{b}' | '\u{1b}' | 'ﬀ' => "ff",
+        '\u{c}' | '\u{1c}' | 'ﬁ' => "fi",
+        '\u{d}' | '\u{1d}' | 'ﬂ' => "fl",
+        '\u{e}' | '\u{1e}' | 'ﬃ' => "ffi",
+        '\u{f}' | '\u{1f}' | 'ﬄ' => "ffl",
+        _ => "",
+    };
+    // O PDFium também usa `\r` e outros para marcar o fim de uma linha, e esses não têm área.
+    if printed.is_empty() || !bounds.is_positive() {
+        return vec![Glyph { ch, bounds }];
+    }
+    let step = bounds.width() / printed.len() as f32;
+    let part = |(i, ch)| {
+        let left = bounds.left() + step * i as f32;
+        let bounds = bounds.with_min_x(left).with_max_x(left + step);
+        Glyph { ch, bounds }
+    };
+    printed.chars().enumerate().map(part).collect()
+}
+
+#[test]
+fn a_ligature_is_the_letters_it_prints() {
+    let area = |left: f32, width: f32| Rect::from_min_size(pos2(left, 0.), vec2(width, 0.1));
+    let typed = [
+        ('c', 0.1, 0.1),
+        ('\u{1e}', 0.2, 0.3),
+        ('é', 0.5, 0.1),
+        ('\r', 0.6, 0.),
+    ];
+    let glyphs: Vec<_> = typed
+        .iter()
+        .flat_map(|&(ch, left, width)| letters(ch, area(left, width)))
+        .collect();
+    let text: String = glyphs.iter().map(|g| g.ch).collect();
+    assert_eq!(text, "cffié\r");
+    let words = printed_words(&glyphs, vec2(100., 100.));
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0].text, "cffié");
+    assert!((words[0].bounds.width() - 50.).abs() < 0.01);
 }
 
 /// Um PDF pode vir de qualquer um: `file:` e protocolos próprios ficam fechados.

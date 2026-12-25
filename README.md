@@ -70,7 +70,7 @@ A [tutorial](docs/tutorial.md) goes from the installation to the first PDF in ea
 
 | Fast Mode | Jumping between text and PDF |
 | --- | --- |
-| ![Fast Mode](assets/screenshots/GIF-1-FAST-mode.gif) | ![SyncTeX](assets/screenshots/GIF-pdf-to-source.gif) |
+| ![Typing a formula in Fast Mode](assets/screenshots/fast-mode.gif) | ![Double clicks between the text and the PDF](assets/screenshots/jumps.gif) |
 
 | | LaTeX | Typst | Markdown |
 | --- | --- | --- | --- |
