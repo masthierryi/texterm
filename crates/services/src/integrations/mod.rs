@@ -6,6 +6,7 @@ pub mod ai;
 pub mod copilot;
 pub mod dictionaries;
 pub mod git;
+pub mod mendeley;
 pub mod references;
 pub mod zotero;
 

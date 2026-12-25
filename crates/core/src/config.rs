@@ -137,6 +137,8 @@ spell_languages = ["pt", "en"]
 
 # zotero.org library, with a key given in Settings. Without one, the Zotero on this computer is used
 zotero_user = ""
+# Mendeley: ID of the application registered by you at dev.mendeley.com. Its secret stays in the keyring of the system
+mendeley_app = ""
 editor_font_size = 14.0
 editor_font_family = "JetBrains Mono" # comes with the program; or monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -430,6 +432,7 @@ pub struct Config {
     pub grammar_check: bool,
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
+    pub mendeley_app: String,
     pub editor_font_size: f32,
     pub editor_font_family: String,
     pub bg_color: Option<[u8; 4]>,

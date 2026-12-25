@@ -9,12 +9,13 @@ use crate::{
     config::Config,
     i18n::{message, tr, tr_message},
     integrations::{
-        background,
+        background, mendeley,
         references::{Library, search},
         zotero,
     },
     symbols::fold,
-    ui::{dialogs::*, shell, widgets},
+    ui::{dialogs::*, key_field, shell, widgets},
+    vault::{self, State},
 };
 use std::{path::Path, sync::mpsc::Receiver};
 
@@ -32,6 +33,8 @@ pub struct References {
     selected: Option<usize>,
     syncing: Option<Receiver<Synced>>,
     synced: Option<Synced>,
+    /// The browser is asking the person.
+    connecting: Option<Receiver<Result<(), String>>>,
 }
 
 impl Default for References {
@@ -45,6 +48,7 @@ impl Default for References {
             selected: None,
             syncing: None,
             synced: None,
+            connecting: None,
         }
     }
 }
@@ -67,20 +71,29 @@ impl References {
             let is_asked = ui.add_enabled_ui(is_ready, button).inner.clicked();
             if let (true, Some(root)) = (is_asked, root) {
                 let (root, config) = (root.to_owned(), config.clone());
-                let work = move || zotero::sync(&root, &config);
+                let is_mendeley = self.library == Library::Mendeley;
+                let work = move || match is_mendeley {
+                    true => mendeley::sync(&root, &config.mendeley_app),
+                    false => zotero::sync(&root, &config),
+                };
                 self.syncing = Some(background(ui.ctx(), work));
             }
+            let file = match self.library {
+                Library::Mendeley => mendeley::MIRROR,
+                _ => zotero::MIRROR,
+            };
+            let about = |text: &str| message(text, "file", file);
             let status = match &self.synced {
                 _ if self.syncing.is_some() => {
                     ui.spinner();
                     tr("Copying the library…").into()
                 }
                 None if root.is_none() => tr("Open a project folder first.").into(),
-                None => tr("Copies the whole library to zotero.bib, in the project.").into(),
-                Some(Ok(None)) => tr("zotero.bib is up to date.").into(),
+                None => about(tr("Copies the whole library to {file}, in the project.")),
+                Some(Ok(None)) => about(tr("{file} is up to date.")),
                 Some(Ok(Some(count))) => {
-                    let text = tr("zotero.bib has the {count} items of the library.");
-                    message(text, "count", &count.to_string())
+                    let text = about(tr("{file} has the {count} items of the library."));
+                    message(&text, "count", &count.to_string())
                 }
                 Some(Err(reason)) => {
                     let color = ui.visuals().error_fg_color;
@@ -90,6 +103,70 @@ impl References {
             };
             ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
         });
+    }
+}
+
+impl References {
+    /// The application of the person, its secret, and the button that asks for permission.
+    /// Whether there is an account.
+    fn mendeley_account(&mut self, ui: &mut egui::Ui, config: &mut Config) -> bool {
+        let is_connected = match vault::state(mendeley::PERMISSION) {
+            State::Unknown => {
+                vault::later(ui.ctx(), mendeley::PERMISSION, None);
+                false
+            }
+            state => matches!(state, State::InVault | State::InMemory),
+        };
+        if is_connected {
+            ui.horizontal(|ui| {
+                ui.weak(tr("Mendeley account connected."));
+                if widgets::tool_text(ui, config, "Disconnect").clicked() {
+                    vault::later(ui.ctx(), mendeley::PERMISSION, Some(String::new()));
+                    mendeley::forget();
+                }
+            });
+            return true;
+        }
+        let text = tr(
+            "Mendeley only answers registered applications. Register one, free, with this redirect URL, and enter its ID and secret:",
+        );
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+        ui.horizontal_wrapped(|ui| {
+            ui.monospace(mendeley::RETURN);
+            if widgets::tool_text(ui, config, "Copy").clicked() {
+                ui.ctx().copy_text(mendeley::RETURN.into());
+            }
+            if widgets::tool_text(ui, config, "Register an application").clicked() {
+                let page = "https://dev.mendeley.com/myapps.html";
+                ui.ctx().open_url(egui::OpenUrl::new_tab(page));
+            }
+        });
+        let app = widgets::field(ui, &mut config.mendeley_app);
+        let app = app.hint_text(tr("Application ID"));
+        ui.add(app.desired_width(f32::INFINITY));
+        ui.label(tr("Secret"));
+        key_field::show(ui, config, mendeley::APP_SECRET);
+        ui.horizontal(|ui| {
+            let has_secret = matches!(
+                vault::state(mendeley::APP_SECRET),
+                State::InVault | State::InMemory
+            );
+            let is_ready =
+                has_secret && !config.mendeley_app.trim().is_empty() && self.connecting.is_none();
+            let button = |ui: &mut egui::Ui| widgets::primary(ui, config, "Connect");
+            if ui.add_enabled_ui(is_ready, button).inner.clicked() {
+                let (app, ctx) = (config.mendeley_app.clone(), ui.ctx().clone());
+                self.connecting = Some(background(ui.ctx(), move || {
+                    let open = |page| ctx.open_url(egui::OpenUrl::new_tab(page));
+                    mendeley::connect(&app, open)
+                }));
+            }
+            if self.connecting.is_some() {
+                ui.spinner();
+                ui.weak(tr("Waiting for the browser"));
+            }
+        });
+        false
     }
 }
 
@@ -107,6 +184,10 @@ impl Panel for References {
                 return Some(Answer::Reread);
             }
         }
+        if let Some(answer) = self.connecting.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.connecting = None;
+            self.found = answer.map(|()| Vec::new());
+        }
         if self.library == Library::Project {
             let words = fold(&self.query);
             let is_match = |entry: &&Entry| {
@@ -121,11 +202,12 @@ impl Panel for References {
 
         let config = desk.config.clone();
         let modal = modal_shell(ctx, &config, "references", tr("References"), |ui| {
-            const LIBRARIES: [(Library, &str); 4] = [
+            const LIBRARIES: [(Library, &str); 5] = [
                 (Library::Project, "Project"),
                 (Library::Crossref, "Crossref"),
                 (Library::Arxiv, "arXiv"),
                 (Library::Zotero, "Zotero"),
+                (Library::Mendeley, "Mendeley"),
             ];
             let names = LIBRARIES.map(|(_, name)| (name, ""));
             let now = LIBRARIES.iter().position(|(l, _)| *l == self.library);
@@ -139,6 +221,7 @@ impl Panel for References {
                 self.library = LIBRARIES[i].0;
                 self.found = Ok(Vec::new());
                 self.selected = None;
+                self.synced = None;
                 ask = i > 0 && !self.query.trim().is_empty();
             }
             let is_online = self.library != Library::Project;
@@ -150,15 +233,22 @@ impl Panel for References {
             let field = widgets::field(ui, &mut self.query)
                 .hint_text(tr(hint))
                 .desired_width(f32::INFINITY);
-            ui.add(field).request_focus();
+            let field = ui.add(field);
+            // The fields of an account below may have it.
+            if ui.memory(|memory| memory.focused().is_none()) {
+                field.request_focus();
+            }
             if self.library == Library::Zotero {
                 ui.collapsing(tr("zotero.org account"), |ui| {
                     ui.weak(tr("Leave empty to use the Zotero open on this computer."));
                     let user = widgets::field(ui, &mut desk.config.zotero_user);
                     ui.add(user.hint_text(tr("User number")));
                     ui.label(&desk.strings.ai_api_key);
-                    super::super::key_field::show(ui, desk.config, crate::vault::ZOTERO);
+                    key_field::show(ui, desk.config, vault::ZOTERO);
                 });
+                self.sync_row(ui, desk.config, desk.root);
+            }
+            if self.library == Library::Mendeley && self.mendeley_account(ui, desk.config) {
                 self.sync_row(ui, desk.config, desk.root);
             }
             egui::ScrollArea::vertical()

@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     bibtex,
     editor::keymap::Tool,
-    integrations::{background, references::add_to, zotero},
+    integrations::{background, mendeley, references::add_to, zotero},
     latex::{enclosing, has_package, package_position},
     names::Names,
     preview::math::MathCache,
@@ -221,7 +221,9 @@ impl Texterm {
                 root: self.project.project_root.as_deref(),
             },
         );
-        if config.zotero_user != self.config.zotero_user {
+        if (&config.zotero_user, &config.mendeley_app)
+            != (&self.config.zotero_user, &self.config.mendeley_app)
+        {
             self.persist(config, ctx);
         }
         let Some(answer) = answer else { return };
@@ -390,8 +392,11 @@ impl Texterm {
     }
 }
 
-/// Se uma referência nova pode entrar neste arquivo: o espelho do Zotero é
-/// refeito inteiro a cada sincronização e a perderia.
+/// Whether a new reference may enter this file: the copy of a library is made again whole
+/// on each sync and would lose it.
 fn takes_references(path: &Path) -> bool {
-    bibliography(path) && !path.ends_with(zotero::MIRROR)
+    let is_copy = [zotero::MIRROR, mendeley::MIRROR]
+        .iter()
+        .any(|name| path.ends_with(name));
+    bibliography(path) && !is_copy
 }

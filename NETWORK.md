@@ -19,6 +19,7 @@ Three things keep this true:
 | --- | --- | --- | --- |
 | Reference search | On a search in **Insert > References** | `api.crossref.org`, `export.arxiv.org`, `doi.org` | The words of the search, the name and version of texterm |
 | Reference search, Zotero | On a search or a sync | `127.0.0.1:23119`; with a key, `api.zotero.org` | The search, your user number and your key |
+| Reference search, Mendeley | On connecting an account, a search or a copy | `api.mendeley.com`, with an application you register at `dev.mendeley.com`; its consent page opens in the browser | The ID and the secret of your application, and the permission you gave. The library comes whole and the search happens here |
 | Spell check | On **Download**, or with `texterm --install-dictionary` | `raw.githubusercontent.com/wooorm/dictionaries` | The language |
 | AI assistant (off by default) | On a message, on a refresh of the models and, if you turn it on, when typing pauses | The address you set; from the start `localhost:11434` (Ollama). Shortcuts fill in `api.openai.com`, `generativelanguage.googleapis.com` or `openrouter.ai` | The conversation, the files you attach, the text around the cursor if allowed, and your key in the header |
 | Git | On fetch, pull and push | The remote of the repository | What `git` sends |
