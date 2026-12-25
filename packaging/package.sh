@@ -33,8 +33,11 @@ else
     cp "$pdfium" "$dist/licenses/PDFium.txt"
 fi
 
+[ "$system" != linux ] || cp packaging/linux/* "$dist/"
+# O instalador e o zip guardam a data de cada arquivo.
+find "$work" -exec touch -d "@$when" {} +
+
 if [ "$system" = linux ]; then
-    cp packaging/linux/* "$dist/"
     tar --sort=name --mtime="@$when" --owner=0 --group=0 --numeric-owner \
         -C "$work" -c "$name" | gzip -n -9 >"$out/$name.tar.gz"
 else
@@ -48,7 +51,6 @@ else
         "-DDIST=$(path "$dist")" "-DLOGO=$(path "$PWD/assets/logo")" \
         "-DHERE=$(path "$PWD/packaging/windows")" \
         "-DOUT=$(path "$out/$name-setup.exe")" packaging/windows/installer.nsi
-    find "$work" -exec touch -d "@$when" {} +
     rm -f "$out/$name.zip"
     if command -v zip >/dev/null; then
         (cd "$work" && find "$name" -type f | LC_ALL=C sort | TZ=UTC zip -qX9 "$out/$name.zip" -@)
