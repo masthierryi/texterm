@@ -487,7 +487,6 @@ impl Collaboration {
                     });
                     Footer {
                         cancel: "Cancel",
-                        esc: true,
                         primary: "Copy and host",
                         blocked: report.blocked,
                         ..Default::default()

@@ -204,10 +204,10 @@ impl Texterm {
             ui.weak(tr(help));
             ui.add_space(8.);
             let field = ui.add(ui::widgets::field(ui, &mut extraction.name));
-            if ctx.memory(|m| m.focused().is_none()) {
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if !enter && ctx.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if !extraction.error.is_empty() {
                 let color = crate::theme::palette(&self.config).error;
                 ui.colored_label(color, &extraction.error);
@@ -215,8 +215,6 @@ impl Texterm {
             Footer {
                 cancel: &self.strings.cancel,
                 primary: "Create file",
-                enter: true,
-                esc: true,
                 ..Default::default()
             }
             .modal_footer(ui, &self.config)

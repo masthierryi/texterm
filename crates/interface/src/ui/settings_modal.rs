@@ -713,7 +713,7 @@ fn collaboration(
 ) {
     use crate::{collab::tailscale::Status, config::CollabBindMode};
     let p = c.clone();
-    card(ui, &p, "Online session · host & security", |ui| {
+    card(ui, &p, "Session", |ui| {
         row(ui, "Display name", |ui| {
             ui.add(
                 super::widgets::field(ui, &mut c.display_name)
@@ -725,24 +725,30 @@ fn collaboration(
         ui.add_enabled_ui(!state.running(), |ui| {
             pick(
                 ui,
-                "Bind mode",
+                "Network",
                 &mut c.collab_bind_mode,
                 &[
-                    (CollabBindMode::Localhost, "Localhost"),
+                    (CollabBindMode::Localhost, "This computer"),
                     (CollabBindMode::Tailscale, "Tailscale"),
                     (CollabBindMode::Direct, "Direct"),
                 ],
             );
-            if c.collab_bind_mode == CollabBindMode::Tailscale {
-                let hint = "ana@ufmg.br, *@ime.usp.br";
-                text_row(ui, "Only these accounts", &mut c.collab_logins, hint);
-            }
-            if c.collab_bind_mode == CollabBindMode::Direct {
-                text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
-                if query(ui).is_empty() {
-                    let text = "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists.";
-                    ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+            let who = match c.collab_bind_mode {
+                CollabBindMode::Localhost => {
+                    "Only programs on this computer can join. To invite other people, choose Direct or Tailscale."
                 }
+                CollabBindMode::Tailscale => {
+                    let hint = "ana@ufmg.br, *@ime.usp.br";
+                    text_row(ui, "Only these accounts", &mut c.collab_logins, hint);
+                    "Only devices of your Tailscale network can join, and Tailscale encrypts the traffic."
+                }
+                CollabBindMode::Direct => {
+                    text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
+                    "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists."
+                }
+            };
+            if query(ui).is_empty() {
+                ui.add(egui::Label::new(egui::RichText::new(tr(who)).weak()).wrap());
             }
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
@@ -757,16 +763,16 @@ fn collaboration(
             if !valid_port(ui.ctx(), c) && visible(ui, "Port") {
                 ui.colored_label(ui.visuals().error_fg_color, PORT_ERROR);
             }
-            toggle(ui, "Host compile", &mut c.collab_host_compile);
+            toggle(ui, "Compile for the guests", &mut c.collab_host_compile);
         });
-        if visible(ui, "Start Server invite security and host compile") {
+        if c.collab_host_compile && visible(ui, "Compile for the guests") {
             super::dialogs::modal_callout(ui, c, true, |ui| {
                 ui.label(tr(super::dialogs::HOST_WARNING));
-                ui.label(tr(
-                    "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
-                ));
-                ui.label(tr("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation runs TeX on files that others can edit."));
             });
+        }
+        if query(ui).is_empty() {
+            let what = "Guests receive the text, the bibliography, the styles and the figures of the project. Settings, recipes and the Git history are never shared.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(what)).weak()).wrap());
         }
         if let Some(error) = state.error
             && query(ui).is_empty()
@@ -775,14 +781,20 @@ fn collaboration(
         }
         if state.guest() {
             if query(ui).is_empty() {
-                ui.weak(tr("Joined as guest. Use Tools → Exit Session to leave."));
+                ui.weak(tr(
+                    "You are a guest of this session. Tools > Exit Session leaves it.",
+                ));
             }
         } else if state.running() {
             if let Some(invite) = state.invite() {
                 if query(ui).is_empty() {
-                    ui.weak(tr("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server."));
+                    ui.weak(tr("The session is open and the invite was copied. The session writes the files: Save sends the text to it."));
                 }
-                match buttons(ui, c, &["Copy Invite Link", "Stop Server", "Rotate Token"]) {
+                match buttons(
+                    ui,
+                    c,
+                    &["Copy Invite Link", "End session", "Replace the invite"],
+                ) {
                     Some(0) => ui.ctx().copy_text(invite.to_owned()),
                     Some(1) => state.request_end(),
                     Some(2) => state.rotate(),
@@ -790,9 +802,9 @@ fn collaboration(
                 }
             } else {
                 if query(ui).is_empty() {
-                    ui.label(tr("Connecting as Host…"));
+                    ui.label(tr("Starting the session…"));
                 }
-                if buttons(ui, c, &["Stop Server"]).is_some() {
+                if buttons(ui, c, &["End session"]).is_some() {
                     state.request_end();
                 }
             }
@@ -804,7 +816,7 @@ fn collaboration(
             }
         } else if ui
             .add_enabled_ui(valid_port(ui.ctx(), c), |ui| {
-                buttons(ui, c, &["Start Server"])
+                buttons(ui, c, &["Start session"])
             })
             .inner
             .is_some()
@@ -812,7 +824,7 @@ fn collaboration(
             *result = Some(SettingsAction::StartServer);
         }
     });
-    card(ui, &p, "Cloud & folder safety", |ui| {
+    card(ui, &p, "Project in a cloud folder", |ui| {
         if visible(
             ui,
             "Use isolated copy cloud folder safety OneDrive Dropbox Google Drive iCloud target",
@@ -820,13 +832,10 @@ fn collaboration(
             hover_row(ui, |ui| state.copy_setup(ui, c));
         }
     });
+    if c.collab_bind_mode != CollabBindMode::Tailscale && query(ui).is_empty() {
+        return;
+    }
     card(ui, &p, "Tailscale setup", |ui| {
-        if c.collab_bind_mode == CollabBindMode::Localhost && query(ui).is_empty() {
-            ui.weak(tr(
-                "Optional. Choose Tailscale as the bind mode to set up remote sharing.",
-            ));
-            return;
-        }
         if visible(ui, "Tailscale sharing") {
             ui.weak(tr(
                 "Install Tailscale and join the same tailnet as your invitees.",
@@ -2092,7 +2101,6 @@ pub fn show(
 ) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
-    let available_rect = ctx.content_rect();
     let p = theme::palette(c);
     let style = super::styles::active(c);
     let has_shell = style.has_shell();
@@ -2102,7 +2110,7 @@ pub fn show(
         // The column of the tabs goes to the edge of the window.
         frame.inner_margin = egui::Margin::ZERO;
     }
-    let room = available_rect.size() - frame.total_margin().sum() - egui::vec2(32., 32.);
+    let room = super::window_controls::free(ctx, c) - frame.total_margin().sum();
     let size = room.min(if has_shell {
         egui::vec2(920., (room.y * 0.8).max(720.))
     } else {

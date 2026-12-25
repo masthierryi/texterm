@@ -50,8 +50,6 @@ pub fn show(
             danger: &s.overwrite,
             cancel: &s.cancel_image,
             primary: &s.new_image_name,
-            enter: true,
-            esc: true,
             ..Default::default()
         }
         .modal_footer(ui, config);

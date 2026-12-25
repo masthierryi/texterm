@@ -13,7 +13,7 @@ use crate::{
     theme,
     ui::{
         finder::{plain, score},
-        styles, widgets,
+        shell, styles, widgets,
     },
 };
 use egui::{Color32, Id, Key, Modifiers, RichText, Ui, vec2};
@@ -129,9 +129,7 @@ impl Chat {
                     let people = places.names.len() + 1;
                     ui.weak(tr("{} online").replace("{}", &people.to_string()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = widgets::tool_text(ui, c, style.symbol("×", "x"))
-                            .on_hover_text(tr("Close (Esc)"));
-                        if close.clicked() {
+                        if shell::head_button(ui, c, "close", "Close", false).clicked() {
                             self.open = false;
                         }
                     });
@@ -243,6 +241,7 @@ impl Chat {
             let field = egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .desired_rows(rows)
+                .margin(vec2(8., 6.))
                 .hint_text(tr("Message to all participants"))
                 .desired_width(ui.available_width() - send - 8.);
             ui.add(field);

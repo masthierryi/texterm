@@ -390,7 +390,6 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
         cancel: "Cancel",
         primary: if review.commit_only { "Commit" } else { "Sync" },
         blocked: !enabled,
-        enter: !clean,
         ..Default::default()
     }
     .modal_footer(ui, c)
@@ -495,6 +494,7 @@ pub fn show(
     let busy = git.busy() || git.refresh || job.is_some();
     let style = super::styles::active(c);
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let free = super::window_controls::free(ctx, c).y - 24.;
     let modal = help_modals::modal("source_control".into())
         .frame(super::styles::active(c).modal_frame(&ctx.global_style(), p))
         .show(ctx, |ui| {
@@ -507,7 +507,7 @@ pub fn show(
             // A window remembers its previous size. Does the arithmetic again on
             // resizing, so that the scrolling does not inherit the old and smaller
             // height.
-            ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
+            ui.set_height(free.clamp(140., 760.));
             super::dialogs::modal_head(ui, c, "Git Panel", |ui| {
                 ui.add_enabled_ui(!busy, |ui| {
                     let again = super::shell::head_button(ui, c, "restart", "Refresh", false);
@@ -524,7 +524,7 @@ pub fn show(
                     c.git_mode == GitMode::Simple,
                 ))
                 .auto_shrink([false, false])
-                .max_height((ctx.content_rect().height() - 110.).clamp(100., 720.))
+                .max_height((free - 40.).clamp(100., 720.))
                 .show(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     if !git.session_files.is_empty() {

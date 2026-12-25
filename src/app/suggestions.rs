@@ -86,7 +86,6 @@ impl Texterm {
                 cancel: &self.strings.cancel,
                 primary: "Suggest",
                 blocked: writing.after == writing.before,
-                esc: true,
                 ..Default::default()
             }
             .modal_footer(ui, &self.config)
@@ -184,7 +183,6 @@ impl Texterm {
                 });
             Footer {
                 cancel: "Close",
-                esc: true,
                 ..Default::default()
             }
             .modal_footer(ui, c)

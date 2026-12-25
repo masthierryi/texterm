@@ -100,7 +100,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
             ),
             ("Copy Invite Link", ToolAction::CopyInvite),
             ("Session chat", ToolAction::Chat),
-            ("Stop Server", ToolAction::Stop),
+            ("End session", ToolAction::Stop),
         ]
     } else {
         &[
@@ -493,7 +493,7 @@ fn collab_menu_order_and_session_items() {
             "Host / Collaboration Settings",
             "Copy Invite Link",
             "Session chat",
-            "Stop Server"
+            "End session"
         ]
     );
     assert_eq!(labels(true, true), ["Session chat", "Exit Session"]);

@@ -8,15 +8,15 @@ use crate::i18n::tr;
 use crate::{config::Config, theme};
 use egui::{Context, Id, Ui};
 
-pub const HOST_WARNING: &str =
-    "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
+pub const HOST_WARNING: &str = "A build runs the documents of the guests as your user. This is not a sandbox: allow only people you trust.";
 
+/// The invite, hidden until asked for. Gives back the field and the button that shows it.
 pub fn invite_field(
     ui: &mut Ui,
     c: &Config,
     text: &mut String,
     visible: &mut bool,
-) -> egui::Response {
+) -> [egui::Response; 2] {
     ui.horizontal_top(|ui| {
         let width = ui.available_width()
             - widgets::visibility_width(ui, c, *visible)
@@ -28,7 +28,7 @@ pub fn invite_field(
         };
         let field = ui.add(
             input
-                .id_salt("join_invite")
+                .id(Id::new("join_invite"))
                 .hint_text(tr("Paste texterm:// invite..."))
                 .char_limit(512)
                 .desired_width(width.max(1.)),
@@ -42,7 +42,7 @@ pub fn invite_field(
             *visible = !*visible;
             field.request_focus();
         }
-        button
+        [field, button]
     })
     .inner
 }
@@ -73,7 +73,9 @@ fn invite_visibility_keeps_unicode_text() {
             }
             let mut output = ctx.run_ui(input, |ui| {
                 ui.set_width(440.);
-                pos = invite_field(ui, &c, &mut text, &mut visible).rect.center();
+                pos = invite_field(ui, &c, &mut text, &mut visible)[1]
+                    .rect
+                    .center();
             });
             output.textures_delta.clear();
             assert_eq!(visible, (2..5).contains(&step), "{style} step {step}");
@@ -335,7 +337,6 @@ pub fn confirm_discard(
         Footer {
             danger,
             cancel,
-            esc: true,
             ..Default::default()
         }
         .modal_footer(ui, c)
@@ -355,10 +356,6 @@ pub struct Footer<'a> {
     pub danger: &'a str,
     pub cancel: &'a str,
     pub primary: &'a str,
-    #[allow(dead_code)]
-    pub enter: bool,
-    #[allow(dead_code)]
-    pub esc: bool,
     pub blocked: bool,
 }
 #[derive(PartialEq, Clone, Copy)]

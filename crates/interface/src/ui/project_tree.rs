@@ -839,7 +839,6 @@ impl Tree {
                 let action = Footer {
                     danger: &s.delete,
                     cancel: &s.cancel,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, c);
@@ -879,8 +878,6 @@ impl Tree {
                 let action = Footer {
                     primary: title,
                     cancel: &s.cancel,
-                    enter: true,
-                    esc: true,
                     blocked: name.trim().is_empty(),
                     ..Default::default()
                 }

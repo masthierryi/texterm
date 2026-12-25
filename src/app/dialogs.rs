@@ -350,7 +350,6 @@ impl Texterm {
                     danger: "Stop & Switch",
                     cancel: "Cancel",
                     primary: "Stop, Sync & Switch",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -398,7 +397,6 @@ impl Texterm {
                 Footer {
                     cancel: "Deny",
                     primary: "Allow",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -447,6 +445,7 @@ impl Texterm {
             "session-dialog",
             "Join Hosted Project",
             |ui| {
+                let mut enter = false;
                 if let Some(error) = c.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
@@ -461,31 +460,25 @@ impl Texterm {
                         "Display name · {}",
                         c.name
                     )));
-                    modal_callout(ui, &self.config, true, |ui| {
-                        ui.label(tr(
-                            "Paste a private texterm:// invite. Use a trusted network.",
-                        ));
-                        ui.label(tr("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged."));
-                    });
-                    ui::dialogs::invite_field(
+                    ui.weak(tr("Paste the invite you received. The files come to a temporary folder, apart from your own projects."));
+                    let [field, _] = ui::dialogs::invite_field(
                         ui,
                         &self.config,
                         &mut c.invite_input,
                         &mut self.invite_visible,
                     );
+                    enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if !enter && ui.memory(|m| m.focused().is_none()) {
+                        field.request_focus();
+                    }
                 }
                 let choice = Footer {
                     cancel: "Close",
-                    esc: true,
-                    primary: if c.joining() {
-                        ""
-                    } else {
-                        "Join in temporary folder"
-                    },
+                    primary: if c.joining() { "" } else { "Join" },
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config);
-                if choice == Some(Choice::Primary) && c.begin_join().is_err() {
+                if (enter || choice == Some(Choice::Primary)) && c.begin_join().is_err() {
                     c.error = Some("Invalid collaboration invite.");
                 }
                 choice == Some(Choice::Cancel)
@@ -728,7 +721,6 @@ impl Texterm {
                     });
                 Footer {
                     cancel: &self.strings.close,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -828,7 +820,6 @@ impl Texterm {
                 });
                 Footer {
                     cancel: &self.strings.close,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -887,7 +878,6 @@ impl Texterm {
                     danger: &self.strings.discard,
                     cancel: &self.strings.cancel,
                     primary: &self.strings.save,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -977,8 +967,6 @@ impl Texterm {
             Footer {
                 cancel: &self.strings.cancel,
                 primary: &self.strings.save,
-                enter: true,
-                esc: true,
                 ..Default::default()
             }
             .modal_footer(ui, &self.config)
@@ -1084,7 +1072,6 @@ impl Texterm {
                 }
                 let footer = Footer {
                     cancel: "Decide later",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config);

@@ -966,9 +966,8 @@ impl Panel for Table {
         let width = (screen.x - 60.).min(1120.);
         // The code stays beside the grid where both fit.
         let is_wide = width >= 900.;
-        // The buttons of the main window stay free: the space on top is kept below too.
-        let free = 2. * window_controls::height(&config);
-        let height = (screen.y - free - self.around).clamp(120., 440.);
+        let free = window_controls::free(ctx, &config).y;
+        let height = (free - self.around).clamp(120., 440.);
         let (mut failed, mut used) = (None, height);
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
             ui.horizontal_wrapped(|ui| {

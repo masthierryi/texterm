@@ -84,7 +84,6 @@ impl Texterm {
                 Footer {
                     danger: "Discard",
                     cancel: "Keep editing",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)

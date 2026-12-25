@@ -43,6 +43,11 @@ pub fn height(c: &Config) -> f32 {
     size(c).y
 }
 
+/// The most a window in the middle of this one takes, with the controls still free.
+pub fn free(ctx: &Context, c: &Config) -> egui::Vec2 {
+    ctx.content_rect().size() - vec2(32., 2. * height(c))
+}
+
 /// How much of the right of `rect`, a row of buttons, lies under the controls. They show
 /// up under the pointer even when nothing is there, so no button may stay below them.
 pub fn overlap(ctx: &Context, rect: Rect, c: &Config) -> f32 {
