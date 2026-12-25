@@ -80,6 +80,7 @@ libc.workspace = true
 winresource = "0.1"
 
 [dev-dependencies]
+serde_json.workspace = true
 texterm-interface = { path = "crates/interface", features = ["testing"] }
 
 # Keep line numbers in backtraces, skip the debugger-only data.

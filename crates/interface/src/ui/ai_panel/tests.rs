@@ -177,22 +177,6 @@ fn stop_stream_restores_draft_and_rejects_late_answer() {
 }
 
 #[test]
-fn insert_normalizes_both_line_endings_as_one_undo_step() {
-    for eol in ["\r\n", "\n"] {
-        let original = format!("ç ã é 🙂{eol}fim");
-        let mut b = DocumentBuffer::new(None, BufferKind::Document, &original);
-        b.move_to(7, false);
-        Edit::Insert("é\r\n🙂\n".into()).apply(&mut b);
-        assert_eq!(
-            b.rope().to_string(),
-            format!("ç ã é 🙂é{eol}🙂{eol}{eol}fim")
-        );
-        b.undo();
-        assert_eq!(b.rope().to_string(), original);
-    }
-}
-
-#[test]
 fn remove_context_files_preserves_other_mentions_and_unicode() {
     let mut prompt = "ç ã é 🙂 @\"texto ã.tex\" @a.tex, @b.tex".to_owned();
     ai::detach(&mut prompt, "texto ã.tex");
@@ -210,7 +194,14 @@ fn picked_file_attaches_once_without_persisting_body() {
     user.files.push(file.into());
     let saved = serde_json::to_string(&user).unwrap();
     let mut request = user.clone();
-    ai::attach(Some(folder.path()), &mut request, &Strings::default()).unwrap();
+    let format = crate::format::Format::Latex;
+    ai::attach(
+        Some(folder.path()),
+        &mut request,
+        &Strings::default(),
+        format,
+    )
+    .unwrap();
     assert_eq!(request.content, format!("explain\n\n@{file}\nprivate text"));
     assert!(!saved.contains("private text"));
     assert_eq!(

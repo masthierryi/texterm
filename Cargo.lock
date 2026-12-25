@@ -4018,6 +4018,7 @@ dependencies = [
  "libc",
  "raw-window-handle",
  "ropey",
+ "serde_json",
  "tempfile",
  "texterm-interface",
  "toml",

@@ -15,7 +15,7 @@ use crate::{
     editor::buffer::{BufferKind, DocumentBuffer},
     i18n::{Strings, message},
     integrations::{
-        ai::{self, Message},
+        ai::{self, Excerpt, Message},
         background,
     },
     project::Project,
@@ -197,6 +197,7 @@ struct Draft {
     estimate: AttachmentEstimate,
     pending: Option<Pending>,
     include_context: Option<bool>,
+    excerpt: Option<Excerpt>,
     confirm_clear: bool,
 }
 struct Tab {
@@ -254,25 +255,18 @@ impl Default for Panel {
     }
 }
 
+/// What an answer suggests. Nothing here writes: the program shows it beside the text.
+#[derive(Debug, PartialEq)]
 pub enum Edit {
+    /// At the cursor.
     Insert(String),
+    /// In place of the selection.
     Replace(String),
-}
-
-impl Edit {
-    pub fn apply(self, buffer: &mut DocumentBuffer) {
-        if buffer.kind != BufferKind::Document {
-            return;
-        }
-        match self {
-            Self::Insert(text) => buffer.replace(buffer.cursor..buffer.cursor, &text),
-            Self::Replace(text) => buffer.replace(buffer.selected(), &text),
-        }
-    }
+    /// In place of the lines the question was about.
+    Correct(Excerpt, String),
 }
 
 impl Panel {
-    #[cfg(any(test, feature = "testing"))]
     pub fn draft(&self) -> &str {
         &self.tabs[self.active].draft.prompt
     }
@@ -373,6 +367,30 @@ impl Panel {
             tab.history.model = model.into();
             tab.save(self.dir.as_deref(), s);
         }
+    }
+
+    /// A question of its own, in a new conversation, about some lines of the document.
+    pub fn ask(
+        &mut self,
+        ctx: &egui::Context,
+        c: &Config,
+        s: &Strings,
+        p: &Project,
+        b: &DocumentBuffer,
+        (question, excerpt): (String, Excerpt),
+    ) {
+        if self.tabs.is_empty() || self.root != p.project_root {
+            self.load(c, s, p.project_root.as_deref());
+        }
+        let is_used = |tab: &Tab| !tab.history.messages.is_empty() || tab.draft.pending.is_some();
+        if is_used(&self.tabs[self.active]) || !self.draft().is_empty() {
+            self.new_tab(c, s);
+        }
+        self.open = true;
+        let tab = &mut self.tabs[self.active];
+        tab.draft.prompt = question;
+        tab.draft.excerpt = Some(excerpt);
+        tab.send(ctx, c, s, b, p.project_root.clone(), None);
     }
 
     pub fn poll(&mut self, s: &Strings) {
@@ -831,10 +849,22 @@ fn user_card(ui: &mut Ui, c: &Config, s: &Strings, m: &Message) -> Option<Chip> 
         dialogs::card(ui, c).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical(|ui| {
+                if let Some(excerpt) = &m.excerpt {
+                    let name = excerpt
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let lines = format!("{name} · {}–{}", excerpt.line, excerpt.last_line());
+                    ui.weak(lines).on_hover_text(&excerpt.text);
+                }
                 remove = chips(
                     ui,
                     c,
-                    ai::attachments(&m.content, &m.files),
+                    match m.excerpt {
+                        None => ai::attachments(&m.content, &m.files),
+                        Some(_) => vec![],
+                    },
                     m.context.as_deref(),
                     false,
                 );
@@ -848,11 +878,21 @@ fn user_card(ui: &mut Ui, c: &Config, s: &Strings, m: &Message) -> Option<Chip> 
     remove
 }
 
+/// Where the code of an answer may go.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    /// The answer did not end: its code may be cut in the middle.
+    Nowhere,
+    Cursor,
+    Lines(&'a Excerpt),
+}
+
 fn answer_body(
     ui: &mut Ui,
     c: &Config,
     s: &Strings,
     b: &DocumentBuffer,
+    target: Target,
     text: &str,
 ) -> Option<Edit> {
     let palette = theme::palette(c);
@@ -874,32 +914,32 @@ fn answer_body(
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
                         ui.weak(lang);
-                        if ui
-                            .add_enabled_ui(
-                                b.kind == BufferKind::Document && !code.is_empty(),
-                                |ui| {
-                                    widgets::tinted_choice_button(
-                                        ui,
-                                        c,
-                                        &s.ai_insert,
-                                        false,
-                                        Some(palette.accent),
-                                    )
-                                },
-                            )
-                            .inner
-                            .clicked()
-                        {
-                            edit = Some(Edit::Insert(code.into()));
+                        let action = |ui: &mut Ui, label: &str| {
+                            let accent = Some(palette.accent);
+                            let button = widgets::tinted_choice_button(ui, c, label, false, accent);
+                            let tip =
+                                tr("Opens a comparison. Nothing changes until you accept it.");
+                            button.on_hover_text(tip).clicked()
+                        };
+                        let is_document = b.kind == BufferKind::Document && !code.is_empty();
+                        match target {
+                            Target::Lines(excerpt) => {
+                                if action(ui, tr("Review correction")) {
+                                    edit = Some(Edit::Correct(excerpt.clone(), code.into()));
+                                }
+                            }
+                            Target::Cursor if is_document => {
+                                if action(ui, &s.ai_insert) {
+                                    edit = Some(Edit::Insert(code.into()));
+                                }
+                                if !b.selected().is_empty() && action(ui, &s.replace) {
+                                    edit = Some(Edit::Replace(code.into()));
+                                }
+                            }
+                            Target::Cursor | Target::Nowhere => {}
                         }
                         if widgets::tool_text(ui, c, &s.tree_copy).clicked() {
                             ui.ctx().copy_text(code.into());
-                        }
-                        if b.kind == BufferKind::Document
-                            && !b.selected().is_empty()
-                            && widgets::tool_text(ui, c, &s.replace).clicked()
-                        {
-                            edit = Some(Edit::Replace(code.into()));
                         }
                     });
                     widgets::divider(ui);
@@ -999,7 +1039,10 @@ fn transcript(
                     retry = Some(i);
                 }
             });
-            edit = answer_body(ui, c, s, b, &m.content).or(edit);
+            let asked = i.checked_sub(1).map(|i| &tab.history.messages[i]);
+            let excerpt = asked.and_then(|asked| asked.excerpt.as_ref());
+            let target = excerpt.map_or(Target::Cursor, Target::Lines);
+            edit = answer_body(ui, c, s, b, target, &m.content).or(edit);
         }
         ui.add_space(ui.spacing().item_spacing.y);
     }
@@ -1021,7 +1064,7 @@ fn transcript(
         if pending.partial.is_empty() {
             ui.weak(&s.ai_pending);
         } else {
-            edit = answer_body(ui, c, s, b, &pending.partial).or(edit);
+            answer_body(ui, c, s, b, Target::Nowhere, &pending.partial);
         }
     }
     for name in &tab.draft.estimate.truncated {
@@ -1104,6 +1147,7 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
                         &c,
                         &s,
                         &DocumentBuffer::new(None, BufferKind::Document, ""),
+                        Target::Cursor,
                         &messages[0].content,
                     );
                 },
@@ -1132,20 +1176,8 @@ fn insert_button_applies_fenced_code_at_unicode_cursor() {
             click(true),
             click(false),
         ])
-        .0
-        .unwrap();
-        let mut b = DocumentBuffer::new(None, BufferKind::Document, "🙂é\r\nfim");
-        b.move_to(1, true);
-        let changes = b.trace_mutations();
-        edit.apply(&mut b);
-        let (origin, revision, range, text) = changes.try_recv().unwrap();
-        assert_eq!(origin, crate::editor::buffer::MutationOrigin::LocalUser);
-        assert_eq!((revision, range, text.as_str()), (1, 1..1, "ç ã é 🙂\n"));
-        assert_eq!(b.rope().to_string(), "🙂ç ã é 🙂\r\né\r\nfim");
-        b.move_to(1, true);
-        Edit::Replace("🙂\né".into()).apply(&mut b);
-        assert_eq!(changes.try_recv().unwrap().2, 1..9);
-        assert_eq!(b.rope().to_string(), "🙂🙂\r\néé\r\nfim");
+        .0;
+        assert_eq!(edit, Some(Edit::Insert("ç ã é 🙂\n".into())));
     }
 }
 

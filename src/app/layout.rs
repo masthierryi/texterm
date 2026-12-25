@@ -415,12 +415,7 @@ impl Texterm {
             self.persist(config, ctx);
         }
         if let Some(edit) = edit {
-            self.cancel_figure();
-            self.completion = None;
-            self.tabstops = None;
-            edit.apply(&mut self.buffers[self.active]);
-            self.focus_editor = true;
-            self.reveal_cursor = true;
+            self.propose(edit);
         }
     }
 
@@ -490,6 +485,7 @@ impl Texterm {
         match jump {
             Some(ui::problems_panel::Pick::Go(problem)) => self.go_to_problem(&problem, ctx),
             Some(ui::problems_panel::Pick::Package(package)) => self.require_package(package),
+            Some(ui::problems_panel::Pick::Explain(problem)) => self.explain_problem(&problem, ctx),
             None => {}
         }
     }

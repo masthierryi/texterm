@@ -30,6 +30,8 @@ pub enum Pick {
     Go(Diagnostic),
     /// To load the package it needs.
     Package(&'static str),
+    /// To ask the AI about it.
+    Explain(Diagnostic),
 }
 
 pub fn panel(
@@ -199,30 +201,38 @@ fn row(
     let mut right = rect.right() - 8. - place.size().x;
     let at = pos2(right, middle - place.size().y / 2.);
     ui.painter().galley(at, place, p.muted);
-    if let Some(package) = d.package {
+    let explain = tr("Explain with AI");
+    let can_explain = c.has(crate::modules::Module::Ai) && d.path.is_some();
+    let package = d.package.map(|package| {
         let label = tr("Add {package}").replace("{package}", package);
-        let text = cut(label, p.hot, size.x * 0.3);
+        let tip = format!("\\usepackage{{{package}}}");
+        (label, tip, Pick::Package(package))
+    });
+    // For an error it is in sight; for the rest, in the menu.
+    let question = (can_explain && !d.warning).then(|| {
+        let tip = tr("Sends this message and the lines around it to the address in the settings.");
+        (explain.to_owned(), tip.to_owned(), Pick::Explain(d.clone()))
+    });
+    for (label, tip, picked) in question.into_iter().chain(package) {
+        let text = cut(label.clone(), p.hot, size.x * 0.3);
         right -= text.size().x + 20.;
         let place = egui::Rect::from_min_size(
             pos2(right, rect.top()),
             egui::vec2(text.size().x + 12., rect.height()),
         );
-        let id = ui.id().with(("package", d.line, package));
+        let id = ui.id().with(("action", d.line, d.column, &label));
         let button = ui.interact(place, id, egui::Sense::click());
         if button.hovered() {
             let radius = super::styles::active(c).button_radius(c).min(6);
-            ui.painter().rect_filled(
-                place.shrink2(egui::vec2(0., 2.)),
-                radius,
-                p.hot.gamma_multiply(0.18),
-            );
+            let place = place.shrink2(egui::vec2(0., 2.));
+            ui.painter()
+                .rect_filled(place, radius, p.hot.gamma_multiply(0.18));
         }
         let at = place.center() - text.size() / 2.;
         ui.painter().galley(at, text, p.hot);
         let button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let tip = format!("\\usepackage{{{package}}}");
         if button.on_hover_text(tip).clicked() {
-            pick = Some(Pick::Package(package));
+            pick = Some(picked);
         }
     }
     let words = crate::i18n::tr_message(&d.message);
@@ -232,7 +242,12 @@ fn row(
     let full = d.formatted(s, base);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &full));
     response.context_menu(|ui| {
-        ui.set_min_width(widgets::row_width(ui, &s.tree_copy, ""));
+        let widest = if can_explain { explain } else { &s.tree_copy };
+        ui.set_min_width(widgets::row_width(ui, widest, ""));
+        if can_explain && widgets::row(ui, explain, "", None).clicked() {
+            pick = Some(Pick::Explain(d.clone()));
+            ui.close();
+        }
         if widgets::row(ui, &s.tree_copy, "", None).clicked() {
             ui.ctx().copy_text(full.clone());
             ui.close();

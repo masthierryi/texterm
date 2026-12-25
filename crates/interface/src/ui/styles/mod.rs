@@ -738,6 +738,9 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
         for f in style.text_styles.values_mut() {
             *f = egui::FontId::new(c.ui_font_size, font.clone())
         }
+        // Code keeps its columns in every style.
+        let code = egui::FontId::monospace(c.ui_font_size);
+        style.text_styles.insert(egui::TextStyle::Monospace, code);
         // O terminal tem uma letra só; a interface gráfica usa peso e tamanho.
         if let Some([title, button]) = &strong {
             let small = egui::FontId::new(c.ui_font_size * 12. / 13., font.clone());

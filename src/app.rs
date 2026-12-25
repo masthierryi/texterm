@@ -20,6 +20,7 @@ mod page_view;
 mod pdf_view;
 mod pdf_window;
 mod project_actions;
+mod proposals;
 mod rows;
 mod session;
 mod settings;

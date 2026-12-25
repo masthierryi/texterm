@@ -110,8 +110,9 @@ impl Tab {
         };
         if retry.is_none() {
             user.files.clone_from(&self.draft.files);
+            user.excerpt = self.draft.excerpt.take();
         }
-        let span = context_span(b, include);
+        let span = context_span(b, include && user.excerpt.is_none());
         user.context = span.as_ref().map(|r| context_label(b, r));
         user.truncated.clear();
         let context = span.map(|r| (b.rope().clone(), r));
@@ -127,7 +128,7 @@ impl Tab {
         self.draft.error = None;
         let answer = background(ctx, move || {
             let last = messages.last_mut().unwrap();
-            ai::attach(root.as_deref(), last, &strings)?;
+            ai::attach(root.as_deref(), last, &strings, format)?;
             if let Some((rope, range)) = context {
                 last.content
                     .push_str(&format!("\n\nOpen file, in {}:\n", format.name()));

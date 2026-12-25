@@ -136,7 +136,9 @@ impl Texterm {
             return;
         }
         let paths: Vec<_> = match view.source {
-            Source::GitSnapshot(_) | Source::History(_) | Source::Disk => vec![],
+            Source::GitSnapshot(_) | Source::History(_) | Source::Disk | Source::Proposal(_) => {
+                vec![]
+            }
             Source::Git(_) => self
                 .git
                 .as_ref()
@@ -339,6 +341,10 @@ impl Texterm {
             return;
         };
         let access = self.git_access();
+        let is_current = match &self.diffs.views[i].source {
+            Source::Proposal(base) => self.is_current(base),
+            _ => true,
+        };
         let view = &mut self.diffs.views[i];
         let blocked = match &view.source {
             Source::Git(_) => match &self.git {
@@ -373,7 +379,10 @@ impl Texterm {
                     None
                 }
             }
-            Source::GitSnapshot(_) | Source::Session | Source::Disk => None,
+            Source::Proposal(_) if !is_current => {
+                Some("The text changed. Open the suggestion again from the conversation.")
+            }
+            Source::GitSnapshot(_) | Source::Session | Source::Disk | Source::Proposal(_) => None,
         };
         let Some(action) = view.show(ui, &self.config, blocked) else {
             return;
@@ -386,7 +395,7 @@ impl Texterm {
         if matches!(action, DiffAction::Reload) {
             let name = view.document.relative_path.clone();
             match &mut view.source {
-                Source::GitSnapshot(_) | Source::Disk => {}
+                Source::GitSnapshot(_) | Source::Disk | Source::Proposal(_) => {}
                 Source::Git(_) => self.visit_git(name, Visit::Reload),
                 Source::History(review) => match review.reload(&name, &self.buffers) {
                     Ok(doc) => {
@@ -442,6 +451,8 @@ impl Texterm {
                 }
             }
             (Source::Disk, DiffAction::Apply) => self.join_with_disk(i),
+            (Source::Proposal(_), DiffAction::Apply) => self.accept_proposal(i),
+            (Source::Proposal(_), DiffAction::Abort) => self.close_diff(i),
             (Source::Session, DiffAction::Apply) => {
                 match self.collaboration.apply_session_diff(doc) {
                     Ok(()) => (),

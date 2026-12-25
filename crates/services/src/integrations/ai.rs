@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Read},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::LazyLock,
     time::Duration,
 };
@@ -52,7 +52,78 @@ pub struct Message {
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<Excerpt>,
 }
+
+/// The lines a question is about, which the answer may bring back corrected.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Excerpt {
+    pub path: PathBuf,
+    /// Of the first line, from 1.
+    pub line: usize,
+    pub text: String,
+}
+impl Excerpt {
+    /// An error is often noticed after where it is: more lines before than after.
+    pub fn around(path: PathBuf, rope: &ropey::Rope, line: usize) -> Self {
+        let first = line.saturating_sub(1 + 20).min(rope.len_lines() - 1);
+        let end = (line + 10).clamp(first + 1, rope.len_lines());
+        let lines = rope.line_to_char(first)..rope.line_to_char(end);
+        Self {
+            path,
+            line: first + 1,
+            text: rope.slice(lines).to_string(),
+        }
+    }
+
+    pub fn last_line(&self) -> usize {
+        self.line + self.text.lines().count().max(1) - 1
+    }
+
+    /// What goes after the question: how to answer, and the lines.
+    fn request(&self, format: crate::format::Format) -> String {
+        let (first, last) = (self.line, self.last_line());
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        format!(
+            "\n\nThe problem was reported by the compiler or the editor in {name}, a {} file. \
+             Explain the cause in at most three sentences. {} Then write lines {first} to {last} \
+             corrected, all of them, in a single code block, changing only what the problem \
+             requires. If the correction is outside these lines, say where and write no code \
+             block.\n\nLines {first} to {last}:\n```\n{}\n```",
+            format.name(),
+            crate::i18n::tr("Answer in English."),
+            self.text
+                .trim_end_matches(['\r', '\n'])
+                .replace("\r\n", "\n"),
+        )
+    }
+
+    /// Where the lines are now: they may have moved, and may be repeated.
+    pub fn find(&self, rope: &ropey::Rope) -> Option<std::ops::Range<usize>> {
+        let text = rope.to_string();
+        let size = self.text.chars().count();
+        let was = rope.line_to_char((self.line - 1).min(rope.len_lines() - 1));
+        let places = text.match_indices(&self.text);
+        let places = places.map(|(at, _)| rope.byte_to_char(at));
+        let start = places.min_by_key(|at| at.abs_diff(was))?;
+        Some(start..start + size)
+    }
+
+    /// The lines of the answer with the end of line of these.
+    pub fn corrected(&self, answer: &str) -> String {
+        let kept = self.text.trim_end_matches(['\r', '\n']);
+        let end = &self.text[kept.len()..];
+        let eol = if self.text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let lines: Vec<&str> = answer.trim_end().lines().collect();
+        lines.join(eol) + end
+    }
+}
+
 impl Message {
     pub fn new(role: &str, content: String) -> Self {
         Self {
@@ -62,6 +133,7 @@ impl Message {
             files: vec![],
             context: None,
             metadata: None,
+            excerpt: None,
         }
     }
 }
@@ -490,7 +562,17 @@ pub fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
     Some((body, chars.next().is_some()))
 }
 
-pub fn attach(root: Option<&Path>, prompt: &mut Message, s: &Strings) -> Result<(), String> {
+pub fn attach(
+    root: Option<&Path>,
+    prompt: &mut Message,
+    s: &Strings,
+    format: crate::format::Format,
+) -> Result<(), String> {
+    // Its text is of a file: an `@` there is not a mention.
+    if let Some(excerpt) = &prompt.excerpt {
+        prompt.content += &excerpt.request(format);
+        return Ok(());
+    }
     for name in attachments(&prompt.content, &prompt.files) {
         let (body, truncated) = root
             .and_then(|p| attachment(p, &name))

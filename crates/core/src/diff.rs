@@ -250,6 +250,16 @@ impl DiffDocument {
         doc
     }
 
+    /// A text someone suggests, already accepted in every part: what is left is to look.
+    pub fn proposal(path: &str, source: String, now: &str, suggested: &str) -> Self {
+        let (now, suggested) = (now.as_bytes(), suggested.as_bytes());
+        let mut doc = Self::session(path, source, None, Some(now), Some(suggested), false);
+        doc.left_label = "Current text";
+        doc.right_label = "Suggestion".into();
+        doc.select_all(Resolution::UseRemote);
+        doc
+    }
+
     /// O arquivo como outro programa o deixou, contra o texto não salvo. O que só um
     /// lado mudou já vem resolvido.
     pub fn disk(path: &str, source: String, base: &str, disk: &[u8], mine: &str) -> Self {
