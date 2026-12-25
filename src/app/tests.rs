@@ -4687,6 +4687,17 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     assert!(written.starts_with("\\documentclass{article}\r\n\\usepackage{amssymb}\r\n"));
     assert!(written.contains("Ação $\\leqslant$\r\n"));
     assert_eq!(app.active().cursor, place(&app, "$\\leqslant$"));
+    let end = place(&app, "\\end{tabular}\r\n");
+    app.buffers[0].move_to(end, false);
+    app.insert(crate::ui::tools::Insertion {
+        text: "\\begin{table}\n\\end{table}".into(),
+        ..Default::default()
+    });
+    let written = app.active().rope().to_string();
+    assert!(written.ends_with("\\end{table}\r\n\\end{document}"));
+    app.buffers[0].undo();
+    let at = place(&app, "$\\leqslant$");
+    app.buffers[0].move_to(at, false);
     app.insert(symbol("\\geqslant ", "amssymb"));
     assert_eq!(
         app.active()

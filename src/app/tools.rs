@@ -272,14 +272,19 @@ impl Texterm {
                 .take_while(|c| matches!(c, ' ' | '\t'))
                 .collect();
             text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
-            // A block starts on a line of its own.
+            // A block has lines of its own.
             if !before.trim().is_empty() {
                 text = format!("{}{indent}{text}", buffer.newline());
             }
         }
-        range.end = range.end.max(range.start);
-        buffer.replace(range.clone(), &text);
         let end = cursor.unwrap_or_else(|| text.chars().count());
+        range.end = range.end.max(range.start);
+        let rest = buffer.rope().slice(range.end..).chars();
+        let has_rest = rest.take_while(|c| *c != '\n').any(|c| !c.is_whitespace());
+        if has_rest && !is_math && text.contains('\n') && !text.ends_with('\n') {
+            text += buffer.newline();
+        }
+        buffer.replace(range.clone(), &text);
         buffer.move_to(range.start + end, false);
         self.reveal_cursor = true;
         for package in insertion.packages {
