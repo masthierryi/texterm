@@ -198,7 +198,7 @@ impl Texterm {
             // O formato do documento vem primeiro na lista.
             let mut formats: Vec<_> = Format::all_awake().collect();
             formats.sort_by_key(|other| *other != format);
-            let dialog = crate::desktop::file_dialog();
+            let dialog = crate::desktop::file_dialog()?;
             let dialog = formats.iter().fold(dialog, |dialog, format| {
                 dialog.add_filter(format.name(), &[format.extension()])
             });

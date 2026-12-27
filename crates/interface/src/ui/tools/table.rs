@@ -435,7 +435,10 @@ impl Table {
 
     /// Lê um arquivo de planilha, ou um documento com uma tabela.
     fn import(&mut self) -> std::io::Result<()> {
-        let file = crate::desktop::file_dialog()
+        let Some(dialog) = crate::desktop::file_dialog() else {
+            return Ok(());
+        };
+        let file = dialog
             .add_filter(
                 "CSV, TSV, LaTeX, Typst, Markdown",
                 &["csv", "tsv", "txt", "tex", "typ", "md"],

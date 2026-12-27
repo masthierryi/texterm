@@ -1005,10 +1005,11 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     card(ui, &p, &s.settings_file, |ui| {
         match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
             Some(0) => {
-                if let Some(path) = crate::desktop::file_dialog()
-                    .add_filter("TOML", &["toml"])
-                    .set_file_name("texterm-settings.toml")
-                    .save_file()
+                if let Some(dialog) = crate::desktop::file_dialog()
+                    && let Some(path) = dialog
+                        .add_filter("TOML", &["toml"])
+                        .set_file_name("texterm-settings.toml")
+                        .save_file()
                 {
                     let written = toml::to_string_pretty(&*c)
                         .map_err(std::io::Error::other)
@@ -1023,9 +1024,8 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 }
             }
             Some(_) => {
-                if let Some(path) = crate::desktop::file_dialog()
-                    .add_filter("TOML", &["toml"])
-                    .pick_file()
+                if let Some(dialog) = crate::desktop::file_dialog()
+                    && let Some(path) = dialog.add_filter("TOML", &["toml"]).pick_file()
                 {
                     match std::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())

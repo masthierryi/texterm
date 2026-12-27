@@ -1133,6 +1133,17 @@ fn recovered_source_starts_without_preview() {
 }
 
 #[test]
+fn headless_save_as_cancels_without_losing_edits() {
+    let (_, mut app) = bare_app(Config::default());
+    assert!(crate::desktop::file_dialog().is_none());
+    app.buffers[0].insert("ç ã é 😀", 4);
+    assert!(!app.save_as(0, true));
+    let buffer = &app.buffers[0];
+    assert!(buffer.dirty && buffer.path.is_none());
+    assert_eq!(buffer.rope().to_string(), "ç ã é 😀");
+}
+
+#[test]
 fn blocks_chat_filters_diagnostics_and_returns_to_the_log() {
     let (ctx, mut app) = bare_app(Config {
         ui_style: "blocks".into(),

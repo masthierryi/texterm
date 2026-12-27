@@ -63,14 +63,17 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O seletor de arquivos do sistema, sempre sobre a janela principal.
-pub fn file_dialog() -> rfd::FileDialog {
+/// Em testes sem janela, pedir um arquivo equivale a cancelar o seletor.
+pub fn file_dialog() -> Option<rfd::FileDialog> {
+    if cfg!(any(test, feature = "testing")) {
+        return None;
+    }
     let dialog = rfd::FileDialog::new();
     #[cfg(windows)]
     if let Some(owner) = DIALOG_OWNER.get() {
-        return dialog.set_parent(&owner);
+        return Some(dialog.set_parent(&owner));
     }
-    dialog
+    Some(dialog)
 }
 
 #[cfg(windows)]
