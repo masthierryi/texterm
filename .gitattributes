@@ -1,0 +1,6 @@
+# Scripts de empacotamento e textos incorporados precisam de LF no Windows.
+*.sh text eol=lf
+assets/snippets.toml text eol=lf
+crates/interface/data/templates/*.tex text eol=lf
+crates/interface/data/templates/*.typ text eol=lf
+crates/interface/data/templates/*.md text eol=lf

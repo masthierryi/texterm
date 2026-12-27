@@ -1,10 +1,17 @@
 #!/bin/bash
 # Instala o pacote que está em PASTA, roda o programa instalado e o remove:
 #
-#   packaging/try.sh windows|linux PASTA
+#   packaging/try.sh windows|linux|macos-arm64|macos-x64 PASTA
 set -euo pipefail
 cd "$2"
-if [ "$1" = linux ]; then
+if [[ $1 == macos-* ]]; then
+    folder=$(mktemp -d)
+    trap 'rm -rf "$folder"' EXIT
+    tar -xzf texterm-*-"$1".tar.gz -C "$folder"
+    installed=$(echo "$folder"/texterm-*-"$1"/texterm)
+    test -f "$(dirname "$installed")/libpdfium.dylib"
+    remove() { rm -rf "$folder"; }
+elif [ "$1" = linux ]; then
     folder=$(mktemp -d)
     tar -xzf texterm-*-linux-x64.tar.gz -C "$folder"
     folder=$(echo "$folder"/texterm-*)

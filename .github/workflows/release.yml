@@ -1,4 +1,4 @@
-# Uma etiqueta v* vira os pacotes: instalador e zip no Windows, tar.gz no Linux.
+# Uma etiqueta v* vira os pacotes: instalador e zip no Windows, tar.gz no Linux e macOS.
 name: Release
 
 on:
@@ -16,6 +16,8 @@ jobs:
         include:
           - { system: windows, runner: windows-latest, program: texterm.exe, library: pdfium.dll, pdfium: win-x64 }
           - { system: linux, runner: ubuntu-24.04, program: texterm, library: libpdfium.so, pdfium: linux-x64 }
+          - { system: macos-arm64, runner: macos-26, program: texterm, library: libpdfium.dylib, pdfium: mac-arm64 }
+          - { system: macos-x64, runner: macos-26-intel, program: texterm, library: libpdfium.dylib, pdfium: mac-x64 }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -33,7 +35,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "v$version"
-      - run: cargo test --locked --workspace
+      # Os testes de interface compartilham estado global de estilo e de módulos.
+      - run: cargo test --locked --workspace -- --test-threads=1
       - run: cargo build --profile dist --locked
       - run: packaging/pdfium.sh ${{ matrix.pdfium }} pdfium
       - run: >

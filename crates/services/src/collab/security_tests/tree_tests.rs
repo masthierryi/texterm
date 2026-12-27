@@ -259,7 +259,8 @@ fn failed_metadata_commit_restores_both_paths_and_sequence() -> io::Result<()> {
             p.meta.seq,
         )
     };
-    fs::rename(root.join(".texterm"), root.join("offline"))?;
+    // O Windows impede renomear a pasta com o banco aberto.
+    server.project.lock().unwrap().store.fail_writes();
     assert!(
         server
             .file_op(Command::Rename {

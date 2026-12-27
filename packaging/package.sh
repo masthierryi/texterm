@@ -2,10 +2,11 @@
 # Monta o que se entrega a partir do programa já compilado:
 #
 #   packaging/package.sh windows texterm.exe pdfium.dll   LICENCAS_DO_PDFIUM saida/
+#   packaging/package.sh macos-arm64|macos-x64 texterm libpdfium.dylib LICENCAS_DO_PDFIUM saida/
 #   packaging/package.sh linux   texterm     libpdfium.so LICENCAS_DO_PDFIUM saida/
 #
 # Sai, em saida/: no Windows, um .zip e o instalador; no Linux, um .tar.gz com o
-# install.sh; e SHA256SUMS.txt. Datas, donos e ordem são fixos: o mesmo commit e
+# install.sh; no macOS, um .tar.gz nativo. No Linux, datas, donos e ordem são fixos: o mesmo commit e
 # o mesmo programa dão os mesmos bytes.
 set -euo pipefail
 [ $# = 5 ] || { sed -n '2,9p' "$0"; exit 2; }
@@ -16,7 +17,11 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 [ "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-name=texterm-$version-$system-x64
+case "$system" in
+    macos-arm64|macos-x64) name=texterm-$version-$system ;;
+    linux|windows) name=texterm-$version-$system-x64 ;;
+    *) exit 2 ;;
+esac
 when=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 
 work=$(mktemp -d)
@@ -31,6 +36,18 @@ if [ -d "$pdfium" ]; then
     cp -R "$pdfium/." "$dist/licenses/pdfium/"
 else
     cp "$pdfium" "$dist/licenses/PDFium.txt"
+fi
+
+# No macOS, usar as ferramentas BSD e conferir os dois binários antes de publicar.
+if [[ $system == macos-* ]]; then
+    arch=arm64
+    [[ $system != macos-x64 ]] || arch=x86_64
+    for file in "$dist/texterm" "$dist/libpdfium.dylib"; do
+        lipo -verify_arch "$arch" "$file"
+    done
+    COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+    (cd "$out" && shasum -a 256 "$name.tar.gz" >SHA256SUMS.txt)
+    exit 0
 fi
 
 [ "$system" != linux ] || cp packaging/linux/* "$dist/"
