@@ -11,9 +11,8 @@
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/pure-Rust-f2a516?style=flat-square&logo=rust&logoColor=white">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-8a5800?style=flat-square">
-  <a href="https://github.com/masthierryi/texterm/actions"><img src="https://img.shields.io/badge/CI-see_runs-lightgrey.svg?style=flat-square" alt="CI"></a>
-  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Windows-tested-blue.svg?style=flat-square" alt="Windows tested"></a>
-  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Linux-experimental-lightgrey.svg?style=flat-square" alt="Linux experimental"></a>
+  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Linux|Windows-blue.svg?style=flat-square" alt="Windows tested"></a>
+  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/macOS-CI%20only-red?style=flat-square" alt="Linux experimental"></a>
 </p>
 
 ![A chapter in Fast Mode, drawn as it is written](assets/screenshots/fast.png)

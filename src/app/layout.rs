@@ -96,7 +96,11 @@ impl Panes {
     /// Os painéis de cantos redondos. A janela atrás deles é recortada em retângulos,
     /// para um painel translúcido não ficar duas vezes opaco: cada canto recebe de
     /// volta a parte de fora da curva.
-    pub(super) fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
+    pub(super) fn surfaces(
+        &self,
+        window: Color32,
+        stone: Option<&egui::Painter>,
+    ) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
@@ -118,7 +122,14 @@ impl Panes {
             }
             let cut = [true, true, !is_viewer, !is_viewer];
             shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
-            shapes.push(egui::Shape::rect_filled(rect, corners, fill));
+            if let Some(painter) = stone
+                && fill != frame.fill
+                && fill.a() == 255
+            {
+                shapes.push(ui::styles::blocks::masonry(painter, rect, fill));
+            } else {
+                shapes.push(egui::Shape::rect_filled(rect, corners, fill));
+            }
         }
         shapes
     }
@@ -176,7 +187,7 @@ impl Texterm {
                     && self.diffs.active.is_none()
                     && self.active().kind == BufferKind::Document
             }
-            _ => self.config.show_problems_panel,
+            _ => self.config.show_problems_panel && !ui::styles::active(&self.config).blocks(),
         };
         let sides = self.config.panels.sides(self.config.modules).into_iter();
         sides
@@ -197,6 +208,7 @@ impl Texterm {
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
         let mut panes = Panes::new(&self.config);
+        let mut gauges = None;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -209,7 +221,7 @@ impl Texterm {
                 let has_shell = style.has_shell();
                 let seen = self.seen_config();
                 if has_shell {
-                    self.shell(ui, show_menu);
+                    gauges = self.shell(ui, show_menu);
                 }
                 if show_menu && !has_shell && self.sees(Panel::Menu) {
                     egui::Panel::top("menu")
@@ -293,8 +305,10 @@ impl Texterm {
             backdrop,
             ui::widgets::background_around(frame.response.rect, holes, background),
         );
-        ui.painter()
-            .set(surfaces, egui::Shape::Vec(panes.surfaces(background)));
+        ui.painter().set(
+            surfaces,
+            egui::Shape::Vec(panes.surfaces(background, style.blocks().then(|| ui.painter()))),
+        );
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -319,9 +333,16 @@ impl Texterm {
         }
         if let Some(f) = panes.frame {
             for (rect, _) in &panes.rects {
-                ui.painter()
-                    .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
+                if style.blocks() {
+                    ui::styles::blocks::frame(ui.painter(), *rect)
+                } else {
+                    ui.painter()
+                        .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
+                }
             }
+        }
+        if style.blocks() {
+            self.blocks_messages(ui, frame.response.rect, gauges);
         }
         let enabled = !self.menu_open
             && self.settings.is_none()

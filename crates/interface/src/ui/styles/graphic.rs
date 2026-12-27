@@ -14,7 +14,7 @@
 //! sem copiar marca, ícone nem fonte de ninguém.
 use super::{
     ButtonKind, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, RowLook, StyleParamSpec,
-    UiStyle, table, unbracket,
+    UiStyle, blocks, table, unbracket,
 };
 use crate::{config::Config, theme::Palette};
 use egui::{
@@ -90,7 +90,9 @@ pub fn unit(c: &Config, at_13: f32) -> f32 {
 
 /// Luz em cima e à esquerda, sombra embaixo e à direita: a peça parece alta,
 /// ou funda quando `is_sunken`. São dois pontos, para se ver que é pixel.
-fn bevel(painter: &Painter, rect: Rect, fill: Color32, is_sunken: bool) {
+pub(crate) fn bevel(painter: &Painter, rect: Rect, fill: Color32, is_sunken: bool) {
+    painter.rect_filled(rect, 0., blocks::INK);
+    let rect = rect.shrink(1.);
     let light = fill.lerp_to_gamma(Color32::WHITE, 0.32);
     let dark = fill.lerp_to_gamma(Color32::BLACK, 0.42);
     let (top, bottom) = if is_sunken {
@@ -213,6 +215,9 @@ fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response 
 }
 
 impl UiStyle for Graphic {
+    fn blocks(&self) -> bool {
+        self.0.face == Face::Block
+    }
     fn code(&self) -> bool {
         self.0.face == Face::Code
     }
@@ -284,6 +289,26 @@ impl UiStyle for Graphic {
         v.widgets.active.bg_fill = p.hot;
         v.widgets.active.bg_stroke = Stroke::new(2., p.hot);
         v.selection.stroke = Stroke::new(2., p.hot);
+        if self.blocks() {
+            style.spacing.menu_margin = egui::Margin::same(4);
+            style.spacing.button_padding = vec2(6., 3.);
+            v.window_corner_radius = egui::CornerRadius::ZERO;
+            v.menu_corner_radius = egui::CornerRadius::ZERO;
+            v.window_stroke = Stroke::new(2., blocks::IRON);
+            v.window_shadow = egui::Shadow {
+                offset: [3, 4],
+                blur: 0,
+                spread: 1,
+                color: Color32::from_black_alpha(150),
+            };
+            v.popup_shadow = v.window_shadow;
+            v.widgets.hovered.weak_bg_fill = if p.is_dark() {
+                blocks::GREEN
+            } else {
+                p.selection
+            };
+            v.widgets.inactive.bg_stroke = Stroke::new(1., p.strong);
+        }
         if self.code() {
             style.spacing.button_padding = vec2(7., 2.);
             style.spacing.menu_margin = egui::Margin::same(3);
@@ -312,8 +337,16 @@ impl UiStyle for Graphic {
             base.lerp_to_gamma(color, if hovered { amount } else { 0. })
         };
         match self.0.face {
-            Face::Block if !is_flat || hovered || selected => {
-                let base = if primary { p.accent } else { p.surface };
+            Face::Block => {
+                let base = if primary {
+                    blocks::GREEN
+                } else if selected {
+                    p.selection
+                } else if p.is_dark() {
+                    blocks::IRON
+                } else {
+                    blocks::SILVER
+                };
                 let fill = tint(base, Color32::WHITE, 0.14);
                 return bevel(painter, rect, fill.to_opaque(), selected);
             }
@@ -368,6 +401,7 @@ impl UiStyle for Graphic {
     }
     fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
         match kind {
+            ButtonKind::Primary if self.blocks() => Color32::WHITE,
             ButtonKind::Primary => contrast(p.accent),
             ButtonKind::Secondary => p.fg,
             ButtonKind::Icon => p.soft,
@@ -389,6 +423,7 @@ impl UiStyle for Graphic {
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
         let size = match self.0.face {
             Face::Soft => vec2(32., 19.),
+            Face::Block => vec2(34., 18.),
             Face::Square | Face::Code => vec2(16., 16.),
             _ => vec2(28., 16.),
         };
@@ -401,7 +436,11 @@ impl UiStyle for Graphic {
         let content = text.size().x + size.x + 10.;
         let width = if is_inline { content } else { room };
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-        let on = ui.ctx().animate_bool(response.id, value);
+        let on = if self.blocks() {
+            f32::from(value)
+        } else {
+            ui.ctx().animate_bool(response.id, value)
+        };
         let (left, x) = if is_inline {
             (rect.left(), rect.left() + size.x + 10.)
         } else {
@@ -429,9 +468,17 @@ impl UiStyle for Graphic {
     /// Um nome pequeno e apagado, e embaixo dele os controles, sem recuo.
     fn section(&self, ui: &mut Ui, c: &Config, title: &str, body: &mut dyn FnMut(&mut Ui)) {
         let p = crate::theme::palette(c);
-        ui.add_space(14.);
+        ui.add_space(if self.blocks() { 8. } else { 14. });
         let font = crate::ui::fonts::medium(ui.ctx(), c.ui_font_size * 12. / 13.);
-        ui.label(egui::RichText::new(title).font(font).color(p.muted));
+        ui.label(
+            egui::RichText::new(title)
+                .font(font)
+                .color(if self.blocks() {
+                    ui.visuals().weak_text_color()
+                } else {
+                    p.muted
+                }),
+        );
         ui.add_space(6.);
         ui.scope(|ui| {
             ui.set_width(ui.available_width());
@@ -441,6 +488,13 @@ impl UiStyle for Graphic {
         ui.add_space(6.);
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        if self.blocks() {
+            return egui::Frame::popup(style)
+                .inner_margin(12)
+                .fill(p.panel.to_opaque())
+                .stroke(Stroke::new(3., blocks::IRON))
+                .shadow(style.visuals.window_shadow);
+        }
         egui::Frame::popup(style)
             .fill(if self.code() { p.bg } else { p.panel }.to_opaque())
             .inner_margin(if self.code() { 12 } else { 20 })
@@ -450,14 +504,23 @@ impl UiStyle for Graphic {
     }
     /// Igual aos menus da barra (a moldura de menu do egui, feita por `visuals`).
     fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
-        egui::Frame::menu(style)
+        let frame = egui::Frame::menu(style);
+        if self.blocks() {
+            frame
+                .fill(blocks::SILVER)
+                .stroke((2., blocks::INK))
+                .corner_radius(0)
+                .inner_margin(6)
+        } else {
+            frame
+        }
     }
     fn row_height(&self, c: &Config) -> f32 {
         unit(c, if self.code() { 21. } else { 28. }).max(20.)
     }
     fn row_look(&self, p: Palette, _: bool, _: bool, _: Option<Option<bool>>) -> RowLook {
         RowLook {
-            text: p.fg,
+            text: if self.blocks() { Color32::WHITE } else { p.fg },
             inset: 30.,
             mark: "",
             mark_color: p.accent,
@@ -474,9 +537,12 @@ impl UiStyle for Graphic {
         selected: bool,
         check: Option<Option<bool>>,
     ) {
+        if self.blocks() && !highlighted {
+            bevel(painter, rect, blocks::IRON, false);
+        }
         if highlighted {
             match self.0.face {
-                Face::Block => bevel(painter, rect, p.selection.to_opaque(), false),
+                Face::Block => bevel(painter, rect, blocks::GREEN, false),
                 Face::Square | Face::Code => {
                     painter.rect_filled(rect, 0., p.selection);
                 }
@@ -489,6 +555,11 @@ impl UiStyle for Graphic {
             }
         }
         let at = |x: f32, y: f32| rect.left_center() + vec2(x, y);
+        if self.blocks() && (selected || check == Some(Some(true))) {
+            let place = Rect::from_center_size(at(16., 0.), vec2(18., 18.));
+            blocks::item(painter, place, "check", 18., Color32::WHITE);
+            return;
+        }
         match check {
             Some(Some(true)) => checkmark(painter, at(0., 0.), p.fg),
             Some(None) => {
@@ -505,7 +576,9 @@ impl UiStyle for Graphic {
         2.
     }
     fn icon_style(&self) -> IconStyle {
-        if self.code() {
+        if self.blocks() {
+            IconStyle::Pixel
+        } else if self.code() {
             IconStyle::Tinted
         } else {
             IconStyle::Vector
@@ -531,6 +604,9 @@ impl UiStyle for Graphic {
         _: u8,
     ) {
         match self.0.face {
+            Face::Block => {
+                painter.set(behind, blocks::wood(painter, rect, !p.is_dark()));
+            }
             Face::Code => {
                 painter.set(
                     behind,
@@ -559,7 +635,7 @@ impl UiStyle for Graphic {
         active: bool,
         hovered: bool,
     ) {
-        if !active && !hovered {
+        if !active && !hovered && !self.blocks() {
             return;
         }
         let pill = rect.shrink2(vec2(0., (rect.height() * 0.12).round()));
@@ -600,13 +676,28 @@ impl UiStyle for Graphic {
                 ])
             }
             Face::Block => {
-                let fill = if active { p.surface } else { p.panel };
-                let light = pill.with_max_y(pill.top() + 2.);
-                let dark = pill.with_min_y(pill.bottom() - 2.);
+                let r = pill.shrink(1.);
                 Shape::Vec(vec![
-                    Shape::rect_filled(pill, 0., fill.to_opaque()),
-                    Shape::rect_filled(light, 0., fill.lerp_to_gamma(Color32::WHITE, 0.3)),
-                    Shape::rect_filled(dark, 0., if active { p.accent } else { p.border }),
+                    blocks::wood(painter, r, !p.is_dark()),
+                    Shape::rect_filled(
+                        r,
+                        0.,
+                        if active || hovered {
+                            Color32::from_white_alpha(26)
+                        } else {
+                            Color32::from_black_alpha(48)
+                        },
+                    ),
+                    Shape::rect_stroke(r, 0., (1., blocks::INK), StrokeKind::Inside),
+                    Shape::rect_filled(
+                        r.shrink(1.).with_max_y(r.top() + 3.),
+                        0.,
+                        if active {
+                            p.fg
+                        } else {
+                            Color32::from_white_alpha(45)
+                        },
+                    ),
                 ])
             }
             Face::Candy => {
@@ -678,7 +769,18 @@ impl UiStyle for Graphic {
     ) -> f32 {
         if highlighted {
             let row = rect.shrink2(vec2(6., 0.));
-            if self.code() {
+            if self.blocks() {
+                bevel(
+                    painter,
+                    row,
+                    if p.is_dark() {
+                        blocks::GREEN
+                    } else {
+                        p.selection
+                    },
+                    false,
+                );
+            } else if self.code() {
                 painter.rect_filled(row, 3., press_fill(p));
             } else {
                 painter.rect_filled(row, 6., p.accent.gamma_multiply(0.24));
@@ -703,7 +805,7 @@ impl UiStyle for Graphic {
     fn tab_height(&self, c: &Config) -> f32 {
         let height = match self.0.face {
             Face::Code => 28.,
-            Face::Square => 32.,
+            Face::Square | Face::Block => 32.,
             _ => 40.,
         };
         unit(c, height).max(26.)
@@ -763,6 +865,7 @@ impl Graphic {
     /// O texto da barra de estado: apagado, ou cheio sobre a barra colorida.
     fn quiet(&self, p: Palette) -> Color32 {
         match self.0.face {
+            Face::Block => p.fg,
             Face::Code => contrast(p.accent),
             Face::Square => p.fg,
             _ => p.soft,
@@ -809,12 +912,21 @@ impl Graphic {
                 }
             }
             Face::Block => {
-                bevel(painter, rect, track.to_opaque(), true);
+                bevel(
+                    painter,
+                    rect.shrink2(vec2(0., 1.)),
+                    if is_on { blocks::GREEN } else { blocks::IRON },
+                    true,
+                );
                 let block = Rect::from_center_size(center, vec2(rect.height(), rect.height()));
                 bevel(
                     painter,
                     block,
-                    p.surface.lerp_to_gamma(p.fg, 0.4).to_opaque(),
+                    if is_on {
+                        Color32::from_rgb(93, 211, 70)
+                    } else {
+                        blocks::SILVER
+                    },
                     false,
                 );
             }

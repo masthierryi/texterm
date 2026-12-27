@@ -414,10 +414,8 @@ impl Tree {
         let name = root.file_name().unwrap_or(root.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
-        let (title, _) = pane_title(ui, &look, &name, |ui| {
-            if title_button(ui, &look, "hide", &s.close, false).clicked() {
-                c.show_project_tree = false;
-            }
+        let blocks = super::styles::active(c).blocks();
+        let mut tools = |ui: &mut Ui, c: &mut crate::config::Config| {
             let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
             self.filters(&filter, c);
             if title_button(ui, &look, "reveal", &s.reveal_file, false).clicked() {
@@ -434,7 +432,23 @@ impl Tree {
                     self.begin(op, root, String::new());
                 }
             }
+        };
+        let (title, _) = pane_title(ui, &look, &name, |ui| {
+            if title_button(ui, &look, "hide", &s.close, false).clicked() {
+                c.show_project_tree = false;
+            }
+            if !blocks {
+                tools(ui, c);
+            }
         });
+        if blocks {
+            ui.horizontal(|ui| {
+                ui.add_space(5.);
+                ui.spacing_mut().item_spacing.x = 4.;
+                tools(ui, c);
+            });
+            ui.add_space(4.);
+        }
         title.on_hover_text(root.display().to_string())
     }
 
@@ -645,6 +659,7 @@ impl Tree {
         }
         let icons = super::file_icons::resolve(c);
         let code = super::styles::active(c).code();
+        let blocks = super::styles::active(c).blocks();
         let tucked = if self.show_hidden {
             self.tucked.update(root, &self.expanded);
             std::mem::take(&mut self.tucked)
@@ -654,8 +669,12 @@ impl Tree {
         // As barras ficam nas bordas do painel, e não embaixo do último arquivo.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
+        if blocks {
+            let bg = colors.bg.gamma_multiply(0.75);
+            ui.painter().rect_filled(view.shrink(3.), 0., bg);
+        }
         scroll.show(ui, |ui| {
-            if code {
+            if code || blocks {
                 ui.spacing_mut().item_spacing.y = 0.;
             }
             let mut hidden: Option<&Path> = None;
@@ -761,7 +780,7 @@ impl Tree {
                         badge,
                         egui::Align2::CENTER_CENTER,
                         &s.main_badge,
-                        egui::FontId::proportional(10.),
+                        super::fonts::medium(ui.ctx(), 10.),
                         colors.warning,
                     );
                 }
@@ -787,7 +806,11 @@ impl Tree {
                         code.to_string()
                     };
                     // Na borda direita do painel, sobre os nomes que chegam até lá.
-                    let font = egui::FontId::monospace(c.ui_font_size);
+                    let font = if blocks {
+                        super::fonts::medium(ui.ctx(), c.ui_font_size)
+                    } else {
+                        egui::FontId::monospace(c.ui_font_size)
+                    };
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
                     let corner = egui::pos2(right - tag.size().x, pos.y - tag.size().y / 2.);

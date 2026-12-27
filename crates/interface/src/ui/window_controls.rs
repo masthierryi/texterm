@@ -231,11 +231,26 @@ fn paint_control(
         } else {
             super::styles::graphic::hover_fill(p)
         };
-        painter.rect_filled(
-            slot,
-            if ui_style.code() { 0. } else { 6. },
-            fill.gamma_multiply(hover),
-        );
+        if ui_style.blocks() {
+            let base = if p.is_dark() {
+                super::styles::blocks::IRON
+            } else {
+                super::styles::blocks::SILVER
+            };
+            let slot = Rect::from_center_size(center, size(c).min(vec2(32., 32.)) - vec2(2., 2.));
+            super::styles::graphic::bevel(
+                painter,
+                slot,
+                base.lerp_to_gamma(fill, hover).gamma_multiply(opacity),
+                false,
+            );
+        } else {
+            painter.rect_filled(
+                slot,
+                if ui_style.code() { 0. } else { 6. },
+                fill.gamma_multiply(hover),
+            );
+        }
         let icon = ["pin", "minimize", "maximize", "close"][i];
         let icon = if icon == "maximize" && is_maximized {
             "restore"

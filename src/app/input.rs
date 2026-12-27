@@ -345,7 +345,7 @@ impl Texterm {
                 config.enable_editor_tabs = on;
                 config.enable_viewer_tabs = on;
             }
-            Action::MenuMode(value) => config.menu_bar_mode = value.into(),
+            Action::MenuMode(value) => ui::styles::set_menu_mode(&mut config, value),
             Action::Folder => {
                 self.request(Pending::Folder, ctx);
                 return;
@@ -521,12 +521,12 @@ impl Texterm {
                 }
             }
             Action::ToggleMenu => {
-                config.menu_bar_mode = if config.menu_bar_mode == "always" {
+                let mode = if ui::styles::menu_mode(&config) == "always" {
                     "hidden"
                 } else {
                     "always"
-                }
-                .into();
+                };
+                ui::styles::set_menu_mode(&mut config, mode);
             }
             Action::CloseBuffer => self.request(Pending::CloseBuffer, ctx),
             Action::CycleBuffer(back) => {

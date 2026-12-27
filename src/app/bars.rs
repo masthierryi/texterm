@@ -9,7 +9,19 @@ impl Texterm {
     /// Se o menu aparece agora: sempre, enquanto aberto ou sob o ponteiro.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
-            return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
+            let mode = ui::styles::menu_mode(&self.config);
+            let style = ui::styles::active(&self.config);
+            let height = ui::shell::toolbar_height(&self.config);
+            let narrow = ctx.content_rect().width() < ui::styles::graphic::unit(&self.config, 970.);
+            let extra = if self.menu_hover && narrow {
+                style.row_height(&self.config) + 4.
+            } else {
+                0.
+            };
+            self.menu_hover = style.blocks()
+                && mode == "hover"
+                && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= height + extra));
+            return self.menu_open || self.menu_expanded || mode == "always" || self.menu_hover;
         }
         let pointer = ctx.input(|input| input.pointer.hover_pos());
         self.menu_hover = self.config.menu_bar_mode == "hover"

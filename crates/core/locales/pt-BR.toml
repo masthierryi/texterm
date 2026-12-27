@@ -545,6 +545,12 @@ cancel = "Cancelar"
 document_file_type = "Documentos (LaTeX, Typst, Markdown)"
 
 [texts]
+"lines" = "linhas"
+"Log" = "Registro"
+"Warnings" = "Avisos"
+"Errors" = "Erros"
+"Shader" = "Shader"
+"Aged paper" = "Papel envelhecido"
 "Live preview strip" = "Faixa de visualização contínua"
 "Save Version..." = "Salvar versão..."
 "Version History..." = "Histórico de versões..."

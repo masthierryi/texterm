@@ -1,4 +1,5 @@
 //! A moldura do estilo Code. O projeto leva à busca e a aba leva ao documento.
+//! O menu e os controles da janela delimitam o espaço disponível para a busca.
 //! Entram os painéis disponíveis e o arquivo aberto, saem ações do editor.
 use super::*;
 use ui::styles::graphic::unit;

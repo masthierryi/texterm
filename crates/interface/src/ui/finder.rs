@@ -260,6 +260,11 @@ impl Finder {
                 .corner_radius(3)
                 .stroke((1., palette.hot));
         }
+        if style.blocks() {
+            input = input
+                .fill(palette.bg)
+                .stroke((2., super::styles::blocks::IRON));
+        }
         let modal = modal
             .area(area)
             .frame(frame.inner_margin(8))
@@ -313,6 +318,15 @@ impl Finder {
                             if row == self.selected {
                                 let (fill, radius) = if style.code() {
                                     (palette.selection, 2)
+                                } else if style.blocks() {
+                                    (
+                                        if palette.is_dark() {
+                                            super::styles::blocks::GREEN
+                                        } else {
+                                            palette.selection
+                                        },
+                                        0,
+                                    )
                                 } else if has_shell {
                                     (super::styles::graphic::press_fill(palette), 6)
                                 } else {

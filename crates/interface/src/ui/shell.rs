@@ -8,8 +8,8 @@ use super::{
     fonts,
     icons::{self, SIZE},
     styles::{
-        ButtonKind,
-        graphic::{hover_fill, press_fill, unit},
+        ButtonKind, blocks,
+        graphic::{bevel, hover_fill, press_fill, unit},
     },
     widgets,
 };
@@ -22,7 +22,11 @@ fn measure(c: &Config, normal: f32, compact: f32) -> f32 {
 }
 
 pub fn toolbar_height(c: &Config) -> f32 {
-    measure(c, 52., 34.)
+    if super::styles::active(c).blocks() {
+        unit(c, 44.)
+    } else {
+        measure(c, 52., 34.)
+    }
 }
 /// A largura das barras dos lados.
 pub fn side_width(c: &Config) -> f32 {
@@ -42,11 +46,27 @@ fn square_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool, size
     let p = theme::palette(c);
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let is_hot = response.hovered() || response.has_focus();
-    if lit || is_hot {
+    let block = super::styles::active(c).blocks();
+    if block {
+        let fill = if lit {
+            blocks::GREEN
+        } else if is_hot {
+            Color32::from_gray(125)
+        } else {
+            Color32::from_gray(70)
+        };
+        bevel(
+            ui.painter(),
+            rect,
+            fill,
+            response.is_pointer_button_down_on(),
+        );
+    } else if lit || is_hot {
         let fill = if lit { press_fill(p) } else { hover_fill(p) };
         ui.painter().rect_filled(rect, 6., fill);
     }
     let color = match icon {
+        _ if block => Color32::WHITE,
         "play" => p.success,
         "stop" => p.error,
         _ if lit || is_hot => p.fg,
@@ -62,7 +82,17 @@ fn square_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool, size
     } else {
         SIZE.min(size - 6.)
     };
-    icons::paint(ui.painter(), rect, icon, size, color);
+    if block {
+        blocks::item(
+            ui.painter(),
+            rect,
+            icon,
+            (rect.width() - 8.).clamp(10., 26.),
+            color,
+        )
+    } else {
+        icons::paint(ui.painter(), rect, icon, size, color);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
 }
@@ -93,7 +123,7 @@ pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: b
     let size = vec2(inside + 30., button_size(c));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
-    if ui.is_enabled() || is_running {
+    if ui.is_enabled() || is_running || style.blocks() {
         style.paint_button(painter, rect, p, c, kind, response.hovered(), false);
     } else {
         let faded = p.accent.gamma_multiply(0.45);
@@ -138,7 +168,18 @@ pub fn name_button(
     let galley = ui.painter().layout_job(job);
     let size = vec2(before + galley.size().x + 24., button_size(c));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if response.hovered() || egui::Popup::is_id_open(ui.ctx(), response.id.with("popup")) {
+    if super::styles::active(c).blocks() {
+        bevel(
+            ui.painter(),
+            rect,
+            if response.hovered() {
+                p.raised
+            } else {
+                p.panel
+            },
+            false,
+        );
+    } else if response.hovered() || egui::Popup::is_id_open(ui.ctx(), response.id.with("popup")) {
         ui.painter().rect_filled(rect, 6., hover_fill(p));
     }
     if let Some(icon) = icon {
@@ -169,25 +210,55 @@ pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) ->
     let code = super::styles::active(c).code();
     let size = vec2(ui.available_width(), unit(c, if code { 22. } else { 34. }));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if is_on || response.hovered() || response.has_focus() {
+    let blocks = super::styles::active(c).blocks();
+    let hot = response.hovered() || response.has_focus();
+    if blocks {
+        bevel(
+            ui.painter(),
+            rect,
+            if is_on {
+                blocks::GREEN
+            } else if hot {
+                Color32::from_gray(224)
+            } else {
+                blocks::SILVER
+            },
+            response.is_pointer_button_down_on(),
+        );
+    } else if is_on || hot {
         let fill = if is_on { press_fill(p) } else { hover_fill(p) };
         ui.painter()
             .rect_filled(rect, if code { 2. } else { 8. }, fill);
     }
     let place = Rect::from_center_size(rect.left_center() + vec2(20., 0.), vec2(SIZE, SIZE));
-    let ink = if is_on { p.fg } else { p.soft };
-    icons::paint(ui.painter(), place, icon, SIZE, ink);
+    let text_color = if blocks {
+        if is_on { Color32::WHITE } else { blocks::INK }
+    } else {
+        p.fg
+    };
+    let ink = if blocks {
+        if is_on { Color32::WHITE } else { blocks::INK }
+    } else if is_on {
+        p.fg
+    } else {
+        p.soft
+    };
+    if blocks {
+        blocks::item(ui.painter(), place, icon, 20., ink)
+    } else {
+        icons::paint(ui.painter(), place, icon, SIZE, ink);
+    }
     let text = if is_on {
         egui::TextStyle::Button
     } else {
         egui::TextStyle::Body
     };
     let font = text.resolve(ui.style());
-    let mut job = egui::text::LayoutJob::simple_singleline(tr(label).into(), font, p.fg);
+    let mut job = egui::text::LayoutJob::simple_singleline(tr(label).into(), font, text_color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 46.);
     let galley = ui.painter().layout_job(job);
     let at = rect.left_center() + vec2(38., -galley.size().y / 2.);
-    ui.painter().galley(at, galley, p.fg);
+    ui.painter().galley(at, galley, text_color);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, tr(label))
     });
@@ -223,7 +294,14 @@ pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     let code = super::styles::active(c).code();
     let extra = if code { 0. } else { 20. };
     let (rect, response) = ui.allocate_exact_size(vec2(height + extra, height), Sense::click());
-    if lit || response.hovered() {
+    if super::styles::active(c).blocks() {
+        bevel(
+            ui.painter(),
+            rect,
+            p.panel,
+            response.is_pointer_button_down_on(),
+        );
+    } else if lit || response.hovered() {
         let fill = if lit { press_fill(p) } else { hover_fill(p) };
         ui.painter().rect_filled(rect, 6., fill);
     }
@@ -301,14 +379,23 @@ pub fn segmented(
     } else {
         (p.raised, p.bg)
     };
-    ui.painter().rect_filled(rect, 6., track);
+    let blocks = super::styles::active(c).blocks();
+    if blocks {
+        bevel(ui.painter(), rect, track, true)
+    } else {
+        ui.painter().rect_filled(rect, 6., track);
+    }
     let key = ui.id().with(id);
     let start: f32 = widths[..current].iter().sum::<f32>() * shrink;
     let ctx = ui.ctx();
     let left = ctx.animate_value_with_time(key.with("x"), start, 0.12);
     let wide = ctx.animate_value_with_time(key.with("w"), widths[current] * shrink, 0.12);
     let place = Rect::from_min_size(rect.min + vec2(left, 0.), vec2(wide, height));
-    ui.painter().rect_filled(place.shrink(2.), 5., knob);
+    if blocks {
+        bevel(ui.painter(), place, blocks::GREEN, false)
+    } else {
+        ui.painter().rect_filled(place.shrink(2.), 5., knob);
+    }
     let mut chosen = None;
     let mut x = rect.left();
     for (i, (text, tip)) in options.iter().enumerate() {
@@ -317,7 +404,9 @@ pub fn segmented(
         x += width;
         let response = ui.interact(cell, key.with(i), Sense::click());
         let is_on = i == current;
-        let ink = if is_on || response.hovered() {
+        let ink = if blocks && is_on {
+            Color32::WHITE
+        } else if is_on || response.hovered() {
             p.fg
         } else {
             p.soft
@@ -351,19 +440,33 @@ pub fn search_box(ui: &mut Ui, c: &Config, width: f32, chord: &str, tip: &str) -
     } else {
         p.border
     };
-    painter.rect(rect, 6., p.bg, (1., line), StrokeKind::Inside);
+    if super::styles::active(c).blocks() {
+        bevel(
+            painter,
+            rect,
+            if response.hovered() { p.raised } else { p.bg },
+            true,
+        );
+    } else {
+        painter.rect(rect, 6., p.bg, (1., line), StrokeKind::Inside);
+    }
     let place = Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(SIZE, SIZE));
     icons::paint(painter, place, "search", SIZE, p.soft);
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let keys = painter.layout_no_wrap(chord.to_owned(), small, p.muted);
+    let muted = if super::styles::active(c).blocks() {
+        p.soft
+    } else {
+        p.muted
+    };
+    let keys = painter.layout_no_wrap(chord.to_owned(), small, muted);
     let body = egui::TextStyle::Body.resolve(ui.style());
-    let text = painter.layout_no_wrap(tr("Search").into(), body, p.muted);
+    let text = painter.layout_no_wrap(tr("Search").into(), body, muted);
     let free = rect.width() - 34. - text.size().x - 12.;
     let at = pos2(rect.left() + 34., rect.center().y - text.size().y / 2.);
-    painter.galley(at, text, p.muted);
+    painter.galley(at, text, muted);
     if keys.size().x < free {
         let at = rect.right_center() - vec2(12. + keys.size().x, keys.size().y / 2.);
-        painter.galley(at, keys, p.muted);
+        painter.galley(at, keys, muted);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
@@ -422,6 +525,67 @@ pub fn side_bar(
         ui.painter()
             .rect_filled(ui.max_rect(), 0., p.panel.lerp_to_gamma(p.frame, 0.5));
     }
+    if super::styles::active(c).blocks() {
+        let tools = top.iter().chain(bottom).flatten();
+        let width = ui.available_width();
+        let side = (width / tools.clone().count().max(1) as f32)
+            .min(ui.available_height())
+            .min(40.);
+        let length = side * tools.clone().count() as f32;
+        let bounds = Rect::from_center_size(ui.max_rect().center(), vec2(length, side));
+        let layout = egui::UiBuilder::new()
+            .max_rect(bounds)
+            .layout(Layout::left_to_right(Align::Center));
+        ui.scope_builder(layout, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            for tool in tools {
+                let hint = tip(tool.action, tool.label);
+                let button = ui
+                    .add_enabled_ui(tool.misfit.is_none(), |ui| {
+                        let (r, b) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+                        let lit = b.hovered() || b.has_focus() || tool.is_open;
+                        let p = ui.painter();
+                        p.rect_filled(r, 0., Color32::from_black_alpha(if lit { 85 } else { 148 }));
+                        p.rect_stroke(r, 0., (2., Color32::from_gray(30)), StrokeKind::Inside);
+                        p.rect_stroke(
+                            r.shrink(2.),
+                            0.,
+                            (2., Color32::from_gray(145)),
+                            StrokeKind::Inside,
+                        );
+                        if lit {
+                            p.rect_stroke(
+                                r.expand(1.),
+                                0.,
+                                (3., Color32::from_rgb(223, 251, 208)),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        blocks::item(p, r, tool.icon, side * 0.63, Color32::WHITE);
+                        b.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                ui.is_enabled(),
+                                &hint,
+                            )
+                        });
+                        b.on_hover_text(hint)
+                    })
+                    .inner;
+                if let Some(why) = &tool.misfit {
+                    button.on_disabled_hover_text(why);
+                    continue;
+                }
+                if let Some(color) = tool.alert {
+                    alert_dot(ui, &button, color, c)
+                }
+                if button.clicked() {
+                    chosen = Some(tool.action);
+                }
+            }
+        });
+        return chosen;
+    }
     let side = measure(c, 32., 30.);
     let mut show = |ui: &mut Ui, tools: &mut dyn Iterator<Item = &Option<Tool>>| {
         ui.spacing_mut().item_spacing.y = if code { 6. } else { 4. };
@@ -474,6 +638,11 @@ pub fn pane_title<R>(
 ) -> (Response, R) {
     let height = super::styles::active(c).tab_height(c);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    if super::styles::active(c).blocks() {
+        let painter = ui.painter();
+        painter.add(blocks::wood(painter, row, !theme::palette(c).is_dark()));
+        painter.rect_stroke(row, 0., (2., blocks::IRON), StrokeKind::Inside);
+    }
     let mut inside = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(row.shrink2(vec2(8., 0.)))

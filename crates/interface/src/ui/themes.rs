@@ -177,7 +177,11 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
         Align2::LEFT_CENTER,
         name,
         egui::TextStyle::Button.resolve(ui.style()),
-        active.fg,
+        if style.blocks() && !is_selected {
+            ui.visuals().text_color()
+        } else {
+            active.fg
+        },
     );
     // Uma faixa com as cores do tema.
     let strip = Rect::from_center_size(rect.right_center() - vec2(58., 0.), vec2(100., 16.));

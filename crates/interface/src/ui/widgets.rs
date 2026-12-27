@@ -182,6 +182,10 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
 /// Um sim ou não com nome, desenhado pelo estilo ativo (`[x]` ou uma chave).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     let (style, palette) = active_style(ui);
+    let mut palette = palette;
+    if style.blocks() {
+        palette.fg = ui.visuals().text_color();
+    }
     if style.toggle(ui, palette, tr(label), *value) {
         *value = !*value;
     }
@@ -236,6 +240,28 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     let button = ui.add_sized([width, ui.spacing().interact_size.y], button);
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    if style.blocks() {
+        let light = ui.visuals().text_color() == super::styles::blocks::INK || !p.is_dark();
+        let fill = if light {
+            super::styles::blocks::SILVER
+        } else {
+            super::styles::blocks::IRON
+        };
+        super::styles::graphic::bevel(
+            ui.painter(),
+            button.rect,
+            fill,
+            button.is_pointer_button_down_on(),
+        );
+        if button.has_focus() || button.hovered() {
+            ui.painter().rect_stroke(
+                button.rect,
+                0.,
+                (2., super::styles::blocks::GREEN),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     if style.code() && (button.has_focus() || button.hovered()) {
         ui.painter()
             .rect_stroke(button.rect, 3., (1., p.hot), egui::StrokeKind::Inside);
@@ -259,7 +285,13 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     );
     let arrow = button.rect.right_center() - vec2(14., 0.);
     let arrow = egui::Rect::from_center_size(arrow, vec2(16., 16.));
-    super::icons::paint(ui.painter(), arrow, "down", 16., p.soft);
+    super::icons::paint(
+        ui.painter(),
+        arrow,
+        "down",
+        16.,
+        if style.blocks() { color } else { p.soft },
+    );
     button
 }
 
@@ -297,6 +329,28 @@ pub fn slider<T: egui::emath::Numeric>(
     }
     let share = ((new - low) / (high - low)).clamp(0., 1.) as f32;
     let (x, y) = (track.min + track.span() * share, rect.center().y);
+    if style.blocks() {
+        use super::styles::{blocks, graphic::bevel};
+        let r = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), 8.));
+        bevel(ui.painter(), r, blocks::IRON, true);
+        if x > r.left() + 2. {
+            ui.painter()
+                .rect_filled(r.shrink(2.).with_max_x(x), 0., blocks::GREEN);
+        }
+        let knob = egui::Rect::from_center_size(egui::pos2(x, y), vec2(14., 20.));
+        bevel(
+            ui.painter(),
+            knob,
+            if response.has_focus() || response.hovered() {
+                egui::Color32::WHITE
+            } else {
+                blocks::SILVER
+            },
+            false,
+        );
+        response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), new, ""));
+        return response;
+    }
     let hole = 7.;
     let line = |from: f32, to: f32, color| {
         if to > from {
@@ -622,12 +676,18 @@ pub fn icon_row(
         } else {
             palette.muted
         };
-        super::icons::paint(ui.painter(), place, icon, 16., color);
+        if style.blocks() {
+            super::styles::blocks::item(ui.painter(), place, icon, 18., egui::Color32::WHITE);
+        } else {
+            super::icons::paint(ui.painter(), place, icon, 16., color);
+        }
     }
     let font = row_font(ui);
     let mut label_rect = rect;
     if !chord.is_empty() {
-        let color = if highlighted && look.text != palette.fg {
+        let color = if style.blocks() {
+            egui::Color32::from_gray(222)
+        } else if highlighted && look.text != palette.fg {
             look.text
         } else {
             ui.visuals().weak_text_color()
@@ -1293,19 +1353,28 @@ fn every_row_family_shares_the_style_row_height() {
 
 pub fn dropdown(button: &Response) -> egui::Popup<'_> {
     let (style, p) = active_style_in(&button.ctx);
-    egui::Popup::menu(button)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(style.popup_frame(&button.ctx.global_style(), p).stroke((
+    let frame = style.popup_frame(&button.ctx.global_style(), p);
+    let frame = if style.blocks() {
+        frame
+    } else {
+        frame.stroke((
             1.,
             if style.has_shell() {
                 p.strong
             } else {
                 p.border
             },
-        )))
+        ))
+    };
+    egui::Popup::menu(button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(frame)
 }
 pub fn dropdown_spacing(ui: &mut Ui) {
     let (style, _) = active_style(ui);
+    if style.blocks() {
+        super::styles::blocks::settings_visuals(ui.visuals_mut());
+    }
     ui.spacing_mut().item_spacing.y = if style.terminal_labels() || style.code() {
         1.
     } else {
@@ -1318,7 +1387,20 @@ pub fn divider(ui: &mut Ui) {
         egui::vec2(ui.available_width(), row_height(ui) * 0.35),
         egui::Sense::hover(),
     );
-    pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+    if active_style(ui).0.blocks() {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y,
+            (1., super::styles::blocks::IRON),
+        );
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y + 1.,
+            (1., egui::Color32::WHITE),
+        );
+    } else {
+        pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+    }
 }
 /// O nome de um grupo de linhas, pequeno e apagado.
 pub fn group_name(ui: &mut Ui, name: &str) {

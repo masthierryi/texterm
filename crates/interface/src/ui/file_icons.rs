@@ -153,6 +153,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .x
             .max(16.),
         IconStyle::Vector | IconStyle::Tinted | IconStyle::Symbols => 16.,
+        IconStyle::Pixel => 20.,
     }
 }
 
@@ -199,6 +200,23 @@ pub fn paint(
                 glyph,
                 color.gamma_multiply(0.83),
             );
+        }
+        IconStyle::Pixel => {
+            let sprite = match kind {
+                Kind::FolderClosed => "folder",
+                Kind::FolderOpen => "open_folder",
+                Kind::Tex => "tex",
+                Kind::Pdf => "pdf",
+                Kind::Bib => "book",
+                Kind::Image | Kind::Vector => "palette",
+                Kind::Config => "settings",
+                Kind::Typst | Kind::Markdown => "markdown",
+                Kind::Package | Kind::Archive => "modules",
+                Kind::Code => "code",
+                _ => "reference",
+            };
+            let r = Rect::from_center_size(left + vec2(10., 0.), vec2(20., 20.));
+            super::styles::blocks::item(painter, r, sprite, 20., Color32::WHITE);
         }
         IconStyle::Vector | IconStyle::Tinted => {
             let ink = if style == IconStyle::Tinted {
@@ -276,6 +294,7 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         for style in [
             IconStyle::Vector,
             IconStyle::Tinted,
+            IconStyle::Pixel,
             IconStyle::Ascii,
             IconStyle::Symbols,
         ] {

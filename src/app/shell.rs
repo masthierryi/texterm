@@ -5,6 +5,7 @@
 //! no meio, o modo de trabalho; à direita, a busca, compilar ao gravar, a
 //! receita, compilar, os painéis da direita e os ajustes. Em uma janela estreita somem de fora para
 //! dentro, na ordem das constantes.
+mod blocks;
 mod code;
 use super::*;
 use crate::panels::Panel;
@@ -28,7 +29,8 @@ impl Texterm {
     }
 
     /// Dispõe tudo o que está em volta dos painéis.
-    pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) {
+    pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) -> Option<Rect> {
+        let mut gauges = None;
         let config = self.seen_config();
         let bar = |panel: egui::Panel, size: f32| {
             panel
@@ -37,13 +39,36 @@ impl Texterm {
                 .exact_size(size)
                 .frame(UiFrame::NONE)
         };
+        let blocks = ui::styles::active(&config).blocks();
         let height = shell::toolbar_height(&config);
+
         if self.sees(Panel::Menu) {
+            let wrap = blocks
+                && show_menu
+                && ui.available_width() < ui::styles::graphic::unit(&config, 970.);
+            let extra = ui::styles::active(&config).row_height(&config) + 4.;
+            if blocks {
+                let r = ui.available_rect_before_wrap();
+                ui::styles::blocks::ceiling(
+                    ui.painter(),
+                    r.with_max_y(r.top() + height + if wrap { extra } else { 0. }),
+                );
+            }
             bar(egui::Panel::top("main_toolbar"), height)
                 .show(ui, |ui| self.main_toolbar(ui, show_menu));
+            if wrap {
+                bar(egui::Panel::top("blocks_menu"), extra).show(ui, |ui| self.menu(ui));
+            }
         }
+        let mut action = None;
         let is_typing_command = config.editor_mode == "vim" && self.vim.mode == VimMode::Command;
-        if config.show_status_bar || is_typing_command {
+        if blocks && (self.sees(Panel::LeftBar) || config.show_status_bar || is_typing_command) {
+            let available = ui.available_rect_before_wrap();
+            let h = if available.height() < 365. { 52. } else { 70. };
+            action = bar(egui::Panel::bottom("blocks_hud"), h)
+                .show(ui, |ui| self.blocks_hud(ui, is_typing_command, &mut gauges))
+                .inner;
+        } else if config.show_status_bar || is_typing_command {
             let style = ui::styles::active(&config);
             let fill = style.status_fill(crate::theme::palette(&config));
             let height = ui::styles::graphic::unit(&config, if style.code() { 23. } else { 28. });
@@ -57,17 +82,33 @@ impl Texterm {
         }
         let width = shell::side_width(&config);
         let line = (1., crate::theme::palette(&config).border);
-        let mut action = None;
-        if self.sees(Panel::LeftBar) {
+        if !blocks && self.sees(Panel::LeftBar) {
             let left = bar(egui::Panel::left("left_bar"), width);
             let left = left.show(ui, |ui| self.left_bar(ui));
             let edge = left.response.rect;
             ui.painter().vline(edge.right() - 0.5, edge.y_range(), line);
             action = left.inner;
         }
+        if blocks {
+            let r = ui.available_rect_before_wrap();
+            let w = ((r.width() - 880.) * 0.23).min(r.height() * 0.20).min(120.);
+            if w >= 44. {
+                for (panel, right, width) in [
+                    (egui::Panel::left("west"), false, w),
+                    (egui::Panel::right("east"), true, w * 0.83),
+                ] {
+                    let mut area = bar(panel, width.round()).show(ui, |ui| ui.max_rect()).inner;
+                    if self.sees(Panel::Menu) {
+                        area.min.y -= 8.;
+                    }
+                    ui::styles::blocks::window(ui.painter(), area, right);
+                }
+            }
+        }
         if let Some(action) = action {
             self.toolbar_action(action, ui.ctx());
         }
+        gauges
     }
 
     fn left_bar(&self, ui: &mut Ui) -> Option<Action> {
@@ -126,7 +167,10 @@ impl Texterm {
         if self.can_save_version() {
             bottom.insert(0, button("history", Action::VersionHistory, false));
         }
-        if code {
+        if ui::styles::active(c).blocks() && c.has(Module::Pdf) {
+            bottom.push(button("book", Action::TogglePdf, self.show_pdf));
+        }
+        if code || ui::styles::active(c).blocks() {
             let open = self.settings.is_some();
             bottom.push(button("settings", Action::Settings, open));
         }
@@ -135,10 +179,41 @@ impl Texterm {
         })
     }
 
+    fn preview_modes(&self, ui: &mut Ui) -> Option<Action> {
+        let c = &self.config;
+        let format = self.format();
+        let modes = [
+            ("Source", "The text of the file, with its code"),
+            (
+                "Fast",
+                "The document in blocks, drawn as they print; click one to edit it",
+            ),
+        ];
+        let action = Action::TogglePreview;
+        let possible = action.fits(format);
+        let picked = ui.add_enabled_ui(possible, |ui| {
+            shell::segmented(
+                ui,
+                c,
+                "modes",
+                &modes,
+                usize::from(self.is_fast()),
+                ui::styles::graphic::unit(c, 32.),
+            )
+        });
+        if !possible {
+            picked
+                .response
+                .on_disabled_hover_text(action.misfit(format));
+        }
+        picked.inner.map(|_| action)
+    }
+
     fn main_toolbar(&mut self, ui: &mut Ui, show_menu: bool) {
         let config = self.config.clone();
         let c = &config;
         let bar = ui.max_rect();
+        let blocks = ui::styles::active(c).blocks();
         let code = ui::styles::active(c).code();
         // O que não tem botão move a janela, como faz uma barra de título.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
@@ -156,7 +231,11 @@ impl Texterm {
         let format = self.format();
         let is_document = self.active().kind == BufferKind::Document;
         let is_fast = self.is_fast();
-        let width = bar.width();
+        let width = if blocks {
+            bar.width() * 13. / c.ui_font_size
+        } else {
+            bar.width()
+        };
         let mut right_edge = bar.right();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.;
@@ -170,13 +249,13 @@ impl Texterm {
             if code {
                 button(ui, "panel_bottom", Action::Problems, c.show_problems_panel);
                 button(ui, "panel_left", Action::Tree, c.show_project_tree);
-            } else {
+            } else if !blocks {
                 button(ui, "settings", Action::Settings, self.settings.is_some());
             }
-            if c.has(Module::Pdf) {
+            if c.has(Module::Pdf) && (!blocks || width >= 800.) {
                 button(ui, "panel_right", Action::TogglePdf, self.show_pdf);
             }
-            if c.has(Module::Ai) {
+            if c.has(Module::Ai) && (!blocks || width >= 1050.) {
                 let is_open = self.chat.as_ref().is_some_and(|chat| chat.open);
                 button(ui, "ai", Action::Ai, is_open);
             }
@@ -205,10 +284,17 @@ impl Texterm {
                 } else {
                     self.tip(Action::Compile, &self.strings.compile)
                 };
-                if shell::run_button(ui, c, label, &tip, is_running).clicked() {
+                if blocks && width < 540. {
+                    button(
+                        ui,
+                        if is_running { "stop" } else { "play" },
+                        Action::Compile,
+                        is_running,
+                    );
+                } else if shell::run_button(ui, c, label, &tip, is_running).clicked() {
                     chosen.set(Some(Action::Compile));
                 }
-                if width > ROOM_FOR_RECIPE {
+                if width > (if blocks { 1320. } else { ROOM_FOR_RECIPE }) {
                     let name = ui::status_bar::way_label(c, format);
                     let names = shell::name_button(ui, c, None, &name, false, 190.)
                         .on_hover_text(&self.strings.run_recipe);
@@ -217,11 +303,25 @@ impl Texterm {
                     chosen.set(chosen.get().or(action));
                     recipe = picked;
                 }
-                if width > ROOM_FOR_EXTRAS && !is_fast {
+                if width > ROOM_FOR_EXTRAS && !is_fast && !blocks {
                     button(ui, "bolt", Action::CompileOnSave, c.auto_compile_on_save);
                 }
             });
-            if width > ROOM_FOR_SEARCH {
+            if blocks && is_document && c.has(Module::Fast) {
+                let toggle = Action::TogglePreview;
+                if width > 825. {
+                    chosen.set(chosen.get().or(self.preview_modes(ui)));
+                } else {
+                    ui.add_enabled_ui(toggle.fits(format), |ui| {
+                        button(ui, "bolt", toggle, is_fast)
+                    });
+                }
+            }
+            if blocks && width > 1140. {
+                right_edge = ui.min_rect().left();
+                return;
+            }
+            if width > ROOM_FOR_SEARCH && !blocks {
                 ui.add_space(4.);
                 let chord = self.bindings.chord(Action::Quick);
                 let chord = chord.split('|').next().unwrap_or_default().trim();
@@ -249,13 +349,16 @@ impl Texterm {
                     ui::menu_bar::open_first(ui.ctx());
                 }
             }
+            if blocks && width < 970. {
+                return;
+            }
             if show_menu {
                 let room = Rect::from_min_max(
                     pos2(ui.cursor().left() + 4., bar.center().y - c.ui_font_size),
                     pos2(ui.max_rect().right(), bar.center().y + c.ui_font_size),
                 );
                 let end = room.left() + 32. * c.ui_font_size;
-                let room = if code {
+                let room = if code || blocks {
                     room.with_max_x(room.right().min(end))
                 } else {
                     room
@@ -271,17 +374,40 @@ impl Texterm {
             left_edge = ui.min_rect().right();
         });
         // No meio da janela, ou do que sobrou entre os dois lados.
-        if code {
+        if blocks {
+            if width > 1140. {
+                let left = left_edge + 8.;
+                let available = right_edge - 8. - left;
+                let field = available.min(280.);
+                if field > 80. {
+                    let x = (bar.center().x - field / 2.).clamp(left, left + (available - field));
+                    let field_rect =
+                        Rect::from_min_size(pos2(x, bar.top()), vec2(field, bar.height()));
+                    let chord = self.bindings.chord(Action::Quick);
+                    let chord = chord.split('|').next().unwrap_or_default().trim();
+                    let search = ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(field_rect)
+                            .layout(Layout::left_to_right(Align::Center)),
+                        |ui| {
+                            shell::search_box(
+                                ui,
+                                c,
+                                field,
+                                chord,
+                                tr("Finds any command, file or symbol"),
+                            )
+                        },
+                    );
+                    if search.inner.clicked() {
+                        chosen.set(Some(Action::Quick));
+                    }
+                }
+            }
+        } else if code {
             let room = room.with_min_x(left_edge + 8.);
             chosen.set(chosen.get().or(self.command_center(ui, room)));
         } else if !show_menu && is_document && c.has(Module::Fast) && width > ROOM_FOR_MODES {
-            let modes = [
-                ("Source", "The text of the file, with its code"),
-                (
-                    "Fast",
-                    "The document in blocks, drawn as they print; click one to edit it",
-                ),
-            ];
             let half = 105.;
             let least = left_edge + half + 12.;
             let most = right_edge - half - 12.;
@@ -291,29 +417,15 @@ impl Texterm {
                 let builder = egui::UiBuilder::new()
                     .max_rect(place)
                     .layout(Layout::left_to_right(Align::Center));
-                let action = Action::TogglePreview;
-                let is_possible = action.fits(format);
-                let picked = ui
-                    .scope_builder(builder, |ui| {
-                        ui.add_enabled_ui(is_possible, |ui| {
-                            let now = usize::from(is_fast);
-                            let height = ui::styles::graphic::unit(c, 32.);
-                            shell::segmented(ui, c, "modes", &modes, now, height)
-                        })
-                    })
-                    .inner;
-                if !is_possible {
-                    picked
-                        .response
-                        .on_disabled_hover_text(action.misfit(format));
-                } else if picked.inner.is_some() {
-                    chosen.set(Some(action));
-                }
+                let picked = ui.scope_builder(builder, |ui| self.preview_modes(ui)).inner;
+                chosen.set(chosen.get().or(picked));
             }
         }
         let p = crate::theme::palette(c);
-        ui.painter()
-            .hline(bar.x_range(), bar.bottom() - 0.5, (1., p.border));
+        if !blocks {
+            ui.painter()
+                .hline(bar.x_range(), bar.bottom() - 0.5, (1., p.border));
+        }
         if let Some(action) = chosen.get() {
             self.toolbar_action(action, ui.ctx());
         }

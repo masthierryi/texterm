@@ -220,7 +220,10 @@ fn slider<T: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<T>,
 ) -> egui::Rect {
     let control_w = ui.available_width();
-    let numeric_w = (ui.text_style_height(&egui::TextStyle::Button) * 3.).min(control_w * 0.55);
+    let blocks = super::widgets::active_style(ui).0.blocks();
+    let numeric_w = (ui.text_style_height(&egui::TextStyle::Button)
+        * if blocks { 4.5 } else { 3. })
+    .min(control_w * 0.55);
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|ui| {
         let track_w = control_w - numeric_w - ui.spacing().item_spacing.x;
@@ -1971,6 +1974,14 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
         });
     });
     card(ui, &p, &s.pdf_colors, |ui| {
+        picker(
+            ui,
+            "Shader",
+            &mut c.pdf_aged_paper,
+            &[(false, "Off"), (true, "Aged paper")],
+            Some(0),
+            |_| String::new(),
+        );
         toggles(
             ui,
             vec![
@@ -2106,13 +2117,26 @@ pub fn show(
     let style = super::styles::active(c);
     let has_shell = style.has_shell();
     let mut frame = style.modal_frame(&ctx.global_style(), p);
-    let margin = if has_shell { 24. } else { 0. };
+    use super::styles::{blocks, graphic::bevel};
+    let blocks = style.blocks();
+    let margin = if blocks {
+        12.
+    } else if has_shell {
+        24.
+    } else {
+        0.
+    };
+    if blocks {
+        frame = frame.fill(blocks::SILVER).stroke((2., blocks::INK));
+    }
     if has_shell {
         // A coluna das abas vai até a borda da janela.
         frame.inner_margin = egui::Margin::ZERO;
     }
     let room = available_rect.size() - frame.total_margin().sum() - egui::vec2(32., 32.);
-    let size = room.min(if style.code() {
+    let size = room.min(if blocks {
+        egui::vec2(890., 705.)
+    } else if style.code() {
         egui::vec2(1160., 750.)
     } else if has_shell {
         egui::vec2(920., (room.y * 0.8).max(720.))
@@ -2132,6 +2156,11 @@ pub fn show(
                 *tab = Tab::Modules;
             }
             let (mut whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            if blocks {
+                bevel(ui.painter(), whole, blocks::SILVER, false);
+                whole = whole.shrink(9.);
+                blocks::settings_visuals(ui.visuals_mut());
+            }
             let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
             let search = style.code().then(|| {
                 let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));
@@ -2157,7 +2186,15 @@ pub fn show(
                 .max(if has_shell { 212. } else { 150. })
                 .min(size.x * 0.4);
             let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
-            if has_shell && !style.code() {
+            if blocks {
+                bevel(ui.painter(), rail, egui::Color32::from_gray(142), true);
+                bevel(
+                    ui.painter(),
+                    page.with_max_y(page.bottom() - style.row_height(c) - 20.),
+                    egui::Color32::from_gray(177),
+                    true,
+                );
+            } else if has_shell && !style.code() {
                 let radius = frame.corner_radius;
                 let radius = egui::CornerRadius {
                     ne: 0,
@@ -2168,7 +2205,13 @@ pub fn show(
             }
             ui.painter()
                 .vline(rail.right(), rail.y_range(), (1., p.border));
-            let pad = if has_shell { 12. } else { 0. };
+            let pad = if blocks {
+                5.
+            } else if has_shell {
+                12.
+            } else {
+                0.
+            };
             let column = rail
                 .shrink2(egui::vec2(pad, pad))
                 .with_max_x(rail.right() - pad.max(6.));
@@ -2203,7 +2246,14 @@ pub fn show(
                 page.max - egui::vec2(margin, margin * 0.75),
             );
             let row = style.row_height(c);
-            let footer = row.ceil() + if has_shell { 14. } else { 6. };
+            let footer = row.ceil()
+                + if blocks {
+                    24.
+                } else if has_shell {
+                    14.
+                } else {
+                    6.
+                };
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
                 if has_shell {

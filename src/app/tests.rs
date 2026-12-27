@@ -144,7 +144,7 @@ fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
 #[test]
 fn settings_search_paints_caret_and_owns_editing_in_vim() {
     use egui::os::OperatingSystem;
-    for (style, os) in ["tui", "modern_gui", "code"]
+    for (style, os) in ["tui", "modern_gui", "code", "blocks"]
         .into_iter()
         .flat_map(|style| [OperatingSystem::Mac, OperatingSystem::Windows].map(|os| (style, os)))
     {
@@ -194,7 +194,10 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
         let id = ctx.memory(|m| m.focused()).unwrap();
         let text = "ç ã é 🙂";
         let out = run(vec![Event::Paste(text.into())]);
-        let v = &ctx.global_style().visuals;
+        let mut v = ctx.global_style().visuals.clone();
+        if style == "blocks" {
+            ui::styles::blocks::settings_visuals(&mut v);
+        }
         let stroke = v.text_cursor.stroke;
         assert!(stroke.width >= 1. && stroke.color.a() == 255);
         let light = |c: egui::Color32| {
@@ -862,7 +865,12 @@ fn bare_app(config: Config) -> (Context, Texterm) {
     (ctx, app)
 }
 
-fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) -> String {
+fn frame_output(
+    ctx: &Context,
+    app: &mut Texterm,
+    size: egui::Vec2,
+    events: Vec<Event>,
+) -> egui::FullOutput {
     let mut input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         events,
@@ -872,6 +880,11 @@ fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) 
     let mut frame = eframe::Frame::_new_kittest();
     let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
     output.textures_delta.clear();
+    output
+}
+
+fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) -> String {
+    let output = frame_output(ctx, app, size, events);
     fn read(shape: &egui::Shape, texts: &mut String) {
         match shape {
             egui::Shape::Text(text) => *texts += &format!("{}\n", text.galley.text()),
@@ -1117,6 +1130,119 @@ fn recovered_source_starts_without_preview() {
     assert!(
         !app.config.inline_preview && !app.config.live_preview_strip && app.fast_preview.is_none()
     );
+}
+
+#[test]
+fn blocks_chat_filters_diagnostics_and_returns_to_the_log() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "blocks".into(),
+        show_project_tree: false,
+        show_status_bar: true,
+        ..Default::default()
+    });
+    app.build_log = "building model".into();
+    for warning in [true, false] {
+        app.compiler_issues.push(Diagnostic {
+            path: None,
+            line: 1,
+            column: 1,
+            warning,
+            message: if warning {
+                "warning ç ã é 😀"
+            } else {
+                "broken input"
+            }
+            .into(),
+            compiler: true,
+            length: 1,
+        });
+    }
+    let size = vec2(1422., 704.);
+    draw(&ctx, &mut app, size, vec![]);
+    // A área flutuante mede o conteúdo no primeiro quadro.
+    draw(&ctx, &mut app, size, vec![]);
+    let mut click = |x: f32, y: f32| {
+        let pos = pos2(x, y);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        draw(
+            &ctx,
+            &mut app,
+            size,
+            vec![Event::PointerMoved(pos), button(true)],
+        );
+        let output = frame_output(&ctx, &mut app, size, vec![button(false)]);
+        let copied = output.platform_output.commands.into_iter().find_map(|c| {
+            if let egui::OutputCommand::CopyText(t) = c {
+                Some(t)
+            } else {
+                None
+            }
+        });
+        (draw(&ctx, &mut app, size, vec![]), copied)
+    };
+    assert_eq!(click(354., 616.).1.as_deref(), Some("building model"));
+    let warning = click(168., 616.).0;
+    assert!(
+        warning.contains("warning ç ã é 😀") && !warning.contains("broken input"),
+        "{warning}"
+    );
+    assert!(click(376., 630.).1.unwrap().contains("warning ç ã é 😀"));
+    let error = click(274., 616.).0;
+    assert!(
+        error.contains("broken input") && !error.contains("warning ç ã é 😀"),
+        "{error}"
+    );
+    assert!(click(376., 630.).1.unwrap().contains("broken input"));
+    assert!(click(37., 616.).0.contains("building model"));
+    let small = vec2(760., 480.);
+    draw(&ctx, &mut app, small, vec![]);
+    // Encerrar a espera de 90 ms da imagem congelada durante o redimensionamento.
+    app.resize_until = None;
+    let compact = draw(&ctx, &mut app, small, vec![]);
+    assert!(
+        compact.contains("W 1") && compact.contains("E 1") && !compact.contains("building model"),
+        "{compact}"
+    );
+    app.config.show_problems_panel = true;
+    app.compiler_tab = true;
+    draw(&ctx, &mut app, small, vec![]);
+    assert!(draw(&ctx, &mut app, small, vec![]).contains("building model"));
+}
+
+#[test]
+fn blocks_keeps_the_menu_modes_and_the_workspace_separate() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "blocks".into(),
+        menu_bar_mode: "hidden".into(),
+        show_project_tree: false,
+        ..Default::default()
+    });
+    app.buffers[0] = DocumentBuffer::new(
+        Some(PathBuf::from("modelo ç ã é 😀.tex")),
+        BufferKind::Document,
+        "abc",
+    );
+    assert!(app.menu_visible(&ctx));
+    for size in [vec2(1420., 800.), vec2(900., 620.), vec2(480., 360.)] {
+        draw(&ctx, &mut app, size, vec![]);
+        let text = draw(&ctx, &mut app, size, vec![]);
+        assert!(app.editor_rect.is_positive());
+        if size.x > 1000. {
+            assert!(
+                text.contains(tr("Compile")) && text.contains(tr("Fast")),
+                "{text}"
+            );
+            assert!(text.contains("modelo ç ã é 😀"), "{text}");
+        }
+    }
+    ui::styles::set_menu_mode(&mut app.config, "hover");
+    assert_eq!(app.config.menu_bar_mode, "hidden");
+    assert_eq!(ui::styles::menu_mode(&app.config), "hover");
 }
 
 #[test]

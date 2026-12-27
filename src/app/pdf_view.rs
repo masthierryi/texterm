@@ -61,7 +61,7 @@ impl Texterm {
         let Some(pdf) = &mut self.pdf else { return };
         if matches!(
             action,
-            PdfAction::Recolor | PdfAction::Invert | PdfAction::Mode
+            PdfAction::Recolor | PdfAction::Invert | PdfAction::Shader | PdfAction::Mode
         ) {
             let mut config = self.config.clone();
             pdf.action(action, &mut config);

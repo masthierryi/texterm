@@ -24,6 +24,8 @@ fn limits(panel: Panel, is_row: bool, space: f32, c: &Config) -> [f32; 3] {
     match (panel, is_row) {
         (Panel::Tree, false) => [c.project_tree_width, 160., 560.],
         (Panel::Tree, true) => [180., 90., most],
+        (Panel::Chat, false) if super::styles::active(c).blocks() => [244., 216., f32::INFINITY],
+        (Panel::Pdf, false) if super::styles::active(c).blocks() => [space * 0.55, 136., most],
         (Panel::Chat, false) => [340., 216., f32::INFINITY],
         (Panel::Chat, true) => [260., 140., most],
         (Panel::Pdf, _) => [space / 2., 136., most],

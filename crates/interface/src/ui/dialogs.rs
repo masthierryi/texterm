@@ -137,7 +137,11 @@ fn window<R>(
         .frame(
             style
                 .modal_frame(&ctx.global_style(), p)
-                .stroke((1., p.border)),
+                .stroke(if style.blocks() {
+                    (3., styles::blocks::IRON)
+                } else {
+                    (1., p.border)
+                }),
         )
         .show(ctx, |ui| {
             ui.set_width(
@@ -156,13 +160,21 @@ fn window<R>(
 pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
     let style = styles::active(c);
     let height = style.row_height(c);
-    if style.code() {
+    if style.code() || style.blocks() {
         let bar = egui::Rect::from_min_size(
             ui.next_widget_position(),
             egui::vec2(ui.available_width(), height),
         );
-        ui.painter()
-            .rect_filled(bar.expand(8.), c.corner_radius, theme::palette(c).frame);
+        if style.blocks() {
+            ui.painter().add(styles::blocks::wood(
+                ui.painter(),
+                bar.expand(8.),
+                !theme::palette(c).is_dark(),
+            ));
+        } else {
+            ui.painter()
+                .rect_filled(bar.expand(8.), c.corner_radius, theme::palette(c).frame);
+        }
     }
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
@@ -204,12 +216,22 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
-    if style.has_shell() && !warning {
-        // Um cartão simples: a cor é para o que pede atenção.
+    let light_card = style.blocks() && ui.visuals().text_color() == styles::blocks::INK;
+    if light_card || style.has_shell() && !warning {
+        let (fill, border) = if light_card && warning {
+            (
+                egui::Color32::from_rgb(239, 211, 155),
+                egui::Color32::from_rgb(116, 76, 28),
+            )
+        } else if light_card {
+            (ui.visuals().extreme_bg_color, styles::blocks::IRON)
+        } else {
+            (p.bg, p.border)
+        };
         egui::Frame::new()
-            .fill(p.bg)
-            .stroke((1., p.border))
-            .corner_radius(8)
+            .fill(fill)
+            .stroke((1., border))
+            .corner_radius(if style.blocks() { 0 } else { 8 })
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

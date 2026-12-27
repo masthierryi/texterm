@@ -22,6 +22,7 @@ use std::{
 };
 
 pub mod backdrop;
+pub mod blocks;
 pub mod graphic;
 pub mod tui;
 
@@ -245,6 +246,8 @@ pub struct RowLook {
 /// Os ícones da árvore do projeto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconStyle {
+    /// Objetos de inventário em pixel art.
+    Pixel,
     /// Símbolos desenhados (documentos, pastas, engrenagens).
     Vector,
     /// Desenhos com a cor de cada tipo de arquivo.
@@ -269,6 +272,10 @@ pub struct PaneFrame {
 }
 
 pub trait UiStyle: Send + Sync {
+    /// Molduras de pedra e barra de ferramentas inferior.
+    fn blocks(&self) -> bool {
+        false
+    }
     /// Abas unidas ao editor e barra de comandos central.
     fn code(&self) -> bool {
         false
@@ -638,6 +645,23 @@ pub fn active(c: &Config) -> Arc<Style> {
             .or_else(|| find(all, MODERN))
             .unwrap()
     })
+}
+
+/// O Blocks começa com o menu à vista e guarda a escolha separada.
+pub fn menu_mode(c: &Config) -> &str {
+    if active(c).blocks() {
+        &c.blocks_menu_bar_mode
+    } else {
+        &c.menu_bar_mode
+    }
+}
+
+pub fn set_menu_mode(c: &mut Config, mode: &str) {
+    if active(c).blocks() {
+        c.blocks_menu_bar_mode = mode.into()
+    } else {
+        c.menu_bar_mode = mode.into()
+    }
 }
 
 fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
