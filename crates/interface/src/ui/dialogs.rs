@@ -154,7 +154,16 @@ fn window<R>(
 /// O título, os botões da janela e o que a fecha. Uma janela responde ao
 /// fechar como responde ao Esc: por `should_close`.
 pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
-    let height = styles::active(c).row_height(c);
+    let style = styles::active(c);
+    let height = style.row_height(c);
+    if style.code() {
+        let bar = egui::Rect::from_min_size(
+            ui.next_widget_position(),
+            egui::vec2(ui.available_width(), height),
+        );
+        ui.painter()
+            .rect_filled(bar.expand(8.), c.corner_radius, theme::palette(c).frame);
+    }
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
         egui::Layout::right_to_left(egui::Align::Center),

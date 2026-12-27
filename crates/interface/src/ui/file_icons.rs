@@ -152,7 +152,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Vector | IconStyle::Symbols => 16.,
+        IconStyle::Vector | IconStyle::Tinted | IconStyle::Symbols => 16.,
     }
 }
 
@@ -200,10 +200,14 @@ pub fn paint(
                 color.gamma_multiply(0.83),
             );
         }
-        IconStyle::Vector => {
-            // A forma diz o tipo; a cor fica para o que muda, como o Git.
+        IconStyle::Vector | IconStyle::Tinted => {
+            let ink = if style == IconStyle::Tinted {
+                color
+            } else {
+                p.soft
+            };
             let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
-            super::icons::paint(painter, place, drawing(kind), 16., p.soft);
+            super::icons::paint(painter, place, drawing(kind), 16., ink);
         }
     }
 }
@@ -269,7 +273,12 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     let p = crate::theme::palette(&tui);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        for style in [IconStyle::Vector, IconStyle::Ascii, IconStyle::Symbols] {
+        for style in [
+            IconStyle::Vector,
+            IconStyle::Tinted,
+            IconStyle::Ascii,
+            IconStyle::Symbols,
+        ] {
             assert!(width(ui.painter(), style, &s, &font) >= 16.);
             for kind in [
                 Kind::FolderOpen,

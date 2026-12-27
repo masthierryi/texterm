@@ -262,11 +262,12 @@ impl Texterm {
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
                 // Cantos redondos precisam de algum ar.
-                let inside = if panes.gap > 0. { 6 } else { 0 };
+                let code = style.code();
+                let inside = if panes.gap > 0. && !code { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .show_separator_line(true)
+                        .show_separator_line(!code)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin::symmetric(inside, 0))
@@ -275,7 +276,13 @@ impl Texterm {
                                     ..panes.margin()
                                 }),
                         )
-                        .show(ui, |ui| self.editor_tabs(ui));
+                        .show(ui, |ui| {
+                            if code {
+                                self.code_tabs(ui)
+                            } else {
+                                self.editor_tabs(ui)
+                            }
+                        });
                     tabs = bar.response.rect;
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);

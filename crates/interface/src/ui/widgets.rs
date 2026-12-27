@@ -55,7 +55,13 @@ pub fn tab_with_layout(
 ) -> Response {
     let (style, _) = active_style(ui);
     let text = style.tab_text(palette, active);
-    let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
+    let label = egui::RichText::new(label).color(text);
+    let label = if style.code() {
+        label.small()
+    } else {
+        label.strong()
+    };
+    let button = egui::Button::new(label)
         .selected(active)
         .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -230,6 +236,10 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     let button = ui.add_sized([width, ui.spacing().interact_size.y], button);
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    if style.code() && (button.has_focus() || button.hovered()) {
+        ui.painter()
+            .rect_stroke(button.rect, 3., (1., p.hot), egui::StrokeKind::Inside);
+    }
     let color = ui.style().interact(&button).text_color();
     let mut text_rect = button.rect.shrink2(vec2(10., 0.));
     text_rect.max.x -= 16.;
@@ -1296,7 +1306,7 @@ pub fn dropdown(button: &Response) -> egui::Popup<'_> {
 }
 pub fn dropdown_spacing(ui: &mut Ui) {
     let (style, _) = active_style(ui);
-    ui.spacing_mut().item_spacing.y = if style.terminal_labels() {
+    ui.spacing_mut().item_spacing.y = if style.terminal_labels() || style.code() {
         1.
     } else {
         row_height(ui) * 0.12

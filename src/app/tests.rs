@@ -144,7 +144,7 @@ fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
 #[test]
 fn settings_search_paints_caret_and_owns_editing_in_vim() {
     use egui::os::OperatingSystem;
-    for (style, os) in ["tui", "modern_gui"]
+    for (style, os) in ["tui", "modern_gui", "code"]
         .into_iter()
         .flat_map(|style| [OperatingSystem::Mac, OperatingSystem::Windows].map(|os| (style, os)))
     {
@@ -971,7 +971,7 @@ fn a_document_changes_language_with_the_modules() {
 /// tudo volta.
 #[test]
 fn function_keys_hide_each_side_until_the_editor_and_the_pdf_are_left() {
-    for style in ["tui", "modern_gui"] {
+    for style in ["tui", "modern_gui", "code"] {
         for size in [vec2(1280., 800.), vec2(800., 600.)] {
             let (ctx, mut app) = bare_app(Config {
                 ui_style: style.into(),
@@ -1120,6 +1120,28 @@ fn recovered_source_starts_without_preview() {
 }
 
 #[test]
+fn code_keeps_project_search_alongside_the_menu_and_the_file_below_it() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "code".into(),
+        menu_bar_mode: "always".into(),
+        show_project_tree: false,
+        ..Default::default()
+    });
+    let root = PathBuf::from("Projeto ç ã é 😀");
+    app.buffers[0] = DocumentBuffer::new(
+        Some(root.join("chapters").join("intro.tex")),
+        BufferKind::Document,
+        "abc",
+    );
+    app.project.project_root = Some(root);
+    let size = vec2(1420., 800.);
+    draw(&ctx, &mut app, size, vec![]);
+    let text = draw(&ctx, &mut app, size, vec![]);
+    assert!(text.contains("Projeto ç ã é 😀"), "{text}");
+    assert!(text.contains("chapters\nintro.tex"), "{text}");
+}
+
+#[test]
 fn live_style_switch_preserves_visible_text() {
     let ctx = Context::default();
     let config = Config {
@@ -1141,7 +1163,14 @@ fn live_style_switch_preserves_visible_text() {
     app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, source);
     let mut frame = eframe::Frame::_new_kittest();
     let mut prior = None;
-    for style in ["modern_gui", "tui", "modern_gui", "tui", "modern_gui"] {
+    for style in [
+        "modern_gui",
+        "tui",
+        "code",
+        "modern_gui",
+        "tui",
+        "modern_gui",
+    ] {
         if style != app.config.ui_style {
             let mut draft = app.config.clone();
             draft.ui_style = style.into();

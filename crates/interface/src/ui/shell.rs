@@ -16,20 +16,22 @@ use super::{
 use crate::{config::Config, editor::keymap::Action, i18n::tr, theme};
 use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, StrokeKind, Ui, pos2, vec2};
 
-pub fn toolbar_height(c: &Config) -> f32 {
-    unit(c, 52.)
+fn measure(c: &Config, normal: f32, compact: f32) -> f32 {
+    let code = super::styles::active(c).code();
+    unit(c, if code { compact } else { normal })
 }
 
+pub fn toolbar_height(c: &Config) -> f32 {
+    measure(c, 52., 34.)
+}
 /// A largura das barras dos lados.
 pub fn side_width(c: &Config) -> f32 {
-    unit(c, 48.)
+    measure(c, 48., 38.)
 }
-
 /// O lado de um botão de ícone e a altura do que fica na barra de cima.
 fn button_size(c: &Config) -> f32 {
-    unit(c, 32.)
+    measure(c, 32., 25.)
 }
-
 /// Um botão quadrado com um ícone. `lit` diz que o que ele abre está aberto.
 pub fn icon_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
     let size = button_size(c).min(ui.available_height().max(22.));
@@ -44,13 +46,23 @@ fn square_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool, size
         let fill = if lit { press_fill(p) } else { hover_fill(p) };
         ui.painter().rect_filled(rect, 6., fill);
     }
-    let color = if lit || is_hot { p.fg } else { p.soft };
+    let color = match icon {
+        "play" => p.success,
+        "stop" => p.error,
+        _ if lit || is_hot => p.fg,
+        _ => p.soft,
+    };
     let color = if ui.is_enabled() {
         color
     } else {
         color.gamma_multiply(0.4)
     };
-    icons::paint(ui.painter(), rect, icon, SIZE.min(size - 6.), color);
+    let size = if super::styles::active(c).code() {
+        size * 0.72
+    } else {
+        SIZE.min(size - 6.)
+    };
+    icons::paint(ui.painter(), rect, icon, size, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
 }
@@ -154,11 +166,13 @@ pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) ->
         }
         return row;
     }
-    let size = vec2(ui.available_width(), unit(c, 34.));
+    let code = super::styles::active(c).code();
+    let size = vec2(ui.available_width(), unit(c, if code { 22. } else { 34. }));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if is_on || response.hovered() || response.has_focus() {
         let fill = if is_on { press_fill(p) } else { hover_fill(p) };
-        ui.painter().rect_filled(rect, 8., fill);
+        ui.painter()
+            .rect_filled(rect, if code { 2. } else { 8. }, fill);
     }
     let place = Rect::from_center_size(rect.left_center() + vec2(20., 0.), vec2(SIZE, SIZE));
     let ink = if is_on { p.fg } else { p.soft };
@@ -206,14 +220,21 @@ pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
 pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     let p = theme::palette(c);
     let height = button_size(c);
-    let (rect, response) = ui.allocate_exact_size(vec2(height + 20., height), Sense::click());
+    let code = super::styles::active(c).code();
+    let extra = if code { 0. } else { 20. };
+    let (rect, response) = ui.allocate_exact_size(vec2(height + extra, height), Sense::click());
     if lit || response.hovered() {
         let fill = if lit { press_fill(p) } else { hover_fill(p) };
         ui.painter().rect_filled(rect, 6., fill);
     }
-    symbol(ui.painter(), rect.left_center() + vec2(18., 0.), 22., p);
-    let arrow = Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(14., 14.));
-    icons::paint(ui.painter(), arrow, "down", 14., p.soft);
+    if code {
+        let blue = theme::Palette { fg: p.hot, ..p };
+        symbol(ui.painter(), rect.center(), 18., blue);
+    } else {
+        symbol(ui.painter(), rect.left_center() + vec2(18., 0.), 22., p);
+        let arrow = Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(14., 14.));
+        icons::paint(ui.painter(), arrow, "down", 14., p.soft);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
 }
@@ -396,12 +417,18 @@ pub fn side_bar(
 ) -> Option<Action> {
     let p = theme::palette(c);
     let mut chosen = None;
+    let code = super::styles::active(c).code();
+    if code {
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0., p.panel.lerp_to_gamma(p.frame, 0.5));
+    }
+    let side = measure(c, 32., 30.);
     let mut show = |ui: &mut Ui, tools: &mut dyn Iterator<Item = &Option<Tool>>| {
-        ui.spacing_mut().item_spacing.y = 4.;
-        ui.add_space(8.);
+        ui.spacing_mut().item_spacing.y = if code { 6. } else { 4. };
+        ui.add_space(if code { 4. } else { 8. });
         for tool in tools {
             // Uma janela baixa mostra o que cabe.
-            if ui.available_height() < button_size(c) {
+            if ui.available_height() < side {
                 break;
             }
             let Some(tool) = tool else {
@@ -414,7 +441,7 @@ pub fn side_bar(
             let is_enabled = tool.misfit.is_none();
             let button = ui
                 .add_enabled_ui(is_enabled, |ui| {
-                    icon_button(ui, c, tool.icon, &tip, tool.is_open)
+                    square_button(ui, c, tool.icon, &tip, tool.is_open, side)
                 })
                 .inner;
             if let Some(why) = &tool.misfit {
@@ -477,9 +504,8 @@ pub fn pane_title<R>(
 
 /// Um botão pequeno de ícone no título de uma janela de ferramenta.
 pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
-    square_button(ui, c, icon, tip, lit, unit(c, 28.))
+    square_button(ui, c, icon, tip, lit, measure(c, 28., 20.))
 }
-
 /// Um botão da cabeça de um painel ou de uma janela: um ícone com dica ou, no
 /// terminal, a palavra.
 pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -> Response {

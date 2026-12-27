@@ -244,12 +244,23 @@ impl Finder {
         let style = super::styles::active(c);
         let has_shell = style.has_shell();
         let screen = ctx.content_rect();
-        let top = egui::vec2(0., (screen.height() * 0.09).min(72.));
+        let offset = (screen.height() * 0.09).min(72.);
+        let top = egui::vec2(0., if style.code() { 6. } else { offset });
         let area = egui::Modal::default_area("finder".into())
             .anchor(egui::Align2::CENTER_TOP, top)
             .fade_in(false);
-        let frame = style.modal_frame(&ctx.global_style(), palette);
-        let modal = egui::Modal::new("finder".into())
+        let mut frame = style.modal_frame(&ctx.global_style(), palette);
+        let mut modal = egui::Modal::new("finder".into());
+        let mut input = egui::Frame::NONE;
+        if style.code() {
+            frame.fill = palette.panel;
+            modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
+            input = input
+                .fill(palette.raised)
+                .corner_radius(3)
+                .stroke((1., palette.hot));
+        }
+        let modal = modal
             .area(area)
             .frame(frame.inner_margin(8))
             .show(ctx, |ui| {
@@ -257,11 +268,11 @@ impl Finder {
                 let field = egui::TextEdit::singleline(&mut self.query)
                     .id("finder_query".into())
                     .hint_text(&s.finder_hint)
-                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                    .frame(input.inner_margin(egui::Margin {
                         left: if has_shell { 36 } else { 6 },
                         right: 6,
-                        top: 9,
-                        bottom: 9,
+                        top: if style.code() { 4 } else { 9 },
+                        bottom: if style.code() { 4 } else { 9 },
                     }))
                     .desired_width(f32::INFINITY);
                 let field = ui.add(field);
@@ -300,7 +311,9 @@ impl Finder {
                             let response =
                                 super::widgets::icon_row(ui, icon, &label, &entry.detail, None);
                             if row == self.selected {
-                                let (fill, radius) = if has_shell {
+                                let (fill, radius) = if style.code() {
+                                    (palette.selection, 2)
+                                } else if has_shell {
                                     (super::styles::graphic::press_fill(palette), 6)
                                 } else {
                                     (palette.accent.gamma_multiply(0.2), 0)

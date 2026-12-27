@@ -644,6 +644,7 @@ impl Tree {
             self.tool_row(ui, s, p, root, c, &mut request);
         }
         let icons = super::file_icons::resolve(c);
+        let code = super::styles::active(c).code();
         let tucked = if self.show_hidden {
             self.tucked.update(root, &self.expanded);
             std::mem::take(&mut self.tucked)
@@ -654,6 +655,9 @@ impl Tree {
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
         scroll.show(ui, |ui| {
+            if code {
+                ui.spacing_mut().item_spacing.y = 0.;
+            }
             let mut hidden: Option<&Path> = None;
             let mut rows: Vec<&PathBuf> = Vec::new();
             let mut picked: Option<&Path> = None;
@@ -735,7 +739,12 @@ impl Tree {
                 );
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
-                super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
+                let left = if code && dir {
+                    left - egui::vec2(icon_width, 0.)
+                } else {
+                    super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
+                    left
+                };
                 // Uma imagem leva a marca no canto; uma palavra, antes dela.
                 let is_word = matches!(icons, super::styles::IconStyle::Ascii);
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);

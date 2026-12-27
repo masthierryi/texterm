@@ -247,6 +247,8 @@ pub struct RowLook {
 pub enum IconStyle {
     /// Símbolos desenhados (documentos, pastas, engrenagens).
     Vector,
+    /// Desenhos com a cor de cada tipo de arquivo.
+    Tinted,
     /// Etiquetas curtas de terminal (`tex`, `bib`, `[+]`).
     Ascii,
     /// Um caractere Unicode.
@@ -267,6 +269,10 @@ pub struct PaneFrame {
 }
 
 pub trait UiStyle: Send + Sync {
+    /// Abas unidas ao editor e barra de comandos central.
+    fn code(&self) -> bool {
+        false
+    }
     /// As opções que as configurações mostram e `styles/<id>.toml` guarda.
     fn schema(&self) -> &'static [StyleParamSpec];
     /// Os valores aplicados ao ativar: os de fábrica da lista e os fixos de todas as
@@ -494,21 +500,13 @@ impl Style {
 
 /// Os pintores embutidos, na ordem em que o Settings os lista.
 fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
-    static GRAPHIC: [Graphic; LOOKS.len()] = [
-        Graphic(&LOOKS[0]),
-        Graphic(&LOOKS[1]),
-        Graphic(&LOOKS[2]),
-        Graphic(&LOOKS[3]),
-        Graphic(&LOOKS[4]),
-    ];
-    static ALL: [(&str, &dyn UiStyle); LOOKS.len() + 1] = [
-        (TUI, &Tui),
-        (LOOKS[0].id, &GRAPHIC[0]),
-        (LOOKS[1].id, &GRAPHIC[1]),
-        (LOOKS[2].id, &GRAPHIC[2]),
-        (LOOKS[3].id, &GRAPHIC[3]),
-        (LOOKS[4].id, &GRAPHIC[4]),
-    ];
+    static GRAPHIC: std::sync::LazyLock<[Graphic; LOOKS.len()]> =
+        std::sync::LazyLock::new(|| std::array::from_fn(|i| Graphic(&LOOKS[i])));
+    static ALL: std::sync::LazyLock<Vec<(&str, &dyn UiStyle)>> = std::sync::LazyLock::new(|| {
+        std::iter::once((TUI, &Tui as &dyn UiStyle))
+            .chain(GRAPHIC.iter().map(|g| (g.0.id, g as &dyn UiStyle)))
+            .collect()
+    });
     &ALL
 }
 
@@ -862,7 +860,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          name of a built-in style or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
          ## Top-level keys\n\n\
          - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars), \
-         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
+         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, `\"code\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
          - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
          icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
          back to the built-in glyphs.\n\
@@ -1029,9 +1027,12 @@ mod tests {
         let styles = scan(root.path());
         assert_eq!(
             styles.iter().map(|s| s.id()).collect::<Vec<_>>(),
-            [TUI, MODERN, "orchard", "studio", "blocks", "doll", "Mine"]
+            [
+                TUI, MODERN, "orchard", "studio", "blocks", "doll", "code", "Mine"
+            ]
         );
-        assert_eq!(styles[6].base, MODERN);
+        assert!(styles[6].code());
+        assert_eq!(styles.last().unwrap().base, MODERN);
         let saved = read_file(root.path(), "Mine").unwrap();
         assert_eq!(saved.base_style.as_deref(), Some(MODERN));
         assert_eq!(saved.params["corner_radius"].as_integer(), Some(9));

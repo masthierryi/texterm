@@ -12,10 +12,12 @@ use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 
 /// A largura de um controle e a altura da linha: uma barra principal tem mais espaço.
 fn size(c: &Config) -> egui::Vec2 {
-    if super::styles::active(c).has_shell() {
+    let style = super::styles::active(c);
+    if style.has_shell() {
         // A barra começa depois da borda da janela.
         let border = 2. * c.border_width.round();
-        vec2(32., super::shell::toolbar_height(c) + 2. * border)
+        let width = if style.code() { 46. } else { 32. };
+        vec2(width, super::shell::toolbar_height(c) + 2. * border)
     } else {
         vec2(23., 24.)
     }
@@ -217,14 +219,23 @@ fn paint_control(
         return;
     }
     if symbols && ui_style.has_shell() {
-        let slot = Rect::from_center_size(center, vec2(28., 28.));
+        let slot_size = if ui_style.code() {
+            size(c)
+        } else {
+            vec2(28., 28.)
+        };
+        let slot = Rect::from_center_size(center, slot_size);
         let is_close = i == 3;
         let fill = if is_close {
             p.error
         } else {
             super::styles::graphic::hover_fill(p)
         };
-        painter.rect_filled(slot, 6., fill.gamma_multiply(hover));
+        painter.rect_filled(
+            slot,
+            if ui_style.code() { 0. } else { 6. },
+            fill.gamma_multiply(hover),
+        );
         let icon = ["pin", "minimize", "maximize", "close"][i];
         let icon = if icon == "maximize" && is_maximized {
             "restore"

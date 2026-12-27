@@ -83,7 +83,7 @@ A [tutorial](docs/tutorial.md) goes from the installation to the first PDF in ea
 - **Insert:** symbols by name or meaning, equations with preview, tables that work like a spreadsheet, references from Crossref, arXiv, DOI and Zotero, pasted and dropped pictures, 18 templates and your own.
 - **Project:** named versions without Git, Git with conflicts side by side, recovery after a crash.
 - **PDF:** colors of the theme, transparency, text selection, links and a window of its own for a second monitor.
-- **Appearance:** 27 color themes and any Zed theme; five graphic styles and a terminal one; panels on any side; color emoji; English and Portuguese.
+- **Appearance** includes six graphical styles, a terminal style, built-in and imported Zed themes, panels on any side, color emoji, and English and Portuguese text. [Build your own interface from screenshots](CUSTOMIZING.md) with TOML, Rust, or an AI coding assistant.
 
 The whole list, with the limits of each part, is in [Features](docs/recursos.md).
 

@@ -162,8 +162,11 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let label = tr(label);
-    if ui.available_width() < 310. {
-        ui.add(egui::Label::new(label).wrap());
+    let code = super::widgets::active_style(ui).0.code();
+    if code || ui.available_width() < 310. {
+        let label = egui::RichText::new(label);
+        ui.add(egui::Label::new(if code { label.strong() } else { label }).wrap());
+        ui.set_width(ui.available_width().min(310.));
         ui.spacing_mut().text_edit_width = ui.available_width();
         control(ui);
         return;
@@ -2109,7 +2112,9 @@ pub fn show(
         frame.inner_margin = egui::Margin::ZERO;
     }
     let room = available_rect.size() - frame.total_margin().sum() - egui::vec2(32., 32.);
-    let size = room.min(if has_shell {
+    let size = room.min(if style.code() {
+        egui::vec2(1160., 750.)
+    } else if has_shell {
         egui::vec2(920., (room.y * 0.8).max(720.))
     } else {
         egui::vec2(760., f32::INFINITY)
@@ -2126,13 +2131,33 @@ pub fn show(
             if tabs.iter().all(|(own, ..)| own != tab) {
                 *tab = Tab::Modules;
             }
-            let (whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (mut whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+            let search = style.code().then(|| {
+                let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));
+                ui.painter()
+                    .rect_filled(title, frame.corner_radius, p.frame);
+                ui.scope_builder(inside(title.shrink2(egui::vec2(8., 0.))), |ui| {
+                    let (response, close) = super::shell::pane_title(ui, c, tr("Settings"), |ui| {
+                        super::shell::title_button(ui, c, "close", &s.close, false)
+                    });
+                    if close.clicked() {
+                        result = Some(SettingsAction::Cancel);
+                    }
+                    response.on_hover_text(tr("Settings"));
+                });
+                let (bar, content) =
+                    rest.split_top_bottom_at_y(rest.top() + style.row_height(c) + 28.);
+                whole = content;
+                ui.scope_builder(inside(bar.shrink(10.)), |ui| search_field(ui, s))
+                    .inner
+            });
             let names = tabs.iter().map(|(.., name)| *name);
             let rail_width = (super::widgets::rows_width(ui, names) + 28.)
                 .max(if has_shell { 212. } else { 150. })
                 .min(size.x * 0.4);
             let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
-            if has_shell {
+            if has_shell && !style.code() {
                 let radius = frame.corner_radius;
                 let radius = egui::CornerRadius {
                     ne: 0,
@@ -2143,19 +2168,22 @@ pub fn show(
             }
             ui.painter()
                 .vline(rail.right(), rail.y_range(), (1., p.border));
-            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
             let pad = if has_shell { 12. } else { 0. };
             let column = rail
                 .shrink2(egui::vec2(pad, pad))
                 .with_max_x(rail.right() - pad.max(6.));
             let q = ui
                 .scope_builder(inside(column), |ui| {
-                    let q = search_field(ui, s);
-                    ui.add_space(8.);
+                    let q = search.unwrap_or_else(|| {
+                        let q = search_field(ui, s);
+                        ui.add_space(8.);
+                        q
+                    });
                     egui::ScrollArea::vertical()
                         .id_salt("settings_rail")
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = if has_shell { 4. } else { 0. };
+                            ui.spacing_mut().item_spacing.y =
+                                if has_shell && !style.code() { 4. } else { 0. };
                             for (own, icon, name) in &tabs {
                                 let is_on = own == tab && q.is_empty();
                                 if super::shell::nav_row(ui, c, icon, name, is_on).clicked() {

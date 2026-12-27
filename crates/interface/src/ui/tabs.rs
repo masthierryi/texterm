@@ -111,46 +111,37 @@ pub fn strip(
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
     let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-        let height = super::styles::active(config).tab_height(config);
+        let style = super::styles::active(config);
+        let height = style.tab_height(config);
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            // A mesma altura de linha do resto da interface.
-            let style = super::styles::active(config);
-            let height = style.tab_height(config);
+            ui.spacing_mut().item_spacing.x = if style.code() { 0. } else { 3. };
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
                 if let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
-                if tab.dirty {
+                if tab.dirty && !(style.code() && tab.closable) {
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
                 }
+                let open = active == tab.index;
                 let close_id = ui.id().with((id, tab.index, "close"));
                 let icon_id = ui.id().with((id, tab.index, "icon"));
-                let response = widgets::tab_with_layout(
-                    ui,
-                    palette,
-                    &name,
-                    active == tab.index,
-                    |ui, button| {
-                        let mut button = button.min_size(egui::vec2(0., height));
-                        if style.has_shell() {
-                            button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
-                        }
-                        if tab.closable {
-                            button = button
-                                .right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
-                        }
-                        match config.tab_sizing {
-                            TabSizing::FitText => ui.add(button),
-                            TabSizing::EqualWidth => {
-                                ui.add_sized([width, height], button.truncate())
-                            }
-                        }
-                    },
-                );
+                let response = widgets::tab_with_layout(ui, palette, &name, open, |ui, button| {
+                    let mut button = button.min_size(egui::vec2(0., height));
+                    if style.has_shell() {
+                        button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
+                    }
+                    if tab.closable {
+                        button =
+                            button.right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
+                    }
+                    match config.tab_sizing {
+                        TabSizing::FitText => ui.add(button),
+                        TabSizing::EqualWidth => ui.add_sized([width, height], button.truncate()),
+                    }
+                });
                 if style.has_shell() {
                     let path = tab.path.unwrap_or(Path::new("untitled.tex"));
                     let kind = super::file_icons::kind(path, false, false, false);
@@ -165,7 +156,7 @@ pub fn strip(
                         &font,
                     );
                 }
-                if active == tab.index && reveal {
+                if open && reveal {
                     response.scroll_to_me(None);
                 }
                 if response.clicked() {
@@ -179,13 +170,21 @@ pub fn strip(
                     let control = ui
                         .interact(hit, close_id, egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    super::styles::active(config).paint_marker(
-                        ui.painter(),
-                        control.rect,
-                        palette,
-                        widgets::Marker::Close,
-                        false,
-                    );
+                    if style.code() && tab.dirty && !control.hovered() {
+                        ui.painter().circle_filled(center, 4., palette.fg);
+                    } else if !style.code()
+                        || open
+                        || response.contains_pointer()
+                        || control.hovered()
+                    {
+                        style.paint_marker(
+                            ui.painter(),
+                            control.rect,
+                            palette,
+                            widgets::Marker::Close,
+                            control.hovered(),
+                        );
+                    }
                     control.on_hover_text(&s.close).clicked()
                 };
                 response.on_hover_text(tooltip);
@@ -250,7 +249,7 @@ fn shortest_unique_suffixes_and_project_tooltips() {
 
 #[test]
 fn hover_preserves_tab_rects() {
-    for name in ["tui", "modern_gui"] {
+    for name in ["tui", "modern_gui", "code"] {
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: name.into(),

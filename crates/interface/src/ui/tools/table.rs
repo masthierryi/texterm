@@ -143,9 +143,8 @@ impl Table {
 
     /// A célula que cobre uma posição. As mescladas cobrem as vizinhas.
     pub(super) fn owner(&self, row: usize, column: usize) -> (usize, usize) {
-        for r in 0..=row {
-            for c in 0..=column {
-                let cell = &self.cells[r][c];
+        for (r, cells) in self.cells.iter().take(row + 1).enumerate() {
+            for (c, cell) in cells.iter().take(column + 1).enumerate() {
                 if r + cell.rows > row
                     && c + cell.columns > column
                     && (cell.rows, cell.columns) != (1, 1)

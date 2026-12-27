@@ -5,6 +5,7 @@
 //! no meio, o modo de trabalho; à direita, a busca, compilar ao gravar, a
 //! receita, compilar, os painéis da direita e os ajustes. Em uma janela estreita somem de fora para
 //! dentro, na ordem das constantes.
+mod code;
 use super::*;
 use crate::panels::Panel;
 use ui::shell::{self, Tool};
@@ -45,7 +46,7 @@ impl Texterm {
         if config.show_status_bar || is_typing_command {
             let style = ui::styles::active(&config);
             let fill = style.status_fill(crate::theme::palette(&config));
-            let height = ui::styles::graphic::unit(&config, 28.);
+            let height = ui::styles::graphic::unit(&config, if style.code() { 23. } else { 28. });
             let bottom = bar(egui::Panel::bottom("status_bar"), height)
                 .frame(UiFrame::NONE.fill(fill.unwrap_or(egui::Color32::TRANSPARENT)))
                 .show(ui, |ui| self.status_bar(ui));
@@ -79,20 +80,18 @@ impl Texterm {
             let button = Tool::new(icon, action.label(s), action, false);
             Some(button.disabled((!action.fits(format)).then(|| action.misfit(format))))
         };
-        let mut top = vec![Some(Tool::new(
-            "folder",
-            &s.tree,
-            Action::Tree,
-            c.show_project_tree,
-        ))];
+        let code = ui::styles::active(c).code();
+        let button =
+            |icon, action: Action, lit| Some(Tool::new(icon, action.label(s), action, lit));
+        let folder = if code { "copy" } else { "folder" };
+        let tree = Tool::new(folder, &s.tree, Action::Tree, c.show_project_tree);
+        let mut top = vec![Some(tree)];
+        if code {
+            top.push(button("search", Action::Quick, self.finder.is_some()));
+        }
         if c.has(Module::Git) {
-            let is_open = self.info == Some(Action::Git);
-            top.push(Some(Tool::new(
-                "branch",
-                &s.git_title,
-                Action::Git,
-                is_open,
-            )));
+            let open = self.info == Some(Action::Git);
+            top.push(Some(Tool::new("branch", &s.git_title, Action::Git, open)));
         }
         if self.active().kind == BufferKind::Document {
             let tools = [
@@ -125,11 +124,11 @@ impl Texterm {
         };
         let mut bottom = vec![Some(problems)];
         if self.can_save_version() {
-            let action = Action::VersionHistory;
-            bottom.insert(
-                0,
-                Some(Tool::new("history", action.label(s), action, false)),
-            );
+            bottom.insert(0, button("history", Action::VersionHistory, false));
+        }
+        if code {
+            let open = self.settings.is_some();
+            bottom.push(button("settings", Action::Settings, open));
         }
         shell::side_bar(ui, c, &top, &bottom, |action, label| {
             self.tip(action, label)
@@ -140,6 +139,7 @@ impl Texterm {
         let config = self.config.clone();
         let c = &config;
         let bar = ui.max_rect();
+        let code = ui::styles::active(c).code();
         // O que não tem botão move a janela, como faz uma barra de título.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
         if drag.drag_started_by(PointerButton::Primary) {
@@ -167,7 +167,12 @@ impl Texterm {
                     chosen.set(Some(action));
                 }
             };
-            button(ui, "settings", Action::Settings, self.settings.is_some());
+            if code {
+                button(ui, "panel_bottom", Action::Problems, c.show_problems_panel);
+                button(ui, "panel_left", Action::Tree, c.show_project_tree);
+            } else {
+                button(ui, "settings", Action::Settings, self.settings.is_some());
+            }
             if c.has(Module::Pdf) {
                 button(ui, "panel_right", Action::TogglePdf, self.show_pdf);
             }
@@ -183,6 +188,13 @@ impl Texterm {
                     shell::alert_dot(ui, &chat, crate::theme::palette(c).accent, c);
                 }
                 talk = chat.clicked();
+            }
+            if code {
+                if !c.enable_editor_tabs || !self.sees(Panel::Tabs) {
+                    chosen.set(self.code_actions(ui));
+                }
+                right_edge = ui.min_rect().left();
+                return;
             }
             ui.add_space(4.);
             ui.add_enabled_ui(is_document && format.compiles(), |ui| {
@@ -242,18 +254,27 @@ impl Texterm {
                     pos2(ui.cursor().left() + 4., bar.center().y - c.ui_font_size),
                     pos2(ui.max_rect().right(), bar.center().y + c.ui_font_size),
                 );
+                let end = room.left() + 32. * c.ui_font_size;
+                let room = if code {
+                    room.with_max_x(room.right().min(end))
+                } else {
+                    room
+                };
                 ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| self.menu(ui));
                 let is_away = ui.input(|i| i.pointer.any_pressed()) && !logo.hovered();
                 if self.menu_expanded && !self.menu_open && is_away {
                     self.menu_expanded = ui.rect_contains_pointer(room);
                 }
-            } else {
+            } else if !code {
                 chosen.set(chosen.get().or(self.project_names(ui, width)));
             }
             left_edge = ui.min_rect().right();
         });
         // No meio da janela, ou do que sobrou entre os dois lados.
-        if !show_menu && is_document && c.has(Module::Fast) && width > ROOM_FOR_MODES {
+        if code {
+            let room = room.with_min_x(left_edge + 8.);
+            chosen.set(chosen.get().or(self.command_center(ui, room)));
+        } else if !show_menu && is_document && c.has(Module::Fast) && width > ROOM_FOR_MODES {
             let modes = [
                 ("Source", "The text of the file, with its code"),
                 (
@@ -310,18 +331,10 @@ impl Texterm {
         let c = &self.config;
         let s = &self.strings;
         let root = self.project.project_root.as_deref();
-        let name = root
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned());
+        let name = root.and_then(Path::file_name).map(|s| s.to_string_lossy());
+        let name = name.as_deref().unwrap_or(tr("No project"));
         let mut chosen = None;
-        let button = shell::name_button(
-            ui,
-            c,
-            None,
-            name.as_deref().unwrap_or(tr("No project")),
-            true,
-            220.,
-        );
+        let button = shell::name_button(ui, c, None, name, true, 220.);
         ui::widgets::dropdown(&button).show(|ui| {
             ui::widgets::dropdown_spacing(ui);
             let actions = [Action::Folder, Action::Open, Action::NewProject];
@@ -366,24 +379,26 @@ impl Texterm {
 
     /// Onde está o arquivo aberto, do projeto para baixo.
     fn file_trail(&self) -> Vec<String> {
-        let name = |path: &Path| {
-            path.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into()
-        };
         let Some(path) = &self.active().path else {
             return vec![self.strings.untitled.clone()];
         };
-        let Some(root) = self.project.project_root.as_deref() else {
-            return vec![name(path)];
+        let root = self
+            .project
+            .project_root
+            .as_deref()
+            .filter(|root| path.starts_with(root));
+        let base = match root {
+            Some(dir) if ui::styles::active(&self.config).code() => Some(dir),
+            _ => root.and_then(Path::parent),
         };
-        match path.strip_prefix(root) {
-            Ok(inside) => std::iter::once(name(root))
-                .chain(inside.iter().map(|part| part.to_string_lossy().into()))
-                .collect(),
-            Err(_) => vec![name(path)],
-        }
+        let file = path.file_name().unwrap_or_default();
+        let trail = base
+            .and_then(|dir| path.strip_prefix(dir).ok())
+            .unwrap_or(Path::new(file));
+        trail
+            .iter()
+            .map(|part| part.to_string_lossy().into())
+            .collect()
     }
 
     /// O que a compilação diz, ou o que há de errado no texto, ou que está tudo
@@ -433,8 +448,10 @@ impl Texterm {
         let style = ui::styles::active(c);
         let buffer = self.active();
         let is_vim = c.editor_mode == "vim";
+        let document = buffer.kind == BufferKind::Document;
         let mut chosen = None;
         let mut show_problems = false;
+        let mut recipe = None;
         let mut open_chat = false;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = style.status_gap();
@@ -458,7 +475,7 @@ impl Texterm {
                 item(ui, "UTF-8", None);
             }
             item(ui, &self.mode_name(), Some(Action::SetVim(!is_vim)));
-            if buffer.kind == BufferKind::Document {
+            if document {
                 item(ui, tr(self.format().name()), None);
             }
             if c.offline {
@@ -482,13 +499,31 @@ impl Texterm {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;
                 }
-                if buffer.kind == BufferKind::Document {
+                if style.code()
+                    && c.has(Module::Git)
+                    && let Some(repo) = self.git.as_ref().and_then(|git| git.repo.as_ref())
+                    && style.badge(ui, c, &repo.branch).clicked()
+                {
+                    chosen = Some(Action::Git);
+                }
+                if document {
                     let (color, text) = self.document_state();
-                    let state = shell::state_label(ui, c, color, &text, &s.problems);
+                    let state = if style.code() {
+                        style.badge(ui, c, &text).on_hover_text(&s.problems)
+                    } else {
+                        shell::state_label(ui, c, color, &text, &s.problems)
+                    };
                     show_problems = state.clicked();
                     ui.add_space(8.);
                 }
-                if ui.available_width() > 120. {
+                let format = self.format();
+                if style.code() && document && format.compiles() && ui.available_width() > 160. {
+                    let name = ui::status_bar::way_label(c, format);
+                    let button = style.badge(ui, c, &name).on_hover_text(&s.run_recipe);
+                    let (action, way, _) = ui::status_bar::recipe_menu(&button, s, c, true, format);
+                    chosen = chosen.or(action);
+                    recipe = way;
+                } else if !style.code() && ui.available_width() > 120. {
                     shell::breadcrumbs(ui, c, &self.file_trail());
                     if buffer.dirty {
                         ui.add_space(4.);
@@ -499,6 +534,9 @@ impl Texterm {
         });
         if let Some(action) = chosen {
             self.toolbar_action(action, ui.ctx());
+        }
+        if let Some(way) = recipe {
+            self.build_as(ui.ctx(), way);
         }
         if show_problems {
             self.show_problems(ui.ctx());
