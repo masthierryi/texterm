@@ -43,7 +43,7 @@ if [[ $system == macos-* ]]; then
     arch=arm64
     [[ $system != macos-x64 ]] || arch=x86_64
     for file in "$dist/texterm" "$dist/libpdfium.dylib"; do
-        lipo -verify_arch "$arch" "$file"
+        lipo "$file" -verify_arch "$arch"
     done
     COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
     (cd "$out" && shasum -a 256 "$name.tar.gz" >SHA256SUMS.txt)
