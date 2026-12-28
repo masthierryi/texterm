@@ -111,7 +111,7 @@ A virtual machine with 2 cores and no graphics card; on your computer, what depe
 | A letter in Fast Mode, in a chapter of 681 lines | 0.8 ms |
 | Preview of a Typst document of 200 sections, after a save | 0.12 s |
 | A word in the PDF back to the same word in the text, in LaTeX | 99.8 % right |
-| The program, on Linux | 57 MB |
+| The program, on Linux | 58 MB |
 
 ## What to know before
 

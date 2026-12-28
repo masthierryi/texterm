@@ -52,10 +52,10 @@ Install over the earlier version. The first opening moves your keys from `secret
 | --- | ---: | ---: |
 | Pause before a Typst preview, short document | 250 ms | 60 ms |
 | Memory of its own, with a document open | 164 MiB | 149 MiB |
-| Window ready, in Fast Mode | 416 to 471 ms | 275 to 361 ms |
-| The PDF on the screen, from `F8` | 100 to 125 ms | 57 to 58 ms |
+| Window ready, in Fast Mode | 416 to 471 ms | 275 to 363 ms |
+| The PDF on the screen, from `F8` | 100 to 125 ms | 57 to 67 ms |
 
-A letter and a build of LaTeX take the same as before. The program grew from 44 to 57 MB on Linux: direct sessions are 10 of them, and about 230 crates in the build; `--no-default-features` leaves them out. [How it was measured](docs/en/performance.md).
+A letter and a build of LaTeX take the same as before. The program grew from 44 to 58 MB on Linux: direct sessions are 10 of them, and about 230 crates in the build; `--no-default-features` leaves them out. [How it was measured](docs/en/performance.md).
 
 ## 0.6.0-alpha.1
 

@@ -32,15 +32,15 @@ own.
 
 ## Opening
 
-| Until the window is ready, medians of two rounds of 5 | Before | Now |
+| Until the window is ready, median of 5 in each round | Before, 2 rounds | Now, 3 rounds |
 | --- | ---: | ---: |
-| Start page | 406 and 514 ms | 328 and 361 ms |
-| A LaTeX file | 332 and 400 ms | 257 and 388 ms |
-| The same, in Fast Mode | 416 and 471 ms | 275 and 361 ms |
-| The PDF, from `F8` | 100 and 125 ms | 57 and 58 ms |
+| Start page | 406 to 514 ms | 328 to 385 ms |
+| A LaTeX file | 332 to 400 ms | 257 to 388 ms |
+| The same, in Fast Mode | 416 to 471 ms | 275 to 363 ms |
+| The PDF, from `F8` | 100 to 125 ms | 57 to 67 ms |
 
-The two rounds differ because the machine is shared; the order between the versions is the same in both. Every opening is the first one, with an empty home folder: the time includes writing the settings and the
-templates. Idle, the program draws nothing, with or without a PDF; the cursor blinks for ten seconds after the
+The rounds differ because the machine is shared, and for a plain LaTeX file the two versions overlap. Every
+opening is the first one, with an empty home folder: the time includes writing the settings and the templates. Idle, the program draws nothing, with or without a PDF; the cursor blinks for ten seconds after the
 last key.
 
 ```sh
@@ -51,7 +51,7 @@ bench/window.py target/dist/texterm examples/thesis_benchmark/main.tex
 
 | | Before | Now |
 | --- | ---: | ---: |
-| The program, Linux | 44.2 MB | 57.3 MB |
+| The program, Linux | 44.2 MB | 57.7 MB |
 
 Direct sessions between networks (iroh) are 10.2 MB of the difference, about 230 crates more in the build, and
 some 3.5 minutes more in the first one. `--no-default-features` leaves them out. Sleeping, they open nothing.
