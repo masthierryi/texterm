@@ -750,12 +750,12 @@ fn markdown(mut rest: &str) -> impl Iterator<Item = Markdown<'_>> {
     })
 }
 
-fn markdown_line(line: &str, size: f32, p: theme::Palette) -> egui::text::LayoutJob {
+fn markdown_line(line: &str, font: egui::FontId, p: theme::Palette) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let hashes = line.chars().take_while(|&ch| ch == '#').count();
     let heading = (1..=6).contains(&hashes) && line.trim_start_matches('#').starts_with(' ');
     let mut text = line;
-    let mut normal = egui::TextFormat::simple(egui::FontId::proportional(size), p.fg);
+    let mut normal = egui::TextFormat::simple(font.clone(), p.fg);
     if heading {
         normal.font_id.size *= if hashes == 1 { 1.45 } else { 1.2 };
         normal.color = p.accent;
@@ -779,7 +779,7 @@ fn markdown_line(line: &str, size: f32, p: theme::Palette) -> egui::text::Layout
     {
         job.append(before, 0., normal.clone());
         let mut fmt = normal.clone();
-        fmt.font_id = egui::FontId::monospace(size);
+        fmt.font_id = egui::FontId::monospace(font.size);
         fmt.background = p.surface;
         fmt.color = p.accent;
         job.append(code, 0., fmt);
@@ -790,11 +790,15 @@ fn markdown_line(line: &str, size: f32, p: theme::Palette) -> egui::text::Layout
 }
 #[test]
 fn markdown_headings_lists_and_code() {
+    let font = || egui::FontId::proportional(14.);
     let p = theme::palette(&Config::default());
-    assert_eq!(markdown_line("## Ação", 14., p).text, "Ação");
-    assert_eq!(markdown_line("12) ação", 14., p).text, "  12. ação");
-    assert_eq!(markdown_line("1.23 `literal", 14., p).text, "1.23 `literal");
-    let job = markdown_line("- `ç ã é🙂`", 14., p);
+    assert_eq!(markdown_line("## Ação", font(), p).text, "Ação");
+    assert_eq!(markdown_line("12) ação", font(), p).text, "  12. ação");
+    assert_eq!(
+        markdown_line("1.23 `literal", font(), p).text,
+        "1.23 `literal"
+    );
+    let job = markdown_line("- `ç ã é🙂`", font(), p);
     assert_eq!(job.text, "  • ç ã é🙂");
     assert!(
         job.sections
@@ -903,18 +907,15 @@ fn answer_body(
         match part {
             Markdown::Line("") => ui.add_space(ui.spacing().item_spacing.y),
             Markdown::Line(line) => {
-                let mut job = markdown_line(line, c.ui_font_size, palette);
-                if styles::active(c).terminal_labels() {
-                    for section in &mut job.sections {
-                        section.format.font_id.family = egui::FontFamily::Monospace;
-                    }
-                }
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let job = markdown_line(line, font, palette);
                 ui.add(egui::Label::new(job).wrap());
             }
             Markdown::Code(lang, code) => {
                 dialogs::card(ui, c).fill(palette.bg).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.;
                         ui.weak(lang);
                         let action = |ui: &mut Ui, label: &str| {
                             let accent = Some(palette.accent);
@@ -1018,6 +1019,7 @@ fn transcript(
             }
         } else {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
                 ui.add(
                     egui::Label::new(
                         RichText::new(m.metadata.as_deref().unwrap_or(&tab.history.model))
