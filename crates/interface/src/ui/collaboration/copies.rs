@@ -187,7 +187,6 @@ impl Review {
                 cancel: "Later",
                 primary: "Recover",
                 blocked: self.original.is_none(),
-                ..Default::default()
             }
             .modal_footer(ui, c);
             if choice == Some(Choice::Primary) {
