@@ -55,7 +55,7 @@ Send an invite. The two computers find each other and talk encrypted from end to
 
 ## It is yours
 
-Six styles, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them.
+Seven styles, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [build an interface of your own from a screenshot](CUSTOMIZING.md).
 
 ![Changing the style](assets/screenshots/styles.gif)
 

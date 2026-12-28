@@ -146,9 +146,8 @@ impl Table {
 
     /// The cell that covers a position. Merged ones cover their neighbors.
     pub(super) fn owner(&self, row: usize, column: usize) -> (usize, usize) {
-        for r in 0..=row {
-            for c in 0..=column {
-                let cell = &self.cells[r][c];
+        for (r, cells) in self.cells.iter().take(row + 1).enumerate() {
+            for (c, cell) in cells.iter().take(column + 1).enumerate() {
                 if r + cell.rows > row
                     && c + cell.columns > column
                     && (cell.rows, cell.columns) != (1, 1)
@@ -439,7 +438,10 @@ impl Table {
 
     /// Reads a spreadsheet file, or a document with a table.
     fn import(&mut self) -> std::io::Result<()> {
-        let file = crate::desktop::file_dialog()
+        let Some(dialog) = crate::desktop::file_dialog() else {
+            return Ok(());
+        };
+        let file = dialog
             .add_filter(
                 "CSV, TSV, LaTeX, Typst, Markdown",
                 &["csv", "tsv", "txt", "tex", "typ", "md"],

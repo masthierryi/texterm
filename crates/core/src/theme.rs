@@ -56,17 +56,21 @@ const COLORS: [[u32; 6]; 16] = [
 /// The themes made for a style of the interface: they always come, as those of Zed. The
 /// six colours of `COLORS`, then the frame and the panels.
 #[rustfmt::skip]
-const OF_STYLES: [(&str, [u32; 8]); 10] = [
+const OF_STYLES: [(&str, [u32; 8]); 8] = [
     ("Terminal Dark",  [0x14161b, 0xd9dce3, 0x8ccfc7, 0xc3a8f5, 0xabd99a, 0xe8b974, 0x1b1e25, 0x16181e]),
     ("Terminal Light", [0xf1f1ee, 0x24272c, 0x0b6b66, 0x6b46b5, 0x2f6f2a, 0x8a4b08, 0xe6e6e1, 0xeeeeea]),
     ("Orchard Dark",  [0x1c1c21, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d, 0x26262e, 0x25252c]),
     ("Orchard Light", [0xfdfdff, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400, 0xe9edf6, 0xf4f6fb]),
     ("Studio Dark",   [0x1b1b22, 0xdcdce4, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070, 0x25252e, 0x212129]),
     ("Studio Light",  [0xffffff, 0x1f1f24, 0x5a3fc0, 0x8a2f94, 0x1d6f52, 0x9a4a12, 0xeceaf6, 0xf6f5fb]),
-    ("Blocks Night",  [0x26221f, 0xefe6d8, 0x86cc52, 0xc59be0, 0x8fd06a, 0xf0b850, 0x3a3430, 0x322d29]),
-    ("Blocks Day",    [0xfbf3df, 0x3a2f26, 0x3f7d22, 0x7a4a9a, 0x3f6d1c, 0x9a5410, 0xd9c9a8, 0xf0e4c8]),
     ("Doll Night",    [0x2b1424, 0xffe6f3, 0xff6fb5, 0xd6a2ff, 0x8fe3c4, 0xffc46b, 0x54204a, 0x381a30]),
     ("Doll Day",      [0xfffafd, 0x55203c, 0xe0217f, 0x8b3fb8, 0x1d7a62, 0xa8541a, 0xffc9e2, 0xfff0f7]),
+];
+/// The ones of Blocks derive the frame and the panels from the six colours.
+#[rustfmt::skip]
+const OF_BLOCKS: [(&str, [u32; 6]); 2] = [
+    ("Blocks Night", [0x1c2024, 0xf6f3e9, 0x81d9d4, 0xffca83, 0x81d461, 0xf7b34d]),
+    ("Blocks Day",   [0xfff7e1, 0x36291e, 0x116769, 0x944f35, 0x39722b, 0x934712]),
 ];
 
 fn of_styles() -> impl Iterator<Item = (String, Palette)> {
@@ -77,7 +81,9 @@ fn of_styles() -> impl Iterator<Item = (String, Palette)> {
         palette.raised = palette.panel.lerp_to_gamma(palette.fg, 0.11);
         (*name, palette)
     });
-    let all = GRAPHITE.iter().map(|(name, p)| (*name, *p)).chain(mixed);
+    let blocks = OF_BLOCKS.iter().map(|(name, colors)| (*name, mix(*colors)));
+    let whole = PALETTES.iter().map(|(name, p)| (*name, *p));
+    let all = whole.chain(mixed).chain(blocks);
     all.map(|(name, palette)| (name.to_owned(), palette))
 }
 
@@ -85,12 +91,13 @@ const fn rgb(v: u32) -> C {
     C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-/// The usual theme, with the colors of fea (`theme.h`). The frame is a neutral gray, so
-/// as not to pull the color of the document. Blue is selection and action, green is
-/// right, amber is care and red is error. In the text of the editor the colors are the
-/// ones of the chart series, in the same lightness.
+/// The themes that say every color. Graphite is the usual one, with the colors of fea
+/// (`theme.h`): the frame is a neutral gray, so as not to pull the color of the document;
+/// blue is selection and action, green is right, amber is care and red is error. In the
+/// text of the editor the colors are the ones of the chart series, in the same lightness.
+/// Code goes with the style of the same name.
 #[rustfmt::skip]
-const GRAPHITE: [(&str, Palette); 2] = [
+const PALETTES: [(&str, Palette); 4] = [
     ("Graphite Dark", Palette {
         bg: rgb(0x1d1d1d), fg: rgb(0xe4e4e4), accent: rgb(0x3f72f5), surface: rgb(0x272727),
         border: rgb(0x363636), muted: rgb(0x878787), line: rgb(0x252525), selection: rgb(0x2c437e),
@@ -110,6 +117,26 @@ const GRAPHITE: [(&str, Palette); 2] = [
         error: rgb(0xc92a25), warning: rgb(0x9a6100), frame: rgb(0xf0f0f0), panel: rgb(0xf9f9f9),
         soft: rgb(0x545454), success: rgb(0x137a40), raised: rgb(0xe6e6e6), strong: rgb(0xc7c7c7),
         hot: rgb(0x204dcc),
+    }),
+    ("Code Dark", Palette {
+        bg: rgb(0x1e1e1e), fg: rgb(0xd4d4d4), accent: rgb(0x007acc), surface: rgb(0x252526),
+        border: rgb(0x454545), muted: rgb(0x929292), line: rgb(0x252526), selection: rgb(0x264f78),
+        cursor: rgb(0xaeafad), keyword: rgb(0xc586c0), command: rgb(0x569cd6),
+        environment: rgb(0x4ec9b0), brace: rgb(0xffd700), math: rgb(0xdcdcaa),
+        comment: rgb(0x6a9955), string: rgb(0xce9178), number: rgb(0xb5cea8),
+        error: rgb(0xf48771), warning: rgb(0xcca700), frame: rgb(0x3c3c3c), panel: rgb(0x252526),
+        soft: rgb(0xbababa), success: rgb(0x89d185), raised: rgb(0x3c3c3c), strong: rgb(0x585858),
+        hot: rgb(0x0098ff),
+    }),
+    ("Code Light", Palette {
+        bg: rgb(0xffffff), fg: rgb(0x333333), accent: rgb(0x007acc), surface: rgb(0xf8f8f8),
+        border: rgb(0xd4d4d4), muted: rgb(0x707070), line: rgb(0xf6f6f6), selection: rgb(0xadd6ff),
+        cursor: rgb(0x000000), keyword: rgb(0xaf00db), command: rgb(0x0000ff),
+        environment: rgb(0x267f99), brace: rgb(0x795e26), math: rgb(0x795e26),
+        comment: rgb(0x008000), string: rgb(0xa31515), number: rgb(0x098658),
+        error: rgb(0xcd3131), warning: rgb(0x996f00), frame: rgb(0xdddddd), panel: rgb(0xf3f3f3),
+        soft: rgb(0x555555), success: rgb(0x167b28), raised: rgb(0xf0f0f0), strong: rgb(0xbbbbbb),
+        hot: rgb(0x005a9e),
     }),
 ];
 

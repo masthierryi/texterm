@@ -3,16 +3,17 @@
 //! The idea: they share the layout and the measures, and differ in a `Skin`, which says
 //! how each piece is made. The functions of the trait already draw Modern; another style
 //! is a file that replaces the ones where it has something to say: `orchard`, `studio`,
-//! `blocks` and `doll`. `Look` is what is data and not drawing: font, corners, spacing,
-//! themes and icons.
+//! `blocks`, `doll` and `code`. `Look` is what is data and not drawing: font, measures,
+//! themes and icons. Blocks and Code also arrange the window in another way, which is in
+//! `app/shell`.
 //!
 //! Modern follows the design guide of fea. The document has the colour and the frame is
 //! neutral grey; blue is selection and action; what is pressed is a pill, what is filled
 //! in has a corner of 6; one full button per pane. Measures come from a grid of 4 with
 //! text at 13: rows and fields 28, bar 52, tabs 40, icon 18, and grow with the text.
 //!
-//! The drawings of every style are ours. They recall a kind of thing, such as a toy box
-//! or a world of blocks, with no brand, icon, texture or font of anybody.
+//! The drawings of Modern, Orchard, Studio, Doll and Code are made here, with no picture.
+//! Blocks uses a sheet of textures, `data/blocks.png`.
 use super::{
     ButtonKind, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, RowLook, StyleParamSpec,
     UiStyle, table, unbracket,
@@ -41,10 +42,23 @@ pub struct Look {
     pub radius: u8,
     /// The space between the panes.
     pub gap: f32,
-    /// The height of the main bar with text at 13.
+    /// The height of the main bar, as all the measures below, with text at 13.
     pub bar: f32,
-    /// The side of the buttons of the side bars.
+    /// The width of the side bars, and the side of their buttons.
+    pub side: f32,
     pub tool: f32,
+    /// The buttons of the main bar and the ones in the title of a pane.
+    pub button: f32,
+    pub title: f32,
+    /// A row of a menu or a list, and one of a column of pages.
+    pub row: f32,
+    pub nav: f32,
+    pub tab: f32,
+    pub status: f32,
+    /// The width of a button of the window.
+    pub control: f32,
+    /// The side of the PDF where its controls start.
+    pub pdf_bar: &'static str,
     /// `symbols`, `mac` or `own`, when `Skin::window_button` draws them.
     pub controls: &'static str,
     pub controls_side: &'static str,
@@ -62,17 +76,27 @@ pub const MODERN_LOOK: Look = Look {
     radius: 10,
     gap: 0.,
     bar: 52.,
+    side: 48.,
     tool: 32.,
+    button: 32.,
+    title: 28.,
+    row: 28.,
+    nav: 34.,
+    tab: 40.,
+    status: 28.,
+    control: 32.,
+    pdf_bar: "bottom",
     controls: "symbols",
     controls_side: "right",
 };
 
-pub static SKINS: [&dyn Skin; 5] = [
+pub static SKINS: [&dyn Skin; 6] = [
     &Modern,
     &super::orchard::Orchard,
     &super::studio::Studio,
     &super::blocks::Blocks,
     &super::doll::Doll,
+    &super::code::Code,
 ];
 
 pub fn look(id: &str) -> Option<&'static Look> {
@@ -163,6 +187,17 @@ pub trait Skin: Sync {
     }
     /// What goes over that line.
     fn pane(&self, _: Brush, _: Rect, _radius: f32) {}
+    /// Inside a pane. The tool windows, and not the text nor the PDF, are `is_tool`.
+    fn pane_fill(
+        &self,
+        _: &egui::Context,
+        rect: Rect,
+        corners: egui::CornerRadius,
+        fill: Color32,
+        _is_tool: bool,
+    ) -> Shape {
+        Shape::rect_filled(rect, corners, fill)
+    }
     /// Behind a pane, before it is filled.
     fn pane_shadow(&self, _: Palette) -> Option<egui::Shadow> {
         None
@@ -197,6 +232,31 @@ pub trait Skin: Sync {
     fn tool(&self, b: Brush, rect: Rect, touch: Touch) {
         b.painter.rect_filled(rect, 6., touch_fill(b.p, touch));
     }
+    /// The colour of a line icon over it.
+    fn tool_ink(&self, p: Palette, _icon: &str, touch: Touch) -> Color32 {
+        if touch == Touch::Rest { p.soft } else { p.fg }
+    }
+    /// The size of the icon in a button of this side.
+    fn tool_icon(&self, side: f32) -> f32 {
+        crate::ui::icons::SIZE.min(side - 6.)
+    }
+    /// Behind a name of the main bar, such as the one of the project.
+    fn name(&self, b: Brush, rect: Rect, touch: Touch) {
+        if touch != Touch::Rest {
+            self.tool(b, rect, touch);
+        }
+    }
+    /// A page of a column of pages, and the colour of its name.
+    fn nav(&self, b: Brush, rect: Rect, touch: Touch) {
+        if touch == Touch::On {
+            self.tree_row(b, rect.expand2(vec2(6., 0.)));
+        } else {
+            self.tool(b, rect, touch);
+        }
+    }
+    fn nav_ink(&self, p: Palette, _is_on: bool) -> Color32 {
+        p.fg
+    }
     /// A button of a side bar.
     fn side_tool(&self, b: Brush, rect: Rect, touch: Touch) {
         self.tool(b, rect, touch);
@@ -211,8 +271,8 @@ pub trait Skin: Sync {
         b.painter.rect_filled(rect.shrink(2.), 5., fill);
     }
     /// The words over the groove, `is_on` over the piece.
-    fn track_ink(&self, p: Palette, is_on: bool) -> Color32 {
-        if is_on { p.fg } else { p.soft }
+    fn track_ink(&self, p: Palette, is_on: bool, is_hovered: bool) -> Color32 {
+        if is_on || is_hovered { p.fg } else { p.soft }
     }
     /// The words in it.
     fn field_ink(&self, p: Palette) -> Color32 {
@@ -226,6 +286,10 @@ pub trait Skin: Sync {
     }
     fn switch_size(&self) -> Vec2 {
         vec2(28., 16.)
+    }
+    /// Whether it is before the name, and not at the right edge.
+    fn is_switch_first(&self) -> bool {
+        false
     }
     /// `on` goes from 0 to 1 while it moves. Off, it is an outline with a small dot; on,
     /// it is full.
@@ -242,12 +306,19 @@ pub trait Skin: Sync {
             .circle_filled(knob_center(rect, on), 4. + 1.6 * on, ink);
     }
 
-    /// The row under the pointer in a menu or a list.
-    fn row(&self, b: Brush, rect: Rect) {
-        b.painter.rect_filled(rect, 6., press_fill(b.p));
+    /// A value between two others: `x` is where the knob is.
+    fn slider(&self, b: Brush, track: Rect, x: f32, is_lit: bool) {
+        plain_slider(b, track, x, is_lit, 5.);
+    }
+
+    /// A row of a menu or a list, `is_lit` under the pointer.
+    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+        if is_lit {
+            b.painter.rect_filled(rect, 6., press_fill(b.p));
+        }
     }
     /// The colour of its text.
-    fn row_ink(&self, p: Palette) -> Color32 {
+    fn row_ink(&self, p: Palette, _is_lit: bool) -> Color32 {
         p.fg
     }
     /// The chosen row of the project tree.
@@ -268,9 +339,6 @@ pub trait Skin: Sync {
         let is_on = touch == Touch::On;
         Shape::rect_filled(line, 0., if is_on { p.fg } else { Color32::TRANSPARENT })
     }
-    fn tab_height(&self) -> f32 {
-        40.
-    }
     /// A button of the window, 0 to 3: pin, minimize, maximize, close. `lit` is how much
     /// the pointer lights it, and `seen` how much it shows.
     fn window_button(&self, _: Brush, _: Rect, _index: usize, _lit: f32, _seen: f32) {}
@@ -278,8 +346,43 @@ pub trait Skin: Sync {
     fn window_ink(&self, p: Palette, _index: usize, lit: f32) -> Color32 {
         p.soft.lerp_to_gamma(p.fg, lit)
     }
+    /// The frame of a window over the others, and the one of a menu.
+    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        window_frame(style, p.panel)
+    }
+    fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
+        egui::Frame::menu(style)
+    }
     /// The egui visuals that are of the style, after the ones all of them have.
     fn visuals(&self, _: &mut egui::Style, _: Palette) {}
+}
+
+/// A line with a ring in it, full on the left.
+pub fn plain_slider(b: Brush, track: Rect, x: f32, is_lit: bool, radius: f32) {
+    let y = track.center().y;
+    let hole = 7.;
+    for (from, to, color) in [
+        (track.left(), x - hole, b.p.hot),
+        (x + hole, track.right(), b.p.strong),
+    ] {
+        if to > from {
+            b.painter.hline(from..=to, y, (2., color));
+        }
+    }
+    let knob = Rect::from_center_size(pos2(x, y), Vec2::splat(10.));
+    let ring = Stroke::new(1.6, if is_lit { b.p.hot } else { b.p.fg });
+    b.painter
+        .rect_stroke(knob, radius, ring, StrokeKind::Inside);
+}
+
+/// What every window over the others has, in the shape that `visuals` gave.
+pub fn window_frame(style: &egui::Style, fill: Color32) -> egui::Frame {
+    egui::Frame::popup(style)
+        .fill(fill.to_opaque())
+        .inner_margin(20)
+        .stroke(style.visuals.window_stroke)
+        .corner_radius(style.visuals.window_corner_radius)
+        .shadow(style.visuals.window_shadow)
 }
 
 /// The middle of the knob of a switch.
@@ -379,7 +482,7 @@ impl UiStyle for Graphic {
             ("tab_width_ch", Value::Integer(18)),
             ("scrollbar_behavior", text("hover")),
             ("scrollbar_width", Value::Float(8.)),
-            ("pdf_bar", text("bottom")),
+            ("pdf_bar", text(look.pdf_bar)),
             // Fixed: thin dividers, panes to the edge and drawn icons.
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),
@@ -475,7 +578,7 @@ impl UiStyle for Graphic {
     fn toggle(&self, ui: &mut Ui, p: Palette, label: &str, value: bool) -> bool {
         let size = self.0.switch_size();
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let is_inline = ui.layout().is_horizontal();
+        let is_inline = self.0.is_switch_first() || ui.layout().is_horizontal();
         let room = ui.available_width();
         let widest = (room - size.x - 10.).max(20.);
         let text = ui.painter().layout(label.to_owned(), font, p.fg, widest);
@@ -526,7 +629,12 @@ impl UiStyle for Graphic {
         ui.add_space(14.);
         let font = fonts::medium(ui.ctx(), c.ui_font_size * 12. / 13.);
         let title = self.0.title(title);
-        ui.label(egui::RichText::new(title).font(font).color(p.muted));
+        // A window with an ink of its own also dims with it.
+        let ink = match ui.visuals().text_color() {
+            ink if ink == p.fg => p.muted,
+            _ => ui.visuals().weak_text_color(),
+        };
+        ui.label(egui::RichText::new(title).font(font).color(ink));
         ui.add_space(6.);
         ui.scope(|ui| {
             ui.set_width(ui.available_width());
@@ -536,23 +644,18 @@ impl UiStyle for Graphic {
         ui.add_space(6.);
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
-        egui::Frame::popup(style)
-            .fill(p.panel.to_opaque())
-            .inner_margin(20)
-            .stroke(style.visuals.window_stroke)
-            .corner_radius(style.visuals.window_corner_radius)
-            .shadow(style.visuals.window_shadow)
+        self.0.modal_frame(style, p)
     }
     /// The same as the menus of the bar (the menu frame of egui, made by `visuals`).
     fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
-        egui::Frame::menu(style)
+        self.0.popup_frame(style)
     }
     fn row_height(&self, c: &Config) -> f32 {
-        unit(c, 28.).max(20.)
+        unit(c, self.0.look().row).max(20.)
     }
     fn row_look(&self, p: Palette, highlighted: bool, _: bool, _: Option<Option<bool>>) -> RowLook {
         RowLook {
-            text: if highlighted { self.0.row_ink(p) } else { p.fg },
+            text: self.0.row_ink(p, highlighted),
             inset: 30.,
             mark: "",
             mark_color: p.accent,
@@ -570,10 +673,8 @@ impl UiStyle for Graphic {
         check: Option<Option<bool>>,
     ) {
         let b = Brush { painter, p };
-        let ink = if highlighted { self.0.row_ink(p) } else { p.fg };
-        if highlighted {
-            self.0.row(b, rect);
-        }
+        let ink = self.0.row_ink(p, highlighted);
+        self.0.row(b, rect, highlighted);
         match check {
             Some(Some(true)) => checkmark(b, rect.left_center(), ink),
             Some(None) => {
@@ -683,7 +784,7 @@ impl UiStyle for Graphic {
         true
     }
     fn tab_height(&self, c: &Config) -> f32 {
-        unit(c, self.0.tab_height()).max(26.)
+        unit(c, self.0.look().tab).max(26.)
     }
     fn window_controls(&self) -> &'static str {
         self.0.look().controls

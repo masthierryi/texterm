@@ -106,7 +106,7 @@ impl Texterm {
             }
             Pending::Open => {
                 if let Some(path) = self.switch_file.take().or_else(|| {
-                    crate::desktop::file_dialog()
+                    crate::desktop::file_dialog()?
                         .set_title(&self.strings.open)
                         .add_filter(
                             &self.strings.document_file_type,

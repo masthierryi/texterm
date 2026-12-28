@@ -2,27 +2,31 @@
 //! the icon bars at the sides and of the status line.
 //!
 //! They are functions that receive a `Ui` and draw a piece with the measures of the
-//! standard (`unit`: bar 52, button 32, icon 18). None keeps state: who calls says what
-//! is on and receives the `Response` or the choice.
+//! active style (`Look`: in Modern, bar 52, button 32, icon 18). None keeps state: who
+//! calls says what is on and receives the `Response` or the choice.
 use super::{
     fonts,
     icons::{self, SIZE},
     styles::{
         ButtonKind, Skin,
-        graphic::{Brush, Touch, unit},
+        graphic::{Brush, Look, Touch, unit},
     },
     widgets,
 };
 use crate::{config::Config, editor::keymap::Action, i18n::tr, theme};
 use egui::{Align, Color32, FontId, Layout, Rect, Response, Sense, Ui, pos2, vec2};
 
+fn look(c: &Config) -> &'static Look {
+    super::styles::active(c).skin().look()
+}
+
 pub fn toolbar_height(c: &Config) -> f32 {
-    unit(c, super::styles::active(c).skin().look().bar)
+    unit(c, look(c).bar)
 }
 
 /// The width of the side bars.
 pub fn side_width(c: &Config) -> f32 {
-    unit(c, super::styles::active(c).skin().look().tool + 16.)
+    unit(c, look(c).side)
 }
 
 /// What the style paints a piece with.
@@ -36,7 +40,7 @@ fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static dyn Skin, Brush<'a>) {
 
 /// The side of an icon button and the height of what stays in the bar on top.
 fn button_size(c: &Config) -> f32 {
-    unit(c, 32.)
+    unit(c, look(c).button)
 }
 
 /// A square button with an icon. `lit` says that what it opens is open.
@@ -65,13 +69,13 @@ fn square_button(
     } else {
         skin.tool(b, rect, touch);
     }
-    let color = if lit || is_hot { p.fg } else { p.soft };
+    let color = skin.tool_ink(p, icon, touch);
     let color = if ui.is_enabled() {
         color
     } else {
         color.gamma_multiply(0.4)
     };
-    let inside = SIZE.min(size - 6.);
+    let inside = skin.tool_icon(size);
     if is_side {
         icons::paint(ui.painter(), rect, icon, inside, color);
     } else {
@@ -121,7 +125,7 @@ pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: b
             .color(p.soft)
             .paint_at(ui, mark.shrink(1.5));
     } else {
-        icons::paint(painter, mark, "play", 15., ink);
+        icons::paint_line(painter, mark, "play", 15., ink);
     }
     let at = pos2(mark.right() + 6., rect.center().y - text.size().y / 2.);
     ui.painter().galley(at, text, ink);
@@ -152,10 +156,9 @@ pub fn name_button(
     let galley = ui.painter().layout_job(job);
     let size = vec2(before + galley.size().x + 24., button_size(c));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if response.hovered() || egui::Popup::is_id_open(ui.ctx(), response.id.with("popup")) {
-        let (skin, b) = brush(ui, c);
-        skin.tool(b, rect, Touch::Hover);
-    }
+    let is_open = egui::Popup::is_id_open(ui.ctx(), response.id.with("popup"));
+    let (skin, b) = brush(ui, c);
+    skin.name(b, rect, Touch::of(false, response.hovered() || is_open));
     if let Some(icon) = icon {
         let place = Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(SIZE, SIZE));
         icons::paint_plain(ui.painter(), place, icon, SIZE, p.soft);
@@ -181,17 +184,18 @@ pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) ->
         }
         return row;
     }
-    let size = vec2(ui.available_width(), unit(c, 34.));
+    let size = vec2(ui.available_width(), unit(c, look(c).nav));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let (skin, b) = brush(ui, c);
     let is_hot = response.hovered() || response.has_focus();
-    if is_on {
-        skin.tree_row(b, rect.expand2(vec2(6., 0.)));
-    } else {
-        skin.tool(b, rect, Touch::of(false, is_hot));
-    }
+    skin.nav(b, rect, Touch::of(is_on, is_hot));
+    let color = skin.nav_ink(p, is_on);
     let place = Rect::from_center_size(rect.left_center() + vec2(20., 0.), vec2(SIZE, SIZE));
-    let ink = if is_on { p.fg } else { p.soft };
+    let ink = if color == p.fg && !is_on {
+        p.soft
+    } else {
+        color
+    };
     icons::paint(ui.painter(), place, icon, SIZE, ink);
     let text = if is_on {
         egui::TextStyle::Button
@@ -199,11 +203,11 @@ pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) ->
         egui::TextStyle::Body
     };
     let font = text.resolve(ui.style());
-    let mut job = egui::text::LayoutJob::simple_singleline(tr(label).into(), font, p.fg);
+    let mut job = egui::text::LayoutJob::simple_singleline(tr(label).into(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 46.);
     let galley = ui.painter().layout_job(job);
     let at = rect.left_center() + vec2(38., -galley.size().y / 2.);
-    ui.painter().galley(at, galley, p.fg);
+    ui.painter().galley(at, galley, color);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, is_on, tr(label))
     });
@@ -236,12 +240,20 @@ pub fn wide_button(ui: &mut Ui, c: &Config, label: &str) -> Response {
 pub fn logo_button(ui: &mut Ui, c: &Config, tip: &str, lit: bool) -> Response {
     let p = theme::palette(c);
     let height = button_size(c);
-    let (rect, response) = ui.allocate_exact_size(vec2(height + 20., height), Sense::click());
+    // In a low bar there is only the symbol, in the accent colour.
+    let is_small = height < unit(c, 32.);
+    let width = if is_small { height } else { height + 20. };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let (skin, b) = brush(ui, c);
-    skin.tool(b, rect, Touch::of(lit, response.hovered()));
-    symbol(ui.painter(), rect.left_center() + vec2(18., 0.), 22., p);
-    let arrow = Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(14., 14.));
-    icons::paint(ui.painter(), arrow, "down", 14., p.soft);
+    skin.name(b, rect, Touch::of(lit, response.hovered()));
+    if is_small {
+        let blue = theme::Palette { fg: p.hot, ..p };
+        symbol(ui.painter(), rect.center(), 18., blue);
+    } else {
+        symbol(ui.painter(), rect.left_center() + vec2(18., 0.), 22., p);
+        let arrow = Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(14., 14.));
+        icons::paint(ui.painter(), arrow, "down", 14., p.soft);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_text(tip)
 }
@@ -322,7 +334,7 @@ pub fn segmented(
         x += width;
         let response = ui.interact(cell, key.with(i), Sense::click());
         let is_on = i == current;
-        let ink = skin.track_ink(p, is_on || response.hovered());
+        let ink = skin.track_ink(p, is_on, response.hovered());
         let font = if is_on { &strong } else { &body }.resolve(ui.style());
         let mut job = egui::text::LayoutJob::simple_singleline(tr(text).into(), font, ink);
         job.wrap = egui::text::TextWrapping::truncate_at_width(width - 8.);
@@ -404,6 +416,65 @@ impl<'a> Tool<'a> {
     }
 }
 
+/// The tools of Blocks: a row of squares over the floor, in the middle of the window.
+pub fn inventory(
+    ui: &mut Ui,
+    c: &Config,
+    tools: &[Option<Tool>],
+    tip: impl Fn(Action, &str) -> String,
+) -> Option<Action> {
+    let mut chosen = None;
+    let tools: Vec<&Tool> = tools.iter().flatten().collect();
+    let count = tools.len().max(1) as f32;
+    let side = (ui.available_width() / count)
+        .min(ui.available_height())
+        .min(40.);
+    let place = Rect::from_center_size(ui.max_rect().center(), vec2(side * count, side));
+    let line = egui::UiBuilder::new()
+        .max_rect(place)
+        .layout(Layout::left_to_right(Align::Center));
+    ui.scope_builder(line, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.;
+        for tool in tools {
+            let hint = tip(tool.action, tool.label);
+            let button = ui
+                .add_enabled_ui(tool.misfit.is_none(), |ui| {
+                    let (slot, button) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+                    let is_lit = button.hovered() || button.has_focus() || tool.is_open;
+                    let painter = ui.painter();
+                    let glass = Color32::from_black_alpha(if is_lit { 85 } else { 148 });
+                    painter.rect_filled(slot, 0., glass);
+                    let edge = |rect: Rect, wide: f32, color: Color32| {
+                        painter.rect_stroke(rect, 0., (wide, color), egui::StrokeKind::Inside);
+                    };
+                    edge(slot, 2., Color32::from_gray(30));
+                    edge(slot.shrink(2.), 2., Color32::from_gray(145));
+                    if is_lit {
+                        edge(slot.expand(1.), 3., Color32::from_rgb(223, 251, 208));
+                    }
+                    icons::paint(painter, slot, tool.icon, side * 0.63, Color32::WHITE);
+                    let is_enabled = ui.is_enabled();
+                    button.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, is_enabled, &hint)
+                    });
+                    button.on_hover_text(hint)
+                })
+                .inner;
+            if let Some(why) = &tool.misfit {
+                button.on_disabled_hover_text(why);
+                continue;
+            }
+            if let Some(color) = tool.alert {
+                alert_dot(ui, &button, color, c);
+            }
+            if button.clicked() {
+                chosen = Some(tool.action);
+            }
+        }
+    });
+    chosen
+}
+
 /// Buttons along a side of the window: the ones of `top`, a gap and the ones of `bottom`.
 /// `None` is a line between two groups.
 pub fn side_bar(
@@ -420,7 +491,7 @@ pub fn side_bar(
         ui.add_space(8.);
         for tool in tools {
             // A short window shows what fits.
-            let size = side_width(c) - unit(c, 16.);
+            let size = unit(c, look(c).tool);
             if ui.available_height() < size {
                 break;
             }
@@ -498,7 +569,7 @@ pub fn pane_title<R>(
 
 /// A small icon button in the title of a tool window.
 pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -> Response {
-    square_button(ui, c, icon, tip, lit, unit(c, 28.), false)
+    square_button(ui, c, icon, tip, lit, unit(c, look(c).title), false)
 }
 
 /// A button of the head of a panel or of a window: an icon with a hint or, in the
@@ -521,10 +592,9 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
 }
 
 /// `project > chapters > intro.tex`, in which the last part is the open one.
-pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String]) {
+pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String], ink: Color32) {
     let font: FontId = egui::TextStyle::Small.resolve(ui.style());
     let p = theme::palette(c);
-    let ink = super::styles::active(c).skin().status_ink(p);
     let last = if ink == p.soft { p.fg } else { ink };
     ui.spacing_mut().item_spacing.x = 1.;
     for (i, part) in parts.iter().enumerate() {

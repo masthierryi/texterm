@@ -11,6 +11,7 @@ use ui::styles::{PaneFrame, graphic::Brush};
 
 /// What the panels of a frame share while they are laid out.
 pub(super) struct Panes {
+    skin: &'static dyn ui::styles::Skin,
     /// How the graphical style frames each panel.
     frame: Option<PaneFrame>,
     shadow: Option<egui::Shadow>,
@@ -29,6 +30,7 @@ impl Panes {
         let palette = crate::theme::palette(config);
         let frame = style.pane_frame(config, palette);
         Self {
+            skin: style.skin(),
             frame,
             shadow: style
                 .skin()
@@ -99,10 +101,20 @@ impl Panes {
         }
     }
 
+    /// The line around each panel and what the style puts over it.
+    pub(super) fn trim(&self, painter: &egui::Painter, p: crate::theme::Palette) {
+        let Some(frame) = self.frame else { return };
+        for (rect, _) in &self.rects {
+            let inside = egui::StrokeKind::Inside;
+            painter.rect_stroke(*rect, frame.radius, frame.stroke, inside);
+            self.skin.pane(Brush { painter, p }, *rect, frame.radius);
+        }
+    }
+
     /// The panels with round corners. The window behind them is cut in rectangles, so
     /// that a translucent panel does not become twice opaque: each corner gets back the
     /// part outside the curve.
-    pub(super) fn surfaces(&self, window: Color32) -> Vec<egui::Shape> {
+    pub(super) fn surfaces(&self, window: Color32, ctx: &Context) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
@@ -129,7 +141,8 @@ impl Panes {
             }
             let cut = [true, true, !is_viewer, !is_viewer];
             shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
-            shapes.push(egui::Shape::rect_filled(rect, corners, fill));
+            let is_tool = fill != frame.fill;
+            shapes.push(self.skin.pane_fill(ctx, rect, corners, fill, is_tool));
         }
         shapes
     }
@@ -193,7 +206,8 @@ impl Texterm {
                     && self.diffs.active.is_none()
                     && self.active().kind == BufferKind::Document
             }
-            _ => self.config.show_problems_panel,
+            // In Blocks they are a chat over the panels.
+            _ => self.config.show_problems_panel && !ui::styles::active(&self.config).blocks(),
         };
         let sides = self.config.panels.sides(self.config.modules).into_iter();
         sides
@@ -224,6 +238,7 @@ impl Texterm {
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
         let mut panes = Panes::new(&self.config);
+        let mut gauges = None;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
                 self.config.border_width,
@@ -236,7 +251,7 @@ impl Texterm {
                 let has_shell = style.has_shell();
                 let seen = self.seen_config();
                 if has_shell {
-                    self.shell(ui, show_menu);
+                    gauges = self.shell(ui, show_menu);
                 }
                 if show_menu && !has_shell && self.sees(Panel::Menu) {
                     egui::Panel::top("menu")
@@ -289,12 +304,13 @@ impl Texterm {
                     || self.config.enable_editor_tabs && self.sees(Panel::Tabs)
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
-                // Round corners need some air.
-                let inside = if panes.gap > 0. { 6 } else { 0 };
+                // Round corners need some air; the tabs of Code touch the edge.
+                let code = style.code();
+                let inside = if panes.gap > 0. && !code { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .show_separator_line(true)
+                        .show_separator_line(!code)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin::symmetric(inside, 0))
@@ -303,7 +319,10 @@ impl Texterm {
                                     ..panes.margin()
                                 }),
                         )
-                        .show(ui, |ui| self.editor_tabs(ui));
+                        .show(ui, |ui| match code {
+                            true => self.code_tabs(ui),
+                            false => self.editor_tabs(ui),
+                        });
                     tabs = bar.response.rect;
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);
@@ -315,7 +334,7 @@ impl Texterm {
             ui::widgets::background_around(frame.response.rect, holes, background),
         );
         ui.painter()
-            .set(surfaces, egui::Shape::Vec(panes.surfaces(background)));
+            .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -337,17 +356,9 @@ impl Texterm {
                 egui::StrokeKind::Outside,
             );
         }
-        if let Some(f) = panes.frame {
-            for (rect, _) in &panes.rects {
-                ui.painter()
-                    .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
-                let painter = ui.painter();
-                let brush = Brush {
-                    painter,
-                    p: palette,
-                };
-                style.skin().pane(brush, *rect, f.radius);
-            }
+        panes.trim(ui.painter(), palette);
+        if style.blocks() {
+            self.blocks_messages(ui, frame.response.rect, gauges);
         }
         let enabled = !self.menu_open
             && self.settings.is_none()

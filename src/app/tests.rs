@@ -145,7 +145,7 @@ fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
 #[test]
 fn settings_search_paints_caret_and_owns_editing_in_vim() {
     use egui::os::OperatingSystem;
-    for (style, os) in ["tui", "modern_gui"]
+    for (style, os) in ["tui", "modern_gui", "code", "blocks"]
         .into_iter()
         .flat_map(|style| [OperatingSystem::Mac, OperatingSystem::Windows].map(|os| (style, os)))
     {
@@ -195,7 +195,10 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
         let id = ctx.memory(|m| m.focused()).unwrap();
         let text = "ç ã é 🙂";
         let out = run(vec![Event::Paste(text.into())]);
-        let v = &ctx.global_style().visuals;
+        let mut v = ctx.global_style().visuals.clone();
+        if style == "blocks" {
+            ui::styles::blocks::settings_visuals(&mut v);
+        }
         let stroke = v.text_cursor.stroke;
         assert!(stroke.width >= 1. && stroke.color.a() == 255);
         let light = |c: egui::Color32| {
@@ -861,7 +864,12 @@ fn bare_app(config: Config) -> (Context, Texterm) {
     (ctx, app)
 }
 
-fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) -> String {
+fn frame_output(
+    ctx: &Context,
+    app: &mut Texterm,
+    size: egui::Vec2,
+    events: Vec<Event>,
+) -> egui::FullOutput {
     let mut input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         events,
@@ -871,6 +879,11 @@ fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) 
     let mut frame = eframe::Frame::_new_kittest();
     let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
     output.textures_delta.clear();
+    output
+}
+
+fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) -> String {
+    let output = frame_output(ctx, app, size, events);
     fn read(shape: &egui::Shape, texts: &mut String) {
         match shape {
             egui::Shape::Text(text) => *texts += &format!("{}\n", text.galley.text()),
@@ -970,7 +983,7 @@ fn a_document_changes_language_with_the_modules() {
 /// everything comes back.
 #[test]
 fn function_keys_hide_each_side_until_the_editor_and_the_pdf_are_left() {
-    for style in ["tui", "modern_gui"] {
+    for style in ["tui", "modern_gui", "code"] {
         for size in [vec2(1280., 800.), vec2(800., 600.)] {
             let (ctx, mut app) = bare_app(Config {
                 ui_style: style.into(),
@@ -1119,6 +1132,153 @@ fn recovered_source_starts_without_preview() {
 }
 
 #[test]
+fn headless_save_as_cancels_without_losing_edits() {
+    let (_, mut app) = bare_app(Config::default());
+    assert!(crate::desktop::file_dialog().is_none());
+    app.buffers[0].insert("ç ã é 😀", 4);
+    assert!(!app.save_as(0, true));
+    let buffer = &app.buffers[0];
+    assert!(buffer.dirty && buffer.path.is_none());
+    assert_eq!(buffer.rope().to_string(), "ç ã é 😀");
+}
+
+#[test]
+fn blocks_chat_filters_diagnostics_and_returns_to_the_log() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "blocks".into(),
+        show_project_tree: false,
+        show_status_bar: true,
+        ..Default::default()
+    });
+    app.build_log = "building model".into();
+    for warning in [true, false] {
+        app.compiler_issues.push(Diagnostic {
+            path: None,
+            line: 1,
+            column: 1,
+            warning,
+            message: if warning {
+                "warning ç ã é 😀"
+            } else {
+                "broken input"
+            }
+            .into(),
+            compiler: true,
+            length: 1,
+            package: None,
+        });
+    }
+    let size = vec2(1422., 704.);
+    draw(&ctx, &mut app, size, vec![]);
+    // The floating area measures its content in the first frame.
+    draw(&ctx, &mut app, size, vec![]);
+    let mut click = |x: f32, y: f32| {
+        let pos = pos2(x, y);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        draw(
+            &ctx,
+            &mut app,
+            size,
+            vec![Event::PointerMoved(pos), button(true)],
+        );
+        let output = frame_output(&ctx, &mut app, size, vec![button(false)]);
+        let copied = output.platform_output.commands.into_iter().find_map(|c| {
+            if let egui::OutputCommand::CopyText(t) = c {
+                Some(t)
+            } else {
+                None
+            }
+        });
+        (draw(&ctx, &mut app, size, vec![]), copied)
+    };
+    assert_eq!(click(354., 616.).1.as_deref(), Some("building model"));
+    let warning = click(168., 616.).0;
+    assert!(
+        warning.contains("warning ç ã é 😀") && !warning.contains("broken input"),
+        "{warning}"
+    );
+    assert!(click(376., 630.).1.unwrap().contains("warning ç ã é 😀"));
+    let error = click(274., 616.).0;
+    assert!(
+        error.contains("broken input") && !error.contains("warning ç ã é 😀"),
+        "{error}"
+    );
+    assert!(click(376., 630.).1.unwrap().contains("broken input"));
+    assert!(click(37., 616.).0.contains("building model"));
+    let small = vec2(760., 480.);
+    draw(&ctx, &mut app, small, vec![]);
+    // Ends the 90 ms in which the frozen picture is stretched during a resize.
+    app.resize_until = None;
+    let compact = draw(&ctx, &mut app, small, vec![]);
+    assert!(
+        compact.contains("W 1") && compact.contains("E 1") && !compact.contains("building model"),
+        "{compact}"
+    );
+    app.config.show_problems_panel = true;
+    app.compiler_tab = true;
+    draw(&ctx, &mut app, small, vec![]);
+    assert!(draw(&ctx, &mut app, small, vec![]).contains("building model"));
+}
+
+#[test]
+fn blocks_keeps_the_menu_modes_and_the_workspace_separate() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "blocks".into(),
+        menu_bar_mode: "hidden".into(),
+        show_project_tree: false,
+        ..Default::default()
+    });
+    app.buffers[0] = DocumentBuffer::new(
+        Some(PathBuf::from("modelo ç ã é 😀.tex")),
+        BufferKind::Document,
+        "abc",
+    );
+    assert!(app.menu_visible(&ctx));
+    for size in [vec2(1420., 800.), vec2(900., 620.), vec2(480., 360.)] {
+        draw(&ctx, &mut app, size, vec![]);
+        let text = draw(&ctx, &mut app, size, vec![]);
+        assert!(app.editor_rect.is_positive());
+        if size.x > 1000. {
+            assert!(
+                text.contains(tr("Compile")) && text.contains(tr("Fast")),
+                "{text}"
+            );
+            assert!(text.contains("modelo ç ã é 😀"), "{text}");
+        }
+    }
+    ui::styles::set_menu_mode(&mut app.config, "hover");
+    assert_eq!(app.config.menu_bar_mode, "hidden");
+    assert_eq!(ui::styles::menu_mode(&app.config), "hover");
+}
+
+#[test]
+fn code_keeps_project_search_alongside_the_menu_and_the_file_below_it() {
+    let (ctx, mut app) = bare_app(Config {
+        ui_style: "code".into(),
+        menu_bar_mode: "always".into(),
+        show_project_tree: false,
+        ..Default::default()
+    });
+    let root = PathBuf::from("Projeto ç ã é 😀");
+    app.buffers[0] = DocumentBuffer::new(
+        Some(root.join("chapters").join("intro.tex")),
+        BufferKind::Document,
+        "abc",
+    );
+    app.project.project_root = Some(root);
+    let size = vec2(1420., 800.);
+    draw(&ctx, &mut app, size, vec![]);
+    let text = draw(&ctx, &mut app, size, vec![]);
+    assert!(text.contains("Projeto ç ã é 😀"), "{text}");
+    assert!(text.contains("chapters\nintro.tex"), "{text}");
+}
+
+#[test]
 fn live_style_switch_preserves_visible_text() {
     let ctx = Context::default();
     let config = Config {
@@ -1140,7 +1300,14 @@ fn live_style_switch_preserves_visible_text() {
     app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, source);
     let mut frame = eframe::Frame::_new_kittest();
     let mut prior = None;
-    for style in ["modern_gui", "tui", "modern_gui", "tui", "modern_gui"] {
+    for style in [
+        "modern_gui",
+        "tui",
+        "code",
+        "modern_gui",
+        "tui",
+        "modern_gui",
+    ] {
         if style != app.config.ui_style {
             let mut draft = app.config.clone();
             draft.ui_style = style.into();

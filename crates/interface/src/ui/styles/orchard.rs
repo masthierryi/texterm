@@ -22,7 +22,9 @@ static LOOK: Look = Look {
     radius: 14,
     gap: 10.,
     bar: 56.,
+    side: 52.,
     tool: 36.,
+    tab: 42.,
     controls: "mac",
     controls_side: "left",
     ..MODERN_LOOK
@@ -165,11 +167,14 @@ impl Skin for Orchard {
         b.painter
             .circle_filled(place.center(), half - 2., Color32::WHITE);
     }
-    fn row(&self, b: Brush, rect: Rect) {
+    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+        if !is_lit {
+            return;
+        }
         b.painter.rect_filled(rect, 7., b.p.accent);
     }
-    fn row_ink(&self, p: Palette) -> Color32 {
-        contrast(p.accent)
+    fn row_ink(&self, p: Palette, is_lit: bool) -> Color32 {
+        if is_lit { contrast(p.accent) } else { p.fg }
     }
     fn tree_row(&self, b: Brush, rect: Rect) {
         let row = rect.shrink2(vec2(8., 1.));
@@ -186,9 +191,6 @@ impl Skin for Orchard {
             Touch::Hover => Shape::rect_filled(pill, pill.height() / 2., p.fg.gamma_multiply(0.07)),
             Touch::On => raised(p, pill, pill.height() / 2.),
         }
-    }
-    fn tab_height(&self) -> f32 {
-        42.
     }
     fn visuals(&self, style: &mut egui::Style, p: Palette) {
         style.visuals.window_stroke = Stroke::new(1., glass(p, 0.55).to_opaque());

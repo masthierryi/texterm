@@ -22,7 +22,9 @@ static LOOK: Look = Look {
     radius: 0,
     gap: 8.,
     bar: 50.,
+    side: 52.,
     tool: 36.,
+    tab: 34.,
     controls: "own",
     ..MODERN_LOOK
 };
@@ -184,14 +186,17 @@ impl Skin for Studio {
         let ink = b.p.soft.lerp_to_gamma(b.p.accent, on);
         b.painter.rect_filled(knob, 0., ink);
     }
-    fn row(&self, b: Brush, rect: Rect) {
+    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+        if !is_lit {
+            return;
+        }
         b.painter
             .rect_filled(rect, 0., b.p.accent.gamma_multiply(0.26));
         let mark = Rect::from_min_size(rect.min, vec2(3., rect.height()));
         b.painter.rect_filled(mark, 0., b.p.accent);
     }
     fn tree_row(&self, b: Brush, rect: Rect) {
-        self.row(b, rect);
+        self.row(b, rect, true);
     }
     fn tab(&self, _: &egui::Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
         let edge = Shape::vline(rect.right() - 0.5, rect.y_range(), (1., p.border));
@@ -209,9 +214,6 @@ impl Skin for Studio {
         };
         let fill = Shape::rect_filled(rect, 0., p.accent.gamma_multiply(strength));
         Shape::Vec(vec![fill, edge, line])
-    }
-    fn tab_height(&self) -> f32 {
-        34.
     }
     /// The whole height of the bar, as wide as they fit; close is red.
     fn window_button(&self, b: Brush, slot: Rect, index: usize, lit: f32, _: f32) {

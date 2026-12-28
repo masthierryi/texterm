@@ -17,6 +17,7 @@ For contributors, in English:
 | | |
 | --- | --- |
 | 🧭 | [Architecture](en/architecture.md): the path of a key, a build and a session |
+| 🎨 | [CUSTOMIZING.md](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md): an interface of your own, from a screenshot |
 | 📏 | [Performance](en/performance.md): each number, with the command that repeats it |
 | 🛡️ | [Threat model](en/security.md): what is protected, from whom, and what is not |
 | ✂️ | [Scope](en/scope.md): what stayed out, and why |

@@ -414,10 +414,9 @@ impl Tree {
         let name = root.file_name().unwrap_or(root.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
-        let (title, _) = pane_title(ui, &look, &name, |ui| {
-            if title_button(ui, &look, "hide", &s.close, false).clicked() {
-                c.show_project_tree = false;
-            }
+        // Blocks keeps the tools under the plank with the name.
+        let blocks = super::styles::active(c).blocks();
+        let mut tools = |ui: &mut Ui, c: &mut crate::config::Config| {
             let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
             self.filters(&filter, c);
             if title_button(ui, &look, "reveal", &s.reveal_file, false).clicked() {
@@ -434,7 +433,23 @@ impl Tree {
                     self.begin(op, root, String::new());
                 }
             }
+        };
+        let (title, _) = pane_title(ui, &look, &name, |ui| {
+            if title_button(ui, &look, "hide", &s.close, false).clicked() {
+                c.show_project_tree = false;
+            }
+            if !blocks {
+                tools(ui, c);
+            }
         });
+        if blocks {
+            ui.horizontal(|ui| {
+                ui.add_space(5.);
+                ui.spacing_mut().item_spacing.x = 4.;
+                tools(ui, c);
+            });
+            ui.add_space(4.);
+        }
         title.on_hover_text(root.display().to_string())
     }
 
@@ -556,6 +571,8 @@ impl Tree {
             self.tool_row(ui, s, p, root, c, &mut request);
         }
         let icons = super::file_icons::resolve(c);
+        let style = super::styles::active(c);
+        let (is_code, is_stone) = (style.code(), style.blocks());
         let tucked = if self.show_hidden {
             self.tucked.update(root, &self.expanded);
             std::mem::take(&mut self.tucked)
@@ -565,7 +582,15 @@ impl Tree {
         // The bars stay at the edges of the panel, and not below the last file.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
+        if is_stone {
+            // The names are read over a dark glass, not over the wall.
+            let glass = colors.bg.gamma_multiply(0.75);
+            ui.painter().rect_filled(view.shrink(3.), 0., glass);
+        }
         scroll.show(ui, |ui| {
+            if is_code || is_stone {
+                ui.spacing_mut().item_spacing.y = 0.;
+            }
             let mut hidden: Option<&Path> = None;
             let mut rows: Vec<&PathBuf> = Vec::new();
             let mut picked: Option<&Path> = None;
@@ -615,9 +640,11 @@ impl Tree {
                 };
                 let depth = parent.strip_prefix(root).unwrap().components().count();
                 let mut name = path.strip_prefix(parent).unwrap().to_string_lossy();
-                // In the terminal the arrow and the slash already say that it is a folder.
-                let is_bare = dir && matches!(icons, super::styles::IconStyle::Ascii);
-                if is_bare {
+                // In the terminal the arrow and the slash already say that it is a folder, and
+                // in Code the arrow is enough.
+                let is_word = matches!(icons, super::styles::IconStyle::Ascii);
+                let is_bare = dir && (is_word || is_code);
+                if dir && is_word {
                     name += "/";
                 }
                 let status = repo.and_then(|r| r.badges.get(path)).copied();
@@ -661,7 +688,6 @@ impl Tree {
                     super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
                 }
                 // An image carries the mark in the corner; a word, before it.
-                let is_word = matches!(icons, super::styles::IconStyle::Ascii);
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);
                 if p.manual_main_tex.as_ref() == Some(path) {
                     let pin = pos + corner;
@@ -676,7 +702,7 @@ impl Tree {
                         badge,
                         egui::Align2::CENTER_CENTER,
                         &s.main_badge,
-                        egui::FontId::proportional(10.),
+                        super::fonts::medium(ui.ctx(), 10.),
                         colors.warning,
                     );
                 }
@@ -702,7 +728,10 @@ impl Tree {
                         code.to_string()
                     };
                     // At the right edge of the panel, over the names that reach there.
-                    let font = egui::FontId::monospace(c.ui_font_size);
+                    let font = match is_stone {
+                        true => super::fonts::medium(ui.ctx(), c.ui_font_size),
+                        false => egui::FontId::monospace(c.ui_font_size),
+                    };
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
                     let corner = egui::pos2(right - tag.size().x, pos.y - tag.size().y / 2.);

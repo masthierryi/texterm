@@ -23,11 +23,11 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, sync::LazyLock};
 
 /// The version of the format of `config.toml`.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
 
 const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 # What the program loads is in the [modules] table, at the end.
-schema_version = 1
+schema_version = 2
 
 # Collaboration, Git and network
 display_name = "" # shown to the others in a session
@@ -157,6 +157,7 @@ panel_elevation = 0.5
 
 # Menus and discovery.
 menu_bar_mode = "hidden" # hover, always, or hidden
+blocks_menu_bar_mode = "always"
 show_hints_on_startup = true
 
 # Editing.
@@ -202,6 +203,7 @@ synctex_focus_pdf = false # after a double click on the text
 synctex_color = [255, 32, 144, 120]
 pdf_scrollbar = "hover" # always, hover or hidden
 pdf_invert_colors = false
+pdf_aged_paper = false
 pdf_recolor_enabled = false
 pdf_fg_color = [255, 255, 255, 255]
 pdf_bg_color = [0, 0, 0, 255]
@@ -452,6 +454,7 @@ pub struct Config {
     pub line_numbers: bool,
     pub padding: f32,
     pub menu_bar_mode: String,
+    pub blocks_menu_bar_mode: String,
     pub show_hints_on_startup: bool,
     pub corner_radius: u8,
     pub editor_mode: String,
@@ -481,6 +484,7 @@ pub struct Config {
     pub synctex_color: [u8; 4],
     pub pdf_scrollbar: String,
     pub pdf_invert_colors: bool,
+    pub pdf_aged_paper: bool,
     pub pdf_recolor_enabled: bool,
     pub pdf_fg_color: [u8; 4],
     pub pdf_bg_color: [u8; 4],
@@ -1002,6 +1006,17 @@ fn a_wrong_value_names_its_option() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("word_wrap"), "{error}");
+}
+
+#[test]
+fn adding_paper_keeps_existing_pdf_and_menu_choices() {
+    let migrated =
+        Config::salvage("schema_version = 1\npdf_invert_colors = true\nmenu_bar_mode = 'hover'\n");
+    let c = Config::parse(&migrated).unwrap();
+    assert_eq!(c.schema_version, SCHEMA);
+    assert!(c.pdf_invert_colors && !c.pdf_aged_paper);
+    assert_eq!(c.menu_bar_mode, "hover");
+    assert_eq!(c.blocks_menu_bar_mode, "always");
 }
 
 /// A file of the alpha version loses only what changed name or type.

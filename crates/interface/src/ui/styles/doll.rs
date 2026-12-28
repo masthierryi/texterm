@@ -28,7 +28,9 @@ static LOOK: Look = Look {
     radius: 16,
     gap: 10.,
     bar: 64.,
+    side: 54.,
     tool: 38.,
+    tab: 44.,
     controls: "own",
     ..MODERN_LOOK
 };
@@ -311,13 +313,16 @@ impl Skin for Doll {
         paint_heart(b, center + vec2(0., 1.5), 19., shade);
         paint_heart(b, center, 18., Color32::WHITE);
     }
-    fn row(&self, b: Brush, rect: Rect) {
+    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+        if !is_lit {
+            return;
+        }
         let half = rect.height() / 2.;
         b.painter
             .rect_filled(rect, half, candy(b.p).gamma_multiply(0.55));
     }
     fn tree_row(&self, b: Brush, rect: Rect) {
-        self.row(b, rect.shrink2(vec2(8., 1.)));
+        self.row(b, rect.shrink2(vec2(8., 1.)), true);
     }
     fn tab_track(&self, _: &egui::Context, rect: Rect, p: Palette) -> Shape {
         let row = rect.shrink2(vec2(10., 0.));
@@ -340,9 +345,6 @@ impl Skin for Doll {
                 Shape::Vec(plastic(tag, half, color.to_opaque()))
             }
         }
-    }
-    fn tab_height(&self) -> f32 {
-        44.
     }
     /// A star to pin and three hearts.
     fn window_button(&self, b: Brush, slot: Rect, index: usize, lit: f32, seen: f32) {

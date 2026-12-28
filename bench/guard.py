@@ -45,7 +45,7 @@ def settings(home):
     folder = home / "config/texterm"
     folder.mkdir(parents=True)
     folder.joinpath("config.toml").write_text(
-        "schema_version = 1\nshow_hints_on_startup = false\n[modules]\n"
+        "schema_version = 2\nshow_hints_on_startup = false\n[modules]\n"
         + "".join(f"{name} = true\n" for name in names))
 
 

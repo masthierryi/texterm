@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-15]
+        os: [ubuntu-24.04, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
-    # Nobody has run the tests on a Mac yet: this shows what fails without a red mark.
-    continue-on-error: ${{ matrix.os == 'macos-15' }}
+    # The Mac shows what fails there without a red mark: it is the newest of the three.
+    continue-on-error: ${{ matrix.os == 'macos-26' }}
     defaults:
       run:
         shell: bash
@@ -30,7 +30,8 @@ jobs:
       - run: cargo fmt --all --check
       # A newer Rust brings new lints: they show up here without stopping the tests.
       - run: cargo clippy --locked --workspace --all-targets
-      - run: cargo test --locked --workspace
+      # One at a time: the tests of the interface share the active style and the modules.
+      - run: cargo test --locked --workspace -- --test-threads=1
       - name: A key in the vault of the system
         if: runner.os != 'Linux'
         run: cargo test --locked -p texterm-services system_vault -- --ignored

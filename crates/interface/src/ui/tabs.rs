@@ -110,7 +110,8 @@ pub fn strip(
     let line = ui.max_rect().x_range();
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
-    let height = super::styles::active(config).tab_height(config);
+    let style = super::styles::active(config);
+    let height = style.tab_height(config);
     let free = ui.available_rect_before_wrap();
     let row = free.with_max_y(free.top() + height);
     let width_left = free.width() - super::window_controls::overlap(ui.ctx(), row, config);
@@ -119,15 +120,13 @@ pub fn strip(
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            // The same line height as the rest of the interface.
-            let style = super::styles::active(config);
-            let height = style.tab_height(config);
+            ui.spacing_mut().item_spacing.x = if style.code() { 0. } else { 3. };
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
                 if let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
-                if tab.dirty {
+                // In Code a tab with changes has a dot where the close button is.
+                if tab.dirty && !(style.code() && tab.closable) {
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
                 }
@@ -183,13 +182,14 @@ pub fn strip(
                     let control = ui
                         .interact(hit, close_id, egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    super::styles::active(config).paint_marker(
-                        ui.painter(),
-                        control.rect,
-                        palette,
-                        widgets::Marker::Close,
-                        false,
-                    );
+                    let is_hot = control.hovered();
+                    let is_seen = active == tab.index || response.contains_pointer() || is_hot;
+                    if style.code() && tab.dirty && !is_hot {
+                        ui.painter().circle_filled(center, 4., palette.fg);
+                    } else if !style.code() || is_seen {
+                        let mark = widgets::Marker::Close;
+                        style.paint_marker(ui.painter(), control.rect, palette, mark, is_hot);
+                    }
                     control.on_hover_text(&s.close).clicked()
                 };
                 response.on_hover_text(tooltip);
@@ -254,7 +254,7 @@ fn shortest_unique_suffixes_and_project_tooltips() {
 
 #[test]
 fn hover_preserves_tab_rects() {
-    for name in ["tui", "modern_gui"] {
+    for name in ["tui", "modern_gui", "code"] {
         let ctx = egui::Context::default();
         let c = Config {
             ui_style: name.into(),

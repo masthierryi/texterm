@@ -17,11 +17,14 @@ Install over the earlier version. The first opening moves your keys from `secret
 - **A drawing in its own program:** the TikZ or CeTZ at the cursor opens in TikZiT, KTikZ or another, and each save there comes back.
 - **Outline** of the document across its files (`Ctrl+Shift+O`), and a selection that becomes a file of its own (`Ctrl+Shift+X`).
 - **Checks between files:** references and citations that nothing defines, and commands whose package is missing, added with one click. Colors and completion in `.bib`.
+- **Code,** a style with the arrangement of the usual code editors, and [a guide](CUSTOMIZING.md) to make an interface of your own from a screenshot.
+- **Aged paper** for the PDF, only on the screen: the file does not change.
 - **Packages for macOS,** Apple Silicon and Intel, built by the release workflow. Nobody has opened them on a real Mac yet.
 
 ### Changed
 
-- **Styles with a personality.** Orchard is glass, Studio a drafting table, Blocks made of pixels and Doll a toy box; each opens with a dark and a light theme of its own and remembers its options.
+- **Styles with a personality.** Orchard is glass, Studio a drafting table and Doll a toy box; each opens with a dark and a light theme of its own and remembers its options.
+- **Blocks is a room** of oak and stone: the tools are an inventory, each error takes half a heart and each warning half of the food, the lines of the document are experience, and the log is a chat.
 - **The terminal style** is one line of words, like Neovim and zathura.
 - The controls of the PDF are below the page, away from the buttons of the window. `pdf_bar = "top"` puts them back.
 - **Keys and tokens** live in the Credential Manager, Keychain or Secret Service, one for each address.

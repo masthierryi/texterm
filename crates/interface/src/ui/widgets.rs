@@ -55,7 +55,13 @@ pub fn tab_with_layout(
 ) -> Response {
     let (style, _) = active_style(ui);
     let text = style.tab_text(palette, active);
-    let button = egui::Button::new(egui::RichText::new(label).strong().color(text))
+    let label = egui::RichText::new(label).color(text);
+    let label = if style.code() {
+        label.small()
+    } else {
+        label.strong()
+    };
+    let button = egui::Button::new(label)
         .selected(active)
         .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -177,6 +183,11 @@ pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
 /// A yes or no with a name, drawn by the active style (`[x]` or a switch).
 pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
     let (style, palette) = active_style(ui);
+    // In a window with an ink of its own, the name uses it.
+    let palette = crate::theme::Palette {
+        fg: ui.visuals().text_color(),
+        ..palette
+    };
     if style.toggle(ui, palette, tr(label), *value) {
         *value = !*value;
     }
@@ -231,6 +242,24 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     let button = ui.add_sized([width, ui.spacing().interact_size.y], button);
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    let is_lit = button.has_focus() || button.hovered();
+    let ring = |width: f32, color, radius: f32| {
+        let inside = egui::StrokeKind::Inside;
+        ui.painter()
+            .rect_stroke(button.rect, radius, (width, color), inside);
+    };
+    if style.blocks() {
+        use super::styles::blocks::{GREEN, INK, IRON, SILVER, bevel};
+        let is_light = ui.visuals().text_color() == INK || !p.is_dark();
+        let is_down = button.is_pointer_button_down_on();
+        let stone = if is_light { SILVER } else { IRON };
+        bevel(ui.painter(), button.rect, stone, is_down);
+        if is_lit {
+            ring(2., GREEN, 0.);
+        }
+    } else if style.code() && is_lit {
+        ring(1., p.hot, 3.);
+    }
     let color = ui.style().interact(&button).text_color();
     let mut text_rect = button.rect.shrink2(vec2(10., 0.));
     text_rect.max.x -= 16.;
@@ -250,7 +279,8 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     );
     let arrow = button.rect.right_center() - vec2(14., 0.);
     let arrow = egui::Rect::from_center_size(arrow, vec2(16., 16.));
-    super::icons::paint(ui.painter(), arrow, "down", 16., p.soft);
+    let ink = if style.blocks() { color } else { p.soft };
+    super::icons::paint(ui.painter(), arrow, "down", 16., ink);
     button
 }
 
@@ -287,21 +317,18 @@ pub fn slider<T: egui::emath::Numeric>(
         response.mark_changed();
     }
     let share = ((new - low) / (high - low)).clamp(0., 1.) as f32;
-    let (x, y) = (track.min + track.span() * share, rect.center().y);
-    let hole = 7.;
-    let line = |from: f32, to: f32, color| {
-        if to > from {
-            ui.painter().hline(from..=to, y, (2., color));
-        }
+    let x = track.min + track.span() * share;
+    let is_lit = response.hovered() || response.dragged() || response.has_focus();
+    let brush = super::styles::graphic::Brush {
+        painter: ui.painter(),
+        p,
     };
-    line(track.min, x - hole, p.hot);
-    line(x + hole, track.max, p.strong);
-    let is_hot = response.hovered() || response.dragged() || response.has_focus();
-    let knob = egui::Rect::from_center_size(egui::pos2(x, y), egui::Vec2::splat(10.));
-    let radius = if style.terminal_labels() { 0. } else { 5. };
-    let ring = Stroke::new(1.6, if is_hot { p.hot } else { p.fg });
-    ui.painter()
-        .rect_stroke(knob, radius, ring, egui::StrokeKind::Inside);
+    let place = egui::Rect::from_x_y_ranges(track, rect.y_range());
+    if style.terminal_labels() {
+        super::styles::graphic::plain_slider(brush, place, x, is_lit, 0.);
+    } else {
+        style.skin().slider(brush, place, x, is_lit);
+    }
     response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), new, ""));
     response
 }
@@ -563,17 +590,19 @@ pub fn icon_row(
     {
         let center = rect.left_center() + vec2(16., 0.);
         let place = egui::Rect::from_center_size(center, egui::Vec2::splat(16.));
-        let color = if ui.is_enabled() {
-            palette.soft
-        } else {
-            palette.muted
+        let color = match ui.is_enabled() {
+            _ if style.blocks() => look.text,
+            true => palette.soft,
+            false => palette.muted,
         };
         super::icons::paint(ui.painter(), place, icon, 16., color);
     }
     let font = row_font(ui);
     let mut label_rect = rect;
     if !chord.is_empty() {
-        let color = if highlighted && look.text != palette.fg {
+        let color = if style.blocks() {
+            look.text.gamma_multiply(0.85)
+        } else if highlighted && look.text != palette.fg {
             look.text
         } else {
             ui.visuals().weak_text_color()
@@ -705,7 +734,7 @@ pub fn described_row(
     let look = style.row_look(palette, highlighted, selected, None);
     style.paint_row(ui.painter(), rect, palette, highlighted, selected, None);
     let mut font = row_font(ui);
-    let mut text = egui::RichText::new(label);
+    let mut text = egui::RichText::new(label).color(look.text);
     if let Some(family) = family {
         font.family = family.clone();
         text = text.family(family);
@@ -1240,20 +1269,29 @@ fn every_row_family_shares_the_style_row_height() {
 
 pub fn dropdown(button: &Response) -> egui::Popup<'_> {
     let (style, p) = active_style_in(&button.ctx);
+    let mut frame = style.popup_frame(&button.ctx.global_style(), p);
+    if !style.blocks() {
+        let line = if style.has_shell() {
+            p.strong
+        } else {
+            p.border
+        };
+        frame = frame.stroke((1., line));
+    }
+    let has_dark_ink = style.blocks();
     egui::Popup::menu(button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(style.popup_frame(&button.ctx.global_style(), p).stroke((
-            1.,
-            if style.has_shell() {
-                p.strong
-            } else {
-                p.border
-            },
-        )))
+        .frame(frame)
+        .style(move |style: &mut egui::Style| {
+            egui::containers::menu::menu_style(style);
+            if has_dark_ink {
+                super::styles::blocks::settings_visuals(&mut style.visuals);
+            }
+        })
 }
 pub fn dropdown_spacing(ui: &mut Ui) {
     let (style, _) = active_style(ui);
-    ui.spacing_mut().item_spacing.y = if style.terminal_labels() {
+    ui.spacing_mut().item_spacing.y = if style.terminal_labels() || style.code() {
         1.
     } else {
         row_height(ui) * 0.12
@@ -1265,14 +1303,25 @@ pub fn divider(ui: &mut Ui) {
         egui::vec2(ui.available_width(), row_height(ui) * 0.35),
         egui::Sense::hover(),
     );
-    pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+    if active_style(ui).0.blocks() {
+        let line = |y: f32, color| ui.painter().hline(rect.x_range(), y, (1., color));
+        line(rect.center().y, super::styles::blocks::IRON);
+        line(rect.center().y + 1., egui::Color32::WHITE);
+    } else {
+        pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
+    }
 }
 /// The name of a group of lines, small and faded.
 pub fn group_name(ui: &mut Ui, name: &str) {
-    let (_, p) = active_style(ui);
+    let (style, p) = active_style(ui);
+    // The menus of Blocks are light in every theme.
+    let ink = match style.blocks() {
+        true => super::styles::blocks::INK,
+        false => p.muted,
+    };
     ui.horizontal(|ui| {
         ui.add_space(8.);
-        ui.label(egui::RichText::new(tr(name)).small().color(p.muted));
+        ui.label(egui::RichText::new(tr(name)).small().color(ink));
     });
 }
 pub fn description(ui: &mut Ui, text: String) {

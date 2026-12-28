@@ -45,7 +45,7 @@ def start(program, document, settings):
     home = pathlib.Path(tempfile.mkdtemp(prefix="texterm-bench-"))
     (home / "config/texterm").mkdir(parents=True)
     hints = "show_hints_on_startup = " + ("false\n" if document else "true\n")
-    (home / "config/texterm/config.toml").write_text("schema_version = 1\n" + hints + settings)
+    (home / "config/texterm/config.toml").write_text("schema_version = 2\n" + hints + settings)
     env = dict(os.environ, HOME=str(home), DISPLAY=SCREEN, LIBGL_ALWAYS_SOFTWARE="1",
                XDG_CONFIG_HOME=str(home / "config"), XDG_DATA_HOME=str(home / "data"),
                XDG_CACHE_HOME=str(home / "cache"))

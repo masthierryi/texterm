@@ -381,11 +381,12 @@ impl Contents {
             backdrop,
             ui::widgets::background_around(area, holes, background),
         );
-        painter.set(surfaces, egui::Shape::Vec(panes.surfaces(background)));
+        painter.set(surfaces, egui::Shape::Vec(panes.surfaces(background, &ctx)));
         painter.set(
             grain,
             ui::styles::backdrop::grain_around(&ctx, area, canvas, &config),
         );
+        panes.trim(painter, palette);
         if config.border_width > 0. {
             let line = (config.border_width, palette.border);
             painter.rect_stroke(area, 0., line, egui::StrokeKind::Inside);

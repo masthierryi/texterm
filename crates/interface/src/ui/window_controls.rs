@@ -12,10 +12,12 @@ use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 
 /// The width of a control and the height of the line: a main bar has more space.
 fn size(c: &Config) -> egui::Vec2 {
-    if super::styles::active(c).has_shell() {
+    let style = super::styles::active(c);
+    if style.has_shell() {
         // The bar starts after the border of the window.
         let border = 2. * c.border_width.round();
-        vec2(32., super::shell::toolbar_height(c) + 2. * border)
+        let width = style.skin().look().control;
+        vec2(width, super::shell::toolbar_height(c) + 2. * border)
     } else {
         vec2(23., 24.)
     }

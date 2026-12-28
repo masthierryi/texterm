@@ -36,6 +36,9 @@ fi
 
 case $system in
 macos-*)
+    # A program for the wrong kind of Mac is found here, and not by who downloads it.
+    arch=${system#macos-}
+    for file in "$program" "$library"; do lipo "$file" -verify_arch "${arch/x64/x86_64}"; done
     # The licences stay beside the application and also travel inside it.
     app=$dist/texterm.app/Contents
     mkdir -p "$app/MacOS" "$app/Resources"

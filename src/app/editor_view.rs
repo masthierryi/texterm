@@ -746,15 +746,17 @@ impl Texterm {
                 }
                 self.analyzer
                     .paint(ui, &output, buffer.cursor, &view, palette);
-                ui::problems_panel::paint(
-                    ui,
-                    &output,
-                    &view,
-                    buffer,
-                    &self.issues,
-                    &self.strings,
-                    palette,
-                );
+                if !ui::styles::active(&self.config).blocks() {
+                    ui::problems_panel::paint(
+                        ui,
+                        &output,
+                        &view,
+                        buffer,
+                        &self.issues,
+                        &self.strings,
+                        palette,
+                    );
+                }
                 if let Some(menu) = &self.completion
                     && view.contains(buffer.cursor)
                     && interactive

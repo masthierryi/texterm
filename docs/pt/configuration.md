@@ -118,8 +118,9 @@ escuro e um claro feitos para ele, e lembra as próprias opções.
 | Modern | Cinza neutro e fios finos; a cor fica para o que tem significado |
 | Orchard | Vidro, superfícies suaves e espaço |
 | Studio | Uma prancheta de desenho: cantos retos e compacto |
-| Blocks | Letra de pixels e blocos com relevo |
+| Blocks | Uma sala de carvalho e pedra, com as ferramentas em um inventário, um coração para cada dois erros e as linhas escritas como experiência |
 | Doll | Uma caixa de brinquedos: rosa, redondo e brilhante |
+| Code | A disposição dos editores de código mais comuns: abas curvas, menus compactos e o projeto no meio da barra |
 | TUI | Um terminal, como o Neovim e o zathura |
 
 Para fazer outro, **Configurações > Aparência** exporta um guia (`STYLE_SPEC.md`), com cada opção, e
@@ -130,6 +131,9 @@ base_style = "modern_gui"
 corner_radius = 4
 icons_dir = "meu-estilo/icons"   # SVG; o que falta vem do programa
 ```
+
+Para fazer um a partir de uma captura de tela, à mão ou com um assistente de IA, há
+[um guia próprio](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md), em inglês.
 
 ## Painéis
 

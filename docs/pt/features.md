@@ -69,8 +69,8 @@ não conhece aparece como código.
 
 ## 📄 PDF
 
-Uma página ou todas em coluna, seleção, links, cores do tema ou invertidas, e uma janela própria
-para um segundo monitor. Compilar de novo não muda a página nem a rolagem.
+Uma página ou todas em coluna, seleção, links, cores do tema ou invertidas, um papel envelhecido
+para leituras longas, e uma janela própria para um segundo monitor. Compilar de novo não muda a página nem a rolagem.
 
 **Dois cliques em uma palavra levam à mesma palavra do outro lado.** Medido com TeX de verdade em
 documentos que não serviram de ajuste: 99,80 % exatos do PDF para o texto e 99,88 % no outro
@@ -112,7 +112,7 @@ com um modelo local ([Ollama](https://ollama.com)) ou um serviço que fale a API
 
 ## 🎨 Aparência
 
-Seis estilos de interface, cada um com um tema escuro e um claro próprios; mais de trinta temas de
+Sete estilos de interface, cada um com um tema escuro e um claro próprios; mais de trinta temas de
 cores, e os do [Zed](https://zed.dev); painéis em qualquer lado; emoji em cores; português e inglês;
 Mica e Acrylic no Windows. Sons opcionais.
 

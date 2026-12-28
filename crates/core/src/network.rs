@@ -112,7 +112,16 @@ fn the_two_options_are_apart() {
     assert_eq!(allow("https://typst.app"), Err(REFUSED.into()));
     assert_eq!(allow_session(), Err(REFUSED_SESSION));
     confine(&mut command);
-    assert!(command.get_envs().any(|(name, _)| name == "https_proxy"));
+    // O Windows preserva a primeira grafia da chave, sem distinguir caixa.
+    let key = if cfg!(windows) {
+        "HTTPS_PROXY"
+    } else {
+        "https_proxy"
+    };
+    assert!(
+        command.get_envs().any(|(name, value)| name == key
+            && value == Some(std::ffi::OsStr::new("http://127.0.0.1:9")))
+    );
     publish(true, false);
     assert!(allow_session().is_ok() && allow("https://typst.app").is_err());
     publish(false, true);

@@ -19,11 +19,13 @@ impl Texterm {
     pub(super) fn import_document(&mut self, ctx: &Context) {
         let Some(pandoc) = self.pandoc() else { return };
         let kinds: Vec<_> = convert::SOURCES.iter().map(|(kind, _)| *kind).collect();
-        let file = crate::desktop::file_dialog()
-            .set_title(tr("Import document"))
-            .add_filter(tr("Documents"), &kinds)
-            .pick_file();
-        let Some(file) = file else { return };
+        let Some(dialog) = crate::desktop::file_dialog() else {
+            return;
+        };
+        let dialog = dialog.set_title(tr("Import document"));
+        let Some(file) = dialog.add_filter(tr("Documents"), &kinds).pick_file() else {
+            return;
+        };
         // Into the project; without one, beside the original.
         let near = || file.parent().unwrap_or(Path::new(".")).to_owned();
         let folder = self.project.project_root.clone().unwrap_or_else(near);
@@ -43,7 +45,10 @@ impl Texterm {
             return;
         };
         let name = main.file_stem().unwrap_or_default().to_string_lossy();
-        let dialog = crate::desktop::file_dialog()
+        let Some(dialog) = crate::desktop::file_dialog() else {
+            return;
+        };
+        let dialog = dialog
             .set_title(tr("Export document"))
             .set_file_name(format!("{name}.docx"));
         let names = [

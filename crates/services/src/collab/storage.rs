@@ -324,6 +324,15 @@ fn failed(error: rusqlite::Error) -> io::Error {
 }
 
 impl Storage {
+    #[cfg(test)]
+    pub(super) fn fail_writes(&self) {
+        self.db
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON;")
+            .unwrap();
+    }
+
     pub fn open(dir: &Path) -> io::Result<(Self, Metadata)> {
         use crate::files::paths::confined_path;
         fs::create_dir_all(dir)?;

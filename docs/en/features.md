@@ -68,8 +68,8 @@ and what it does not know appears as code.
 
 ## 📄 PDF
 
-One page or all in a column, selection, links, colors of the theme or inverted, and a window of its
-own for a second monitor. Compiling again changes neither the page nor the scrolling.
+One page or all in a column, selection, links, colors of the theme or inverted, an aged paper
+for long readings, and a window of its own for a second monitor. Compiling again changes neither the page nor the scrolling.
 
 **A double click on a word leads to the same word on the other side.** Measured with real TeX in
 documents that were not used to adjust it: 99.80 % exact from the PDF to the text, 99.88 % the other
@@ -111,7 +111,7 @@ with a local model ([Ollama](https://ollama.com)) or a service that speaks the A
 
 ## 🎨 Looks
 
-Six styles of interface, each with a dark and a light theme of its own; more than thirty color
+Seven styles of interface, each with a dark and a light theme of its own; more than thirty color
 themes, and the ones of [Zed](https://zed.dev); panels on any side; color emoji; English and
 Portuguese; Mica and Acrylic on Windows. Optional sounds.
 

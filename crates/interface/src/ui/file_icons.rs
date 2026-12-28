@@ -154,6 +154,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
+        IconStyle::Drawn(icons::Set::Pixels) => 20.,
         IconStyle::Drawn(_) | IconStyle::Symbols => 16.,
     }
 }
@@ -202,10 +203,16 @@ pub fn paint(
                 color.gamma_multiply(0.83),
             );
         }
-        IconStyle::Drawn(_) => {
+        IconStyle::Drawn(set) => {
             // The shape says the kind; color is left for what changes, as Git.
-            let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
-            icons::paint(painter, place, drawing(kind), 16., p.soft);
+            let ink = if set == icons::Set::Tinted {
+                color
+            } else {
+                p.soft
+            };
+            let half = width(painter, style, s, font) / 2.;
+            let place = Rect::from_center_size(left + vec2(half, 0.), vec2(16., 16.));
+            icons::paint(painter, place, drawing(kind), 16., ink);
         }
     }
 }
@@ -271,7 +278,13 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     let p = crate::theme::palette(&tui);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        for style in [resolve(&modern), IconStyle::Ascii, IconStyle::Symbols] {
+        for style in [
+            resolve(&modern),
+            IconStyle::Drawn(icons::Set::Tinted),
+            IconStyle::Drawn(icons::Set::Pixels),
+            IconStyle::Ascii,
+            IconStyle::Symbols,
+        ] {
             assert!(width(ui.painter(), style, &s, &font) >= 16.);
             for kind in [
                 Kind::FolderOpen,
@@ -293,5 +306,5 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         }
     });
     output.textures_delta.clear();
-    assert!(output.shapes.len() > 15);
+    assert!(output.shapes.len() > 25);
 }

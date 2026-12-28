@@ -1,10 +1,10 @@
-//! The icons of the graphical interface, in five sets, one for each style.
+//! The icons of the graphical interface, in six sets, one for each style.
 //!
 //! The idea: every icon has a line drawing in `data/icons/line.txt`, in a grid of 24, and
 //! a set is a way of finishing it. Lines are drawn in white and take their colour when
 //! painted, so a new theme makes no new image. Files and tools also have a colour and a
 //! mark (`marks.txt`), and a set may paint those in full: a tile with a white glyph, a
-//! drawing out of register, a sticker, or 16 by 16 pixels drawn by hand (`pixel.txt`).
+//! drawing out of register, a sticker, or an object of 10 by 10 pixels (`objects.txt`).
 //!
 //! In: a name, a place and a colour. Out: an image, made once per size by resvg.
 use egui::{Color32, ColorImage, Context, Painter, Rect, TextureOptions, Vec2, pos2, vec2};
@@ -12,7 +12,7 @@ use egui::{Color32, ColorImage, Context, Painter, Rect, TextureOptions, Vec2, po
 const LINES: &str = include_str!("../../data/icons/line.txt");
 const MARKS: &str = include_str!("../../data/icons/marks.txt");
 const STICKERS: &str = include_str!("../../data/icons/sticker.txt");
-const PIXELS: &str = include_str!("../../data/icons/pixel.txt");
+const OBJECTS: &str = include_str!("../../data/icons/objects.txt");
 
 /// The size of an icon inside any button.
 pub const SIZE: f32 = 18.;
@@ -21,19 +21,22 @@ pub const SIZE: f32 = 18.;
 pub enum Set {
     #[default]
     Lines,
+    /// The same lines, with the colour of each kind of file in the tree.
+    Tinted,
     /// White glyphs on coloured tiles; files are coloured sheets.
     Tiles,
     /// Square ends, and the accent colour printed a little off the line.
     Drafting,
-    /// Pixels.
+    /// Things of an inventory, in pixels.
     Pixels,
     /// Thick round lines with a white border, as cut stickers.
     Stickers,
 }
 
 /// The names of the sets in `icon_style`.
-pub const SETS: [(&str, Set); 5] = [
+pub const SETS: [(&str, Set); 6] = [
     ("vector", Set::Lines),
+    ("tinted", Set::Tinted),
     ("tiles", Set::Tiles),
     ("drafting", Set::Drafting),
     ("pixels", Set::Pixels),
@@ -211,78 +214,24 @@ fn painted(set: Set, name: &str) -> Option<(String, f32)> {
     Some((wrap(&drawing), scale))
 }
 
-/// A drawing of `pixel.txt`, with the colours of its letters.
-fn pixels(name: &str) -> Option<ColorImage> {
-    let mut lines = PIXELS.lines();
-    let title = lines.find_map(|line| {
-        let rest = line.strip_prefix('@')?.strip_prefix(name)?;
-        (rest.is_empty() || rest.starts_with(" = ")).then_some(rest)
-    })?;
-    if let Some((other, swaps)) = title.strip_prefix(" = ").and_then(|t| t.split_once(' ')) {
-        let mut image = pixels(other)?;
-        for swap in swaps.split(' ') {
-            let mut letters = swap.split(':').filter_map(|s| tone(s.chars().next()?));
-            let (from, to) = (letters.next()?, letters.next()?);
-            image
-                .pixels
-                .iter_mut()
-                .filter(|p| **p == from)
-                .for_each(|p| *p = to);
-        }
-        return Some(image);
-    }
-    let rows: Vec<&str> = lines.take(16).collect();
-    let letters = rows.iter().flat_map(|row| row.chars());
-    let colors = letters.map(|letter| tone(letter).unwrap_or(Color32::TRANSPARENT));
-    Some(ColorImage::new([16, 16], colors.collect()))
-}
-
-fn tone(letter: char) -> Option<Color32> {
-    const TONES: [(char, u32); 25] = [
-        ('w', 0xf4f1ea),
-        ('W', 0xc9c4bb),
-        ('g', 0x9a948b),
-        ('G', 0x5d5850),
-        ('k', 0x1c1714),
-        ('t', 0xb5803f),
-        ('T', 0xd9a765),
-        ('b', 0x855426),
-        ('B', 0x4c2f15),
-        ('r', 0xd8462f),
-        ('R', 0x8c281b),
-        ('o', 0xea8a28),
-        ('y', 0xf6cf42),
-        ('Y', 0xfbe9a4),
-        ('e', 0x5cab37),
-        ('E', 0x38701f),
-        ('l', 0xa0e35e),
-        ('c', 0x58d5d3),
-        ('C', 0x2b918f),
-        ('u', 0x4a7ade),
-        ('U', 0x2d478c),
-        ('p', 0x9c58d3),
-        ('P', 0x5e2e87),
-        ('n', 0x3f6fd0),
-        ('N', 0x29488c),
+/// A drawing of `objects.txt`, with the colours of its letters.
+fn object(name: &str) -> Option<ColorImage> {
+    const LETTERS: &str = "#wgybBrRcClLpP";
+    const COLORS: [u32; 14] = [
+        0x211c18, 0xf8f4d9, 0x99979a, 0xffd674, 0xa56c39, 0x764025, 0xfd6552, 0xa32b30, 0x81f1eb,
+        0x209099, 0x81bf3e, 0x407523, 0xc175dc, 0x813e95,
     ];
-    let (_, value) = TONES.iter().find(|(known, _)| *known == letter)?;
-    let [_, r, g, b] = value.to_be_bytes();
-    Some(Color32::from_rgb(r, g, b))
-}
-
-/// The line drawing in `side` by `side` hard pixels, white.
-fn rough(name: &str, side: u32) -> Option<ColorImage> {
-    let svg = wrap(&glyph(name, "#fff", 2.7, "round")?);
-    let mut image = super::styles::rasterize(svg.as_bytes(), side)?;
-    for pixel in &mut image.pixels {
-        let is_on = pixel.a() > 105;
-        *pixel = if is_on {
-            Color32::WHITE
-        } else {
-            Color32::TRANSPARENT
+    let mut lines = OBJECTS.lines().filter(|line| !line.starts_with("# "));
+    lines.find(|line| line.split(' ').any(|known| known == name))?;
+    let letters = lines.take(10).flat_map(str::chars);
+    let color = |letter| {
+        let Some(i) = LETTERS.find(letter) else {
+            return Color32::TRANSPARENT;
         };
-    }
-    Some(image)
+        let [_, r, g, b] = COLORS[i].to_be_bytes();
+        Color32::from_rgb(r, g, b)
+    };
+    Some(ColorImage::new([10, 10], letters.map(color).collect()))
 }
 
 /// An image ready to paint.
@@ -303,16 +252,15 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
     }
     let render = |svg: &str, side: f32| super::styles::rasterize(svg.as_bytes(), px(side));
     let full = if is_plain { None } else { painted(set, name) };
-    let is_big = size > 16.;
-    let (image, side, is_tinted) = if set == Set::Pixels {
-        // Two points to a pixel, and one in the small icons of the lists.
-        match pixels(name) {
-            Some(image) => (image, if is_big { 32. } else { 16. }, false),
-            None => {
-                let count = if is_big { 12 } else { 8 };
-                (rough(name, count)?, count as f32 * 2., true)
-            }
-        }
+    let object = (set == Set::Pixels).then(|| object(name)).flatten();
+    let options = if object.is_some() {
+        TextureOptions::NEAREST
+    } else {
+        TextureOptions::LINEAR
+    };
+    let (image, side, is_tinted) = if let Some(image) = object {
+        // Two points to a pixel in the lists and in the bars.
+        (image, size.max(20.), false)
     } else if let Some((svg, larger)) = full {
         let side = (size * larger).round();
         (render(&svg, side)?, side, false)
@@ -332,11 +280,6 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
         let svg = own.or_else(|| glyph(name, "#fff", width, ends))?;
         (render(&wrap(&svg), size)?, size, true)
     };
-    let options = if set == Set::Pixels {
-        TextureOptions::NEAREST
-    } else {
-        TextureOptions::LINEAR
-    };
     let texture = ctx.load_texture(name, image, options);
     let drawn = Drawn {
         texture,
@@ -349,19 +292,32 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
 
 /// Draws an icon in the middle of `rect`, as the set in use finishes it.
 pub fn paint(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
-    draw(painter, rect, name, size, color, false);
+    let set = current(painter.ctx()).0;
+    draw(painter, rect, set, name, size, color, false);
 }
 
 /// The same with no colours of its own: for the bars, where a tile would shout.
 pub fn paint_plain(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
-    draw(painter, rect, name, size, color, true);
+    // Only the tiles are too loud for a bar.
+    let set = current(painter.ctx()).0;
+    draw(painter, rect, set, name, size, color, set == Set::Tiles);
 }
 
-fn draw(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32, is_plain: bool) {
+/// The line drawing, in any set: for the mark of a button with a name.
+pub fn paint_line(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
+    draw(painter, rect, Set::Lines, name, size, color, false);
+}
+
+fn draw(
+    painter: &Painter,
+    rect: Rect,
+    set: Set,
+    name: &str,
+    size: f32,
+    color: Color32,
+    is_plain: bool,
+) {
     let ctx = painter.ctx();
-    let Current(set, accent) = current(ctx);
-    // Only the tiles are too loud for a bar.
-    let is_plain = is_plain && set == Set::Tiles;
     let Some(drawn) = drawn(ctx, set, name, size, is_plain) else {
         debug_assert!(false, "no icon called {name}");
         return;
@@ -382,11 +338,8 @@ fn draw(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32, is
         return;
     }
     if set == Set::Drafting && mark(name).is_some() {
+        let Current(_, accent) = current(ctx);
         image(vec2(1.5, 1.5), accent.gamma_multiply(0.75));
-    }
-    if set == Set::Pixels && size > 16. {
-        let shade = Color32::from_black_alpha(color.a() / 5);
-        image(vec2(2., 2.), shade);
     }
     image(Vec2::ZERO, color);
 }
@@ -398,7 +351,6 @@ fn every_icon_draws_something_in_every_set() {
     for (name, ..) in lines() {
         let image = render(wrap(&glyph(name, "#fff", 1.75, "round").unwrap()));
         assert!((15..700).contains(&ink(&image)), "{name}: {}", ink(&image));
-        assert!(ink(&rough(name, 12).unwrap()) > 3, "{name}");
         for set in [Set::Tiles, Set::Drafting, Set::Stickers] {
             if let Some((svg, _)) = painted(set, name) {
                 let count = ink(&render(svg));
@@ -410,26 +362,26 @@ fn every_icon_draws_something_in_every_set() {
 }
 
 #[test]
-fn marks_and_pixels_belong_to_known_icons() {
+fn marks_and_objects_belong_to_known_icons() {
     let is_known = |name: &str| lines().any(|(known, ..)| known == name);
     for line in MARKS.lines().filter(|line| !line.starts_with('#')) {
         let name = line.split(' ').next().unwrap();
         assert!(is_known(name) && mark(name).is_some(), "{line}");
     }
-    for line in PIXELS.lines().filter(|line| line.starts_with('@')) {
-        let name = line[1..].split(' ').next().unwrap();
-        let image = pixels(name).unwrap();
-        assert!(is_known(name) && image.size == [16, 16], "{line}");
+    let objects: Vec<&str> = OBJECTS.lines().filter(|l| !l.starts_with("# ")).collect();
+    for drawing in objects.chunks(11) {
+        for row in &drawing[1..] {
+            let is_good = |letter| ".#wgybBrRcClLpP".contains(letter);
+            assert!(row.len() == 10 && row.chars().all(is_good), "{row}");
+        }
+        for name in drawing[0].split(' ') {
+            // `run` and `switch` are only in the menus of Blocks.
+            assert!(
+                is_known(name) || ["run", "switch"].contains(&name),
+                "{name}"
+            );
+            assert_eq!(object(name).unwrap().size, [10, 10]);
+        }
     }
-    for line in PIXELS.lines().filter(|line| !line.starts_with(['#', '@'])) {
-        let letters = line.chars().filter(|c| *c != '.');
-        assert!(
-            line.len() == 16 && letters.clone().all(|c| tone(c).is_some()),
-            "{line}"
-        );
-    }
-    assert_ne!(
-        pixels("tex").unwrap().pixels,
-        pixels("package").unwrap().pixels
-    );
+    assert!(object("no such object").is_none());
 }

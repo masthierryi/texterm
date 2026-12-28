@@ -162,8 +162,12 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let label = tr(label);
-    if ui.available_width() < 310. {
-        ui.add(egui::Label::new(label).wrap());
+    // Code writes the name over its control, always.
+    let code = super::widgets::active_style(ui).0.code();
+    if code || ui.available_width() < 310. {
+        let name = egui::RichText::new(label);
+        ui.add(egui::Label::new(if code { name.strong() } else { name }).wrap());
+        ui.set_width(ui.available_width().min(310.));
         ui.spacing_mut().text_edit_width = ui.available_width();
         control(ui);
         return;
@@ -217,7 +221,13 @@ fn slider<T: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<T>,
 ) -> egui::Rect {
     let control_w = ui.available_width();
-    let numeric_w = (ui.text_style_height(&egui::TextStyle::Button) * 3.).min(control_w * 0.55);
+    // The pixel letters are wider.
+    let letters = match super::widgets::active_style(ui).0.blocks() {
+        true => 4.5,
+        false => 3.,
+    };
+    let numeric_w = ui.text_style_height(&egui::TextStyle::Button) * letters;
+    let numeric_w = numeric_w.min(control_w * 0.55);
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|ui| {
         let track_w = control_w - numeric_w - ui.spacing().item_spacing.x;
@@ -991,10 +1001,11 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     card(ui, &p, &s.settings_file, |ui| {
         match buttons(ui, &p, &[&s.export_settings, &s.import_settings]) {
             Some(0) => {
-                if let Some(path) = crate::desktop::file_dialog()
-                    .add_filter("TOML", &["toml"])
-                    .set_file_name("texterm-settings.toml")
-                    .save_file()
+                if let Some(dialog) = crate::desktop::file_dialog()
+                    && let Some(path) = dialog
+                        .add_filter("TOML", &["toml"])
+                        .set_file_name("texterm-settings.toml")
+                        .save_file()
                 {
                     let written = toml::to_string_pretty(&*c)
                         .map_err(std::io::Error::other)
@@ -1009,9 +1020,8 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
                 }
             }
             Some(_) => {
-                if let Some(path) = crate::desktop::file_dialog()
-                    .add_filter("TOML", &["toml"])
-                    .pick_file()
+                if let Some(dialog) = crate::desktop::file_dialog()
+                    && let Some(path) = dialog.add_filter("TOML", &["toml"]).pick_file()
                 {
                     match std::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())
@@ -1971,6 +1981,14 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
         });
     });
     card(ui, &p, &s.pdf_colors, |ui| {
+        picker(
+            ui,
+            "Shader",
+            &mut c.pdf_aged_paper,
+            &[(false, "Off"), (true, "Aged paper")],
+            Some(0),
+            |_| String::new(),
+        );
         toggles(
             ui,
             vec![
@@ -2105,18 +2123,25 @@ pub fn show(
     let style = super::styles::active(c);
     let has_shell = style.has_shell();
     let mut frame = style.modal_frame(&ctx.global_style(), p);
-    let margin = if has_shell { 24. } else { 0. };
+    use super::styles::blocks::{self, bevel};
+    let is_stone = style.blocks();
+    // The margin of a page, the one of the column, and the size it wants.
+    let tall = (super::window_controls::free(ctx, c).y * 0.8).max(720.);
+    let (margin, pad, wanted) = match has_shell {
+        _ if is_stone => (12., 5., egui::vec2(890., 705.)),
+        _ if style.code() => (24., 12., egui::vec2(1160., 750.)),
+        true => (24., 12., egui::vec2(920., tall)),
+        false => (0., 0., egui::vec2(760., f32::INFINITY)),
+    };
+    if is_stone {
+        frame = frame.fill(blocks::SILVER).stroke((2., blocks::INK));
+    }
     if has_shell {
         // The column of the tabs goes to the edge of the window.
         frame.inner_margin = egui::Margin::ZERO;
     }
     let room = super::window_controls::free(ctx, c) - frame.total_margin().sum();
-    let size = room.min(if has_shell {
-        egui::vec2(920., (room.y * 0.8).max(720.))
-    } else {
-        egui::vec2(760., f32::INFINITY)
-    });
-    let size = size.max(egui::Vec2::ZERO);
+    let size = room.min(wanted).max(egui::Vec2::ZERO);
     let modal = egui::Modal::new("settings".into())
         .area(egui::Modal::default_area("settings".into()).fade_in(false))
         .frame(frame)
@@ -2128,13 +2153,42 @@ pub fn show(
             if tabs.iter().all(|(own, ..)| own != tab) {
                 *tab = Tab::Modules;
             }
-            let (whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (mut whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+            if is_stone {
+                bevel(ui.painter(), whole, blocks::SILVER, false);
+                whole = whole.shrink(9.);
+                blocks::settings_visuals(ui.visuals_mut());
+            }
+            // Code has a bar with the title and the search over both columns.
+            let search = style.code().then(|| {
+                let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));
+                ui.painter()
+                    .rect_filled(title, frame.corner_radius, p.frame);
+                ui.scope_builder(inside(title.shrink2(egui::vec2(8., 0.))), |ui| {
+                    let (_, close) = super::shell::pane_title(ui, c, tr("Settings"), |ui| {
+                        super::shell::title_button(ui, c, "close", &s.close, false)
+                    });
+                    if close.clicked() {
+                        result = Some(SettingsAction::Cancel);
+                    }
+                });
+                let under = rest.top() + style.row_height(c) + 28.;
+                let (bar, content) = rest.split_top_bottom_at_y(under);
+                whole = content;
+                ui.scope_builder(inside(bar.shrink(10.)), |ui| search_field(ui, s))
+                    .inner
+            });
             let names = tabs.iter().map(|(.., name)| *name);
             let rail_width = (super::widgets::rows_width(ui, names) + 28.)
                 .max(if has_shell { 212. } else { 150. })
                 .min(size.x * 0.4);
             let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
-            if has_shell {
+            if is_stone {
+                bevel(ui.painter(), rail, egui::Color32::from_gray(142), true);
+                let text = page.with_max_y(page.bottom() - style.row_height(c) - 20.);
+                bevel(ui.painter(), text, egui::Color32::from_gray(177), true);
+            } else if has_shell && !style.code() {
                 let radius = frame.corner_radius;
                 let radius = egui::CornerRadius {
                     ne: 0,
@@ -2145,19 +2199,21 @@ pub fn show(
             }
             ui.painter()
                 .vline(rail.right(), rail.y_range(), (1., p.border));
-            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
-            let pad = if has_shell { 12. } else { 0. };
             let column = rail
                 .shrink2(egui::vec2(pad, pad))
                 .with_max_x(rail.right() - pad.max(6.));
             let q = ui
                 .scope_builder(inside(column), |ui| {
-                    let q = search_field(ui, s);
-                    ui.add_space(8.);
+                    let q = search.unwrap_or_else(|| {
+                        let q = search_field(ui, s);
+                        ui.add_space(8.);
+                        q
+                    });
                     egui::ScrollArea::vertical()
                         .id_salt("settings_rail")
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = if has_shell { 4. } else { 0. };
+                            let air = if has_shell && !style.code() { 4. } else { 0. };
+                            ui.spacing_mut().item_spacing.y = air;
                             for (own, icon, name) in &tabs {
                                 let is_on = own == tab && q.is_empty();
                                 if super::shell::nav_row(ui, c, icon, name, is_on).clicked() {
@@ -2177,7 +2233,12 @@ pub fn show(
                 page.max - egui::vec2(margin, margin * 0.75),
             );
             let row = style.row_height(c);
-            let footer = row.ceil() + if has_shell { 14. } else { 6. };
+            let air = match has_shell {
+                _ if is_stone => 24.,
+                true => 14.,
+                false => 6.,
+            };
+            let footer = row.ceil() + air;
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
                 if has_shell {

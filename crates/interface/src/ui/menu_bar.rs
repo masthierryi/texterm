@@ -233,11 +233,18 @@ pub fn show(
             let current = ids
                 .iter()
                 .position(|id| egui::Popup::is_id_open(ui.ctx(), *id));
+            let blocks = super::styles::active(c).blocks();
             let buttons: Vec<_> = groups
                 .iter()
                 .enumerate()
                 .map(|(i, (title, _))| {
                     let mut button = egui::Button::new(*title);
+                    if blocks {
+                        let palette = crate::theme::palette(c);
+                        button = button
+                            .fill(palette.panel.gamma_multiply(0.48))
+                            .stroke((1., super::styles::blocks::INK));
+                    }
                     if current == Some(i) {
                         button = button.fill(ui.visuals().widgets.hovered.weak_bg_fill);
                     }
@@ -379,7 +386,7 @@ pub fn show(
                                     continue;
                                 }
                                 if a == ToggleMenu {
-                                    let (state, label, next) = match c.menu_bar_mode.as_str() {
+                                    let (state, label, next) = match super::styles::menu_mode(c) {
                                         "always" => (Some(true), &s.always, "hidden"),
                                         "hidden" => (Some(false), &s.hidden, "hover"),
                                         _ => (None, &s.hover, "always"),
@@ -429,7 +436,18 @@ pub fn show(
                                     .add_enabled_ui(a.fits(format), |ui| {
                                         icon_row(
                                             ui,
-                                            icon_of(a),
+                                            if blocks {
+                                                match a {
+                                                    Compile => Some("run"),
+                                                    TogglePreview => Some("bolt"),
+                                                    Sheet(PageView::Single) => Some("eye"),
+                                                    Sheet(PageView::Beside) => Some("book"),
+                                                    CompileOnSave => Some("switch"),
+                                                    _ => icon_of(a),
+                                                }
+                                            } else {
+                                                icon_of(a)
+                                            },
                                             if running && a == Compile {
                                                 "■ Stop"
                                             } else {

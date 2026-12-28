@@ -135,12 +135,12 @@ fn window<R>(
 ) -> egui::ModalResponse<R> {
     let p = theme::palette(c);
     let style = styles::active(c);
+    let mut frame = style.modal_frame(&ctx.global_style(), p);
+    if !style.blocks() {
+        frame = frame.stroke((1., p.border));
+    }
     super::help_modals::modal(Id::new(id))
-        .frame(
-            style
-                .modal_frame(&ctx.global_style(), p)
-                .stroke((1., p.border)),
-        )
+        .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(
                 (ctx.content_rect().width() - 4. * style.row_height(c))
@@ -156,9 +156,19 @@ fn window<R>(
 /// The title, the buttons of the window and what closes it. A window answers to closing
 /// as it answers to Esc: through `should_close`.
 pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
-    let height = styles::active(c).row_height(c);
+    let style = styles::active(c);
+    let height = style.row_height(c);
+    let size = egui::vec2(ui.available_width(), height);
+    let band = egui::Rect::from_min_size(ui.next_widget_position(), size).expand(8.);
+    let p = theme::palette(c);
+    if style.blocks() {
+        let plank = styles::blocks::wood(ui.ctx(), band, p.is_dark());
+        ui.painter().add(plank);
+    } else if style.code() {
+        ui.painter().rect_filled(band, c.corner_radius, p.frame);
+    }
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), height),
+        size,
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             if super::shell::head_button(ui, c, "close", "Close", false).clicked() {
@@ -197,12 +207,22 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
-    if style.has_shell() && !warning {
+    // In a window of Blocks with dark ink, the card is light too.
+    let is_light = style.blocks() && ui.visuals().text_color() == styles::blocks::INK;
+    if is_light || style.has_shell() && !warning {
         // A plain card: color is for what asks for attention.
+        let (fill, border) = match warning {
+            true => (
+                egui::Color32::from_rgb(239, 211, 155),
+                egui::Color32::from_rgb(116, 76, 28),
+            ),
+            false if is_light => (ui.visuals().extreme_bg_color, styles::blocks::IRON),
+            false => (p.bg, p.border),
+        };
         egui::Frame::new()
-            .fill(p.bg)
-            .stroke((1., p.border))
-            .corner_radius(8)
+            .fill(fill)
+            .stroke((1., border))
+            .corner_radius(if style.blocks() { 0 } else { 8 })
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

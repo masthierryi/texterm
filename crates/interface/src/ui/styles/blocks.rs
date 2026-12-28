@@ -1,159 +1,220 @@
-//! Blocks: a world of cubes. The main bar is the sky over a line of grass, the side bar
-//! is the earth under it, buttons are cut stone, the status line is wood, and the icons
-//! are 16 by 16 pixels.
+//! Blocks: a room of oak and stone. The bar on top is the ceiling, the tool windows are
+//! masonry, the title of each pane is a plank, and at the bottom, over the floor, there are
+//! an inventory with the tools, hearts for the errors and food for the warnings.
 //!
-//! Nothing has a round corner or a line thinner than a pixel of the style (`PIXEL`, 3
-//! points, or 2 in the small pieces). Light comes from above and from the left. All
-//! textures are made by `materials`; the landscape is made here, from a table of heights.
-#[cfg(test)]
-use super::graphic::contrast;
+//! The picture of the room is `data/blocks.png`, a sheet with five pieces: two windows, a
+//! wall, a plank and the floor. The objects are in `data/icons/objects.txt`. The pieces that
+//! are lit from above and sunken are made here, with `bevel`. The arrangement of the window
+//! is in `app/shell/blocks.rs`.
 use super::{
     ButtonKind,
     graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch},
-    materials::{self, Material, PIXEL},
 };
 use crate::{
     theme::Palette,
     ui::{fonts, icons::Set},
 };
-use egui::{Color32, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{
+    Color32 as C, ColorImage, Context, Painter, Rect, Shape, Stroke, StrokeKind, TextureHandle,
+    Vec2, pos2, vec2,
+};
+
+pub const GREEN: C = C::from_rgb(47, 135, 47);
+pub const IRON: C = C::from_gray(92);
+pub const SILVER: C = C::from_gray(199);
+pub const INK: C = C::from_gray(27);
 
 pub struct Blocks;
 
-static LOOK: Look = Look {
+pub(super) static LOOK: Look = Look {
     id: "blocks",
     name: "Blocks",
-    about: "A world of cubes: sky, grass, stone and wood, all in pixels",
+    about: "A world of cubes: oak, stone, an inventory and a health bar",
     themes: ["Blocks Night", "Blocks Day"],
-    is_light: true,
     icons: Set::Pixels,
     font: fonts::PIXEL,
     radius: 0,
-    gap: 6.,
-    bar: 64.,
-    tool: 40.,
+    gap: 4.,
+    bar: 44.,
+    tab: 32.,
+    // The hearts and the food are over the lower edge of the panes.
+    pdf_bar: "top",
     controls: "own",
     ..MODERN_LOOK
 };
 
-const EDGE: Color32 = Color32::from_rgb(22, 18, 15);
-const WOOD: Color32 = Color32::from_rgb(122, 84, 50);
-const EARTH: Color32 = Color32::from_rgb(121, 85, 58);
-const GRASS: Color32 = Color32::from_rgb(108, 184, 62);
-
-/// Darker things at night, with the same hue.
-fn at_night(p: Palette, color: Color32) -> Color32 {
-    if p.is_dark() {
-        color.lerp_to_gamma(Color32::from_rgb(14, 16, 34), 0.34)
-    } else {
-        color
+/// Light above and on the left, shade below and on the right: the piece looks high, or
+/// sunken when `is_sunken`. Two points wide, so that it is seen to be a pixel.
+pub fn bevel(painter: &Painter, rect: Rect, fill: C, is_sunken: bool) {
+    let is_solid = fill.a() == 255;
+    if is_solid {
+        painter.rect_filled(rect, 0., INK);
     }
-}
-
-/// Light above and on the left, shade below and on the right, `size` wide: the piece
-/// looks high, or sunken when `is_sunken`.
-fn bevel(rect: Rect, fill: Color32, size: f32, is_sunken: bool) -> Vec<Shape> {
-    let light = Color32::from_white_alpha(if is_sunken { 26 } else { 74 });
-    let shade = Color32::from_black_alpha(if is_sunken { 120 } else { 96 });
+    let rect = rect.shrink(1.);
+    let light = fill.lerp_to_gamma(C::WHITE.gamma_multiply(f32::from(fill.a()) / 255.), 0.32);
+    let dark = fill.lerp_to_gamma(C::from_black_alpha(fill.a()), 0.42);
     let (top, bottom) = if is_sunken {
-        (shade, light)
+        (dark, light)
     } else {
-        (light, shade)
+        (light, dark)
     };
-    let bar = |a: egui::Pos2, b: egui::Pos2, color| {
-        Shape::rect_filled(Rect::from_two_pos(a, b), 0., color)
+    painter.rect_filled(rect, 0., fill);
+    let edge = |a: egui::Pos2, b: egui::Pos2, color| {
+        painter.rect_filled(Rect::from_two_pos(a, b), 0., color);
     };
     let (min, max) = (rect.min, rect.max);
-    vec![
-        Shape::rect_filled(rect, 0., fill),
-        bar(min, pos2(max.x, min.y + size), top),
-        bar(pos2(min.x, min.y + size), pos2(min.x + size, max.y), top),
-        bar(pos2(min.x + size, max.y - size), max, bottom),
-        bar(
-            pos2(max.x - size, min.y + size),
-            pos2(max.x, max.y - size),
-            bottom,
-        ),
-    ]
+    edge(pos2(min.x, max.y - 2.), max, bottom);
+    edge(pos2(max.x - 2., min.y), max, bottom);
+    edge(min, pos2(max.x - 2., min.y + 2.), top);
+    edge(min, pos2(min.x + 2., max.y - 2.), top);
 }
 
-/// A cube of `material` seen from the front, with a black outline.
-fn cube(b: Brush, rect: Rect, material: Material, tint: Color32) {
-    b.painter.rect_filled(rect, 0., EDGE);
-    let inside = rect.shrink(2.);
-    materials::cover(b.painter, inside, material, tint);
-    b.painter
-        .extend(bevel(inside, Color32::TRANSPARENT, 2., false));
+/// Stone, lighter by day.
+fn stone(p: Palette) -> C {
+    if p.is_dark() { IRON } else { SILVER }
 }
 
-/// The place where one thing fits.
-fn slot(b: Brush, rect: Rect, touch: Touch) {
-    let stone = if b.p.is_dark() {
-        Color32::from_rgb(66, 60, 58)
-    } else {
-        Color32::from_rgb(158, 150, 142)
-    };
-    b.painter.extend(bevel(rect, stone, 2., true));
-    if touch != Touch::Rest {
-        b.painter
-            .rect_filled(rect.shrink(2.), 0., Color32::from_white_alpha(38));
-    }
-    if touch == Touch::On {
-        let line = Stroke::new(3., Color32::WHITE);
-        b.painter
-            .rect_stroke(rect.expand(1.), 0., line, StrokeKind::Outside);
-        let line = Stroke::new(1., EDGE);
-        b.painter
-            .rect_stroke(rect.expand(4.), 0., line, StrokeKind::Outside);
+/// The chosen thing in a list of the theme.
+fn chosen(p: Palette) -> C {
+    if p.is_dark() { GREEN } else { p.selection }
+}
+
+/// The settings and the menus have dark ink, even when the editor has light letters.
+pub fn settings_visuals(v: &mut egui::Visuals) {
+    v.override_text_color = Some(INK);
+    v.dark_mode = false;
+    v.weak_text_color = Some(C::from_gray(66));
+    v.extreme_bg_color = C::from_gray(220);
+    v.text_cursor.stroke.color = INK;
+    v.hyperlink_color = C::from_rgb(28, 71, 125);
+    v.selection.stroke.color = INK;
+    v.selection.bg_fill = C::from_rgb(143, 189, 129);
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.open,
+    ] {
+        w.bg_fill = SILVER;
+        w.weak_bg_fill = C::from_gray(217);
+        w.fg_stroke.color = INK;
+        w.bg_stroke.color = IRON;
     }
 }
 
-fn sky(p: Palette) -> [Color32; 2] {
-    if p.is_dark() {
-        [Color32::from_rgb(16, 20, 46), Color32::from_rgb(44, 48, 92)]
-    } else {
-        [
-            Color32::from_rgb(108, 178, 246),
-            Color32::from_rgb(178, 220, 255),
-        ]
-    }
+/// A piece of the sheet: where it starts and its size, in pixels.
+type Piece = [f32; 4];
+const SHEET: Vec2 = vec2(632., 587.);
+const WEST: Piece = [1., 1., 112., 563.];
+const EAST: Piece = [116., 1., 92., 585.];
+const WALL: Piece = [211., 1., 218., 270.];
+const OAK: Piece = [211., 274., 367., 42.];
+const FLOOR: Piece = [211., 319., 420., 77.];
+
+fn sheet(ctx: &Context) -> egui::TextureId {
+    let id = egui::Id::new("blocks_room");
+    let kept = ctx.data(|d| d.get_temp::<TextureHandle>(id));
+    let texture = kept.unwrap_or_else(|| {
+        let image = image::load_from_memory(include_bytes!("../../../data/blocks.png"))
+            .expect("blocks.png")
+            .into_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let pixels = ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let made = ctx.load_texture("blocks_room", pixels, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    });
+    texture.id()
 }
 
-/// Clouds by day and stars by night, always in the same places.
-fn above(b: Brush, rect: Rect, cell: f32) {
-    let [top, bottom] = sky(b.p);
-    materials::blend(b.painter, rect, [top, top, bottom, bottom]);
-    let painter = b
-        .painter
-        .with_clip_rect(rect.intersect(b.painter.clip_rect()));
-    let square = |x: f32, y: f32, w: f32, h: f32, color| {
-        let min = rect.min + vec2(x, y) * cell;
-        painter.rect_filled(Rect::from_min_size(min, vec2(w, h) * cell), 0., color);
-    };
-    let across = rect.width() / cell;
-    let down = rect.height() / cell;
-    if b.p.is_dark() {
-        let mut state = 0x51_u32;
-        for _ in 0..(across * down / 90.) as usize {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let x = (state >> 16) as f32 / 65536. * across;
-            let y = (state & 0xFFFF) as f32 / 65536. * down * 0.85;
-            let white = Color32::from_white_alpha(70 + (state >> 24) as u8 / 2);
-            square(x.floor(), y.floor(), 1., 1., white);
+/// `mirror` turns the piece over, across or down, so that two in a row meet.
+fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2]) -> Shape {
+    let (mut min, mut max) = (vec2(x, y) / SHEET, vec2(x + w, y + h) / SHEET);
+    if mirror[0] {
+        std::mem::swap(&mut min.x, &mut max.x);
+    }
+    if mirror[1] {
+        std::mem::swap(&mut min.y, &mut max.y);
+    }
+    let uv = Rect::from_min_max(min.to_pos2(), max.to_pos2());
+    Shape::image(sheet(ctx), r, uv, C::WHITE)
+}
+
+/// A piece repeated over `r` in tiles of about `size`, each one the mirror of the one before.
+fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2) -> Shape {
+    let count = |space: f32, one: f32| (space / one).round().max(1.) as usize;
+    let (across, down) = (count(r.width(), size.x), count(r.height(), size.y));
+    let step = r.size() / vec2(across as f32, down as f32);
+    let mut tiles = Vec::with_capacity(across * down);
+    for y in 0..down {
+        for x in 0..across {
+            let min = r.min + vec2(x as f32, y as f32) * step;
+            let mirror = [x % 2 == 1, y % 2 == 1];
+            tiles.push(piece(ctx, Rect::from_min_size(min, step), part, mirror));
         }
-        return;
     }
-    let white = Color32::from_white_alpha(150);
-    let mut x = 6.;
-    let mut i = 0_usize;
-    while x < across {
-        let y = [2., 7., 4., 9., 3.][i % 5] * down / 16.;
-        let wide = [16., 10., 22., 12.][i % 4];
-        square(x, y.floor(), wide, 2., white);
-        square(x + 3., y.floor() - 2., wide - 7., 2., white);
-        square(x + 5., y.floor() + 2., wide - 4., 1., white);
-        x += wide + [18., 34., 12., 26., 40.][i % 5];
-        i += 1;
+    Shape::Vec(tiles)
+}
+
+/// A plank, lighter by day.
+pub fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
+    let oak = piece(ctx, r, OAK, [false; 2]);
+    if is_dark {
+        return oak;
+    }
+    let day = C::from_rgba_unmultiplied(255, 218, 158, 191);
+    Shape::Vec(vec![oak, Shape::rect_filled(r, 0., day)])
+}
+
+pub fn floor(p: &Painter, r: Rect) {
+    p.add(tiled(p.ctx(), r, FLOOR, vec2(440., r.height())));
+}
+
+/// A window of the room, on one of the sides.
+pub fn outside(p: &Painter, r: Rect, is_right: bool) {
+    let part = if is_right { EAST } else { WEST };
+    p.add(piece(p.ctx(), r, part, [false; 2]));
+}
+
+/// The binding of a book around the page, with corners that do not stretch.
+pub fn binding(p: &Painter, r: Rect) {
+    p.rect_stroke(r, 0., (6., C::from_rgb(103, 63, 40)), StrokeKind::Inside);
+    p.rect_stroke(
+        r.shrink(6.),
+        0.,
+        (1., C::from_rgb(180, 140, 93)),
+        StrokeKind::Inside,
+    );
+    for at in [
+        r.left_top(),
+        r.right_top(),
+        r.left_bottom(),
+        r.right_bottom(),
+    ] {
+        let corner = Rect::from_center_size(at, vec2(19., 19.)).intersect(r);
+        p.rect_filled(corner, 0., C::from_rgb(132, 91, 52));
+        p.rect_filled(corner.shrink(2.), 0., C::from_rgb(218, 170, 89));
+    }
+}
+
+pub fn frame(p: &Painter, r: Rect) {
+    let outer = r.expand(2.);
+    p.rect_stroke(outer, 0., (1., INK), StrokeKind::Inside);
+    p.rect_stroke(r, 0., (3., IRON), StrokeKind::Middle);
+    p.rect_stroke(r.shrink(2.), 0., (1., INK), StrokeKind::Inside);
+    p.hline(r.x_range(), r.top() - 1., (1., SILVER));
+    p.vline(r.left() - 1., r.y_range(), (1., SILVER));
+    for at in [
+        r.left_top(),
+        r.right_top(),
+        r.left_bottom(),
+        r.right_bottom(),
+    ] {
+        let corner = Rect::from_center_size(at, vec2(6., 6.));
+        p.rect_filled(corner, 0., IRON);
+        p.rect_filled(corner.shrink(1.), 0., SILVER);
+        p.rect_filled(corner.shrink(2.), 0., INK);
     }
 }
 
@@ -164,231 +225,375 @@ impl Skin for Blocks {
     fn button_radius(&self, _: u8) -> u8 {
         0
     }
-    fn window(&self, b: Brush, rect: Rect) {
-        let stone = at_night(b.p, Color32::from_rgb(150, 146, 142));
-        materials::cover(b.painter, rect, Material::Stone, stone);
-    }
     fn scene(&self, b: Brush, rect: Rect) {
-        above(b, rect, 6.);
-        let cell = 48.;
-        // The sun, or the moon.
-        let round = Rect::from_min_size(rect.right_top() + vec2(-190., 60.), Vec2::splat(72.));
-        let (disc, halo) = if b.p.is_dark() {
-            (Color32::from_rgb(226, 230, 240), 20)
-        } else {
-            (Color32::from_rgb(255, 236, 130), 70)
-        };
-        b.painter
-            .rect_filled(round.expand(12.), 0., Color32::from_white_alpha(halo));
-        b.painter.rect_filled(round, 0., disc);
-        const HEIGHTS: [usize; 18] = [2, 2, 3, 3, 2, 1, 1, 2, 2, 1, 1, 1, 2, 3, 4, 3, 3, 2];
-        let columns = (rect.width() / cell).ceil() as usize;
-        for i in 0..columns {
-            let height = HEIGHTS[i % HEIGHTS.len()];
-            let top = rect.bottom() - height as f32 * cell;
-            let left = rect.left() + i as f32 * cell;
-            let earth = Rect::from_min_max(pos2(left, top), pos2(left + cell, rect.bottom()));
-            materials::cover(b.painter, earth, Material::Dirt, at_night(b.p, EARTH));
-            if height > 2 {
-                let stone = earth.with_min_y(top + 2. * cell);
-                let grey = at_night(b.p, Color32::from_rgb(150, 146, 142));
-                materials::cover(b.painter, stone, Material::Stone, grey);
-            }
-            materials::grass(b.painter, earth.x_range(), top, at_night(b.p, GRASS));
-            // A tree here and there.
-            if i % 7 == 3 && height < 4 {
-                let trunk =
-                    Rect::from_min_size(pos2(left + 18., top - 1.6 * cell), vec2(15., 1.6 * cell));
-                materials::cover(b.painter, trunk, Material::Planks, at_night(b.p, WOOD));
-                let leaves = at_night(b.p, Color32::from_rgb(74, 140, 52));
-                for (x, y, w, h) in [(-0.8, -2.6, 2.6, 1.2), (-0.3, -3.3, 1.6, 0.8)] {
-                    let min = pos2(left + x * cell, top + y * cell);
-                    let place = Rect::from_min_size(min, vec2(w, h) * cell);
-                    materials::cover(b.painter, place, Material::Dirt, leaves);
-                }
-            }
-        }
+        let (wall, ground) = rect.split_top_bottom_at_y(rect.bottom() - 70.);
+        let shape = self.pane_fill(b.painter.ctx(), wall, 0.into(), b.p.panel.to_opaque(), true);
+        b.painter.add(shape);
+        let beams = wall.with_max_y(wall.top() + 44.);
+        self.bar(b, beams, Bar::Top);
+        floor(b.painter, ground);
+        let edge = (3., INK);
+        b.painter.hline(rect.x_range(), beams.bottom(), edge);
+        b.painter.hline(rect.x_range(), ground.top(), edge);
     }
+    /// The ceiling goes on behind a second line of menus.
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
-        match bar {
-            Bar::Top => {
-                let ground = rect.with_min_y(rect.bottom() - 4. * PIXEL);
-                above(b, rect.with_max_y(ground.top()), 3.);
-                materials::cover(b.painter, ground, Material::Dirt, at_night(b.p, EARTH));
-                materials::grass(
-                    b.painter,
-                    rect.x_range(),
-                    ground.top(),
-                    at_night(b.p, GRASS),
-                );
-            }
-            Bar::Left => {
-                materials::cover(b.painter, rect, Material::Dirt, at_night(b.p, EARTH));
-                let edge = rect.with_min_x(rect.right() - 2.);
-                b.painter.rect_filled(edge, 0., EDGE);
-            }
-            Bar::Status => {
-                materials::cover(b.painter, rect, Material::Planks, at_night(b.p, WOOD));
-                let edge = rect.with_max_y(rect.top() + 2.);
-                b.painter.rect_filled(edge, 0., EDGE);
-            }
+        if bar == Bar::Top {
+            b.painter
+                .add(tiled(b.painter.ctx(), rect, OAK, vec2(370., 44.)));
         }
     }
-    fn status_ink(&self, _: Palette) -> Color32 {
-        Color32::from_rgb(255, 244, 218)
+    fn status_ink(&self, p: Palette) -> C {
+        p.fg
     }
     fn head(&self, b: Brush, rect: Rect) {
-        let stone = b.p.panel.lerp_to_gamma(b.p.fg, 0.14);
-        materials::cover(b.painter, rect, Material::Stone, stone);
+        b.painter.add(wood(b.painter.ctx(), rect, b.p.is_dark()));
         b.painter
-            .extend(bevel(rect, Color32::TRANSPARENT, 2., false));
+            .rect_stroke(rect, 0., (2., IRON), StrokeKind::Inside);
     }
-    fn pane_line(&self, _: Palette) -> Stroke {
-        Stroke::new(3., EDGE)
+    /// The tool windows are of stone, and the text is over the plain colour of the theme.
+    fn pane_fill(
+        &self,
+        ctx: &Context,
+        rect: Rect,
+        corners: egui::CornerRadius,
+        fill: C,
+        is_tool: bool,
+    ) -> Shape {
+        if !is_tool || fill.a() < 255 {
+            return Shape::rect_filled(rect, corners, fill);
+        }
+        let veil = fill.gamma_multiply(if fill.r() > 128 { 0.84 } else { 0.22 });
+        let wall = tiled(ctx, rect, WALL, vec2(rect.width(), 268.));
+        Shape::Vec(vec![wall, Shape::rect_filled(rect, 0., veil)])
+    }
+    fn pane(&self, b: Brush, rect: Rect, _: f32) {
+        frame(b.painter, rect);
     }
     fn button(&self, b: Brush, rect: Rect, kind: ButtonKind, touch: Touch, _: f32) {
-        let mut stone = match kind {
-            ButtonKind::Primary => at_night(b.p, Color32::from_rgb(126, 205, 76)),
-            _ => at_night(b.p, Color32::from_rgb(200, 196, 190)),
+        let base = match kind {
+            ButtonKind::Primary => GREEN,
+            _ if touch == Touch::On => b.p.selection,
+            _ => stone(b.p),
         };
-        if touch == Touch::Hover {
-            stone = stone.lerp_to_gamma(Color32::WHITE, 0.16);
-        }
-        cube(b, rect, Material::Stone, stone);
-        if touch != Touch::Rest {
-            let line = Stroke::new(2., Color32::WHITE);
-            b.painter.rect_stroke(rect, 0., line, StrokeKind::Inside);
-        }
+        let light = if touch == Touch::Hover { 0.14 } else { 0. };
+        let fill = base.lerp_to_gamma(C::WHITE, light).to_opaque();
+        bevel(b.painter, rect, fill, touch == Touch::On);
     }
-    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
+    fn button_text(&self, p: Palette, kind: ButtonKind) -> C {
         match kind {
+            ButtonKind::Primary => C::WHITE,
+            ButtonKind::Secondary => p.fg,
             ButtonKind::Icon => p.soft,
-            _ if p.is_dark() => Color32::WHITE,
-            _ => Color32::from_rgb(28, 23, 20),
         }
     }
     fn tool(&self, b: Brush, rect: Rect, touch: Touch) {
-        if touch != Touch::Rest {
-            slot(b, rect.shrink(2.), touch);
-        }
+        let fill = match touch {
+            Touch::On => GREEN,
+            Touch::Hover => C::from_gray(125),
+            Touch::Rest => C::from_gray(70),
+        };
+        bevel(b.painter, rect, fill, false);
     }
-    fn side_tool(&self, b: Brush, rect: Rect, touch: Touch) {
-        slot(b, rect.shrink(1.), touch);
+    fn tool_ink(&self, _: Palette, _: &str, _: Touch) -> C {
+        C::WHITE
+    }
+    fn name(&self, b: Brush, rect: Rect, touch: Touch) {
+        let is_lit = touch != Touch::Rest;
+        let fill = if is_lit { b.p.raised } else { b.p.panel };
+        bevel(b.painter, rect, fill.to_opaque(), false);
+    }
+    fn nav(&self, b: Brush, rect: Rect, touch: Touch) {
+        let fill = match touch {
+            Touch::On => GREEN,
+            Touch::Hover => C::from_gray(224),
+            Touch::Rest => SILVER,
+        };
+        bevel(b.painter, rect, fill, false);
+    }
+    fn nav_ink(&self, _: Palette, is_on: bool) -> C {
+        if is_on { C::WHITE } else { INK }
     }
     fn track(&self, b: Brush, rect: Rect) {
-        b.painter.rect_filled(rect, 0., EDGE);
-        let stone = at_night(b.p, Color32::from_rgb(120, 116, 110));
-        materials::cover(b.painter, rect.shrink(2.), Material::Stone, stone);
+        let fill = if b.p.is_dark() { b.p.bg } else { b.p.raised };
+        bevel(b.painter, rect, fill.to_opaque(), true);
     }
     fn knob(&self, b: Brush, rect: Rect) {
-        cube(
-            b,
-            rect,
-            Material::Planks,
-            at_night(b.p, WOOD.lerp_to_gamma(Color32::WHITE, 0.3)),
-        );
+        bevel(b.painter, rect, GREEN, false);
+    }
+    fn track_ink(&self, p: Palette, is_on: bool, is_hovered: bool) -> C {
+        match (is_on, is_hovered) {
+            (true, _) => C::WHITE,
+            (_, true) => p.fg,
+            _ => p.soft,
+        }
     }
     fn field(&self, b: Brush, rect: Rect, is_hovered: bool) {
-        let line = if is_hovered { Color32::WHITE } else { EDGE };
-        b.painter
-            .rect(rect, 0., b.p.bg, Stroke::new(2., line), StrokeKind::Inside);
+        let fill = if is_hovered { b.p.raised } else { b.p.bg };
+        bevel(b.painter, rect, fill.to_opaque(), true);
     }
-    fn track_ink(&self, p: Palette, is_on: bool) -> Color32 {
-        self.status_ink(p)
-            .gamma_multiply(if is_on { 1. } else { 0.7 })
+    fn field_ink(&self, p: Palette) -> C {
+        p.soft
     }
     fn switch_size(&self) -> Vec2 {
-        vec2(40., 20.)
+        vec2(34., 18.)
     }
+    /// It jumps from one side to the other: there is no half of a pixel.
     fn switch(&self, b: Brush, rect: Rect, on: f32) {
-        let off = at_night(b.p, Color32::from_rgb(110, 104, 98));
-        let groove = off.lerp_to_gamma(at_night(b.p, GRASS), on);
-        b.painter.rect_filled(rect, 0., EDGE);
-        b.painter.extend(bevel(rect.shrink(2.), groove, 2., true));
-        let left = egui::lerp(rect.left()..=rect.right() - rect.height(), on);
-        let block = Rect::from_min_size(pos2(left, rect.top()), Vec2::splat(rect.height()));
-        cube(b, block, Material::Stone, Color32::from_rgb(196, 192, 186));
+        let is_on = on > 0.5;
+        let (groove, block) = if is_on {
+            (GREEN, C::from_rgb(93, 211, 70))
+        } else {
+            (IRON, SILVER)
+        };
+        bevel(b.painter, rect.shrink2(vec2(0., 1.)), groove, true);
+        let center = super::graphic::knob_center(rect, on.round());
+        let place = Rect::from_center_size(center, Vec2::splat(rect.height()));
+        bevel(b.painter, place, block, false);
     }
-    fn row(&self, b: Brush, rect: Rect) {
-        b.painter.rect_filled(rect, 0., b.p.selection);
-        let line = Stroke::new(2., Color32::from_white_alpha(200));
-        b.painter.rect_stroke(rect, 0., line, StrokeKind::Inside);
+    fn slider(&self, b: Brush, track: Rect, x: f32, is_lit: bool) {
+        let groove = Rect::from_center_size(track.center(), vec2(track.width(), 8.));
+        bevel(b.painter, groove, IRON, true);
+        if x > groove.left() + 2. {
+            let full = groove.shrink(2.).with_max_x(x);
+            b.painter.rect_filled(full, 0., GREEN);
+        }
+        let knob = Rect::from_center_size(pos2(x, track.center().y), vec2(14., 20.));
+        let fill = if is_lit { C::WHITE } else { SILVER };
+        bevel(b.painter, knob, fill, false);
+    }
+    /// Every row of a menu is a piece of stone.
+    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+        let fill = if is_lit { GREEN } else { IRON };
+        bevel(b.painter, rect, fill, false);
+    }
+    fn row_ink(&self, _: Palette, _: bool) -> C {
+        C::WHITE
     }
     fn tree_row(&self, b: Brush, rect: Rect) {
-        self.row(b, rect.shrink2(vec2(4., 0.)));
+        bevel(
+            b.painter,
+            rect.shrink2(vec2(6., 0.)),
+            chosen(b.p).to_opaque(),
+            false,
+        );
     }
-    fn tab_track(&self, _: &egui::Context, rect: Rect, _: Palette) -> Shape {
-        Shape::hline(rect.x_range(), rect.bottom() - 1., (2., EDGE))
+    fn tab_track(&self, ctx: &Context, rect: Rect, p: Palette) -> Shape {
+        wood(ctx, rect, p.is_dark())
     }
-    /// A sign: the open one is lighter and has grass on top.
-    fn tab(&self, _: &egui::Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
-        let sign = rect.shrink2(vec2(1., 0.)).with_min_y(rect.top() + 5.);
-        let fill = match touch {
-            Touch::Rest => return Shape::Noop,
-            Touch::Hover => p.panel,
-            Touch::On => p.surface.lerp_to_gamma(p.fg, 0.06),
+    /// A plank, and the open one is lit from above.
+    fn tab(&self, ctx: &Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
+        let r = rect
+            .shrink2(vec2(0., (rect.height() * 0.12).round()))
+            .shrink(1.);
+        let veil = if touch == Touch::Rest {
+            C::from_black_alpha(48)
+        } else {
+            C::from_white_alpha(26)
         };
-        let mut shapes = vec![Shape::rect_filled(sign, 0., EDGE)];
-        shapes.extend(bevel(sign.shrink(2.), fill.to_opaque(), 2., false));
-        if touch == Touch::On {
-            let grass = at_night(p, GRASS);
-            let mut x = sign.left() + 2.;
-            let mut i = 0;
-            while x < sign.right() - 2. {
-                let blade = [6., 9., 6., 3., 6., 9., 3.][i % 7];
-                let wide = PIXEL.min(sign.right() - 2. - x);
-                let place = Rect::from_min_size(pos2(x, sign.top() + 2.), vec2(wide, blade));
-                shapes.push(Shape::rect_filled(place, 0., grass));
-                x += PIXEL;
-                i += 1;
-            }
-        }
-        Shape::Vec(shapes)
-    }
-    fn tab_height(&self) -> f32 {
-        42.
+        let edge = if touch == Touch::On {
+            p.fg
+        } else {
+            C::from_white_alpha(45)
+        };
+        Shape::Vec(vec![
+            wood(ctx, r, p.is_dark()),
+            Shape::rect_filled(r, 0., veil),
+            Shape::rect_stroke(r, 0., (1., INK), StrokeKind::Inside),
+            Shape::rect_filled(r.shrink(1.).with_max_y(r.top() + 3.), 0., edge),
+        ])
     }
     fn window_button(&self, b: Brush, slot: Rect, index: usize, lit: f32, seen: f32) {
-        const COLORS: [(u8, u8, u8); 4] =
-            [(74, 122, 222), (232, 178, 50), (92, 171, 55), (216, 70, 47)];
-        let (r, g, blue) = COLORS[index];
-        let color = Color32::from_rgb(r, g, blue).lerp_to_gamma(Color32::WHITE, lit * 0.3);
-        let place = Rect::from_center_size(slot.center(), Vec2::splat(24.));
-        b.painter.rect_filled(place, 0., EDGE.gamma_multiply(seen));
-        let inside = place.shrink(2.);
-        for shape in bevel(inside, color, 2., false) {
-            let mut shape = shape;
-            if let Shape::Rect(rect) = &mut shape {
-                rect.fill = rect.fill.gamma_multiply(seen);
-            }
-            b.painter.add(shape);
-        }
+        let over = if index == 3 {
+            b.p.error
+        } else {
+            C::from_gray(150)
+        };
+        let side = slot.size().min(vec2(32., 32.)) - vec2(2., 2.);
+        let place = Rect::from_center_size(slot.center(), side);
+        let fill = stone(b.p).lerp_to_gamma(over, lit).gamma_multiply(seen);
+        bevel(b.painter, place, fill, false);
     }
-    fn window_ink(&self, _: Palette, _: usize, _: f32) -> Color32 {
-        EDGE
+    fn window_ink(&self, p: Palette, _: usize, _: f32) -> C {
+        p.fg
     }
-    fn visuals(&self, style: &mut egui::Style, _: Palette) {
+    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        egui::Frame::popup(style)
+            .inner_margin(12)
+            .fill(p.panel.to_opaque())
+            .stroke((3., IRON))
+            .shadow(style.visuals.window_shadow)
+    }
+    fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
+        egui::Frame::menu(style)
+            .fill(SILVER)
+            .stroke((2., INK))
+            .corner_radius(0)
+            .inner_margin(6)
+    }
+    fn visuals(&self, style: &mut egui::Style, p: Palette) {
+        style.spacing.menu_margin = egui::Margin::same(4);
+        style.spacing.button_padding = vec2(6., 3.);
         let v = &mut style.visuals;
-        v.window_stroke = Stroke::new(3., EDGE);
+        v.window_corner_radius = 0.into();
+        v.menu_corner_radius = 0.into();
+        v.window_stroke = Stroke::new(2., IRON);
         v.window_shadow = egui::Shadow {
-            offset: [6, 6],
+            offset: [3, 4],
             blur: 0,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
+            spread: 1,
+            color: C::from_black_alpha(150),
         };
         v.popup_shadow = v.window_shadow;
+        v.widgets.hovered.weak_bg_fill = chosen(p);
+    }
+}
+
+/// A heart, or a leg, has two halves, and each problem takes one. The counts go on after the
+/// row is empty.
+fn halves(count: usize, index: usize) -> usize {
+    20usize
+        .saturating_sub(count)
+        .saturating_sub(2 * index)
+        .min(2)
+}
+
+// A pixel of the drawing takes two points in the usual size of the bar.
+const HEART: [&str; 8] = [
+    ".##..##.", "#hh##rr#", "#whrrrr#", "#rrrrrd#", ".#rrrd#.", "..#rd#..", "...##...", "........",
+];
+const FOOD: [&str; 8] = [
+    ".####...", "#yyoo#..", "#yoob#..", "#oobb#..", ".###bs#.", "....#ww#", ".....#s#", "......#.",
+];
+
+fn sprite(food: bool, remaining: usize) -> ColorImage {
+    let mut img = ColorImage::filled([8, 8], C::TRANSPARENT);
+    for (y, row) in (if food { FOOD } else { HEART }).iter().enumerate() {
+        for (x, ch) in row.chars().enumerate() {
+            img[(x, y)] = match ch {
+                '.' => C::TRANSPARENT,
+                '#' => C::from_rgb(25, 12, 12),
+                _ if remaining == 0 || remaining == 1 && (x >= 4) != food => {
+                    C::from_rgb(62, 40, 36)
+                }
+                'w' => C::from_rgb(255, 246, 213),
+                's' => C::from_rgb(194, 170, 139),
+                'y' => C::from_rgb(204, 156, 105),
+                'o' => C::from_rgb(156, 89, 60),
+                'b' => C::from_rgb(99, 51, 39),
+                'h' => C::from_rgb(255, 102, 94),
+                'r' => C::from_rgb(237, 39, 45),
+                _ => C::from_rgb(164, 14, 34),
+            };
+        }
+    }
+    img
+}
+
+fn experience(lines: usize) -> (usize, f32) {
+    (lines / 100, (lines % 100) as f32 / 100.)
+}
+
+#[test]
+fn experience_resets_at_each_hundred() {
+    assert_eq!(experience(0), (0, 0.));
+    assert_eq!(experience(99), (0, 0.99));
+    assert_eq!(experience(100), (1, 0.));
+    assert_eq!(experience(235), (2, 0.35));
+}
+
+pub fn gauges(p: &Painter, r: Rect, warnings: usize, errors: usize, lines: usize) {
+    let (level, progress) = experience(lines);
+    let k = r.width() / 362.;
+    let area = |x: f32, y: f32, w: f32, h: f32| {
+        Rect::from_min_size(r.min + vec2(x, y) * k, vec2(w, h) * k)
+    };
+    let ctx = p.ctx();
+    for (food, count) in [(false, errors), (true, warnings)] {
+        for i in 0..10 {
+            let remaining = halves(count, i);
+            let id = egui::Id::new(("gauge", food, remaining));
+            let tex = ctx
+                .data(|d| d.get_temp::<TextureHandle>(id))
+                .unwrap_or_else(|| {
+                    let tex = ctx.load_texture(
+                        "gauge",
+                        sprite(food, remaining),
+                        egui::TextureOptions::NEAREST,
+                    );
+                    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+                    tex
+                });
+            let x = if food {
+                346. - i as f32 * 16.
+            } else {
+                i as f32 * 16.
+            };
+            p.image(
+                tex.id(),
+                area(x, 1., 16., 16.),
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                C::WHITE,
+            );
+        }
+    }
+    p.rect_filled(area(0., 20., 362., 10.), 0., INK);
+    for i in 0..18 {
+        let x = 2. + 20. * i as f32;
+        p.rect_filled(area(x, 22., 18., 6.), 0., C::from_rgb(42, 58, 36));
+        let width = 18. * (progress * 18. - i as f32).clamp(0., 1.);
+        if width > 0. {
+            p.rect_filled(area(x, 22., width, 6.), 0., GREEN);
+            p.rect_filled(area(x, 22., width, 3.), 0., C::from_rgb(166, 231, 70));
+        }
+    }
+    let font = crate::ui::fonts::strong(ctx, (if level > 999 { 11. } else { 16. }) * k);
+    let at = area(160., 1., 42., 17.).center();
+    for (offset, color) in [(1.5, C::BLACK), (0., C::from_rgb(182, 241, 86))] {
+        p.text(
+            at + vec2(offset, offset),
+            egui::Align2::CENTER_CENTER,
+            level,
+            font.clone(),
+            color,
+        );
     }
 }
 
 #[test]
-fn text_reads_over_the_materials() {
-    for name in LOOK.themes {
-        let p = crate::theme::find(name).unwrap();
-        let wood = at_night(p, WOOD);
-        assert_eq!(contrast(wood), Color32::WHITE);
-        let [top, bottom] = sky(p);
-        for color in [top, bottom] {
-            assert_eq!(contrast(color) == Color32::WHITE, p.is_dark(), "{name}");
+fn half_sprites_keep_the_outline_and_fill_only_one_side() {
+    for food in [false, true] {
+        let (empty, half, full) = (sprite(food, 0), sprite(food, 1), sprite(food, 2));
+        assert_ne!(half.pixels, empty.pixels);
+        assert_ne!(half.pixels, full.pixels);
+        for y in 0..8 {
+            for x in 0..8 {
+                let expected = if (x < 4) ^ food { &full } else { &empty };
+                assert_eq!(half[(x, y)], expected[(x, y)]);
+            }
         }
+    }
+}
+
+#[test]
+fn each_diagnostic_costs_one_half() {
+    for count in 0..=25 {
+        let left: usize = (0..10).map(|i| halves(count, i)).sum();
+        assert_eq!(left, 20usize.saturating_sub(count));
+        assert!((0..10).all(|i| halves(count, i) <= 2));
+    }
+    assert_eq!(halves(1, 9), 1);
+    assert_eq!(halves(19, 0), 1);
+}
+
+#[test]
+fn the_pieces_are_inside_the_sheet() {
+    let sheet = image::load_from_memory(include_bytes!("../../../data/blocks.png")).unwrap();
+    assert_eq!(
+        (sheet.width() as f32, sheet.height() as f32),
+        (SHEET.x, SHEET.y)
+    );
+    for [x, y, w, h] in [WEST, EAST, WALL, OAK, FLOOR] {
+        assert!(x >= 1. && y >= 1. && x + w < SHEET.x && y + h < SHEET.y);
     }
 }

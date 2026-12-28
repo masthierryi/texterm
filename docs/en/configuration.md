@@ -120,8 +120,9 @@ with a dark and a light theme made for it, and remembers its own options.
 | Modern | Neutral gray and thin rules; color is left for what has a meaning |
 | Orchard | Glass, soft surfaces and space |
 | Studio | A drafting table: straight corners and compact |
-| Blocks | Pixel letters and blocks with relief |
+| Blocks | A room of oak and stone, with the tools in an inventory, a heart for each two errors and the lines you wrote as experience |
 | Doll | A toy box: pink, round and shiny |
+| Code | The arrangement of the usual code editors: curved tabs, compact menus, the project in the middle of the bar |
 | TUI | A terminal, like Neovim and zathura |
 
 To make another, **Settings > Appearance** exports a guide (`STYLE_SPEC.md`) with every option and a
@@ -132,6 +133,9 @@ base_style = "modern_gui"
 corner_radius = 4
 icons_dir = "my-style/icons"   # SVG; what is missing comes from the program
 ```
+
+To make one from a screenshot, by hand or with an AI assistant, there is
+[a guide of its own](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md).
 
 ## Panels
 

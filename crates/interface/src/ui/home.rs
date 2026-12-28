@@ -597,9 +597,8 @@ impl Home {
                 self.place = place.into();
             }
             if super::shell::icon_button(ui, c, "folder", tr("Select folder"), false).clicked()
-                && let Some(folder) = crate::desktop::file_dialog()
-                    .set_directory(&self.place)
-                    .pick_folder()
+                && let Some(dialog) = crate::desktop::file_dialog()
+                && let Some(folder) = dialog.set_directory(&self.place).pick_folder()
             {
                 self.place = folder;
                 self.name = self.free_name();

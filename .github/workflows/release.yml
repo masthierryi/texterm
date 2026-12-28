@@ -23,8 +23,8 @@ jobs:
         include:
           - { system: windows-x64, runner: windows-latest, program: texterm.exe, library: pdfium.dll }
           - { system: linux-x64, runner: ubuntu-24.04, program: texterm, library: libpdfium.so }
-          - { system: macos-arm64, runner: macos-15, program: texterm, library: libpdfium.dylib }
-          - { system: macos-x64, runner: macos-15-intel, program: texterm, library: libpdfium.dylib }
+          - { system: macos-arm64, runner: macos-26, program: texterm, library: libpdfium.dylib }
+          - { system: macos-x64, runner: macos-26-intel, program: texterm, library: libpdfium.dylib }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:

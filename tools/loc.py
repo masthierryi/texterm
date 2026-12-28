@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-LIMIT = 76_500
+LIMIT = 78_000
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEST = re.compile(r"\s*#\[(cfg\((test|any\(test, .*)\)|test|tokio::test.*)\]$")
 

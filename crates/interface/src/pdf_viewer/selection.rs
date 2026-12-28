@@ -562,6 +562,7 @@ impl PdfView {
                     &s.source,
                 ];
                 let width = rows_width(ui, items.iter().map(|s| s.as_str()))
+                    .max(row_width(ui, tr("Shader"), tr("Aged paper")))
                     .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_single))
                     .max(row_width(ui, &s.pdf_mode_menu, &s.pdf_continuous));
                 ui.set_width(width);
@@ -588,6 +589,14 @@ impl PdfView {
                 }
                 if row(ui, &s.invert_colors, "", Some(Some(c.pdf_invert_colors))).clicked() {
                     action = Some(ViewerEvent::Action(PdfAction::Invert));
+                }
+                let paper = if c.pdf_aged_paper {
+                    tr("Aged paper")
+                } else {
+                    tr("Off")
+                };
+                if self.image.is_none() && row(ui, tr("Shader"), paper, None).clicked() {
+                    action = Some(ViewerEvent::Action(PdfAction::Shader));
                 }
                 if let Some((a, b)) = self.selection
                     && row(ui, &s.pdf_copy, "", None).clicked()

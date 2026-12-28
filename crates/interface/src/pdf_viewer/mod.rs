@@ -189,6 +189,7 @@ struct RasterRequest {
 }
 #[cfg(test)]
 mod accuracy;
+mod paper;
 mod selection;
 #[cfg(any(test, feature = "testing"))]
 pub use selection::read_words;
@@ -755,6 +756,7 @@ impl PdfView {
                 p.zoom = (p.zoom * if a == ZoomIn { 1.15 } else { 1. / 1.15 }).clamp(0.05, 10.);
             }
             Invert => c.pdf_invert_colors = !c.pdf_invert_colors,
+            Shader => c.pdf_aged_paper = !c.pdf_aged_paper,
             Recolor => c.pdf_recolor_enabled = !c.pdf_recolor_enabled,
             Mode => {
                 self.motion = 0.;
@@ -1133,7 +1135,18 @@ impl PdfView {
         // The graphical interface has the controls on top, at the height of the tabs of
         // the editor; the terminal has a status line below.
         let has_header = style.has_shell();
-        self.air = if has_header { 16. } else { 0. };
+        // The page with the colours it was made with. In Blocks, on aged paper, it becomes a
+        // book: the table around it is its binding.
+        let is_natural = !invert && colors.is_none();
+        let is_aged = c.pdf_aged_paper && self.image.is_none();
+        let book = style.blocks() && is_aged && is_natural && c.pdf_canvas_match_theme;
+        self.air = if book {
+            9.
+        } else if has_header {
+            16.
+        } else {
+            0.
+        };
         let has_strip = c.show_status_bar && !has_header;
         let below_tabs = bounds.top() > ui.max_rect().top() + 0.5;
         ui.advance_cursor_after_rect(bounds);
@@ -1358,7 +1371,16 @@ impl PdfView {
             }
         }
         let canvas_fill = surface(c, bg);
-        let paper_fill = paper_surface(c, page_bg);
+        let tint = if is_aged && is_natural {
+            Color32::from_rgb(255, 248, 227)
+        } else {
+            INK_TINT
+        };
+        let paper_fill = if tint != INK_TINT {
+            tint
+        } else {
+            paper_surface(c, page_bg)
+        };
         let base = crate::ui::styles::backdrop::pane_base(c);
         let frame = style.pane_frame(c, theme);
         let radius = frame.map_or(0, |f| f.radius as u8);
@@ -1397,7 +1419,12 @@ impl PdfView {
         // A gray desk, lighter in the middle, with the sheets resting on it. Only when
         // the color is the one of the theme and nothing shows through.
         let is_desk = has_header && c.pdf_canvas_match_theme && canvas_fill.a() == 255;
-        if is_desk {
+        let bound =
+            book && is_desk && !continuous && matches!(self.position.fit, Fit::Width | Fit::Page);
+        if bound {
+            painter.rect_filled(area, 0., tint);
+            crate::ui::styles::blocks::binding(&painter, area);
+        } else if is_desk {
             painter.add(desk(area, theme));
             if self.image.is_none() {
                 let shadow = egui::Shadow {
@@ -1432,8 +1459,11 @@ impl PdfView {
                 texture.id(),
                 *rect,
                 Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-                INK_TINT,
+                tint,
             );
+            if is_aged && !bound {
+                paper::edges(&painter, *rect, paper_fill.a());
+            }
             if c.pdf_show_border {
                 painter.rect_stroke(
                     *rect,
@@ -1442,6 +1472,9 @@ impl PdfView {
                     egui::StrokeKind::Inside,
                 );
             }
+        }
+        if bound {
+            paper::edges(&painter, area.shrink(7.), paper_fill.a());
         }
         if !resizing && self.document.is_some() {
             self.select_text(ui, &response, &painter, c);
@@ -1624,7 +1657,12 @@ impl PdfView {
                 cut,
             ));
         }
-        painter.rect_filled(rect, corners, surface(c, theme.panel));
+        if style.blocks() {
+            let plank = crate::ui::styles::blocks::wood(ui.ctx(), rect, theme.is_dark());
+            painter.add(plank);
+        } else {
+            painter.rect_filled(rect, corners, surface(c, theme.panel));
+        }
         let edge = if is_on_top {
             rect.bottom() - 0.5
         } else {
@@ -1660,6 +1698,16 @@ impl PdfView {
             );
         }
         if has_pages && inside.width() > 420. {
+            if inside.width() > 460. {
+                let tip = format!("{} · {}", tr("Shader"), tr("Aged paper"));
+                button(
+                    &mut row,
+                    "book",
+                    &tip,
+                    c.pdf_aged_paper,
+                    action(PdfAction::Shader),
+                );
+            }
             let is_recolored = c.pdf_recolor_enabled;
             button(
                 &mut row,
@@ -1819,6 +1867,10 @@ impl PdfView {
 fn inversion_preserves_alpha_and_recolor_setting() {
     let mut view = PdfView::default();
     let mut config = Config::default();
+    view.action(PdfAction::Shader, &mut config);
+    assert!(config.pdf_aged_paper);
+    view.action(PdfAction::Shader, &mut config);
+    assert!(!config.pdf_aged_paper);
     view.action(PdfAction::Recolor, &mut config);
     view.action(PdfAction::Invert, &mut config);
     assert!(config.pdf_recolor_enabled && config.pdf_invert_colors);

@@ -22,7 +22,8 @@ use std::{
 };
 
 pub mod backdrop;
-mod blocks;
+pub mod blocks;
+mod code;
 mod doll;
 pub mod graphic;
 pub mod materials;
@@ -296,6 +297,13 @@ pub trait UiStyle: Send + Sync {
     fn skin(&self) -> &'static dyn Skin {
         SKINS[0]
     }
+    /// Blocks and Code also arrange the window in another way.
+    fn blocks(&self) -> bool {
+        std::ptr::eq(self.skin().look(), &blocks::LOOK)
+    }
+    fn code(&self) -> bool {
+        std::ptr::eq(self.skin().look(), &code::LOOK)
+    }
     /// The themes made for the style, dark and light, and whether it opens with the
     /// light one.
     fn themes(&self) -> ([&'static str; 2], bool) {
@@ -532,6 +540,23 @@ fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
             .collect()
     });
     &ALL
+}
+
+/// Blocks opens with the menu in sight, and keeps that choice apart.
+pub fn menu_mode(c: &Config) -> &str {
+    if active(c).blocks() {
+        &c.blocks_menu_bar_mode
+    } else {
+        &c.menu_bar_mode
+    }
+}
+
+pub fn set_menu_mode(c: &mut Config, mode: &str) {
+    if active(c).blocks() {
+        c.blocks_menu_bar_mode = mode.into();
+    } else {
+        c.menu_bar_mode = mode.into();
+    }
 }
 
 /// The painter of a name; unknown ones get the usual graphical one.
@@ -929,7 +954,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          name of a built-in style or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
          ## Top-level keys\n\n\
          - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars), \
-         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
+         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, `\"code\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
          - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
          icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
          back to the built-in glyphs.\n\
@@ -939,7 +964,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     let mut template = String::from(
         "# texterm style template. Copy to styles/<name>.toml and edit.\n\
          # Colors come from themes; this file only shapes the interface.\n\n\
-         base_style = \"modern_gui\" # tui | modern_gui | orchard | studio | blocks | doll | skinned\n\
+         base_style = \"modern_gui\" # tui | modern_gui | orchard | studio | blocks | doll | code | skinned\n\
          # icons_dir = \"my-style/icons\"   # explorer.svg, git.svg, ai.svg, settings.svg\n\
          # assets_dir = \"my-style/assets\" # button.png (9-slice)\n\n",
     );
@@ -1096,9 +1121,11 @@ mod tests {
         let styles = scan(root.path());
         assert_eq!(
             styles.iter().map(|s| s.id()).collect::<Vec<_>>(),
-            [TUI, MODERN, "orchard", "studio", "blocks", "doll", "Mine"]
+            [
+                TUI, MODERN, "orchard", "studio", "blocks", "doll", "code", "Mine"
+            ]
         );
-        assert_eq!(styles[6].base, MODERN);
+        assert_eq!(styles[7].base, MODERN);
         let saved = read_file(root.path(), "Mine").unwrap();
         assert_eq!(saved.base_style.as_deref(), Some(MODERN));
         assert_eq!(saved.params["corner_radius"].as_integer(), Some(9));
@@ -1144,7 +1171,7 @@ mod tests {
         assert_eq!(icons(&c), drawn(Set::Stickers));
         (c.theme, c.icon_style) = ("Dracula".into(), "pixels".into());
         go(&mut c, "blocks");
-        assert_eq!(c.theme, "Blocks Day");
+        assert_eq!(c.theme, "Blocks Night");
         assert_eq!(icons(&c), drawn(Set::Pixels));
         go(&mut c, MODERN);
         assert_eq!((c.theme.as_str(), icons(&c)), ("Nord", drawn(Set::Lines)));
@@ -1186,14 +1213,18 @@ mod tests {
                         skin.bar(b, rect, bar);
                     }
                     skin.head(b, rect);
+                    painter.add(skin.pane_fill(&ctx, rect, 8.into(), p.panel, true));
                     skin.pane(b, rect, 8.);
                     skin.track(b, rect);
                     skin.knob(b, rect);
                     skin.field(b, rect, true);
-                    skin.row(b, rect);
+                    skin.row(b, rect, true);
                     skin.tree_row(b, rect);
                     skin.switch(b, rect, 0.5);
+                    skin.slider(b, rect, 80., true);
+                    skin.name(b, rect, Touch::Hover);
                     for touch in [Touch::Rest, Touch::Hover, Touch::On] {
+                        skin.nav(b, rect, touch);
                         skin.tool(b, rect, touch);
                         skin.side_tool(b, rect, touch);
                         for kind in [ButtonKind::Primary, ButtonKind::Secondary] {
@@ -1266,7 +1297,7 @@ fn completion_menu_is_visible_in_local_and_shared_buffers() {
         autocomplete::Completion,
         buffer::{BufferKind, DocumentBuffer},
     };
-    for style in ["tui", "modern_gui", "blocks"] {
+    for style in ["tui", "modern_gui", "blocks", "code"] {
         for shared in [false, true] {
             let ctx = egui::Context::default();
             let c = crate::config::Config {

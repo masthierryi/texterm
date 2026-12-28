@@ -9,7 +9,19 @@ impl Texterm {
     /// Whether the menu appears now: always, while open or under the pointer.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
-            return self.menu_open || self.menu_expanded || self.config.menu_bar_mode == "always";
+            let mode = ui::styles::menu_mode(&self.config);
+            let style = ui::styles::active(&self.config);
+            // Only Blocks shows it with the pointer; in a narrow window it has two lines.
+            let is_narrow = shell::blocks::is_narrow(ctx.content_rect().width(), &self.config);
+            let extra = match self.menu_hover && is_narrow {
+                true => style.row_height(&self.config) + 4.,
+                false => 0.,
+            };
+            let bottom = ui::shell::toolbar_height(&self.config) + extra;
+            self.menu_hover = style.blocks()
+                && mode == "hover"
+                && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= bottom));
+            return self.menu_open || self.menu_expanded || mode == "always" || self.menu_hover;
         }
         let pointer = ctx.input(|input| input.pointer.hover_pos());
         self.menu_hover = self.config.menu_bar_mode == "hover"

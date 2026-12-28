@@ -63,14 +63,18 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The file picker of the system, always over the main window.
-pub fn file_dialog() -> rfd::FileDialog {
+/// The file picker of the system, always over the main window. In the tests there is no
+/// window: to ask for a file is to cancel.
+pub fn file_dialog() -> Option<rfd::FileDialog> {
+    if cfg!(any(test, feature = "testing")) {
+        return None;
+    }
     let dialog = rfd::FileDialog::new();
     #[cfg(windows)]
     if let Some(owner) = DIALOG_OWNER.get() {
-        return dialog.set_parent(&owner);
+        return Some(dialog.set_parent(&owner));
     }
-    dialog
+    Some(dialog)
 }
 
 #[cfg(windows)]
