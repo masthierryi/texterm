@@ -42,6 +42,8 @@ Install over the earlier version. The first opening moves your keys from `secret
 - The switch between Source and Fast always fits in the window, with any language and name of project.
 - The covers of the start page are sharp, and the inner windows never cover the buttons of the window.
 - A block inserted before other text ends on a line of its own.
+- After a change of style, or with very many different letters on the screen, the strip with the formula and the page beside the code no longer show wrong letters.
+- The chosen line of the finder is seen in Blocks.
 - `Enter` joins a session, in the invite field.
 
 ### Faster and smaller

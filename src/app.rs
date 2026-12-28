@@ -221,6 +221,8 @@ pub struct Texterm {
     font: FontFamily,
     ui_font: FontFamily,
     next_fonts: Option<(FontFamily, FontFamily)>,
+    /// How full the image of the letters was at the end of the last frame.
+    letters_filled: f32,
     settings: Option<Config>,
     settings_models: ui::widgets::Models,
     collaboration: crate::ui::collaboration::Collaboration,
@@ -450,6 +452,7 @@ impl Texterm {
             font,
             ui_font,
             next_fonts: None,
+            letters_filled: 0.,
             settings: None,
             settings_models: Default::default(),
             invite_visible: false,
@@ -676,6 +679,7 @@ impl eframe::App for Texterm {
         self.bring_pdf(&ctx);
         self.frame(ui, &ctx);
         self.leave_pdf(&ctx);
+        self.letters_filled = window::letters_filled(&ctx);
     }
 }
 

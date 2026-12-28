@@ -4952,6 +4952,77 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
     }
 }
 
+/// Another style brings other letters: the ones of the drawings kept from before are not
+/// where they were, and the strip showed any others.
+#[test]
+fn no_drawing_keeps_the_letters_of_another_style() {
+    use crate::config::PageView;
+    let text = "\\begin{tabular}{cc}\nAção & mar \\\\\nlua & sol\n\\end{tabular}\n\nFim é \\textbf{aqui}.\n";
+    for (is_fast, page_view) in [(false, PageView::Off), (true, PageView::Beside)] {
+        let (ctx, mut app) = bare_app(Config {
+            inline_preview: is_fast,
+            page_view,
+            live_preview_strip: true,
+            ..Default::default()
+        });
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(25, false);
+        let size = vec2(1300., 800.);
+        for style in ["blocks", "doll", "tui", "modern_gui"] {
+            for _ in 0..3 {
+                draw(&ctx, &mut app, size, vec![]);
+            }
+            let config = Config {
+                ui_style: style.into(),
+                ..app.config.clone()
+            };
+            app.set_config(config, &ctx);
+            draw(&ctx, &mut app, size, vec![]);
+            // The same when the image gets full, here with letters of every size.
+            let many: String = ('a'..='z').chain('A'..='Z').chain('À'..='ÿ').collect();
+            let filled = window::letters_filled;
+            for points in (20..).take_while(|_| filled(&ctx) <= 0.8) {
+                let font = FontId::proportional(points as f32);
+                ctx.fonts_mut(|f| f.layout_no_wrap(many.clone(), font, egui::Color32::WHITE));
+            }
+            app.letters_filled = filled(&ctx);
+            for _ in 0..2 {
+                draw(&ctx, &mut app, size, vec![]);
+                // The strip waits this long after the text changes.
+                std::thread::sleep(std::time::Duration::from_millis(110));
+            }
+            assert!(filled(&ctx) < 0.8);
+            let output = frame_output(&ctx, &mut app, size, vec![]);
+            let mut letters = 0;
+            for shape in &output.shapes {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    continue;
+                };
+                let fresh = ctx.fonts_mut(|f| f.layout_job((*text.galley.job).clone()));
+                for (row, new) in text.galley.rows.iter().zip(&fresh.rows) {
+                    for (glyph, new) in row.glyphs.iter().zip(&new.glyphs) {
+                        assert_eq!(
+                            glyph.uv_rect,
+                            new.uv_rect,
+                            "{style}: {}",
+                            text.galley.text()
+                        );
+                        letters += 1;
+                    }
+                }
+            }
+            assert!(letters > 100, "{style}: {letters}");
+            // In the text, and in the strip or on the page.
+            let has_moon = |shape: &&egui::epaint::ClippedShape| match &shape.shape {
+                egui::Shape::Text(text) => text.galley.text().contains("lua"),
+                _ => false,
+            };
+            assert!(output.shapes.iter().filter(has_moon).count() > 1, "{style}");
+        }
+    }
+}
+
 /// Where two halves do not fit, the text itself is drawn: it was left as code.
 #[test]
 fn a_narrow_window_draws_the_page_in_the_text() {

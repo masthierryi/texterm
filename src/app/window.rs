@@ -141,6 +141,11 @@ impl WindowResize {
     }
 }
 
+/// How full is the image where egui keeps the letters, from 0 to 1.
+pub(super) fn letters_filled(ctx: &Context) -> f32 {
+    ctx.fonts(|fonts| fonts.font_atlas_fill_ratio())
+}
+
 impl Texterm {
     /// Serves the requests to move, close or change the style of the window.
     pub(super) fn window_requests(&mut self, ctx: &Context) {
@@ -183,10 +188,21 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
             self.cancel_figure();
             self.request(Pending::Quit, ctx);
         }
-        if let Some((editor, gui)) = self.next_fonts.take() {
+        // egui draws the letters in one image and starts it again with other fonts, or when it
+        // is almost full. What was laid out before would show whatever is in those places now.
+        let is_new_image = letters_filled(ctx) < self.letters_filled;
+        let fonts = self.next_fonts.take();
+        if is_new_image || fonts.is_some() {
+            self.layout_cache.fonts_reloaded();
+            self.live_strip = Default::default();
+            self.page = Default::default();
+            if let Some(preview) = &mut self.fast_preview {
+                *preview = Default::default();
+            }
+        }
+        if let Some((editor, gui)) = fonts {
             self.font = editor;
             self.ui_font = gui;
-            self.layout_cache.fonts_reloaded();
         }
     }
 
