@@ -101,7 +101,17 @@ The programs are not signed, so the system warns once. [Details, checksums and b
 
 ## Numbers
 
-NUMBERS
+A virtual machine with 2 cores and no graphics card; on your computer, what depends on the screen tends to be smaller. Each number has [a command that repeats it](docs/en/performance.md).
+
+| What | Measured |
+| --- | ---: |
+| Window ready, with a document | 0.3 to 0.4 s |
+| Memory of its own, with a document open | 149 MiB |
+| Processor while idle | 0 % |
+| A letter in Fast Mode, in a chapter of 681 lines | 0.8 ms |
+| Preview of a Typst document of 200 sections, after a save | 0.12 s |
+| A word in the PDF back to the same word in the text, in LaTeX | 99.8 % right |
+| The program, on Linux | 57 MB |
 
 ## What to know before
 

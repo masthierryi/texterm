@@ -5,7 +5,7 @@ not implemented; if another text of the project says otherwise, it is an error t
 
 | Out | Why |
 | --- | --- |
-| A canvas to draw TikZ inside texterm | There are good programs for that, and [the drawing opens in them](features.md#️-writing) and comes back. A canvas of our own would be another program inside this one |
+| A canvas to draw TikZ inside texterm | There are good programs for that, and [the drawing opens in them](features.md#-writing) and comes back. A canvas of our own would be another program inside this one |
 | Grammar with a language model or LanguageTool | [The comparison](#grammar) |
 | A map of jumps for Typst and Markdown | Neither `typst` nor `pandoc` writes one. The jump pairs the words of the PDF with the ones of the text |
 | Fast Mode for Typst | Its PDF appears in a fraction of a second; it is the preview |

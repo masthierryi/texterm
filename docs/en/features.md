@@ -16,7 +16,7 @@ does not have is dimmed.
 | Draft, saved preamble, TikZ cache | ✅ | — | — |
 | Jumps between text and PDF | Word by word, with SyncTeX | Best effort | Best effort |
 
-## ✍️ Writing
+## 📝 Writing
 
 - Standard editing or **Vim** (Normal, Insert, Visual and commands).
 - **Snippets** by format, with chained fields and context: one may count only in a formula, only in
@@ -75,7 +75,7 @@ own for a second monitor. Compiling again changes neither the page nor the scrol
 documents that were not used to adjust it: 99.80 % exact from the PDF to the text, 99.88 % the other
 way. In Typst and Markdown, about 96 % in 36 documents.
 
-## 🗂️ Project
+## 📁 Project
 
 - **Local versions**, named (`Ctrl+Alt+S`) and automatic, compared and restored file by file,
   without Git.

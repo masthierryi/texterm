@@ -16,7 +16,7 @@ formato não tem aparece apagado.
 | Rascunho, preâmbulo guardado, cache de TikZ | ✅ | — | — |
 | Saltos entre texto e PDF | Palavra a palavra, pelo SyncTeX | Melhor esforço | Melhor esforço |
 
-## ✍️ Escrever
+## 📝 Escrever
 
 - Edição padrão ou **Vim** (Normal, Inserção, Visual e comandos).
 - **Snippets** por formato, com campos encadeados e contexto: um pode valer só em fórmula, só em um
@@ -76,7 +76,7 @@ para um segundo monitor. Compilar de novo não muda a página nem a rolagem.
 documentos que não serviram de ajuste: 99,80 % exatos do PDF para o texto e 99,88 % no outro
 sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 
-## 🗂️ Projeto
+## 📁 Projeto
 
 - **Versões locais**, com nome (`Ctrl+Alt+S`) e automáticas, comparadas e restauradas arquivo por
   arquivo, sem Git.

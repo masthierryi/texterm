@@ -34,15 +34,23 @@ Install over the earlier version. The first opening moves your keys from `secret
 - Builds on GitHub for Windows, Linux and macOS.
 - One save that Typst did not notice turned its fast path off until the program closed.
 - Code shown in the windows is monospaced in every style.
+- When the driver of DirectX, Vulkan or Metal fails, the program opens with OpenGL instead of not opening.
+- **The page beside the code** in a narrow window: the formulas and tables are drawn in the text, which was left as code.
+- The switch between Source and Fast always fits in the window, with any language and name of project.
+- The covers of the start page are sharp, and the inner windows never cover the buttons of the window.
+- A block inserted before other text ends on a line of its own.
+- `Enter` joins a session, in the invite field.
 
 ### Faster and smaller
 
 | What | Before | Now |
 | --- | ---: | ---: |
 | Pause before a Typst preview, short document | 250 ms | 60 ms |
-| Memory of an idle window, drawn by the processor | 180 MiB | 160 MiB |
+| Memory of its own, with a document open | 164 MiB | 149 MiB |
+| Window ready, in Fast Mode | 416 to 471 ms | 275 to 361 ms |
+| The PDF on the screen, from `F8` | 100 to 125 ms | 57 to 58 ms |
 
-Direct sessions cost 10 MB in the program and about 230 crates in the build; `--no-default-features` leaves them out.
+A letter and a build of LaTeX take the same as before. The program grew from 44 to 57 MB on Linux: direct sessions are 10 of them, and about 230 crates in the build; `--no-default-features` leaves them out. [How it was measured](docs/en/performance.md).
 
 ## 0.6.0-alpha.1
 
