@@ -9,7 +9,7 @@ What was tried, where, and what was not. "Tested" means that somebody ran it, no
 | Windows 10 and 11, x64 | Main platform | Earlier alphas are used daily on it. This version was built for Windows and its installer was run in Wine 9: install, launch, install over, `--version`, uninstall. The window opened there with OpenGL and Vulkan; DirectX 12 of Wine fails, and the program changed to OpenGL by itself. It was not yet run on a real Windows machine by the authors of this change |
 | Ubuntu 24.04, x64 | Experimental | The whole test suite; the TeX, Typst and Pandoc suites; all passed; and the window in a virtual X11 display with software rendering. Not tried on a real desktop, nor on Wayland |
 | Other Linux distributions | Untested | Needs glibc 2.39 or later, or a build from source |
-| macOS, Apple Silicon and Intel | Not tried | The release workflow is written to build a package and run the tests on a Mac of GitHub; it had not run yet when this was written. The code was checked for this system by the compiler; nobody has opened the program on a real Mac |
+| macOS, Apple Silicon and Intel | Not tried | The workflows build a package and run the tests on Macs of GitHub. This version has not been through them yet, and in 0.6.0 the job for Intel failed. The code was checked for this system by the compiler; nobody has opened the program on a real Mac |
 | ARM, any system | Untested | |
 
 ## Engines
