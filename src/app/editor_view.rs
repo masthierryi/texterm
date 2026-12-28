@@ -126,6 +126,7 @@ impl Texterm {
             &self.strings,
             buffer.path.as_deref(),
             &font,
+            page_view,
         );
         let cards = if self.config.has(Module::Fast)
             && self.config.inline_preview
@@ -1308,6 +1309,7 @@ pub(super) fn preview_style<'a>(
     strings: &'a Strings,
     document: Option<&Path>,
     font: &FontId,
+    view: PageView,
 ) -> Style<'a> {
     Style {
         left: [
@@ -1324,8 +1326,8 @@ pub(super) fn preview_style<'a>(
         palette: crate::theme::palette(config),
         font: font.clone(),
         mono: font.clone(),
-        wrap: config.word_wrap || config.page_view != PageView::Off,
-        is_page: config.page_view != PageView::Off,
+        wrap: config.word_wrap || view != PageView::Off,
+        is_page: view != PageView::Off,
         strings,
         root: project
             .main_tex

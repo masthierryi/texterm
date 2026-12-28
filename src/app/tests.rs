@@ -4785,6 +4785,27 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
     }
 }
 
+/// Where two halves do not fit, the text itself is drawn: it was left as code.
+#[test]
+fn a_narrow_window_draws_the_page_in_the_text() {
+    use crate::config::PageView;
+    let text = "Ação 🌊\n\n\\section{Maré}\n\nO \\textbf{mar}.\n";
+    for (width, page) in [(700., PageView::Off), (1200., PageView::Beside)] {
+        let (ctx, mut app) = bare_app(Config::default());
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(0, false);
+        app.action(Action::Sheet(PageView::Beside), &ctx);
+        let mut shown = String::new();
+        for _ in 0..4 {
+            shown = draw(&ctx, &mut app, vec2(width, 700.), vec![]);
+        }
+        assert_eq!(app.page_view(), page, "{width}");
+        let has_code = shown.contains("\\section{Maré}");
+        assert_eq!(has_code, page == PageView::Beside, "{width}: {shown}");
+    }
+}
+
 /// The mirror of Zotero is made again whole: nothing new is written to it, but what it
 /// has is cited by the key it gave.
 #[test]

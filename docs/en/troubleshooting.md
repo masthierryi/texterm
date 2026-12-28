@@ -25,6 +25,9 @@ can miss in what the document generates (contents, numbering, the text of a func
 
 - **Black or slow, on Linux.** texterm draws with the graphics card. Check its driver; in a virtual
   machine, `LIBGL_ALWAYS_SOFTWARE=1 texterm` uses the processor.
+- **It does not open, or the drawing is broken.** texterm chooses DirectX 12, Vulkan or Metal, and tries
+  OpenGL by itself when that fails. To choose by hand, set the variable `WGPU_BACKEND` to `gl`, `vulkan`
+  or `dx12` before opening it.
 - **Transparency does not work.** On Windows it follows the transparency option of the system; on
   Linux it needs a compositor.
 - **I hid everything.** `F1` to `F4` bring the panels back. `Ctrl+Shift+P` opens the list of

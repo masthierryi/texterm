@@ -25,6 +25,9 @@ errar no que o documento gera (sumário, numeração, texto de uma função).
 
 - **Preta ou lenta, no Linux.** O texterm desenha pela placa de vídeo. Confira o driver; em uma
   máquina virtual, `LIBGL_ALWAYS_SOFTWARE=1 texterm` usa o processador.
+- **Não abre, ou o desenho sai errado.** O texterm escolhe DirectX 12, Vulkan ou Metal, e tenta o OpenGL
+  sozinho quando isso falha. Para escolher à mão, defina a variável `WGPU_BACKEND` como `gl`, `vulkan` ou
+  `dx12` antes de abri-lo.
 - **A transparência não funciona.** No Windows ela segue a opção de transparência do sistema; no
   Linux, precisa de um compositor.
 - **Escondi tudo.** `F1` a `F4` trazem os painéis de volta. `Ctrl+Shift+P` abre a lista de comandos

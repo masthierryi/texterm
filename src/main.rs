@@ -67,7 +67,8 @@ fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
     let (mut copies, mut errors) = (vec![], vec![]);
     match config::Config::load() {
         Ok((own, is_new, copy)) => {
-            (config, first_launch) = (own, is_new);
+            let again = std::env::var_os("TEXTERM_FIRST_LAUNCH").is_some();
+            (config, first_launch) = (own, is_new || again);
             copies.extend(copy);
         }
         Err(error) => errors.push(error),
@@ -165,6 +166,19 @@ fn main() -> eframe::Result {
     let modifiers = Default::default();
     events.run_app(&mut keys::Keys { app, modifiers })?;
     if !opened.get() {
+        // The graphics library chooses one way of drawing and gives up when its driver fails.
+        // OpenGL is the way that nearly every computer has: the program opens again with it,
+        // once.
+        if std::env::var_os("WGPU_BACKEND").is_none()
+            && let Ok(program) = std::env::current_exe()
+            && let Ok(end) = std::process::Command::new(program)
+                .args(std::env::args_os().skip(1))
+                .env("WGPU_BACKEND", "gl")
+                .envs(first_launch.then_some(("TEXTERM_FIRST_LAUNCH", "1")))
+                .status()
+        {
+            std::process::exit(end.code().unwrap_or(1));
+        }
         eprintln!("texterm: no window could be opened. Check the graphics driver.");
         std::process::exit(1);
     }

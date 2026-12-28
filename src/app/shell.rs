@@ -14,7 +14,7 @@ use ui::{
 
 /// The width of the window from which each piece fits.
 const ROOM_FOR_SEARCH: f32 = 1080.;
-const ROOM_FOR_RECIPE: f32 = 860.;
+const ROOM_FOR_RECIPE: f32 = 980.;
 const ROOM_FOR_MODES: f32 = 760.;
 const ROOM_FOR_BRANCH: f32 = 700.;
 const ROOM_FOR_EXTRAS: f32 = 560.;
@@ -207,10 +207,14 @@ impl Texterm {
                 if shell::run_button(ui, c, label, &tip, is_running).clicked() {
                     chosen.set(Some(Action::Compile));
                 }
-                if width > ROOM_FOR_RECIPE {
-                    let name = ui::status_bar::way_label(c, format);
-                    let names = shell::name_button(ui, c, None, &name, false, 190.)
-                        .on_hover_text(&self.strings.run_recipe);
+                if width > ROOM_FOR_EXTRAS {
+                    let tip = &self.strings.run_recipe;
+                    let names = if width > ROOM_FOR_RECIPE {
+                        let name = ui::status_bar::way_label(c, format);
+                        shell::name_button(ui, c, None, &name, false, 190.).on_hover_text(tip)
+                    } else {
+                        shell::icon_button(ui, c, "down", tip, false)
+                    };
                     let (action, picked, _) =
                         ui::status_bar::recipe_menu(&names, &self.strings, c, false, format);
                     chosen.set(chosen.get().or(action));
@@ -272,7 +276,8 @@ impl Texterm {
                     "The document in blocks, drawn as they print; click one to edit it",
                 ),
             ];
-            let half = 105.;
+            // Half of what the two names take, in any language of the program.
+            let half = 6. * c.ui_font_size;
             let least = left_edge + half + 12.;
             let most = right_edge - half - 12.;
             if least <= most {

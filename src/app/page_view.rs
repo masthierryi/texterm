@@ -27,22 +27,28 @@ pub(super) struct Page {
     layout: Viewport,
     /// The line at the top of the editor the last time the sheet followed it.
     followed: f32,
+    /// Two halves do not fit in the window.
+    is_narrow: bool,
 }
 
 impl Texterm {
-    /// How the page appears in this document now.
+    /// How the page appears in this document now. Without room for the page beside, the
+    /// formulas and tables are drawn in the text: Fast Mode is never only code.
     pub(super) fn page_view(&self) -> PageView {
         let is_drawn = self.is_fast() && self.config.fast_render_enabled;
-        match is_drawn && self.active().kind == BufferKind::Document {
-            true => self.config.page_view,
-            false => PageView::Off,
+        let has_page = is_drawn && self.active().kind == BufferKind::Document;
+        match self.config.page_view {
+            PageView::Beside if self.page.is_narrow => PageView::Off,
+            view if has_page => view,
+            _ => PageView::Off,
         }
     }
 
     /// The editor and, if asked and if it fits, the page beside.
     pub(super) fn editor_and_page(&mut self, ui: &mut Ui) {
         let area = ui.available_rect_before_wrap();
-        if self.page_view() != PageView::Beside || area.width() < 2. * NARROW {
+        self.page.is_narrow = area.width() < 2. * NARROW;
+        if self.page_view() != PageView::Beside {
             return self.editor(ui);
         }
         let id = ui.id().with("page_edge");
@@ -86,12 +92,14 @@ impl Texterm {
             &self.strings,
             buffer.path.as_deref(),
             &font,
+            PageView::Beside,
         );
         style.mono = mono;
         let Page {
             preview,
             layout,
             followed,
+            ..
         } = &mut self.page;
         let root = self.project.project_root.as_deref();
         preview.only_read();
