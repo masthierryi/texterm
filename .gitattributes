@@ -1,3 +1,7 @@
 # The same bytes on every system: scripts run, and texts embedded in the program are read,
 # with LF. Git finds the binary files by itself.
 * text=auto eol=lf
+
+bench/* linguist-documentation
+examples/* linguist-documentation
+tests/fixtures/* linguist-documentation
