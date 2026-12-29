@@ -5,16 +5,16 @@
 <h1 align="center">texterm</h1>
 
 <p align="center">
-  <b>Write the document, not its code.</b><br>
   A native editor for LaTeX, Typst and Markdown, from a quick note to a thesis.
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Pure%20Rust-b8651b?style=flat-square&logo=rust&logoColor=white" alt="pure Rust">
   <a href="https://github.com/masthierryi/texterm/releases"><img src="https://img.shields.io/github/v/release/masthierryi/texterm?include_prereleases&style=flat-square&label=download&color=3067f0" alt="Download"></a>
-  <img src="https://img.shields.io/badge/Windows%20·%20Linux%20·%20macOS-x64%20·%20arm64-1a7f64?style=flat-square" alt="Windows, Linux and macOS">
-  <img src="https://img.shields.io/badge/Rust-no%20Electron-b8651b?style=flat-square&logo=rust&logoColor=white" alt="Rust, no Electron">
+  <img src="https://img.shields.io/badge/Windows%20·%20Linux%20-blue?style=flat-square" alt="Windows, Linux"> 
+  <img src="https://img.shields.io/badge/macOS%20x64%20·%20arm64-CI%20only-red?style=flat-square" alt="macOS">
   <img src="https://img.shields.io/badge/telemetry-none-7a4fd0?style=flat-square" alt="No telemetry">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-5c5c5c?style=flat-square" alt="License: MIT or Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-green?style=flat-square" alt="License: MIT or Apache-2.0"></a>
 </p>
 
 <p align="center">
