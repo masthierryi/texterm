@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/en/install.md">Install</a> ·
-  <a href="docs/en/tutorial.md">Tutorial</a> ·
-  <a href="docs/en/features.md">Features</a> ·
-  <a href="docs/README.md">All the docs</a> ·
-  <a href="docs/pt/tutorial.md">Português</a>
+  <a href="https://masthierryi.github.io/texterm/en/install.html">Install</a> ·
+  <a href="https://masthierryi.github.io/texterm/en/tutorial.html">Tutorial</a> ·
+  <a href="https://masthierryi.github.io/texterm/en/features.html">Features</a> ·
+  <a href="https://masthierryi.github.io/texterm/">All the docs</a> · 
+  <a href="https://masthierryi.github.io/texterm/pt/">Português</a>
 </p>
 
 ![A formula appears as it is typed](assets/screenshots/fast-mode.gif)
