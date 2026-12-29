@@ -1,12 +1,12 @@
-//! Guarda o preâmbulo já lido pelo TeX, para não lê-lo a cada compilação.
+//! Keeps the preamble already read by TeX, so as not to read it on each compilation.
 //!
-//! Um preâmbulo com TikZ leva mais tempo que o texto. Ideia central: o próprio TeX
-//! sabe gravar o seu estado em um `.fmt`; grava-se depois do preâmbulo, e as próximas
-//! passadas começam dali. O difícil é o que não se pode gravar (fontes do sistema,
-//! funções Lua, números de objetos do PDF): isso fica para rodar na hora. Um formato
-//! que falha é marcado e a compilação segue sem ele.
+//! A preamble with TikZ takes longer than the text. The idea: TeX itself can write its
+//! state in a `.fmt`; it is written after the preamble, and the next passes start there.
+//! The hard part is what cannot be written (system fonts, Lua functions, object numbers
+//! of the PDF): that is left to run at the moment. A format that fails is marked and the
+//! compilation goes on without it.
 //!
-//! Entra: o documento e a pasta da compilação. Sai: o formato, ou nada.
+//! In: the document and the folder of the compilation. Out: the format, or nothing.
 use super::*;
 use regex::Regex;
 use std::{
@@ -24,7 +24,8 @@ static PACKAGES: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 fn code(text: &str) -> String {
-    // Cobre os comentários sem mudar as posições em bytes usadas para dividir a fonte.
+    // Covers the comments without changing the positions in bytes used to split the
+    // source.
     let mut result = String::with_capacity(text.len());
     let mut comment = false;
     let mut escaped = false;
@@ -93,7 +94,7 @@ pub(super) fn prepare_inputs(cache: &Cache, detect_tikz: bool) -> io::Result<Inp
                 .as_str()
                 .trim()
                 .trim_matches('"');
-            // O TeX cria um auxiliar para cada inclusão, mas não as pastas dele.
+            // TeX creates an auxiliary file for each include, but not their folders.
             if &c[1] == "include"
                 && let Some(parent) = Path::new(name).parent()
                 && !parent.as_os_str().is_empty()
@@ -148,7 +149,7 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
         static FONT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\\(?:set(?:main|sans|mono)font|directlua|latelua)\b").unwrap()
         });
-        // Um formato não restaura funções do Lua nem os números de objetos do PDF do
+        // A format restores neither Lua functions nor the numbers of the PDF objects of
         // PGF.
         const RUNTIME_PACKAGES: &[&str] = &[
             "fontspec",
@@ -174,11 +175,12 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     } else {
         end
     };
-    // O biblatex expande nomes como \jobname.bib ao ser carregado. O nome e os objetos
-    // do trabalho que grava o formato nunca podem vazar para o documento.
+    // biblatex expands names such as \jobname.bib when it is loaded. The name and the
+    // objects of the job that writes the format can never leak into the document.
     cut = package(&text[..cut], &["biblatex", "hyperref"]).unwrap_or(cut);
-    // A externalização e as entradas do projeto ficam para a hora de rodar, e o formato
-    // nunca guarda o nome de uma figura nem um preâmbulo incluído que já mudou.
+    // The externalization and the inputs of the project are left for the moment of
+    // running, and the format never keeps the name of a figure nor an included preamble
+    // that already changed.
     if tikz {
         cut = package(&text[..cut], &["tikz", "pgfplots"]).unwrap_or(cut);
     }
@@ -188,9 +190,9 @@ fn split<'a>(source: &'a str, engine: &str, tikz: bool) -> Option<(&'a str, &'a 
     Some(source.split_at(cut))
 }
 
-/// O LuaLaTeX guarda as tabelas de Unicode em bytecode e só as lê fora do INITEX.
-/// Classes como memoir e abntex2 precisam delas enquanto o formato é feito, então são
-/// carregadas à mão e o bytecode fica para a próxima vez.
+/// LuaLaTeX keeps the Unicode tables in bytecode and only reads them outside INITEX.
+/// Classes such as memoir and abntex2 need them while the format is made, so they are
+/// loaded by hand and the bytecode is left for the next time.
 const LUA_TABLES: &str = r"\directlua{
   local token_name = '@expl@luadata@bytecode'
   local register = token.create(token_name).index
@@ -208,9 +210,9 @@ const LUA_TABLES: &str = r"\directlua{
 
 fn dump_input(head: &str, engine: &str) -> String {
     let mut input = if matches!(engine, "xelatex" | "lualatex") {
-        // O XeTeX não grava fontes do sistema, e o LuaTeX perde os dados de composição
-        // delas. Mantêm-se as contas de linha de base da classe e escolhem-se as fontes
-        // na hora.
+        // XeTeX does not write system fonts, and LuaTeX loses their typesetting data. The
+        // baseline arithmetic of the class is kept and the fonts are chosen at the
+        // moment.
         format!(
             "\\makeatletter\\let\\textermSelectFont\\selectfont\\def\\selectfont{{\\size@update}}\\makeatother\n{head}\n\\let\\selectfont\\textermSelectFont\n"
         )
@@ -218,8 +220,8 @@ fn dump_input(head: &str, engine: &str) -> String {
         format!("{head}\n")
     };
     if engine == "lualatex" {
-        // As tabelas de Unicode do núcleo já estão prontas ao gravar de novo o
-        // LuaLaTeX. Gravá-las uma segunda vez pode falhar.
+        // The Unicode tables of the kernel are ready when writing LuaLaTeX again. Writing
+        // them a second time may fail.
         input.push_str(
             r#"\directlua{if luatexbase.in_callback("pre_dump","ltx.luadata") then luatexbase.remove_from_callback("pre_dump","ltx.luadata") end}"#,
         );
@@ -287,7 +289,7 @@ pub(super) fn prepare(
         if !path.is_file() {
             let input_path = tempfile::TempPath::try_from_path(path.with_extension("tex"))?;
             fs::write(&input_path, input)?;
-            // O INITEX exige o final .fmt; grava-se antes em uma pasta privada.
+            // INITEX demands the .fmt ending; it is written first in a private folder.
             let staging = tempfile::tempdir_in(&cache.directory)?;
             let mut dump = cache.clone();
             dump.directory = staging.path().to_owned();

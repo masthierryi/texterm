@@ -27,12 +27,11 @@ impl Fixture {
         meta.files.insert("main".into(), "main.tex".into());
         let data = dir.path().join(".texterm");
         storage::Storage::open(&data)?.0.save(&meta)?;
-        let mut project = Project::open(dir.path(), &data, false, false)?;
+        let mut project = Project::open(dir.path(), &data, false)?;
         project.id = "paper".into();
         let policy = Policy {
             host_compile: true,
             stdio: true,
-            allow_latexmkrc: false,
             ..Default::default()
         };
         let server = Arc::new(Server::new(project, policy)?);
@@ -141,7 +140,7 @@ fn restart_reads_canonical_tracked_files() -> io::Result<()> {
     let mut previous = None;
     for text in ["before", "after"] {
         std::fs::write(dir.path().join("ç ã é 😀.tex"), text)?;
-        let project = Project::open(dir.path(), &data, false, false)?;
+        let project = Project::open(dir.path(), &data, false)?;
         assert_eq!(project.fetch("main")?, text.as_bytes());
         if let Some(id) = previous {
             assert_eq!(project.id, id);
@@ -328,7 +327,7 @@ fn private_save_confined_to_project() -> io::Result<()> {
     std::fs::create_dir(&root)?;
     let root = root.canonicalize()?;
     let text = "ç ã é 😀\nSHUTDOWN";
-    let project = Project::open(&root, &root.join(".texterm"), false, false)?;
+    let project = Project::open(&root, &root.join(".texterm"), false)?;
     let server = Server::new(project, Default::default())?;
     let save = |path: &Path| {
         server.save_project_file(&root, &serde_json::to_string(&(path, text)).unwrap())

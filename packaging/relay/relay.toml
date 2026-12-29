@@ -1,0 +1,11 @@
+# Change the two names. What each option does: github.com/n0-computer/iroh, folder iroh-relay.
+http_bind_addr = "[::]:80"
+enable_quic_addr_discovery = true
+enable_metrics = false
+
+[tls]
+https_bind_addr = "[::]:443"
+hostname = "relay.example.org"
+contact = "you@example.org"
+cert_mode = "LetsEncrypt"
+cert_dir = "/var/lib/iroh-relay/certs"

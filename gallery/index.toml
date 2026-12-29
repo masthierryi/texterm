@@ -1,0 +1,39 @@
+# Written by tools/gallery.py.
+version = 1
+
+[[template]]
+id = "homework"
+name = "Homework"
+about = "Problems and solutions, with the course on every page."
+files = [
+  { path = "cover.png", sha256 = "d8fd9615f551e9c3eb83429b095a583c310ab180ffa85412b625288f64032142" },
+  { path = "main.tex", sha256 = "593a2ce7e4be1da1e17729fed60a56cfec43bcaee05e8c6e15fc6386c609d91b" },
+]
+
+[[template]]
+id = "lab-report"
+name = "Lab report"
+about = "An experiment with measurements, a table and uncertainties."
+files = [
+  { path = "cover.png", sha256 = "35545ff5c99a6e44e28a85ed54c99ac586aa189a242d350d19391a97c733eaae" },
+  { path = "main.tex", sha256 = "29dbd252380a886e3bd7a397182434d80267e1f873941112da15395b54a08d38" },
+]
+
+[[template]]
+id = "problem-set"
+name = "Problem set"
+about = "Problems and solutions, with the course on every page."
+files = [
+  { path = "cover.png", sha256 = "b99c1c7088788712e50f3999b67bde3ec0d8eb6f4a6f40a89ea74b477b3a71bb" },
+  { path = "main.typ", sha256 = "66253b2a50f1c8d55452b3a425cedb78cc2f0c9cf95f0426ad5844740d299341" },
+]
+
+[[template]]
+id = "research-proposal"
+name = "Research proposal"
+about = "Objectives, methods and schedule for a graduate program."
+files = [
+  { path = "cover.png", sha256 = "6344ef11fb21c7a93f2b410f38362c92c3a46a0c75335b042fe7d8d4efec40d7" },
+  { path = "main.tex", sha256 = "1fde0921a04d4cc68c5efacc3cf8ad9e58505b40172eed5d3acef06072e4eb10" },
+  { path = "references.bib", sha256 = "2a3ceb70900a5a1169433a2459625d5086b86281206f57d6d0e0cf848fbccebd" },
+]

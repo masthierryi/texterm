@@ -1,7 +1,8 @@
-//! O editor sem a tela: o texto, as teclas, as cores e as ajudas ao escrever.
+//! The editor without the screen: the text, the keys, the colors and the help while
+//! writing.
 //!
-//! `buffer` guarda o texto; `keymap` e `vim` o mudam; `syntax` diz o que muda entre os
-//! formatos; `highlight`, `heights` e `folding` dizem como ele se mostra.
+//! `buffer` keeps the text; `keymap` and `vim` change it; `syntax` says what changes
+//! between the formats; `highlight`, `heights` and `folding` say how it is shown.
 pub mod autocomplete;
 pub mod buffer;
 pub mod clipboard_image;

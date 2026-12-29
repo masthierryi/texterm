@@ -1,9 +1,9 @@
-//! A árvore de arquivos do projeto.
+//! The tree of files of the project.
 //!
-//! Ideia central: ela mostra a lista que `Project` já tem e guarda só o que é da tela
-//! (o que está aberto, escolhido ou sendo renomeado). Toda mudança vira um `Request`,
-//! que o programa cumpre, em um projeto comum ou em uma sessão. Entra: `Project`. Sai:
-//! pedidos.
+//! The idea: it shows the list `Project` already has and keeps only what belongs to the
+//! screen (what is open, chosen or being renamed). Every change becomes a `Request`,
+//! which the program fulfills, in a common project or in a session. In: `Project`. Out:
+//! requests.
 use crate::i18n::tr;
 use crate::modules::Module;
 use crate::{
@@ -21,7 +21,7 @@ pub enum Request {
     Edit(Operation, PathBuf, String, Option<PathBuf>),
     Reveal(PathBuf),
     Folder,
-    /// A mesma coisa feita a vários arquivos, em ordem.
+    /// The same thing done to several files, in order.
     Many(Vec<Request>),
 }
 #[derive(Default)]
@@ -30,7 +30,7 @@ pub struct Tree {
     hosting: bool,
     offline: bool,
     expanded: std::collections::HashSet<PathBuf>,
-    /// O último arquivo clicado, e todos os escolhidos com Ctrl ou Shift.
+    /// The last clicked file, and all the ones chosen with Ctrl or Shift.
     selected: Option<PathBuf>,
     chosen: std::collections::BTreeSet<PathBuf>,
     focus: bool,
@@ -39,8 +39,8 @@ pub struct Tree {
     pub overwrite: Option<(Operation, PathBuf, crate::editor::clipboard_image::Conflict)>,
     pub edit: Option<(Operation, PathBuf, String)>,
 }
-/// A pasta do Git e a lixeira: nunca são parte do projeto, mas aparecem com os arquivos
-/// ocultos. Só se lê o que está aberto, porque o Git guarda milhares.
+/// The Git folder and the trash: never part of the project, but they appear with the
+/// hidden files. Only what is open is read, because Git keeps thousands.
 #[derive(Default)]
 struct Tucked {
     entries: Vec<PathBuf>,
@@ -85,8 +85,8 @@ fn tree_visible(relative: &Path, dir: bool, show_hidden: bool, hide_build: bool)
         })
 }
 
-// As entradas do projeto e as exclusões guardadas estão na mesma ordem. Um arquivo que
-// falta é só mostrado, nunca alvo do editor nem do disco.
+// The entries of the project and the kept deletions are in the same order. A missing file
+// is only shown, never a target of the editor nor of the disk.
 fn tree_rows<'a>(
     entries: &'a [PathBuf],
     deleted: &'a [PathBuf],
@@ -118,8 +118,8 @@ impl Tree {
         egui::Id::new("project_tree_focus")
     }
 
-    /// A que se aplica uma ação sobre `path`: a todos os escolhidos, se ele é um deles.
-    /// Uma pasta já leva o que está dentro.
+    /// What an action on `path` applies to: all the chosen ones, if it is one of them. A
+    /// folder already takes what is inside.
     pub fn picked(&self, path: &Path) -> Vec<PathBuf> {
         if !self.chosen.contains(path) {
             return vec![path.to_owned()];
@@ -129,8 +129,8 @@ impl Tree {
         chosen.filter(|p| !is_inside(p)).cloned().collect()
     }
 
-    /// Ctrl acrescenta ou tira um arquivo; Shift leva todos desde o último clique.
-    /// `rows` são os arquivos na tela, de cima para baixo.
+    /// Ctrl adds or removes a file; Shift takes all since the last click. `rows` are the
+    /// files on the screen, from top to bottom.
     fn choose(&mut self, path: &Path, modifiers: egui::Modifiers, rows: &[&PathBuf]) {
         if modifiers.shift
             && let Some(from) = &self.selected
@@ -369,7 +369,7 @@ impl Tree {
         super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
     }
 
-    /// O menu de um arquivo na pasta do Git ou na lixeira.
+    /// The menu of a file in the Git folder or in the trash.
     fn tucked_actions(
         &mut self,
         ui: &mut Ui,
@@ -379,7 +379,7 @@ impl Tree {
         request: &mut Option<Request>,
     ) {
         super::widgets::popup_width(ui, &[tr("Put back in the project"), &s.reveal_file]);
-        // A lixeira tem uma pasta para cada exclusão.
+        // The trash has a folder for each deletion.
         let from = path.strip_prefix(root).unwrap_or(path).components();
         let is_deleted = from.count() > 2 && !path.starts_with(root.join(".git"));
         if is_deleted
@@ -400,7 +400,7 @@ impl Tree {
         selected.map_or(root, |path| path).to_owned()
     }
 
-    /// O nome do projeto com os botões ao lado.
+    /// The name of the project with the buttons beside.
     fn title(
         &mut self,
         ui: &mut Ui,
@@ -414,6 +414,7 @@ impl Tree {
         let name = root.file_name().unwrap_or(root.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
+        // Blocks keeps the tools under the plank with the name.
         let blocks = super::styles::active(c).blocks();
         let mut tools = |ui: &mut Ui, c: &mut crate::config::Config| {
             let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
@@ -467,111 +468,29 @@ impl Tree {
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
+                use super::widgets::word;
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.;
-                    let button_width = c.ui_font_size * 2.9;
-                    for (op, label) in [
-                        (Operation::File, &s.new_file),
-                        (Operation::Folder, &s.new_folder),
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    for (op, name, label) in [
+                        (Operation::File, "+file", &s.new_file),
+                        (Operation::Folder, "+folder", &s.new_folder),
                     ] {
                         let enabled = !(self.offline || self.hosting && op == Operation::Folder);
-                        ui.add_enabled_ui(enabled, |ui| {
-                            let (rect, r) = super::widgets::tool(ui, c, button_width);
-                            if c.toolbar_style == "ascii" {
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    if op == Operation::File {
-                                        &s.file_symbol
-                                    } else {
-                                        &s.folder_symbol
-                                    },
-                                    egui::FontId::monospace(c.ui_font_size),
-                                    colors.accent,
-                                );
-                            } else {
-                                let pos = |x: f32, y: f32| {
-                                    rect.center()
-                                        + egui::vec2(x - 12., y - 12.) * (rect.height() / 26.)
-                                };
-                                let color = colors.accent;
-                                let stroke = egui::Stroke::new(1.3, color);
-                                let filled = c.toolbar_style == "filled";
-                                let outline = if op == Operation::File {
-                                    vec![
-                                        pos(4., 20.),
-                                        pos(4., 3.),
-                                        pos(12., 3.),
-                                        pos(17., 8.),
-                                        pos(17., 20.),
-                                    ]
-                                } else {
-                                    vec![
-                                        pos(2., 19.),
-                                        pos(2., 5.),
-                                        pos(9., 5.),
-                                        pos(11., 8.),
-                                        pos(21., 8.),
-                                        pos(21., 19.),
-                                    ]
-                                };
-                                super::widgets::glyph(ui, outline, color, filled);
-                                if filled {
-                                    ui.painter().circle_filled(
-                                        pos(17., 17.),
-                                        rect.height() / 4.,
-                                        colors.bg,
-                                    );
-                                }
-                                ui.painter()
-                                    .line_segment([pos(13., 17.), pos(21., 17.)], stroke);
-                                ui.painter()
-                                    .line_segment([pos(17., 13.), pos(17., 21.)], stroke);
-                            }
-                            if r.on_hover_text(label).clicked() {
-                                self.begin(op, root, String::new());
-                            }
-                        });
-                    }
-                    let (icon, reveal) = super::widgets::tool(ui, c, button_width);
-                    if c.toolbar_style == "ascii" {
-                        ui.painter().text(
-                            icon.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &s.reveal_symbol,
-                            egui::FontId::monospace(c.ui_font_size),
-                            colors.accent,
-                        );
-                    } else {
-                        let p = |x, y| icon.center() + egui::vec2(x, y) * (icon.height() / 24.);
-                        let stroke = egui::Stroke::new(1.3, colors.accent);
-                        // Deixa aberto o canto de cima à direita, para a seta que sai.
-                        let frame =
-                            vec![p(-1., -6.), p(-7., -6.), p(-7., 7.), p(6., 7.), p(6., 1.)];
-                        if c.toolbar_style == "filled" {
-                            ui.painter().add(egui::Shape::convex_polygon(
-                                frame,
-                                colors.accent,
-                                egui::Stroke::NONE,
-                            ));
-                            ui.painter()
-                                .line_segment([p(-2., 2.), p(4., -4.)], (3.6, colors.bg));
-                        } else {
-                            ui.painter().add(egui::Shape::line(frame, stroke));
+                        let button = ui
+                            .add_enabled_ui(enabled, |ui| word(ui, c, tr(name), colors.soft))
+                            .inner;
+                        if button.on_hover_text(label).clicked() {
+                            self.begin(op, root, String::new());
                         }
-                        ui.painter().line_segment([p(-2., 2.), p(7., -7.)], stroke);
-                        ui.painter().add(egui::Shape::line(
-                            vec![p(1., -7.), p(7., -7.), p(7., -1.)],
-                            stroke,
-                        ));
-                    }
-                    if reveal.on_hover_text(&s.reveal_file).clicked() {
-                        *request = Some(Request::Reveal(self.reveal_target(p, root)));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = super::widgets::tool_text(ui, c, "Filter")
+                        let button = word(ui, c, tr("filter"), colors.soft)
                             .on_hover_text(tr("Project tree filters"));
                         self.filters(&button, c);
+                        let reveal = word(ui, c, tr("reveal"), colors.soft);
+                        if reveal.on_hover_text(&s.reveal_file).clicked() {
+                            *request = Some(Request::Reveal(self.reveal_target(p, root)));
+                        }
                     });
                 });
             });
@@ -624,15 +543,9 @@ impl Tree {
         let header = if has_shell {
             self.title(ui, s, p, root, c, &mut request)
         } else {
-            ui.add_sized(
-                [ui.available_width(), 22.],
-                egui::Button::new(
-                    root.file_name()
-                        .unwrap_or(root.as_os_str())
-                        .to_string_lossy(),
-                )
-                .frame(false),
-            )
+            let name = root.file_name().unwrap_or(root.as_os_str());
+            let name = format!("{}/", name.to_string_lossy());
+            super::widgets::word(ui, c, &name, colors.accent)
         };
         let focus = ui.interact(
             ui.max_rect(),
@@ -658,23 +571,24 @@ impl Tree {
             self.tool_row(ui, s, p, root, c, &mut request);
         }
         let icons = super::file_icons::resolve(c);
-        let code = super::styles::active(c).code();
-        let blocks = super::styles::active(c).blocks();
+        let style = super::styles::active(c);
+        let (is_code, is_stone) = (style.code(), style.blocks());
         let tucked = if self.show_hidden {
             self.tucked.update(root, &self.expanded);
             std::mem::take(&mut self.tucked)
         } else {
             Tucked::default()
         };
-        // As barras ficam nas bordas do painel, e não embaixo do último arquivo.
+        // The bars stay at the edges of the panel, and not below the last file.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
-        if blocks {
-            let bg = colors.bg.gamma_multiply(0.75);
-            ui.painter().rect_filled(view.shrink(3.), 0., bg);
+        if is_stone {
+            // The names are read over a dark glass, not over the wall.
+            let glass = colors.bg.gamma_multiply(0.75);
+            ui.painter().rect_filled(view.shrink(3.), 0., glass);
         }
         scroll.show(ui, |ui| {
-            if code || blocks {
+            if is_code || is_stone {
                 ui.spacing_mut().item_spacing.y = 0.;
             }
             let mut hidden: Option<&Path> = None;
@@ -725,7 +639,14 @@ impl Tree {
                     path.parent().unwrap_or(root)
                 };
                 let depth = parent.strip_prefix(root).unwrap().components().count();
-                let name = path.strip_prefix(parent).unwrap().to_string_lossy();
+                let mut name = path.strip_prefix(parent).unwrap().to_string_lossy();
+                // In the terminal the arrow and the slash already say that it is a folder, and
+                // in Code the arrow is enough.
+                let is_word = matches!(icons, super::styles::IconStyle::Ascii);
+                let is_bare = dir && (is_word || is_code);
+                if dir && is_word {
+                    name += "/";
+                }
                 let status = repo.and_then(|r| r.badges.get(path)).copied();
                 let extra = if status.is_some() {
                     c.ui_font_size * 3.
@@ -738,7 +659,11 @@ impl Tree {
                 let text = ui
                     .painter()
                     .layout_no_wrap(name.into_owned(), font.clone(), colors.fg);
-                let icon_width = super::file_icons::width(ui.painter(), icons, s, &font);
+                let icon_width = if is_bare {
+                    -6.
+                } else {
+                    super::file_icons::width(ui.painter(), icons, s, &font)
+                };
                 let (rect, r) = ui.allocate_exact_size(
                     egui::vec2(
                         ui.available_width()
@@ -747,7 +672,8 @@ impl Tree {
                     ),
                     egui::Sense::click_and_drag(),
                 );
-                // O realce, as guias de recuo e a seta da pasta são do estilo.
+                // The highlight, the indentation guides and the arrow of the folder
+                // belong to the style.
                 let icon_x = super::styles::active(c).paint_tree_row(
                     ui.painter(),
                     rect,
@@ -758,14 +684,10 @@ impl Tree {
                 );
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
-                let left = if code && dir {
-                    left - egui::vec2(icon_width, 0.)
-                } else {
+                if !is_bare {
                     super::file_icons::paint(ui.painter(), left, icons, kind, colors, s, &font);
-                    left
-                };
-                // Uma imagem leva a marca no canto; uma palavra, antes dela.
-                let is_word = matches!(icons, super::styles::IconStyle::Ascii);
+                }
+                // An image carries the mark in the corner; a word, before it.
                 let corner = egui::vec2(if is_word { -14. } else { 6. }, -6.);
                 if p.manual_main_tex.as_ref() == Some(path) {
                     let pin = pos + corner;
@@ -805,11 +727,10 @@ impl Tree {
                     } else {
                         code.to_string()
                     };
-                    // Na borda direita do painel, sobre os nomes que chegam até lá.
-                    let font = if blocks {
-                        super::fonts::medium(ui.ctx(), c.ui_font_size)
-                    } else {
-                        egui::FontId::monospace(c.ui_font_size)
+                    // At the right edge of the panel, over the names that reach there.
+                    let font = match is_stone {
+                        true => super::fonts::medium(ui.ctx(), c.ui_font_size),
+                        false => egui::FontId::monospace(c.ui_font_size),
                     };
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
@@ -851,7 +772,7 @@ impl Tree {
                         self.edit = None;
                     }
                     focus.request_focus();
-                    // O menu de um dos arquivos escolhidos é sobre todos eles.
+                    // The menu of one of the chosen files is about all of them.
                     if r.clicked() || !self.chosen.contains(path) {
                         picked = Some(path);
                     }
@@ -887,7 +808,7 @@ impl Tree {
                 };
                 self.choose(path, modifiers, &rows);
             }
-            // Abaixo do último arquivo: o próprio projeto.
+            // Below the last file: the project itself.
             let rest = ui.available_rect_before_wrap();
             if !rest.is_positive() {
                 return;
@@ -947,7 +868,6 @@ impl Tree {
                 let action = Footer {
                     danger: &s.delete,
                     cancel: &s.cancel,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, c);
@@ -987,8 +907,6 @@ impl Tree {
                 let action = Footer {
                     primary: title,
                     cancel: &s.cancel,
-                    enter: true,
-                    esc: true,
                     blocked: name.trim().is_empty(),
                     ..Default::default()
                 }
@@ -1037,13 +955,13 @@ fn several_files_are_chosen_and_changed_together() {
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone(), paths[4].clone()]);
-    // Fora da escolha, só o próprio arquivo.
+    // Outside the choice, only the file itself.
     assert_eq!(tree.picked(&paths[3]), [paths[3].clone()]);
     tree.choose(&paths[4], Modifiers::COMMAND, &rows);
     assert_eq!(tree.picked(&paths[2]), [paths[2].clone()]);
     tree.choose(&paths[2], Modifiers::NONE, &rows);
     tree.choose(&paths[0], Modifiers::SHIFT, &rows);
-    // A pasta leva junto o arquivo dela.
+    // The folder takes its file along.
     assert_eq!(tree.picked(&paths[0]), [paths[0].clone(), paths[2].clone()]);
     tree.transfer(egui::Key::C, &paths[0], true, false);
     let Some(Request::Many(copies)) = tree.transfer(egui::Key::V, root.path(), true, true) else {

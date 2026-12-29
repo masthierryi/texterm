@@ -1,13 +1,13 @@
-//! A versão do formato de cada arquivo de ajustes (`schema_version`).
+//! The version of the format of each settings file (`schema_version`).
 //!
-//! Ideia central: não há migração. Um arquivo de outra versão ganha uma cópia
-//! ao lado (`config.toml.v0.bak`) e é escrito de novo; quem chama decide se o
-//! texto novo é só o padrão ou se aproveita o que ainda entende do antigo.
-//! Migrar chave por chave custava 400 linhas que ninguém testava em uso.
+//! The idea: there is no migration. A file of another version gets a copy beside it
+//! (`config.toml.v0.bak`) and is written again; who calls decides whether the new text is
+//! just the default or uses what it still understands of the old one. Migrating key by
+//! key took 400 lines that nobody tested in use.
 //!
-//! Entra o caminho, a versão deste programa e quem escreve o texto novo; sai
-//! o texto, já nesta versão, e onde ficou a cópia. Os arquivos das versões
-//! alfa não têm a chave: contam como versão 0.
+//! In: the path, the version of this program and who writes the new text; out: the text,
+//! already in this version, and where the copy went. The files of the alpha versions do
+//! not have the key: they count as version 0.
 use super::write_data_file;
 use std::{
     fs, io,
@@ -19,11 +19,11 @@ pub const KEY: &str = "schema_version";
 pub struct Opened {
     pub text: String,
     pub is_new: bool,
-    /// A cópia do arquivo de outra versão.
+    /// The copy of the file of another version.
     pub backup: Option<PathBuf>,
 }
 
-/// `write` recebe o texto antigo, quando há um de outra versão.
+/// `write` receives the old text, when there is one of another version.
 pub fn open(
     path: &Path,
     version: i64,
@@ -36,8 +36,8 @@ pub fn open(
     };
     let mut backup = None;
     if let Some(text) = &old {
-        // Um arquivo com erro de digitação não é de outra versão: quem o lê
-        // mostra a linha errada, e nada se perde.
+        // A file with a typing mistake is not of another version: who reads it shows the
+        // wrong line, and nothing is lost.
         let Ok(table) = text.parse::<toml::Table>() else {
             return Ok(Opened {
                 text: text.clone(),
@@ -97,7 +97,7 @@ fn another_version_is_copied_and_written_again() {
         assert_eq!(fs::read_to_string(opened.backup.unwrap()).unwrap(), old);
         assert_eq!(fs::read_to_string(&path).unwrap(), "schema_version = 2\n");
     }
-    // Um erro de digitação fica para quem digitou.
+    // A typing mistake stays for who typed it.
     fs::write(&path, "mine = ").unwrap();
     assert!(open(&path, 2, fresh).unwrap().backup.is_none());
     assert_eq!(fs::read_to_string(&path).unwrap(), "mine = ");

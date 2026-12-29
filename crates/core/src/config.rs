@@ -1,13 +1,13 @@
-//! Os ajustes do programa, que moram em `config.toml`.
+//! The settings of the program, which live in `config.toml`.
 //!
-//! Ideia central: `Config` é uma struct de dados simples, igual ao arquivo.
-//! `parse` lê, põe cada número na faixa e cada escolha entre as conhecidas;
-//! `update_document` escreve de volta sem mexer nos comentários de quem edita
-//! à mão. O programa clona a struct, muda e grava: não há sinal nem evento.
+//! The idea: `Config` is a struct of plain data, equal to the file. `parse` reads, puts
+//! each number in its range and each choice among the known ones; `update_document`
+//! writes back without touching the comments of who edits by hand. The program clones the
+//! struct, changes it and saves: there is no signal and no event.
 //!
-//! Entram os textos de `config.toml` e `recipes.toml`; sai um `Config` válido.
-//! `SplitSizes` são os tamanhos dos painéis, guardados por projeto.
-//! `ConfigWatch` avisa quando outro programa mudou o arquivo.
+//! In: the texts of `config.toml` and `recipes.toml`; out: a valid `Config`. `SplitSizes`
+//! are the sizes of the panels, kept for each project. `ConfigWatch` tells when another
+//! program changed the file.
 use crate::{
     files::{
         folders::{config_dir, local_dir, project_hash},
@@ -22,7 +22,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, sync::LazyLock};
 
-/// A versão do formato de `config.toml`.
+/// The version of the format of `config.toml`.
 pub const SCHEMA: i64 = 2;
 
 const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
@@ -33,11 +33,14 @@ schema_version = 2
 display_name = "" # shown to the others in a session
 offline = false # no access to the network at all, except for the line below
 offline_blocks_session = true # false: a collaboration session still works while offline
-collab_bind_mode = "Localhost"
+collab_bind_mode = "Localhost" # Localhost, Tailscale, or Direct (people on any network, through iroh)
+# Only for Tailscale. The accounts that may enter, verified by Tailscale: "ana@ufmg.br, *@ime.usp.br". Empty: everyone with the invite
+collab_logins = ""
+# Only for Direct. What helps the two computers find each other: public (run by n0, the makers of iroh), none, or the address of yours
+collab_relay = "public"
 collab_port = 8420
 collab_host_compile = false
 collab_isolated_copy = false
-allow_latexmkrc = false
 git_mode = "advanced"
 git_sync_on_session_end = true
 
@@ -92,6 +95,7 @@ draft_show_tables = true
 draft_show_listings = false
 draft_resolve_references = false
 precompile_preamble = false
+drawing_program = "" # opens the drawing at the cursor; empty: the program of the system for .tikz files
 tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
@@ -100,10 +104,11 @@ show_column_guide = false
 column_guide_position = 80
 column_guide_width = 1.0
 show_project_tree = true
+show_outline = false # the titles of the document, beside the project tree
 # From the edge of the window to the middle. Sides: left, right, top, bottom or auto
-panels = ["tree:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
+panels = ["tree:left", "outline:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
 # What F1, F2, F3 and F4 hide, as h, j, k and l in Vim: a whole side (left, bottom, top, right)
-# or one of: tree, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
+# or one of: tree, outline, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
 hide_keys = ["left", "bottom", "top", "right"]
 line_number_min_width = 16.0
 scrollbar_mode = "hover" # always, hover (overlay), or hidden
@@ -113,7 +118,10 @@ problems_panel_height = 150.0
 project_tree_width = 250.0
 remember_project_state = true
 window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
-icon_style = "match" # project tree icons: match (the interface style's), vector, ascii, or symbols
+window_controls_side = "right" # or left
+# match (the interface style's), vector, tiles, drafting, pixels or stickers;
+# ascii and symbols change only the icons of the project tree
+icon_style = "match"
 show_status_bar = true
 show_menu_hint = false
 border_width = 1.0
@@ -133,6 +141,10 @@ spell_languages = ["pt", "en"]
 
 # zotero.org library, with a key given in Settings. Without one, the Zotero on this computer is used
 zotero_user = ""
+# Mendeley: ID of the application registered by you at dev.mendeley.com. Its secret stays in the keyring of the system
+mendeley_app = ""
+# Where "More templates" looks, only when it is clicked. Empty: nowhere
+template_index = "https://raw.githubusercontent.com/masthierryi/texterm/main/gallery/index.toml"
 editor_font_size = 14.0
 editor_font_family = "JetBrains Mono" # comes with the program; or monospace, proportional, or an installed font family
 # bg_color = [24, 26, 31, 255]
@@ -149,7 +161,6 @@ blocks_menu_bar_mode = "always"
 show_hints_on_startup = true
 
 # Editing.
-toolbar_style = "filled"
 corner_radius = 10
 pin_window_controls = true
 editor_mode = "standard" # standard or vim
@@ -185,6 +196,7 @@ pdf_canvas_match_theme = true
 pdf_fg_match_theme = false
 pdf_bg_match_theme = false
 pdf_status_mode = "theme"
+pdf_bar = "bottom" # the buttons of the viewer in the graphical styles: bottom or top
 pdf_view_mode = "single"
 synctex_focus_editor = true # after a double click on the PDF
 synctex_focus_pdf = false # after a double click on the text
@@ -226,7 +238,7 @@ pdf_selection_color = [100, 170, 255, 85]
 # Keyboard shortcuts are stored in keybinds.toml.
 "#;
 
-/// O arquivo da primeira vez, com a tabela de módulos no fim.
+/// The file of the first time, with the table of modules at the end.
 pub fn template() -> String {
     let mut text = format!(
         "{PLAIN_CONFIG}\n# A module that sleeps uses no memory and leaves no button.\n[modules]\n"
@@ -248,7 +260,7 @@ pub enum UndoGrouping {
     Character,
 }
 
-/// Quando um colchete em uma fórmula cresce com o que tem dentro.
+/// When a bracket in a formula grows with what is inside.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MathDelimiters {
@@ -258,15 +270,15 @@ pub enum MathDelimiters {
     Plain,
 }
 
-/// O modo Fast como página.
+/// Fast Mode as a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageView {
     #[default]
     Off,
-    /// No lugar do código.
+    /// In the place of the code.
     Single,
-    /// À direita do código, só para ler.
+    /// At the right of the code, only to read.
     Beside,
 }
 
@@ -314,6 +326,8 @@ pub enum CollabBindMode {
     #[default]
     Localhost,
     Tailscale,
+    /// Computers on any network, joined by iroh.
+    Direct,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,10 +338,11 @@ pub struct Config {
     pub offline: bool,
     pub offline_blocks_session: bool,
     pub collab_bind_mode: CollabBindMode,
+    pub collab_logins: String,
+    pub collab_relay: String,
     pub collab_port: u16,
     pub collab_host_compile: bool,
     pub collab_isolated_copy: bool,
-    pub allow_latexmkrc: bool,
     pub collab_data_dir: Option<PathBuf>,
     pub git_mode: GitMode,
     pub git_sync_on_session_end: bool,
@@ -345,23 +360,20 @@ pub struct Config {
     pub ghost_text_enabled: bool,
     pub ai_include_active_context: bool,
     pub ai_base_url: String,
-    /// Guardada em `secrets.toml`.
-    #[serde(skip)]
-    pub ai_api_key: String,
     pub ai_model: String,
     pub theme: String,
-    /// `single`, ou `system` para seguir o claro e o escuro dele.
+    /// `single`, or `system` to follow its light and dark.
     pub theme_mode: String,
     pub theme_light: String,
     pub theme_dark: String,
     pub relative_line_numbers: bool,
     pub ui_style: String,
-    /// As opções de cada estilo: gravadas em `styles/<id>.toml` e copiadas aqui.
+    /// The options of each style: saved in `styles/<id>.toml` and copied here.
     pub padding_border: bool,
-    /// Os botões da janela sempre à vista, e não só com o ponteiro perto.
+    /// The window buttons always in sight, and not only with the pointer near.
     pub pin_window_controls: bool,
     pub panel_elevation: f32,
-    /// As opções não salvas dos estilos por que o rascunho já passou.
+    /// The unsaved options of the styles the draft went through.
     #[serde(skip)]
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
@@ -378,7 +390,7 @@ pub struct Config {
     pub enable_viewer_tabs: bool,
     pub hide_build_files: bool,
     pub image_default_dir: String,
-    /// Uma imagem solta entra em uma figura, com legenda e rótulo.
+    /// A dropped image enters inside a figure, with caption and label.
     pub image_drop_figure: bool,
     pub image_placement: String,
     pub image_default_width: String,
@@ -392,6 +404,7 @@ pub struct Config {
     pub draft_show_listings: bool,
     pub draft_resolve_references: bool,
     pub precompile_preamble: bool,
+    pub drawing_program: String,
     pub tikz_externalize: bool,
     pub auto_save: bool,
     pub auto_save_on_pause: bool,
@@ -413,13 +426,15 @@ pub struct Config {
     pub project_tree_width: f32,
     pub remember_project_state: bool,
     pub show_project_tree: bool,
+    pub show_outline: bool,
     pub window_controls_style: String,
+    pub window_controls_side: String,
     pub show_status_bar: bool,
     pub show_menu_hint: bool,
     pub border_width: f32,
-    /// A fonte da interface; vazio é a do estilo em uso.
+    /// The font of the interface; empty is the one of the style in use.
     pub interface_font: String,
-    /// Os ícones da árvore: `match`, `vector`, `ascii` ou `symbols`.
+    /// The icons of the tree: `match`, `vector`, `ascii` or `symbols`.
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
@@ -429,9 +444,8 @@ pub struct Config {
     pub grammar_check: bool,
     pub spell_languages: Vec<String>,
     pub zotero_user: String,
-    /// Guardada em `secrets.toml`.
-    #[serde(skip)]
-    pub zotero_key: String,
+    pub mendeley_app: String,
+    pub template_index: String,
     pub editor_font_size: f32,
     pub editor_font_family: String,
     pub bg_color: Option<[u8; 4]>,
@@ -442,7 +456,6 @@ pub struct Config {
     pub menu_bar_mode: String,
     pub blocks_menu_bar_mode: String,
     pub show_hints_on_startup: bool,
-    pub toolbar_style: String,
     pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,
@@ -462,11 +475,12 @@ pub struct Config {
     pub pdf_fg_match_theme: bool,
     pub pdf_bg_match_theme: bool,
     pub pdf_status_mode: String,
+    pub pdf_bar: String,
     pub pdf_view_mode: String,
     pub live_preview_strip: bool,
     pub synctex_focus_editor: bool,
     pub synctex_focus_pdf: bool,
-    /// A marca de um salto, no texto e no PDF.
+    /// The mark of a jump, in the text and in the PDF.
     pub synctex_color: [u8; 4],
     pub pdf_scrollbar: String,
     pub pdf_invert_colors: bool,
@@ -505,7 +519,7 @@ pub struct Config {
     pub pdf_selection_color: [u8; 4],
 }
 
-/// Os valores de fábrica são os do arquivo da primeira vez: uma lista só.
+/// The factory values are the ones of the file of the first time: a single list.
 impl Default for Config {
     fn default() -> Self {
         static CONFIG: LazyLock<Config> = LazyLock::new(|| Config::parse("").expect("template"));
@@ -513,14 +527,23 @@ impl Default for Config {
     }
 }
 
-/// O tamanho que a pessoa deu a cada painel móvel, arrastando a divisa. Um
-/// valor por `Panel`, à parte para quando ele é coluna e quando é linha; zero
-/// é "nunca mexido". O PDF guarda a fração que ocupa, os outros, pontos.
+/// The size the person gave to each movable panel by dragging the divider. One value for
+/// each `Panel`, apart for when it is a column and when it is a row; zero is "never
+/// touched". The PDF keeps the fraction it takes, the others, points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SplitSizes {
+    #[serde(deserialize_with = "padded")]
     pub columns: [f32; MOVABLE],
+    #[serde(deserialize_with = "padded")]
     pub rows: [f32; MOVABLE],
+}
+
+/// A file from before a panel existed has fewer numbers.
+fn padded<'de, D: serde::Deserializer<'de>>(source: D) -> Result<[f32; MOVABLE], D::Error> {
+    let mut sizes = Vec::<f32>::deserialize(source)?;
+    sizes.resize(MOVABLE, 0.);
+    Ok(std::array::from_fn(|i| sizes[i]))
 }
 
 impl SplitSizes {
@@ -595,11 +618,11 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     assert_ne!(SplitSizes::path(&a)?, SplitSizes::path(&b)?);
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     let first = SplitSizes {
-        columns: [490., 480., 0.62, 0., 0.],
-        rows: [0., 0., 0., 180., 360.],
+        columns: [490., 480., 0.62, 0., 0., 0.],
+        rows: [0., 0., 0., 180., 360., 0.],
     };
     let second = SplitSizes {
-        columns: [0., 0., 0.31, 0., 0.],
+        columns: [0., 0., 0.31, 0., 0., 0.],
         ..Default::default()
     };
     first.save(&a)?;
@@ -619,20 +642,9 @@ fn split_sizes_are_local_atomic_and_project_scoped() -> io::Result<()> {
     SplitSizes::clear(Some(&a), false)?;
     assert_eq!(SplitSizes::load(&a)?, SplitSizes::default());
     assert_eq!(SplitSizes::load(&b)?, second);
+    fs::write(SplitSizes::path(&b)?, "columns = [1.0, 2.0]")?;
+    assert_eq!(SplitSizes::load(&b)?.columns, [1., 2., 0., 0., 0., 0.]);
     Ok(())
-}
-
-/// As chaves ficam fora do `config.toml`, que muita gente publica com os seus
-/// dotfiles, num arquivo que só o usuário lê.
-#[derive(Serialize, Deserialize, Default, PartialEq)]
-#[serde(default)]
-struct Secrets {
-    ai_api_key: String,
-    zotero_key: String,
-}
-
-fn secrets_path() -> PathBuf {
-    local_dir().join("secrets.toml")
 }
 
 pub fn config_path() -> PathBuf {
@@ -647,7 +659,7 @@ impl Config {
             self.fast_blocks_opacity
         }
     }
-    /// Se um módulo está acordado: a única pergunta que o programa faz.
+    /// Whether a module is awake: the only question the program asks.
     pub fn has(&self, module: Module) -> bool {
         self.modules.has(module)
     }
@@ -657,8 +669,8 @@ impl Config {
         width.bytes().all(|b| b.is_ascii_digit() || b == b'.')
             && width.parse::<f32>().is_ok_and(|v| v.is_finite() && v > 0.)
     }
-    /// Lê o texto do arquivo por cima do de fábrica, então o que falta tem o
-    /// valor de fábrica. Um valor do tipo errado é um erro que diz qual foi.
+    /// Reads the text of the file over the factory one, so what is missing has the
+    /// factory value. A value of the wrong type is an error that says which one.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         static DEFAULTS: LazyLock<toml::Table> =
             LazyLock::new(|| template().parse().expect("valid template"));
@@ -687,7 +699,7 @@ impl Config {
         config.recipes = recipe_presets();
         config.tab_width_ch = config.tab_width_ch.clamp(8, 48);
         config.auto_save_delay_ms = config.auto_save_delay_ms.clamp(100, 60000);
-        config.corner_radius = config.corner_radius.min(12);
+        config.corner_radius = config.corner_radius.min(16);
         config.image_default_width = config
             .image_default_width
             .trim_end_matches(r"\linewidth")
@@ -698,7 +710,7 @@ impl Config {
         config.column_guide_position = config.column_guide_position.clamp(1, 1000);
         config.indent_width = config.indent_width.clamp(1, 32);
         config.page_columns = config.page_columns.clamp(40, 200);
-        // Uma escolha desconhecida vira a primeira.
+        // An unknown choice becomes the first.
         for (value, choices) in [
             (
                 &mut config.window_controls_style,
@@ -706,11 +718,16 @@ impl Config {
             ),
             (
                 &mut config.icon_style,
-                &["match", "vector", "ascii", "symbols"],
+                &[
+                    "match", "vector", "tiles", "drafting", "pixels", "stickers", "ascii",
+                    "symbols",
+                ],
             ),
+            (&mut config.window_controls_side, &["right", "left"]),
             (&mut config.editor_mode, &["standard", "vim"]),
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
             (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
+            (&mut config.pdf_bar, &["bottom", "top"]),
             (&mut config.pdf_view_mode, &["single", "continuous"]),
             (&mut config.pdf_scrollbar, &["hover", "always", "hidden"]),
             (&mut config.equation_alignment, &["center", "left"]),
@@ -723,7 +740,7 @@ impl Config {
                 *value = choices[0].into();
             }
         }
-        // Um valor que não é número volta ao da última coluna.
+        // A value that is not a number goes back to the one in the last column.
         for (value, range, fallback) in [
             (&mut config.backdrop_noise, 0.0..=1., 0.),
             (&mut config.cursor_width, 1.0..=8., 2.),
@@ -767,7 +784,7 @@ impl Config {
             .or_else(|| self.recipes.iter().find(|r| r.name == LUA_RECIPE))
             .unwrap_or(&self.recipes[0])
     }
-    /// Roda com esta receita daqui em diante.
+    /// Runs with this recipe from here on.
     pub fn choose_recipe(&mut self, name: &str) {
         if self.active_recipe == "last_used" && name != AUTO_RECIPE {
             self.last_used_recipe = name.into();
@@ -775,7 +792,7 @@ impl Config {
             self.active_recipe = name.into();
         }
     }
-    /// O que o botão de compilar diz que vai usar.
+    /// What the compile button says it is going to use.
     pub fn recipe_label(&self) -> &str {
         if self.active_recipe == AUTO_RECIPE {
             crate::i18n::tr("Automatic")
@@ -795,11 +812,11 @@ impl Config {
         self.install_recipes(recipes::parse_recipes(&file.text)?);
         Ok(file.backup)
     }
-    /// Lê o arquivo, ou escreve o da primeira vez. Diz se é a primeira vez e
-    /// onde ficou a cópia de um arquivo de outra versão.
+    /// Reads the file, or writes the one of the first time. Says whether it is the first
+    /// time and where the copy of a file of another version went.
     pub fn load() -> io::Result<(Self, bool, Option<PathBuf>)> {
         let file = schema::open(&config_path(), SCHEMA, |old| {
-            // O idioma ainda não foi lido, e os comentários já saem nele.
+            // The language was not read yet, and the comments already come out in it.
             let old_table = old.and_then(|old| old.parse::<toml::Table>().ok());
             let language = old_table
                 .as_ref()
@@ -808,11 +825,11 @@ impl Config {
             old.map_or_else(template, Self::salvage)
         })?;
         let config = Self::parse(&file.text).map_err(io::Error::other)?;
-        Ok((config.with_secrets(), file.is_new, file.backup))
+        Ok((config, file.is_new, file.backup))
     }
 
-    /// O arquivo novo com o que ainda vale do antigo: cada opção que existe e
-    /// aceita o valor antigo fica com ele.
+    /// The new file with what is still valid of the old one: each option that exists and
+    /// accepts the old value keeps it.
     fn salvage(old: &str) -> String {
         let fresh = template();
         let known: toml::Table = fresh.parse().expect("valid template");
@@ -829,34 +846,7 @@ impl Config {
         config.update_document(&fresh).unwrap_or(fresh)
     }
 
-    fn with_secrets(mut self) -> Self {
-        let text = fs::read_to_string(secrets_path()).unwrap_or_default();
-        let kept: Secrets = toml::from_str(&text).unwrap_or_default();
-        self.ai_api_key = kept.ai_api_key;
-        self.zotero_key = kept.zotero_key;
-        self
-    }
-
-    fn save_secrets(&self) -> io::Result<()> {
-        let secrets = Secrets {
-            ai_api_key: self.ai_api_key.clone(),
-            zotero_key: self.zotero_key.clone(),
-        };
-        let path = secrets_path();
-        let old = fs::read_to_string(&path).unwrap_or_default();
-        let text = toml::to_string(&secrets).map_err(io::Error::other)?;
-        let is_empty = secrets == Secrets::default();
-        if old == text || old.is_empty() && is_empty {
-            return Ok(());
-        }
-        if is_empty {
-            return fs::remove_file(path);
-        }
-        write_data_file(&path, |file| io::Write::write_all(file, text.as_bytes()))
-    }
-
     pub fn save(&self) -> io::Result<()> {
-        self.save_secrets()?;
         let path = config_path();
         let existing = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -870,9 +860,8 @@ impl Config {
         Ok(())
     }
 
-    /// O texto do arquivo com os valores de agora. Comentários e ordem ficam
-    /// como estavam; uma opção que não existe mais, ou que voltou a ficar
-    /// vazia, sai.
+    /// The text of the file with the values of now. Comments and order stay as they were;
+    /// an option that no longer exists, or that is empty again, leaves.
     fn update_document(&self, existing: &str) -> io::Result<String> {
         let values = toml::Table::try_from(self).map_err(io::Error::other)?;
         let mut document = existing
@@ -953,15 +942,11 @@ impl ConfigWatch {
             return None;
         }
         self.last_read = Some(text.clone());
-        Some(
-            Config::parse(&text)
-                .map(Config::with_secrets)
-                .map_err(|error| error.to_string()),
-        )
+        Some(Config::parse(&text).map_err(|error| error.to_string()))
     }
 }
 
-/// Muda tudo o que dá para mudar sem sair da faixa.
+/// Changes everything that can change without leaving its range.
 #[cfg(test)]
 fn changed_everywhere() -> Config {
     let mut table = toml::Table::try_from(Config::default()).unwrap();
@@ -988,7 +973,7 @@ fn every_setting_goes_to_the_file_and_back() {
     for existing in ["", &template()] {
         let text = config.update_document(existing).unwrap();
         assert_eq!(Config::parse(&text).unwrap(), config);
-        // De volta ao que era: o que era vazio sai do arquivo.
+        // Back to what it was: what was empty leaves the file.
         let back = Config::default().update_document(&text).unwrap();
         assert!(!back.contains("\nbg_color ="), "{back}");
         assert_eq!(Config::parse(&back).unwrap(), Config::default());
@@ -1023,7 +1008,6 @@ fn a_wrong_value_names_its_option() {
     assert!(error.contains("word_wrap"), "{error}");
 }
 
-/// Um arquivo da versão alfa perde só o que mudou de nome ou de tipo.
 #[test]
 fn adding_paper_keeps_existing_pdf_and_menu_choices() {
     let migrated =
@@ -1035,6 +1019,7 @@ fn adding_paper_keeps_existing_pdf_and_menu_choices() {
     assert_eq!(c.blocks_menu_bar_mode, "always");
 }
 
+/// A file of the alpha version loses only what changed name or type.
 #[test]
 fn an_alpha_file_keeps_what_is_still_understood() {
     let old = "theme = 'Nord'\ngit_mode = 'disabled'\nai_enabled = true\neditor_font_size = 17.0\n";
@@ -1052,23 +1037,12 @@ fn an_alpha_file_keeps_what_is_still_understood() {
     );
 }
 
-#[test]
-fn secrets_never_reach_the_settings_file() {
-    let config = Config {
-        ai_api_key: "segredo".into(),
-        zotero_key: "segredo".into(),
-        ..Default::default()
-    };
-    let text = config.update_document("ai_api_key = 'segredo'").unwrap();
-    assert!(!text.contains("segredo"), "{text}");
-}
-
-/// O que a primeira vez não pode ter: rede, IA ou sessão sem ninguém pedir.
+/// What the first time cannot have: network, AI or a session that nobody asked for.
 #[test]
 fn nothing_talks_to_the_network_by_default() {
     let config = Config::default();
     assert!(!config.has(Module::Ai) && !config.has(Module::Collab));
-    assert!(!config.ghost_text_enabled && !config.collab_host_compile && !config.allow_latexmkrc);
+    assert!(!config.ghost_text_enabled && !config.collab_host_compile);
     assert_eq!(config.ai_base_url, "http://localhost:11434/v1");
     assert_eq!(config.collab_bind_mode, CollabBindMode::Localhost);
     assert!(!config.offline && config.offline_blocks_session);

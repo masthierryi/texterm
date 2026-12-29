@@ -1,10 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-//! O começo do programa: lê os argumentos e as configurações e abre a janela.
+//! The beginning of the program: reads the arguments and the settings and opens the
+//! window.
 //!
-//! Ideia central: nada demorado antes da primeira tela. As fontes do sistema e a
-//! limpeza do cache começam em outra linha de execução, e um arquivo de configuração
-//! com erro vira um aviso com o valor de fábrica, nunca um programa que não abre.
+//! The idea: nothing slow before the first screen. The fonts of the system and the
+//! cleaning of the cache start on another thread, and a settings file with an error
+//! becomes a notice with the factory value, never a program that does not open.
 
+use eframe::wgpu;
 use texterm_interface::*;
 use winit::event_loop::EventLoop;
 
@@ -29,11 +31,24 @@ static WINDOW_ICON: std::sync::LazyLock<std::sync::Arc<egui::IconData>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(window_icon()));
 
 const TRANSPARENT_VIEWPORT: bool = true;
-// Uma janela transparente desde o começo. O eframe escolhe como o sistema a apresenta e
-// configura a superfície ao criá-la.
+// A transparent window from the start. eframe chooses how the system presents it and
+// configures the surface when creating it.
 fn window_options() -> eframe::NativeOptions {
+    let mut graphics = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut graphics.wgpu_setup {
+        // A text editor needs few and small textures. By default the graphics library
+        // reserves blocks of 64 and 128 MiB, as for a game; these start at 4 and 8.
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..usual(adapter)
+        });
+    }
     eframe::NativeOptions {
-        multisampling: 4,
+        wgpu_options: graphics,
+        // egui already softens every edge. Four samples per pixel on top of that cost
+        // 32 MiB in a 1920 x 1080 window and change no pixel by more than 9%.
+        multisampling: 0,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(WINDOW_ICON.clone())
             .with_decorations(false)
@@ -44,15 +59,16 @@ fn window_options() -> eframe::NativeOptions {
     }
 }
 
-/// Lê os ajustes, as receitas e os atalhos. O que falha vira um aviso e o
-/// programa abre com o valor de fábrica; o que era de outra versão foi
-/// copiado, e o aviso diz onde.
+/// Reads the settings, the recipes and the shortcuts. What fails becomes a notice and the
+/// program opens with the factory value; what belonged to another version was copied, and
+/// the notice says where.
 fn load_settings() -> (config::Config, bool, Option<String>, i18n::Strings) {
     let (mut config, mut first_launch) = (config::Config::default(), false);
     let (mut copies, mut errors) = (vec![], vec![]);
     match config::Config::load() {
         Ok((own, is_new, copy)) => {
-            (config, first_launch) = (own, is_new);
+            let again = std::env::var_os("TEXTERM_FIRST_LAUNCH").is_some();
+            (config, first_launch) = (own, is_new || again);
             copies.extend(copy);
         }
         Err(error) => errors.push(error),
@@ -91,6 +107,11 @@ fn main() -> eframe::Result {
     ui::fonts::scan_in_background();
     let options = window_options();
     let (config, first_launch, notice, strings) = load_settings();
+    let old_keys = files::folders::local_dir().join("secrets.toml");
+    if old_keys.exists() {
+        let ai_address = config.ai_base_url.clone();
+        std::thread::spawn(move || vault::adopt(&old_keys, &ai_address));
+    }
     if config.auto_prune_build_cache {
         std::thread::spawn(compiler::runner::prune_build_cache);
     }
@@ -106,7 +127,7 @@ fn main() -> eframe::Result {
             context
                 .egui_ctx
                 .tessellation_options_mut(|options| options.feathering = true);
-            // As fontes ficam disponíveis no começo do primeiro quadro.
+            // The fonts become available at the beginning of the first frame.
             let warm = std::sync::Once::new();
             let key_size = config.ui_font_size;
             context.egui_ctx.on_begin_pass(
@@ -145,6 +166,19 @@ fn main() -> eframe::Result {
     let modifiers = Default::default();
     events.run_app(&mut keys::Keys { app, modifiers })?;
     if !opened.get() {
+        // The graphics library chooses one way of drawing and gives up when its driver fails.
+        // OpenGL is the way that nearly every computer has: the program opens again with it,
+        // once.
+        if std::env::var_os("WGPU_BACKEND").is_none()
+            && let Ok(program) = std::env::current_exe()
+            && let Ok(end) = std::process::Command::new(program)
+                .args(std::env::args_os().skip(1))
+                .env("WGPU_BACKEND", "gl")
+                .envs(first_launch.then_some(("TEXTERM_FIRST_LAUNCH", "1")))
+                .status()
+        {
+            std::process::exit(end.code().unwrap_or(1));
+        }
         eprintln!("texterm: no window could be opened. Check the graphics driver.");
         std::process::exit(1);
     }

@@ -1,9 +1,9 @@
-//! Conversa com um modelo de linguagem, daqui ou de um serviço.
+//! Talks to a language model, on this computer or of a service.
 //!
-//! Ideia central: quase todos falam o mesmo protocolo, o da OpenAI; um endereço e uma
-//! chave bastam. A resposta é mostrada enquanto chega. O que vai junto é o que a pessoa
-//! anexou e, se ela deixou, o texto em volta do cursor, com um limite que se vê antes de
-//! enviar. Entra: as mensagens. Sai: o texto e quanto custou.
+//! The idea: almost all of them speak the same protocol, the one of OpenAI; an address
+//! and a key are enough. The answer is shown while it arrives. What goes along is what
+//! the person attached and, if allowed, the text around the cursor, with a limit that is
+//! seen before sending. In: the messages. Out: the text and how much it cost.
 use crate::{
     config::Config,
     i18n::{Strings, message},
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Read},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::LazyLock,
     time::Duration,
 };
@@ -47,12 +47,83 @@ pub struct Message {
     pub truncated: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    // O histórico é só para a tela. payload() envia apenas o papel e o conteúdo.
+    // The history is only for the screen. payload() sends only the role and the content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<Excerpt>,
 }
+
+/// The lines a question is about, which the answer may bring back corrected.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Excerpt {
+    pub path: PathBuf,
+    /// Of the first line, from 1.
+    pub line: usize,
+    pub text: String,
+}
+impl Excerpt {
+    /// An error is often noticed after where it is: more lines before than after.
+    pub fn around(path: PathBuf, rope: &ropey::Rope, line: usize) -> Self {
+        let first = line.saturating_sub(1 + 20).min(rope.len_lines() - 1);
+        let end = (line + 10).clamp(first + 1, rope.len_lines());
+        let lines = rope.line_to_char(first)..rope.line_to_char(end);
+        Self {
+            path,
+            line: first + 1,
+            text: rope.slice(lines).to_string(),
+        }
+    }
+
+    pub fn last_line(&self) -> usize {
+        self.line + self.text.lines().count().max(1) - 1
+    }
+
+    /// What goes after the question: how to answer, and the lines.
+    fn request(&self, format: crate::format::Format) -> String {
+        let (first, last) = (self.line, self.last_line());
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        format!(
+            "\n\nThe problem was reported by the compiler or the editor in {name}, a {} file. \
+             Explain the cause in at most three sentences. {} Then write lines {first} to {last} \
+             corrected, all of them, in a single code block, changing only what the problem \
+             requires. If the correction is outside these lines, say where and write no code \
+             block.\n\nLines {first} to {last}:\n```\n{}\n```",
+            format.name(),
+            crate::i18n::tr("Answer in English."),
+            self.text
+                .trim_end_matches(['\r', '\n'])
+                .replace("\r\n", "\n"),
+        )
+    }
+
+    /// Where the lines are now: they may have moved, and may be repeated.
+    pub fn find(&self, rope: &ropey::Rope) -> Option<std::ops::Range<usize>> {
+        let text = rope.to_string();
+        let size = self.text.chars().count();
+        let was = rope.line_to_char((self.line - 1).min(rope.len_lines() - 1));
+        let places = text.match_indices(&self.text);
+        let places = places.map(|(at, _)| rope.byte_to_char(at));
+        let start = places.min_by_key(|at| at.abs_diff(was))?;
+        Some(start..start + size)
+    }
+
+    /// The lines of the answer with the end of line of these.
+    pub fn corrected(&self, answer: &str) -> String {
+        let kept = self.text.trim_end_matches(['\r', '\n']);
+        let end = &self.text[kept.len()..];
+        let eol = if self.text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let lines: Vec<&str> = answer.trim_end().lines().collect();
+        lines.join(eol) + end
+    }
+}
+
 impl Message {
     pub fn new(role: &str, content: String) -> Self {
         Self {
@@ -62,6 +133,7 @@ impl Message {
             files: vec![],
             context: None,
             metadata: None,
+            excerpt: None,
         }
     }
 }
@@ -141,28 +213,32 @@ fn parse_models(data: &Value) -> Option<BTreeMap<String, bool>> {
     Some(models)
 }
 
-fn resolve_key(url: &str, key: &str) -> String {
-    if !key.trim().is_empty() {
-        return key.trim().into();
-    }
-    PROVIDERS
-        .iter()
-        .find(|p| p.0 == url && !p.2.is_empty())
-        .and_then(|p| std::env::var(p.2).ok())
-        .unwrap_or_default()
+/// The name of the key of this provider in the vault.
+pub fn key_name(base_url: &str) -> String {
+    crate::vault::name_for("ai", base_url)
 }
 
-pub fn fetch_available_models(base_url: &str, api_key: &str) -> Option<BTreeMap<String, bool>> {
+/// The header with the key of the address: from the vault, or from the environment.
+fn authorization(url: &str) -> Option<String> {
+    let from_environment = || {
+        let provider = PROVIDERS.iter().find(|p| p.0 == url && !p.2.is_empty())?;
+        std::env::var(provider.2).ok().filter(|key| !key.is_empty())
+    };
+    let key = crate::vault::read(&key_name(url));
+    let key = key.map(|key| key.expose().to_owned());
+    Some(format!("Bearer {}", key.or_else(from_environment)?))
+}
+
+pub fn fetch_available_models(base_url: &str) -> Option<BTreeMap<String, bool>> {
     let url = base_url.trim().trim_end_matches('/');
     crate::network::allow(url).ok()?;
-    let key = resolve_key(url, api_key);
     let mut request = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(15))
         .build()
         .get(&format!("{url}/models"));
-    if !key.is_empty() {
-        request = request.set("Authorization", &format!("Bearer {key}"));
+    if let Some(key) = authorization(url) {
+        request = request.set("Authorization", &key);
     }
     let models = parse_models(&request.call().ok()?.into_json().ok()?)?;
     let mut prices = PRICES.lock().unwrap();
@@ -176,16 +252,13 @@ const CHAT: &str = "/chat/completions";
 
 pub struct Client {
     url: String,
-    key: String,
     model: String,
 }
 impl Client {
     pub fn new(c: &Config, model: &str) -> Self {
         let url = c.ai_base_url.trim().trim_end_matches('/');
-        let key = resolve_key(url, &c.ai_api_key);
         Self {
             url: url.into(),
-            key,
             model: model.trim().into(),
         }
     }
@@ -199,8 +272,8 @@ impl Client {
         self.request(s, CHAT, self.payload(messages, inline), None)
     }
 
-    /// Preenche o vão entre dois textos, com um modelo feito para isso. `None` quando
-    /// não é um deles.
+    /// Fills the gap between two texts, with a model made for it. `None` when it is not
+    /// one of them.
     pub fn fill(&self, s: &Strings, before: &str, after: &str) -> Option<Result<String, String>> {
         const MODELS: [&str; 8] = [
             "coder",
@@ -216,8 +289,7 @@ impl Client {
         if !MODELS.iter().any(|name| model.contains(name)) {
             return None;
         }
-        // O Ollama, o DeepSeek e outros seguem a OpenAI; a Mistral tem o seu próprio
-        // caminho.
+        // Ollama, DeepSeek and others follow OpenAI; Mistral has its own path.
         let path = if self.url.contains("mistral.ai") {
             "/fim/completions"
         } else {
@@ -247,7 +319,7 @@ impl Client {
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::AgentBuilder::new()
                 .redirects(0)
-                // Limita o silêncio, não o tamanho: uma resposta lenta pode chegar por minutos.
+                // Limits the silence, not the size: a slow answer may arrive for minutes.
                 .timeout_connect(Duration::from_secs(15))
                 .timeout_read(Duration::from_secs(90))
                 .build()
@@ -257,8 +329,8 @@ impl Client {
         }
         crate::network::allow(&self.url).map_err(|text| crate::i18n::tr(&text).to_owned())?;
         let mut req = AGENT.post(&format!("{}{path}", self.url));
-        if !self.key.is_empty() {
-            req = req.set("Authorization", &format!("Bearer {}", self.key));
+        if let Some(key) = authorization(&self.url) {
+            req = req.set("Authorization", &key);
         } else if PROVIDERS[..3].iter().any(|p| p.0 == self.url) {
             return Err(s.ai_no_key.clone());
         }
@@ -270,8 +342,8 @@ impl Client {
         let header = |key| response.header(key).and_then(|v| v.parse::<u64>().ok());
         let remaining = header("x-ratelimit-remaining-requests");
         let limit = header("x-ratelimit-limit-requests");
-        // Alguns servidores locais no formato da OpenAI devolvem um objeto JSON só,
-        // mesmo quando se pede a resposta aos pedaços.
+        // Some local servers in the format of OpenAI give back a single JSON object, even
+        // when the answer is asked for in pieces.
         let data: Value = if status < 300
             && response.content_type() == "text/event-stream"
             && let Some(emit) = emit
@@ -350,7 +422,7 @@ impl Client {
     }
 
     fn payload(&self, messages: &[Message], inline: bool) -> Value {
-        // Os exemplos de uma sugestão não são uma conversa.
+        // The examples of a suggestion are not a conversation.
         let first = match inline {
             true => 0,
             false => messages.len().saturating_sub(MAX_HISTORY_TURNS),
@@ -366,8 +438,8 @@ impl Client {
 
 type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
 
-// Para de ler, e larga a resposta, assim que a aba cancela. Um fim sem a marca de
-// término é uma resposta partida, nunca uma completa.
+// Stops reading, and drops the answer, as soon as the tab cancels. An end without the
+// closing mark is a broken answer, never a complete one.
 fn read_stream(
     reader: impl BufRead,
     s: &Strings,
@@ -489,7 +561,17 @@ pub fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
     Some((body, chars.next().is_some()))
 }
 
-pub fn attach(root: Option<&Path>, prompt: &mut Message, s: &Strings) -> Result<(), String> {
+pub fn attach(
+    root: Option<&Path>,
+    prompt: &mut Message,
+    s: &Strings,
+    format: crate::format::Format,
+) -> Result<(), String> {
+    // Its text is of a file: an `@` there is not a mention.
+    if let Some(excerpt) = &prompt.excerpt {
+        prompt.content += &excerpt.request(format);
+        return Ok(());
+    }
     for name in attachments(&prompt.content, &prompt.files) {
         let (body, truncated) = root
             .and_then(|p| attachment(p, &name))
@@ -595,9 +677,11 @@ mod tests {
             let reply = r#"{"choices":[{"message":{"content":"answer"}}]}"#;
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nx-ratelimit-remaining-requests: 48\r\nx-ratelimit-limit-requests: 60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
         });
+        // The key of this address goes; the one of another does not.
+        crate::vault::write(&key_name(&url), "test-token");
+        crate::vault::write(&key_name("https://api.openai.com/v1"), "of-another");
         let client = Client {
             url,
-            key: "test-token".into(),
             model: "test".into(),
         };
         let result = client.complete(

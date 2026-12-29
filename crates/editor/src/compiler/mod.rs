@@ -1,8 +1,9 @@
-//! Do documento salvo ao PDF: escolher o motor, rodar, ler os erros, achar o lugar.
+//! From the saved document to the PDF: choose the engine, run, read the errors, find the
+//! place.
 //!
-//! `detect` decide com que programas, `runner` os roda, `build_state` publica o par
-//! PDF e mapa sem que um substitua o outro pela metade, `diagnostics` traduz o
-//! registro, e `synctex` e `remap` ligam cada ponto da página à linha do código.
+//! `detect` decides with which programs, `runner` runs them, `build_state` publishes the
+//! pair of PDF and map without one replacing the other halfway, `diagnostics` translates
+//! the log, and `synctex` and `remap` tie each point of the page to the line of the code.
 pub mod alignment;
 pub mod build_state;
 pub mod detect;

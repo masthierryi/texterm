@@ -1,18 +1,18 @@
-//! Compara caminhos e garante que um deles fica dentro de uma pasta.
+//! Compares paths and makes sure that one of them stays inside a folder.
 //!
-//! Ideia central: o mesmo arquivo tem muitos nomes (barra invertida, maiúsculas,
-//! `\\?\`, nomes curtos, links), e cada comparação usa a mesma chave.
-//! `confined_path` é a porta de tudo o que vem de fora, de um convidado ou de um
-//! documento: recusa `..`, caminho absoluto e link que leve para fora.
+//! The idea: the same file has many names (backslash, upper case, `\\?\`, short names,
+//! links), and every comparison uses the same key. `confined_path` is the door of
+//! everything that comes from outside, from a guest or a document: it refuses `..`, an
+//! absolute path and a link that leads out.
 //!
-//! Entra: caminhos como vieram. Sai: a chave, o caminho relativo ou uma recusa.
+//! In: paths as they came. Out: the key, the relative path or a refusal.
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
 };
 use unicode_normalization::UnicodeNormalization;
 
-/// Tira os `.` e resolve os `..` sem ir ao disco.
+/// Removes the `.` and resolves the `..` without going to the disk.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for part in path.components() {
@@ -26,7 +26,7 @@ pub fn normalize(path: &Path) -> PathBuf {
     }
     result
 }
-/// Só para comparar. Nunca se faz um nome de arquivo a partir da chave.
+/// Only to compare. A file name is never made from the key.
 pub fn lookup_key(path: &Path) -> io::Result<String> {
     let name = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
     let drive = name.as_bytes().get(1) == Some(&b':')
@@ -44,8 +44,8 @@ pub fn lookup_key(path: &Path) -> io::Result<String> {
     Ok(key.nfc().collect())
 }
 
-/// Resolve fisicamente as fontes que existem, com os links. Estar dentro de uma pasta
-/// se decide pelas partes do caminho, nunca por um começo de texto igual.
+/// Physically resolves the sources that exist, with the links. Being inside a folder is
+/// decided by the parts of the path, never by an equal beginning of text.
 pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     let root = root.canonicalize()?;
     let resolved = root.join(path).canonicalize()?;
@@ -55,8 +55,8 @@ pub fn canonical_source(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
-/// A colaboração nunca segue links, nem as junções do Windows. A última parte pode não
-/// existir, mas a pasta dela precisa.
+/// Collaboration never follows links, nor the junctions of Windows. The last part may not
+/// exist, but its folder has to.
 pub fn confined_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let mut path = root.to_owned();
     let mut parts = relative.components().peekable();
@@ -91,7 +91,7 @@ pub fn same_source(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// O caminho visto de uma pasta, com `..` onde for preciso.
+/// The path seen from a folder, with `..` where needed.
 pub fn relative_to(path: &Path, folder: &Path) -> PathBuf {
     let [path, folder] = [path, folder].map(|p| p.canonicalize().unwrap_or_else(|_| p.to_owned()));
     let shared = path
@@ -109,7 +109,7 @@ pub fn relative_to(path: &Path, folder: &Path) -> PathBuf {
     up.chain(path.iter().skip(shared)).collect()
 }
 
-/// A forma `C:/Users/JOHNDO~1` de uma pasta que existe, se o Windows a guarda.
+/// The `C:/Users/JOHNDO~1` form of a folder that exists, if Windows keeps it.
 #[cfg(windows)]
 pub fn short_path(path: &Path) -> Option<PathBuf> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -167,7 +167,7 @@ mod tests {
         #[cfg(windows)]
         fn symlink(target: &Path, link: &Path) -> io::Result<()> {
             match std::os::windows::fs::symlink_dir(target, link) {
-                // Uma conta comum do Windows só pode criar junções.
+                // An ordinary account of Windows can only create junctions.
                 Err(e) if e.raw_os_error() == Some(1314) => {
                     let output = std::process::Command::new("powershell.exe")
                         .args(["-NoProfile", "-NonInteractive", "-Command",

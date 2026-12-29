@@ -1,9 +1,9 @@
-//! A cópia de um documento que participa de uma sessão.
+//! The copy of a document that takes part in a session.
 //!
-//! Ideia central: o documento é dono da réplica, então trocar o nome do arquivo não
-//! troca a identidade dele, nem o que se desfaz, nem os comentários. Uma edição local
-//! vira uma operação do Yrs; uma que chega vira uma edição comum, sem mexer no cursor.
-//! Entra: edições de um lado. Sai: as mesmas, do outro.
+//! The idea: the document owns the replica, so changing the name of the file does not
+//! change its identity, nor what can be undone, nor the comments. A local edit becomes an
+//! operation of Yrs; one that arrives becomes a common edit, without touching the cursor.
+//! In: edits of one side. Out: the same, on the other.
 use super::{DocumentBuffer, LineEnding, MutationOrigin, Replacement};
 use crate::editor::heights::HeightMap;
 use crate::line_endings::{OffsetMap, normalize_source_lf};
@@ -26,7 +26,7 @@ pub use reviews::Thread;
 #[cfg(test)]
 mod tests;
 
-/// Um nome mostrado aos outros: curto e sem caracteres de controle.
+/// A name shown to the others: short and without control characters.
 pub fn author_name(name: &str) -> String {
     let text: String = name
         .chars()
@@ -44,19 +44,19 @@ const LOCAL_TEXT_ORIGIN: &str = "texterm.local.text";
 const REMOTE_ORIGIN: &str = "texterm.remote";
 const BASELINE_ORIGIN: &str = "texterm.baseline";
 
-/// Um UUID sorteado de 128 bits, dado uma vez por quem escreve.
+/// A random 128-bit UUID, given once by who writes.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FileId(yrs::Uuid);
 
-/// Neste protocolo em memória, só FileDoc::diff produz atualizações. A chave do arquivo
-/// e o texto andam juntos ao passar entre réplicas.
+/// In this protocol in memory, only FileDoc::diff produces updates. The key of the file
+/// and the text go together from one replica to another.
 pub struct FileUpdate {
     file_id: FileId,
     bytes: Vec<u8>,
 }
 
-/// A normalização só tira caracteres (o BOM e o CR do CRLF). Tamanhos iguais querem
-/// dizer posições iguais, também fora do ASCII.
+/// The normalization only removes characters (the BOM and the CR of CRLF). Equal sizes
+/// mean equal positions, also outside ASCII.
 pub(super) struct Positions {
     map: Option<OffsetMap>,
     len: usize,
@@ -78,7 +78,7 @@ impl Positions {
     }
 }
 
-// Recusa até uma coincidência sorteada entre réplicas vivas deste processo.
+// Refuses even a random coincidence between live replicas of this process.
 static CLIENTS: LazyLock<Mutex<HashSet<ClientID>>> = LazyLock::new(Mutex::default);
 struct LiveClient(ClientID);
 impl LiveClient {
@@ -101,8 +101,8 @@ impl Drop for LiveClient {
 #[derive(Default)]
 pub(super) struct Binding(pub(super) Option<Box<FileDoc>>);
 
-// Uma figura provisória e as cópias para voltar atrás clonam o documento. Uma cópia
-// nunca pode ter outro caminho até o documento vivo.
+// A provisional figure and the copies to go back clone the document. A copy can never
+// have another way to the live document.
 impl Clone for Binding {
     fn clone(&self) -> Self {
         Self::default()
@@ -112,7 +112,7 @@ impl Clone for Binding {
 pub struct FileDoc {
     file_id: FileId,
     ending: LineEnding,
-    // Posição em caracteres com LF <-> byte em UTF-8 na raiz do texto.
+    // Position in characters with LF <-> byte in UTF-8 at the root of the text.
     lf: Rope,
     undo: UndoManager,
     pending: Arc<Mutex<Vec<Vec<Delta>>>>,
@@ -124,8 +124,8 @@ pub struct FileDoc {
 }
 
 impl FileDoc {
-    /// Só para quem hospeda ou escreve. Os outros nascem de uma diferença, ainda que
-    /// tenham o mesmo arquivo no disco.
+    /// Only for who hosts or writes. The others are born from a difference, even if they
+    /// have the same file on the disk.
     #[cfg(any(test, feature = "testing"))]
     pub fn from_disk_seed(buffer: &DocumentBuffer) -> Self {
         Self::seed(buffer, FileId(yrs::uuid_v4()))
@@ -157,7 +157,7 @@ impl FileDoc {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let queue = pending.clone();
         text.observe("texterm.buffer", move |txn, event| {
-            // Quem observa nunca volta ao documento nem toca no editor.
+            // Who observes never goes back to the document nor touches the editor.
             if txn.origin() != Some(&LOCAL_TEXT_ORIGIN.into())
                 && txn.origin() != Some(&BASELINE_ORIGIN.into())
             {
@@ -254,8 +254,8 @@ impl FileDoc {
     }
 }
 
-/// Junta inserções e exclusões vizinhas em trocas, nas posições de antes da transação.
-/// Aplica da direita para a esquerda, e as posições continuam valendo.
+/// Joins neighboring insertions and deletions in replacements, at the positions from
+/// before the transaction. Applies from right to left, and the positions stay valid.
 #[derive(Default)]
 struct Splice {
     bytes: Range<usize>,
@@ -329,8 +329,8 @@ impl DocumentBuffer {
         self.binding.0 = None;
     }
 
-    // Enche uma réplica vazia antes de ligá-la a um editor aberto. Nunca se semeia um
-    // segundo CRDT com a cópia local, nem no processo que hospeda.
+    // Fills an empty replica before tying it to an open editor. A second CRDT is never
+    // seeded with the local copy, not even in the process that hosts.
     pub fn join_shared_text(&mut self, guid: &str, crlf: bool, bytes: &[u8]) -> io::Result<()> {
         let mut peer = Self::new(None, super::BufferKind::Document, "");
         let ending = if crlf {
@@ -359,7 +359,7 @@ impl DocumentBuffer {
         if let Some(local) = local {
             let seed = normalize_source_lf(&seed).0;
             if seed != local {
-                // Mantém as âncoras compartilhadas fora do trecho mudado aqui.
+                // Keeps the shared anchors outside the stretch changed here.
                 let start = seed
                     .chars()
                     .zip(local.chars())
@@ -424,7 +424,7 @@ impl DocumentBuffer {
         self.binding.0.as_deref()
     }
 
-    /// Aplica uma diferença v1 de outro FileDoc com a mesma identidade.
+    /// Applies a v1 difference of another FileDoc with the same identity.
     pub fn apply_remote(
         &mut self,
         update: &FileUpdate,

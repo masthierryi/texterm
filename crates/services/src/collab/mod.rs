@@ -1,18 +1,23 @@
-//! O computador que hospeda uma sessão: `texterm serve`.
+//! The computer that hosts a session: `texterm serve`.
 //!
-//! Ideia central: quem hospeda tem o projeto e é a verdade; os outros têm cópias que se
-//! mantêm iguais. É um servidor WebSocket sem tela, que o programa abre como outro
-//! processo: se ele cair, o editor continua. Cada mensagem é conferida contra o papel de
-//! quem a mandou antes de fazer algo.
+//! The idea: who hosts has the project and is the truth; the others have copies that are
+//! kept equal. It is a WebSocket server without a screen, which the program opens as
+//! another process: if it falls, the editor goes on. Each message is checked against the
+//! role of who sent it before doing anything.
 //!
-//! Entra: conexões com um convite. Sai: edições, arquivos, cursores e o PDF. O que cada
-//! um pode fazer, e o que não se protege, está em `docs/seguranca.md`.
+//! In: connections with an invite. Out: edits, files, cursors and the PDF. What each one
+//! can do, and what is not protected, is in `docs/en/security.md`.
 pub mod auth;
 pub mod awareness;
 pub mod boundary;
 pub mod bundle;
 pub mod guest;
 pub mod isolation;
+#[cfg(feature = "p2p")]
+pub mod peer;
+#[cfg(not(feature = "p2p"))]
+#[path = "no_peer.rs"]
+pub mod peer;
 pub mod storage;
 pub mod sync;
 pub mod tailscale;
@@ -48,12 +53,17 @@ const HELP: &str = "Usage: texterm serve [OPTIONS]
   --isolated-session-copy  Confirm a persistent local working copy before hosting
   --initialize       Share current eligible project files and reconcile on restart
   --tailscale        Bind to this device's active Tailscale IPv4
+  --logins <list>    With --tailscale, let in only these accounts, verified by Tailscale:
+                     ana@ufmg.br,*@ime.usp.br
+  --direct <relay>   Invite people outside this network, through iroh. The relay is
+                     public, none, or the address of yours. Each guest knocks first
+                     with --stdio-control; without it the invite is enough
   --host-compile     Enable host compilation requests (off by default)
   --compile-timeout <seconds>  Host timeout (default 60)
   --max-bundle-bytes <bytes>  Combined PDF and SyncTeX limit (default 64 MiB)
-  --allow-latexmkrc  Permit project latexmkrc for host compilation (off by default)
   --stdio-control    Accept ROTATE_TOKEN, GET_INVITE [viewer|editor|host],
-                     CONFIRM_COMPILE <id> <allow|deny> and SHUTDOWN on stdin.
+                     CONFIRM_COMPILE <id> <allow|deny>, ADMIT <id> <allow|deny>
+                     and SHUTDOWN on stdin.
                      A new editor link is printed at launch. Control replies go to stdout.
   -h, --help         Print help
 
@@ -63,7 +73,6 @@ or an initial binary Auth frame containing the token. Stop with Ctrl+C.";
 #[derive(Default, Clone, Copy)]
 struct Policy {
     host_compile: bool,
-    allow_latexmkrc: bool,
     stdio: bool,
     timeout_secs: Option<u64>,
     max_bytes: Option<u64>,
@@ -75,6 +84,10 @@ struct Options {
     bind: IpAddr,
     port: u16,
     tailscale: bool,
+    /// The relay of a direct session.
+    direct: Option<String>,
+    /// The accounts of Tailscale that may enter; empty, all of the tailnet with the invite.
+    logins: String,
     initialize: bool,
     isolated: bool,
     policy: Policy,
@@ -94,6 +107,8 @@ impl Options {
             bind: Ipv4Addr::LOCALHOST.into(),
             port: 8420,
             tailscale: false,
+            direct: None,
+            logins: String::new(),
             initialize: false,
             isolated: false,
             policy: Policy::default(),
@@ -123,6 +138,10 @@ impl Options {
                 Some("--initialize") => opts.initialize = true,
                 Some("--isolated-session-copy") => opts.isolated = true,
                 Some("--tailscale") => opts.tailscale = true,
+                Some("--logins") => opts.logins = value()?.to_string_lossy().into_owned(),
+                Some("--direct") => {
+                    opts.direct = Some(value()?.to_string_lossy().into_owned());
+                }
                 Some("--compile-timeout") => {
                     opts.policy.timeout_secs = Some(
                         value()?
@@ -144,7 +163,6 @@ impl Options {
                     )
                 }
                 Some("--host-compile") => opts.policy.host_compile = true,
-                Some("--allow-latexmkrc") => opts.policy.allow_latexmkrc = true,
                 Some("--stdio-control") => opts.policy.stdio = true,
                 _ => {
                     return Err(invalid(&format!(
@@ -158,6 +176,11 @@ impl Options {
     }
 
     fn address(&self) -> io::Result<SocketAddr> {
+        if !self.logins.is_empty() && !self.tailscale {
+            return Err(invalid(
+                "--logins needs --tailscale, which verifies the accounts",
+            ));
+        }
         let status = if self.tailscale || (!self.bind.is_loopback() && !self.bind.is_unspecified())
         {
             tailscale::detect(&tailscale::SystemRunner)
@@ -190,7 +213,7 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let address = opts.address()?;
     if opts.policy.host_compile {
         eprintln!(
-            "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported. Approved latexmkrc runs Perl."
+            "WARNING: trusted collaborators only. Partial hardening, not an OS sandbox. Host uses latexmk with -no-shell-escape. Tectonic recipes are unsupported."
         );
     }
     let project = writer_lock::canonical_project(&opts.project).map_err(|e| {
@@ -221,12 +244,11 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         return resolve_console(&copy, true);
     }
     let data = storage::data_dir(&project, opts.data)?;
-    let rc = opts.policy.allow_latexmkrc;
     let mut copy_writer = None;
     let (host, root) = if opts.isolated {
         let activity = isolation::activity(&copy)?;
         std::fs::create_dir_all(&data)?;
-        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, rc, |report| {
+        let Some(root) = isolation::prepare(&project, &data.canonicalize()?, |report| {
             if opts.policy.stdio {
                 reply(&format!("PREFLIGHT {}", serde_json::to_string(report)?))?;
             } else if report.blocked {
@@ -243,10 +265,10 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             return Ok(());
         };
         copy_writer = Some((writer_lock::ProjectWriter::acquire(&root)?, activity));
-        (Project::open_at(&project, &root, &data, rc, true)?, root)
+        (Project::open_at(&project, &root, &data, true)?, root)
     } else {
         (
-            Project::open(&project, &data, rc, opts.initialize)?,
+            Project::open(&project, &data, opts.initialize)?,
             opts.project,
         )
     };
@@ -254,10 +276,17 @@ fn run_host(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(address, opts.policy, host, root))?;
+        .block_on(serve(
+            address,
+            opts.policy,
+            host,
+            root,
+            (opts.direct, opts.logins),
+        ))?;
     drop(copy_writer);
     drop(writer);
-    // A janela dona cuida da comparação e das escolhas depois que o processo termina.
+    // The owner window takes care of the comparison and of the choices after the process
+    // ends.
     if opts.isolated && !opts.policy.stdio {
         resolve_console(&copy, false)?;
     }
@@ -320,7 +349,7 @@ fn reply(line: &str) -> io::Result<()> {
 fn control_input(enabled: bool) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel(16);
     if enabled {
-        // Uma tarefa parada na entrada padrão impediria o programa de fechar com
+        // A task stopped on standard input would prevent the program from closing with
         // Ctrl+C.
         std::thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -338,10 +367,42 @@ fn control_input(enabled: bool) -> mpsc::Receiver<String> {
 struct Compiles {
     next_id: u64,
     version: u64,
-    approved: Option<Vec<(String, String)>>,
     latest: Option<bundle::Published>,
-    local_only: Option<u64>,
     pending: HashMap<u64, oneshot::Sender<bool>>,
+}
+
+/// The way in from outside this network, when the session has one.
+#[derive(Default)]
+struct Outside {
+    door: Option<Arc<peer::Door>>,
+    next: u64,
+    knocking: HashMap<u64, oneshot::Sender<bool>>,
+}
+
+impl Outside {
+    /// Who hosts enters by the address of this computer; the others, by the door.
+    fn invite(&self, link: String, role: Role) -> io::Result<String> {
+        match &self.door {
+            Some(door) if role != Role::Host => door.invite(&link),
+            _ => Ok(link),
+        }
+    }
+
+    fn knock(&mut self, knock: peer::Knock) -> io::Result<()> {
+        self.knocking.retain(|_, answer| !answer.is_closed());
+        self.next += 1;
+        self.knocking.insert(self.next, knock.answer);
+        let who = serde_json::to_string(&(self.next, knock.name, knock.code))?;
+        reply(&format!("KNOCK {who}"))
+    }
+
+    fn admit(&mut self, id: &str, allow: bool) -> &'static str {
+        let answer = id.parse().ok().and_then(|id| self.knocking.remove(&id));
+        match answer.is_some_and(|answer| answer.send(allow).is_ok()) {
+            true => "OK ADMIT",
+            false => "ERROR nobody is waiting",
+        }
+    }
 }
 
 struct Server {
@@ -351,6 +412,7 @@ struct Server {
     sequence: std::sync::atomic::AtomicU64,
     project_id: String,
     access: Access,
+    logins: String,
     policy: Policy,
     compiles: Mutex<Compiles>,
     events: broadcast::Sender<(u64, Arc<Frame>)>,
@@ -366,14 +428,15 @@ impl Server {
             project: Mutex::new(project),
             policy,
             access: Access::new()?,
+            logins: String::new(),
             compiles: Mutex::default(),
             events: broadcast::channel(256).0,
         })
     }
 
-    fn invite(&self, address: SocketAddr, role: Role) -> io::Result<()> {
+    fn invite(&self, address: SocketAddr, role: Role, outside: &Outside) -> io::Result<()> {
         let link = self.access.invite(address, &self.project_id, role)?;
-        reply(&format!("INVITE {link}"))
+        reply(&format!("INVITE {}", outside.invite(link, role)?))
     }
 
     fn rotate(&self) -> io::Result<()> {
@@ -391,7 +454,18 @@ impl Server {
         }
     }
 
-    async fn approve(&self, rc: bool) -> io::Result<bool> {
+    /// Whether who connects from this address uses an account of the list. The host connects
+    /// from the same address the session listens to.
+    async fn knows(&self, peer: SocketAddr, own: SocketAddr) -> bool {
+        if self.logins.is_empty() || peer.ip() == own.ip() {
+            return true;
+        }
+        let who = move || tailscale::login_of(&tailscale::SystemRunner, peer);
+        let login = tokio::task::spawn_blocking(who).await.ok().flatten();
+        login.is_some_and(|login| tailscale::is_listed(&login, &self.logins))
+    }
+
+    async fn approve(&self) -> io::Result<bool> {
         if !self.policy.host_compile || !self.policy.stdio {
             return Ok(false);
         }
@@ -401,15 +475,10 @@ impl Server {
             compiles.pending.retain(|_, tx| !tx.is_closed());
             compiles.next_id += 1;
             let id = compiles.next_id;
-            compiles.local_only = rc.then_some(id);
             compiles.pending.insert(id, tx);
             id
         };
-        if rc {
-            reply(&format!("ConfirmRequired {id} latexmkrc"))?;
-        } else {
-            reply(&format!("CONFIRM_COMPILE {id}"))?;
-        }
+        reply(&format!("CONFIRM_COMPILE {id}"))?;
         let allowed = matches!(timeout(Duration::from_secs(60), wait).await, Ok(Ok(true)));
         self.compiles.lock().unwrap().pending.remove(&id);
         Ok(allowed)
@@ -421,10 +490,13 @@ async fn serve(
     policy: Policy,
     project: Project,
     root: PathBuf,
+    (relay, logins): (Option<String>, String),
 ) -> io::Result<()> {
     let listener = TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
-    let server = Arc::new(Server::new(project, policy)?);
+    let mut server = Server::new(project, policy)?;
+    server.logins = logins;
+    let server = Arc::new(server);
     let mut commands = control_input(policy.stdio);
     let mut sessions = JoinSet::new();
     let mut next_id = 0;
@@ -434,7 +506,16 @@ async fn serve(
     if policy.stdio {
         reply(&format!("READY ws://{address}"))?;
     }
-    server.invite(address, Role::Editor)?;
+    let mut outside = Outside::default();
+    let (person, mut knocks) = mpsc::channel(8);
+    let mut watching = JoinSet::new();
+    if let Some(relay) = relay {
+        let door = Arc::new(peer::Door::open(&relay).await?);
+        outside.door = Some(door.clone());
+        let person = policy.stdio.then_some(person);
+        watching.spawn(async move { door.watch(address, person).await });
+    }
+    server.invite(address, Role::Editor, &outside)?;
     let mut tick = tokio::time::interval(Duration::from_millis(75));
     loop {
         tokio::select! {
@@ -447,8 +528,8 @@ async fn serve(
             }
             command = commands.recv(), if policy.stdio => {
                 let Some(command) = command else { break };
-                // Só o processo pai tem este canal. Nunca se aceita um caminho de disco vindo
-                // dos outros.
+                // Only the parent process has this channel. A disk path coming from the
+                // others is never accepted.
                 if let Some(data) = command.strip_prefix("OPEN ") {
                     let path: PathBuf = serde_json::from_str(data)?;
                     match server.open_text(&root, &path) {
@@ -479,15 +560,19 @@ async fn serve(
                         server.rotate()?;
                         reply("OK ROTATE_TOKEN")?;
                     }
-                    ["GET_INVITE"] | ["GET_INVITE", "editor"] => server.invite(address, Role::Editor)?,
-                    ["GET_INVITE", "viewer"] => server.invite(address, Role::Viewer)?,
-                    ["GET_INVITE", "host"] => server.invite(address, Role::Host)?,
+                    ["GET_INVITE"] | ["GET_INVITE", "editor"] => server.invite(address, Role::Editor, &outside)?,
+                    ["GET_INVITE", "viewer"] => server.invite(address, Role::Viewer, &outside)?,
+                    ["GET_INVITE", "host"] => server.invite(address, Role::Host, &outside)?,
                     ["CONFIRM_COMPILE", id, verdict @ ("allow" | "deny")] => {
                         reply(server.confirm(id.parse().unwrap_or_default(), *verdict == "allow"))?;
+                    }
+                    ["ADMIT", id, verdict @ ("allow" | "deny")] => {
+                        reply(outside.admit(id, *verdict == "allow"))?;
                     }
                     _ => reply("ERROR invalid control command")?,
                 }
             }
+            Some(knock) = knocks.recv() => outside.knock(knock)?,
             Some(_) = sessions.join_next() => {}
             connection = listener.accept(), if sessions.len() < 64 => {
                 let (stream, _) = connection?;
@@ -521,8 +606,8 @@ enum Action<'a> {
     Confirm(u64, bool),
 }
 
-// Classifica uma vez, antes de tocar um documento, começar uma transferência ou
-// publicar. Quem só lê pode pedir o estado, mas nunca mandar diferenças.
+// Classifies once, before touching a document, starting a transfer or publishing. Who
+// only reads may ask for the state, but never send differences.
 fn authorize(role: Role, frame: &Frame) -> Action<'_> {
     use Action::*;
     let writer = matches!(role, Role::Editor | Role::Host);
@@ -573,10 +658,16 @@ fn authorize(role: Role, frame: &Frame) -> Action<'_> {
 
 async fn session(stream: TcpStream, server: Arc<Server>, id: u64) -> io::Result<()> {
     stream.set_nodelay(true)?;
+    if !server
+        .knows(stream.peer_addr()?, stream.local_addr()?)
+        .await
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let (mut socket, grant) =
         WebSocketTransport::accept(stream, &server.access, &server.project_id).await?;
     let mut revoked = grant.revoked.clone();
-    // Vale para a sessão inteira, com participantes lentos, gravações e aprovações.
+    // Valid for the whole session, with slow participants, writes and approvals.
     let mut visible = false;
     let result = tokio::select! {
         biased;
@@ -734,9 +825,6 @@ async fn exchange(
                 });
                 continue;
             }
-            Action::Confirm(id, _) if server.compiles.lock().unwrap().local_only == Some(id) => {
-                "FORBIDDEN"
-            }
             Action::Confirm(id, allow) => server.confirm(id, allow),
             Action::Rotate => {
                 server.rotate()?;
@@ -787,12 +875,7 @@ mod tests {
         assert_eq!(opts.address()?, "127.0.0.1:8420".parse().unwrap());
         assert_eq!(opts.project, PathBuf::from("."));
         assert!(!opts.isolated);
-        assert!(
-            opts.data.is_none()
-                && !opts.policy.host_compile
-                && !opts.policy.allow_latexmkrc
-                && !opts.policy.stdio
-        );
+        assert!(opts.data.is_none() && !opts.policy.host_compile && !opts.policy.stdio);
         let opts = Options::parse(
             [
                 "--project",
@@ -803,16 +886,18 @@ mod tests {
                 "0",
                 "--host-compile",
                 "--isolated-session-copy",
-                "--allow-latexmkrc",
                 "--stdio-control",
+                "--direct",
+                "none",
             ]
             .into_iter()
             .map(Into::into),
         )?
         .unwrap();
         assert_eq!(opts.project, PathBuf::from("ç ã é 😀"));
-        assert!(opts.policy.host_compile && opts.policy.allow_latexmkrc && opts.policy.stdio);
+        assert!(opts.policy.host_compile && opts.policy.stdio);
         assert!(opts.isolated);
+        assert_eq!(opts.direct.as_deref(), Some("none"));
         assert_eq!(opts.data, Some("other".into()));
         assert!(Options::parse(["--bind", "bad"].into_iter().map(Into::into)).is_err());
         Ok(())

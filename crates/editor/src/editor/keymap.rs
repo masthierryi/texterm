@@ -1,10 +1,10 @@
-//! As ações do programa e as teclas que editam o texto.
+//! The actions of the program and the keys that edit the text.
 //!
-//! Ideia central: tudo o que se pode mandar é uma `Action`, com nome, módulo e os
-//! formatos em que serve; menu, paleta, botão e atalho são quatro jeitos de dizer a
-//! mesma. As teclas de edição são as de sempre e ficam aqui; as do Vim, em `vim`.
+//! The idea: everything that can be ordered is an `Action`, with a name, a module and the
+//! formats it serves; menu, palette, button and shortcut are four ways of saying the same
+//! one. The editing keys are the usual ones and stay here; the ones of Vim, in `vim`.
 //!
-//! Entra: teclas. Sai: o texto mudado, ou a ação a fazer.
+//! In: keys. Out: the text changed, or the action to do.
 use egui::{Event, ImeEvent, Key, Modifiers};
 use std::ops::Range;
 
@@ -19,7 +19,7 @@ use crate::{
     modules::{Module, Modules},
 };
 
-/// As janelas do menu Inserir.
+/// The windows of the Insert menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Symbols,
@@ -47,7 +47,7 @@ pub enum Action {
     ChooseTheme,
     ToggleLight,
     LiveStrip,
-    /// O texto como página: no lugar do código ou ao lado dele.
+    /// The text as a page: in the place of the code or beside it.
     Sheet(PageView),
     TogglePreview,
     Snippets,
@@ -73,10 +73,19 @@ pub enum Action {
     Comment,
     Wrap,
     Tree,
+    /// The titles of the document.
+    Outline,
+    /// The selection goes to a file of its own.
+    Extract,
+    DrawOutside,
+    Suggest,
+    Suggestions,
+    ImportDocument,
+    ExportDocument,
     Problems,
     SpellCheck,
     GrammarCheck,
-    /// F1 a F4: esconde o que `config.hide_keys` diz.
+    /// F1 to F4: hides what `config.hide_keys` says.
     Hide(u8),
     Guide,
     About,
@@ -94,14 +103,14 @@ pub enum Action {
     UnfoldAll,
     Find,
     Replace,
-    /// `true` anda para trás.
+    /// `true` goes backwards.
     FindNext(bool),
     NextProblem(bool),
-    /// `true` tira o recuo.
+    /// `true` removes the indentation.
     Indent(bool),
     SelectLine,
     Complete,
-    /// 1 e -1 mudam o tamanho do texto; 0 volta ao de fábrica.
+    /// 1 and -1 change the size of the text; 0 goes back to the factory one.
     Zoom(i8),
     JumpToPdf,
     ToggleVim,
@@ -124,13 +133,13 @@ pub enum Action {
     SetNumbers(bool),
     SetVim(bool),
     GettingStarted,
-    /// A página de modelos da tela inicial.
+    /// The page of templates of the first screen.
     NewProject,
     ToggleTabs,
     Cheatsheets,
 }
 
-/// Tudo o que faz sentido rodar pelo nome.
+/// Everything that makes sense to run by name.
 pub const COMMANDS: &[Action] = &[
     Action::Compile,
     Action::DraftRun,
@@ -180,6 +189,13 @@ pub const COMMANDS: &[Action] = &[
     Action::FoldAll,
     Action::UnfoldAll,
     Action::Tree,
+    Action::Outline,
+    Action::Extract,
+    Action::DrawOutside,
+    Action::Suggest,
+    Action::Suggestions,
+    Action::ImportDocument,
+    Action::ExportDocument,
     Action::TogglePdf,
     Action::PdfWindow,
     Action::ChooseTheme,
@@ -285,6 +301,13 @@ impl Action {
             Self::Comment => &strings.comment,
             Self::Wrap => &strings.wrap,
             Self::Tree => &strings.tree,
+            Self::Outline => "Outline",
+            Self::Extract => "Move selection to a new file...",
+            Self::DrawOutside => "Edit drawing in another program",
+            Self::Suggest => "Suggest a change...",
+            Self::Suggestions => "Suggestions...",
+            Self::ImportDocument => "Import document...",
+            Self::ExportDocument => "Export document...",
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
@@ -334,8 +357,8 @@ impl Action {
         }
     }
 
-    /// O módulo sem o qual o comando não existe. Menus, botões, paleta de
-    /// comandos e atalhos escondem o que dorme.
+    /// The module without which the command does not exist. Menus, buttons, command
+    /// palette and shortcuts hide what sleeps.
     fn module(self) -> Option<Module> {
         Some(match self {
             Self::Tool(Tool::Symbols) => Module::Symbols,
@@ -348,11 +371,13 @@ impl Action {
             Self::Recipes | Self::DraftRun | Self::SmartIndent => Module::Latex,
             Self::TogglePdf | Self::PdfWindow | Self::PdfRef | Self::JumpToPdf => Module::Pdf,
             Self::Complete => Module::Autocomplete,
+            Self::Outline => Module::Outline,
             Self::LiveStrip | Self::Sheet(_) | Self::TogglePreview | Self::ToggleRender => {
                 Module::Fast
             }
             Self::Snippets | Self::SnippetRef => Module::Snippets,
             Self::SaveVersion | Self::VersionHistory => Module::History,
+            Self::DrawOutside => Module::Tikz,
             Self::PasteImage => Module::Images,
             Self::ToggleFold | Self::FoldAll | Self::UnfoldAll => Module::Folding,
             Self::SpellCheck | Self::Dictionary => Module::Spelling,
@@ -365,20 +390,23 @@ impl Action {
         self.module().is_none_or(|module| modules.has(module))
     }
 
-    /// Se faz algo em um documento deste formato. Os menus e os botões mostram os
-    /// outros apagados.
+    /// Whether it does something in a document of this format. Menus and buttons show the
+    /// others faded.
     pub fn fits(self, format: Format) -> bool {
         match self {
             Self::Compile
             | Self::CleanBuild
             | Self::CleanAuxRebuild
             | Self::SetMain
+            | Self::ExportDocument
             | Self::ClearMain => format.compiles(),
             Self::DraftRun | Self::SmartIndent => format == Format::Latex,
             Self::TogglePreview | Self::ToggleRender | Self::LiveStrip | Self::Sheet(_) => {
                 format.has_fast_mode()
             }
-            Self::TextColor => matches!(format, Format::Latex | Format::Typst),
+            Self::TextColor | Self::Extract | Self::DrawOutside => {
+                matches!(format, Format::Latex | Format::Typst)
+            }
             Self::Bold
             | Self::Italic
             | Self::Comment
@@ -390,7 +418,7 @@ impl Action {
         }
     }
 
-    /// Por que está apagado.
+    /// Why it is faded.
     pub fn misfit(self, format: Format) -> String {
         use crate::i18n::tr;
         if format == Format::Typst && self == Self::TogglePreview {
@@ -500,7 +528,7 @@ pub(super) fn replace_text(buffer: &mut DocumentBuffer, text: &str) {
 }
 
 thread_local! {
-    /// A última linha copiada sem seleção.
+    /// The last line copied without a selection.
     static COPIED_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -508,7 +536,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
     match event {
         Event::Text(text) => buffer.type_text(text, config),
         Event::Paste(text) if COPIED_LINE.with_borrow(|line| line == text) => {
-            // Uma linha copiada inteira entra acima desta, e não no meio dela.
+            // A line copied whole enters above this one, and not in the middle of it.
             let (cursor, line) = (buffer.cursor, buffer.line());
             let start = buffer.rope().line_to_char(line);
             buffer.replace(start..start, text);
@@ -578,7 +606,7 @@ pub(super) fn insert_input(event: &Event, buffer: &mut DocumentBuffer, config: &
                 Key::ArrowUp => buffer.vertical(-1, extend),
                 Key::ArrowDown => buffer.vertical(1, extend),
                 Key::Home if !control => {
-                    // Primeiro ao texto da linha, depois à margem.
+                    // First to the text of the line, then to the margin.
                     let line = buffer.line_range(buffer.line());
                     let indent = buffer.rope().slice(line.clone()).chars();
                     let indent = indent.take_while(|c| matches!(c, ' ' | '\t')).count();
@@ -666,7 +694,7 @@ pub(super) fn word_class(character: char) -> u8 {
     }
 }
 
-/// A palavra em que está um duplo clique. Entre uma palavra e um espaço, a palavra.
+/// The word a double click is on. Between a word and a space, the word.
 pub fn word_around(buffer: &DocumentBuffer, position: usize) -> Range<usize> {
     let class = |i: usize| buffer.rope().get_char(i).map_or(0, word_class);
     let mut start = position.min(buffer.len());
@@ -760,7 +788,7 @@ pub fn format(
         .and_then(std::path::Path::extension)
         .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
     if action == Action::SmartIndent && is_bibliography {
-        // Um arquivo `.bib` é arrumado inteiro: campos alinhados e na ordem de costume.
+        // A `.bib` file is tidied whole: fields aligned and in the usual order.
         let text = buffer.rope().to_string().replace("\r\n", "\n");
         let tidy = crate::bibtex::format(&text);
         if tidy != text {
@@ -1025,7 +1053,7 @@ mod tests {
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("dw".into()), &mut b, &config);
         assert_eq!(changes.try_recv().unwrap().0, LocalUser);
-        // Este teclado não repete com o ponto. O texto dos comandos é à parte.
+        // This keyboard does not repeat with the dot. The text of the commands is apart.
         vim.handle(&Event::Text(".:w".into()), &mut b, &config);
         assert!(matches!(vim.submit(&mut b), Outcome::Action(Action::Save)));
         assert!(changes.try_recv().is_err());

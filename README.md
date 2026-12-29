@@ -1,140 +1,130 @@
 <p align="center">
-  <img src="assets/logo/logo.jpeg" width="132" alt="texterm logo">
+  <img src="assets/logo/logo-small.jpeg" width="96" alt="texterm">
 </p>
 
 <h1 align="center">texterm</h1>
 
 <p align="center">
+  <b>Write the document, not its code.</b><br>
   A native editor for LaTeX, Typst and Markdown, from a quick note to a thesis.
 </p>
 
 <p align="center">
-  <img alt="Rust" src="https://img.shields.io/badge/pure-Rust-f2a516?style=flat-square&logo=rust&logoColor=white">
-  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-8a5800?style=flat-square">
-  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Linux|Windows-blue.svg?style=flat-square" alt="Windows tested"></a>
-  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/macOS-CI%20only-red?style=flat-square" alt="Linux experimental"></a>
+  <a href="https://github.com/masthierryi/texterm/releases"><img src="https://img.shields.io/github/v/release/masthierryi/texterm?include_prereleases&style=flat-square&label=download&color=3067f0" alt="Download"></a>
+  <img src="https://img.shields.io/badge/Windows%20·%20Linux%20·%20macOS-x64%20·%20arm64-1a7f64?style=flat-square" alt="Windows, Linux and macOS">
+  <img src="https://img.shields.io/badge/Rust-no%20Electron-b8651b?style=flat-square&logo=rust&logoColor=white" alt="Rust, no Electron">
+  <img src="https://img.shields.io/badge/telemetry-none-7a4fd0?style=flat-square" alt="No telemetry">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-5c5c5c?style=flat-square" alt="License: MIT or Apache-2.0"></a>
 </p>
 
-![A chapter in Fast Mode, drawn as it is written](assets/screenshots/fast.png)
+<p align="center">
+  <a href="docs/en/install.md">Install</a> ·
+  <a href="docs/en/tutorial.md">Tutorial</a> ·
+  <a href="docs/en/features.md">Features</a> ·
+  <a href="docs/README.md">All the docs</a> ·
+  <a href="docs/pt/tutorial.md">Português</a>
+</p>
 
-**Alpha: `0.6.0-alpha.1`.** Shortcuts and file formats may still change; settings files of an earlier version are converted, with a backup. See the [changelog](CHANGELOG.md).
+![A formula appears as it is typed](assets/screenshots/fast-mode.gif)
 
-## Why another editor
+**You see the document while you write it.** Formulas, tables, figures, theorems and citations are drawn in the text itself, without compiling. Put the cursor in one and its code comes back.
 
-- **You see the document while you write it, without compiling.** Fast Mode draws formulas, tables, figures, theorems and citations in the text itself. Put the cursor in one and its code comes back. It can also be a page, beside the code.
-- **The PDF and the text are one thing.** Double-click a word on either side to reach the same word on the other, not the same line: 99.8 % of the words land on the exact place, [measured with real TeX](docs/desempenho.md#saltos).
-- **Three formats, one way of working.** Menus, shortcuts, snippets, tables, colors and the build follow the open file. `Ctrl+B` writes `\textbf{…}`, `*…*` or `**…**`.
-- **It compiles by reading the document.** The engine, the bibliography program and the number of passes are chosen for you, without Perl or `latexmk`. Your own recipes are one file away. Auxiliary files never enter the project folder.
-- **It is yours.** Everything in Settings is a text file, reloaded when you save it. Colors, shapes, sides of the panels, keys, snippets, templates, recipes and languages can be changed, and copied to another computer.
-- **It stays out of the way.** One binary, no Electron, no account, no telemetry, no request at startup. Parts that you do not use [sleep](docs/configuracao.md#módulos): no thread, no memory, no button.
+## The PDF and the text are one thing
 
-The core is meant to be read in a weekend. Each file starts by saying what it solves; start with [the architecture](docs/arquitetura.md).
+Double-click a word in the PDF and the cursor goes to that word. Not to its line: to the word. It works the other way too, and [99.8 % of the words land exactly](docs/en/performance.md#jumps), measured with real TeX.
+
+![Jumping between the PDF and the text](assets/screenshots/jumps.gif)
+
+## Tables without suffering
+
+Paste from a spreadsheet, merge cells, align with a click. The code comes out in LaTeX, Typst or Markdown, and a table already in your document opens in the same window.
+
+![The table editor](assets/screenshots/tables.gif)
+
+## Write together, without an account
+
+Send an invite. The two computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile.
+
+![Two people in the same text](assets/screenshots/session.gif)
+
+## It compiles by reading the document
+
+`F5`, and that is all. The engine, the bibliography program and the number of passes are chosen for you, without Perl or `latexmk`, and no auxiliary file enters your folder. With Typst, the PDF follows what you type:
+
+![Typst while typing](assets/screenshots/typst.gif)
+
+## It is yours
+
+Seven styles, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [build an interface of your own from a screenshot](CUSTOMIZING.md).
+
+![Changing the style](assets/screenshots/styles.gif)
+
+## And the rest of a thesis
+
+- **References** from Crossref, arXiv, DOI, Zotero and Mendeley, cited from the same window.
+- **Checks while you type**: what does not close, the label nobody defined, the package that is missing.
+- **Spelling and grammar**, offline, in several languages at once.
+- **Git**, local versions with side-by-side comparison, and suggested changes you accept or not.
+- **AI, only if you want it**: off by default, with a local model or your own key. It never writes in the document by itself.
+- **Word, LibreOffice and HTML**, in and out, with Pandoc.
+
+The whole list, with the limits of each part, is in [Features](docs/en/features.md).
+
+## Private from the start
+
+No account. No telemetry. No update check. Opening the program or a project **sends nothing**, and [a test fails](bench/guard.py) if that ever changes. Everything that can use the network, and what it sends, fits on [one page](NETWORK.md). Keys stay in the credential store of the system.
 
 ## Install
 
-**Windows x64.** Run `texterm-…-setup.exe` from the [releases](https://github.com/masthierryi/texterm/releases). It needs no administrator and offers the programs that are missing (TeX Live or MiKTeX, Typst, Pandoc, dictionaries), each from its author. Prefer no installer? Extract the `.zip` and run `texterm.exe`.
+| | |
+| --- | --- |
+| **Windows** | Run `texterm-…-setup.exe` from the [releases](https://github.com/masthierryi/texterm/releases). No administrator. It offers TeX Live, MiKTeX, Typst and Pandoc, if they are missing |
+| **Linux** | Extract the `.tar.gz` and run `./install.sh` |
+| **macOS** | Extract the `.zip` and drag the program to Applications |
 
-**Linux x64.** Extract the `.tar.gz` and run `./install.sh`.
+The programs are not signed, so the system warns once. [Details, checksums and building from source](docs/en/install.md).
 
-The binaries are not signed, so SmartScreen warns once. `SHA256SUMS.txt` comes with each release:
-
-```powershell
-Get-FileHash .\texterm-*-setup.exe -Algorithm SHA256
-```
-
-**From source**, with a recent stable Rust:
-
-```sh
-packaging/linux/libraries.sh             # Debian and Ubuntu
-cargo build --release --locked
-packaging/pdfium.sh linux-x64 pdfium     # or win-x64; the PDF library goes beside the program
-```
-
-## First steps
+<details>
+<summary><b>The keys worth knowing on the first day</b></summary>
 
 | Key | |
 | --- | --- |
-| `F5` | Compile |
+| `F5` · `F6` | Compile · draft, without pictures |
 | `Ctrl+Shift+V` | Fast Mode |
 | `Ctrl+P` · `Ctrl+Shift+P` | Go to a file, section or label · run any command |
-| `Alt+S` `Alt+E` `Alt+T` `Alt+R` | Insert a symbol, an equation, a table or a reference |
+| `Alt+S` `Alt+E` `Alt+T` `Alt+R` | A symbol, an equation, a table, a reference |
 | `F1` `F2` `F3` `F4` | Hide the left, bottom, top and right sides, as `h j k l` |
-| `F7` `F8` | Problems and log · PDF |
-| `F9` `F10` | AI assistant · Git |
+| `F7` `F8` `F9` `F10` | Problems · PDF · AI · Git |
 | `F11` | Every shortcut and snippet |
 
-A [tutorial](docs/tutorial.md) goes from the installation to the first PDF in each format.
+</details>
 
-## What it does
+## Numbers
 
-| Fast Mode | Jumping between text and PDF |
-| --- | --- |
-| ![Typing a formula in Fast Mode](assets/screenshots/fast-mode.gif) | ![Double clicks between the text and the PDF](assets/screenshots/jumps.gif) |
+A virtual machine with 2 cores and no graphics card; on your computer, what depends on the screen tends to be smaller. Each number has [a command that repeats it](docs/en/performance.md).
 
-| | LaTeX | Typst | Markdown |
-| --- | --- | --- | --- |
-| PDF | automatic, or recipes | `typst` | Pandoc with LaTeX, Typst, WeasyPrint or wkhtmltopdf |
-| Compile on save | yes | yes, about 0.12 s | yes |
-| Fast Mode | yes | no: its PDF is the preview | yes, HTML and CSS included |
-| Word jumps | exact, by SyncTeX | best effort | best effort |
-
-- **Editing:** standard or Vim; context-aware snippets with nested fields; completion with drawn symbols, citations and labels; folding; diagnostics while typing; offline spelling and grammar.
-- **Insert:** symbols by name or meaning, equations with preview, tables that work like a spreadsheet, references from Crossref, arXiv, DOI and Zotero, pasted and dropped pictures, 18 templates and your own.
-- **Project:** named versions without Git, Git with conflicts side by side, recovery after a crash.
-- **PDF:** colors of the theme, transparency, text selection, links and a window of its own for a second monitor.
-- **Appearance** includes six graphical styles, a terminal style, built-in and imported Zed themes, panels on any side, color emoji, and English and Portuguese text. [Build your own interface from screenshots](CUSTOMIZING.md) with TOML, Rust, or an AI coding assistant.
-
-The whole list, with the limits of each part, is in [Features](docs/recursos.md).
-
-| A page beside the code, without compiling | The PDF beside the code |
-| --- | --- |
-| ![Page view](assets/screenshots/page-beside.png) | ![Editor and PDF](assets/screenshots/editor-pdf.png) |
-
-| Terminal style | Color themes, tried on the whole window |
-| --- | --- |
-| ![TUI](assets/screenshots/tui.png) | ![Themes](assets/screenshots/themes.png) |
-
-### Write together
-
-`texterm serve` hosts a session on your own computer: same text, cursors, margin comments, chat and, if you allow it, builds for guests without TeX. It listens only on this computer until you choose Tailscale or another network. There is no web client and no relay. See [Collaboration](docs/colaboracao.md) and the [threat model](docs/seguranca.md).
-
-### AI, only if you want it
-
-Off by default. Chat and inline suggestions work with a local Ollama model, without a key, or with a service compatible with the OpenAI API. An [offline switch](docs/privacidade.md) refuses everything that would leave the computer.
-
-## Measurements
-
-On a virtual machine with 2 cores of a 2.3 GHz Xeon and **no graphics card**, so the processor draws the window too:
-
-| | |
+| What | Measured |
 | --- | ---: |
-| First window, on the first run of a new user | 0.4 s |
-| CPU while nothing happens, PDF open | 0.0 % |
-| A letter, from the key to the finished frame | 0.45 ms |
-| A letter in Fast Mode, in a file of 20,401 lines | 5.0 ms |
-| Typst, from saving to the new PDF | 0.12 s |
-| LaTeX example thesis: first build, build after an edit | 0.79 s, 0.33 s |
-| Memory of the process, software drawing included | 140 MiB |
-| The same, with every module asleep but LaTeX | 129 MiB |
+| Window ready, with a document | 0.3 to 0.4 s |
+| Memory of its own, with a document open | 149 MiB |
+| Processor while idle | 0 % |
+| A letter in Fast Mode, in a chapter of 681 lines | 0.8 ms |
+| Preview of a Typst document of 200 sections, after a save | 0.12 s |
+| A word in the PDF back to the same word in the text, in LaTeX | 99.8 % right |
+| The program, on Linux | 58 MB |
 
-Method, environment and commands: [docs/desempenho.md](docs/desempenho.md). Results of the `0.1.0` alpha on Windows, with TeXworks, VS Code and Overleaf beside it: [bench/COMPARISON.md](bench/COMPARISON.md). There is no claim here of being faster than another editor.
+## What to know before
 
-## Known limitations
-
-- **Alpha.** It is developed on Windows. The Linux package was tested on Ubuntu 24.04 in a virtual display, not on a real desktop. macOS is not verified and has no binary.
-- This version's Windows installer was tested in Wine, not on a clean Windows machine.
-- Fast Mode is not TeX: it draws the constructions it knows and leaves the others as code. The PDF is the final word.
-- Jumps in Typst and Markdown are best effort: about 96 % of 23,354 words in 36 documents.
-- AI and Zotero were tested against mock servers, not with real models or accounts.
-- Binaries are not signed.
-- Hosting with `--host-compile` runs the documents of the guests on your computer. It is not a sandbox.
-
-What was left out of this version, and why: [Scope](docs/escopo.md). What comes next: [Roadmap](ROADMAP.md).
+- **It is a beta.** Shortcuts and file formats may still change; your files are converted, with a backup.
+- It is developed on Windows. The Linux package was tried on Ubuntu, in a virtual display. **Nobody has opened the macOS package on a real Mac yet**: tell us.
+- Fast Mode is not TeX. It draws what it knows and leaves the rest as code. The PDF is the final word.
+- Direct sessions were tried between programs on one computer, not between two homes. AI, Mendeley and the Git servers were tried against imitations of those services. [What was tested, and how](COMPATIBILITY.md).
+- Letting guests compile runs their documents on your computer. [It is not a sandbox](docs/en/security.md).
 
 ## Contributing
 
-Bugs, small examples and focused pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem in private: [SECURITY.md](SECURITY.md). Documentation is in Portuguese, in [docs](docs/README.md).
+The core is meant to be read in a weekend: each file starts by saying what it solves. Begin with the [architecture](docs/en/architecture.md) and [CONTRIBUTING](CONTRIBUTING.md). What comes next is in the [roadmap](ROADMAP.md). A security problem is reported [in private](SECURITY.md).
 
-masthierryi created texterm and leads it. Development is assisted by AI (GPT, Claude and Gemini); the author reviews and tests the work. The division into crates and most of `0.5` and `0.6` were written with Claude.
+[masthierryi](https://github.com/masthierryi) created texterm and leads it. Development is assisted by AI (GPT, Claude and Gemini); the author reviews and tests the work. The division into crates and most of `0.5` and `0.6` were written with Claude.
 
-Licensed under the [MIT License](LICENSE) or the [Apache License 2.0](LICENSE-APACHE), as you prefer. The work of others that comes with it, with each license, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) or [Apache 2.0](LICENSE-APACHE), as you prefer. The work of others that comes with it is in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).

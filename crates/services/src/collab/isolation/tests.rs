@@ -32,7 +32,7 @@ fn optional_cloud_hint_and_preflight() -> io::Result<()> {
     fs::write(root.join("main.tex"), r"\input{sec_crlf}")?;
     fs::write(root.join("sec_crlf.tex"), "ç ã é 😀\r\n")?;
     fs::File::create(root.join("dummy-3-pages-300MB.pdf"))?.set_len(300_000_000)?;
-    prepare(&root, &root.join(".texterm"), false, |report| {
+    prepare(&root, &root.join(".texterm"), |report| {
         let text = report.summary();
         assert!(report.external.is_empty() && !report.blocked);
         assert!(text.contains(" B") && text.contains("Skipped") && text.contains("286.1 MiB"));
@@ -44,7 +44,7 @@ fn optional_cloud_hint_and_preflight() -> io::Result<()> {
         "\\documentclass{article}\n\\input{../macros.tex}",
     )?;
     assert!(
-        prepare(&root, &root.join(".texterm"), false, |report| {
+        prepare(&root, &root.join(".texterm"), |report| {
             assert_eq!(report.external, ["main.tex:2 -> ../macros.tex"]);
             Ok(false)
         })?
@@ -53,7 +53,7 @@ fn optional_cloud_hint_and_preflight() -> io::Result<()> {
     assert!(!workspace(&root)?.exists());
     fs::File::create(root.join("large.png"))?.set_len(300_000_000)?;
     assert!(
-        prepare(&root, &root.join(".texterm"), false, |report| {
+        prepare(&root, &root.join(".texterm"), |report| {
             assert!(report.blocked && report.summary().contains("128 MiB"));
             assert!(report.summary().contains("large.png · 286.1 MiB"));
             assert!(report.summary().contains("over 256 MiB"));
@@ -77,8 +77,8 @@ fn isolated_identity_lock_and_pdf_publication() -> io::Result<()> {
     for name in ["texmf.cnf", "a.log", "a.fmt", ".latexmkrc", "a.synctex.gz"] {
         fs::write(root.join(name), "blocked")?;
     }
-    let original = Project::open(&root, &data, false, true)?;
-    let copy = prepare(&root, &data, false, |_| Ok(true))?.unwrap();
+    let original = Project::open(&root, &data, true)?;
+    let copy = prepare(&root, &data, |_| Ok(true))?.unwrap();
     assert_eq!(
         copy,
         crate::files::folders::local_dir()
@@ -88,7 +88,7 @@ fn isolated_identity_lock_and_pdf_publication() -> io::Result<()> {
     assert_eq!(fs::read_dir(&copy)?.count(), 2);
     {
         let _lock = ProjectWriter::acquire(&copy)?;
-        let project = Project::open_at(&root, &copy, &data, false, true)?;
+        let project = Project::open_at(&root, &copy, &data, true)?;
         assert_eq!(original.id, project.id);
         assert_eq!(original.meta.files, project.meta.files);
         assert_eq!(project.boundary.root, copy.canonicalize()?);
@@ -128,7 +128,7 @@ fn crash_recovery_snapshot_and_three_way_write_back() -> io::Result<()> {
     ] {
         fs::write(root.join(name), source)?;
     }
-    let copy = prepare(&root, &data, false, |_| Ok(true))?.unwrap();
+    let copy = prepare(&root, &data, |_| Ok(true))?.unwrap();
     let manifest = load(&copy)?;
     assert_eq!(manifest.original, root);
     let base = &manifest.files["main.tex"];
@@ -145,7 +145,7 @@ fn crash_recovery_snapshot_and_three_way_write_back() -> io::Result<()> {
     fs::create_dir(copy.join("nested"))?;
     fs::write(copy.join("nested/ç ã é 😀.tex"), "a\nb")?;
     assert!(pending()?.contains(&copy));
-    assert!(prepare(&root, &data, false, |_| Ok(true)).is_err());
+    assert!(prepare(&root, &data, |_| Ok(true)).is_err());
     let conflicts = merge(&copy, &vec![])?;
     assert_eq!(conflicts.len(), 4);
     assert_eq!(
@@ -210,7 +210,7 @@ fn manual_resolution_is_explicit_and_preserves_eol() -> io::Result<()> {
         let root = dir.path().canonicalize()?;
         let path = root.join("main.tex");
         fs::write(&path, format!("base{end}"))?;
-        let copy = prepare(&root, &storage::data_dir(&root, None)?, false, |_| Ok(true))?.unwrap();
+        let copy = prepare(&root, &storage::data_dir(&root, None)?, |_| Ok(true))?.unwrap();
         fs::write(copy.join("main.tex"), "ç ã é\n")?;
         fs::write(&path, "external 😀\n")?;
         let conflict = merge(&copy, &vec![])?.pop().unwrap();
@@ -241,7 +241,7 @@ fn partial_apply_retains_external_lines_and_tracks_resolution() -> io::Result<()
     for name in ["main.tex", "more.tex"] {
         fs::write(root.join(name), "a\r\nb\r\n")?;
     }
-    let copy = prepare(&root, &storage::data_dir(&root, None)?, false, |_| Ok(true))?.unwrap();
+    let copy = prepare(&root, &storage::data_dir(&root, None)?, |_| Ok(true))?.unwrap();
     for name in ["main.tex", "more.tex"] {
         fs::write(root.join(name), "outside\r\na\r\nlocal\r\n")?;
         fs::write(copy.join(name), "a\nç ã é 🦀\n")?;

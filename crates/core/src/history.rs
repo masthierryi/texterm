@@ -1,11 +1,11 @@
-//! As versões salvas de um projeto, no próprio computador.
+//! The saved versions of a project, on this computer.
 //!
-//! Ideia central: cada conteúdo é guardado uma vez, com o seu SHA-256 por nome, e uma
-//! versão é uma lista de caminhos e resumos. Salvar de novo sem mudar nada não ocupa
-//! nada, e cem versões custam o que mudou entre elas. Um conteúdo é conferido pelo
-//! nome antes de voltar: um disco com defeito não restaura lixo.
+//! The idea: each content is kept once, with its SHA-256 for a name, and a version is a
+//! list of paths and digests. Saving again without a change takes no space, and a hundred
+//! versions cost what changed between them. A content is checked against its name before
+//! it returns: a faulty disk does not restore garbage.
 //!
-//! Entra: a pasta do projeto. Sai: versões que se comparam e se restauram.
+//! In: the folder of the project. Out: versions that can be compared and restored.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -33,7 +33,7 @@ pub enum Trigger {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Snapshot {
     pub id: u64,
-    /// Milissegundos desde 1970.
+    /// Milliseconds since 1970.
     pub timestamp: u64,
     pub trigger: Trigger,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,9 +45,9 @@ pub struct Snapshot {
 use crate::files::sha256_hex;
 
 impl Snapshot {
-    // Na ordem do BTreeMap, caminhos em UTF-8 com o tamanho na frente e resumos de
-    // largura fixa. Como sai do manifesto, serve às versões antigas sem ler os
-    // conteúdos.
+    // In the order of the BTreeMap, paths in UTF-8 with the size before them and digests
+    // of fixed width. As it comes out of the manifest, it serves the old versions without
+    // reading the contents.
     fn aggregate(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         for (name, hash) in &self.files {
@@ -131,7 +131,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    // Reabrir a mesma pasta de propósito também começa uma sessão nova.
+    // Opening the same folder again on purpose also starts a new session.
     pub fn reset_project(&mut self) {
         self.active = None;
     }
@@ -238,15 +238,15 @@ impl History {
             true,
             usize::MAX,
         )?;
-        // Um conteúdo guardado pode ter se estragado desde a primeira vez.
+        // A kept content may have been damaged since the first time.
         for name in saved.files.keys() {
             self.contents(&saved, name)?;
         }
         Ok(())
     }
 
-    /// A linha do tempo comum só tem texto. As figuras e o que passa dos filtros de
-    /// tamanho e tipo ficam junto da versão de antes da junção.
+    /// The common timeline only has text. The figures and what the filters of size and
+    /// type let through stay with the version from before the merge.
     pub fn before_session_merge(&self, originals: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
         let saved = self.snapshot(
             Trigger::PreRestore,
@@ -261,7 +261,7 @@ impl History {
                 }
             } else {
                 self.path(name)?;
-                // Uma versão com o mesmo texto ainda pode ter outras figuras de fora.
+                // A version with the same text may still have other figures from outside.
                 let mut path = extra.join(name);
                 if path.try_exists()? && fs::read(&path)? != *bytes {
                     path = extra.join(sha256_hex(bytes)).join(name);
@@ -298,7 +298,7 @@ impl History {
     fn writer_lock(&self) -> io::Result<File> {
         let blobs = self.dir.join("blobs");
         fs::create_dir_all(&blobs)?;
-        // Uma janela por vez grava, mesmo com o manifesto sendo trocado.
+        // One window at a time writes, even with the manifest being replaced.
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -466,8 +466,8 @@ impl History {
             }
             changed |= backup.append(&mut manifest, true);
         }
-        // Um conteúdo que já existe pode estar estragado mesmo depois de gravado com
-        // sucesso.
+        // A content that already exists may be damaged even after it was written with
+        // success.
         for (name, _, _) in &planned {
             for saved in &manifest[disk_index..] {
                 if saved.files.contains_key(*name) {
@@ -535,7 +535,7 @@ impl History {
             false
         });
         self.publish(&manifest)?;
-        // Publica o manifesto primeiro e mantém a trava até o fim da limpeza.
+        // Publishes the manifest first and keeps the lock until the end of the cleaning.
         let live: HashSet<_> = manifest
             .iter()
             .flat_map(|s| s.files.values().map(String::as_str))

@@ -1,6 +1,6 @@
-//! Uma mensagem binária do WebSocket por quadro. O cabeçalho é um byte de tipo, um de
-//! presença e, se houver, o número da transferência em u64 big-endian. BundleMeta diz o
-//! tamanho total. Os pedaços de uma mesma transferência chegam em ordem.
+//! One binary WebSocket message for each frame. The header is a byte of type, one of
+//! presence and, if there is one, the number of the transfer in u64 big-endian.
+//! BundleMeta says the total size. The pieces of the same transfer arrive in order.
 use super::auth::{Access, Denied, Grant};
 use futures_util::{SinkExt, StreamExt};
 use std::{fmt, future::Future, io, net::SocketAddr, time::Duration};
@@ -54,7 +54,7 @@ pub struct Frame {
     pub payload: Vec<u8>,
 }
 
-// O conteúdo pode ter credenciais, mesmo em um quadro malformado que não seja Auth.
+// The content may have credentials, even in a malformed frame that is not Auth.
 impl fmt::Debug for Frame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Frame")
@@ -125,8 +125,7 @@ impl Frame {
     }
 }
 
-/// Preguiçoso, para que quem envia nunca ponha um PDF inteiro na frente do que se
-/// digita.
+/// Lazy, so that who sends never puts a whole PDF in front of what is typed.
 pub fn chunks(id: u64, data: &[u8]) -> impl Iterator<Item = Frame> {
     data.chunks(CHUNK_SIZE).map(move |chunk| Frame {
         kind: FrameKind::BundleChunk,
@@ -160,8 +159,8 @@ fn handshake<'a>(
         return Err(StatusCode::BAD_REQUEST);
     }
     if let Some(origin) = headers.get(ORIGIN) {
-        // É o endereço local, e nunca um Host ou cabeçalho repassado pelo cliente, que
-        // diz a única origem de navegador em que este servidor sem cifra confia.
+        // It is the local address, and never a Host or header passed on by the client,
+        // that says the only browser origin this server without encryption trusts.
         let authority = if local.port() == 80 {
             match local {
                 SocketAddr::V4(a) => a.ip().to_string(),
@@ -196,8 +195,8 @@ fn handshake<'a>(
 }
 
 fn websocket_error(_: tokio_tungstenite::tungstenite::Error) -> io::Error {
-    // Os erros da biblioteca podem ter cabeçalhos, endereços ou motivos escritos pelo
-    // outro lado.
+    // The errors of the library may have headers, addresses or reasons written by the
+    // other side.
     io::Error::new(io::ErrorKind::InvalidData, "WebSocket protocol error")
 }
 
@@ -207,9 +206,9 @@ impl WebSocketTransport {
             code: code.into(),
             reason: "".into(),
         };
-        // No Windows, um quadro grande demais e não lido pode transformar o fechamento
-        // em um reset do TCP, e o nosso código se perde. Esvazia sem decodificar nem
-        // reservar outra mensagem, com limite mesmo para quem parou de enviar.
+        // On Windows, a frame that is too large and was not read may turn the closing
+        // into a TCP reset, and our code is lost. Drains without decoding nor reserving
+        // another message, with a limit even for who stopped sending.
         let _ = tokio::time::timeout(Duration::from_millis(500), async {
             if self.0.close(Some(close)).await.is_ok() {
                 let stream = self.0.get_ref();

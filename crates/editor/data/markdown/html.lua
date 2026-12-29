@@ -1,14 +1,14 @@
--- O HTML dentro do Markdown, como num README do GitHub, em qualquer motor.
+-- The HTML inside Markdown, as in a README of GitHub, in any engine.
 --
--- O Pandoc deixa cada tag solta no meio do texto, e um PDF feito por LaTeX ou
--- Typst perde todas. Ideia central: escrever o documento como HTML e ler de
--- novo, porque o leitor de HTML do Pandoc já entende tabelas, negrito, imagens
--- e quebras. O que não tem HTML dentro passa por fora, em lugares marcados, e
--- assim notas, fórmulas e citações não mudam. Depois, o que o Pandoc não sabe
--- desenhar (centro, <kbd>, <details>, cores) vira LaTeX ou Typst aqui.
+-- Pandoc leaves each tag loose in the middle of the text, and a PDF made by LaTeX or
+-- Typst loses all of them. The idea: write the document as HTML and read it again,
+-- because the HTML reader of Pandoc already understands tables, bold, images and
+-- breaks. What has no HTML inside goes around it, in marked places, and so notes,
+-- formulas and citations do not change. Then what Pandoc cannot draw (center, <kbd>,
+-- <details>, colors) becomes LaTeX or Typst here.
 --
--- Nada do HTML original chega ao PDF: scripts, `onclick` e quadros somem na
--- leitura, e um endereço só passa por `is_safe`.
+-- Nothing of the original HTML reaches the PDF: scripts, `onclick` and frames disappear
+-- in the reading, and an address only passes through `is_safe`.
 
 local ROOT = os.getenv("TEXTERM_ROOT") or ""
 local IS_OFFLINE = os.getenv("TEXTERM_OFFLINE") == "1"
@@ -23,7 +23,7 @@ local COLORS = {
   navy = "0A3069", gold = "D4A72C", silver = "AFB8C1", maroon = "82071E", olive = "7D4E00",
 }
 
--- `#abc`, `#aabbcc`, `rgb(1, 2, 3)` ou um nome, em seis dígitos.
+-- `#abc`, `#aabbcc`, `rgb(1, 2, 3)` or a name, in six digits.
 local function color(text)
   text = (text or ""):lower():gsub("%s", "")
   local short = text:match("^#(%x%x%x)$")
@@ -46,8 +46,8 @@ local function css(style, name)
   end
 end
 
--- Um caminho dentro do projeto, ou um endereço da rede quando há rede.
--- `ROOT` termina em "/" e só tem barras assim.
+-- A path inside the project, or a network address when there is a network.
+-- `ROOT` ends in "/" and only has slashes like that.
 local function is_safe(target)
   local scheme = target:match("^%s*(%a[%w+.-]+):")
   if scheme then
@@ -90,7 +90,7 @@ local function keep(element)
   return "tx-" .. #kept
 end
 
--- O texto em HTML, com `tx-N` no lugar do que não deve mudar.
+-- The text in HTML, with `tx-N` in the place of what must not change.
 local function as_html(blocks)
   local parts = {}
   for _, block in ipairs(blocks) do
@@ -116,7 +116,7 @@ local function as_html(blocks)
   return table.concat(parts, "\n")
 end
 
--- O que o leitor de HTML ignora, em termos que ele entende.
+-- What the HTML reader ignores, in terms it understands.
 local function prepared(html)
   html = html:gsub("<(/?)(%a[%w]*)", function(slash, name) return "<" .. slash .. name:lower() end)
   html = html:gsub("<!%-%-.-%-%->", "")
@@ -151,7 +151,7 @@ local function read_html(doc)
     for _, block in ipairs(doc.blocks) do
       local text = block.t == "RawBlock" and block.text:match("^%s*<[Ss][Tt][Yy][Ll][Ee][^>]*>(.*)</")
       if text then
-        -- Uma folha de estilo não busca nada: nem outra folha, nem imagens.
+        -- A style sheet fetches nothing: neither another sheet nor images.
         text = text:gsub("@import[^;]*;?", ""):gsub("[Uu][Rr][Ll]%s*%b()", "none"):gsub("<", "")
         styles[#styles + 1] = pandoc.RawBlock("html", "<style>" .. text .. "</style>")
       end
@@ -159,7 +159,7 @@ local function read_html(doc)
   end
   local read = pandoc.read(prepared(as_html(doc.blocks)), "html")
   local blocks = pandoc.Div(read.blocks):walk(restore).content
-  -- Dentro do que foi guardado pode haver outra marca, mas não outro HTML.
+  -- Inside what was kept there may be another mark, but not other HTML.
   doc.blocks = pandoc.Blocks(styles) .. blocks
 end
 
@@ -227,7 +227,7 @@ local function placed(blocks, side)
   return out
 end
 
--- Uma figura dentro de um centro é uma imagem no meio da linha, sem legenda.
+-- A figure inside a center is an image in the middle of the line, without a caption.
 local function without_figures(blocks)
   return pandoc.Div(blocks):walk({
     Figure = function(figure)
@@ -238,7 +238,7 @@ local function without_figures(blocks)
   }).content
 end
 
--- Num README a largura é em pixels, sem unidade: 96 em uma polegada.
+-- In a README the width is in pixels, without a unit: 96 in an inch.
 local function sized(image)
   for _, name in ipairs({ "width", "height" }) do
     local pixels = (image.attributes[name] or ""):match("^%s*(%d+)%s*p?x?%s*$")

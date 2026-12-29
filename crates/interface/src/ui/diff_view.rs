@@ -1,8 +1,8 @@
-//! A aba que compara duas versões de um arquivo, lado a lado ou em uma coluna.
+//! The tab that compares two versions of a file, side by side or in one column.
 //!
-//! Ideia central: é uma aba do editor que não é um documento; as escolhas de um
-//! conflito ficam nela até serem aplicadas, e fechar sem aplicar não muda nada. Entra:
-//! um `DiffDocument`. Sai: o texto resolvido, ou o trecho a preparar no Git.
+//! The idea: it is a tab of the editor that is not a document; the choices of a conflict
+//! stay in it until they are applied, and closing without applying changes nothing. In: a
+//! `DiffDocument`. Out: the resolved text, or the stretch to stage in Git.
 use super::{history_modal, widgets};
 use crate::i18n::tr;
 use crate::{
@@ -19,15 +19,18 @@ pub enum Source {
     Git(Box<git::Revision>),
     GitSnapshot(bool),
     Session,
-    /// Outro programa mudou um arquivo com edições não salvas aqui.
+    /// Another program changed a file with unsaved edits here.
     Disk,
+    /// Written by the AI for this text.
+    Proposal(ropey::Rope),
 }
 
 impl Source {
-    /// Como os dois lados são chamados nos botões.
+    /// How both sides are called on the buttons.
     fn sides(&self) -> [&'static str; 2] {
         match self {
             Self::Disk => ["Use disk version", "Use editor version"],
+            Self::Proposal(_) => ["Keep current", "Use suggestion"],
             _ => ["Keep Local", "Use Remote"],
         }
     }
@@ -116,7 +119,7 @@ impl Tabs {
         let disk = match &source {
             Source::Git(r) => vec![r.disk()],
             Source::History(r) => vec![r.disk_revision()],
-            Source::GitSnapshot(_) | Source::Session | Source::Disk => vec![],
+            _ => vec![],
         };
         self.views.push(DiffView {
             document,
@@ -128,7 +131,7 @@ impl Tabs {
             stale: false,
         });
         self.active = Some(self.views.len() - 1);
-        // Abre-se para ver o que mudou, e não o alto do arquivo.
+        // It is opened to see what changed, and not the top of the file.
         self.views.last_mut().unwrap().edge(true);
     }
 
@@ -183,6 +186,10 @@ impl DiffView {
     }
 
     pub fn has_draft(&self) -> bool {
+        // The conversation still has it.
+        if matches!(self.source, Source::Proposal(_)) {
+            return false;
+        }
         self.document.whole != Resolution::Pending
             || self
                 .document
@@ -223,6 +230,7 @@ impl DiffView {
             Source::GitSnapshot(false) => "Δ Changes".into(),
             Source::Session => "Δ Session".into(),
             Source::Disk => "Δ Disk".into(),
+            Source::Proposal(_) => "Δ Suggestion".into(),
         }
     }
 
@@ -260,7 +268,9 @@ impl DiffView {
             Source::GitSnapshot(false) => "Changes",
             Source::Session => "Session Conflict",
             Source::Disk => "Changed on disk",
+            Source::Proposal(_) => "Suggestion",
         };
+        let is_proposal = matches!(self.source, Source::Proposal(_));
         let count = doc.hunks.len();
         let whole = doc.non_textual_reason.is_some();
         let total = if whole { 1 } else { count };
@@ -278,7 +288,7 @@ impl DiffView {
                     .background_color(p.accent.gamma_multiply(0.16))
                     .color(p.fg),
             );
-            if !history {
+            if !history && !is_proposal {
                 ui.label(format!("{}/{} resolved", total - pending, total));
             }
             if count > 0 || !history {
@@ -303,7 +313,7 @@ impl DiffView {
                     action = Some(Action::Restore(None));
                 }
             } else {
-                if !whole && count != 0 {
+                if !whole && count != 0 && !is_proposal {
                     let labels = if matches!(self.source, Source::Disk) {
                         ["Use disk version for all", "Use editor version for all"]
                     } else {
@@ -320,10 +330,10 @@ impl DiffView {
                 }
                 if ui
                     .add_enabled(reason.is_none(), |ui: &mut Ui| {
-                        let label = if matches!(self.source, Source::Disk) {
-                            "Merge and save"
-                        } else {
-                            "Apply & Mark Resolved"
+                        let label = match self.source {
+                            Source::Disk => "Merge and save",
+                            Source::Proposal(_) => "Accept",
+                            _ => "Apply & Mark Resolved",
                         };
                         widgets::primary(ui, c, label)
                     })
@@ -331,6 +341,9 @@ impl DiffView {
                     .clicked()
                 {
                     action = Some(Action::Apply);
+                }
+                if is_proposal && widgets::tool_text(ui, c, "Discard").clicked() {
+                    action = Some(Action::Abort);
                 }
                 if matches!(self.source, Source::Git(_))
                     && ui
@@ -586,7 +599,7 @@ impl Rows {
         let mut y = start.y;
         let clip = ui.clip_rect();
         let painter = ui.painter();
-        // Reserva tudo de uma vez. Só as linhas curtas à vista precisam ser compostas.
+        // Reserves everything at once. Only the short lines in sight need to be laid out.
         for line in text.split_inclusive('\n') {
             let last = !line.ends_with('\n');
             let line = line.strip_suffix('\n').unwrap_or(line);

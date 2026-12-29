@@ -1,8 +1,8 @@
-//! A aba "Layout": onde cada painel fica e o que F1 a F4 escondem.
+//! The "Layout" tab: where each panel stays and what F1 to F4 hide.
 //!
-//! Mostra a lista `config.panels`, da borda para o meio, com o lado de cada
-//! painel, setas para trocar a ordem e uma miniatura da janela que usa a
-//! mesma conta que a janela de verdade (`Places::sides`).
+//! Shows the list `config.panels`, from the edge to the middle, with the side of each
+//! panel, arrows to change the order and a miniature of the window that uses the same
+//! arithmetic as the real window (`Places::sides`).
 use super::*;
 use crate::panels::{Hide, Panel, Places, Side};
 use egui::{Rect, vec2};
@@ -103,7 +103,7 @@ fn hide_name(hide: Hide) -> &'static str {
     }
 }
 
-/// A janela em miniatura: cada painel corta a sua faixa do que sobrou.
+/// The window in miniature: each panel cuts its strip from what was left.
 fn miniature(ui: &mut Ui, c: &Config) {
     let palette = theme::palette(c);
     let size = vec2(ui.available_width().min(300.), 112.);

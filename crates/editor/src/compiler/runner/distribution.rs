@@ -1,9 +1,9 @@
-//! Acha a distribuição do TeX e monta a linha de comando dos programas dela.
+//! Finds the TeX distribution and builds the command line of its programs.
 //!
-//! Ideia central: quem usa escolhe a distribuição, não cada programa; todos saem da
-//! mesma pasta. Sabe também quando é o MiKTeX, que instala sozinho o pacote que
-//! falta, e lê no registro o que ele instalou. Entra: a escolha e o PATH. Sai: um
-//! `Command` por programa.
+//! The idea: who uses it chooses the distribution, not each program; all of them come
+//! from the same folder. It also knows when it is MiKTeX, which installs a missing
+//! package by itself, and reads in the log what it installed. In: the choice and the
+//! PATH. Out: a `Command` for each program.
 use super::{CompileStep, Config, engine, program};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -38,8 +38,7 @@ impl Tools {
         }
         let mut checked = HashSet::new();
         for step in steps {
-            // O Biber, o latexmk e o Tectonic leem a linha de comando cada um do seu
-            // jeito.
+            // Biber, latexmk and Tectonic each read the command line in their own way.
             if !(engine(step) || matches!(program(step).as_str(), "bibtex" | "makeindex"))
                 || !checked.insert(&step.program)
             {
@@ -84,7 +83,7 @@ impl Tools {
             }
         }
         if self.installer(program) {
-            // Sem rede, o MiKTeX diz o pacote que falta em vez de esperar.
+            // Without a network, MiKTeX says which package is missing instead of waiting.
             let is_offline = crate::network::is_offline();
             cmd.arg(if is_offline {
                 "--disable-installer"

@@ -1,16 +1,16 @@
-//! As receitas de compilação do LaTeX, que moram em `recipes.toml`.
+//! The recipes to compile LaTeX, which live in `recipes.toml`.
 //!
-//! Uma receita é uma lista de comandos rodados em ordem. No arquivo, cada uma
-//! é uma tabela com `name`, `steps` (um comando por texto, com aspas como num
-//! terminal) e `options`, que é "optimized", "draft" ou nada.
+//! A recipe is a list of commands run in order. In the file, each one is a table with
+//! `name`, `steps` (one command for each text, with quotes as in a terminal) and
+//! `options`, which is "optimized", "draft" or nothing.
 //!
-//! Entra o texto do arquivo em `parse_recipes`; sai `Vec<CompileRecipe>`, na
-//! ordem do arquivo. `recipe_template` faz o caminho de volta e escreve o
-//! arquivo da primeira vez. Nenhum comando passa por um shell.
+//! In: the text of the file, in `parse_recipes`; out: `Vec<CompileRecipe>`, in the order
+//! of the file. `recipe_template` goes the way back and writes the file of the first
+//! time. No command goes through a shell.
 use crate::files::{folders::config_dir, schema};
 use std::{io, path::PathBuf};
 
-/// A versão do formato de `recipes.toml`.
+/// The version of the format of `recipes.toml`.
 pub const SCHEMA: i64 = 1;
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -175,8 +175,8 @@ pub fn parse_recipes(text: &str) -> io::Result<Vec<CompileRecipe>> {
 
 const RECIPE_INVALID: &str = "Give each recipe a unique name other than last_used or auto and at least one step with balanced quotes. Options can contain either optimized or draft.";
 
-// Os nomes das receitas de fábrica também são chaves em configurações que já existem.
-/// Não é uma receita: o documento é lido antes de cada compilação para fazer uma.
+// The names of the factory recipes are also keys in settings that already exist.
+/// It is not a recipe: the document is read before each compilation to make one.
 pub const AUTO_RECIPE: &str = "auto";
 pub const LUA_RECIPE: &str = "LuaLaTeX";
 const BIBER_RECIPE: &str = "LuaLaTeX + Biber";

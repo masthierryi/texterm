@@ -1,8 +1,9 @@
-//! Diz se o cursor está em uma fórmula, em um ambiente ou em um comentário.
+//! Says whether the cursor is in a formula, in an environment or in a comment.
 //!
-//! É o que faz `ff` virar `\frac` em uma fórmula e continuar `ff` em um texto. Ideia
-//! central: ler do começo do documento até o cursor com uma pilha de ambientes, uma
-//! linha por vez e sem copiar o texto. Entra: o texto e o cursor. Sai: o contexto.
+//! It is what makes `ff` become `\frac` in a formula and stay `ff` in a text. The idea:
+//! to read from the beginning of the document to the cursor with a stack of environments,
+//! one line at a time and without copying the text. In: the text and the cursor. Out: the
+//! context.
 use crate::latex::display_math;
 use regex::Regex;
 use ropey::Rope;
@@ -31,7 +32,7 @@ impl Context {
         let mut groups = Vec::new();
         let mut delimiters = Vec::new();
         let mut env_modes = Vec::new();
-        // Lê linha por linha, sem copiar todo o começo do documento.
+        // Reads line by line, without copying the whole beginning of the document.
         for line in rope.slice(..cursor.min(rope.len_chars())).lines() {
             state.comment = false;
             let text = std::borrow::Cow::from(line);

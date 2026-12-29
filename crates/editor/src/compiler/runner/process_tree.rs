@@ -1,9 +1,8 @@
-//! Para derrubar um programa do Windows junto com os que ele abriu.
+//! To take down a Windows program together with the ones it opened.
 //!
-//! O TeX chama outros programas, e terminar só o primeiro deixa os demais rodando.
-//! Ideia central: um Job Object, o grupo de processos do Windows, criado antes de o
-//! programa começar; fechá-lo derruba todos. Entra: um `Command`. Sai: o processo
-//! dentro do grupo.
+//! TeX calls other programs, and ending only the first leaves the rest running. The idea:
+//! a Job Object, the group of processes of Windows, created before the program starts;
+//! closing it takes down all. In: a `Command`. Out: the process inside the group.
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
 use std::{
@@ -13,8 +12,8 @@ use std::{
     process::{Child, Command},
 };
 
-// O windows-sys está sem Win32_System_JobObjects. As funções do kernel32 são declaradas
-// aqui, e a lista de recursos da dependência não muda.
+// windows-sys comes without Win32_System_JobObjects. The functions of kernel32 are
+// declared here, and the list of features of the dependency does not change.
 #[repr(C)]
 #[derive(Default)]
 struct ExtendedLimits {
@@ -60,14 +59,14 @@ unsafe extern "system" {
 }
 
 pub fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
-    // Um grupo privado, sem nome e que não se herda. Os descendentes entram nele
-    // sozinhos, ainda que o pai termine antes de Parar.
+    // A private group, without a name and not inherited. The descendants enter it by
+    // themselves, even if the parent ends before Stop.
     let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if raw.is_null() {
         return None;
     }
-    // SAFETY: CreateJobObjectW devolveu um identificador novo e nosso. Os dois vivem
-    // durante a chamada, também em sistemas que recusam grupos aninhados.
+    // SAFETY: CreateJobObjectW returned a new handle of ours. Both live during the call,
+    // also on systems that refuse nested groups.
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
     const EXTENDED_LIMIT_INFORMATION: i32 = 9;
@@ -75,8 +74,8 @@ pub fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
         flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         ..Default::default()
     };
-    // SAFETY: a estrutura de limites tem o formato do C, está preenchida e só é
-    // emprestada a esta chamada.
+    // SAFETY: the structure of limits has the layout of C, is filled in and is only lent
+    // to this call.
     if unsafe {
         SetInformationJobObject(
             raw,
@@ -93,16 +92,16 @@ pub fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
 }
 
 pub fn terminate(job: &OwnedHandle) -> bool {
-    // SAFETY: quem compila é dono do grupo até o filho ser recolhido.
+    // SAFETY: who compiles owns the group until the child is collected.
     unsafe { TerminateJobObject(job.as_raw_handle(), 1) != 0 }
 }
-// Command não mostra a linha principal do processo. Um filho suspenso tem só uma, e não
-// abre outros antes de entrar no grupo.
+// Command does not show the main thread of the process. A suspended child has only one,
+// and opens no others before entering the group.
 fn resume(pid: u32) -> io::Result<()> {
     const SNAP_THREAD: u32 = 4;
     const THREAD_SUSPEND_RESUME: u32 = 2;
-    // SAFETY: os dois identificadores são conferidos antes de serem tomados. A função
-    // só escreve na estrutura THREADENTRY32, que diz o próprio tamanho.
+    // SAFETY: both handles are checked before they are taken. The function only writes to
+    // the THREADENTRY32 structure, which says its own size.
     unsafe {
         let handle = CreateToolhelp32Snapshot(SNAP_THREAD, 0);
         if handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {

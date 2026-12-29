@@ -1,8 +1,8 @@
-//! A janela do Git.
+//! The Git window.
 //!
-//! Ideia central: o que mudou à esquerda, a mensagem embaixo e um botão que diz o que
-//! vai acontecer; o que é raro fica no menu do cabeçalho. As palavras são as de quem
-//! escreve, não as do manual do Git. Entra: `Repository`. Sai: um `Job`.
+//! The idea: what changed at the left, the message below and a button that says what is
+//! going to happen; what is rare stays in the menu of the header. The words are the ones
+//! of who writes, not the ones of the Git manual. In: `Repository`. Out: a `Job`.
 use super::{
     dialogs::{badge, modal_callout},
     help_modals, widgets,
@@ -390,7 +390,6 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
         cancel: "Cancel",
         primary: if review.commit_only { "Commit" } else { "Sync" },
         blocked: !enabled,
-        enter: !clean,
         ..Default::default()
     }
     .modal_footer(ui, c)
@@ -495,6 +494,7 @@ pub fn show(
     let busy = git.busy() || git.refresh || job.is_some();
     let style = super::styles::active(c);
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let free = super::window_controls::free(ctx, c).y - 24.;
     let modal = help_modals::modal("source_control".into())
         .frame(super::styles::active(c).modal_frame(&ctx.global_style(), p))
         .show(ctx, |ui| {
@@ -504,9 +504,10 @@ pub fn show(
                 1080.
             };
             ui.set_width((ctx.content_rect().width() - 70.).clamp(270., width));
-            // Uma janela lembra o tamanho anterior. Refaz a conta ao redimensionar,
-            // para a rolagem não herdar a altura antiga e menor.
-            ui.set_height((ctx.content_rect().height() - 70.).clamp(140., 760.));
+            // A window remembers its previous size. Does the arithmetic again on
+            // resizing, so that the scrolling does not inherit the old and smaller
+            // height.
+            ui.set_height(free.clamp(140., 760.));
             super::dialogs::modal_head(ui, c, "Git Panel", |ui| {
                 ui.add_enabled_ui(!busy, |ui| {
                     let again = super::shell::head_button(ui, c, "restart", "Refresh", false);
@@ -523,7 +524,7 @@ pub fn show(
                     c.git_mode == GitMode::Simple,
                 ))
                 .auto_shrink([false, false])
-                .max_height((ctx.content_rect().height() - 110.).clamp(100., 720.))
+                .max_height((free - 40.).clamp(100., 720.))
                 .show(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     if !git.session_files.is_empty() {
@@ -629,6 +630,10 @@ pub fn show(
                             ));
                         }
                     });
+                    if let Some(repo) = git.repo.as_ref().filter(|repo| !repo.address.is_empty()) {
+                        git.people.follow(&repo.address);
+                        super::people::show(ui, &mut git.people, c);
+                    }
                     if git.visible_result(&access).is_some() {
                         style.section(ui, c, tr("Last result"), &mut |ui| {
                             ui.horizontal_wrapped(|ui| {

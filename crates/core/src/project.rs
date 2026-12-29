@@ -1,11 +1,11 @@
-//! A pasta aberta: os arquivos dela, o documento principal e o que se lembra dela.
+//! The open folder: its files, the main document and what is remembered of it.
 //!
-//! Ideia central: a lista de arquivos é lida de uma vez e guardada; a árvore, a busca
-//! e o compilador leem a lista, não o disco. O documento principal é o que a pessoa
-//! fixou ou, sem isso, o que o LaTeX do arquivo aberto diz. Uma pasta que não se
-//! consegue ler não esconde o resto.
+//! The idea: the list of files is read once and kept; the tree, the search and the
+//! compiler read the list, not the disk. The main document is the one the person pinned
+//! or, without that, the one the LaTeX of the open file says. A folder that cannot be
+//! read does not hide the rest.
 //!
-//! Entra: uma pasta. Sai: `Project`, e as operações da árvore (criar, mover, apagar).
+//! In: a folder. Out: `Project`, and the operations of the tree (create, move, delete).
 use crate::config::{Config, SplitSizes};
 use crate::files::{folders::config_dir, paths::normalize, watch::FileWatch, write_data_file};
 use crate::format::Format;
@@ -108,21 +108,20 @@ pub struct Project {
     changed_sources: HashSet<PathBuf>,
 }
 const TRASH: &str = ".texterm-trash";
-/// Nunca se mostra nem se procura nelas. A última vem de versões que se chamavam
-/// termtex.
+/// They are never shown nor searched. The last one comes from versions called termtex.
 pub const IGNORED_FOLDERS: [&str; 3] = [".git", TRASH, ".termtex-trash"];
 
 pub fn tex(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
 }
 
-/// O que compila para um PDF.
+/// What compiles to a PDF.
 pub fn compiles(p: &Path) -> bool {
     let format = Format::of(p);
     format.compiles() && (format != Format::Latex || tex(p))
 }
-/// O documento a que `path`, que não é LaTeX, pertence: o principal escolhido, se é do
-/// mesmo formato, ou ele próprio.
+/// The document that `path`, which is not LaTeX, belongs to: the chosen main one, if of
+/// the same format, or itself.
 pub fn main_document(path: &Path, chosen: Option<&Path>) -> PathBuf {
     let format = Format::of(path);
     chosen
@@ -131,7 +130,7 @@ pub fn main_document(path: &Path, chosen: Option<&Path>) -> PathBuf {
         .to_owned()
 }
 
-/// O documento que gerou `pdf`, pelo nome.
+/// The document that generated `pdf`, by the name.
 pub fn source_of(pdf: &Path) -> PathBuf {
     ["tex", "typ", "md", "markdown"]
         .map(|extension| pdf.with_extension(extension))
@@ -209,7 +208,8 @@ pub fn resolve_source(
                                 .to_string_lossy()
                                 .eq_ignore_ascii_case(&active.to_string_lossy())
                 });
-                // Fora de um projeto, as pastas acima podem ter documentos sem relação.
+                // Outside a project, the folders above may have documents with no
+                // relation.
                 if !includes && project_root.is_none() && dir != parent {
                     continue;
                 }
@@ -239,7 +239,7 @@ fn collect(dir: &Path, entries: &mut Vec<PathBuf>, dirs: &mut HashSet<PathBuf>) 
         entries.push(path.clone());
         if ty.is_dir() {
             dirs.insert(path.clone());
-            // Uma pasta que não se consegue ler não esconde o resto do projeto.
+            // A folder that cannot be read does not hide the rest of the project.
             let _ = collect(&path, entries, dirs);
         }
     }
@@ -258,8 +258,8 @@ impl Project {
             .iter()
             .filter(|p| compiles(p) && !project.dirs.contains(*p))
             .collect();
-        // O LaTeX diz qual arquivo é o documento. Nos outros quem diz é o nome, e um
-        // README não é um.
+        // LaTeX says which file is the document. In the others it is the name, and a
+        // README is not one.
         candidates.sort_by_cached_key(|p| {
             let is_named = |name: &str| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(name));
             (
@@ -328,7 +328,7 @@ impl Project {
             return Ok(());
         }
         Self::write_states(path, &remaining)?;
-        // Não recria sozinho até que esta pasta mude de fato.
+        // Does not create it again by itself until this folder actually changes.
         let mut current = Workspace::capture(c, self.main_tex.clone());
         current.manual_main_tex = self.manual_main_tex.clone();
         self.last = Some(current);
@@ -436,7 +436,7 @@ impl Project {
         let backup = self.change_into(Operation::Delete, &target, "", None)?;
         let result = self.change_into(op, base, name, None);
         if result.is_err() {
-            // Devolve a entrada antiga, a menos que alguém tenha criado outra no lugar.
+            // Gives back the old entry, unless somebody created another in its place.
             if target.try_exists()? || target.is_symlink() {
                 return result;
             }

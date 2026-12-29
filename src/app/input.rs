@@ -1,9 +1,9 @@
-//! As teclas e o que cada ação faz.
+//! The keys and what each action does.
 //!
-//! Ideia central: a ordem em que se pergunta de quem é uma tecla: a janela aberta, o
-//! campo em foco, a lista de completar, o snippet, o Vim e por fim o editor. `action` é
-//! o lugar único em que uma `Action` acontece, venha ela do teclado, do menu ou da
-//! paleta. Entra: eventos do egui. Sai: o estado mudado.
+//! The idea: the order in which one asks whose key it is: the open window, the field in
+//! focus, the completion list, the snippet, Vim and finally the editor. `action` is the
+//! only place where an `Action` happens, whether it comes from the keyboard, the menu or
+//! the palette. In: events of egui. Out: the state changed.
 use super::*;
 use crate::{
     config::PageView,
@@ -166,9 +166,10 @@ impl Texterm {
                 return;
             }
         }
-        // Quem pede um painel que F1 a F4 esconderam quer vê-lo, não fechá-lo.
+        // Who asks for a panel that F1 to F4 hid wants to see it, not to close it.
         let panel = match action {
             Action::Tree => Some((Panel::Tree, self.config.show_project_tree)),
+            Action::Outline => Some((Panel::Outline, self.config.show_outline)),
             Action::Ai => Some((Panel::Chat, self.chat.as_ref().is_some_and(|c| c.open))),
             Action::Problems => Some((Panel::Problems, self.config.show_problems_panel)),
             Action::TogglePdf => Some((Panel::Pdf, self.show_pdf)),
@@ -376,6 +377,13 @@ impl Texterm {
                 return;
             }
             Action::Tree => config.show_project_tree = !config.show_project_tree,
+            Action::Outline => config.show_outline = !config.show_outline,
+            Action::Extract => return self.ask_extraction(),
+            Action::Suggest => return self.suggest(),
+            Action::Suggestions => return self.open_suggestions(),
+            Action::DrawOutside => return self.draw_outside(ctx),
+            Action::ImportDocument => return self.import_document(ctx),
+            Action::ExportDocument => return self.export_document(ctx),
             Action::CompileOnSave => config.auto_compile_on_save = !config.auto_compile_on_save,
             Action::AutoSave => config.auto_save = !config.auto_save,
             Action::SaveAs => {
@@ -388,7 +396,7 @@ impl Texterm {
             }
             Action::ChooseTheme => {
                 egui::Popup::close_all(ctx);
-                // Um arquivo novo na pasta de temas é achado aqui.
+                // A new file in the themes folder is found here.
                 let _ = crate::theme::reload();
                 self.themes = Some(ui::themes::Selector::open(&config));
                 return;
@@ -396,7 +404,7 @@ impl Texterm {
             Action::ToggleLight => crate::theme::toggle_light(&mut config),
             Action::LiveStrip => config.live_preview_strip = !config.live_preview_strip,
             Action::Sheet(view) => {
-                // De novo, a mesma escolha volta ao texto comum.
+                // Again, the same choice goes back to common text.
                 let is_on = config.inline_preview && config.page_view == view;
                 config.page_view = if is_on { PageView::Off } else { view };
                 config.inline_preview = true;
@@ -412,10 +420,11 @@ impl Texterm {
             Action::SpellCheck => config.spell_check = !config.spell_check,
             Action::GrammarCheck => config.grammar_check = !config.grammar_check,
             Action::Hide(key) => {
-                // Um painel só: a tecla faz o mesmo que o atalho dele.
+                // A single panel: the key does the same as its shortcut.
                 let hide = config.hide_keys[usize::from(key) & 3];
                 match hide {
                     Hide::Panel(Panel::Tree) => return self.action(Action::Tree, ctx),
+                    Hide::Panel(Panel::Outline) => return self.action(Action::Outline, ctx),
                     Hide::Panel(Panel::Chat) => return self.action(Action::Ai, ctx),
                     Hide::Panel(Panel::Problems) => return self.action(Action::Problems, ctx),
                     Hide::Panel(Panel::Pdf) => return self.action(Action::TogglePdf, ctx),
@@ -578,14 +587,14 @@ impl Texterm {
         }
     }
 
-    /// Fecha a barra de busca; Ctrl+F3 ainda procura o mesmo.
+    /// Closes the search bar; Ctrl+F3 still searches the same.
     pub(super) fn close_find(&mut self) {
         if let Some(find) = self.find.take() {
             self.last_find = find.query().to_owned();
         }
     }
 
-    /// O problema seguinte, na ordem da lista, a partir do cursor.
+    /// The next problem, in the order of the list, from the cursor on.
     fn next_problem(&mut self, back: bool, ctx: &Context) {
         let main = self.build_path();
         let buffer = self.active();
@@ -605,7 +614,7 @@ impl Texterm {
                 .filter(|d| place(d) > here)
                 .min_by_key(|d| place(d))
         };
-        // Sem outro neste arquivo, vai para o de outro, ou dá a volta.
+        // Without another in this file, goes to the one of another, or goes around.
         let other = self.issues.iter().find(|d| !is_here(d));
         let around = if back {
             own.max_by_key(|d| place(d))
@@ -639,15 +648,15 @@ impl Texterm {
             && ctx.memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// Um campo em foco só deixa passar o atalho que fecha o próprio painel.
+    /// A field in focus only lets through the shortcut that closes its own panel.
     pub(super) fn global_toggles(&mut self, ctx: &Context, field: bool) -> bool {
         let prompt = self
             .chat
             .as_ref()
             .is_some_and(|chat| chat.prompt_focused(ctx));
         let settings = self.settings.is_some();
-        // Uma janela recém-aberta faz o egui repetir o quadro com os mesmos eventos;
-        // agir de novo ali fecharia o que a primeira vez abriu.
+        // A window just opened makes egui repeat the frame with the same events; acting
+        // again there would close what the first time opened.
         let first_pass = ctx.current_pass_index() == 0;
         let mut hits = Vec::new();
         ctx.input_mut(|input| {
@@ -663,7 +672,7 @@ impl Texterm {
                         Some(Action::Git) if self.info == Some(Action::Git) => {
                             *key == Key::F10 || chord && *key == Key::G
                         }
-                        // F1 a F4 não escrevem nada: valem em qualquer campo.
+                        // F1 to F4 write nothing: they are valid in any field.
                         Some(Action::Hide(_)) => !settings,
                         _ => false,
                     };
@@ -672,7 +681,7 @@ impl Texterm {
                     }
                 }
                 match action {
-                    // Os ajustes editam um rascunho: as teclas esperam que fechem.
+                    // The settings edit a draft: the keys wait for them to close.
                     Some(Action::ToggleTabs | Action::Hide(_)) if settings => true,
                     Some(
                         action @ (Action::Ai
@@ -722,7 +731,7 @@ impl Texterm {
         closed
     }
 
-    /// Se uma ação abriu algo que toma o teclado.
+    /// Whether an action opened something that takes the keyboard.
     fn dialog_opened(&self) -> bool {
         self.version_label.is_some()
             || self.versions.is_some()
@@ -735,9 +744,9 @@ impl Texterm {
             || self.notices.is_some()
     }
 
-    /// O sistema manda Alt+T como tecla e também como o texto "t", que seria escrito na
-    /// janela que o atalho abre. No macOS a tecla Option escreve de fato (`ã`, `†`), e
-    /// ali só os atalhos perdem o texto.
+    /// The system sends Alt+T as a key and also as the text "t", which would be written
+    /// in the window the shortcut opens. On macOS the Option key really writes (`ã`,
+    /// `†`), and there only the shortcuts lose the text.
     pub(super) fn drop_shortcut_letters(&self, events: &mut Vec<Event>) {
         let mut is_shortcut = false;
         events.retain(|event| {
@@ -749,7 +758,7 @@ impl Texterm {
         });
     }
 
-    /// O comando ligado a uma tecla. Desfazer e refazer também respondem com ela presa.
+    /// The command tied to a key. Undo and redo also answer while it is held.
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
         self.bindings
@@ -785,7 +794,7 @@ impl Texterm {
                 .iter()
                 .find_map(|event| match self.bindings.shortcut(event, false) {
                     Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
-                    // A tecla das folhas de atalhos fecha qualquer uma que esteja aberta.
+                    // The key of the shortcut sheets closes any of them that is open.
                     Some(Action::Cheatsheets) => Some(action),
                     _ => (self.bindings.pdf_shortcut(
                         event,
@@ -831,15 +840,15 @@ impl Texterm {
         }
     }
 
-    /// Decide de quem é o teclado neste quadro. Verdadeiro quando não é nem do editor
-    /// nem do PDF.
+    /// Decides whose keyboard it is in this frame. True when it belongs neither to the
+    /// editor nor to the PDF.
     fn keyboard_is_taken(&mut self, ctx: &Context) -> bool {
         if self.collaboration.confirming_review()
             || self.chat.as_ref().is_some_and(|p| p.confirming_clear())
         {
             return true;
         }
-        // O Escape pode soltar o foco no begin_pass do egui, antes de ser tratado.
+        // Escape may release the focus in the begin_pass of egui, before it is treated.
         if ctx.input(|i| i.key_pressed(Key::Escape))
             && self.last_field.is_some_and(|id| {
                 ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(id))
@@ -851,15 +860,15 @@ impl Texterm {
             }
             return true;
         }
-        // O campo de busca das folhas deixa passar as teclas que trocam e fecham as
-        // folhas.
+        // The search field of the sheets lets through the keys that change and close the
+        // sheets.
         let is_in_sheet = matches!(
             self.info,
             Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
         );
         if self.field_focused(ctx) && !is_in_sheet {
-            // O egui prende as setas um quadro depois de receber o foco. Cancela o
-            // movimento de foco também nessa primeira tecla.
+            // egui locks the arrows one frame after receiving the focus. Cancels the
+            // focus movement also on that first key.
             if ctx.input(|i| {
                 [
                     Key::ArrowLeft,
@@ -899,7 +908,7 @@ impl Texterm {
             self.focus_editor = false;
         }
         if self.pending.is_none() && self.global_toggles(ctx, false) {
-            // Uma janela que fecha devolve o foco no quadro seguinte.
+            // A window that closes gives the focus back in the next frame.
             return true;
         }
         if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
@@ -971,7 +980,7 @@ impl Texterm {
             });
         }
         if focused && ctx.input(|i| i.key_pressed(Key::Tab)) {
-            // O Tab é do recuo, do completar e das paradas de snippet.
+            // Tab belongs to indentation, completion and the snippet stops.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         self.vim.page_rows =
@@ -996,8 +1005,8 @@ impl Texterm {
         });
     }
 
-    /// Trata um evento e diz se foi usado. `Break` deixa os seguintes para a janela que
-    /// este abriu.
+    /// Treats an event and says whether it was used. `Break` leaves the next ones to the
+    /// window this one opened.
     fn handle_event(
         &mut self,
         event: &Event,
@@ -1006,8 +1015,8 @@ impl Texterm {
         pdf_focused: bool,
     ) -> ControlFlow<bool, bool> {
         let mut consumed = false;
-        // O texto selecionado no registro ou em uma mensagem o egui copia sozinho.
-        // Voltar a digitar esquece essa seleção.
+        // The text selected in the log or in a message is copied by egui itself. Typing
+        // again forgets that selection.
         let labels = ctx.plugin::<egui::text_selection::LabelSelectionState>();
         let mut labels = labels.lock();
         if labels.has_selection() {
@@ -1049,7 +1058,7 @@ impl Texterm {
             return Continue(consumed);
         }
         let vim = self.config.editor_mode == "vim";
-        // Com o menu de sugestões aberto, Ctrl+N e Ctrl+P andam nele.
+        // With the suggestion menu open, Ctrl+N and Ctrl+P walk in it.
         let is_menu_key = self.completion.is_some()
             && matches!(event, Event::Key { key: Key::N | Key::P, modifiers, .. }
                 if modifiers.ctrl && !modifiers.shift && !modifiers.alt);
@@ -1076,7 +1085,7 @@ impl Texterm {
             && let Some(copilot) = &mut self.copilot
             && copilot.is_showing(&self.buffers[self.active])
         {
-            // Como em outros editores: Tab aceita tudo; Ctrl+Direita, uma palavra.
+            // As in other editors: Tab accepts everything; Ctrl+Right, one word.
             let buffer = &mut self.buffers[self.active];
             let is_used = match key {
                 Key::Tab => modifiers.is_none() && copilot.accept(buffer),
@@ -1087,7 +1096,7 @@ impl Texterm {
                 return Continue(true);
             }
         }
-        // Qualquer outra coisa digitada a encerra. Sair do lugar só a esconde.
+        // Anything else typed ends it. Leaving the place only hides it.
         let ends = match event {
             Event::Text(text) => !self.copilot.as_ref().is_some_and(|c| c.expects(text)),
             Event::Key { key, pressed, .. } => *key == Key::Escape && *pressed,
@@ -1100,7 +1109,7 @@ impl Texterm {
         }
         if let Some(action) = shortcut
             && (!action.formatting() || focused && (!vim || self.vim.allows_formatting())
-                // Comentar e recuar valem também no modo Normal do Vim.
+                // Commenting and indenting are also valid in the Normal mode of Vim.
                 || focused && matches!(action, Action::Comment | Action::SmartIndent))
             && (focused
                 || !matches!(
@@ -1287,8 +1296,8 @@ impl Texterm {
             &mut self.tabstops,
         ) {
             Outcome::Ignored => {
-                // O texto do sistema é tratado aqui; o widget cuida só da seleção com o
-                // ponteiro.
+                // The text of the system is treated here; the widget only takes care of
+                // the selection with the pointer.
                 consumed = matches!(
                     event,
                     Event::Key { .. }
@@ -1395,8 +1404,7 @@ impl Texterm {
                 return;
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
-            // Quem recebe protege a limpeza. Um salvamento mais novo ainda é dono do
-            // seu prazo.
+            // Who receives protects the cleaning. A newer save still owns its deadline.
             self.build_status = Some("■ cancel".into());
             self.compiler_issues.clear();
             ctx.request_repaint();

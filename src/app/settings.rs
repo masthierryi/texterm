@@ -1,8 +1,8 @@
-//! Aplicar, salvar e reler as configurações.
+//! Applying, saving and reading the settings again.
 //!
-//! Ideia central: uma `Config` nova é comparada com a de antes, e só se refaz o que
-//! mudou: as fontes, o tema, os módulos que acordam ou dormem. Um arquivo mudado por
-//! fora passa pelo mesmo caminho. Entra: uma `Config`. Sai: o programa com ela.
+//! The idea: a new `Config` is compared with the one from before, and only what changed
+//! is done again: the fonts, the theme, the modules that wake or sleep. A file changed
+//! from outside goes the same way. In: a `Config`. Out: the program with it.
 use super::*;
 use crate::modules::Modules;
 
@@ -40,7 +40,7 @@ impl Texterm {
             self.focus_editor = true;
         }
         if self.collaboration.running() || self.collaboration.guest() {
-            // Uma sessão aberta tem outras pessoas dentro: termina antes.
+            // An open session has other people inside: it ends first.
             config.modules.set(Module::Collab, true);
         }
         config.inline_preview &= config.has(Module::Fast);
@@ -66,9 +66,7 @@ impl Texterm {
             copilot.dismiss();
         }
         if let Some(chat) = &mut self.chat {
-            if self.config.ai_base_url != config.ai_base_url
-                || self.config.ai_api_key != config.ai_api_key
-            {
+            if self.config.ai_base_url != config.ai_base_url {
                 chat.models = Default::default();
             }
             if self.config.ai_model != config.ai_model
@@ -87,9 +85,9 @@ impl Texterm {
         ctx.request_repaint();
     }
 
-    /// Acorda e adormece o que mudou. Soltar o valor de um serviço encerra as
-    /// suas threads e vigias e devolve a memória; o valor novo nasce vazio e
-    /// só trabalha no primeiro uso.
+    /// Wakes and puts to sleep what changed. Dropping the value of a service ends its
+    /// threads and watchers and gives the memory back; the new value is born empty and
+    /// only works on first use.
     fn wake_modules(&mut self, old: Modules) {
         fn keep<T: Default>(service: &mut Option<T>, is_awake: bool) {
             if is_awake {
@@ -128,7 +126,7 @@ impl Texterm {
                 .for_each(|buffer| buffer.collapsed.clear());
         }
         if changed(Module::Spelling) || changed(Module::Grammar) {
-            // O dicionário sai da memória; volta quando algo o pedir.
+            // The dictionary leaves the memory; it comes back when something asks for it.
             self.spelling.reload();
         }
         let formats = crate::modules::FORMATS;
@@ -137,7 +135,7 @@ impl Texterm {
             self.layout_cache = Default::default();
             self.issues_revision = Default::default();
         }
-        // A janela aberta era de um módulo que dormiu.
+        // The open window belonged to a module that fell asleep.
         if self.info.is_some_and(|action| !action.is_awake(new)) {
             self.info = None;
         }
@@ -243,7 +241,12 @@ impl Texterm {
             match change {
                 Ok(mut config) => {
                     config.install_recipes(self.config.recipes.clone());
-                    ui::styles::load(&mut config, true);
+                    if config.ui_style == self.config.ui_style {
+                        ui::styles::load(&mut config, true);
+                    } else {
+                        let old = self.config.ui_style.clone();
+                        ui::styles::switch(&mut config, &old);
+                    }
                     self.project.reload_defaults(&mut config, &self.config);
                     self.set_config(config, ctx)
                 }

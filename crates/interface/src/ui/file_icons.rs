@@ -1,8 +1,8 @@
-//! O ícone de cada tipo de arquivo na árvore.
+//! The icon of each kind of file in the tree.
 //!
-//! Ideia central: o nome do arquivo dá o tipo e o tipo dá o ícone, em três feições:
-//! desenho, etiqueta de terminal ou um caractere. Entra: o nome. Sai: o ícone pintado.
-use super::styles::IconStyle;
+//! The idea: the name of the file gives the kind and the kind gives the icon, in three
+//! looks: drawing, terminal label or one character. In: the name. Out: the painted icon.
+use super::{icons, styles::IconStyle};
 use crate::{config::Config, i18n::Strings, theme::Palette};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, vec2};
 use std::path::Path;
@@ -27,8 +27,8 @@ pub enum Kind {
     Other,
 }
 
-/// O ícone de uma entrada da árvore. `build` marca os arquivos intermediários da
-/// compilação.
+/// The icon of an entry of the tree. `build` marks the intermediate files of the
+/// compilation.
 pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     if dir {
         return if expanded {
@@ -72,13 +72,15 @@ pub fn kind(path: &Path, dir: bool, expanded: bool, build: bool) -> Kind {
     }
 }
 
-/// A feição dos ícones em `icon_style`; com `match`, a do estilo da interface.
+/// The look of the icons in `icon_style`; with `match`, the one of the interface style.
 pub fn resolve(c: &Config) -> IconStyle {
     match c.icon_style.as_str() {
-        "vector" => IconStyle::Vector,
         "ascii" => IconStyle::Ascii,
         "symbols" => IconStyle::Symbols,
-        _ => super::styles::active(c).icon_style(),
+        name => match icons::SETS.iter().find(|(known, _)| *known == name) {
+            Some((_, set)) => IconStyle::Drawn(*set),
+            None => super::styles::active(c).icon_style(),
+        },
     }
 }
 
@@ -104,8 +106,8 @@ fn tint(kind: Kind, p: Palette) -> Color32 {
 
 fn badge(s: &Strings, kind: Kind) -> &str {
     match kind {
-        Kind::FolderOpen => &s.badge_folder_open,
-        Kind::FolderClosed => &s.badge_folder_closed,
+        // The tree writes them with an arrow and a slash.
+        Kind::FolderOpen | Kind::FolderClosed => "",
         Kind::Tex => &s.badge_tex,
         Kind::Package => &s.badge_package,
         Kind::Bib => &s.badge_bib,
@@ -144,7 +146,7 @@ fn symbol(s: &Strings, kind: Kind) -> &str {
     }
 }
 
-/// A largura da coluna dos ícones: 16 pt, ou três células de `font`.
+/// The width of the column of icons: 16 pt, or three cells of `font`.
 pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) -> f32 {
     match style {
         IconStyle::Ascii => painter
@@ -152,12 +154,12 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Vector | IconStyle::Tinted | IconStyle::Symbols => 16.,
-        IconStyle::Pixel => 20.,
+        IconStyle::Drawn(icons::Set::Pixels) => 20.,
+        IconStyle::Drawn(_) | IconStyle::Symbols => 16.,
     }
 }
 
-/// Pinta o ícone de `kind` com a borda esquerda em `left`, centrado na altura.
+/// Paints the icon of `kind` with the left edge at `left`, centered in the height.
 pub fn paint(
     painter: &Painter,
     left: Pos2,
@@ -201,36 +203,21 @@ pub fn paint(
                 color.gamma_multiply(0.83),
             );
         }
-        IconStyle::Pixel => {
-            let sprite = match kind {
-                Kind::FolderClosed => "folder",
-                Kind::FolderOpen => "open_folder",
-                Kind::Tex => "tex",
-                Kind::Pdf => "pdf",
-                Kind::Bib => "book",
-                Kind::Image | Kind::Vector => "palette",
-                Kind::Config => "settings",
-                Kind::Typst | Kind::Markdown => "markdown",
-                Kind::Package | Kind::Archive => "modules",
-                Kind::Code => "code",
-                _ => "reference",
-            };
-            let r = Rect::from_center_size(left + vec2(10., 0.), vec2(20., 20.));
-            super::styles::blocks::item(painter, r, sprite, 20., Color32::WHITE);
-        }
-        IconStyle::Vector | IconStyle::Tinted => {
-            let ink = if style == IconStyle::Tinted {
+        IconStyle::Drawn(set) => {
+            // The shape says the kind; color is left for what changes, as Git.
+            let ink = if set == icons::Set::Tinted {
                 color
             } else {
                 p.soft
             };
-            let place = Rect::from_center_size(left + vec2(8., 0.), vec2(16., 16.));
-            super::icons::paint(painter, place, drawing(kind), 16., ink);
+            let half = width(painter, style, s, font) / 2.;
+            let place = Rect::from_center_size(left + vec2(half, 0.), vec2(16., 16.));
+            icons::paint(painter, place, drawing(kind), 16., ink);
         }
     }
 }
 
-/// O desenho de cada tipo em `icons.txt`.
+/// The drawing of each kind in `icons/line.txt`.
 fn drawing(kind: Kind) -> &'static str {
     match kind {
         Kind::FolderOpen => "folder_open",
@@ -280,10 +267,10 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         ui_style: super::styles::MODERN.into(),
         ..Config::default()
     };
-    assert_eq!(resolve(&modern), IconStyle::Vector);
+    assert_eq!(resolve(&modern), IconStyle::Drawn(icons::Set::Lines));
     let manual = Config {
         icon_style: "symbols".into(),
-        ..modern
+        ..modern.clone()
     };
     assert_eq!(resolve(&manual), IconStyle::Symbols);
     let ctx = egui::Context::default();
@@ -292,9 +279,9 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         let font = egui::TextStyle::Body.resolve(ui.style());
         for style in [
-            IconStyle::Vector,
-            IconStyle::Tinted,
-            IconStyle::Pixel,
+            resolve(&modern),
+            IconStyle::Drawn(icons::Set::Tinted),
+            IconStyle::Drawn(icons::Set::Pixels),
             IconStyle::Ascii,
             IconStyle::Symbols,
         ] {
@@ -319,5 +306,5 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         }
     });
     output.textures_delta.clear();
-    assert!(output.shapes.len() > 15);
+    assert!(output.shapes.len() > 25);
 }

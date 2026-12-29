@@ -1,8 +1,7 @@
-//! O painel do PDF, preso à janela ou na sua própria.
+//! The panel of the PDF, attached to the window or in its own.
 //!
-//! Ideia central: uma cena só, desenhada nos dois lugares; soltar o painel não abre o
-//! arquivo de novo nem perde a página. Entra: o leitor e a sua barra. Sai: os
-//! acontecimentos dele, cumpridos.
+//! The idea: a single scene, drawn in both places; detaching the panel neither opens the
+//! file again nor loses the page. In: the reader and its bar. Out: its events, fulfilled.
 use super::*;
 use crate::{i18n::Strings, pdf_viewer::ViewerEvent};
 
@@ -14,7 +13,7 @@ impl Texterm {
         self.revision.as_ref().filter(|rev| rev.main == main)
     }
 
-    /// Lê o mapa logo depois de compilar, para o primeiro salto não esperar.
+    /// Reads the map right after compiling, so that the first jump does not wait.
     pub(super) fn load_index_ahead(&mut self, main: &Path, ctx: &Context) {
         self.sync_index = None;
         let root = self.project.project_root.clone();
@@ -99,7 +98,7 @@ impl Texterm {
         }
     }
 
-    /// O leitor ao lado do texto.
+    /// The reader beside the text.
     pub(super) fn pdf_pane(&mut self, ui: &mut Ui, row_height: f32) -> Rect {
         let resizing = self.split_drag.is_some()
             || self.resize_until.is_some()
@@ -145,15 +144,16 @@ impl Texterm {
     }
 }
 
-/// O que o leitor mostra, esteja onde estiver.
+/// What the reader shows, wherever it is.
 #[derive(Clone, PartialEq)]
 pub(super) struct Scene {
     main: Option<PathBuf>,
-    /// O PDF de `main` na tela: o da última compilação, ou o que está ao lado dele.
+    /// The PDF of `main` on the screen: the one of the last compilation, or the one
+    /// beside it.
     built: Option<PathBuf>,
-    /// O PDF da primeira aba.
+    /// The PDF of the first tab.
     compiled: Option<PathBuf>,
-    /// O que a sessão diz do PDF compilado.
+    /// What the session says about the compiled PDF.
     overlay: Option<String>,
     row_height: f32,
 }
@@ -164,7 +164,7 @@ impl Scene {
         name.to_string_lossy().into_owned()
     }
 
-    /// Onde estão as páginas, ou `None` quando a última aba foi fechada.
+    /// Where the pages are, or `None` when the last tab was closed.
     #[expect(
         clippy::too_many_arguments,
         reason = "Drawn by two windows that keep them apart"
@@ -184,6 +184,7 @@ impl Scene {
         }
         let selected = tabs.selected.clone();
         view.host_status = self.overlay.clone().filter(|_| selected.is_none());
+        view.name = self.name(tabs);
         let path = selected.clone().or_else(|| self.built.clone());
         let source = selected.or_else(|| self.main.clone());
         let row = self.row_height;

@@ -117,7 +117,7 @@ async fn comments_reconnect_restart_and_disk_change() -> io::Result<()> {
     let data = root.join(".texterm");
     let path = root.join("main.tex");
     assert_eq!(std::fs::read_to_string(&path)?, "ç ã é 😀");
-    let reopened = Project::open(root, &data, false, false)?;
+    let reopened = Project::open(root, &data, false)?;
     let t = reopened.text["main"].buffer.reviews().pop().unwrap();
     assert!(t.resolved);
     assert_eq!(t.messages.len(), 2);
@@ -125,7 +125,7 @@ async fn comments_reconnect_restart_and_disk_change() -> io::Result<()> {
     assert_eq!(t.messages[1].0, "Host");
     assert_eq!(t.span, Some(2..7));
     std::fs::write(&path, "changed externally")?;
-    let changed = Project::open(root, &data, false, false)?;
+    let changed = Project::open(root, &data, false)?;
     assert!(changed.text["main"].buffer.reviews()[0].span.is_none());
     assert_eq!(changed.text["main"].bytes(), b"changed externally");
     Ok(())
@@ -150,7 +150,7 @@ async fn delete_thread_is_authorized_synced_and_durable() -> io::Result<()> {
         tokio::join!(author.receive(), other.receive());
         assert!(other.tab.reviews().is_empty());
         let root = f.dir.path();
-        let reopened = Project::open(root, &root.join(".texterm"), false, false)?;
+        let reopened = Project::open(root, &root.join(".texterm"), false)?;
         assert!(reopened.text["main"].buffer.reviews().is_empty());
         assert_eq!(std::fs::read_to_string(root.join("main.tex"))?, "ç ã é 😀");
     }

@@ -1,10 +1,11 @@
-//! Quanto custa um quadro, da tecla ao desenho pronto para a placa de vídeo.
+//! How much a frame costs, from the key to the drawing ready for the graphics card.
 //!
-//! Ideia central: o programa inteiro sem janela, com um documento grande, e uma letra por
-//! quadro no meio dele. A placa de vídeo e a tela ficam de fora: é o que o programa pode
-//! melhorar. A 60 quadros por segundo há 16,7 ms para tudo.
+//! The idea: the whole program without a window, with a large document, and one letter
+//! for each frame in its middle. The graphics card and the screen stay out: it is what
+//! the program can improve. At 60 frames per second there are 16.7 ms for everything.
 //!
-//! `cargo test --release frame_speed -- --ignored --nocapture`
+//! `cargo test --release frame_speed -- --ignored --nocapture`; with `LETTER_LIMIT_MS`,
+//! it also fails when a letter takes longer.
 use super::*;
 use crate::config::PageView;
 use std::time::{Duration, Instant};
@@ -74,6 +75,10 @@ fn frame_speed() {
                 idle.0.as_secs_f64() * 1e3,
                 scrolled.1.as_secs_f64() * 1e3,
             );
+            if let Ok(limit) = std::env::var("LETTER_LIMIT_MS") {
+                let limit = Duration::from_millis(limit.parse().unwrap());
+                assert!(typed.0 < limit, "{mode}, {lines} lines: {:?}", typed.0);
+            }
         }
     }
 }

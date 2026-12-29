@@ -1,13 +1,13 @@
-//! As páginas de ajuda: atalhos, primeiros passos e sobre.
+//! The help pages: shortcuts, first steps and about.
 //!
-//! Ideia central: a ajuda é lida das mesmas tabelas que o programa usa (os atalhos do
-//! `keybinds.toml`, os snippets do `snippets.toml`), e por isso mostra o que vale para
-//! esta pessoa. Entra: as tabelas e uma busca. Sai: cartões.
+//! The idea: the help is read from the same tables the program uses (the shortcuts of
+//! `keybinds.toml`, the snippets of `snippets.toml`), and so it shows what is valid for
+//! this person. In: the tables and a search. Out: cards.
 use crate::i18n::{Strings, tr};
 use egui::{Frame, RichText, Ui};
 const QUERY: &str = "cheatsheet_query";
 
-/// O campo que filtra todas as folhas.
+/// The field that filters all the sheets.
 pub fn search(ui: &mut Ui) {
     let mut query = ui
         .data(|d| d.get_temp::<String>(QUERY.into()))
@@ -23,19 +23,19 @@ pub fn search(ui: &mut Ui) {
     ui.data_mut(|d| d.insert_temp(QUERY.into(), query));
 }
 
-/// O que se procura, sem acentos nem maiúsculas.
+/// What is searched, without accents nor upper case.
 pub fn query(ui: &Ui) -> String {
     let query = ui.data(|d| d.get_temp::<String>(QUERY.into()));
     super::finder::plain(query.unwrap_or_default().trim())
 }
 
-/// Para quando as folhas se fecham.
+/// For when the sheets close.
 pub fn forget_search(ctx: &egui::Context) {
     ctx.memory_mut(|m| m.surrender_focus("cheatsheet_field".into()));
     ctx.data_mut(|d| d.remove::<String>(QUERY.into()));
 }
 
-/// Se uma linha de uma folha tem todas as palavras da busca.
+/// Whether a line of a sheet has all the words of the search.
 pub fn is_wanted(query: &str, texts: &[&str]) -> bool {
     let line = super::finder::plain(&texts.join(" "));
     query.split_whitespace().all(|word| line.contains(word))
@@ -43,7 +43,7 @@ pub fn is_wanted(query: &str, texts: &[&str]) -> bool {
 
 pub fn render_cheatsheet_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
-        // Só as linhas achadas, uma depois da outra.
+        // Only the lines found, one after the other.
         return body(ui);
     }
     Frame::new()
@@ -82,7 +82,7 @@ pub fn render_key_pill(ui: &mut Ui, text: &str) {
         (1., ui.visuals().window_stroke.color),
         egui::StrokeKind::Inside,
     );
-    // Trechos separados mantêm os operadores literais inteiros em qualquer fonte.
+    // Separate stretches keep the literal operators whole in any font.
     for (i, ch) in text.chars().enumerate() {
         let offset = egui::vec2(
             cell * (i % columns) as f32 + 7.,
@@ -103,7 +103,8 @@ pub fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
     if keys.trim().is_empty() || !is_wanted(&query(ui), &[keys, label]) {
         return;
     }
-    // O nome à esquerda e as teclas à direita, em coluna, para achar com os olhos.
+    // The name at the left and the keys at the right, in a column, to be found with the
+    // eyes.
     let size = egui::vec2(ui.available_width(), super::widgets::row_height(ui));
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     ui.allocate_ui_with_layout(size, layout, |ui| {
@@ -116,8 +117,7 @@ pub fn entry(ui: &mut Ui, s: &Strings, keys: &str, label: &str) {
     });
 }
 
-/// `Ctrl+Enter | F5` em teclas. Num layout da direita para a esquerda, a última
-/// vem primeiro.
+/// `Ctrl+Enter | F5` in keys. In a right-to-left layout, the last one comes first.
 pub fn key_chips(ui: &mut Ui, s: &Strings, keys: &str) {
     let mut pieces = Vec::new();
     for chord in keys.split('|').map(str::trim).filter(|k| !k.is_empty()) {

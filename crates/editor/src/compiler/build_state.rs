@@ -1,11 +1,12 @@
-//! O que uma compilação deixa no disco, e quando isso pode ser trocado.
+//! What a compilation leaves on the disk, and when it can be replaced.
 //!
-//! Ideia central: o PDF e o mapa de saltos são um par. Cada compilação grava um par
-//! novo, com número próprio, e só depois de completo ele passa a ser o atual; o
-//! antigo fica até a tela soltá-lo. Um registro ao lado guarda de que textos o par
-//! saiu, e é ele que diz se ainda vale. O TeX nunca escreve nesses arquivos.
+//! The idea: the PDF and the map of jumps are a pair. Each compilation writes a new pair,
+//! with a number of its own, and only when it is complete does it become the current one;
+//! the old one stays until the screen lets it go. A record beside it keeps which texts
+//! the pair came from, and that is what says whether it is still valid. TeX never writes
+//! to these files.
 //!
-//! Entra: a pasta de trabalho da compilação. Sai: o par que a tela pode abrir.
+//! In: the working folder of the compilation. Out: the pair the screen can open.
 use super::remap::Snapshot;
 use crate::files::paths::lookup_key;
 use flate2::read::GzDecoder;
@@ -90,9 +91,8 @@ impl Sidecar {
         self.backup = None;
     }
 
-    // A execução cancelada não pode reaproveitar com segurança nem um estado do Biber
-    // ou do latexmk que pareça completo. A volta comum de uma falha não passa por estes
-    // arquivos.
+    // The canceled run cannot safely reuse even a state of Biber or latexmk that seems
+    // complete. The common way back from a failure does not go through these files.
     pub fn cancel(&mut self) -> io::Result<()> {
         self.commit();
         let mut error = None;
@@ -106,17 +106,17 @@ impl Sidecar {
     }
 
     fn restore(&self, dir: &Path) {
-        // Só os arquivos sem uma cópia anterior que sirva, e com sinal de escrita
-        // cortada, caem aqui. Os completos, os registros, os formatos e os caches
-        // ficam.
+        // Only the files without a previous copy that serves, and with a sign of an
+        // interrupted write, fall here. The complete ones, the logs, the formats and the
+        // caches stay.
         let Ok(root) = self.root.canonicalize() else {
             return;
         };
         for (relative, size) in &self.files {
             let dest = self.root.join(relative);
             let mut parent = root.clone();
-            // Um programa no meio pode ter removido uma pasta de inclusão. Recria o que
-            // falta sem seguir links postos no lugar.
+            // A program in the middle may have removed a folder of an include. Creates
+            // again what is missing without following links put in its place.
             if !relative.parent().unwrap().components().all(|part| {
                 parent.push(part);
                 fs::create_dir(&parent).is_ok()
@@ -130,7 +130,7 @@ impl Sidecar {
         }
         let _ = visit(&self.root, AUX, &mut |p| {
             if !self.files.contains_key(p.strip_prefix(&self.root).unwrap()) {
-                // Um arquivo novo e vazio não tem cópia de antes para voltar.
+                // A new and empty file has no copy from before to return to.
                 cleanup_truncated(p, 1);
             }
             Ok(())
@@ -221,8 +221,8 @@ pub fn active(root: &Path) -> Option<(Sources, bool)> {
     Some((serde_json::from_slice(&data).ok()?, build.has_errors))
 }
 
-// O leitor pode ainda estar lendo o par anterior quando este é publicado. A retirada
-// espera a tela soltar o par, com o mapa.
+// The reader may still be reading the previous pair when this one is published. The
+// removal waits for the screen to let the pair go, with the map.
 static VIEWED: Mutex<BTreeMap<PathBuf, (usize, bool)>> = Mutex::new(BTreeMap::new());
 
 pub struct Revision {
@@ -296,8 +296,8 @@ pub fn viewer(main: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-// Um número de geração retirado nunca volta. Já o PDF de trabalho pode ser trocado na
-// próxima passada.
+// A removed generation number never comes back. The working PDF, in turn, may be replaced
+// in the next pass.
 static LOCKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 type Stamp = (std::time::SystemTime, u64);
 static SCRATCH: Mutex<BTreeMap<PathBuf, Stamp>> = Mutex::new(BTreeMap::new());
@@ -383,9 +383,9 @@ fn remove_pair(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
-// Publicar pede um gzip completo, com o seu fim, e não um índice inteiro. No
-// Windows, os nomes podem vir na codificação do motor.
-/// Lê só um par completo e limitado da pasta privada de quem hospeda.
+// Publishing asks for a complete gzip, with its end, and not for a whole index. On
+// Windows, the names may come in the encoding of the engine.
+/// Reads only a complete and limited pair of the private folder of who hosts.
 pub fn host_pair(output: &Path, cap: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
     checked_pair(
         output.with_extension("pdf"),
@@ -433,8 +433,8 @@ pub fn install_guest(main: &Path, sources: &Sources, pdf: &[u8], map: &[u8]) -> 
     Ok(())
 }
 
-/// Um mapa completo: o gzip confere o conteúdo, e o TeX só grava o último registro ao
-/// terminar. Os motores discordam nos registros do meio.
+/// A complete map: gzip checks the content, and TeX only writes the last record when it
+/// finishes. The engines disagree on the records in the middle.
 fn valid_map(path: &Path) -> io::Result<bool> {
     let mut reader = BufReader::new(GzDecoder::new(fs::File::open(path)?));
     let mut line = Vec::new();
@@ -452,8 +452,8 @@ fn valid_map(path: &Path) -> io::Result<bool> {
     }
 }
 
-// Confere as tabelas xref clássicas e as correntes do PDF 1.5 sem precisar da PDFium em
-// uma instalação só de compilador.
+// Checks the classic xref tables and the streams of PDF 1.5 without needing PDFium in an
+// installation with only a compiler.
 fn valid_pdf(path: &Path) -> io::Result<bool> {
     let mut file = fs::File::open(path)?;
     let size = file.metadata()?.len();
@@ -484,8 +484,8 @@ fn valid_pdf(path: &Path) -> io::Result<bool> {
     )
 }
 
-// Prepara as cópias lentas antes de tomar a trava de Parar. Se uma troca de nome falha,
-// desfaz as outras na ordem inversa. O manifesto é sempre o último.
+// Prepares the slow copies before taking the lock of Stop. If a rename fails, undoes the
+// others in the reverse order. The manifest is always the last.
 struct Replacement {
     target: PathBuf,
     dir: TempDir,
@@ -541,7 +541,7 @@ impl Publication {
         }
         let has_no_map = !valid_map(&map).unwrap_or(false);
         if has_no_map && errors {
-            // O motor parou no meio: fica o último par bom.
+            // The engine stopped in the middle: the last good pair stays.
             return Ok(None);
         }
         let state = output.parent().unwrap().join(STATE);
@@ -550,15 +550,15 @@ impl Publication {
             .prefix("pair-")
             .tempdir_in(&state)?;
         let dir = generation.path();
-        // O LaTeX lê o próprio PDF na próxima vez; os outros escrevem um novo, e
-        // mudar o nome poupa o disco de uma cópia a cada compilação.
+        // LaTeX reads its own PDF the next time; the others write a new one, and renaming
+        // spares the disk a copy on each compilation.
         let kept = dir.join("document.pdf");
         let is_spare = crate::format::Format::of(source) != crate::format::Format::Latex;
         if !is_spare || fs::rename(&pdf, &kept).is_err() {
             fs::copy(pdf, kept)?;
         }
         if has_no_map {
-            // O PDF merece ser mostrado mesmo assim.
+            // The PDF deserves to be shown even so.
             let file = fs::File::create(dir.join("synctex.gz"))?;
             flate2::write::GzEncoder::new(file, flate2::Compression::fast()).finish()?;
         } else {
@@ -591,8 +591,8 @@ impl Publication {
             )?,
             Replacement::stage(&viewed, output.with_extension("viewer.pdf"), true)?,
         ];
-        // Um leitor de fora pode impedir a troca. Prepara no volume do projeto, mas
-        // nunca inclui esta cópia na transação do cache.
+        // A reader from outside may prevent the replacement. Prepares on the volume of
+        // the project, but never includes this copy in the transaction of the cache.
         let project_pdf = source.with_extension("pdf");
         let copy = crate::files::stage_file(&project_pdf, |file| {
             io::copy(&mut fs::File::open(viewed)?, file)?;
@@ -647,7 +647,7 @@ impl Publication {
     }
 }
 
-/// Grava um PDF mínimo e o SyncTeX dele, como faria um compilador.
+/// Writes a minimal PDF and its SyncTeX, as a compiler would.
 #[cfg(any(test, feature = "testing"))]
 pub fn write_test_pair(output: &Path, name: &str) -> io::Result<()> {
     use flate2::{Compression, write::GzEncoder};

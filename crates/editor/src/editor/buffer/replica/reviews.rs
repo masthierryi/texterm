@@ -1,9 +1,9 @@
-//! Os comentários na margem.
+//! The comments of the margin.
 //!
-//! Ideia central: nada se reescreve. Cada resposta, resolução e reabertura é uma linha
-//! nova em um diário compartilhado, e a conversa é o diário lido na ordem; duas pessoas
-//! que respondem juntas não apagam uma à outra. Entra: ações. Sai: conversas presas a
-//! trechos do texto.
+//! The idea: nothing is rewritten. Each reply, resolution and reopening is a new line in
+//! a shared journal, and the conversation is the journal read in order; two people who
+//! answer together do not erase each other. In: actions. Out: conversations tied to
+//! stretches of the text.
 use super::*;
 use serde::{Deserialize, Serialize};
 use yrs::{Assoc, IndexedSequence, Map, StickyIndex, updates::encoder::Encode};
@@ -26,6 +26,8 @@ enum Change {
     Reply(String),
     Status(Status),
     Delete,
+    /// The text that would take the place of the stretch.
+    Suggest(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,11 +50,13 @@ pub struct Thread {
     pub span: Option<Range<usize>>,
     pub messages: Vec<(String, String)>,
     pub resolved: bool,
+    pub suggestion: Option<String>,
 }
 
 impl FileDoc {
-    // Entradas que não mudam mantêm respostas simultâneas e estados em disputa. Lê-las
-    // na ordem do tempo faz valer o último, sem depender dos conflitos do Y.Map.
+    // Entries that do not change keep simultaneous replies and disputed states. Reading
+    // them in the order of time makes the last one count, without depending on the
+    // conflicts of Y.Map.
     fn events(&self) -> Vec<Event> {
         let txn = self.doc.transact();
         let mut events: Vec<Event> = self
@@ -140,12 +144,18 @@ impl DocumentBuffer {
                             span: anchor.and_then(|a| file.resolve_anchor(a, &map)),
                             messages: vec![(author, body)],
                             resolved: false,
+                            suggestion: None,
                         },
                     );
                 }
                 Change::Reply(body) => {
                     if let Some(t) = threads.get_mut(&event.thread) {
                         t.messages.push((author, body));
+                    }
+                }
+                Change::Suggest(text) => {
+                    if let Some(t) = threads.get_mut(&event.thread) {
+                        t.suggestion = Some(text);
                     }
                 }
                 Change::Delete => {
@@ -230,6 +240,17 @@ impl DocumentBuffer {
             return None;
         }
         self.review_event(id, name, Change::Reply(body.into()))
+    }
+
+    pub fn suggest_review(&mut self, id: &str, text: &str, name: &str) -> Option<()> {
+        self.review_event(id, name, Change::Suggest(text.replace("\r\n", "\n")))
+    }
+
+    /// Writes the suggestion in the text of everyone, and the thread is resolved.
+    pub fn accept_review(&mut self, id: &str) -> Option<()> {
+        let thread = self.reviews().into_iter().find(|thread| thread.id == id)?;
+        self.replace(thread.span?, &thread.suggestion?);
+        self.resolve_review(id, true)
     }
 
     pub fn delete_review(&mut self, id: &str) -> Option<()> {

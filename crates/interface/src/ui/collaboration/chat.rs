@@ -1,8 +1,8 @@
-//! A conversa de uma sessão.
+//! The conversation of a session.
 //!
-//! Ideia central: é o lugar em que se fica sabendo; os comentários novos na margem
-//! também são anunciados aqui, com um link para a linha. Entra: mensagens. Sai: a lista
-//! e quantas não foram lidas.
+//! The idea: it is the place where one gets to know things; the new comments of the
+//! margin are also announced here, with a link to the line. In: messages. Out: the list
+//! and how many were not read.
 use super::Collaboration;
 use crate::{
     collab::awareness::{CHAT_LENGTH, mentions},
@@ -13,7 +13,7 @@ use crate::{
     theme,
     ui::{
         finder::{plain, score},
-        styles, widgets,
+        shell, styles, widgets,
     },
 };
 use egui::{Color32, Id, Key, Modifiers, RichText, Ui, vec2};
@@ -22,24 +22,24 @@ use std::{collections::HashMap, path::PathBuf};
 #[derive(Default)]
 pub struct Chat {
     pub open: bool,
-    /// Põe o teclado no campo.
+    /// Puts the keyboard in the field.
     pub focus: bool,
     draft: String,
-    /// A linha escolhida na lista que o `@` abre.
+    /// The chosen line in the list that `@` opens.
     choice: usize,
-    /// Quando o aviso de uma mensagem nova some, quem a escreveu e o texto.
+    /// When the notice of a new message disappears, who wrote it and the text.
     arrived: Option<(f64, String, String)>,
     announced: usize,
-    /// As mensagens já vistas em cada conversa de comentário.
+    /// The messages already seen in each conversation of a comment.
     seen: HashMap<String, usize>,
     revisions: HashMap<std::path::PathBuf, u64>,
-    /// Quem, em que arquivo e o texto dos comentários que chegaram durante a sessão.
+    /// Who, in which file and the text of the comments that arrived during the session.
     pub news: Vec<(String, String, String)>,
     pub unread_news: usize,
 }
 
 impl Chat {
-    /// Percebe comentários e respostas escritos pelos outros.
+    /// Notices comments and replies written by the others.
     pub fn watch(&mut self, buffers: &[DocumentBuffer], me: &str) {
         let mut found = Vec::new();
         for buffer in buffers.iter().filter(|b| b.shared_id().is_some()) {
@@ -51,7 +51,7 @@ impl Chat {
             }
             for thread in buffer.reviews() {
                 let seen = self.seen.insert(thread.id.clone(), thread.messages.len());
-                // O que um arquivo já tinha quando foi aberto não é novidade.
+                // What a file already had when it was opened is not news.
                 if is_new_file {
                     continue;
                 }
@@ -69,8 +69,8 @@ impl Chat {
         self.news.drain(..extra);
     }
 
-    /// Desenha a conversa, ou um aviso do que chegou com ela fechada. Devolve um
-    /// arquivo clicado em uma mensagem.
+    /// Draws the conversation, or a notice of what arrived with it closed. Gives back a
+    /// file clicked in a message.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -129,15 +129,13 @@ impl Chat {
                     let people = places.names.len() + 1;
                     ui.weak(tr("{} online").replace("{}", &people.to_string()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = widgets::tool_text(ui, c, style.symbol("×", "x"))
-                            .on_hover_text(tr("Close (Esc)"));
-                        if close.clicked() {
+                        if shell::head_button(ui, c, "close", "Close", false).clicked() {
                             self.open = false;
                         }
                     });
                 });
                 widgets::divider(ui);
-                // O campo e o que vai com ele, depois as mensagens acima.
+                // The field and what goes with it, then the messages above.
                 egui::Panel::bottom("chat_field")
                     .frame(egui::Frame::NONE)
                     .show_separator_line(false)
@@ -192,7 +190,7 @@ impl Chat {
         places.clicked
     }
 
-    /// Onde se escreve. Devolve o texto a enviar.
+    /// Where one writes. Gives back the text to send.
     fn field(&mut self, ui: &mut Ui, c: &Config, places: &Places) -> Option<String> {
         let id = Id::new("session_chat_field");
         let mut wants_focus = std::mem::take(&mut self.focus);
@@ -223,7 +221,7 @@ impl Chat {
             }
         }
         if let Some(row) = picked {
-            // `@ma` vira `@Maria `.
+            // `@ma` becomes `@Maria `.
             let start = self.draft.rfind('@').unwrap_or(0);
             self.draft.truncate(start);
             self.draft += &format!("@{} ", found[row]);
@@ -243,6 +241,7 @@ impl Chat {
             let field = egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .desired_rows(rows)
+                .margin(vec2(8., 6.))
                 .hint_text(tr("Message to all participants"))
                 .desired_width(ui.available_width() - send - 8.);
             ui.add(field);
@@ -252,7 +251,7 @@ impl Chat {
                 .clicked();
         });
         if wants_focus || clicked {
-            // Continua-se a digitar no fim, seja o que for que se clicou.
+            // One goes on typing at the end, whatever was clicked.
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             let end = egui::text::CCursor::new(self.draft.chars().count());
             let end = egui::text::CCursorRange::one(end);
@@ -264,14 +263,14 @@ impl Chat {
         is_sent.then(|| std::mem::take(&mut self.draft))
     }
 
-    /// O nome que se digita depois de um `@`, no fim do texto.
+    /// The name typed after an `@`, at the end of the text.
     fn calling(&self) -> Option<String> {
         let (before, call) = self.draft.rsplit_once('@')?;
         let is_start = before.chars().last().is_none_or(char::is_whitespace);
         (is_start && !call.contains(char::is_whitespace)).then(|| call.to_owned())
     }
 
-    /// O que chegou, por alguns segundos, perto do canto da janela.
+    /// What arrived, for some seconds, near the corner of the window.
     fn note(&mut self, ctx: &egui::Context, c: &Config, me: &str) {
         let Some((until, author, text)) = &self.arrived else {
             return;
@@ -310,10 +309,10 @@ impl Chat {
     }
 }
 
-/// Quanto tempo o aviso de uma mensagem nova fica, em segundos.
+/// How long the notice of a new message stays, in seconds.
 const NOTE_TIME: f64 = 7.;
 
-/// Quem e o que uma mensagem pode apontar com `@`.
+/// Who and what a message may point to with `@`.
 struct Places {
     names: Vec<String>,
     files: Vec<(String, PathBuf)>,
@@ -366,7 +365,7 @@ impl Places {
     }
 }
 
-/// Uma mensagem: a minha à direita, as dos outros à esquerda com o nome.
+/// A message: mine at the right, the ones of the others at the left with the name.
 fn bubble(
     ui: &mut Ui,
     c: &Config,
@@ -382,7 +381,7 @@ fn bubble(
     } else {
         egui::Layout::left_to_right(egui::Align::Min)
     };
-    // Tão larga quanto a maior linha, até quase todo o painel.
+    // As wide as the longest line, up to almost the whole panel.
     let font = egui::TextStyle::Body.resolve(ui.style());
     let measure = |line: &str| {
         let text = line.replace("%20", " ");
@@ -422,7 +421,7 @@ fn bubble(
     });
 }
 
-/// Uma linha de uma mensagem, com os arquivos e as pessoas que aponta em cor.
+/// A line of a message, with the files and the people it points to in color.
 fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
@@ -459,7 +458,7 @@ fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
     });
 }
 
-/// Um texto longo em mensagens de até `limit` caracteres, cortado entre palavras.
+/// A long text in messages of up to `limit` characters, cut between words.
 fn parts(text: &str, limit: usize) -> Vec<String> {
     let mut parts = vec![String::new()];
     for word in text.trim().split_inclusive(char::is_whitespace) {

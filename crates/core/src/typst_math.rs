@@ -1,9 +1,9 @@
-//! Escreve em Typst uma fórmula de LaTeX.
+//! Writes a LaTeX formula in Typst.
 //!
-//! As janelas de fórmula, matriz e símbolo desenham LaTeX, e com isto servem também a
-//! um `.typ`. Ideia central: um leitor recursivo de grupos e comandos, com uma tabela
-//! para os nomes que mudam; um comando desconhecido passa entre aspas, à vista, em vez
-//! de sumir. Entra: a fórmula. Sai: a mesma, em Typst.
+//! The windows of formula, matrix and symbol draw LaTeX, and with this they also serve a
+//! `.typ`. The idea: a recursive reader of groups and commands, with a table for the
+//! names that change; an unknown command goes between quotes, in sight, instead of
+//! disappearing. In: the formula. Out: the same, in Typst.
 use crate::symbols::SYMBOLS;
 
 pub fn from_latex(latex: &str) -> String {
@@ -14,10 +14,10 @@ pub fn from_latex(latex: &str) -> String {
     reader.all().trim().to_owned()
 }
 
-/// Palavras que o Typst escreve em pé, com o mesmo nome do LaTeX.
+/// Words that Typst writes upright, with the same name as in LaTeX.
 const FUNCTIONS: &str = " arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min sec sin sinh sup tan tanh Pr ";
 
-/// Comandos de um argumento só, e a função do Typst em volta dele.
+/// Commands of a single argument, and the function of Typst around it.
 const WRAPPERS: &[(&str, &str)] = &[
     ("sqrt", "sqrt"),
     ("hat", "hat"),
@@ -42,8 +42,8 @@ const WRAPPERS: &[(&str, &str)] = &[
     ("cancel", "cancel"),
 ];
 
-/// Comandos com nome próprio no Typst. Os outros que têm um caractere são escritos com
-/// ele.
+/// Commands with a name of their own in Typst. The others that have a character are
+/// written with it.
 const NAMES: &[(&str, &str)] = &[
     ("varepsilon", "epsilon"),
     ("epsilon", "epsilon.alt"),
@@ -74,7 +74,7 @@ const NAMES: &[(&str, &str)] = &[
     ("|", "‖"),
     ("lVert", "‖"),
     ("rVert", "‖"),
-    // Sozinho é um operador que espera o que vai embaixo dele.
+    // Alone it is an operator that waits for what goes under it.
     ("surd", "\\√"),
     ("lvert", "|"),
     ("rvert", "|"),
@@ -83,7 +83,7 @@ const NAMES: &[(&str, &str)] = &[
     ("_", "\\_"),
     ("$", "\\$"),
     ("#", "\\#"),
-    // Só mudam como o LaTeX desenha o resto.
+    // They only change how LaTeX draws the rest.
     ("!", ""),
     ("limits", ""),
     ("nolimits", ""),
@@ -100,11 +100,11 @@ const NAMES: &[(&str, &str)] = &[
 
 struct Reader<'a> {
     rest: &'a str,
-    /// As funções em volta deste ponto: dentro delas uma vírgula acabaria um argumento.
+    /// The functions around this point: inside them a comma would end an argument.
     inside: usize,
 }
 
-/// Põe um pedaço depois dos outros, com um espaço onde o Typst precisa.
+/// Puts a piece after the others, with a space where Typst needs one.
 fn join(text: &mut String, piece: &str) {
     if piece.is_empty() {
         return;
@@ -120,7 +120,7 @@ fn join(text: &mut String, piece: &str) {
     text.push_str(piece);
 }
 
-/// O texto entre aspas.
+/// The text between quotes.
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -130,20 +130,20 @@ impl<'a> Reader<'a> {
         let mut text = String::new();
         while !self.rest.is_empty() {
             join(&mut text, &self.until(&["}", "\\right"]));
-            // Um fim sem começo: deixa-o de fora e segue.
+            // An end without a beginning: leaves it out and goes on.
             let mark = if self.rest.starts_with('}') { 1 } else { 6 };
             self.rest = self.rest.get(mark..).unwrap_or_default();
         }
         text
     }
 
-    /// Lê até uma das marcas, que fica.
+    /// Reads up to one of the marks, which stays.
     fn until(&mut self, ends: &[&str]) -> String {
         let mut text = String::new();
         loop {
             self.rest = self.rest.trim_start();
             let is_end = |end: &&str| {
-                // `\right` não é o começo de `\rightarrow`.
+                // `\right` is not the beginning of `\rightarrow`.
                 let is_word = end.ends_with(|c: char| c.is_ascii_alphabetic());
                 let rest = self.rest.strip_prefix(*end);
                 rest.is_some_and(|rest| {
@@ -158,7 +158,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// O `[…]`, se está lá.
+    /// The `[…]`, if it is there.
     fn option(&mut self) -> Option<String> {
         self.rest = self.rest.trim_start();
         self.rest = self.rest.strip_prefix('[')?;
@@ -169,7 +169,7 @@ impl<'a> Reader<'a> {
         Some(text)
     }
 
-    /// O que está entre chaves, como está.
+    /// What is between braces, as it is.
     fn raw(&mut self) -> &'a str {
         let text = self.rest.trim_start();
         let Some(inside) = text.strip_prefix('{') else {
@@ -190,7 +190,7 @@ impl<'a> Reader<'a> {
         &inside[..end]
     }
 
-    /// O próximo argumento, dentro de uma função do Typst.
+    /// The next argument, inside a function of Typst.
     fn argument(&mut self) -> String {
         self.rest = self.rest.trim_start();
         self.inside += 1;
@@ -209,7 +209,7 @@ impl<'a> Reader<'a> {
         if text.is_empty() { "\"\"".into() } else { text }
     }
 
-    /// As linhas de um ambiente, cada uma com as suas células.
+    /// The rows of an environment, each with its cells.
     fn rows(&mut self, name: &str) -> Vec<Vec<String>> {
         let end = format!("\\end{{{name}}}");
         let mut rows = vec![vec![]];
@@ -265,7 +265,7 @@ impl<'a> Reader<'a> {
         format!("mat(delim: {delimiter}, {})", rows.join("; "))
     }
 
-    /// `\left( … \right)`. O Typst faz crescer sozinho um par comum.
+    /// `\left( … \right)`. Typst makes a common pair grow by itself.
     fn pair(&mut self) -> String {
         let open = self.delimiter();
         let is_common = matches!(&*open, "(" | "[" | "{");
@@ -278,7 +278,7 @@ impl<'a> Reader<'a> {
             ("(", ")") | ("[", "]") => format!("{open}{body}{close}"),
             ("{", "}") => format!("{{ {body} }}"),
             _ => {
-                // Um par de dois tipos confundiria os parênteses do `lr`.
+                // A pair of two kinds would confuse the parentheses of `lr`.
                 let name = |mark: &str| match mark {
                     "(" => "paren.l".to_owned(),
                     ")" => "paren.r".to_owned(),

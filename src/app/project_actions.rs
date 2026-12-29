@@ -1,12 +1,12 @@
-//! Abrir uma pasta e mudar os arquivos dela.
+//! Opening a folder and changing its files.
 //!
-//! Ideia central: a árvore pede e aqui se cumpre, cuidando do que está aberto: renomear
-//! um arquivo leva junto a aba, e apagar pergunta pelo que não foi salvo. Em uma sessão,
-//! o mesmo pedido vai para quem hospeda. Entra: um `Request`. Sai: a pasta mudada.
+//! The idea: the tree asks and here it is fulfilled, taking care of what is open:
+//! renaming a file takes its tab along, and deleting asks about what was not saved. In a
+//! session, the same request goes to who hosts. In: a `Request`. Out: the folder changed.
 use super::*;
 
 impl Texterm {
-    /// Vai para onde a busca apontou.
+    /// Goes where the search pointed.
     pub(super) fn go_to(&mut self, goal: ui::finder::Goal, ctx: &Context) {
         use ui::finder::Goal;
         match goal {
@@ -27,7 +27,7 @@ impl Texterm {
         }
     }
 
-    /// Mostra uma posição do documento atual e lhe dá o teclado.
+    /// Shows a position of the current document and gives it the keyboard.
     pub(super) fn jump_to(&mut self, position: usize, ctx: &Context) {
         self.buffers[self.active].reveal_position(position);
         self.reveal_cursor = true;

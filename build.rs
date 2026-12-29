@@ -1,8 +1,8 @@
-//! Põe o ícone, o nome e a versão no executável do Windows.
+//! Puts the icon, the name and the version in the Windows executable.
 //!
-//! O Explorador e a barra de tarefas leem isso do próprio arquivo, então só dá para
-//! gravar ao compilar. Nos outros sistemas não há o que fazer. Entra: o ícone de
-//! `assets/logo`. Sai: um recurso ligado ao programa.
+//! Explorer and the taskbar read this from the file itself, so it can only be written
+//! while compiling. On the other systems there is nothing to do. In: the icon of
+//! `assets/logo`. Out: a resource linked to the program.
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/logo/logo.ico");

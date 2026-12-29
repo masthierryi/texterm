@@ -1,0 +1,21 @@
+# A relay of your own for direct sessions: docker compose up -d
+#
+# It helps two computers find each other and, when no direct path exists, passes on what is
+# already encrypted between them. It needs a machine with a public address and a name in the
+# DNS that points to it. Then, in texterm: collab_relay = "https://relay.example.org"
+services:
+  relay:
+    # Pin the version you tested: hub.docker.com/r/n0computer/iroh-relay/tags
+    image: n0computer/iroh-relay:latest
+    restart: unless-stopped
+    command: ["--config-path", "/etc/iroh-relay/relay.toml"]
+    ports:
+      - "80:80" # the certificate, by Let's Encrypt
+      - "443:443"
+      - "7842:7842/udp" # tells each computer its address outside
+    volumes:
+      - ./relay.toml:/etc/iroh-relay/relay.toml:ro
+      - certificates:/var/lib/iroh-relay
+
+volumes:
+  certificates:

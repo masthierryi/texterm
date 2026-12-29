@@ -1,8 +1,8 @@
-//! As telas da cópia de trabalho de uma sessão: conferir antes, juntar depois.
+//! The screens of the working copy of a session: check before, join after.
 //!
-//! Ideia central: tudo o que lê o disco corre fora da tela, porque um projeto pode ter
-//! milhares de arquivos; a tela só mostra o relatório e pergunta o que é dúvida. Entra:
-//! o projeto. Sai: a cópia pronta ou as escolhas da junção.
+//! The idea: everything that reads the disk runs off the screen, because a project may
+//! have thousands of files; the screen only shows the report and asks what is in doubt.
+//! In: the project. Out: the copy ready or the choices of the merge.
 use super::*;
 use crate::collab::isolation::{self, Conflict, Decisions, MergeReport, Preflight};
 use crate::diff::{DiffDocument, Resolution};
@@ -187,7 +187,6 @@ impl Review {
                 cancel: "Later",
                 primary: "Recover",
                 blocked: self.original.is_none(),
-                ..Default::default()
             }
             .modal_footer(ui, c);
             if choice == Some(Choice::Primary) {
@@ -272,8 +271,8 @@ impl Collaboration {
             .collect()
     }
     pub fn take_applied(&mut self) -> Option<(String, bool)> {
-        // O painel do Git recomeça ao voltar da cópia para o original. O resultado
-        // final é entregue ao painel do projeto original.
+        // The Git panel starts again when going back from the copy to the original. The
+        // final result is handed to the panel of the original project.
         if self.copies.review.is_none() && self.copies.reopen.is_some() {
             return None;
         }
@@ -487,7 +486,6 @@ impl Collaboration {
                     });
                     Footer {
                         cancel: "Cancel",
-                        esc: true,
                         primary: "Copy and host",
                         blocked: report.blocked,
                         ..Default::default()

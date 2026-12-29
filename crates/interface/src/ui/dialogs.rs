@@ -1,22 +1,22 @@
-//! As peças de toda janela que se abre sobre o editor.
+//! The pieces of every window that opens over the editor.
 //!
-//! Ideia central: cabeçalho, conteúdo e rodapé são sempre os mesmos, com Esc e Enter
-//! fazendo o de sempre; uma janela nova só escreve o seu conteúdo. A que precisa de
-//! resposta não tem o X. Entra: o título e quem desenha. Sai: a escolha.
+//! The idea: header, content and footer are always the same, with Esc and Enter doing the
+//! usual; a new window only writes its content. The one that needs an answer has no X.
+//! In: the title and who draws. Out: the choice.
 use super::{styles, widgets};
 use crate::i18n::tr;
 use crate::{config::Config, theme};
 use egui::{Context, Id, Ui};
 
-pub const HOST_WARNING: &str =
-    "Host compile · trusted collaborators only. Partial hardening, not an OS sandbox.";
+pub const HOST_WARNING: &str = "A build runs the documents of the guests as your user. This is not a sandbox: allow only people you trust.";
 
+/// The invite, hidden until asked for. Gives back the field and the button that shows it.
 pub fn invite_field(
     ui: &mut Ui,
     c: &Config,
     text: &mut String,
     visible: &mut bool,
-) -> egui::Response {
+) -> [egui::Response; 2] {
     ui.horizontal_top(|ui| {
         let width = ui.available_width()
             - widgets::visibility_width(ui, c, *visible)
@@ -28,7 +28,7 @@ pub fn invite_field(
         };
         let field = ui.add(
             input
-                .id_salt("join_invite")
+                .id(Id::new("join_invite"))
                 .hint_text(tr("Paste texterm:// invite..."))
                 .char_limit(512)
                 .desired_width(width.max(1.)),
@@ -42,7 +42,7 @@ pub fn invite_field(
             *visible = !*visible;
             field.request_focus();
         }
-        button
+        [field, button]
     })
     .inner
 }
@@ -73,7 +73,9 @@ fn invite_visibility_keeps_unicode_text() {
             }
             let mut output = ctx.run_ui(input, |ui| {
                 ui.set_width(440.);
-                pos = invite_field(ui, &c, &mut text, &mut visible).rect.center();
+                pos = invite_field(ui, &c, &mut text, &mut visible)[1]
+                    .rect
+                    .center();
             });
             output.textures_delta.clear();
             assert_eq!(visible, (2..5).contains(&step), "{style} step {step}");
@@ -93,7 +95,7 @@ pub fn modal_shell<R>(
     sized_modal(ctx, c, id, title, width, body)
 }
 
-/// Uma pergunta que precisa de resposta: sem o botão de fechar.
+/// A question that needs an answer: without the close button.
 pub fn must_answer<R>(
     ctx: &Context,
     c: &Config,
@@ -109,7 +111,7 @@ pub fn must_answer<R>(
     })
 }
 
-/// `width` é o máximo que a janela ocupa.
+/// `width` is the most the window takes.
 pub fn sized_modal<R>(
     ctx: &Context,
     c: &Config,
@@ -133,16 +135,12 @@ fn window<R>(
 ) -> egui::ModalResponse<R> {
     let p = theme::palette(c);
     let style = styles::active(c);
+    let mut frame = style.modal_frame(&ctx.global_style(), p);
+    if !style.blocks() {
+        frame = frame.stroke((1., p.border));
+    }
     super::help_modals::modal(Id::new(id))
-        .frame(
-            style
-                .modal_frame(&ctx.global_style(), p)
-                .stroke(if style.blocks() {
-                    (3., styles::blocks::IRON)
-                } else {
-                    (1., p.border)
-                }),
-        )
+        .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(
                 (ctx.content_rect().width() - 4. * style.row_height(c))
@@ -155,29 +153,22 @@ fn window<R>(
         })
 }
 
-/// O título, os botões da janela e o que a fecha. Uma janela responde ao
-/// fechar como responde ao Esc: por `should_close`.
+/// The title, the buttons of the window and what closes it. A window answers to closing
+/// as it answers to Esc: through `should_close`.
 pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mut Ui)) {
     let style = styles::active(c);
     let height = style.row_height(c);
-    if style.code() || style.blocks() {
-        let bar = egui::Rect::from_min_size(
-            ui.next_widget_position(),
-            egui::vec2(ui.available_width(), height),
-        );
-        if style.blocks() {
-            ui.painter().add(styles::blocks::wood(
-                ui.painter(),
-                bar.expand(8.),
-                !theme::palette(c).is_dark(),
-            ));
-        } else {
-            ui.painter()
-                .rect_filled(bar.expand(8.), c.corner_radius, theme::palette(c).frame);
-        }
+    let size = egui::vec2(ui.available_width(), height);
+    let band = egui::Rect::from_min_size(ui.next_widget_position(), size).expand(8.);
+    let p = theme::palette(c);
+    if style.blocks() {
+        let plank = styles::blocks::wood(ui.ctx(), band, p.is_dark());
+        ui.painter().add(plank);
+    } else if style.code() {
+        ui.painter().rect_filled(band, c.corner_radius, p.frame);
     }
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), height),
+        size,
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             if super::shell::head_button(ui, c, "close", "Close", false).clicked() {
@@ -193,8 +184,8 @@ pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mu
     widgets::divider(ui);
 }
 
-/// O que uma janela mostra quando não há nada a mostrar: o que é, por quê e a
-/// única coisa a fazer. Diz se o botão foi usado.
+/// What a window shows when there is nothing to show: what it is, why and the only thing
+/// to do. Says whether the button was used.
 pub fn nothing_yet(ui: &mut Ui, c: &Config, icon: &str, title: &str, why: &str, act: &str) -> bool {
     let p = theme::palette(c);
     ui.vertical_centered(|ui| {
@@ -216,17 +207,17 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
-    let light_card = style.blocks() && ui.visuals().text_color() == styles::blocks::INK;
-    if light_card || style.has_shell() && !warning {
-        let (fill, border) = if light_card && warning {
-            (
+    // In a window of Blocks with dark ink, the card is light too.
+    let is_light = style.blocks() && ui.visuals().text_color() == styles::blocks::INK;
+    if is_light || style.has_shell() && !warning {
+        // A plain card: color is for what asks for attention.
+        let (fill, border) = match warning {
+            true => (
                 egui::Color32::from_rgb(239, 211, 155),
                 egui::Color32::from_rgb(116, 76, 28),
-            )
-        } else if light_card {
-            (ui.visuals().extreme_bg_color, styles::blocks::IRON)
-        } else {
-            (p.bg, p.border)
+            ),
+            false if is_light => (ui.visuals().extreme_bg_color, styles::blocks::IRON),
+            false => (p.bg, p.border),
         };
         egui::Frame::new()
             .fill(fill)
@@ -250,7 +241,7 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
             body(ui);
         });
 }
-/// Nomes um embaixo do outro. Uma lista longa termina em quantos faltam.
+/// Names one below the other. A long list ends with how many are missing.
 pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     const SHOWN: usize = 12;
     let rest = names.len().saturating_sub(SHOWN);
@@ -262,8 +253,8 @@ pub fn dot_list(ui: &mut Ui, names: impl ExactSizeIterator<Item = String>) {
     }
 }
 
-/// Uma resposta que diz o que faz. Para perguntas em que um clique errado custa texto,
-/// um botão curto não basta.
+/// An answer that says what it does. For questions in which a wrong click costs text, a
+/// short button is not enough.
 pub fn explained_choice(ui: &mut Ui, c: &Config, title: &str, detail: &str) -> bool {
     let p = theme::palette(c);
     let style = styles::active(c);
@@ -301,7 +292,7 @@ pub fn card(ui: &Ui, c: &Config) -> egui::Frame {
         .corner_radius(style.button_radius(c))
 }
 
-/// Uma etiqueta de uma linha: um estado ou algo que sai com um clique.
+/// A label of one line: a state or something that leaves with a click.
 pub fn tag(
     ui: &mut Ui,
     c: &Config,
@@ -326,7 +317,7 @@ pub fn tag(
             .stroke(egui::Stroke::NONE)
             .corner_radius(6)
     };
-    // Sem um `scope`: dentro dele a etiqueta não passa para a linha seguinte.
+    // Without a `scope`: inside it the label does not go to the next line.
     let before = ui.spacing().clone();
     ui.spacing_mut().button_padding = egui::vec2(8., 3.);
     ui.spacing_mut().interact_size.y = 0.;
@@ -335,7 +326,7 @@ pub fn tag(
     response
 }
 
-/// Consome o Enter antes de o TextEdit o ver. Shift+Enter fica com o editor.
+/// Consumes Enter before the TextEdit sees it. Shift+Enter stays with the editor.
 pub fn submit_enter(ui: &Ui, id: Id) -> bool {
     ui.is_enabled()
         && ui.memory(|m| m.has_focus(id))
@@ -366,7 +357,6 @@ pub fn confirm_discard(
         Footer {
             danger,
             cancel,
-            esc: true,
             ..Default::default()
         }
         .modal_footer(ui, c)
@@ -386,10 +376,6 @@ pub struct Footer<'a> {
     pub danger: &'a str,
     pub cancel: &'a str,
     pub primary: &'a str,
-    #[allow(dead_code)]
-    pub enter: bool,
-    #[allow(dead_code)]
-    pub esc: bool,
     pub blocked: bool,
 }
 #[derive(PartialEq, Clone, Copy)]

@@ -1,9 +1,9 @@
-//! Quem está na sessão, onde está o cursor de cada um, e o chat.
+//! Who is in the session, where the cursor of each one is, and the chat.
 //!
-//! Ideia central: isto não é o documento; nada é guardado e o que se perde volta no
-//! próximo aviso. O cursor é preso a um caractere do texto compartilhado, e por isso a
-//! edição e o cursor podem chegar em qualquer ordem. Entra: posições. Sai: as dos
-//! outros, até oito segundos depois do último aviso.
+//! The idea: this is not the document; nothing is kept and what is lost comes back in the
+//! next notice. The cursor is tied to a character of the shared text, and so the edit and
+//! the cursor may arrive in any order. In: positions. Out: the ones of the others, up to
+//! eight seconds after the last notice.
 use super::{Frame, FrameKind};
 use crate::editor::buffer::{DocumentBuffer, replica::author_name};
 use serde::{Deserialize, Serialize};
@@ -63,8 +63,8 @@ impl Cursor {
         let mut c = self.clone();
         if let Some(relative) = &self.relative {
             let file = b.file_doc()?;
-            // Um item desconhecido pode estar a caminho. A posição absoluta de um texto
-            // mais novo nunca é aplicada ao mais velho de quem recebe.
+            // An unknown item may be on its way. The absolute position of a newer text is
+            // never applied to the older one of who receives.
             c.cursor = file.cursor_scalar(&relative.head)?;
             c.selection = relative
                 .anchor
@@ -76,25 +76,25 @@ impl Cursor {
     }
 }
 
-/// Uma linha do chat da sessão. Viaja como a presença: nunca é gravada, não é parte de
-/// nenhum documento, e as versões que não a conhecem a pulam.
+/// A line of the chat of the session. It travels as presence does: it is never written,
+/// is not part of any document, and the versions that do not know it skip it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ChatLine {
     pub chat: String,
     pub display_name: String,
     pub accent: [u8; 3],
-    /// Escrita aqui, ou por outra pessoa.
+    /// Written here, or by somebody else.
     #[serde(skip)]
     pub is_mine: bool,
 }
 
-/// Os caracteres de uma linha e as linhas guardadas.
+/// The characters of a line and the lines kept.
 pub const CHAT_LENGTH: usize = 220;
 const CHAT_LINES: usize = 300;
 
 impl ChatLine {
     fn clean(mut self) -> Option<Self> {
-        // As linhas ficam separadas; o que há em volta delas, não.
+        // The lines stay separate; what is around them does not.
         let lines = self.chat.lines().map(|line| {
             let words = line.split_whitespace();
             words.collect::<Vec<_>>().join(" ")
@@ -111,7 +111,7 @@ impl ChatLine {
     }
 }
 
-/// Se um texto chama alguém: `@Ana` ou `@ana.souza` para Ana Souza.
+/// Whether a text calls somebody: `@Ana` or `@ana.souza` for Ana Souza.
 pub fn mentions(text: &str, name: &str) -> bool {
     use crate::symbols::fold;
     let name = fold(name);
@@ -161,7 +161,7 @@ pub struct Presence {
     last: Option<(Instant, Cursor)>,
     peers: HashMap<u64, (Instant, Cursor)>,
     pub chat: Vec<ChatLine>,
-    /// As linhas dos outros desde que o chat esteve na tela.
+    /// The lines of the others since the chat was on the screen.
     pub unread: usize,
 }
 impl Presence {
@@ -177,7 +177,7 @@ impl Presence {
         }) {
             return None;
         }
-        // Percorre a sequência do Yrs só ao publicar, e não a cada quadro.
+        // Goes through the sequence of Yrs only when publishing, and not on each frame.
         cursor.relative = cursor.relative(b);
         let payload = serde_json::to_vec(&cursor).ok()?;
         cursor.relative = None;
@@ -202,7 +202,7 @@ impl Presence {
             self.peers.insert(id, (now, c));
         }
     }
-    /// O quadro que leva uma linha a todos os outros.
+    /// The frame that takes a line to all the others.
     pub fn say(&mut self, text: &str, profile: &(String, [u8; 3])) -> Option<Frame> {
         let line = ChatLine {
             chat: text.to_owned(),
@@ -225,12 +225,12 @@ impl Presence {
         }
         self.chat.push(line);
     }
-    /// Depois de reconectar as pessoas voltam, e a conversa fica.
+    /// After reconnecting the people come back, and the conversation stays.
     pub fn forget_peers(&mut self) {
         self.peers.clear();
         self.last = None;
     }
-    /// Os nomes que se podem chamar com `@`.
+    /// The names that can be called with `@`.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = self
             .peers
@@ -300,7 +300,7 @@ fn two_guests_keep_independent_cursors_across_interleaved_text_and_presence() {
     send(&mut peers, 1, &b, 0);
     assert_eq!(positions(&peers, &host), [(2, None), (11, Some(9))]);
 
-    // A edição de A chega primeiro ao anfitrião. B ainda se move na réplica velha.
+    // The edit of A reaches the host first. B still moves in the old replica.
     a.replace(0..0, "é🙂");
     a.move_to(4, false);
     host.merge_shared_text(&full(&a), &mut None).unwrap();
@@ -356,7 +356,7 @@ fn chat_lines_are_cleaned_relayed_and_not_confused_with_cursors() {
     assert!(ana.say(" \n ", &profile).is_none());
     let long = format!("olá\n@José 😀 {}", "ã".repeat(900));
     let frame = ana.say(&long, &profile).unwrap();
-    // O anfitrião aceita quadros de presença de até 1 KiB.
+    // The host accepts presence frames of up to 1 KiB.
     assert!(frame.payload.len() <= 1024, "{}", frame.payload.len());
     let mut jose = Presence::default();
     jose.receive(Instant::now(), relay(7, frame).unwrap());

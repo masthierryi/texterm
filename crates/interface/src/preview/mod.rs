@@ -1,8 +1,8 @@
-//! O modo Fast: o documento desenhado sem compilar.
+//! Fast Mode: the document drawn without compiling.
 //!
-//! `parser` e `markdown` leem o texto e devolvem blocos; `renderer` mede e desenha cada
-//! um; `math` faz as fórmulas; `sheet`, as folhas; e `strip` mostra só o que está sob o
-//! cursor.
+//! `parser` and `markdown` read the text and give back blocks; `renderer` measures and
+//! draws each one; `math` makes the formulas; `sheet`, the sheets; and `strip` shows only
+//! what is under the cursor.
 mod markdown;
 pub mod math;
 pub mod parser;

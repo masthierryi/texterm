@@ -1,9 +1,9 @@
-//! Mostra a sugestão da IA como se já estivesse no texto.
+//! Shows the suggestion of the AI as if it were already in the text.
 //!
-//! Ideia central: ela quebra a linha como o texto quebra, e o que vem depois abre
-//! espaço; a sugestão é medida com a mesma fonte e o que já foi desenhado é empurrado
-//! para baixo. Aceitar não faz nada saltar. Entra: o texto sugerido e o cursor. Sai: o
-//! desenho e quanto o resto desceu.
+//! The idea: it wraps as the text wraps, and what comes after opens space; the suggestion
+//! is measured with the same font and what was already drawn is pushed down. Accepting
+//! makes nothing jump. In: the suggested text and the cursor. Out: the drawing and how
+//! much the rest went down.
 use super::*;
 use crate::theme::Palette;
 use egui::{
@@ -11,24 +11,24 @@ use egui::{
     layers::{PaintList, ShapeIdx},
 };
 
-/// Onde o texto do editor está na tela.
+/// Where the text of the editor is on the screen.
 pub(super) struct Page<'a> {
-    /// A primeira forma do editor na camada dele.
+    /// The first shape of the editor in its layer.
     pub first: ShapeIdx,
-    /// O que está à vista.
+    /// What is in sight.
     pub clip: Rect,
-    /// A borda esquerda do texto, e a largura dele quando quebra.
+    /// The left edge of the text, and its width when it wraps.
     pub left: f32,
     pub width: Option<f32>,
     pub caret: Rect,
-    /// A borda direita do texto depois do cursor, na mesma linha.
+    /// The right edge of the text after the cursor, on the same line.
     pub row_end: f32,
     pub font: &'a FontId,
     pub palette: Palette,
 }
 
-/// Move o que foi desenhado dentro de `region`, até as bordas de `pane`. O resto fica,
-/// cortado na borda da região.
+/// Moves what was drawn inside `region`, up to the edges of `pane`. The rest stays, cut
+/// at the edge of the region.
 fn shift(list: &mut PaintList, first: ShapeIdx, pane: Rect, region: Rect, delta: Vec2) {
     let entries: Vec<_> = list.all_entries().skip(first.0).cloned().collect();
     for index in 0..entries.len() {
@@ -60,7 +60,7 @@ fn shift(list: &mut PaintList, first: ShapeIdx, pane: Rect, region: Rect, delta:
     }
 }
 
-/// Devolve quanto o texto subiu para abrir espaço.
+/// Gives back how much the text went up to open space.
 pub(super) fn paint(ui: &Ui, page: &Page<'_>, text: &str) -> f32 {
     let palette = page.palette;
     let color = palette.fg.lerp_to_gamma(palette.bg, 0.5);
@@ -92,7 +92,7 @@ pub(super) fn paint(ui: &Ui, page: &Page<'_>, text: &str) -> f32 {
     };
     let (galley, mut place) = if is_last || fits {
         if fits && !is_last {
-            // O resto da linha vai para a direita.
+            // The rest of the line goes to the right.
             let end = pos2(page.clip.right(), page.caret.bottom());
             let region = Rect::from_min_max(page.caret.left_top(), end);
             ui.ctx().graphics_mut(|g| {
@@ -114,7 +114,7 @@ pub(super) fn paint(ui: &Ui, page: &Page<'_>, text: &str) -> f32 {
     if more > 0.5 {
         move_down(page.caret.bottom(), more);
     }
-    // Perto do fim do painel, tudo sobe para mostrá-la.
+    // Near the end of the panel, everything goes up to show it.
     let hidden = bottom + 2. - page.clip.bottom();
     let up = hidden.min(page.caret.top() - page.clip.top()).max(0.);
     let up = if more > 0.5 { up } else { 0. };
@@ -136,12 +136,12 @@ pub(super) fn paint(ui: &Ui, page: &Page<'_>, text: &str) -> f32 {
         pos2(rect.right(), rect.center().y)
     });
     if fits && !is_last {
-        // A marca da linha atual continua embaixo dela.
+        // The mark of the current line stays below it.
         let gap = Rect::from_min_size(page.caret.left_top(), vec2(grown, row));
         painter.rect_filled(gap, 0., palette.line);
     }
     painter.galley(place, galley, color);
-    // A tecla que a aceita, onde o texto acaba.
+    // The key that accepts it, where the text ends.
     if fits && !is_last {
         return up;
     }

@@ -1,15 +1,15 @@
-//! A sessão vista de dentro do programa: hospedar, entrar, e quem está nela.
+//! The session seen from inside the program: host, join, and who is in it.
 //!
-//! Ideia central: quem hospeda é outro processo (`texterm serve`), e só uma linha de
-//! execução fala com ele e guarda a credencial; a tela manda pedidos e lê
-//! acontecimentos. Se a rede cai, o texto continua aqui e a conexão é refeita.
+//! The idea: who hosts is another process (`texterm serve`), and only one thread talks to
+//! it and keeps the credential; the screen sends requests and reads events. If the
+//! network falls, the text stays here and the connection is made again.
 //!
-//! Entra: um projeto ou um convite. Sai: edições, cursores, arquivos e o PDF dos outros.
+//! In: a project or an invite. Out: edits, cursors, files and the PDF of the others.
 use crate::collab::{
     awareness,
     bundle::{self, Notice, PdfReady},
     guest::{self, invalid, parse_invite},
-    isolation, redact,
+    isolation, peer, redact,
     sync::{ClientFile, Packet, Reconnect},
     tailscale::{self, Status},
     transport::{Frame, FrameKind, Transport},
@@ -55,6 +55,15 @@ enum Request {
     Rotate,
     Open(PathBuf),
     Confirm(u64, bool),
+    Admit(u64, bool),
+}
+
+/// Someone who has the invite and waits for a person here to allow the entry.
+pub struct Knocking {
+    id: u64,
+    pub name: String,
+    /// The same that the guest sees.
+    pub code: String,
 }
 
 enum Event {
@@ -68,11 +77,16 @@ enum Event {
     Text(Frame),
     Change(tree::Change),
     Rejected,
-    Confirm(u64, bool),
+    Confirm(u64),
     Sequence(u64),
     Installed(guest::Installed),
     CompileError(&'static str),
     Asset(bool),
+    Knock(Knocking),
+    /// The guest waits, and the host sees this code.
+    Waiting(String),
+    /// The entry ended before it began.
+    Refused(&'static str),
 }
 
 enum Outgoing {
@@ -100,7 +114,6 @@ struct Server {
     installed: Option<guest::Installed>,
     reload: bool,
     compile_error: Option<&'static str>,
-    rc: bool,
     last_checked: HashMap<PathBuf, (ropey::Rope, bool)>,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
@@ -109,6 +122,8 @@ struct Server {
     events: mpsc::Receiver<Event>,
     invite: Option<String>,
     confirm: Option<u64>,
+    knocking: Vec<Knocking>,
+    waiting: Option<String>,
 }
 
 impl Drop for Server {
@@ -169,17 +184,21 @@ fn command(exe: PathBuf, root: &Path, c: &Config) -> Command {
         "--stdio-control",
         "--initialize",
     ]);
-    if c.collab_bind_mode == CollabBindMode::Tailscale {
-        cmd.arg("--tailscale");
+    match c.collab_bind_mode {
+        CollabBindMode::Localhost => {}
+        CollabBindMode::Tailscale => {
+            cmd.arg("--tailscale");
+            if !c.collab_logins.trim().is_empty() {
+                cmd.args(["--logins", c.collab_logins.trim()]);
+            }
+        }
+        CollabBindMode::Direct => _ = cmd.args(["--direct", c.collab_relay.trim()]),
     }
     if c.collab_host_compile {
         cmd.arg("--host-compile");
     }
     if c.collab_isolated_copy {
         cmd.arg("--isolated-session-copy");
-    }
-    if c.allow_latexmkrc {
-        cmd.arg("--allow-latexmkrc");
     }
     if let Some(path) = &c.collab_data_dir {
         cmd.arg("--data").arg(path);
@@ -297,8 +316,8 @@ impl Server {
                         .insert(path.clone(), ClientFile::new(key.clone()));
                     self.opening.remove(path);
                 } else {
-                    // Um arquivo pode ser aberto antes de a operação dele chegar. Tenta de novo
-                    // no próximo quadro em vez de marcá-lo como pendente para sempre.
+                    // A file may be opened before its operation arrives. Tries again in
+                    // the next frame instead of marking it as pending forever.
                     if !self.guest && path.is_file() && self.opening.insert(path.clone()) {
                         self.requests
                             .send(Request::Open(path.clone()))
@@ -358,14 +377,14 @@ impl Server {
         let (lines, mut stdout) = channel::channel(32);
         thread::spawn(move || {
             let lines_out = io::BufReader::new(output).lines().map_while(Result::ok);
-            // O filho do teste local também imprime um cabeçalho do libtest.
+            // The child of the local test also prints a header of libtest.
             #[cfg(any(test, feature = "testing"))]
             let lines_out = lines_out.skip_while(|s| {
                 !s.starts_with("READY ") && !s.starts_with("PREFLIGHT ") && s != "RECOVERY"
             });
             for line in lines_out {
-                // Esvazia até o fim, para o filho poder gravar OK SHUTDOWN mesmo depois de a
-                // sessão ter parado de ler.
+                // Drains to the end, so that the child can write OK SHUTDOWN even after
+                // the session stopped reading.
                 let _ = lines.blocking_send(line);
             }
         });
@@ -420,7 +439,6 @@ impl Server {
             installed: None,
             reload: false,
             compile_error: None,
-            rc: false,
             last_checked: HashMap::new(),
             #[cfg(windows)]
             job: None,
@@ -429,7 +447,16 @@ impl Server {
             events,
             invite: None,
             confirm: None,
+            knocking: Vec::new(),
+            waiting: None,
         }
+    }
+}
+
+fn check_invite(link: &str) -> io::Result<()> {
+    match peer::is_peer(link) {
+        true => peer::check(link),
+        false => parse_invite(link).map(|_| ()),
     }
 }
 
@@ -474,19 +501,18 @@ async fn connect(
     }
     let editor = tokio::time::timeout(Duration::from_secs(15), next(lines)).await??;
     let editor = editor.strip_prefix("INVITE ").ok_or_else(invalid)?;
-    let (address, project, _) = parse_invite(editor)?;
+    if !peer::is_peer(editor) {
+        parse_invite(editor)?;
+    }
     writeln!(input, "GET_INVITE host")?;
     let host = tokio::time::timeout(Duration::from_secs(15), next(lines)).await??;
     let host = host.strip_prefix("INVITE ").ok_or_else(invalid)?;
-    let (addr, id, _) = parse_invite(host)?;
-    if (addr, id) != (address, project) {
-        return Err(invalid());
-    }
+    parse_invite(host)?;
     Ok((host.to_owned(), editor.to_owned()))
 }
 
-// Estabelece a base que vale antes de permitir edições. Os avisos anteriores nesta
-// conexão já estão nela.
+// Establishes the base that counts before allowing edits. The earlier notices in this
+// connection are already in it.
 async fn session(
     input: &mut impl Write,
     lines: &mut Lines,
@@ -556,7 +582,8 @@ async fn session(
                                 match notice{
                                     Notice::PdfReady(ready) if ready.build_version>latest=>{
                                         latest=ready.build_version;
-                                        // O anfitrião já tem exatamente esta geração local.
+                                        // The host already has exactly this local
+                                        // generation.
                                         if guest_link.is_some() || ready.root_prefix != bundle::SAVED_ROOT {
                                             let _=downloads.send(Download::Build(ready));
                                         }
@@ -602,9 +629,10 @@ async fn session(
                                 let _ = done.send(line == "OK SAVE");
                             }
                         } else if let Some(id) = line.strip_prefix("CONFIRM_COMPILE ").and_then(|s| s.parse().ok()) {
-                            let _ = events.send(Event::Confirm(id,false));
-                        }else if let Some(id)=line.strip_prefix("ConfirmRequired ").and_then(|s|s.split_whitespace().next()?.parse().ok()){
-                            let _=events.send(Event::Confirm(id,true));
+                            let _ = events.send(Event::Confirm(id));
+                        } else if let Some(who) = line.strip_prefix("KNOCK ") {
+                            let (id, name, code) = serde_json::from_str(who)?;
+                            let _ = events.send(Event::Knock(Knocking { id, name, code }));
                         }
                     }
                     request = requests.recv() => match request {
@@ -619,6 +647,10 @@ async fn session(
                         Some(Request::Confirm(id, allow)) => {
                             let verdict = if allow { "allow" } else { "deny" };
                             writeln!(input, "CONFIRM_COMPILE {id} {verdict}")?;
+                        }
+                        Some(Request::Admit(id, allow)) => {
+                            let verdict = if allow { "allow" } else { "deny" };
+                            writeln!(input, "ADMIT {id} {verdict}")?;
                         }
                     }
                 }
@@ -707,11 +739,11 @@ pub struct Collaboration {
 }
 
 impl Collaboration {
-    /// Começa a conexão de um convidado com um espelho vazio, que é de quem chama. A
-    /// linha de trabalho cria os arquivos antes de anunciar a primeira lista.
+    /// Starts the connection of a guest with an empty mirror, which belongs to who calls.
+    /// The worker creates the files before announcing the first list.
     pub fn connect_guest(&mut self, root: &Path, link: &str) -> io::Result<()> {
         crate::network::allow_session().map_err(io::Error::other)?;
-        parse_invite(link)?;
+        check_invite(link)?;
         if self.running() || std::fs::read_dir(root)?.next().is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -733,13 +765,34 @@ impl Collaboration {
             .enable_io()
             .enable_time()
             .build()?;
+        let name = server.profile.0.clone();
         thread::spawn(move || {
             let mut sink = io::sink();
             let mut lines = channel::channel(1).1;
+            let join = async {
+                let tunnel;
+                let link = if peer::is_peer(&link) {
+                    let tell = |code| _ = tx.send(Event::Waiting(code));
+                    match peer::Tunnel::enter(&link, &name, tell).await {
+                        Ok(open) => tunnel = open,
+                        Err(error) => {
+                            let _ = tx.send(Event::Refused(match error.kind() {
+                                io::ErrorKind::PermissionDenied => "The host did not allow the entry.",
+                                _ => "Could not reach the host. Check the invite and whether the session is still open.",
+                            }));
+                            return;
+                        }
+                    }
+                    tunnel.link.clone()
+                } else {
+                    link
+                };
+                let _ = session(&mut sink, &mut lines, &mut rx, &tx, &root, Some(link)).await;
+            };
             runtime.block_on(async {
                 tokio::select! {
-                    _=session(&mut sink,&mut lines,&mut rx,&tx,&root,Some(link))=>{},
-                    _=shutdown=>{}
+                    _ = join => {},
+                    _ = shutdown => {}
                 }
             });
         });
@@ -748,8 +801,8 @@ impl Collaboration {
     }
     pub fn begin_join(&mut self) -> io::Result<()> {
         let link = std::mem::take(&mut self.invite_input);
-        parse_invite(link.trim())?;
-        let dir = tempfile::tempdir()?;
+        check_invite(&link)?;
+        let dir = tempfile::Builder::new().prefix("session-").tempdir()?;
         let mut guest = Self {
             name: self.name.clone(),
             ..Default::default()
@@ -759,6 +812,22 @@ impl Collaboration {
         self.candidate = Some(Box::new(guest));
         self.error = None;
         Ok(())
+    }
+    /// The code the host sees while the entry is not allowed yet.
+    pub fn knocking_code(&self) -> Option<&str> {
+        self.candidate.as_ref()?.server.as_ref()?.waiting.as_deref()
+    }
+    /// Who is at the door of the session of this computer.
+    pub fn at_the_door(&self) -> Option<&Knocking> {
+        self.server.as_ref()?.knocking.first()
+    }
+    pub fn admit(&mut self, allow: bool) {
+        if let Some(server) = &mut self.server
+            && !server.knocking.is_empty()
+        {
+            let id = server.knocking.remove(0).id;
+            let _ = server.requests.send(Request::Admit(id, allow));
+        }
     }
     pub fn joining(&self) -> bool {
         self.candidate.is_some()
@@ -781,7 +850,8 @@ impl Collaboration {
             return true;
         }
         if candidate.error.is_some() || !candidate.running() {
-            self.error = Some("Could not join. Check the invite and connection.");
+            let refusal = candidate.error.filter(|_| !candidate.running());
+            self.error = refusal.or(Some("Could not join. Check the invite and connection."));
             self.candidate = None;
         }
         false
@@ -800,7 +870,7 @@ impl Collaboration {
             .filter(|_| self.tree_online())
             .map(|s| s.presence.count())
     }
-    /// A conversa da sessão, quando há uma.
+    /// The conversation of the session, when there is one.
     pub fn conversation(&mut self) -> Option<(&mut awareness::Presence, String)> {
         let server = self.server.as_mut().filter(|s| s.link.is_some())?;
         Some((&mut server.presence, server.profile.0.clone()))
@@ -923,9 +993,6 @@ impl Collaboration {
         {
             let _ = s.requests.send(Request::Asset(name, digest.clone()));
         }
-    }
-    pub fn approving_rc(&self) -> bool {
-        self.server.as_ref().is_some_and(|s| s.rc)
     }
     pub fn detect(&mut self) {
         self.probe_with(|| tailscale::detect(&tailscale::SystemRunner));
@@ -1072,16 +1139,23 @@ impl Collaboration {
                         self.error = Some("Asset download failed.")
                     }
                 }
-                Ok(Event::Confirm(id, rc)) => {
-                    server.rc = rc;
+                Ok(Event::Knock(who)) => server.knocking.push(who),
+                Ok(Event::Waiting(code)) => server.waiting = Some(code),
+                Ok(Event::Refused(reason)) => {
+                    self.error = Some(reason);
+                    self.server = None;
+                    break;
+                }
+                Ok(Event::Confirm(id)) => {
                     if let Some(old) = server.confirm.replace(id) {
                         let _ = server.requests.send(Request::Confirm(old, false));
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
-                    // Uma sessão que caiu fica sem conexão até a pessoa encerrá-la. Nunca se
-                    // volta sozinho a editar a árvore local depois de uma queda.
+                    // A session that fell stays without a connection until the person
+                    // ends it. It never goes back by itself to editing the local tree
+                    // after a fall.
                     server.link = None;
                     server.presence.forget_peers();
                     if !server.guest && server.invite.is_none() {
@@ -1187,7 +1261,7 @@ impl Collaboration {
             },
             Operation::Folder => return Err(io::ErrorKind::Unsupported.into()),
         };
-        // Este canal é de uma conexão só. Nada sobrevive a uma queda.
+        // This channel belongs to a single connection. Nothing survives a fall.
         let frame = Frame {
             kind: FrameKind::FileOp,
             transfer_id: None,
@@ -1218,8 +1292,8 @@ impl Collaboration {
         };
         self.review = None;
         self.error = None;
-        // O fim normal do filho confirma a última gravação do Yrs e solta a trava de
-        // escrita.
+        // The normal end of the child confirms the last write of Yrs and releases the
+        // write lock.
         server.shutdown()()
     }
 
@@ -1307,18 +1381,25 @@ impl Collaboration {
     }
 }
 
-/// O projeto que `test_host_child` deve hospedar.
+/// The project `test_host_child` has to host.
 #[cfg(any(test, feature = "testing"))]
 const CHILD: &str = "TEXTERM_TEST_COLLAB_CHILD";
 
-/// Hospeda um projeto quando `Collaboration::test_host` começou este processo. Todo
-/// programa de teste que a usa precisa de um teste chamado `collaboration_host_child`.
+/// Hosts a project when `Collaboration::test_host` started this process. Every test
+/// program that uses it needs a test called `collaboration_host_child`.
 #[cfg(any(test, feature = "testing"))]
 pub fn test_host_child() -> io::Result<()> {
     if let Some(root) = std::env::var_os(CHILD) {
+        let mode = std::env::var("TEXTERM_TEST_MODE").unwrap_or_default();
         let c = Config {
             collab_port: 0,
-            collab_isolated_copy: std::env::var_os("TEXTERM_TEST_ISOLATED").is_some(),
+            collab_isolated_copy: mode == "isolated",
+            collab_bind_mode: match mode.as_str() {
+                "direct" => CollabBindMode::Direct,
+                _ => CollabBindMode::Localhost,
+            },
+            // The tests talk to nobody outside.
+            collab_relay: "none".into(),
             ..Default::default()
         };
         let cmd = command(std::env::current_exe()?, Path::new(&root), &c);
@@ -1331,21 +1412,23 @@ pub fn test_host_child() -> io::Result<()> {
 #[cfg(any(test, feature = "testing"))]
 impl Collaboration {
     pub fn test_host(root: &Path) -> io::Result<Self> {
-        Self::test_host_mode(root, false)
+        Self::test_host_mode(root, "")
     }
-    pub fn test_host_mode(root: &Path, isolated: bool) -> io::Result<Self> {
+    /// `isolated`, `direct`, or neither.
+    pub fn test_host_mode(root: &Path, mode: &str) -> io::Result<Self> {
         let mut child = Command::new(std::env::current_exe()?);
         child
             .args(["collaboration_host_child", "--nocapture", "--quiet"])
             .env(CHILD, root)
+            .env("TEXTERM_TEST_MODE", mode)
             .env(
                 "TEXTERM_TEST_COLLAB_DIR",
                 crate::files::folders::collaboration_dir()?,
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
+        let isolated = mode == "isolated";
         let mut server = if isolated {
-            child.env("TEXTERM_TEST_ISOLATED", "1");
             Server::spawn(&crate::collab::isolation::workspace(root)?, child)?
         } else {
             Server::spawn(root, child)?
@@ -1434,7 +1517,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
         std::fs::write(root.join("main.tex"), r"\input{../outside}")?;
-        let mut state = Collaboration::test_host_mode(&root, true)?;
+        let mut state = Collaboration::test_host_mode(&root, "isolated")?;
         let ctx = egui::Context::default();
         let until = Instant::now() + Duration::from_secs(15);
         let mut confirmed = false;
@@ -1472,6 +1555,69 @@ mod tests {
     #[test]
     fn collaboration_host_child() -> io::Result<()> {
         test_host_child()
+    }
+
+    /// Two people on different networks, as far as one computer can tell: the guest knocks
+    /// with a code, enters when allowed, and an edit of one reaches the other.
+    #[test]
+    fn a_direct_session_begins_with_a_knock() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::write(root.join("main.tex"), "Olá, ação 🙂\n")?;
+        let ctx = egui::Context::default();
+        let mut host = Collaboration::test_host_mode(&root, "direct")?;
+        let until = Instant::now() + Duration::from_secs(40);
+        while host.invite().is_none() {
+            host.poll(&ctx, Some(&root));
+            assert!(host.running() && Instant::now() < until, "{:?}", host.error);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let invite = host.invite().unwrap().to_owned();
+        assert!(peer::is_peer(&invite), "{invite}");
+        let mut join = |allow: bool| -> io::Result<Collaboration> {
+            let mut guest = Collaboration {
+                dialog: Some(Dialog::Join),
+                invite_input: invite.clone(),
+                name: "Zé".into(),
+                ..Default::default()
+            };
+            guest.begin_join()?;
+            while !guest.join_ready(&ctx) && guest.joining() {
+                host.poll(&ctx, Some(&root));
+                if let (Some(who), Some(code)) = (host.at_the_door(), guest.knocking_code()) {
+                    assert_eq!((who.name.as_str(), who.code.as_str()), ("Zé", code));
+                    host.admit(allow);
+                }
+                assert!(Instant::now() < until, "{:?} {:?}", guest.error, host.error);
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(guest)
+        };
+        let refused = join(false)?;
+        assert_eq!(refused.error, Some("The host did not allow the entry."));
+        let mut guest = join(true)?;
+        let mirror = guest.prepared_root().unwrap();
+        guest.activate_guest();
+        assert_eq!(
+            std::fs::read_to_string(mirror.join("main.tex"))?,
+            "Olá, ação 🙂\n"
+        );
+        let open = |root: &Path| DocumentBuffer::open(root.join("main.tex"), BufferKind::Document);
+        let (mut here, mut there) = (vec![open(&root)?], vec![open(&mirror)?]);
+        let mut is_written = false;
+        while here[0].rope() != "Oi, ação 🙂\n" {
+            host.poll(&ctx, Some(&root));
+            host.sync_buffers(&mut here, 0, &mut None);
+            guest.poll(&ctx, Some(&mirror));
+            guest.sync_buffers(&mut there, 0, &mut None);
+            if !is_written && here[0].shared_id().is_some() && there[0].shared_id().is_some() {
+                there[0].replace(0..3, "Oi");
+                is_written = true;
+            }
+            assert!(Instant::now() < until, "{:?} {:?}", guest.error, host.error);
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
     }
 
     #[test]

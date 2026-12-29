@@ -1,8 +1,8 @@
-//! As abas, do editor e do leitor.
+//! The tabs, of the editor and of the reader.
 //!
-//! Ideia central: uma faixa só para as duas, com o nome mais curto que ainda distingue
-//! os arquivos abertos. O leitor abre aqui também imagens e textos do projeto. Entra:
-//! a lista e a aberta. Sai: escolher ou fechar uma.
+//! The idea: a single strip for both, with the shortest name that still tells the open
+//! files apart. The reader also opens images and texts of the project here. In: the list
+//! and the open one. Out: choosing or closing one.
 use super::widgets;
 use crate::{
     config::{Config, TabSizing},
@@ -19,7 +19,7 @@ pub struct Tab<'a> {
     pub caption: Option<String>,
 }
 
-/// O espaço do ícone do arquivo.
+/// The space of the icon of the file.
 const ICON_ROOM: egui::Vec2 = egui::vec2(16., 16.);
 
 pub enum Action {
@@ -110,9 +110,13 @@ pub fn strip(
     let line = ui.max_rect().x_range();
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
-    let scroll = egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-        let style = super::styles::active(config);
-        let height = style.tab_height(config);
+    let style = super::styles::active(config);
+    let height = style.tab_height(config);
+    let free = ui.available_rect_before_wrap();
+    let row = free.with_max_y(free.top() + height);
+    let width_left = free.width() - super::window_controls::overlap(ui.ctx(), row, config);
+    let area = egui::ScrollArea::horizontal().id_salt(id);
+    let scroll = area.max_width(width_left).show(ui, |ui| {
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
@@ -121,27 +125,35 @@ pub fn strip(
                 if let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
+                // In Code a tab with changes has a dot where the close button is.
                 if tab.dirty && !(style.code() && tab.closable) {
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
                 }
-                let open = active == tab.index;
                 let close_id = ui.id().with((id, tab.index, "close"));
                 let icon_id = ui.id().with((id, tab.index, "icon"));
-                let response = widgets::tab_with_layout(ui, palette, &name, open, |ui, button| {
-                    let mut button = button.min_size(egui::vec2(0., height));
-                    if style.has_shell() {
-                        button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
-                    }
-                    if tab.closable {
-                        button =
-                            button.right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
-                    }
-                    match config.tab_sizing {
-                        TabSizing::FitText => ui.add(button),
-                        TabSizing::EqualWidth => ui.add_sized([width, height], button.truncate()),
-                    }
-                });
+                let response = widgets::tab_with_layout(
+                    ui,
+                    palette,
+                    &name,
+                    active == tab.index,
+                    |ui, button| {
+                        let mut button = button.min_size(egui::vec2(0., height));
+                        if style.has_shell() {
+                            button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
+                        }
+                        if tab.closable {
+                            button = button
+                                .right_text(egui::Atom::custom(close_id, egui::vec2(15., 15.)));
+                        }
+                        match config.tab_sizing {
+                            TabSizing::FitText => ui.add(button),
+                            TabSizing::EqualWidth => {
+                                ui.add_sized([width, height], button.truncate())
+                            }
+                        }
+                    },
+                );
                 if style.has_shell() {
                     let path = tab.path.unwrap_or(Path::new("untitled.tex"));
                     let kind = super::file_icons::kind(path, false, false, false);
@@ -156,7 +168,7 @@ pub fn strip(
                         &font,
                     );
                 }
-                if open && reveal {
+                if active == tab.index && reveal {
                     response.scroll_to_me(None);
                 }
                 if response.clicked() {
@@ -170,20 +182,13 @@ pub fn strip(
                     let control = ui
                         .interact(hit, close_id, egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if style.code() && tab.dirty && !control.hovered() {
+                    let is_hot = control.hovered();
+                    let is_seen = active == tab.index || response.contains_pointer() || is_hot;
+                    if style.code() && tab.dirty && !is_hot {
                         ui.painter().circle_filled(center, 4., palette.fg);
-                    } else if !style.code()
-                        || open
-                        || response.contains_pointer()
-                        || control.hovered()
-                    {
-                        style.paint_marker(
-                            ui.painter(),
-                            control.rect,
-                            palette,
-                            widgets::Marker::Close,
-                            control.hovered(),
-                        );
+                    } else if !style.code() || is_seen {
+                        let mark = widgets::Marker::Close;
+                        style.paint_marker(ui.painter(), control.rect, palette, mark, is_hot);
                     }
                     control.on_hover_text(&s.close).clicked()
                 };
@@ -196,8 +201,8 @@ pub fn strip(
         .response
         .rect
     });
-    // O retângulo interno de uma rolagem horizontal pode incluir o painel do PDF
-    // inteiro. Só a linha de fato é da faixa e do seu divisor.
+    // The inner rectangle of a horizontal scroll may include the whole PDF panel. Only
+    // the actual line belongs to the strip and its divider.
     let bar = egui::Rect::from_x_y_ranges(line, scroll.inner.y_range());
     let open = widgets::take_active_tab(ui.ctx());
     super::styles::active(config).paint_tab_track(
@@ -340,7 +345,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // As abas do TUI: um separador `│` por aba, todos na mesma linha.
+        // The tabs of the TUI: one `│` separator for each tab, all on the same line.
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows.iter().all(|row| *row == rows[0]), "{rows:?}");
         let accents: Vec<_> = output
@@ -355,10 +360,10 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // Só a aba ativa tem o indicador: um traço em cima.
+        // Only the active tab has the indicator: a stroke on top.
         assert_eq!(accents.len(), 1, "{accents:?}");
         assert!(accents[0] <= rows[0].0 + 2., "{accents:?} {rows:?}");
-        // As abas inativas são transparentes, sem fundo.
+        // The inactive tabs are transparent, without a background.
         assert!(!output.shapes.iter().any(|item| matches!(&item.shape,
             egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT
                 && (r.fill == palette.selection || r.fill == palette.accent))));
@@ -374,7 +379,7 @@ fn tabs_share_one_row_with_and_without_close_buttons() {
                 _ => None,
             })
             .collect();
-        // Um fio contínuo cruza a barra inteira embaixo das abas.
+        // A continuous line crosses the whole bar below the tabs.
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
             lines[0].0 >= rows[0].1 - 1. && lines[0].1 >= 600.,
@@ -420,8 +425,8 @@ fn embedded_close_button_closes_without_selecting() {
                 },
             );
             let marker = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.rect.size() == egui::vec2(11., 11.) => {
-                    Some(rect.rect.center())
+                egui::Shape::Text(text) if text.galley.text() == "x" => {
+                    Some(shape.shape.visual_bounding_rect().center())
                 }
                 _ => None,
             });

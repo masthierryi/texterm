@@ -1,8 +1,8 @@
-//! A janela das versões salvas.
+//! The window of the saved versions.
 //!
-//! Ideia central: uma linha do tempo à esquerda e, à direita, o que mudou desde a versão
-//! escolhida; restaurar salva antes o estado atual, então também se desfaz. O disco é
-//! conferido antes de trocar cada arquivo. Entra: `History`. Sai: arquivos restaurados.
+//! The idea: a timeline at the left and, at the right, what changed since the chosen
+//! version; restoring saves the current state first, so it can also be undone. The disk
+//! is checked before replacing each file. In: `History`. Out: restored files.
 use crate::i18n::{tr, tr_message};
 use crate::{
     config::Config,
@@ -291,8 +291,7 @@ impl Timeline {
         )
     }
 
-    /// As versões, da mais nova à mais antiga: o nome em cima, quando e por quê
-    /// embaixo.
+    /// The versions, from the newest to the oldest: the name above, when and why below.
     fn timeline_rows(&mut self, ui: &mut egui::Ui, config: &Config) {
         let p = crate::theme::palette(config);
         let style = super::styles::active(config);

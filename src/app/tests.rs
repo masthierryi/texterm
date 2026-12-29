@@ -13,10 +13,11 @@ fn collaboration_host_child() -> io::Result<()> {
 
 mod failures;
 mod monkey;
+mod proposals;
 mod speed;
 
-/// Roda um teste em um processo próprio, para o que mexe no que é do programa inteiro e
-/// atrapalharia os testes que correm ao lado.
+/// Runs a test in a process of its own, for what touches things of the whole program and
+/// would disturb the tests running beside it.
 fn apart(test: &str) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--ignored"])
@@ -29,7 +30,7 @@ fn apart(test: &str) {
     );
 }
 
-/// Uma tela simples para medir: o estilo TUI, sem abas, árvore ou menu.
+/// A simple screen to measure: the TUI style, without tabs, tree or menu.
 fn plain() -> Config {
     Config {
         ui_style: "tui".into(),
@@ -44,7 +45,7 @@ fn plain() -> Config {
     }
 }
 
-/// A árvore e o PDF nestes lados, e o resto onde nasce.
+/// The tree and the PDF on these sides, and the rest where it is born.
 fn sides(tree: Side, pdf: Side) -> Places {
     let mut places = Places::default();
     for (panel, side) in &mut places.0 {
@@ -57,7 +58,7 @@ fn sides(tree: Side, pdf: Side) -> Places {
     places
 }
 
-/// Teclas apertadas e soltas: sem soltar, o egui conta a seguinte como repetida.
+/// Keys pressed and released: without the release, egui counts the next as repeated.
 fn tapped(keys: &[Key]) -> Vec<Event> {
     let one = |key: &Key| {
         let down = pressed(*key, Modifiers::NONE);
@@ -131,7 +132,7 @@ fn ctrl_arrows_scroll_real_viewport_until_cursor_moves() {
 }
 
 fn text_edit_command(os: egui::os::OperatingSystem) -> Modifiers {
-    // No macOS, o Ctrl é dos movimentos de cursor à moda do Emacs.
+    // On macOS, Ctrl belongs to the Emacs-like cursor movements.
     let mac = os == egui::os::OperatingSystem::Mac;
     Modifiers {
         command: true,
@@ -177,7 +178,7 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
             out.textures_delta.clear();
             out
         };
-        // A janela se mede num quadro e se centra no outro.
+        // The window is measured in one frame and centered in the next.
         for _ in 0..3 {
             run(vec![]);
         }
@@ -329,7 +330,7 @@ fn narrow_tui_status_keeps_workflow_clear_of_position() {
                 })
                 .unwrap_or_else(|| panic!("missing {name}"))
         };
-        assert!(label("[COMPILER]").right() + 6. <= label("85:308").left());
+        assert!(label("STD").right() < label("85:308").left());
         assert!(
             out.shapes
                 .iter()
@@ -344,62 +345,60 @@ fn narrow_tui_status_keeps_workflow_clear_of_position() {
 }
 
 #[test]
-fn status_modes_use_names_and_omit_history_in_both_styles() {
-    for style in ["tui", "modern_gui"] {
-        let ctx = Context::default();
-        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = Texterm::new(
-            &creation,
-            Config {
-                ui_style: style.into(),
+fn the_status_line_says_the_mode_and_the_file() {
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(
+        &creation,
+        Config {
+            ui_style: "tui".into(),
+            ..Default::default()
+        },
+        Strings::default(),
+        None,
+        false,
+    );
+    app.buffers[0] = DocumentBuffer::new(
+        Some(PathBuf::from("status.tex")),
+        BufferKind::Document,
+        "ç ã é 🙂",
+    );
+    app.config.modules.set(Module::History, true);
+    app.project.project_root = Some(PathBuf::from("."));
+    assert!(app.can_save_version());
+    for fast in [false, true] {
+        app.config.inline_preview = fast;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 40.))),
                 ..Default::default()
             },
-            Strings::default(),
-            None,
-            false,
+            |ui| {
+                app.statusline(ui);
+            },
         );
-        app.buffers[0] = DocumentBuffer::new(
-            Some(PathBuf::from("status.tex")),
-            BufferKind::Document,
-            "ç ã é 🙂",
-        );
-        app.config.modules.set(Module::History, true);
-        app.project.project_root = Some(PathBuf::from("."));
-        assert!(app.can_save_version());
-        for fast in [false, true] {
-            app.config.inline_preview = fast;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 40.))),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.statusline(ui);
-                },
-            );
-            output.textures_delta.clear();
-            let labels: Vec<_> = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                    _ => None,
-                })
-                .collect();
-            let mode = if fast { "FAST" } else { "COMPILER" };
-            let expected = if style == "tui" {
-                format!("[{mode}]")
-            } else {
-                mode.into()
-            };
-            assert!(labels.contains(&expected), "{style}: {labels:?}");
+        output.textures_delta.clear();
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let mode = if fast { "fast" } else { "source" };
+        for expected in [mode, "STD", "status.tex", "1:1", "Top"] {
             assert!(
-                !labels
-                    .iter()
-                    .any(|label| label.contains("History") || label.contains("Save Version")),
-                "{labels:?}"
+                labels.iter().any(|l| l == expected),
+                "{expected}: {labels:?}"
             );
         }
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("History") || label.contains("Save Version")),
+            "{labels:?}"
+        );
     }
 }
 
@@ -436,7 +435,7 @@ fn notify_reload_only_updates_clean_changed_sources() {
     assert_eq!(app.active().newline(), "\r\n");
     app.reload_sources(&paths);
     assert!(changes.try_recv().is_err());
-    // O que estava aqui há um instante está a um desfazer.
+    // What was here an instant ago is one undo away.
     app.buffers[0].undo();
     assert_eq!(app.active().rope().to_string(), "original");
     assert!(app.active().dirty);
@@ -448,7 +447,7 @@ fn notify_reload_only_updates_clean_changed_sources() {
     app.reload_sources(&paths);
     assert_eq!(app.active().rope().to_string(), "🙂\r\nç ã é 🙂\r\nfim");
     assert!(app.active().dirty);
-    // Texto não salvo de um lado, um arquivo novo do outro: pergunta-se.
+    // Unsaved text on one side, a new file on the other: it asks.
     assert!(app.disk_conflict.take().is_some_and(|c| !c.overwrite));
     app.buffers[0].undo();
     assert!(!app.active().dirty);
@@ -532,7 +531,7 @@ fn a_file_that_cannot_be_saved_does_not_ask_forever() {
     );
     app.notices = None;
     let root = tempfile::tempdir().unwrap();
-    // A pasta sumiu, e todo salvamento falha, para qualquer usuário.
+    // The folder is gone, and every save fails, for any user.
     let path = root.path().join("sumiu").join("ç ã é 🙂.tex");
     app.buffers[0] = DocumentBuffer::new(Some(path), BufferKind::Document, "");
     app.buffers[0].insert("texto ç", 7);
@@ -754,7 +753,7 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
                     .save_buffer(&mirror_root.join("main.tex"), &remote[0])
                     .is_err()
             );
-            // Uma mensagem mostra um aviso enquanto a conversa está fechada.
+            // A message shows a notice while the conversation is closed.
             guest.say("veja a ação\nsegunda linha 🙂");
             let until = Instant::now() + Duration::from_secs(12);
             let mut texts = String::new();
@@ -851,7 +850,7 @@ fn autosave_only_commits_current_named_revision() {
     poll(&mut app);
     assert!(app.buffers[0].dirty);
 }
-/// Um aplicativo sem janela, com estas opções, e quem desenha os quadros dele.
+/// An application without a window, with these options, and who draws its frames.
 fn bare_app(config: Config) -> (Context, Texterm) {
     let ctx = Context::default();
     let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -917,7 +916,7 @@ fn modules_wake_and_sleep_without_a_restart() {
     };
     assert!(asleep(&app));
     draw(&ctx, &mut app, size, vec![]);
-    // Um comando de um módulo que dorme só avisa.
+    // A command of a sleeping module only gives a notice.
     for action in [
         Action::Git,
         Action::Ai,
@@ -944,7 +943,7 @@ fn modules_wake_and_sleep_without_a_restart() {
     app.config.inline_preview = true;
     draw(&ctx, &mut app, size, vec![]);
     assert!(app.show_pdf && app.chat.as_ref().unwrap().open);
-    // Dormir no meio do uso fecha o que estava aberto.
+    // Falling asleep in the middle of use closes what was open.
     app.set_config(
         Config {
             modules: Modules::NONE.with_a_format(),
@@ -980,8 +979,8 @@ fn a_document_changes_language_with_the_modules() {
     assert_eq!(app.format(), Format::Markdown);
 }
 
-/// F1 a F4 escondem um lado por vez, até sobrarem o editor e o PDF; de novo,
-/// tudo volta.
+/// F1 to F4 hide one side at a time, until the editor and the PDF are left; again,
+/// everything comes back.
 #[test]
 fn function_keys_hide_each_side_until_the_editor_and_the_pdf_are_left() {
     for style in ["tui", "modern_gui", "code"] {
@@ -1015,7 +1014,7 @@ fn function_keys_hide_each_side_until_the_editor_and_the_pdf_are_left() {
             assert!(without_top.top() < all.top() - 10., "{style}");
             let alone = press(&mut app, &[Key::F4]);
             assert!(alone.width() > without_left.width() + 50., "{style}");
-            // O PDF continua: só F8 o fecha.
+            // The PDF goes on: only F8 closes it.
             let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
             assert!(
                 app.show_pdf && pdf.width() > 100. && pdf.right() > size.x - 30.,
@@ -1030,7 +1029,7 @@ fn function_keys_hide_each_side_until_the_editor_and_the_pdf_are_left() {
                 all,
                 "{style}"
             );
-            // Pedir um painel escondido mostra o painel, em vez de fechá-lo.
+            // Asking for a hidden panel shows the panel, instead of closing it.
             press(&mut app, &[Key::F1]);
             app.action(Action::Tree, &ctx);
             assert!(app.config.show_project_tree && app.sees(Panel::Tree));
@@ -1056,14 +1055,14 @@ fn a_function_key_can_hide_one_panel_and_works_inside_fields() {
     assert!(ui::Find::had_focus(&ctx));
     draw(&ctx, &mut app, size, key(Key::F3));
     assert_eq!(app.hidden, [crate::panels::Hide::Side(Side::Top)]);
-    // Com os ajustes abertos a tecla espera.
+    // With the settings open the key waits.
     app.settings = Some(app.config.clone());
     draw(&ctx, &mut app, size, key(Key::F3));
     assert_eq!(app.hidden.len(), 1);
 }
 
-/// Cada painel móvel em cada lado, nos dois estilos, na menor janela útil:
-/// ninguém sai da janela nem cobre o editor.
+/// Each movable panel on each side, in both styles, in the smallest useful window: nobody
+/// leaves the window nor covers the editor.
 #[test]
 fn every_panel_fits_on_every_side() {
     let size = vec2(800., 600.);
@@ -1081,7 +1080,7 @@ fn every_panel_fits_on_every_side() {
             });
             let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom];
             for (i, (panel, side)) in app.config.panels.0.iter_mut().enumerate() {
-                // O PDF e o chat neste lado, os outros espalhados.
+                // The PDF and the chat on this side, the others spread.
                 let is_big = matches!(panel, Panel::Pdf | Panel::Chat);
                 *side = Some(if is_big { all } else { sides[(i + turn) % 4] });
             }
@@ -1166,11 +1165,12 @@ fn blocks_chat_filters_diagnostics_and_returns_to_the_log() {
             .into(),
             compiler: true,
             length: 1,
+            package: None,
         });
     }
     let size = vec2(1422., 704.);
     draw(&ctx, &mut app, size, vec![]);
-    // A área flutuante mede o conteúdo no primeiro quadro.
+    // The floating area measures its content in the first frame.
     draw(&ctx, &mut app, size, vec![]);
     let mut click = |x: f32, y: f32| {
         let pos = pos2(x, y);
@@ -1212,7 +1212,7 @@ fn blocks_chat_filters_diagnostics_and_returns_to_the_log() {
     assert!(click(37., 616.).0.contains("building model"));
     let small = vec2(760., 480.);
     draw(&ctx, &mut app, small, vec![]);
-    // Encerrar a espera de 90 ms da imagem congelada durante o redimensionamento.
+    // Ends the 90 ms in which the frozen picture is stretched during a resize.
     app.resize_until = None;
     let compact = draw(&ctx, &mut app, small, vec![]);
     assert!(
@@ -1678,7 +1678,7 @@ fn sync_highlight_paints_only_selected_glyphs_across_wraps() {
                         painted.push(r.rect.intersect(shape.clip_rect));
                     }
                     egui::Shape::Text(t) if t.galley.text() == source => {
-                        // Faz uma conta independente a partir das letras desenhadas.
+                        // Does an independent calculation from the drawn letters.
                         let mut index = 0;
                         for row in &t.galley.rows {
                             let mut cells = Rect::NOTHING;
@@ -2123,6 +2123,7 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
         line: 121,
         column: 7,
         length: 1,
+        package: None,
         warning: true,
         compiler: true,
         message: "nested warning".into(),
@@ -2162,7 +2163,7 @@ fn warning_click_opens_nested_source_and_focuses_editor() {
     assert!(app.layout_cache.scroll > 0.);
     assert!(ctx.memory(|m| m.has_focus(app.editor_id())));
 }
-/// O que qualquer editor de texto faz com o mouse e as teclas de página.
+/// What any text editor does with the mouse and the page keys.
 #[test]
 fn mouse_and_page_keys_do_what_every_editor_does() {
     for style in ["tui", "modern_gui"] {
@@ -2220,7 +2221,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         });
         let place = |line: f32, column: f32| area.min + vec2(column * cell, (line + 0.5) * row);
 
-        // Abaixo do texto, arrastando para cima: a partir do fim do texto.
+        // Below the text, dragging up: from the end of the text.
         let (below, first) = (place(9., 2.), place(0., 3.));
         run(
             &mut app,
@@ -2233,7 +2234,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         );
         assert_eq!(app.active().selected(), 3..text.chars().count(), "{style}");
 
-        // O botão direito mantém o que está selecionado embaixo dele.
+        // The right button keeps what is selected under it.
         let inside = place(1., 2.);
         let secondary = PointerButton::Secondary;
         run(
@@ -2245,7 +2246,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         egui::Popup::close_all(&ctx);
         run(&mut app, vec![]);
 
-        // Dois cliques tomam uma palavra, e arrastar dali toma mais palavras.
+        // Two clicks take a word, and dragging from there takes more words.
         for _ in 0..12 {
             run(&mut app, vec![]);
         }
@@ -2269,7 +2270,7 @@ fn mouse_and_page_keys_do_what_every_editor_does() {
         );
         assert_eq!(selected(&app), "ação aqui", "{style}");
 
-        // Um número de linha toma a sua linha.
+        // A line number takes its line.
         for _ in 0..12 {
             run(&mut app, vec![]);
         }
@@ -2325,14 +2326,14 @@ fn all_dividers_commit_on_release_at_800x600() {
             None,
             false,
         );
-        // Outro teste pode salvar as próprias configurações enquanto isso.
+        // Another test may save its own settings meanwhile.
         app.watch = None;
         app.notices = None;
         app.project = Project::open(root.path().to_owned()).unwrap();
         app.project.restore(&mut app.config).unwrap();
         app.show_pdf = true;
         app.chat.as_mut().unwrap().open = true;
-        // As barras laterais do estilo gráfico ocupam o próprio espaço.
+        // The side bars of the graphical style take their own space.
         let bars = if style == "tui" { 0. } else { 100. };
         let size = vec2(800. + bars, 600.);
         let mut frame = eframe::Frame::_new_kittest();
@@ -2963,7 +2964,7 @@ fn alt_z_consumes_matching_text_without_inserting() {
     press(&mut app, vec![key, Event::Text("z".into())]);
     assert!(app.config.word_wrap);
     assert_eq!(app.active().rope().to_string(), before);
-    // Uma letra que vem sozinha, ou com outra tecla, ainda é texto.
+    // A letter that comes alone, or with another key, is still text.
     let common = Event::Key {
         key: Key::Z,
         physical_key: None,
@@ -3446,7 +3447,8 @@ fn isolated_main_conflict_preserves_both_revisions() -> io::Result<()> {
             init_session_git(&root);
         }
         app.open_folder(root.clone(), false);
-        app.collaboration = crate::ui::collaboration::Collaboration::test_host_mode(&root, true)?;
+        app.collaboration =
+            crate::ui::collaboration::Collaboration::test_host_mode(&root, "isolated")?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while app.buffers.len() != 2 || app.buffers.iter().any(|b| b.shared_id().is_none()) {
             app.collaboration
@@ -3515,7 +3517,7 @@ fn isolated_main_conflict_preserves_both_revisions() -> io::Result<()> {
         );
         app.poll_diffs(&ctx);
         assert!(app.diffs.active.is_some());
-        // Usa o painel do editor de verdade no menor tamanho de janela.
+        // Uses the real editor panel in the smallest window size.
         let mut render = |events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3741,8 +3743,8 @@ fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {
                 let b = &mut app.buffers[0];
                 b.replace(SOURCE.chars().count()..b.len(), "");
                 b.move_to(b.len(), false);
-                // Usa a chave que se fecha sozinha entre quadros. As outras teclas vão juntas,
-                // para caber no limite de mensagens de quem hospeda.
+                // Uses the brace that closes itself between frames. The other keys go
+                // together, to fit the message limit of who hosts.
                 if input == r"\begin{doc}" {
                     for event in typing(input) {
                         run(&mut app, vec![event]);
@@ -3787,7 +3789,7 @@ fn typed_completions_in_local_and_hosted_files() -> std::io::Result<()> {
                     assert!(app.tabstops.is_none());
                 }
             }
-            // Um completar que dorme fecha a lista que estava na tela.
+            // A completion that falls asleep closes the list that was on the screen.
             let mut config = app.config.clone();
             config.modules.set(Module::Snippets, false);
             config.modules.set(Module::Autocomplete, false);
@@ -3895,7 +3897,7 @@ fn snippet_keys_share_editor_focus_and_terminate_at_zero() {
     for mode in [VimMode::Normal, VimMode::Insert] {
         app.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "words");
         app.vim.mode = mode;
-        // Não é o segundo clique da volta anterior.
+        // It is not the second click of the previous turn.
         app.clicks = (f64::NEG_INFINITY, Pos2::ZERO, 0);
         run(&mut app, vec![]);
         let start = ctx.read_response(app.editor_id()).unwrap().rect.min + vec2(1., 6.);
@@ -4159,14 +4161,14 @@ fn chat_dock_focus_and_git_modal_lifecycle() {
     render(&mut app, vec![]);
     render(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(app.info.is_none());
-    // Apertar F10 ou F9 de novo fecha o que a primeira vez abriu, mesmo com a janela ou
-    // a conversa dona do teclado.
+    // Pressing F10 or F9 again closes what the first time opened, even with the window or
+    // the conversation owning the keyboard.
     let tap = |k| {
         let mut release = key(k, Modifiers::NONE);
         if let Event::Key { pressed, .. } = &mut release {
             *pressed = false;
         }
-        // Solta primeiro: as teclas de antes nunca foram soltas.
+        // Releases first: the keys from before were never released.
         vec![release.clone(), key(k, Modifiers::NONE), release]
     };
     render(&mut app, tap(Key::F10));
@@ -4601,8 +4603,8 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
                 .any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.text() == "main.pdf" && t.pos.y < canvas.top()))
         );
-        // Cada painel é uma camada translúcida: a mesa, a linha de estado e o editor
-        // deixam passar a mesma luz.
+        // Each panel is one translucent layer: the desk, the status line and the editor
+        // let the same light through.
         let mut heights = vec![canvas.top() + 10., canvas.center().y];
         if style == "tui" {
             heights.push(canvas.bottom() + 8.);
@@ -4616,7 +4618,8 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
             sample(&output, canvas.center()),
             sample(&output, app.editor_rect.center())
         );
-        // A linha de estado do PDF no terminal, e os controles em cima no resto.
+        // The status line of the PDF in the terminal, and the controls on top in the
+        // rest.
         let row = if style == "tui" {
             canvas.center_bottom() + vec2(0., 8.)
         } else {
@@ -4784,7 +4787,7 @@ fn swapped_tree_and_pdf_sides_invert_splitters_and_keep_problems_in_editor_colum
     };
     run(&mut app, vec![]);
     let pdf = ctx.read_response(PdfView::id()).unwrap().rect;
-    // O PDF à esquerda, o editor no meio e a árvore à direita.
+    // The PDF at the left, the editor in the middle and the tree at the right.
     assert!(pdf.right() <= app.editor_rect.left() + 1.0);
     assert!(app.editor_rect.right() < rect.right() - 180.0);
 
@@ -4851,6 +4854,17 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     assert!(written.starts_with("\\documentclass{article}\r\n\\usepackage{amssymb}\r\n"));
     assert!(written.contains("Ação $\\leqslant$\r\n"));
     assert_eq!(app.active().cursor, place(&app, "$\\leqslant$"));
+    let end = place(&app, "\\end{tabular}\r\n");
+    app.buffers[0].move_to(end, false);
+    app.insert(crate::ui::tools::Insertion {
+        text: "\\begin{table}\n\\end{table}".into(),
+        ..Default::default()
+    });
+    let written = app.active().rope().to_string();
+    assert!(written.ends_with("\\end{table}\r\n\\end{document}"));
+    app.buffers[0].undo();
+    let at = place(&app, "$\\leqslant$");
+    app.buffers[0].move_to(at, false);
     app.insert(symbol("\\geqslant ", "amssymb"));
     assert_eq!(
         app.active()
@@ -4873,7 +4887,7 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     );
     let saved = fs::read_to_string(folder.path().join("references.bib")).unwrap();
     assert_eq!(crate::bibtex::parse(&saved).len(), 2);
-    // A tabela em volta do cursor se abre na janela.
+    // The table around the cursor opens in the window.
     let at = place(&app, "{l}\r\n");
     app.buffers[0].move_to(at, false);
     app.open_tool(crate::editor::keymap::Tool::Table, &ctx);
@@ -4886,8 +4900,8 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     assert!(selected.starts_with("\\begin{tabular}") && selected.ends_with("\\end{tabular}"));
 }
 
-/// A página aparece no lugar do código ou ao lado dele, segue o que se digita e
-/// devolve o clique à linha certa.
+/// The page appears in the place of the code or beside it, follows what is typed and
+/// gives the click back to the right line.
 #[test]
 fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
     use crate::config::PageView;
@@ -4907,7 +4921,7 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
             draw(&ctx, &mut app, size, vec![]);
         }
         let shown = draw(&ctx, &mut app, size, vec![]);
-        // O código à esquerda continua código; a folha, à direita, não.
+        // The code at the left is still code; the sheet, at the right, is not.
         assert!(shown.contains("\\section{Maré}"), "{style}: {shown}");
         assert!(shown.lines().any(|line| line == "Maré"), "{style}: {shown}");
         let area = app.editor_rect;
@@ -4938,8 +4952,100 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
     }
 }
 
-/// O espelho do Zotero é refeito inteiro: nada novo se grava nele, mas o que
-/// ele tem se cita pela chave que ele deu.
+/// Another style brings other letters: the ones of the drawings kept from before are not
+/// where they were, and the strip showed any others.
+#[test]
+fn no_drawing_keeps_the_letters_of_another_style() {
+    use crate::config::PageView;
+    let text = "\\begin{tabular}{cc}\nAção & mar \\\\\nlua & sol\n\\end{tabular}\n\nFim é \\textbf{aqui}.\n";
+    for (is_fast, page_view) in [(false, PageView::Off), (true, PageView::Beside)] {
+        let (ctx, mut app) = bare_app(Config {
+            inline_preview: is_fast,
+            page_view,
+            live_preview_strip: true,
+            ..Default::default()
+        });
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(25, false);
+        let size = vec2(1300., 800.);
+        for style in ["blocks", "doll", "tui", "modern_gui"] {
+            for _ in 0..3 {
+                draw(&ctx, &mut app, size, vec![]);
+            }
+            let config = Config {
+                ui_style: style.into(),
+                ..app.config.clone()
+            };
+            app.set_config(config, &ctx);
+            draw(&ctx, &mut app, size, vec![]);
+            // The same when the image gets full, here with letters of every size.
+            let many: String = ('a'..='z').chain('A'..='Z').chain('À'..='ÿ').collect();
+            let filled = window::letters_filled;
+            for points in (20..).take_while(|_| filled(&ctx) <= 0.8) {
+                let font = FontId::proportional(points as f32);
+                ctx.fonts_mut(|f| f.layout_no_wrap(many.clone(), font, egui::Color32::WHITE));
+            }
+            app.letters_filled = filled(&ctx);
+            for _ in 0..2 {
+                draw(&ctx, &mut app, size, vec![]);
+                // The strip waits this long after the text changes.
+                std::thread::sleep(std::time::Duration::from_millis(110));
+            }
+            assert!(filled(&ctx) < 0.8);
+            let output = frame_output(&ctx, &mut app, size, vec![]);
+            let mut letters = 0;
+            for shape in &output.shapes {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    continue;
+                };
+                let fresh = ctx.fonts_mut(|f| f.layout_job((*text.galley.job).clone()));
+                for (row, new) in text.galley.rows.iter().zip(&fresh.rows) {
+                    for (glyph, new) in row.glyphs.iter().zip(&new.glyphs) {
+                        assert_eq!(
+                            glyph.uv_rect,
+                            new.uv_rect,
+                            "{style}: {}",
+                            text.galley.text()
+                        );
+                        letters += 1;
+                    }
+                }
+            }
+            assert!(letters > 100, "{style}: {letters}");
+            // In the text, and in the strip or on the page.
+            let has_moon = |shape: &&egui::epaint::ClippedShape| match &shape.shape {
+                egui::Shape::Text(text) => text.galley.text().contains("lua"),
+                _ => false,
+            };
+            assert!(output.shapes.iter().filter(has_moon).count() > 1, "{style}");
+        }
+    }
+}
+
+/// Where two halves do not fit, the text itself is drawn: it was left as code.
+#[test]
+fn a_narrow_window_draws_the_page_in_the_text() {
+    use crate::config::PageView;
+    let text = "Ação 🌊\n\n\\section{Maré}\n\nO \\textbf{mar}.\n";
+    for (width, page) in [(700., PageView::Off), (1200., PageView::Beside)] {
+        let (ctx, mut app) = bare_app(Config::default());
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(0, false);
+        app.action(Action::Sheet(PageView::Beside), &ctx);
+        let mut shown = String::new();
+        for _ in 0..4 {
+            shown = draw(&ctx, &mut app, vec2(width, 700.), vec![]);
+        }
+        assert_eq!(app.page_view(), page, "{width}");
+        let has_code = shown.contains("\\section{Maré}");
+        assert_eq!(has_code, page == PageView::Beside, "{width}: {shown}");
+    }
+}
+
+/// The mirror of Zotero is made again whole: nothing new is written to it, but what it
+/// has is cited by the key it gave.
 #[test]
 fn a_new_reference_never_goes_into_the_zotero_mirror() {
     let folder = tempfile::tempdir().unwrap();
@@ -4985,4 +5091,193 @@ fn bibtex_entry(key: &str, doi: &str) -> crate::bibtex::Entry {
         key.into(),
         vec![("title", key.into()), ("doi", doi.into())],
     )
+}
+
+/// Opens a project, waits for the background reading, and gives the application back.
+fn with_project(files: &[(&str, &str)]) -> (tempfile::TempDir, Context, Texterm) {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        fs::write(folder.path().join(name), text).unwrap();
+    }
+    let ctx = Context::default();
+    let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Texterm::new(&creation, plain(), Strings::default(), None, false);
+    app.open_folder(folder.path().to_owned(), false);
+    settle(&ctx, &mut app);
+    (folder, ctx, app)
+}
+
+/// Frames until the project was read for the text on the screen.
+fn settle(ctx: &Context, app: &mut Texterm) {
+    let mut frame = eframe::Frame::_new_kittest();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui, &mut frame))
+            .textures_delta
+            .clear();
+        let now = app.active().rope();
+        let read = app.tools.read_of.as_ref();
+        if read.is_some_and(|(rope, _)| rope.is_instance(now)) && !app.tools.is_reading() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the project was not read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui, &mut frame))
+        .textures_delta
+        .clear();
+}
+
+#[test]
+fn problems_between_files_follow_the_text_and_a_package_is_one_click() {
+    let (_folder, ctx, mut app) = with_project(&[
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\begin{document}\nção \\ref{não}\n\\toprule\n\\end{document}\n",
+        ),
+        ("refs.bib", ""),
+    ]);
+    let list = |app: &Texterm| -> Vec<_> {
+        let issues = app.issues.iter();
+        issues
+            .map(|d| (d.line, d.column, d.message.clone()))
+            .collect()
+    };
+    let undefined = "Undefined reference: não".to_owned();
+    let missing = "\\toprule requires the package booktabs".to_owned();
+    assert_eq!(
+        list(&app),
+        [(3, 10, undefined.clone()), (4, 1, missing.clone())]
+    );
+    // A new line above moves them at once, before the project is read again.
+    app.buffers[0].replace(0..0, "% 🙂\n");
+    app.issues_revision = Default::default();
+    app.collect_issues();
+    assert_eq!(list(&app), [(4, 10, undefined.clone()), (5, 1, missing)]);
+    app.require_package("booktabs");
+    settle(&ctx, &mut app);
+    assert_eq!(list(&app), [(5, 10, undefined)]);
+    assert!(
+        app.active()
+            .rope()
+            .to_string()
+            .contains("\\usepackage{booktabs}\n")
+    );
+}
+
+#[test]
+fn a_selection_becomes_a_file_and_the_outline_follows_it() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\section{Ação e \\emph{reação} 🙂}\nç ã\n\\end{document}\n";
+    let (folder, ctx, mut app) = with_project(&[("main.tex", text)]);
+    let titles = |app: &Texterm| -> Vec<_> {
+        let outline = app.tools.survey.outline.iter();
+        outline
+            .map(|h| {
+                (
+                    h.path.file_name().unwrap().to_owned(),
+                    h.line,
+                    h.title.clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        titles(&app)[1],
+        ("main.tex".into(), 3, "Ação e reação 🙂".into())
+    );
+    let start = app.active().rope().line_to_char(3);
+    let end = app.active().rope().line_to_char(5);
+    app.buffers[0].move_to(start, false);
+    app.buffers[0].move_to(end, true);
+    app.action(Action::Extract, &ctx);
+    assert_eq!(app.extraction.as_ref().unwrap().name, "acao-e-reacao.tex");
+    app.extraction.as_mut().unwrap().name = "../fora".into();
+    assert!(app.extract().is_err(), "outside of the project");
+    app.extraction.as_mut().unwrap().name = "partes/ação".into();
+    app.extract().unwrap();
+    let made = fs::read_to_string(folder.path().join("partes/ação.tex")).unwrap();
+    assert_eq!(made, "\\section{Ação e \\emph{reação} 🙂}\nç ã\n");
+    let main = app.active().rope().to_string();
+    assert!(
+        main.contains("\\section{A}\n\\input{partes/ação}\n\\end{document}"),
+        "{main}"
+    );
+    app.extraction = None;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        titles(&app)[1],
+        ("ação.tex".into(), 0, "Ação e reação 🙂".into())
+    );
+    app.buffers[0].undo();
+    assert_eq!(app.active().rope().to_string(), text);
+}
+
+/// What an import brings is opened, and the report says what did not cross.
+#[test]
+fn an_import_ends_with_a_report() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("ação.tex");
+    fs::write(&file, "Olá 🙂").unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    let (path, lost) = (file.clone(), r"Not converted: \foo (×2)".to_owned());
+    app.convert(&ctx, true, move || Ok((path, vec![lost])));
+    for _ in 0..200 {
+        draw(&ctx, &mut app, vec2(900., 600.), vec![]);
+        if app.notices.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let report = app.notices.take().unwrap();
+    assert!(report.contains("ação.tex is ready") && report.contains(r"\foo (×2)"));
+    assert_eq!(app.active().path.as_ref(), Some(&file));
+    app.convert(&ctx, true, || {
+        Err("texterm does not know this format.".into())
+    });
+    while app.conversion.is_some() {
+        draw(&ctx, &mut app, vec2(900., 600.), vec![]);
+    }
+    assert!(app.notices.unwrap().contains("does not know"));
+}
+
+/// A drawing goes to a file, the other program saves it, and the document follows.
+#[test]
+fn a_drawing_comes_back_from_another_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let main = folder.path().join("main.tex");
+    let text = "Ação 🙂\r\n\\begin{tikzpicture}\r\n\\draw (0,0);\r\n\\end{tikzpicture}\r\nfim\r\n";
+    fs::write(&main, text).unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    assert!(app.open_project_file(main));
+    app.draw_outside(&ctx);
+    assert!(app.notices.take().unwrap().contains("Place the cursor"));
+    app.buffers[0].move_to(40, false);
+    app.draw_outside(&ctx);
+    let file = app.drawing.as_ref().unwrap().file();
+    let sent = fs::read_to_string(&file).unwrap();
+    assert!(sent.starts_with("\\begin{tikzpicture}"));
+    let follow = |app: &mut Texterm, text: &str| {
+        fs::write(&file, text).unwrap();
+        for _ in 0..100 {
+            app.follow_drawing();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.active().rope().to_string()
+    };
+    let saved = "\\begin{tikzpicture}\n\\draw (1,1);\n\\end{tikzpicture}\n\n";
+    let expected = text.replace("(0,0)", "(1,1)");
+    assert_eq!(follow(&mut app, saved), expected);
+    assert_eq!(
+        follow(&mut app, ""),
+        expected,
+        "an empty file is not a drawing"
+    );
+    // The document changes too: it wins, and the person is told.
+    app.buffers[0].replace(40..41, "X");
+    let mine = app.active().rope().to_string();
+    assert_eq!(follow(&mut app, &saved.replace("(1,1)", "(2,2)")), mine);
+    assert!(app.notices.unwrap().contains("did not enter") && app.drawing.is_none());
 }

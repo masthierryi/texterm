@@ -1,10 +1,10 @@
-//! Insere um snippet e acompanha as paradas dele.
+//! Inserts a snippet and follows its stops.
 //!
-//! Ideia central: as paradas são trechos do documento que andam com as edições; as que
-//! têm o mesmo número são espelhos, e escrever em uma escreve nas outras. Um snippet
-//! dentro de outro empilha. Tudo entra na mesma transação de quem digitou: um só
-//! desfazer tira tudo. Entra: a letra que completou o gatilho. Sai: o texto e o cursor
-//! na primeira parada.
+//! The idea: the stops are stretches of the document that move with the edits; the ones
+//! with the same number are mirrors, and writing in one writes in the others. A snippet
+//! inside another stacks. Everything enters the same transaction of who typed: a single
+//! undo removes all. In: the letter that completed the trigger. Out: the text and the
+//! cursor at the first stop.
 use crate::{
     config::Config,
     editor::{buffer::DocumentBuffer, clipboard_image},
@@ -27,8 +27,8 @@ use crate::{
 };
 use ropey::Rope;
 
-// As ocorrências ficam na ordem do documento, também quando campos vazios vizinhos
-// estão na mesma posição. A navegação usa o número.
+// The occurrences stay in the order of the document, also when neighboring empty fields
+// are at the same position. Navigation uses the number.
 struct Frame {
     image_label: bool,
     fields: Vec<(u32, Range<usize>)>,
@@ -86,7 +86,7 @@ impl Frame {
             if b.rope().slice(mirror.clone()) != value.as_str() {
                 let saved = (b.cursor, b.selection);
                 let change = value.chars().count() as isize - mirror.len() as isize;
-                // Junta-se à transação de desfazer da edição que o causou.
+                // Joins the undo transaction of the edit that caused it.
                 b.edit(mirror, value);
                 (b.cursor, b.selection) = saved;
                 self.resize(i, change);
@@ -122,8 +122,8 @@ impl Tabstops {
             .flat_map(|frame| frame.fields.iter().map(|(_, range)| range))
     }
 
-    /// Resolve cada ocorrência na mesma ordem de ranges(), com os espelhos e os níveis
-    /// de cima. Um espelho nunca toma o lugar de um campo principal apagado.
+    /// Resolves each occurrence in the same order as ranges(), with the mirrors and the
+    /// levels above. A mirror never takes the place of a deleted main field.
     pub fn rebase(
         &mut self,
         length: usize,
@@ -144,7 +144,7 @@ impl Tabstops {
                 }
             });
             let Some(active) = indices[frame.order[frame.current]] else {
-                // O campo ativo sumiu. Quem chama descarta esta sessão.
+                // The active field is gone. Who calls discards this session.
                 return false;
             };
             frame.order = frame.order.iter().filter_map(|&i| indices[i]).collect();
@@ -188,8 +188,8 @@ impl Tabstops {
         }
     }
     pub fn sync(&mut self, b: &mut DocumentBuffer) -> bool {
-        // Os espelhos de cima vêm depois do filho, e as edições deles nunca o deslocam.
-        // Cada nível mede só o que muda dentro do seu campo ativo.
+        // The mirrors above come after the child, and their edits never move it. Each
+        // level measures only what changes inside its active field.
         for i in (0..self.frames.len()).rev() {
             if !self.frames[i].sync(b) {
                 return false;
@@ -291,7 +291,7 @@ pub(super) fn expand(
         return None;
     }
     let prefix = b.rope().slice(first..selected.start).to_string();
-    // O Markdown só tem LaTeX na matemática, e o Typst não tem.
+    // Markdown only has LaTeX in mathematics, and Typst does not have it.
     let around = (format != Format::Latex).then(|| place(b, selected.start));
     if matches!(around, Some(Place::Code | Place::Comment)) {
         return None;
@@ -312,11 +312,11 @@ pub(super) fn expand(
     let (start, expansion) = if let Some(found) = balanced {
         found
     } else {
-        // `\al` é o começo de `\alpha`, e não de um snippet chamado `al`.
+        // `\al` is the beginning of `\alpha`, and not of a snippet called `al`.
         let before_name = prefix.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         let is_command = before_name.len() < prefix.len() && before_name.ends_with('\\');
         let name = first + before_name.chars().count();
-        // Prefere o gatilho mais longo, e depois o que foi escrito primeiro.
+        // Prefers the longest trigger, and then the one written first.
         let (start, def, groups) = defs
             .iter()
             .filter(|d| !auto || d.automatic)
@@ -358,7 +358,7 @@ pub(super) fn expand(
     Some(session)
 }
 
-// Chamado exatamente uma vez por caractere digitado, nunca sobre texto gerado.
+// Called exactly once for each typed character, never over generated text.
 pub(super) fn after_input(
     defs: &[Definition],
     b: &mut DocumentBuffer,
@@ -381,7 +381,7 @@ pub(super) fn after_input(
                 return;
             }
             if !child.finished() {
-                // Os espelhos de cima podem crescer enquanto o filho é instalado.
+                // The mirrors above may grow while the child is installed.
                 child.frames[0].length = b.len();
                 parent.frames.extend(child.frames);
             }
@@ -391,7 +391,7 @@ pub(super) fn after_input(
     }
 }
 
-// O caminho vem antes das paradas comuns, porque sair dele grava um arquivo.
+// The path comes before the common stops, because leaving it writes a file.
 pub struct Figure {
     original: DocumentBuffer,
     root: PathBuf,
@@ -425,7 +425,7 @@ impl Figure {
         let code = crate::editor::pieces::figure(b.format(), &name, c, s);
         let start = b.selected().start;
         let moved = |range: Range<usize>| {
-            // Uma linha pode terminar com dois caracteres.
+            // A line may end with two characters.
             let before = code.text.chars().take(range.start);
             let lines = before.filter(|c| *c == '\n').count() * (b.newline().len() - 1);
             range.start + start + lines..range.end + start + lines
@@ -646,9 +646,9 @@ mod tests {
         assert_eq!(b.rope().slice(b.selected()), "x^2");
         assert!(stops.advance(&mut b));
         assert_eq!(b.rope().slice(b.selected()), "β");
-        assert!(stops.advance(&mut b)); // Sai da fração.
+        assert!(stops.advance(&mut b)); // Leaves the fraction.
         assert_eq!(b.rope().char(b.cursor), '$');
-        assert!(stops.advance(&mut b)); // Sai da fórmula.
+        assert!(stops.advance(&mut b)); // Leaves the formula.
         assert_eq!(b.rope().char(b.cursor), ']');
         assert!(stops.advance(&mut b));
         type_in(&store, &mut b, &mut session, "δ");

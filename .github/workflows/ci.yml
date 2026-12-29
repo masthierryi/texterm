@@ -1,4 +1,4 @@
-# O que precisa estar verde antes de um commit entrar.
+# What has to be green before a commit goes in.
 name: CI
 
 on: [push, pull_request]
@@ -11,13 +11,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
+    # The Mac shows what fails there without a red mark: it is the newest of the three.
+    continue-on-error: ${{ matrix.os == 'macos-26' }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -26,8 +28,13 @@ jobs:
         if: runner.os == 'Linux'
         run: packaging/linux/libraries.sh
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      # A newer Rust brings new lints: they show up here without stopping the tests.
+      - run: cargo clippy --locked --workspace --all-targets
+      # One at a time: the tests of the interface share the active style and the modules.
+      - run: cargo test --locked --workspace -- --test-threads=1
+      - name: A key in the vault of the system
+        if: runner.os != 'Linux'
+        run: cargo test --locked -p texterm-services system_vault -- --ignored
       - run: cargo build --release --locked
       - name: The program without a screen
         timeout-minutes: 5
@@ -38,11 +45,11 @@ jobs:
           ./target/release/texterm --bench examples/thesis_benchmark/main.tex
           if ./target/release/texterm --nothing; then exit 1; fi
 
-  # Com TeX, Typst, Pandoc e PDFium de verdade, e a janela em uma tela virtual.
+  # With real TeX, Typst, Pandoc and PDFium, and the window in a virtual screen.
   programs:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: packaging/linux/libraries.sh
@@ -59,7 +66,19 @@ jobs:
         run: |
           cargo test --locked --workspace --no-fail-fast -- --ignored \
             --skip speed --skip dictionaries --skip every_engine --skip readme \
-            --skip the_monkey --skip with_broken_settings
+            --skip the_monkey --skip with_broken_settings \
+            --skip a_relay_is_enough --skip system_vault --skip real_documents
+      - name: A letter fits in a frame
+        env:
+          LETTER_LIMIT_MS: 16
+        run: cargo test --release --locked frame_speed -- --ignored --nocapture
+      - name: No network, memory, size
+        env:
+          TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
+        run: |
+          sudo apt-get install -y --no-install-recommends strace python3-pil
+          cargo build --release --locked
+          bench/guard.py target/release/texterm examples/thesis_benchmark
       - name: Five minutes open
         env:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
@@ -73,10 +92,11 @@ jobs:
   dependencies:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: EmbarkStudios/cargo-deny-action@v2
       - run: cargo fetch --locked
       - run: python3 tools/notices.py --check
       - run: python3 tools/loc.py --check
+      - run: python3 tools/gallery.py --check
       - run: shellcheck packaging/*.sh packaging/linux/*.sh

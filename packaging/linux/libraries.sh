@@ -1,5 +1,5 @@
 #!/bin/sh
-# As bibliotecas do sistema com que o texterm se compila no Debian e no Ubuntu.
+# The system libraries texterm is compiled with on Debian and Ubuntu.
 set -eu
 sudo apt-get update
 sudo apt-get install -y pkg-config libgtk-3-dev libgl1-mesa-dev \

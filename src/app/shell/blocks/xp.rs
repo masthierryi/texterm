@@ -1,6 +1,9 @@
-//! Conta as linhas do documento principal e dos arquivos locais que ele inclui.
-//! Uma tarefa percorre as inclusões sem bloquear a interface. Os buffers abertos
-//! prevalecem sobre o disco e cada caminho canônico contribui só uma vez.
+//! The experience of Blocks: how many lines the main document has, with the files of the
+//! project that it includes.
+//!
+//! The idea: another thread follows the inclusions, at most every two seconds. An open file
+//! counts as it is in the editor, and each file counts once. In: the main document and the
+//! folder of the project. Out: a number.
 use crate::{format::Format, latex, project};
 use ropey::Rope;
 use std::{

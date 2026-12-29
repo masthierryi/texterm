@@ -10,4 +10,4 @@ labels: enhancement
 
 **What would help**
 
-<!-- ROADMAP.md says what is planned, and docs/escopo.md what is out and why. -->
+<!-- ROADMAP.md says what is planned, and docs/en/scope.md what is out and why. -->

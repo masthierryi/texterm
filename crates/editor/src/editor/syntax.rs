@@ -1,22 +1,23 @@
-//! O que muda de um formato para outro ao editar.
+//! What changes from one format to another when editing.
 //!
-//! Ideia central: onde estão a matemática e o código, quais são as marcas de negrito,
-//! como continua uma lista: perguntas com uma resposta por formato, todas aqui, para
-//! que o resto do editor não pergunte em que linguagem está. Entra: o texto e uma
-//! posição. Sai: o lugar, as marcas ou as cores.
+//! The idea: where the mathematics and the code are, which are the marks of bold, how a
+//! list continues: questions with one answer for each format, all here, so that the rest
+//! of the editor does not ask which language it is in. In: the text and a position. Out:
+//! the place, the marks or the colors.
 use super::buffer::{BufferKind, DocumentBuffer};
 use crate::format::Format;
 use regex::Regex;
 use ropey::Rope;
 use std::{ops::Range, sync::LazyLock};
 
-/// Que tabela de cores uma linha usa.
+/// Which color table a line uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Syntax {
     Latex,
+    Bibtex,
     Typst,
     Markdown,
-    /// Dentro de um bloco de código, ou do cabeçalho de um arquivo Markdown.
+    /// Inside a code block, or the header of a Markdown file.
     Code,
     Plain,
     Settings,
@@ -25,6 +26,7 @@ impl DocumentBuffer {
     pub fn syntax(&self) -> Syntax {
         match self.kind {
             BufferKind::Document => match self.format() {
+                Format::Latex if self.is_bibliography() => Syntax::Bibtex,
                 Format::Latex => Syntax::Latex,
                 Format::Typst => Syntax::Typst,
                 Format::Markdown => Syntax::Markdown,
@@ -35,7 +37,7 @@ impl DocumentBuffer {
     }
 }
 
-/// As linhas entre marcas ```, com elas, e um cabeçalho YAML.
+/// The lines between ``` marks, with them, and a YAML header.
 pub fn code_lines(rope: &Rope, format: Format) -> Vec<Range<usize>> {
     crate::format::code_lines(rope.lines().map(Into::into), format)
 }
@@ -48,8 +50,8 @@ pub enum Place {
     Comment,
 }
 
-/// Em que lugar está uma posição. O LaTeX lê tudo o que vem antes dela; os outros, o
-/// parágrafo.
+/// What kind of place a position is in. LaTeX reads everything that comes before it; the
+/// others, the paragraph.
 pub fn place(b: &DocumentBuffer, at: usize) -> Place {
     let format = b.format();
     let is = |expression| crate::snippets::context::eval_context(expression, b.rope(), at);
@@ -111,7 +113,7 @@ pub fn place(b: &DocumentBuffer, at: usize) -> Place {
     }
 }
 
-/// O que vai em volta do texto. Só o LaTeX fecha com uma chave.
+/// What goes around the text. Only LaTeX closes with a brace.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Bold,
@@ -139,8 +141,8 @@ pub fn marks(format: Format, style: Style, is_math: bool) -> Option<(&'static st
     })
 }
 
-/// O par de marcas iguais (`**`, `_`) em volta de um trecho do parágrafo, em
-/// caracteres: com as marcas e sem elas.
+/// The pair of equal marks (`**`, `_`) around a stretch of the paragraph, in characters:
+/// with the marks and without them.
 pub fn between(
     b: &DocumentBuffer,
     range: &Range<usize>,
@@ -154,7 +156,7 @@ pub fn between(
     let mut at = 0;
     while at < text.len() {
         let run = text[at..].iter().take_while(|c| **c == sign).count();
-        // `*` não é uma das duas de `**`, e `***` tem as duas.
+        // `*` is not one of the two of `**`, and `***` has both.
         let is_mark = run == mark.len() || run == 3 && mark.len() < 3;
         if is_mark && (at == 0 || text[at - 1] != '\\') {
             match open.take() {
@@ -174,8 +176,8 @@ pub fn between(
     None
 }
 
-/// O próximo item de uma lista ou citação: o que o Enter escreve, ou `None` quando a
-/// linha não é uma. Um item sem texto termina a lista: `Some("")`.
+/// The next item of a list or quote: what Enter writes, or `None` when the line is not
+/// one. An item without text ends the list: `Some("")`.
 pub fn next_item(line: &str, format: Format) -> Option<String> {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -188,7 +190,7 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
     let (indent, quote, sign, number) = (part(1), part(2), part(3), part(4));
     let is_sign = match format {
         Format::Markdown => !sign.is_empty() && !part(6).is_empty(),
-        // No Typst, `*` começa o negrito.
+        // In Typst, `*` starts bold.
         Format::Typst => matches!(sign, "-" | "+") && !part(6).is_empty(),
         _ => return None,
     };
@@ -209,8 +211,8 @@ pub fn next_item(line: &str, format: Format) -> Option<String> {
     Some(format!("{indent}{quote}{mark}{space}{task}"))
 }
 
-/// As partes que não são texto corrido: código, matemática, nomes e endereços. Em
-/// caracteres e em ordem, para o corretor.
+/// The parts that are not running text: code, mathematics, names and addresses. In
+/// characters and in order, for the spell checker.
 pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
     if format == Format::Typst {
         return typst_code(chars);
@@ -238,11 +240,11 @@ pub fn not_prose(chars: &[char], format: Format) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// O código do Typst vai do `#` ao fim da chamada ou da linha. O que está entre `[` e
-/// `]` volta a ser texto.
+/// The code of Typst goes from `#` to the end of the call or of the line. What is between
+/// `[` and `]` is text again.
 fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
     let mut is_code = vec![false; chars.len()];
-    // O que fecha cada parte aberta: `]` tem texto dentro; as outras, código.
+    // What closes each open part: `]` has text inside; the others, code.
     let mut open: Vec<char> = Vec::new();
     let word = |from: usize| -> usize {
         let part = |c: &&char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
@@ -251,7 +253,7 @@ fn typst_code(chars: &[char]) -> Vec<Range<usize>> {
             .take_while(part)
             .count()
     };
-    // Como uma palavra, mas `eq:first` é uma só.
+    // Like a word, but `eq:first` is only one.
     let label = |from: usize| -> usize {
         let mut end = from + word(from);
         while end > from && chars.get(end) == Some(&':') && word(end + 1) > 0 {

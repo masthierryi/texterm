@@ -1,12 +1,12 @@
-//! O programa pela linha de comando.
+//! The program through the command line.
 //!
-//! Ideia central: uma tabela. Cada comando é um nome, o que ele recebe, uma
-//! frase de ajuda e a função que o faz; `--help` é a tabela impressa, então a
-//! ajuda não tem como ficar para trás. Um caminho abre a janela com ele; o que
-//! começa com `-` e não está na tabela é um erro, e não uma janela vazia.
+//! The idea: a table. Each command is a name, what it receives, a sentence of help and
+//! the function that does it; `--help` is the printed table, so the help has no way of
+//! falling behind. A path opens the window with it; what starts with `-` and is not in
+//! the table is an error, and not an empty window.
 //!
-//! Entra: os argumentos. Sai: o caminho a abrir, ou o fim do programa com 0
-//! (feito), 1 (falhou) ou 2 (comando errado).
+//! In: the arguments. Out: the path to open, or the end of the program with 0 (done), 1
+//! (failed) or 2 (wrong command).
 use crate::*;
 use std::{ffi::OsString, path::PathBuf, process::exit};
 
@@ -64,7 +64,7 @@ const COMMANDS: &[Command] = &[
     },
 ];
 
-/// Faz o comando e termina, ou devolve o arquivo ou a pasta a abrir.
+/// Does the command and ends, or gives back the file or folder to open.
 pub fn read(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     let first = args.next()?;
     let name = match first.to_str() {
@@ -74,7 +74,7 @@ pub fn read(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     };
     let command = COMMANDS.iter().find(|command| command.name == name);
     if command.is_none() && !name.starts_with('-') {
-        // `texterm tese.tex`, ou "Abrir com" em um gerenciador de arquivos.
+        // `texterm thesis.tex`, or "Open with" in a file manager.
         let path = std::path::absolute(&first).ok();
         return path.filter(|path| path.exists());
     }
@@ -99,7 +99,8 @@ fn help() -> String {
     text.trim_end().to_owned()
 }
 
-/// O programa de janela do Windows nasce sem terminal; toma o de quem o chamou.
+/// The windowed program of Windows is born without a terminal; it takes the one of who
+/// called it.
 fn attach_console() {
     #[cfg(all(windows, not(debug_assertions)))]
     {

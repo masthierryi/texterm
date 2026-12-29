@@ -1,9 +1,9 @@
-//! Os projetos abertos por último, do mais novo para o mais antigo.
+//! The projects opened last, from the newest to the oldest.
 //!
-//! Um arquivo de texto (`recent.toml`, na pasta de dados desta máquina) com o
-//! caminho e o instante de cada um. Não vai para o Git nem para outro
-//! computador: a lista diz respeito a esta máquina. Abrir um projeto chama
-//! `add`; a tela inicial lê com `load` e tira com `remove`.
+//! A text file (`recent.toml`, in the data folder of this machine) with the path and the
+//! moment of each. It goes neither to Git nor to another computer: the list is about this
+//! machine. Opening a project calls `add`; the first screen reads with `load` and removes
+//! with `remove`.
 use crate::files::{folders::local_dir, write_data_file};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,13 +12,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Quantos a lista guarda. Além disso a pessoa procura pela pasta.
+/// How many the list keeps. Beyond that, people look for the folder.
 const MOST: usize = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recent {
     pub path: PathBuf,
-    /// Segundos desde 1970.
+    /// Seconds since 1970.
     pub opened: u64,
 }
 
@@ -32,7 +32,7 @@ fn file() -> PathBuf {
     local_dir().join("recent.toml")
 }
 
-/// Um arquivo ausente ou estragado é uma lista vazia: nada se perde com isso.
+/// A missing or damaged file is an empty list: nothing is lost with it.
 pub fn load() -> Vec<Recent> {
     read(&file())
 }

@@ -1,11 +1,11 @@
-//! Tira erros e avisos do registro do TeX.
+//! Takes errors and warnings out of the TeX log.
 //!
-//! O registro foi feito para um terminal de 79 colunas: quebra nomes ao meio e diz em
-//! que arquivo está abrindo parênteses. Ideia central: ler uma vez, da esquerda para a
-//! direita, com a pilha dos arquivos abertos; cada mensagem conhecida vira um texto
-//! claro e aponta o comando que o TeX recusou, e não o começo da linha.
+//! The log was made for a terminal of 79 columns: it breaks names in the middle and says
+//! which file it is in by opening parentheses. The idea: to read once, from left to
+//! right, with the stack of the open files; each known message becomes a clear text and
+//! points to the command TeX refused, and not to the beginning of the line.
 //!
-//! Entra: o registro, inteiro ou aos pedaços enquanto o TeX roda. Sai: `Diagnostic`.
+//! In: the log, whole or in pieces while TeX runs. Out: `Diagnostic`.
 use crate::editor::linter::Diagnostic;
 use regex::Regex;
 use std::{
@@ -34,8 +34,8 @@ fn resolve(main: &Path, root: Option<&Path>, name: &str) -> PathBuf {
     local
 }
 
-/// O TeX escreve `l.12 texto lido` até onde parou: o último comando ou palavra
-/// é o que ele não entendeu. Marca esse pedaço em vez do começo da linha.
+/// TeX writes `l.12 text read` up to where it stopped: the last command or word is what
+/// it did not understand. Marks that piece instead of the beginning of the line.
 fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
     let start = match read.rfind('\\') {
         Some(at) if read[at + 1..].chars().all(char::is_alphanumeric) => at,
@@ -48,7 +48,7 @@ fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
     if problem.message.starts_with("Undefined control sequence") && token.starts_with('\\') {
         problem.message = format!("Undefined control sequence: {token}");
     }
-    // O começo de uma linha comprida vira "...": o resto se acha no arquivo.
+    // The beginning of a long line becomes "...": the rest is found in the file.
     let before = match read.strip_prefix("...") {
         None => Some(read[..start].chars().count()),
         Some(tail) => problem.path.as_ref().and_then(|path| {
@@ -73,7 +73,7 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
         Regex::new(r"^(?:\([\w.-]+\)\s+|on (?:input )?line |(?:input )?line \d|(?:on page )?\d+ )")
             .unwrap()
     });
-    // O TeX quebra os caminhos em max_print_line, que costuma ser 79 bytes.
+    // TeX breaks the paths at max_print_line, which is usually 79 bytes.
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
         let mut joined = std::borrow::Cow::Borrowed(raw);
@@ -184,6 +184,7 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
             warning,
             compiler: true,
             length: 1,
+            package: None,
         });
     }
     result
@@ -248,16 +249,16 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-/// Os diagnósticos do disco são refeitos fora da tela. Um documento aberto sempre vale
-/// mais, inclusive uma edição não salva que tira o último erro de um arquivo.
+/// The diagnostics of the disk are made again off the screen. An open document always
+/// counts more, including an unsaved edit that removes the last error of a file.
 #[derive(Default)]
 pub struct Live {
     folder: Option<PathBuf>,
-    /// Só para pastas fora do projeto aberto, que tem a sua própria.
+    /// Only for folders outside the open project, which has its own.
     watch: Option<FileWatch>,
-    /// Algum arquivo do disco mudou desde a última leitura.
+    /// Some file on the disk changed since the last reading.
     stale: bool,
-    /// Cresce sempre que os problemas podem ter mudado.
+    /// Grows whenever the problems may have changed.
     pub revision: u64,
     active: usize,
     open_paths: Vec<Option<PathBuf>>,
@@ -273,7 +274,7 @@ fn syntax(buffer: &DocumentBuffer, strings: &Strings) -> Vec<Diagnostic> {
 }
 
 impl Live {
-    /// Lê de novo os arquivos do projeto, depois que algo de fora os mudou.
+    /// Reads the files of the project again, after something from outside changed them.
     pub fn rescan(&mut self) {
         self.stale = true;
     }
@@ -324,7 +325,7 @@ impl Live {
                     self.revision += 1;
                     self.pending = None;
                 }
-                // A leitura morreu. Deixa a próxima mudança começar outra.
+                // The reading died. Lets the next change start another.
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -373,7 +374,7 @@ impl Live {
         }
     }
 
-    /// Os problemas de todos os arquivos do projeto, menos o ativo.
+    /// The problems of all the files of the project, except the active one.
     pub fn issues(&self) -> impl Iterator<Item = &Diagnostic> {
         let active = self.open_paths.get(self.active).and_then(Option::as_ref);
         let open = self

@@ -1,8 +1,8 @@
-//! A base de tudo: arquivos, configurações, textos, temas e as regras dos formatos.
+//! The base of everything: files, settings, texts, themes and the rules of the formats.
 //!
-//! É o primeiro dos crates (core, editor, services, interface e o programa), e não
-//! conhece nenhum dos outros. Nada aqui desenha nem espera a rede. Quem lê o projeto
-//! do começo começa por `format`, `project` e `config`.
+//! It is the first of the crates (core, editor, services, interface and the program), and
+//! knows none of the others. Nothing here draws or waits for the network. Who reads the
+//! project from the start begins with `format`, `project` and `config`.
 pub mod bibtex;
 pub mod calendar;
 pub mod config;
@@ -24,6 +24,8 @@ pub mod project;
 pub mod recent;
 pub mod recipes;
 pub mod sounds;
+pub mod suggestions;
+pub mod survey;
 pub mod symbols;
 pub mod tex_paths;
 pub mod theme;

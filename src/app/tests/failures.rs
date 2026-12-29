@@ -1,12 +1,12 @@
-//! O que dá errado fora do programa: arquivos estragados, disco cheio, coisas que faltam.
+//! What goes wrong outside the program: damaged files, a full disk, missing things.
 //!
-//! Ideia central: cada caso é montado de verdade, com bytes de verdade, e a exigência é
-//! sempre a mesma: a janela abre, diz o que houve e não estraga o que restou. O que
-//! mexe nas configurações roda em um processo próprio, porque elas são do programa.
+//! The idea: each case is set up for real, with real bytes, and the demand is always the
+//! same: the window opens, says what happened and does not damage what is left. What
+//! touches the settings runs in a process of its own, because they belong to the program.
 use super::*;
 use std::io::Write;
 
-/// Lixo que não é UTF-8, TOML partido, um arquivo vazio e um de tipo trocado.
+/// Garbage that is not UTF-8, broken TOML, an empty file and one of the wrong type.
 const GARBAGE: [&[u8]; 4] = [
     b"\xff\xfe\x00 nada \x80\x81",
     b"schema_version = \n[[[",
@@ -32,7 +32,6 @@ fn with_broken_settings() {
             "snippets.toml",
             "dictionary.toml",
             "themes.toml",
-            "secrets.toml",
             "styles/modern.toml",
         ];
         for name in names {
@@ -49,7 +48,8 @@ fn with_broken_settings() {
         app.notices = None;
         app.action(Action::Settings, &ctx);
         draw(&ctx, &mut app, vec2(1200., 800.), vec![]);
-        // Um arquivo com erro é de quem o escreveu: não se troca por um de fábrica.
+        // A file with an error belongs to who wrote it: it is not replaced by a factory
+        // one.
         if garbage.starts_with(b"schema_version = \n") {
             assert_eq!(fs::read(folder.join("config.toml")).unwrap(), garbage);
         }
@@ -70,8 +70,8 @@ fn a_full_disk_leaves_the_old_file() {
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 
-/// Com a PDFium presente, um PDF estragado; sem ela, a falta dela. Nos dois casos, uma
-/// frase no lugar da página.
+/// With PDFium present, a damaged PDF; without it, its absence. In both cases, a sentence
+/// in the place of the page.
 #[test]
 fn a_broken_pdf_is_a_message_and_not_a_crash() {
     let folder = tempfile::tempdir().unwrap();

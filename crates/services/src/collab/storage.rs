@@ -1,13 +1,13 @@
-//! O que uma sessão guarda entre uma abertura e outra: a identidade de cada
-//! arquivo, os comentários e as revisões, em um SQLite (`session.db`).
+//! What a session keeps between one opening and another: the identity of each file, the
+//! comments and the revisions, in a SQLite (`session.db`).
 //!
-//! O jeito anterior era um JSON escrito inteiro a cada mudança, com os bytes
-//! das revisões em decimal. Ideia central: uma linha para cada arquivo, e só a
-//! linha que mudou é escrita, numa transação. Com 40 arquivos revisados, uma
-//! revisão nova custava 27 ms (8,4 MB escritos) e custa 3 ms (`storage_speed`).
+//! The previous way was a JSON written whole on each change, with the bytes of the
+//! revisions in decimal. The idea: one line for each file, and only the line that changed
+//! is written, in a transaction. With 40 reviewed files, a new revision cost 27 ms (8.4
+//! MB written) and costs 3 ms (`storage_speed`).
 //!
-//! Os PDFs ficam fora, em arquivos com o nome do próprio hash. Senhas, convites
-//! e a conversa da sessão nunca são gravados. O banco só abre com uma sessão.
+//! The PDFs stay outside, in files named by their own hash. Passwords, invites and the
+//! conversation of the session are never written. The database only opens with a session.
 use super::{
     boundary::{self, Boundary},
     sync::Shared,
@@ -37,7 +37,7 @@ pub struct Metadata {
     pub main_id: Option<String>,
     pub files: BTreeMap<String, PathBuf>,
     pub comments: Vec<Comment>,
-    // Uma atualização completa do Yrs mantém as identidades que o StickyIndex cita.
+    // A complete update of Yrs keeps the identities StickyIndex cites.
     #[serde(default)]
     pub reviews: BTreeMap<String, Vec<u8>>,
 }
@@ -55,7 +55,7 @@ impl Metadata {
         for (id, path) in &self.files {
             if id.is_empty()
                 || id.len() > 128
-                || !boundary::allowed(&boundary::portable(path)?, true)
+                || !boundary::allowed(&boundary::portable(path)?)
                 || !paths.insert(boundary::key(path)?)
             {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -72,7 +72,8 @@ impl Metadata {
     }
 }
 
-/// Todo estado do projeto que muda está atrás da mesma trava que ordena os comandos.
+/// Every state of the project that changes is behind the same lock that orders the
+/// commands.
 pub struct Project {
     pub id: String,
     pub isolated: bool,
@@ -85,15 +86,14 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn open(root: &Path, data: &Path, rc: bool, initialize: bool) -> io::Result<Self> {
-        Self::open_at(root, root, data, rc, initialize)
+    pub fn open(root: &Path, data: &Path, initialize: bool) -> io::Result<Self> {
+        Self::open_at(root, root, data, initialize)
     }
 
     pub fn open_at(
         original: &Path,
         root: &Path,
         data: &Path,
-        rc: bool,
         initialize: bool,
     ) -> io::Result<Self> {
         let original = crate::files::writer_lock::canonical_project(original)?;
@@ -110,24 +110,19 @@ impl Project {
             ));
         }
         meta.project_id = Some(id.clone());
-        let boundary = Boundary::with_workspace(root, &store.folder, rc, isolated);
+        let boundary = Boundary::with_workspace(root, &store.folder, isolated);
         let previous = meta.files.clone();
         meta.initialized |= initialize;
 
-        // Uma migração é uma lista dos arquivos de agora, nunca a repetição do
-        // histórico local. Casa primeiro os caminhos iguais. Conteúdo igual, sozinho,
-        // nunca diz que é o mesmo arquivo.
-        let dormant = |path: &Path| {
-            !rc && path.file_name().is_some_and(|n| {
-                n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
-            })
-        };
+        // A migration is a list of the files of now, never the repetition of the local
+        // history. Matches the equal paths first. Equal content, alone, never says it is
+        // the same file.
         if meta.initialized {
             let mut known = HashMap::new();
             for (id, relative) in &meta.files {
                 known.insert(boundary::portable(relative)?, id.clone());
             }
-            meta.files.retain(|_, path| dormant(path));
+            meta.files.clear();
             for relative in boundary.scan()? {
                 let name = boundary::portable(&relative)?;
                 let file_id = known
@@ -140,7 +135,7 @@ impl Project {
         let mut sizes = HashMap::new();
         let mut total = 0;
         for (key, relative) in &meta.files {
-            if !boundary::allowed(&boundary::portable(relative)?, rc) {
+            if !boundary::allowed(&boundary::portable(relative)?) {
                 continue;
             }
             let checked = if meta.initialized {
@@ -157,8 +152,7 @@ impl Project {
             sizes.insert(key.clone(), bytes.len() as u64);
             files.insert(key.clone(), bytes);
         }
-        meta.files
-            .retain(|k, path| files.contains_key(k) || dormant(path));
+        meta.files.retain(|key, _| files.contains_key(key));
         if !meta
             .main_id
             .as_ref()
@@ -242,8 +236,8 @@ fn project_id(root: &Path) -> io::Result<String> {
     ))
 }
 
-/// Só é chamada com a trava exclusiva do projeto original. Os comentários ficam em
-/// Metadata; os pacotes são os únicos objetos à parte deste formato.
+/// It is only called with the exclusive lock of the original project. The comments stay
+/// in Metadata; the packages are the only objects apart in this format.
 pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     use crate::files::paths::confined_path;
     if let Some(dir) = explicit {
@@ -272,7 +266,7 @@ pub fn data_dir(original: &Path, explicit: Option<PathBuf>) -> io::Result<PathBu
     }
     let stage = tempfile::tempdir_in(&base)?;
     {
-        // Fechado antes de a pasta mudar de nome: o Windows não move um arquivo aberto.
+        // Closed before the folder changes its name: Windows does not move an open file.
         let (store, _) = Storage::open(stage.path())?;
         store.save(&meta)?;
         if store.load()? != meta {
@@ -310,7 +304,7 @@ pub enum BundleKind {
 }
 
 const FILE: &str = "session.db";
-/// O arquivo das versões anteriores.
+/// The file of the earlier versions.
 const OLD_FILE: &str = "collab_meta.json";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -402,7 +396,7 @@ impl Storage {
         read().map_err(failed)
     }
 
-    /// Grava a diferença, ou nada: uma queda no meio deixa o estado anterior.
+    /// Writes the difference, or nothing: a fall in the middle leaves the previous state.
     pub fn save(&self, meta: &Metadata) -> io::Result<()> {
         meta.validate()?;
         let old = self.load()?;

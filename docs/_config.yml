@@ -1,9 +1,32 @@
-# O site em Settings > Pages > Deploy from a branch > main, /docs.
-# O GitHub o monta sozinho a partir destes arquivos: não há passo na CI.
+# The site, in Settings > Pages > Deploy from a branch > main, /docs.
+# GitHub builds it from these files by itself: there is no step in CI.
 title: texterm
-description: Editor nativo de LaTeX, Typst e Markdown
-lang: pt-BR
-exclude: [arquivo]
+description: A native editor for LaTeX, Typst and Markdown
+exclude: [archive]
 defaults:
   - scope: { path: "" }
     values: { layout: default }
+
+# The menu at the side: page, name and color. The pages of `code` exist only in English.
+menu:
+  en:
+    - [install, Install, "#1a7f64"]
+    - [tutorial, Tutorial, "#1a7f64"]
+    - [features, Features, "#3067f0"]
+    - [configuration, Configuration, "#3067f0"]
+    - [collaboration, Writing together, "#7a4fd0"]
+    - [privacy, Privacy, "#c4483b"]
+    - [troubleshooting, Troubleshooting, "#b8651b"]
+  pt:
+    - [install, Instalar, "#1a7f64"]
+    - [tutorial, Tutorial, "#1a7f64"]
+    - [features, Recursos, "#3067f0"]
+    - [configuration, Configuração, "#3067f0"]
+    - [collaboration, Escrever junto, "#7a4fd0"]
+    - [privacy, Privacidade, "#c4483b"]
+    - [troubleshooting, Problemas, "#b8651b"]
+  code:
+    - [architecture, Architecture, "#5c5c5c"]
+    - [performance, Performance, "#5c5c5c"]
+    - [security, Threat model, "#5c5c5c"]
+    - [scope, Scope, "#5c5c5c"]

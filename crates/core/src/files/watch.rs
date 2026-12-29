@@ -1,8 +1,8 @@
-//! Avisa quando outro programa muda um arquivo do projeto.
+//! Tells when another program changes a file of the project.
 //!
-//! Ideia central: o sistema já sabe; pergunta-se a ele em vez de reler as pastas.
-//! Uma rajada de avisos vira um só, porque um `git checkout` mexe em mil arquivos.
-//! Entra: a pasta. Sai: um sinal, na próxima vez em que a tela perguntar.
+//! The idea: the system already knows; it is asked instead of reading the folders again.
+//! A burst of notices becomes one, because a `git checkout` touches a thousand files. In:
+//! the folder. Out: a signal, the next time the screen asks.
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +15,7 @@ pub struct FileWatch {
 }
 
 impl FileWatch {
-    /// Observa todas as pastas dentro de `folder`, ou só ela.
+    /// Watches all the folders inside `folder`, or only it.
     pub fn folder(
         folder: &Path,
         mode: RecursiveMode,
@@ -23,7 +23,8 @@ impl FileWatch {
         wanted: impl Fn(&Event) -> bool + Send + 'static,
     ) -> notify::Result<Self> {
         let (send, changes) = mpsc::channel();
-        // Quem pediu pode ser a janela do PDF: é ela que acorda, e não a principal.
+        // Who asked may be the PDF window: that is the one that wakes, and not the main
+        // one.
         let window = wake.viewport_id();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
             if let Ok(event) = event
@@ -41,7 +42,7 @@ impl FileWatch {
         })
     }
 
-    /// Observa um arquivo pela pasta dele, porque salvar costuma trocar o arquivo.
+    /// Watches a file through its folder, because saving usually replaces the file.
     pub fn file(path: &Path, wake: egui::Context) -> notify::Result<Self> {
         let folder = path.parent().unwrap_or(Path::new("."));
         let name = path.file_name().map(ToOwned::to_owned);
@@ -50,12 +51,12 @@ impl FileWatch {
         })
     }
 
-    /// Se algo mudou desde a última pergunta.
+    /// Whether something changed since the last question.
     pub fn changed(&self) -> bool {
         self.changes.try_iter().count() > 0
     }
 
-    /// Tudo o que mudou desde a última pergunta.
+    /// Everything that changed since the last question.
     pub fn changed_paths(&self) -> impl Iterator<Item = PathBuf> {
         self.changes.try_iter().flatten()
     }

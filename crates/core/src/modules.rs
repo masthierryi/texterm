@@ -1,16 +1,15 @@
-//! Os módulos: as partes do programa que podem dormir.
+//! The modules: the parts of the program that can sleep.
 //!
-//! Um módulo dormindo não abre thread, não vigia arquivo, não carrega
-//! dicionário nem guarda cache, e some da interface: painel, botão, menu,
-//! atalho e aba de ajustes. Só a aba "Modules" dos ajustes mostra todos,
-//! para que qualquer um possa acordar de novo. Nada é cortado do binário.
+//! A sleeping module opens no thread, watches no file, loads no dictionary and keeps no
+//! cache, and disappears from the interface: panel, button, menu, shortcut and settings
+//! tab. Only the "Modules" tab of the settings shows them all, so that anyone can wake
+//! them again. Nothing is cut from the binary.
 //!
-//! Ideia central: `Modules` é um conjunto de bits, um por módulo, e a tabela
-//! `LIST` diz o resto (chave no `config.toml`, nome, texto, valor inicial).
-//! Entra pela tabela `[modules]` do `config.toml`; sai por `config.has(…)`,
-//! que é a única pergunta que o resto do código faz.
+//! The idea: `Modules` is a set of bits, one for each module, and the `LIST` table says
+//! the rest (key in `config.toml`, name, text, initial value). In: the `[modules]` table
+//! of `config.toml`; out: `config.has(…)`, the only question the rest of the code asks.
 //!
-//! Trava: ao menos um formato fica acordado (`Modules::with_a_format`).
+//! A lock: at least one format stays awake (`Modules::with_a_format`).
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +26,7 @@ pub enum Module {
     Snippets,
     Linter,
     Folding,
+    Outline,
     Symbols,
     Equations,
     Tables,
@@ -44,7 +44,7 @@ pub enum Module {
 }
 use Module::*;
 
-/// Os três que não podem dormir ao mesmo tempo.
+/// The three that cannot sleep at the same time.
 pub const FORMATS: [Module; 3] = [Latex, Typst, Markdown];
 
 pub struct Info {
@@ -53,11 +53,12 @@ pub struct Info {
     pub name: &'static str,
     pub help: &'static str,
     pub group: &'static str,
-    /// Se vem acordado na primeira vez.
+    /// Whether it comes awake the first time.
     pub starts_on: bool,
-    /// De quem é parte: dorme junto com ele.
+    /// What it is a part of: it sleeps along with it.
     pub parent: Option<Module>,
-    /// O que ele procura na rede, ou vazio. A lista do modo offline vem daqui.
+    /// What it looks for on the network, or empty. The list of the offline mode comes
+    /// from here.
     pub network: &'static str,
 }
 
@@ -80,9 +81,9 @@ const fn info(
     }
 }
 
-/// Na ordem do `enum`: `LIST[m as usize].module == m`.
+/// In the order of the `enum`: `LIST[m as usize].module == m`.
 #[rustfmt::skip]
-pub const LIST: [Info; 25] = [
+pub const LIST: [Info; 26] = [
     info(Latex, "latex", "Formats", "LaTeX", "Compilation, SyncTeX and diagnostics for .tex files"),
     Info { network: "Packages imported from @preview, downloaded by the typst program",
         ..info(Typst, "typst", "Formats", "Typst", "Compilation and editing of .typ files") },
@@ -95,16 +96,18 @@ pub const LIST: [Info; 25] = [
     info(Pdf, "pdf_viewer", "Views", "Built-in PDF viewer", "PDF pane and synchronization with the source"),
     info(Autocomplete, "autocomplete", "Writing tools", "Autocomplete", "Completion of commands, citations, labels and files"),
     info(Snippets, "snippets", "Writing tools", "Snippets", "Text expansion from short triggers"),
-    info(Linter, "linter", "Writing tools", "Diagnostics while typing", "Unclosed environments, missing files and duplicate labels"),
+    info(Linter, "linter", "Writing tools", "Diagnostics while typing", "Unclosed environments, missing files and packages, and references that nothing defines"),
     info(Folding, "folding", "Writing tools", "Folding", "Collapsing of sections and environments"),
+    info(Outline, "outline", "Writing tools", "Outline", "The titles of the document, across its files"),
     info(Symbols, "symbols", "Writing tools", "Symbol palette", "Symbol search by appearance or name"),
     info(Equations, "equations", "Writing tools", "Equation editor", "Assisted construction of formulas"),
     info(Tables, "tables", "Writing tools", "Table and matrix editor", "Spreadsheet-style editing of tables"),
-    Info { network: "Searches in Crossref, arXiv, DOI and Zotero",
-        ..info(References, "references", "Writing tools", "Reference search", "Crossref, arXiv, DOI and Zotero") },
-    info(Templates, "templates", "Writing tools", "Templates", "Projects created from a template"),
+    Info { network: "Searches in Crossref, arXiv, DOI, Zotero and Mendeley",
+        ..info(References, "references", "Writing tools", "Reference search", "Crossref, arXiv, DOI, Zotero and Mendeley") },
+    Info { network: "The template gallery, when its list is opened",
+        ..info(Templates, "templates", "Writing tools", "Templates", "Projects created from a template") },
     info(Images, "images", "Writing tools", "Pasted and dropped images", "Saves the image and inserts its figure"),
-    info(Tikz, "tikz", "Writing tools", "TikZ tools", "Cache of compiled TikZ pictures and collapsing of their code"),
+    info(Tikz, "tikz", "Writing tools", "TikZ tools", "Drawings in another program, cache of compiled pictures and collapsing of their code"),
     Info { network: "Dictionaries, downloaded once when selected",
         ..info(Spelling, "spelling", "Proofreading", "Spell check", "Dictionaries loaded in memory, about 20 MB per language") },
     info(Grammar, "grammar", "Proofreading", "Grammar check", "Repeated words, agreement and other frequent errors, offline"),
@@ -113,13 +116,13 @@ pub const LIST: [Info; 25] = [
         ..info(Git, "git", "Project", "Git", "Commits, branches and synchronization") },
     Info { starts_on: false, network: "The address of the AI service, which may be local",
         ..info(Ai, "ai", "Project", "AI assistant", "Chat and suggestions with the selected model") },
-    Info { starts_on: false, network: "Participants of the session, on the local network or Tailscale",
+    Info { starts_on: false, network: "Participants of the session, on Tailscale or, in a direct session, on any network, with the help of a relay",
         ..info(Collab, "collaboration", "Project", "Collaboration", "Simultaneous editing, hosted by this computer") },
     Info { starts_on: false,
         ..info(Sounds, "sounds", "Views", "Interface sounds", "Notification at the end of a build or on an error") },
 ];
 
-/// Quais módulos estão acordados: um bit para cada.
+/// Which modules are awake: one bit for each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Modules(u32);
 
@@ -134,13 +137,13 @@ impl Modules {
     pub const ALL: Self = Self((1 << LIST.len()) - 1);
     pub const NONE: Self = Self(0);
 
-    /// Acordado, e a parte maior dele também.
+    /// Awake, and the larger part it belongs to as well.
     pub fn has(self, module: Module) -> bool {
         let parent = LIST[module as usize].parent;
         self.is_set(module) && parent.is_none_or(|parent| self.is_set(parent))
     }
 
-    /// O valor guardado, mesmo que a parte maior durma.
+    /// The kept value, even if the larger part sleeps.
     pub fn is_set(self, module: Module) -> bool {
         self.0 & 1 << module as u32 != 0
     }
@@ -155,13 +158,13 @@ impl Modules {
         self
     }
 
-    /// Markdown sem PDF e sem modo rápido não faz nada: conta como dormindo.
+    /// Markdown without PDF and without Fast Mode does nothing: it counts as sleeping.
     pub fn has_format(self, format: Module) -> bool {
         let has_part = self.has(MarkdownPdf) || self.has(MarkdownFast);
         self.has(format) && (format != Markdown || has_part)
     }
 
-    /// Sem nenhum formato o editor não teria o que editar: LaTeX volta.
+    /// Without any format the editor would have nothing to edit: LaTeX comes back.
     pub fn with_a_format(self) -> Self {
         let has_one = FORMATS.iter().any(|format| self.has_format(*format));
         if has_one {
@@ -171,7 +174,7 @@ impl Modules {
         }
     }
 
-    /// Se dormir agora deixaria o programa sem formato.
+    /// Whether falling asleep now would leave the program without a format.
     pub fn is_last_format(self, module: Module) -> bool {
         let without = self.with(module, false);
         self.is_set(module) && without != without.with_a_format()
@@ -188,7 +191,7 @@ impl Serialize for Modules {
     }
 }
 
-/// O que falta fica como na primeira vez, e nomes desconhecidos não contam.
+/// What is missing stays as in the first time, and unknown names do not count.
 impl<'de> Deserialize<'de> for Modules {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let table = toml::Table::deserialize(deserializer)?;
@@ -202,8 +205,8 @@ impl<'de> Deserialize<'de> for Modules {
     }
 }
 
-/// Cópia para quem não recebe a configuração, como `Format::of`, chamado em
-/// laços por toda parte. O programa a renova a cada quadro.
+/// A copy for who does not receive the settings, such as `Format::of`, called in loops
+/// everywhere. The program renews it on each frame.
 #[cfg(not(any(test, feature = "testing")))]
 mod published {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -216,7 +219,7 @@ mod published {
     }
 }
 
-/// Os testes correm juntos no mesmo processo: cada thread tem a sua cópia.
+/// The tests run together in the same process: each thread has its copy.
 #[cfg(any(test, feature = "testing"))]
 mod published {
     use std::cell::Cell;
@@ -250,7 +253,7 @@ fn one_format_is_always_awake() {
     let read = |text: &str| toml::from_str::<Modules>(text).unwrap();
     let modules = read("latex = false\ntypst = false\nmarkdown = false\n'ação' = true");
     assert!(modules.has(Latex) && !modules.has(Typst));
-    // Markdown com as duas partes dormindo não é um formato.
+    // Markdown with both parts sleeping is not a format.
     let modules = read("latex = false\ntypst = false\nmarkdown_pdf = false\nmarkdown_fast = false");
     assert!(modules.has(Latex));
     let modules = read("latex = false\nmarkdown = false");

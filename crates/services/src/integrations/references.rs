@@ -1,25 +1,26 @@
-//! Procura referências na internet e as transforma em BibTeX.
+//! Looks for references on the internet and turns them into BibTeX.
 //!
-//! Ideia central: cada biblioteca responde no seu formato, e uma função por
-//! biblioteca o lê para a mesma `Entry`. Um DOI ou número do arXiv colado é
-//! reconhecido e pedido direto. Entra: o que a pessoa digitou. Sai: entradas
-//! prontas para gravar no `.bib` do projeto. O Zotero tem o seu arquivo.
+//! The idea: each library answers in its own format, and one function for each library
+//! reads it into the same `Entry`. A pasted DOI or arXiv number is recognized and asked
+//! for directly. In: what the person typed. Out: entries ready to write in the `.bib` of
+//! the project. Zotero and Mendeley have files of their own.
 use crate::{
     bibtex::{self, Entry, suggest_key},
     config::Config,
 };
 use regex::Regex;
 use serde_json::Value;
-use std::{sync::LazyLock, time::Duration};
+use std::{collections::HashSet, sync::LazyLock, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Library {
-    /// Os arquivos `.bib` do projeto.
+    /// The `.bib` files of the project.
     Project,
     Crossref,
     Arxiv,
-    /// O Zotero deste computador, ou o zotero.org com uma chave.
+    /// The Zotero of this computer, or zotero.org with a key.
     Zotero,
+    Mendeley,
 }
 
 const RESULTS: usize = 20;
@@ -29,7 +30,7 @@ pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entr
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    if library != Library::Zotero {
+    if !matches!(library, Library::Zotero | Library::Mendeley) {
         if let Some(doi) = find_doi(query) {
             let url = format!("https://api.crossref.org/works/{}", encode(doi));
             return Ok(crossref(&get(&url, &[])?));
@@ -61,30 +62,38 @@ pub fn search(library: Library, query: &str, config: &Config) -> Result<Vec<Entr
             Ok(arxiv(&get("https://export.arxiv.org/api/query", &query)?))
         }
         Library::Zotero => super::zotero::search(query, &count, config),
+        Library::Mendeley => super::mendeley::search(query, RESULTS, &config.mendeley_app),
     }
 }
 
-/// Uma resposta: o texto e os números que vieram nos cabeçalhos.
+/// An answer: the text and the headers.
 pub struct Asked {
     pub status: u16,
     pub text: String,
-    headers: Vec<(String, u64)>,
+    headers: Vec<(String, String)>,
 }
 
 impl Asked {
+    pub fn texts(&self, header: &str) -> impl Iterator<Item = &str> {
+        let is_it = move |(name, _): &&(String, String)| name.eq_ignore_ascii_case(header);
+        self.headers
+            .iter()
+            .filter(is_it)
+            .map(|(_, value)| value.as_str())
+    }
+
     pub fn number(&self, header: &str) -> Option<u64> {
-        let (_, value) = self.headers.iter().find(|(name, _)| name == header)?;
-        Some(*value)
+        self.texts(header).next()?.parse().ok()
     }
 }
 
 pub struct Failure {
-    /// O que o servidor respondeu; `None` se ele não respondeu.
+    /// What the server answered; `None` if it did not answer.
     pub status: Option<u16>,
     pub text: String,
 }
 
-/// O único pedido deste módulo: todo cabeçalho sem valor fica de fora.
+/// The only request of this module: every header without a value stays out.
 pub fn ask(
     url: &str,
     query: &[(&str, &str)],
@@ -106,7 +115,7 @@ pub fn ask(
     }
     let response = match request.call() {
         Ok(response) => response,
-        // Nada com esse nome: uma resposta vazia, e não um erro.
+        // Nothing with this name: an empty answer, and not an error.
         Err(ureq::Error::Status(404, response)) => response,
         Err(ureq::Error::Status(code, _)) => {
             let text = format!("The library answered with error {code}.");
@@ -117,12 +126,9 @@ pub fn ask(
             return Err(failure(None, text.into()));
         }
     };
-    let number = |name: String| Some((name.clone(), response.header(&name)?.parse().ok()?));
-    let headers = response
-        .headers_names()
-        .into_iter()
-        .filter_map(number)
-        .collect();
+    let value = |name: String| Some((name.clone(), response.header(&name)?.to_owned()));
+    let headers = response.headers_names().into_iter().filter_map(value);
+    let headers = headers.collect();
     let status = response.status();
     let text = match status {
         404 => String::new(),
@@ -155,6 +161,40 @@ pub fn encode(text: &str) -> String {
             }
         })
         .collect()
+}
+
+pub fn decode(text: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let hex = tail.get(..2).filter(|_| byte == b'%');
+        let hex = hex.and_then(|hex| std::str::from_utf8(hex).ok());
+        let coded = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(coded.unwrap_or(byte));
+        rest = &tail[if coded.is_some() { 2 } else { 0 }..];
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The text of a `.bib` that copies a library. A library only avoids equal keys inside
+/// each page it gives, so the repeated one of a later page gains a letter.
+pub fn mirror(head: &str, service: &str, entries: &mut [Entry]) -> String {
+    let mut text = format!(
+        "{head}\n% Generated by texterm from the {service} library. Edit the items in {service}.\n"
+    );
+    let mut used = HashSet::new();
+    for entry in entries {
+        let base = entry.key.clone();
+        let mut letters = 'b'..='z';
+        while !used.insert(entry.key.clone()) {
+            let Some(letter) = letters.next() else { break };
+            entry.key = format!("{base}{letter}");
+        }
+        text.push('\n');
+        text.push_str(&entry.format());
+        text.push('\n');
+    }
+    text
 }
 
 fn find_doi(text: &str) -> Option<&str> {
@@ -195,7 +235,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
         let name = |person: &Value| {
             let (family, given) = (text(&person["family"]), text(&person["given"]));
             match (family.is_empty(), given.is_empty()) {
-                // Uma instituição; as chaves a mantêm inteira.
+                // An institution; the braces keep it whole.
                 (true, _) => format!("{{{}}}", text(&person["name"])),
                 (false, true) => family,
                 (false, false) => format!("{family}, {given}"),
@@ -251,7 +291,7 @@ fn crossref_entry(work: &Value) -> Option<Entry> {
     ))
 }
 
-/// Caracteres com significado no LaTeX, como vêm nos títulos.
+/// Characters with a meaning in LaTeX, as they come in the titles.
 fn escape(text: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[A-Za-z:]+[^>]*>").unwrap());
     let text = TAG
@@ -321,8 +361,8 @@ fn arxiv(xml: &str) -> Vec<Entry> {
     entries
 }
 
-/// Acrescenta uma entrada ao texto de um `.bib`. Devolve o texto, a menos que a obra já
-/// esteja lá, e a chave a citar.
+/// Adds an entry to the text of a `.bib`. Gives back the text, unless the work is already
+/// there, and the key to cite.
 pub fn add_to(text: &str, mut entry: Entry) -> (Option<String>, String) {
     let known = bibtex::parse(text);
     if let Some(same) = known.iter().find(|e| e.is_same_work(&entry)) {

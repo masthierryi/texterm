@@ -1,6 +1,7 @@
-# Scripts de empacotamento e textos incorporados precisam de LF no Windows.
-*.sh text eol=lf
-assets/snippets.toml text eol=lf
-crates/interface/data/templates/*.tex text eol=lf
-crates/interface/data/templates/*.typ text eol=lf
-crates/interface/data/templates/*.md text eol=lf
+# The same bytes on every system: scripts run, and texts embedded in the program are read,
+# with LF. Git finds the binary files by itself.
+* text=auto eol=lf
+
+bench/* linguist-documentation
+examples/* linguist-documentation
+tests/fixtures/* linguist-documentation

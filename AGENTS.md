@@ -1,7 +1,7 @@
 # AGENTS.md — texterm
 
 ## Token Budget
-- Read `docs/arquitetura.md` first: it is the map. Do not read `docs/arquivo/`, `CHANGELOG.md`, `Cargo.lock`, `THIRD_PARTY_NOTICES.md` or `target/` unless asked.
+- Read `docs/en/architecture.md` first: it is the map. Do not read `docs/archive/`, `docs/pt/`, `CHANGELOG.md`, `Cargo.lock`, `THIRD_PARTY_NOTICES.md` or `target/` unless asked.
 - Find code with `rg -n` first; read only matched line ranges.
 - Batch all edits, then verify once at the end.
 - New features get their own module. Never grow `src/app.rs`.
@@ -10,7 +10,7 @@
 - Complexity is the enemy. The core must be readable in a weekend; `tools/loc.py --check` keeps the size.
 - Plain data and free functions. An abstraction needs three uses. One way of doing each thing: delete the old one in the same commit.
 - Prefer up to 200 clear lines to a library. No dead code, `TODO` or option that nobody uses.
-- Identifiers in English, comments and `docs/` in Portuguese. Each file opens with what it solves, the central idea, what goes in and what comes out.
+- Identifiers, comments and `docs/en` in English; `docs/pt` has the pages for who uses the program, with the same names. Each file opens with what it solves, the idea, what goes in and what comes out.
 - An optimization says the simple version, why this one is faster and the measured gain.
 - Texts of the interface are formal, short and in the infinitive or third person; no jokes, no "you".
 
@@ -21,7 +21,7 @@ Each crate uses only the ones above it, and re-exports them, so `crate::` paths 
 | --- | --- |
 | `crates/core` | Files, settings, texts (`i18n`), themes, history, project, the format of each file (`format.rs`) and its rules. |
 | `crates/editor` | Buffers, editing, Vim, snippets, keybinds, the compiler (LaTeX, and Typst and Markdown in `runner/markup.rs`), SyncTeX. |
-| `crates/services` | Collaboration, Git and AI. Everything that talks to other programs. |
+| `crates/services` | Collaboration, Git, AI, references, keys (`vault.rs`) and conversion. Everything that talks to other programs. |
 | `crates/interface` | Panels, dialogs, styles, the FAST preview, the PDF viewer. |
 | `src` | The program. `app.rs` runs each frame; `src/app/` holds one file per subject. |
 
@@ -39,14 +39,16 @@ One file adds one thing:
 | An environment that Fast Mode draws | Its name in `BLOCKS` and a case in `environment`, in `preview/parser.rs` |
 | A language | `crates/core/locales/<code>.toml`, and a line in `SHIPPED` of `i18n.rs` |
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
-| An icon | A line in `crates/interface/data/icons.txt` |
+| An icon | A line in `crates/interface/data/icons/line.txt` |
 | A tool window button | A `Tool` in `left_bar` or `right_bar` of `src/app/shell.rs` |
-| An interface style | A line in `LOOKS` of `crates/interface/src/ui/styles/graphic.rs`, or a `.toml` in the user's `styles` folder |
+| An interface style | A file with a `Skin` in `crates/interface/src/ui/styles/` and its name in `SKINS` of `graphic.rs`, or a `.toml` in the user's `styles` folder |
+| A template of the gallery | A folder in `gallery/`, then `python3 tools/gallery.py` |
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |
 
 Texts: write English and show it through `tr("…")`; a test fails when Portuguese lacks it.
 Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX, Typst and Pandoc. Run it before and after touching either. Typst and Markdown have no SyncTeX map: `Index::without_map` pairs `alignment::words_of` the source with the words of the PDF, so their jumps are best effort.
-Network: every request goes through `crates/core/src/network.rs`, and every log through `privacy::redact`.
+Network: every request goes through `crates/core/src/network.rs`, starts from a click and is in `NETWORK.md`; every log goes through `privacy::redact`; every key through `vault.rs`, as a `Secret`.
+Suggestions: what the AI or another person proposes opens as a comparison (`src/app/proposals.rs`). Nothing but Accept writes it.
 Settings files: a changed format raises its `SCHEMA`; `files/schema.rs` makes the backup.
 Formats: ask `Format::of(path)` what a file is, never its extension, and dim what the format does not have. A text of the interface names LaTeX only when it is about LaTeX.
 Windows: the PDF window is a deferred viewport (`src/app/pdf_window.rs`). It draws by itself from `Contents`, without the main window.

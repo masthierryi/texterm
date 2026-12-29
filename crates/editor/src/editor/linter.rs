@@ -1,8 +1,9 @@
-//! Aponta enquanto se escreve o que não vai compilar.
+//! Points out, while writing, what is not going to compile.
 //!
-//! Ideia central: poucos erros e certos, o ambiente que não fecha, a chave que sobra,
-//! o rótulo repetido, em vez de opinião sobre estilo. Corre fora da tela e a resposta
-//! vale só para o texto que a pediu. Entra: o texto. Sai: `Diagnostic` com o trecho.
+//! The idea: few errors and certain ones, the environment that does not close, the brace
+//! left over, the repeated label, instead of opinions about style. It runs off the screen
+//! and the answer is valid only for the text that asked. In: the text. Out: `Diagnostic`
+//! with the stretch.
 #[cfg(test)]
 use super::buffer::BufferKind;
 use super::buffer::DocumentBuffer;
@@ -15,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-/// Um problema achado ao digitar ou pelo compilador.
+/// A problem found while typing or by the compiler.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub path: Option<PathBuf>,
@@ -25,6 +26,8 @@ pub struct Diagnostic {
     pub message: String,
     pub compiler: bool,
     pub length: usize,
+    /// The package that `\\usepackage` has to load to solve it.
+    pub package: Option<&'static str>,
 }
 
 impl Diagnostic {
@@ -94,18 +97,18 @@ impl Diagnostic {
 type Span = Range<usize>;
 #[derive(Default)]
 pub struct Analyzer {
-    /// Cresce sempre que os problemas podem ter mudado.
+    /// Grows whenever the problems may have changed.
     pub revision: u64,
     source: Option<ropey::Rope>,
     due: Option<Instant>,
     issues: Vec<(Span, bool, String)>,
     pairs: Vec<(Span, Span)>,
 }
-/// O próximo sinal que abre ou fecha algo, a partir de `from`: um ambiente (com o nome),
-/// um comando de um caractere, um comentário inteiro, `$`, `$$` ou um parêntese.
+/// The next sign that opens or closes something, from `from` on: an environment (with the
+/// name), a command of one character, a whole comment, `$`, `$$` or a parenthesis.
 ///
-/// Uma expressão regular diria o mesmo em uma linha, mas guarda as capturas de cada
-/// parêntese do documento: 28,7 ms para verificar 1 MB, contra 3,8 ms assim.
+/// A regular expression would say the same in one line, but it keeps the captures of each
+/// parenthesis of the document: 28.7 ms to check 1 MB, against 3.8 ms like this.
 fn token(text: &str, mut from: usize) -> Option<(Span, Option<&str>)> {
     let bytes = text.as_bytes();
     loop {
@@ -133,7 +136,7 @@ fn token(text: &str, mut from: usize) -> Option<(Span, Option<&str>)> {
     }
 }
 
-/// O tamanho e o nome em `begin{nome}` ou `end{nome}`.
+/// The size and the name in `begin{name}` or `end{name}`.
 fn environment(s: &str) -> Option<(usize, &str)> {
     let after = s.strip_prefix("begin").or_else(|| s.strip_prefix("end"))?;
     let name = after.trim_start_matches([' ', '\t']).strip_prefix('{')?;
@@ -185,12 +188,11 @@ impl Analyzer {
         let text = b.rope().to_string();
         let mut environments: Vec<(&str, Span)> = Vec::new();
         let mut stacks: std::collections::HashMap<&str, Vec<Span>> = Default::default();
-        // Continua a leitura *depois* de cada trecho literal. Filtrar as capturas do
-        // documento inteiro deixaria um '%' dentro de \verb engolir o fechamento
-        // verdadeiro.
+        // Goes on reading *after* each literal stretch. Filtering the captures of the
+        // whole document would let a '%' inside \verb swallow the true closing.
         let mut cursor = 0;
-        // Onde o último trecho terminou, em bytes e em caracteres: os sinais vêm em ordem,
-        // e contar dali custa menos do que perguntar à corda.
+        // Where the last stretch ended, in bytes and in characters: the signs come in
+        // order, and counting from there costs less than asking the rope.
         let mut known = (0, 0);
         let mut chars = |byte: usize| {
             known = (byte, known.1 + text[known.0..byte].chars().count());
@@ -304,6 +306,7 @@ impl Analyzer {
                     message: message.clone(),
                     compiler: false,
                     length: span.len(),
+                    package: None,
                 }
             })
             .collect()
@@ -342,7 +345,7 @@ impl Analyzer {
 mod tests {
     use super::*;
 
-    /// O que `token` lê, dito por uma expressão regular: mais curta, e mais lenta.
+    /// What `token` reads, told by a regular expression: shorter, and slower.
     fn by_pattern(text: &str) -> Vec<(Span, Option<&str>)> {
         let pattern = concat!(
             r"\\(?:begin|end)[ \t]*\{([^{}%\r\n]+)\}|\\[^\r\n]",

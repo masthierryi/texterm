@@ -1,16 +1,30 @@
-//! Sobrepõe ao piso o inventário, os diagnósticos e a posição no arquivo.
-//! Os avisos e erros vêm da mesma lista do painel de problemas.
-//! Recebe o espaço inferior e devolve a ação do item ou da mensagem.
+//! What Blocks arranges in its own way: at the bottom, over the floor, the inventory with the
+//! tools, the hearts, the food and the lines written; at the sides, the windows of the room;
+//! and the problems as a chat that floats over the panels.
+//!
+//! In: the space that the bar on top leaves. Out: the tool or the message that was clicked.
+//! The errors and warnings are the ones of the panel of problems.
 mod xp;
 use super::*;
 use egui::{Align2, Color32 as C, Sense};
 use ui::styles::blocks;
 
+/// The width, with text at 13, from which each piece fits.
+const ROOM_FOR_MENU: f32 = 970.;
+const ROOM_FOR_FINDER: f32 = 1140.;
+const ROOM_FOR_RECIPE: f32 = 1320.;
+const ROOM_FOR_SWITCH: f32 = 825.;
+
 const WHITE: C = C::WHITE;
 const GOLD: C = C::from_rgb(255, 210, 106);
 const RED: C = C::from_rgb(255, 126, 100);
 
-/// Texto com sombra de um pixel, sem ultrapassar a coluna mesmo com nomes longos.
+/// Whether the menu needs a line of its own.
+pub(in crate::app) fn is_narrow(width: f32, c: &Config) -> bool {
+    width < unit(c, ROOM_FOR_MENU)
+}
+
+/// Text with a shadow of one pixel, cut where its column ends.
 fn label(ui: &Ui, r: Rect, text: &str, color: C, right: bool) {
     let font = ui::fonts::medium(ui.ctx(), r.height().min(16.));
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
@@ -38,7 +52,94 @@ fn copy_button(ui: &Ui, r: Rect, tip: &str) -> bool {
 }
 
 impl Texterm {
-    pub(super) fn blocks_hud(
+    pub(super) fn blocks_toolbar(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
+        let bar = ui.max_rect();
+        let width = bar.width() * 13. / self.config.ui_font_size;
+        let is_document = self.active().kind == BufferKind::Document;
+        let right_edge = right_side(ui, &self.config, |ui| {
+            self.panel_buttons(ui, width >= 800., width >= 1050., asked);
+            ui.add_space(4.);
+            self.compile_button(ui, width < 540., asked);
+            if width > ROOM_FOR_EXTRAS {
+                self.recipe_button(ui, width > ROOM_FOR_RECIPE, asked);
+            }
+            if is_document && width > ROOM_FOR_SWITCH {
+                self.mode_switch(ui, asked);
+            } else if is_document && self.config.has(Module::Fast) {
+                let toggle = Action::TogglePreview;
+                ui.add_enabled_ui(toggle.fits(self.format()), |ui| {
+                    self.bar_button(ui, "bolt", toggle, self.is_fast(), asked)
+                });
+            }
+            if width <= ROOM_FOR_FINDER {
+                self.bar_button(ui, "search", Action::Quick, self.finder.is_some(), asked);
+            }
+        });
+        let room = bar.with_max_x(right_edge - 8.);
+        let most = 32. * self.config.ui_font_size;
+        let is_wide = width >= ROOM_FOR_MENU;
+        let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
+            // A narrow window has the menu in a line of its own.
+            if !self.menu_button(ui, show_menu && is_wide, most) && !show_menu {
+                asked.action = asked.action.or(self.project_names(ui, width));
+            }
+        });
+        let free = Rect::from_x_y_ranges(left_edge + 8.0..=right_edge - 8., bar.y_range());
+        let field = free.width().min(280.);
+        if width > ROOM_FOR_FINDER && field > 80. {
+            let x = (bar.center().x - field / 2.).clamp(free.left(), free.right() - field);
+            let place = Rect::from_min_size(pos2(x, bar.top()), vec2(field, bar.height()));
+            in_line(ui, place, |ui| self.finder_box(ui, field, asked));
+        }
+    }
+
+    /// The floor and the windows. Gives back the place of the gauges.
+    pub(super) fn blocks_room(&mut self, ui: &mut Ui, c: &Config, command: bool) -> Option<Rect> {
+        let mut gauges = None;
+        let mut action = None;
+        let side = |panel: egui::Panel, size: f32| {
+            panel
+                .resizable(false)
+                .show_separator_line(false)
+                .exact_size(size)
+                .frame(UiFrame::NONE)
+        };
+        if self.sees(Panel::LeftBar) || c.show_status_bar || command {
+            let height = if ui.available_height() < 365. {
+                52.
+            } else {
+                70.
+            };
+            action = side(egui::Panel::bottom("blocks_hud"), height)
+                .show(ui, |ui| self.blocks_hud(ui, command, &mut gauges))
+                .inner;
+        }
+        let room = ui.available_rect_before_wrap();
+        let wide = ((room.width() - 880.) * 0.23)
+            .min(room.height() * 0.2)
+            .min(120.);
+        if wide >= 44. {
+            for (panel, is_right, width) in [
+                (egui::Panel::left("west"), false, wide),
+                (egui::Panel::right("east"), true, wide * 0.83),
+            ] {
+                let mut place = side(panel, width.round())
+                    .show(ui, |ui| ui.max_rect())
+                    .inner;
+                // The frame goes up under the beam.
+                if self.sees(Panel::Menu) {
+                    place.min.y -= 8.;
+                }
+                blocks::outside(ui.painter(), place, is_right);
+            }
+        }
+        if let Some(action) = action {
+            self.toolbar_action(action, ui.ctx());
+        }
+        gauges
+    }
+
+    fn blocks_hud(
         &mut self,
         ui: &mut Ui,
         command: bool,
@@ -55,7 +156,7 @@ impl Texterm {
         let line = b.line() + 1;
         let mut action = None;
         if status && !compact && !command {
-            // A primeira fileira avança 12 pontos sobre a borda das docas.
+            // The first row goes 12 points over the edge of the panels.
             *gauges = Some(
                 center
                     .with_min_y(center.top() - 12.)
@@ -120,7 +221,8 @@ impl Texterm {
         action
     }
 
-    /// A área flutua acima das docas. Só ela captura cliques e rolagem do histórico.
+    /// What the compiler and the checks say, as a chat that floats over the panels, and the
+    /// gauges. Only the chat takes clicks and the wheel.
     pub(in crate::app) fn blocks_messages(&mut self, ui: &Ui, window: Rect, gauges: Option<Rect>) {
         let ctx = ui.ctx();
         let warnings = self.issues.iter().filter(|d| d.warning).count();

@@ -1,8 +1,9 @@
-//! As perguntas que param o que se ia fazer.
+//! The questions that stop what was going to be done.
 //!
-//! Ideia central: fechar, abrir ou trocar com algo não salvo vira uma pendência; a
-//! pergunta aparece, e só a resposta a cumpre. Uma por vez, na ordem de quem pode
-//! perder algo. Entra: a pendência. Sai: ela cumprida ou esquecida.
+//! The idea: closing, opening or changing with something unsaved becomes a pending
+//! action; the question appears, and only the answer fulfills it. One at a time, in the
+//! order of who may lose something. In: the pending action. Out: it is fulfilled or
+//! forgotten.
 use super::*;
 use crate::i18n::tr;
 
@@ -21,7 +22,7 @@ impl Texterm {
         }
     }
 
-    /// Se a ação pendente faria perder o documento.
+    /// Whether the pending action would lose the document.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
         match pending {
             Pending::Open => index == 0,
@@ -235,6 +236,10 @@ impl Texterm {
             self.approve_compile_dialog(ctx);
             return;
         }
+        if self.collaboration.at_the_door().is_some() {
+            self.door_dialog(ctx);
+            return;
+        }
         if self.collaboration.dialog.is_some() && self.pending.is_none() && self.notices.is_none() {
             self.join_dialog(ctx);
             return;
@@ -320,6 +325,12 @@ impl Texterm {
             self.history_dialog(ctx);
         } else if self.version_label.is_some() {
             self.save_version_dialog(ctx);
+        } else if self.extraction.is_some() {
+            self.extraction_dialog(ctx);
+        } else if self.suggesting.is_some() {
+            self.suggest_dialog(ctx);
+        } else if self.suggestions.is_some() {
+            self.suggestions_dialog(ctx);
         }
     }
 
@@ -339,7 +350,6 @@ impl Texterm {
                     danger: "Stop & Switch",
                     cancel: "Cancel",
                     primary: "Stop, Sync & Switch",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -383,14 +393,10 @@ impl Texterm {
             |ui| {
                 modal_callout(ui, &self.config, true, |ui| {
                     ui.label(crate::i18n::tr(HOST_WARNING));
-                    if self.collaboration.approving_rc() {
-                        ui.colored_label(ui.visuals().warn_fg_color,"The project latexmkrc can execute arbitrary Perl on this computer. Approve these contents only if you trust them.");
-                    }
                 });
                 Footer {
                     cancel: "Deny",
                     primary: "Allow",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -404,6 +410,31 @@ impl Texterm {
         }
     }
 
+    /// Someone with the invite of a direct session waits for an answer.
+    fn door_dialog(&mut self, ctx: &Context) {
+        use ui::dialogs::*;
+        let Some(who) = self.collaboration.at_the_door() else {
+            return;
+        };
+        let title = "Someone wants to join";
+        let modal = modal_shell(ctx, &self.config, "door", title, |ui| {
+            ui.strong(&who.name);
+            ui.label(message(tr("Code: {code}"), "code", &who.code));
+            let text = "The other person sees the same code. Allow only if you sent the invite to this person.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+            Footer {
+                cancel: "Refuse",
+                primary: "Allow",
+                ..Default::default()
+            }
+            .modal_footer(ui, &self.config)
+            .map(|choice| choice == Choice::Primary)
+        });
+        if let Some(allow) = modal.inner {
+            self.collaboration.admit(allow);
+        }
+    }
+
     fn join_dialog(&mut self, ctx: &Context) {
         use ui::dialogs::*;
 
@@ -414,41 +445,40 @@ impl Texterm {
             "session-dialog",
             "Join Hosted Project",
             |ui| {
+                let mut enter = false;
                 if let Some(error) = c.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
                 if c.joining() {
                     ui.label(tr("Connecting and downloading project…"));
+                    if let Some(code) = c.knocking_code() {
+                        ui.label(tr("The host has to allow your entry, and sees this code:"));
+                        ui.strong(code);
+                    }
                 } else {
                     ui.label(crate::i18n::tr_message(&format!(
                         "Display name · {}",
                         c.name
                     )));
-                    modal_callout(ui, &self.config, true, |ui| {
-                        ui.label(tr(
-                            "Paste a private texterm:// invite. Use a trusted network.",
-                        ));
-                        ui.label(tr("Files download to a temporary folder on disk. Your project stays separate. Unsaved changes you discard won’t be merged."));
-                    });
-                    ui::dialogs::invite_field(
+                    ui.weak(tr("Paste the invite you received. The files come to a temporary folder, apart from your own projects."));
+                    let [field, _] = ui::dialogs::invite_field(
                         ui,
                         &self.config,
                         &mut c.invite_input,
                         &mut self.invite_visible,
                     );
+                    enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if !enter && ui.memory(|m| m.focused().is_none()) {
+                        field.request_focus();
+                    }
                 }
                 let choice = Footer {
                     cancel: "Close",
-                    esc: true,
-                    primary: if c.joining() {
-                        ""
-                    } else {
-                        "Join in temporary folder"
-                    },
+                    primary: if c.joining() { "" } else { "Join" },
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config);
-                if choice == Some(Choice::Primary) && c.begin_join().is_err() {
+                if (enter || choice == Some(Choice::Primary)) && c.begin_join().is_err() {
                     c.error = Some("Invalid collaboration invite.");
                 }
                 choice == Some(Choice::Cancel)
@@ -483,8 +513,8 @@ impl Texterm {
         )
         .inner;
         if let Some(restore) = decision {
-            // Resolve em uma cópia, e uma recuperação lida pela metade não troca o
-            // editor atual se falhar.
+            // Resolves in a copy, and a recovery read halfway does not replace the
+            // current editor if it fails.
             let mut buffers = self.buffers.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 recovery.resolve(&mut buffers, restore)
@@ -691,7 +721,6 @@ impl Texterm {
                     });
                 Footer {
                     cancel: &self.strings.close,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -737,7 +766,7 @@ impl Texterm {
                     .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Uma busca olha todas as folhas, seja qual for a aberta.
+                        // A search looks at all the sheets, whichever is open.
                         let is_search = !ui::help_modals::query(ui).is_empty();
                         let is_shown = |tab| is_search || action == tab;
                         let top = ui.cursor().top();
@@ -791,7 +820,6 @@ impl Texterm {
                 });
                 Footer {
                     cancel: &self.strings.close,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -850,7 +878,6 @@ impl Texterm {
                     danger: &self.strings.discard,
                     cancel: &self.strings.cancel,
                     primary: &self.strings.save,
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -940,8 +967,6 @@ impl Texterm {
             Footer {
                 cancel: &self.strings.cancel,
                 primary: &self.strings.save,
-                enter: true,
-                esc: true,
                 ..Default::default()
             }
             .modal_footer(ui, &self.config)
@@ -959,7 +984,7 @@ impl Texterm {
         }
     }
 
-    /// A tela inicial, por cima do documento, e o que se pediu nela.
+    /// The first screen, over the document, and what was asked in it.
     pub(super) fn home_page(&mut self, ctx: &Context) {
         use ui::home::Go;
         let Some(mut home) = self.home.take() else {
@@ -998,7 +1023,7 @@ impl Texterm {
         ctx.request_repaint();
     }
 
-    /// Abre uma pasta como o menu abre, depois de perguntar do texto não salvo.
+    /// Opens a folder as the menu does, after asking about the unsaved text.
     fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
         self.tools.new_project = Some(folder);
         self.request(Pending::Folder, ctx);
@@ -1047,7 +1072,6 @@ impl Texterm {
                 }
                 let footer = Footer {
                     cancel: "Decide later",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config);
@@ -1089,7 +1113,7 @@ impl Texterm {
         }
     }
 
-    /// Uma janela que precisa manter o teclado e a rolagem longe do editor.
+    /// A window that needs to keep the keyboard and the scrolling away from the editor.
     pub(super) fn modal_open(&self) -> bool {
         self.settings.is_some()
             || self.info.is_some()

@@ -1,8 +1,8 @@
-//! O lado de quem entra em uma sessão.
+//! The side of who joins a session.
 //!
-//! Ideia central: os arquivos descem por uma conexão própria, e um PDF grande não
-//! atrasa as letras. O que chega vai para uma pasta temporária e só toma o lugar do
-//! antigo depois de conferido. Entra: um convite. Sai: um espelho do projeto.
+//! The idea: the files come down through a connection of their own, and a large PDF does
+//! not delay the letters. What arrives goes to a temporary folder and only takes the
+//! place of the old one after it is checked. In: an invite. Out: a mirror of the project.
 use super::{
     Frame, FrameKind, boundary,
     bundle::{Manifest, PdfReady},
@@ -129,7 +129,7 @@ impl Download {
 }
 
 pub fn checked(root: &Path, name: &str) -> io::Result<PathBuf> {
-    if !boundary::allowed(name, true) {
+    if !boundary::allowed(name) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let relative = Path::new(name);
@@ -183,7 +183,7 @@ pub async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing>
         fs::write(path, bytes)?;
     }
     for (path, digest) in assets {
-        // Uma figura que não se usa ainda aparece na lista. Abri-la pede o conteúdo.
+        // A figure not used yet appears in the list. Opening it asks for the content.
         if !texts.contains(path.file_stem().unwrap().to_string_lossy().as_ref()) {
             fs::write(path, [])?;
         } else if let Some(existing) = cache.get(&digest) {
@@ -199,8 +199,8 @@ pub async fn mirror(link: &str, root: &Path) -> io::Result<super::tree::Listing>
     Ok(tree)
 }
 
-// Roda na linha da sessão antes de avisar a tela. Só mexe em nomes da última lista
-// conferida. Mover mantém os bytes exatos e o que ainda não desceu.
+// Runs on the thread of the session before telling the screen. Only touches names of the
+// last checked list. Moving keeps the exact bytes and what has not come down yet.
 pub async fn apply_change(
     link: &str,
     root: &Path,
@@ -249,7 +249,7 @@ pub async fn apply_change(
     Ok(())
 }
 
-// A lista pode ter avançado durante a primeira descida ou uma queda.
+// The list may have advanced during the first download or a fall.
 pub async fn reconcile(
     link: &str,
     root: &Path,
@@ -291,8 +291,8 @@ pub async fn reconcile(
 }
 
 pub async fn asset(link: &str, root: &Path, name: &str, digest: &str) -> io::Result<()> {
-    // Segura o arquivo reservado. Se ele for renomeado ou apagado enquanto a figura
-    // desce devagar, o caminho antigo não é criado de novo.
+    // Holds the reserved file. If it is renamed or deleted while the figure comes down
+    // slowly, the old path is not created again.
     let path = checked(root, name)?;
     let mut file = fs::OpenOptions::new().write(true).open(path)?;
     if file.metadata()?.len() != 0 {
@@ -341,14 +341,14 @@ fn rebase(
                         .trim_start_matches(r"\\?\")
                         .replace('\\', "/")
                 )?,
-                // O SyncTeX também lista os auxiliares, os pacotes do TeX Live e os arquivos
-                // gerados. Só se avisa das fontes usadas nesta compilação e compartilhadas no
-                // projeto.
+                // SyncTeX also lists the auxiliary files, the packages of TeX Live and
+                // the generated files. Only the sources used in this compilation and
+                // shared in the project are announced.
                 Err(e) if e.kind() == io::ErrorKind::NotFound && missing.len() < 3 => {
                     let relative = tex_paths::guest_relative(root, main, prefix, name)?;
                     let name = boundary::portable(&relative)?;
                     if crate::project::tex(&relative)
-                        && boundary::allowed(&name, false)
+                        && boundary::allowed(&name)
                         && manifest.sources.contains_key(&name)
                         && !missing.contains(&name)
                     {
@@ -388,8 +388,8 @@ pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Ins
         .get("GET_PDF", &ready.synctex_hash, boundary::SNAPSHOT_LIMIT)
         .await?;
     let mut missing = vec![];
-    // checked() devolve um caminho físico, com o prefixo literal do Windows. As
-    // entradas relativas do SyncTeX precisam da mesma grafia para a raiz.
+    // checked() gives back a physical path, with the literal prefix of Windows. The
+    // relative entries of SyncTeX need the same spelling for the root.
     let map = rebase(
         &root.canonicalize()?,
         &main,
@@ -401,11 +401,11 @@ pub async fn install(link: &str, root: &Path, ready: PdfReady) -> io::Result<Ins
     d.remaining = boundary::SNAPSHOT_LIMIT;
     let mut sources = Sources::default();
     for (name, digest) in manifest.sources {
-        // Os nomes do manifesto partem da raiz, mesmo com o documento principal em uma
-        // subpasta. Só os registros do SyncTeX partem da pasta dele.
+        // The names of the manifest start from the root, even with the main document in a
+        // subfolder. Only the records of SyncTeX start from its folder.
         let Some(path) = paths::confined_path(root, Path::new(&name))
             .ok()
-            .filter(|p| boundary::allowed(&name, false) && crate::project::tex(p) && p.is_file())
+            .filter(|p| boundary::allowed(&name) && crate::project::tex(p) && p.is_file())
         else {
             continue;
         };
@@ -509,17 +509,11 @@ async fn host_publish_guest_sync_and_remap(isolated: bool) -> io::Result<()> {
     let data = super::storage::data_dir(&original, None)?;
     let copy = if isolated {
         fs::write(host.join("maain.pdf"), b"original")?;
-        super::isolation::prepare(&original, &data, false, |_| Ok(true))?
+        super::isolation::prepare(&original, &data, |_| Ok(true))?
     } else {
         None
     };
-    let project = Project::open_at(
-        &original,
-        copy.as_deref().unwrap_or(host),
-        &data,
-        false,
-        true,
-    )?;
+    let project = Project::open_at(&original, copy.as_deref().unwrap_or(host), &data, true)?;
     let server = Arc::new(Server::new(
         project,
         Policy {

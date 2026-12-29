@@ -1,30 +1,38 @@
-# Uma etiqueta v* vira os pacotes: instalador e zip no Windows, tar.gz no Linux e macOS.
+# A v* tag becomes the packages: installer and zip on Windows, tar.gz on Linux and a
+# zip with texterm.app for each kind of Mac. "Run workflow" builds them without a tag
+# and leaves them in the page of the run, to try before releasing.
+#
+# The tests are not here: ci.yml runs them for every push, tags included, and a test
+# that fails should be seen there instead of leaving a tag with no packages.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   package:
+    name: ${{ matrix.system }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { system: windows, runner: windows-latest, program: texterm.exe, library: pdfium.dll, pdfium: win-x64 }
-          - { system: linux, runner: ubuntu-24.04, program: texterm, library: libpdfium.so, pdfium: linux-x64 }
-          - { system: macos-arm64, runner: macos-26, program: texterm, library: libpdfium.dylib, pdfium: mac-arm64 }
-          - { system: macos-x64, runner: macos-26-intel, program: texterm, library: libpdfium.dylib, pdfium: mac-x64 }
+          - { system: windows-x64, runner: windows-latest, program: texterm.exe, library: pdfium.dll }
+          - { system: linux-x64, runner: ubuntu-24.04, program: texterm, library: libpdfium.so }
+          - { system: macos-arm64, runner: macos-26, program: texterm, library: libpdfium.dylib }
+          - { system: macos-x64, runner: macos-26-intel, program: texterm, library: libpdfium.dylib }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: System libraries
         if: runner.os == 'Linux'
         run: packaging/linux/libraries.sh
@@ -32,35 +40,38 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install nsis --no-progress -y
       - name: The tag is the version of the program
+        if: github.ref_type == 'tag'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "v$version"
-      # Os testes de interface compartilham estado global de estilo e de módulos.
-      - run: cargo test --locked --workspace -- --test-threads=1
       - run: cargo build --profile dist --locked
-      - run: packaging/pdfium.sh ${{ matrix.pdfium }} pdfium
+      - run: packaging/pdfium.sh ${{ matrix.system }} pdfium
       - run: >
           packaging/package.sh ${{ matrix.system }} target/dist/${{ matrix.program }}
           pdfium/${{ matrix.library }} pdfium/licenses out
       - name: Install, run and remove
         timeout-minutes: 5
         run: packaging/try.sh ${{ matrix.system }} out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.system }}
           path: out/texterm-*
           if-no-files-found: error
 
+  # A system whose build failed does not hold back the others, as long as Windows and
+  # Linux, the two that are tested, are there.
   publish:
     needs: package
+    if: github.ref_type == 'tag' && !cancelled()
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           merge-multiple: true
+      - run: ls texterm-*-windows-x64-setup.exe texterm-*-linux-x64.tar.gz
       - run: sha256sum texterm-* > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:

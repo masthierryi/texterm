@@ -1,10 +1,9 @@
-//! Ctrl+P: uma busca só para arquivos, comandos, ajustes, seções e rótulos.
+//! Ctrl+P: a single search for files, commands, settings, sections and labels.
 //!
-//! `open` junta tudo em uma lista de `Entry`; as seções e os rótulos chegam
-//! depois, de uma thread que lê o projeto. Cada tecla refaz a ordem (`search`),
-//! e `show` devolve o que a pessoa escolheu (`Goal`), que o programa executa.
-//! O primeiro sinal digitado filtra: `>` comandos, `#` seções, `@` rótulos,
-//! `:` uma linha.
+//! `open` gathers everything in a list of `Entry`; the sections and labels arrive later,
+//! from a thread that reads the project. Each key makes the order again (`search`), and
+//! `show` gives back what the person chose (`Goal`), which the program executes. The
+//! first typed sign filters: `>` commands, `#` sections, `@` labels, `:` a line.
 use crate::{
     config::Config,
     editor::{
@@ -25,25 +24,25 @@ use std::{
 };
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-/// O máximo de linhas desenhadas. Digitar mais uma letra é melhor que rolar além delas.
+/// The most lines drawn. Typing one more letter is better than scrolling beyond them.
 const SHOWN: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Goal {
     File(PathBuf),
-    /// Uma linha de um arquivo, ou do documento atual quando ele ainda não tem nome.
+    /// A line of a file, or of the current document when it has no name yet.
     Line(Option<PathBuf>, usize),
     Command(Action),
     ChooseFolder,
-    /// Um ajuste, pelo nome dele na janela.
+    /// A setting, by its name in the window.
     Setting(String),
 }
 
 struct Entry {
-    /// `>`, `#` ou `@`; os arquivos não têm um.
+    /// `>`, `#` or `@`; the files do not have one.
     filter: Option<char>,
     text: String,
-    /// O que a busca compara: minúsculas, sem acento.
+    /// What the search compares: lower case, without accents.
     plain: String,
     detail: String,
     goal: Goal,
@@ -82,16 +81,16 @@ pub struct Finder {
     query: String,
     entries: Vec<Entry>,
     places: Option<Receiver<Vec<Entry>>>,
-    /// Os índices das entradas que casam, a melhor primeiro.
+    /// The indices of the entries that match, the best first.
     matches: Vec<usize>,
     selected: usize,
-    /// O documento na tela, para `:120`.
+    /// The document on the screen, for `:120`.
     current: Option<PathBuf>,
 }
 
 impl Finder {
-    /// Os títulos e rótulos chegam depois, de uma linha que lê o projeto. Um documento
-    /// aberto vale mais que o seu arquivo, e o texto não salvo também é achado.
+    /// The titles and labels arrive later, from a thread that reads the project. An open
+    /// document counts more than its file, and unsaved text is also found.
     pub fn open(
         ctx: &egui::Context,
         config: &Config,
@@ -176,7 +175,7 @@ impl Finder {
         finder
     }
 
-    /// Abre já filtrado: `:` espera o número de uma linha, `>` um comando.
+    /// Opens already filtered: `:` waits for the number of a line, `>` for a command.
     pub fn filter(&mut self, sign: &str) {
         self.query = sign.into();
         self.search();
@@ -215,7 +214,7 @@ impl Finder {
         self.selected = 0;
     }
 
-    /// `Some(None)` fecha sem ir a lugar nenhum.
+    /// `Some(None)` closes without going anywhere.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -289,7 +288,7 @@ impl Finder {
                 }
                 field.request_focus();
                 if self.query == ":" {
-                    // Os dois-pontos ficam; digita-se depois deles.
+                    // The colon stays; one types after it.
                     let mut state =
                         egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
                     let end = egui::text::CCursor::new(1);
@@ -318,15 +317,6 @@ impl Finder {
                             if row == self.selected {
                                 let (fill, radius) = if style.code() {
                                     (palette.selection, 2)
-                                } else if style.blocks() {
-                                    (
-                                        if palette.is_dark() {
-                                            super::styles::blocks::GREEN
-                                        } else {
-                                            palette.selection
-                                        },
-                                        0,
-                                    )
                                 } else if has_shell {
                                     (super::styles::graphic::press_fill(palette), 6)
                                 } else {
@@ -334,6 +324,12 @@ impl Finder {
                                 };
                                 let shape = egui::Shape::rect_filled(response.rect, radius, fill);
                                 ui.painter().set(background, shape);
+                                if style.blocks() {
+                                    // Its rows are full: the chosen one gets an edge.
+                                    let edge = (2., egui::Color32::WHITE);
+                                    let inside = egui::StrokeKind::Inside;
+                                    ui.painter().rect_stroke(response.rect, 0., edge, inside);
+                                }
                                 if up || down {
                                     response.scroll_to_me(None);
                                 }
@@ -364,7 +360,7 @@ impl Finder {
     }
 }
 
-/// `Introdução` vira `introducao`, e é achada com ou sem acento.
+/// `Introdução` becomes `introducao`, and is found with or without the accent.
 pub(super) fn plain(text: &str) -> String {
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -372,8 +368,8 @@ pub(super) fn plain(text: &str) -> String {
         .collect()
 }
 
-/// Maior é melhor. Um pedaço inteiro vence letras espalhadas, e o começo de uma palavra
-/// vence o meio.
+/// Greater is better. A whole piece beats scattered letters, and the beginning of a word
+/// beats the middle.
 pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     let shorter_is_better = |base: i32| base - text.len().min(200) as i32;
     if let Some(at) = text.find(word) {

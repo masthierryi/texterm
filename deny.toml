@@ -1,13 +1,13 @@
-# O que `cargo deny check` aceita das dependências: licenças que cabem em um
-# programa MIT OU Apache-2.0, nenhuma falha conhecida sem explicação aqui e
-# nada que não venha do crates.io.
+# What `cargo deny check` accepts from the dependencies: licenses that fit a program
+# that is MIT OR Apache-2.0, no known flaw without an explanation here and nothing that
+# does not come from crates.io.
 
 [graph]
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 
 [advisories]
-# As que só pararam de ser mantidas vêm por dentro do egui, do rfd e do yrs, sem
-# falha conhecida: só reprovam se forem escolha nossa.
+# The ones that merely stopped being maintained come inside egui, rfd and yrs, without a
+# known flaw: they only fail if they are a choice of ours.
 unmaintained = "workspace"
 ignore = []
 
@@ -31,7 +31,7 @@ allow = [
 ]
 
 [bans]
-# O egui e o wgpu trazem versões diferentes das mesmas peças pequenas.
+# egui and wgpu bring different versions of the same small pieces.
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true

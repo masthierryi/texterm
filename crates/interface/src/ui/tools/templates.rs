@@ -1,10 +1,11 @@
-//! Os modelos de documento. Cada um é uma pasta em `templates/` com um arquivo
-//! principal e, se quiser, `cover.png`; um arquivo solto também vale.
+//! The document templates. Each one is a folder in `templates/` with a main file and, if
+//! wanted, `cover.png`; a loose file is also valid.
 //!
-//! Os que vêm com o programa são gravados nessa pasta uma vez só. Depois disso
-//! são da pessoa: ela muda, apaga alguns ou todos, e eles não voltam
-//! (`local_dir()/templates-written` marca que já foram). Nome e descrição ficam
-//! em comentários no começo do arquivo, que `create` tira do documento novo.
+//! The ones that come with the program are written in that folder only once. After that
+//! they belong to the person: they are changed, some or all deleted, and they do not come
+//! back (`local_dir()/templates-written` marks that they already went). Name and
+//! description stay in comments at the beginning of the file, which `create` removes from
+//! the new document.
 use crate::{
     files::folders::{config_dir, local_dir},
     format::Format,
@@ -20,9 +21,9 @@ pub struct Template {
     pub name: String,
     pub about: String,
     pub format: Format,
-    /// A pasta do modelo, ou o arquivo solto.
+    /// The folder of the template, or the loose file.
     pub path: PathBuf,
-    /// O documento principal.
+    /// The main document.
     main: PathBuf,
 }
 
@@ -36,7 +37,7 @@ macro_rules! shipped {
         ),)*)*]
     };
 }
-/// As primeiras linhas são comentários com `name: …` e `about: …`.
+/// The first lines are comments with `name: …` and `about: …`.
 const SHIPPED: &[(&str, Format, &str, &[u8])] = shipped![
     Latex "tex": "article", "report", "abnt", "ieee", "beamer", "book", "letter", "resume",
         "exam", "poster", "notes";
@@ -45,7 +46,7 @@ const SHIPPED: &[(&str, Format, &str, &[u8])] = shipped![
 ];
 const REFERENCES: &str = "@book{knuth1984texbook,\n  author    = {Knuth, Donald E.},\n  title     = {The {\\TeX}book},\n  publisher = {Addison-Wesley},\n  address   = {Reading},\n  year      = {1984},\n}\n";
 
-/// O valor de `% nome: valor`, nos comentários de qualquer formato.
+/// The value of `% name: value`, in the comments of any format.
 fn described<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let line = line.trim_start_matches(['%', '/', '<', '!', '-', ' ']);
     let value = line.strip_prefix(name)?.strip_prefix(':')?;
@@ -56,7 +57,7 @@ pub fn folder() -> PathBuf {
     config_dir().join("templates")
 }
 
-/// Grava os modelos do programa, na primeira vez.
+/// Writes the templates of the program, the first time.
 pub fn install() -> io::Result<()> {
     install_in(&folder(), &local_dir().join("templates-written"))
 }
@@ -82,10 +83,30 @@ fn install_in(folder: &Path, mark: &Path) -> io::Result<()> {
     std::fs::write(mark, "")
 }
 
+/// The least that LaTeX compiles. An empty file is enough for the other formats.
+const BLANK_LATEX: &str = "\\documentclass{article}\n\n\\begin{document}\n\n\\end{document}\n";
+
 impl Template {
-    /// Os da pasta cujo formato tem o módulo ligado, por formato e nome.
+    /// A blank project of each awake format, and then the ones of the folder, by format and
+    /// name.
     pub fn all() -> Vec<Self> {
-        Self::all_in(&folder())
+        let blank = Format::all_awake().map(Self::blank);
+        blank.chain(Self::all_in(&folder())).collect()
+    }
+
+    /// Not a folder of the person: it is always there, even with every template deleted.
+    fn blank(format: Format) -> Self {
+        Self {
+            name: "Blank project".into(),
+            about: "An empty document, without a template.".into(),
+            format,
+            path: PathBuf::new(),
+            main: PathBuf::new(),
+        }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.path.as_os_str().is_empty()
     }
 
     fn all_in(folder: &Path) -> Vec<Self> {
@@ -116,7 +137,7 @@ impl Template {
         })
     }
 
-    /// Grava o projeto em uma pasta vazia ou nova e devolve o arquivo principal.
+    /// Writes the project in an empty or new folder and gives back the main file.
     pub fn create(&self, folder: &Path) -> io::Result<PathBuf> {
         let main = folder.join("main").with_extension(self.format.extension());
         if main.exists() {
@@ -126,10 +147,14 @@ impl Template {
         }
         std::fs::create_dir_all(folder)?;
         if self.path.is_dir() {
-            // A capa e o documento compilado são do modelo.
+            // The cover and the compiled document belong to the template.
             copy_folder(&self.path, folder, &["cover.png", "main.pdf"])?;
         }
-        let text = std::fs::read_to_string(&self.main)?;
+        let text = match (self.is_blank(), self.format) {
+            (true, Format::Latex) => BLANK_LATEX.to_owned(),
+            (true, _) => String::new(),
+            _ => std::fs::read_to_string(&self.main)?,
+        };
         let is_label = |line: &&str| {
             let mut names = ["name", "about"].iter();
             names.any(|name| described(line, name).is_some())
@@ -162,7 +187,7 @@ mod tests {
     use super::*;
     use crate::ui::home::cover;
 
-    /// Os modelos do programa, em uma pasta de teste.
+    /// The templates of the program, in a test folder.
     fn shipped() -> (tempfile::TempDir, Vec<Template>) {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("templates");
@@ -170,6 +195,25 @@ mod tests {
         let all = Template::all_in(&folder);
         assert_eq!(all.len(), SHIPPED.len());
         (root, all)
+    }
+
+    #[test]
+    fn a_blank_project_has_one_document_that_opens() {
+        for format in [Format::Latex, Format::Typst, Format::Markdown] {
+            let folder = tempfile::tempdir().unwrap();
+            let place = folder.path().join("ação 😀");
+            let blank = Template::blank(format);
+            assert!(blank.is_blank() && blank.create(&place).is_ok());
+            assert_eq!(std::fs::read_dir(&place).unwrap().count(), 1);
+            let project = crate::project::Project::open(place.clone()).unwrap();
+            let main = project.main_tex.expect("the document is the main one");
+            let text = std::fs::read_to_string(main).unwrap();
+            assert_eq!(text.is_empty(), format != Format::Latex);
+            assert!(
+                blank.create(&place).is_err(),
+                "it never writes over another"
+            );
+        }
     }
 
     #[test]
@@ -219,7 +263,7 @@ mod tests {
     fn every_shipped_template_has_a_cover() {
         let (root, all) = shipped();
         for template in all {
-            let picture = cover(&template.path).unwrap();
+            let picture = cover(&template.path, 560).unwrap();
             assert_eq!(picture.size[0], 560, "{template:?}");
         }
         let folder = root.path().join("templates/ação 🙂");
@@ -230,15 +274,15 @@ mod tests {
             (mine.name.as_str(), mine.format),
             ("Meu -> 1", Format::Typst)
         );
-        assert!(cover(&folder).is_none());
+        assert!(cover(&folder, 560).is_none());
         let picture = image::RgbImage::new(1120, 1500);
         picture.save(folder.join("cover.png")).unwrap();
-        assert_eq!(cover(&folder).unwrap().size, [560, 750]);
+        assert_eq!(cover(&folder, 560).unwrap().size, [560, 750]);
         let main = mine.create(&root.path().join("novo")).unwrap();
         assert_eq!(std::fs::read_to_string(main).unwrap(), "= Olá\n");
     }
 
-    /// Com TEXTERM_COVERS, grava as imagens de `data/templates/covers`.
+    /// With TEXTERM_COVERS, writes the images of `data/templates/covers`.
     #[test]
     #[ignore = "Requires LuaLaTeX, abntex2, IEEEtran, beamer, Typst and Pandoc"]
     fn shipped_templates_compile() {

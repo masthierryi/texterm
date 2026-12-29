@@ -1,0 +1,51 @@
+% name: Research proposal
+% about: Objectives, methods and schedule for a graduate program.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs,enumitem,setspace}
+\usepackage[hidelinks]{hyperref}
+\onehalfspacing
+
+\title{Title of the Project}
+\author{Candidate \\ \small Advisor: Name of the Advisor}
+\date{Program, University --- \the\year}
+
+\begin{document}
+\maketitle
+
+\section{Summary}
+The problem, the approach and what will exist at the end, in ten lines.
+
+\section{Background}
+What is known, and the gap this project fills~\cite{knuth1984texbook}.
+
+\section{Objectives}
+\begin{enumerate}[nosep]
+  \item The general objective.
+  \item The first specific objective, which can be verified.
+  \item The second specific objective.
+\end{enumerate}
+
+\section{Methods}
+How each objective will be reached, and what happens if a step fails.
+
+\section{Schedule}
+\begin{center}
+  \begin{tabular}{lcccc}
+    \toprule
+    Activity & 1st term & 2nd term & 3rd term & 4th term \\
+    \midrule
+    Literature review & $\bullet$ & $\bullet$ &           &           \\
+    Experiments       &           & $\bullet$ & $\bullet$ &           \\
+    Writing           &           &           & $\bullet$ & $\bullet$ \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+\section{Expected results}
+Papers, data and programs the project will leave.
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

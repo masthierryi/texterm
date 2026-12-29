@@ -1,26 +1,26 @@
-//! O menu, a linha de estado e a moldura da janela no estilo TUI.
+//! The menu, the status line and the frame of the window in the TUI style.
 //!
-//! Ideia central: a mesma informação da barra gráfica (`shell.rs`), em texto e em uma
-//! linha. O que não cabe some pela ordem de importância, e o modo nunca some. Entra: o
-//! estado. Sai: ações.
+//! The idea: the same information as the graphical bar (`shell.rs`), in text and in one
+//! line. What does not fit disappears by order of importance, and the mode never
+//! disappears. In: the state. Out: actions.
 use super::*;
 
 impl Texterm {
-    /// Se o menu aparece agora: sempre, enquanto aberto ou sob o ponteiro.
+    /// Whether the menu appears now: always, while open or under the pointer.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
         if ui::styles::active(&self.config).has_shell() {
             let mode = ui::styles::menu_mode(&self.config);
             let style = ui::styles::active(&self.config);
-            let height = ui::shell::toolbar_height(&self.config);
-            let narrow = ctx.content_rect().width() < ui::styles::graphic::unit(&self.config, 970.);
-            let extra = if self.menu_hover && narrow {
-                style.row_height(&self.config) + 4.
-            } else {
-                0.
+            // Only Blocks shows it with the pointer; in a narrow window it has two lines.
+            let is_narrow = shell::blocks::is_narrow(ctx.content_rect().width(), &self.config);
+            let extra = match self.menu_hover && is_narrow {
+                true => style.row_height(&self.config) + 4.,
+                false => 0.,
             };
+            let bottom = ui::shell::toolbar_height(&self.config) + extra;
             self.menu_hover = style.blocks()
                 && mode == "hover"
-                && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= height + extra));
+                && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= bottom));
             return self.menu_open || self.menu_expanded || mode == "always" || self.menu_hover;
         }
         let pointer = ctx.input(|input| input.pointer.hover_pos());
@@ -35,7 +35,7 @@ impl Texterm {
         self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
     }
 
-    /// Diz como trazer de volta o menu escondido.
+    /// Says how to bring the hidden menu back.
     pub(super) fn menu_hint(&mut self, ctx: &Context, show_menu: bool) {
         if let Some(end) = self.menu_tip_until {
             let remaining = end - ctx.input(|i| i.time);
@@ -150,8 +150,8 @@ impl Texterm {
         }
     }
 
-    /// O lualine diz `NORMAL` e `12:4`; os editores com menus dizem `Vim: Normal` e `Ln
-    /// 12, Col 4`.
+    /// lualine says `NORMAL` and `12:4`; editors with menus say `Vim: Normal` and `Ln 12,
+    /// Col 4`.
     pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
         let terminal = ui::styles::active(&self.config).terminal_labels();
@@ -198,195 +198,123 @@ impl Texterm {
         }
     }
 
-    pub(super) fn statusline(&mut self, ui: &mut Ui) -> bool {
-        let mut dropup_open = false;
+    /// How far down the text the cursor is, as Vim says it.
+    fn place(&self) -> String {
         let buffer = self.active();
-        let vim = self.config.editor_mode == "vim";
-        let style = ui::styles::active(&self.config);
-        let terminal = style.terminal_labels();
-        let modes = self.mode_name();
-        let workflow = if self.is_fast() {
-            "FAST"
-        } else {
-            tr("COMPILER")
-        };
-        let workflow = if terminal {
-            format!("[{workflow}]")
-        } else {
-            workflow.into()
-        };
-        let palette = crate::theme::palette(&self.config);
-        let open_chat = std::cell::Cell::new(false);
-        let badges = |ui: &mut Ui| {
-            let mut action = None;
-            let news = self.collaboration.unread() + self.session_chat.unread_news;
-            let people = self.collaboration.count();
-            if ui::status_bar::collaborators(ui, people, news, &self.config) {
-                open_chat.set(true);
-            }
-            let measure = |text: &str| {
-                ui.painter()
-                    .layout_no_wrap(
-                        text.to_owned(),
-                        FontId::monospace(self.config.ui_font_size),
-                        palette.fg,
-                    )
-                    .size()
-                    .x
-            };
-            let full =
-                measure(&modes.to_uppercase()) + measure(&workflow) + 24. + 3. * style.status_gap();
-            if !terminal || ui.available_width() >= full {
-                if style.mode_block(ui, &self.config, &modes).clicked() {
-                    action = Some(Action::SetVim(!vim));
-                }
-                style.status_divider(ui, palette);
-            }
-            if style.badge(ui, &self.config, &workflow).clicked() {
-                action = Some(Action::TogglePreview);
-            }
-            style.status_divider(ui, palette);
-            action
-        };
-        let filename = buffer
-            .path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_else(|| self.strings.untitled.as_str().into());
-        let position = message(
-            &message(
-                if terminal {
-                    &self.strings.position
-                } else {
-                    &self.strings.status_position
-                },
-                "line",
-                &(buffer.line() + 1).to_string(),
-            ),
-            "column",
-            &(buffer.column() + 1).to_string(),
-        );
-        let mut go_back = false;
-        let mut problems = false;
-        let mut recipe = None;
-        let mut chosen = None;
-        ui.spacing_mut().item_spacing.x = style.status_gap();
-        let reserve = if terminal {
-            let font = FontId::monospace(self.config.ui_font_size);
-            ui.painter()
-                .layout_no_wrap(format!("{workflow}  {position}"), font, palette.fg)
-                .size()
-                .x
-                + 6. * style.status_gap()
-                + 4.
-        } else {
-            0.
-        };
+        let (line, last) = (buffer.line(), buffer.rope().len_lines().saturating_sub(1));
+        match line {
+            0 => tr("Top").into(),
+            _ if line >= last => tr("Bottom").into(),
+            _ => format!("{}%", line * 100 / last),
+        }
+    }
+
+    /// One line of words, as in a terminal: the mode and the file on the left, the state
+    /// and where the cursor is on the right. From the right to the left, what does not
+    /// fit is left out; the mode and the place always fit. Says whether the recipes are
+    /// open.
+    pub(super) fn statusline(&mut self, ui: &mut Ui) -> bool {
+        use ui::widgets::word;
+        let c = &self.config;
+        let s = &self.strings;
+        let p = crate::theme::palette(c);
+        let style = ui::styles::active(c);
+        let buffer = self.active();
+        let is_vim = c.editor_mode == "vim";
+        let is_document = buffer.kind == BufferKind::Document;
+        let mode = self.mode_name();
+        let (mut chosen, mut recipe, mut is_open) = (None, None, false);
+        let (mut show_problems, mut open_chat) = (false, false);
+        let cell = c.ui_font_size * 0.62;
+        let least = cell * (mode.chars().count() as f32 + 6.);
+        let fits = |ui: &Ui, letters: usize| ui.available_width() >= least + cell * letters as f32;
+        ui.spacing_mut().item_spacing.x = 0.;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if self.active > 0 && !self.config.enable_editor_tabs {
-                go_back = ui::widgets::tool_text(ui, &self.config, &self.strings.back_to_document)
-                    .clicked();
+            let line = message(&s.position, "line", &(buffer.line() + 1).to_string());
+            let position = message(&line, "column", &(buffer.column() + 1).to_string());
+            if fits(ui, 20) {
+                word(ui, c, &self.place(), p.soft);
             }
-            if self.config.editor_mode == "vim" && self.vim.mode == VimMode::Command {
-                let prompt = if self.vim.searching {
-                    &self.strings.search_prompt
-                } else {
-                    &self.strings.command_prompt
-                };
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    chosen = badges(ui).or(chosen);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{prompt}{}", self.vim.command)).monospace(),
-                        )
-                        .truncate(),
-                    );
-                });
-                return;
-            }
-            if buffer.kind == BufferKind::Document
-                && (!terminal || ui.available_width() >= reserve + 9. * self.config.ui_font_size)
-            {
-                (chosen, recipe, dropup_open) = ui::status_bar::actions(
-                    ui,
-                    &self.strings,
-                    &self.shown_config(),
-                    &self.bindings,
-                    self.build.is_some(),
-                    self.format(),
-                );
-                let warnings = self.issues.iter().filter(|d| d.warning).count();
-                if !terminal || ui.available_width() >= reserve + 8. * self.config.ui_font_size {
-                    problems = ui::widgets::diagnostics(
-                        ui,
-                        &self.config,
-                        &self.strings,
-                        self.issues.len() - warnings,
-                        warnings,
-                    )
-                    .on_hover_ui(|ui| {
-                        ui.label(&self.strings.problems);
-                        for issue in self.issues.iter().take(8) {
-                            ui.label(format!("{}:{} {}", issue.line, issue.column, issue.message));
-                        }
-                    })
-                    .clicked();
+            word(ui, c, &position, p.fg);
+            if is_document && fits(ui, 40) {
+                let is_running = self.build.is_some();
+                let format = self.format();
+                (chosen, recipe, is_open) =
+                    ui::status_bar::actions(ui, s, c, &self.bindings, is_running, format);
+                let work = tr(if self.is_fast() { "fast" } else { "source" });
+                let toggle = Action::TogglePreview;
+                if toggle.fits(format) && word(ui, c, work, p.soft).clicked() {
+                    chosen = Some(toggle);
                 }
             }
-            if buffer.kind == BufferKind::Document {
-                style.status_divider(ui, palette);
+            if is_document && !self.issues.is_empty() && fits(ui, 30) {
+                let warnings = self.issues.iter().filter(|issue| issue.warning).count();
+                let errors = self.issues.len() - warnings;
+                for (count, letter, color) in [(warnings, 'W', p.warning), (errors, 'E', p.error)] {
+                    if count == 0 {
+                        continue;
+                    }
+                    let badge = word(ui, c, &format!("{letter}{count}"), color);
+                    show_problems |= badge
+                        .on_hover_ui(|ui| {
+                            for issue in self.issues.iter().take(8) {
+                                let at = format!("{}:{}", issue.line, issue.column);
+                                ui.label(format!("{at} {}", issue.message));
+                            }
+                        })
+                        .clicked();
+                }
             }
-            if self.config.git_mode == config::GitMode::Advanced
-                && let Some(badge) = self.git.as_ref().and_then(|git| git.badge(&self.strings))
-                && (!terminal
-                    || ui.available_width()
-                        >= reserve + ui::widgets::tool_width(ui, &self.config, &badge))
-                && style
-                    .badge(ui, &self.config, &badge)
-                    .on_hover_text(&self.strings.git_title)
+            if c.git_mode == config::GitMode::Advanced
+                && let Some(badge) = self.git.as_ref().and_then(|git| git.badge(s))
+                && fits(ui, 24 + badge.chars().count())
+                && word(ui, c, &badge, p.soft)
+                    .on_hover_text(&s.git_title)
                     .clicked()
             {
                 chosen = Some(Action::Git);
             }
-            style.status_divider(ui, palette);
-            if terminal {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(position).font(FontId::monospace(self.config.ui_font_size)),
-                    )
-                    .extend(),
-                );
-                ui.add_space(6.);
-            } else {
-                ui.label(RichText::new(position));
-            }
-            if vim && let Some(command) = self.vim.pending_command() {
-                let color = self.config.vim_showcmd_color.map_or_else(
-                    || crate::theme::palette(&self.config).fg.gamma_multiply(0.55),
-                    |[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a),
-                );
-                ui.label(
-                    RichText::new(command)
-                        .font(ui::help_modals::key_font(self.config.ui_font_size))
-                        .color(color),
-                );
-            }
-            if buffer.dirty {
-                ui.colored_label(
-                    crate::theme::palette(&self.config).accent,
-                    &self.strings.dirty_marker,
-                );
+            let news = self.collaboration.unread() + self.session_chat.unread_news;
+            open_chat = ui::status_bar::collaborators(ui, self.collaboration.count(), news, c);
+            if is_vim && let Some(command) = self.vim.pending_command() {
+                let color = c.vim_showcmd_color.map_or(p.soft, |[r, g, b, a]| {
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+                });
+                word(ui, c, command, color);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                // Os itens da esquerda só têm o espaço que os da direita deixaram e são
-                // cortados nele, e nunca passam por cima de `Ln X, Col Y`.
+                // What is on the left has the room that the right left, and is cut in it.
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                chosen = badges(ui).or(chosen);
-                if !self.config.enable_editor_tabs {
-                    ui.add(egui::Label::new(filename).truncate().selectable(false));
+                if style.mode_block(ui, c, &mode).clicked() {
+                    chosen = Some(Action::SetVim(!is_vim));
                 }
+                if is_vim && self.vim.mode == VimMode::Command {
+                    let prompt = if self.vim.searching {
+                        &s.search_prompt
+                    } else {
+                        &s.command_prompt
+                    };
+                    let text = format!(" {prompt}{}", self.vim.command);
+                    ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
+                    return;
+                }
+                if self.active > 0
+                    && !c.enable_editor_tabs
+                    && word(ui, c, tr("back"), p.accent)
+                        .on_hover_text(&s.back_to_document)
+                        .clicked()
+                {
+                    chosen = Some(Action::BackToTex);
+                }
+                ui.add_space(cell);
+                let mut file = self.file_trail().join("/");
+                if buffer.dirty {
+                    file += " [+]";
+                }
+                let file = RichText::new(file).monospace().color(p.fg);
+                ui.add(egui::Label::new(file).truncate().selectable(false));
                 if let Some(status) = &self.build_status {
+                    ui.add_space(2. * cell);
                     ui::status_bar::build_label(ui, status);
                 }
             });
@@ -397,17 +325,14 @@ impl Texterm {
         if let Some(way) = recipe {
             self.build_as(ui.ctx(), way);
         }
-        if problems {
+        if show_problems {
             self.show_problems(ui.ctx());
         }
-        if go_back {
-            self.action(Action::BackToTex, ui.ctx());
-        }
-        if open_chat.get() {
+        if open_chat {
             self.session_chat.open = !self.session_chat.open;
             self.session_chat.focus = self.session_chat.open;
         }
-        dropup_open
+        is_open
     }
 
     pub(super) fn chrome(&self, ui: &Ui) {

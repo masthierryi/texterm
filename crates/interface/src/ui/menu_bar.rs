@@ -1,8 +1,9 @@
-//! O menu do programa.
+//! The menu of the program.
 //!
-//! Ideia central: o menu é uma tabela de `Action`; o nome, o ícone, o atalho e se está
-//! disponível vêm da própria ação, e o que é de um módulo que dorme não aparece. Entra:
-//! a configuração e o formato do documento. Sai: a ação escolhida.
+//! The idea: the menu is a table of `Action`; the name, the icon, the shortcut and
+//! whether it is available come from the action itself, and what belongs to a sleeping
+//! module does not appear. In: the settings and the format of the document. Out: the
+//! chosen action.
 use super::widgets::{icon_row, row, row_width};
 use crate::i18n::tr;
 use crate::ui::collaboration::Dialog;
@@ -31,8 +32,8 @@ pub enum ToolAction {
     Context,
 }
 
-/// O ícone de uma ação nos menus. As que ligam e desligam algo não têm: a
-/// coluna é da marca.
+/// The icon of an action in the menus. The ones that turn something on and off have none:
+/// the column belongs to the mark.
 pub fn icon_of(action: Action) -> Option<&'static str> {
     Some(match action {
         Open => "file",
@@ -69,13 +70,18 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Git => "branch",
         Ai => "ai",
         Palette | Quick => "search",
+        Extract => "new_file",
+        Suggest => "chat",
+        Suggestions => "list",
+        ImportDocument => "download",
+        ExportDocument | DrawOutside => "external",
         _ => return None,
     })
 }
 
 const OPEN_FIRST: &str = "open_first_menu";
 
-/// O próximo quadro que mostrar o menu abre o primeiro grupo dele.
+/// The next frame that shows the menu opens its first group.
 pub fn open_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(OPEN_FIRST.into(), true));
 }
@@ -94,7 +100,7 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
             ),
             ("Copy Invite Link", ToolAction::CopyInvite),
             ("Session chat", ToolAction::Chat),
-            ("Stop Server", ToolAction::Stop),
+            ("End session", ToolAction::Stop),
         ]
     } else {
         &[
@@ -130,6 +136,7 @@ pub fn show(
                 &[Open, Folder, Action::NewProject],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
+                &[ImportDocument, ExportDocument],
                 &[Snippets, Dictionary, Keybinds, Themes, Recipes],
                 &[Settings],
                 &[Quit],
@@ -139,7 +146,8 @@ pub fn show(
             &s.edit_menu,
             &[
                 &[Undo, Redo],
-                &[SmartIndent],
+                &[SmartIndent, Extract],
+                &[Suggest, Suggestions],
                 &[Bold, Italic, TextColor],
                 &[SpellCheck, GrammarCheck],
                 &[SetVim(false), SetVim(true)],
@@ -154,7 +162,7 @@ pub fn show(
                     Action::Tool(Tool::Table),
                 ],
                 &[Action::Tool(Tool::References)],
-                &[PasteImage],
+                &[PasteImage, DrawOutside],
             ],
         ),
         (
@@ -162,7 +170,7 @@ pub fn show(
             &[
                 &[ToggleMenu, AlwaysOnTop],
                 &[Status(None), LineNumbers, ToggleRelative, Wrap],
-                &[TogglePdf, PdfWindow, Tree, Problems, LiveStrip],
+                &[TogglePdf, PdfWindow, Tree, Outline, Problems, LiveStrip],
             ],
         ),
         (
@@ -186,7 +194,7 @@ pub fn show(
             ],
         ),
     ];
-    // O que dorme sai do menu, e um menu que fica vazio sai da barra.
+    // What sleeps leaves the menu, and a menu that becomes empty leaves the bar.
     let tools = tr("Tools");
     let has = |module| c.has(module);
     let has_tools = has(Module::Git) || has(Module::Ai) || has(Module::Collab) || collab.running();
@@ -214,8 +222,8 @@ pub fn show(
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         )
         .ui(ui, |ui| {
-            // Usa a largura natural dos nomes, e o menu a mais cabe em janelas
-            // estreitas.
+            // Uses the natural width of the names, and the extra menu fits narrow
+            // windows.
             ui.spacing_mut().item_spacing.x = 4.;
 
             let ids: Vec<_> = groups
@@ -405,6 +413,7 @@ pub fn show(
                                     Wrap => Some(c.word_wrap),
                                     Tree => Some(c.show_project_tree),
                                     Problems => Some(c.show_problems_panel),
+                                    Outline => Some(c.show_outline),
                                     LiveStrip => Some(c.live_preview_strip),
                                     Sheet(view) => Some(c.inline_preview && c.page_view == view),
                                     PdfWindow => Some(c.pdf_window),
@@ -470,7 +479,7 @@ pub fn show(
                     .is_some();
             }
             let mut empty = ui.available_rect_before_wrap();
-            let controls = super::window_controls::width(c);
+            let controls = super::window_controls::room(c, "right");
             empty.max.x = empty
                 .right()
                 .min(ui.ctx().viewport_rect().right() - controls);
@@ -502,7 +511,7 @@ fn collab_menu_order_and_session_items() {
             "Host / Collaboration Settings",
             "Copy Invite Link",
             "Session chat",
-            "Stop Server"
+            "End session"
         ]
     );
     assert_eq!(labels(true, true), ["Session chat", "Exit Session"]);
@@ -634,33 +643,18 @@ fn view_stays_open_across_mode_changes() {
         )
         .0
     };
-    let icons = |out: &egui::FullOutput| {
-        out.shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Path(path) if matches!(path.points.len(), 3 | 5) && path.closed => {
-                    Some(s.shape.visual_bounding_rect().center())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
     c.inline_preview = true;
-    c.toolbar_style = "ascii".into();
     let fast = frame(vec![], &c).1;
-    assert!(icons(&fast).is_empty());
-    assert_eq!(
-        click(locate(&fast, &s.render_ascii), &c).1,
-        Some(ToggleRender)
-    );
+    assert_eq!(click(locate(&fast, "render"), &c).1, Some(ToggleRender));
     c.inline_preview = false;
-    c.toolbar_style = "filled".into();
     let (_, out) = frame(vec![], &c);
-    let buttons = icons(&out);
-    assert_eq!(buttons.len(), 5);
-    assert_eq!(click(buttons[4], &c).1, Some(TogglePdf));
-    assert_eq!(click(buttons[2], &c).1, Some(DraftRun));
-    assert_eq!(click(buttons[1], &c).1, Some(Compile));
+    for (word, action) in [
+        ("pdf", TogglePdf),
+        ("draft", DraftRun),
+        ("compile", Compile),
+    ] {
+        assert_eq!(click(locate(&out, word), &c).1, Some(action));
+    }
     click(locate(&out, &s.view_menu), &c);
     for next in ["always", "hidden", "hover"] {
         frame(vec![], &c);
@@ -782,6 +776,11 @@ fn dropdown_transitions() {
         SaveAs,
         SaveVersion,
         VersionHistory,
+        ImportDocument,
+        ExportDocument,
+        DrawOutside,
+        Suggest,
+        Suggestions,
         Settings,
         Quit,
         Undo,

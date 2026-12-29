@@ -1,8 +1,8 @@
-//! A linha de estado: o que o programa está fazendo e o que falta fazer.
+//! The status line: what the program is doing and what is left to do.
 //!
-//! Ideia central: durante uma compilação, os passos dela aparecem com o tempo de cada
-//! um; fora dela, a linha diz a receita e o resultado da última. Cada item é também um
-//! botão para o que ele diz. Entra: o progresso. Sai: a ação escolhida.
+//! The idea: during a compilation, its steps appear with the time of each; outside it,
+//! the line says the recipe and the result of the last one. Each item is also a button
+//! for what it says. In: the progress. Out: the chosen action.
 use crate::i18n::tr;
 use crate::{
     config::Config,
@@ -44,8 +44,8 @@ impl Steps {
         }
     }
 }
-/// Quantas pessoas estão na sessão e quantas mensagens esperam. `true` quando clicado,
-/// o que abre a conversa.
+/// How many people are in the session and how many messages wait. `true` when clicked,
+/// which opens the conversation.
 pub fn collaborators(ui: &mut Ui, count: Option<usize>, waiting: usize, c: &Config) -> bool {
     let Some(count) = count else {
         return false;
@@ -139,6 +139,7 @@ pub fn build_label(ui: &mut Ui, status: &str) {
             p.circle_filled(r.center(), 4., ink);
         }
     }
+    ui.add_space(6.);
     ui.add(egui::Label::new(label).truncate());
 }
 #[test]
@@ -154,14 +155,14 @@ fn compact_build_report() {
         "Summary: 2.4 s | ran: tex, tex | skipped: biber (unchanged inputs)"
     );
 }
-/// Como compilar, escolhido ao lado do botão.
+/// How to compile, chosen beside the button.
 pub enum Way {
     Recipe(String),
-    /// O que grava o PDF para o Pandoc.
+    /// What writes the PDF for Pandoc.
     Engine(String),
     MarkdownStyle(String),
 }
-/// O que o botão de compilar vai usar.
+/// What the compile button is going to use.
 pub fn way_label(c: &Config, format: Format) -> String {
     match format {
         Format::Typst => "Typst".into(),
@@ -176,11 +177,11 @@ pub const MARKDOWN_STYLES: [(&str, &str); 3] = [
     ("plain", "Pandoc default"),
 ];
 
-/// Os motores e os estilos do Markdown.
+/// The engines and the styles of Markdown.
 fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     use crate::compiler::runner::markup;
     let mut way = None;
-    // Procurar programas lê muitas pastas: uma vez a cada abertura.
+    // Looking for programs reads many folders: once for each opening.
     let id = egui::Id::new("markdown_engines");
     let frame = ui.ctx().cumulative_frame_nr();
     let known = ui.data(|d| d.get_temp::<(u64, Vec<&'static str>)>(id));
@@ -233,7 +234,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
     way
 }
 
-/// As receitas, e compilar ao salvar. Devolve também se está aberto.
+/// The recipes, and compiling on save. Also gives back whether it is open.
 pub fn recipe_menu(
     button: &egui::Response,
     s: &Strings,
@@ -279,7 +280,8 @@ pub fn recipe_menu(
                             return;
                         }
                         _ => {
-                            // Fora da disposição justificada do menu, que espalha as palavras.
+                            // Outside the justified layout of the menu, which spreads the
+                            // words.
                             ui.vertical(|ui| {
                                 ui.weak(tr("Typst requires no recipe; `typst compile` performs the complete build."))
                             });
@@ -317,6 +319,8 @@ pub fn recipe_menu(
     (chosen, recipe, is_open)
 }
 
+/// What the terminal offers for a document, in words: `pdf  draft  compile ▴`, where the
+/// arrow opens the recipes, or `render` in Fast Mode. Laid out from right to left.
 pub fn actions(
     ui: &mut Ui,
     s: &Strings,
@@ -325,9 +329,8 @@ pub fn actions(
     running: bool,
     format: Format,
 ) -> (Option<Action>, Option<Way>, bool) {
-    let mut dropup_open = false;
-    let mut recipe = None;
-    let mut chosen = None;
+    use super::widgets::word;
+    let p = crate::theme::palette(c);
     let tip = |action: Action, label: &str| {
         let chords = keys.active_chord(action, c.inline_preview);
         let shortcut = chords
@@ -343,232 +346,78 @@ pub fn actions(
                 .replace("{shortcut}", shortcut)
         }
     };
-    let palette = crate::theme::palette(c);
-    let accent = palette.accent;
-    let size = c.ui_font_size;
-    let modern = !super::styles::active(c).terminal_labels();
-    let tool_width = |width: f32| (if modern { size * 1.65 } else { width }) - 2.;
-    let outline = |ui: &mut Ui, width: f32| super::widgets::tool(ui, c, tool_width(width));
     if c.inline_preview && !running {
-        let terminal = super::styles::active(c).terminal_labels();
-        let width = if terminal {
-            // `[x]` e depois o nome, ou um ícone da largura de duas células.
-            let label = if c.toolbar_style == "ascii" {
-                s.render_ascii.chars().count()
-            } else {
-                2
-            };
-            size * 0.62 * (4 + label) as f32 + 16.
+        let color = if c.fast_render_enabled {
+            p.accent
         } else {
-            size * 3.35
+            p.muted
         };
-        let (rect, response) = super::widgets::tool(ui, c, width - 2.);
-        let end = super::widgets::paint(
-            ui,
-            rect.left_center() + egui::vec2(10., 0.),
-            Some(c.fast_render_enabled),
-        );
-        let center = egui::pos2(end + 4. + size * 0.4, rect.center().y);
-        if c.toolbar_style == "ascii" {
-            ui.painter().text(
-                egui::pos2(end + 4., rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                &s.render_ascii,
-                egui::FontId::monospace(size),
-                accent,
-            );
-        } else {
-            let p = |x, y| center + egui::vec2(x, y) * (size / 18.);
-            let filled = c.toolbar_style == "filled";
-            let glyph = |points| super::widgets::glyph(ui, points, accent, filled);
-            if filled {
-                glyph(vec![p(-7., -8.), p(7., -8.), p(7., -5.), p(-1., -5.)]);
-                glyph(vec![p(-7., -8.), p(-1., -5.), p(3., 0.), p(-1., 0.)]);
-                glyph(vec![p(-1., 0.), p(3., 0.), p(-1., 5.), p(-7., 8.)]);
-                glyph(vec![p(-7., 8.), p(-1., 5.), p(7., 5.), p(7., 8.)]);
-            } else {
-                glyph(vec![
-                    p(-7., -8.),
-                    p(7., -8.),
-                    p(7., -5.),
-                    p(-1., -5.),
-                    p(3., 0.),
-                    p(-1., 5.),
-                    p(7., 5.),
-                    p(7., 8.),
-                    p(-7., 8.),
-                    p(-1., 0.),
-                ]);
-            }
-        }
-        if response
-            .on_hover_text(tip(ToggleRender, &s.toggle_render))
-            .clicked()
-        {
-            chosen = Some(ToggleRender);
-        }
+        let render =
+            word(ui, c, tr("render"), color).on_hover_text(tip(ToggleRender, &s.toggle_render));
+        return (render.clicked().then_some(ToggleRender), None, false);
+    }
+    let arrow = word(ui, c, "\u{25b4}", p.muted).on_hover_text(&s.run_recipe);
+    let (mut chosen, recipe, is_open) = recipe_menu(&arrow, s, c, true, format);
+    let [compile, stop] = ["compile", "stop"].map(tr);
+    // Both take the room of the longer one, so nothing moves when a build starts.
+    let longest = compile.chars().count().max(stop.chars().count());
+    let label = if running { stop } else { compile };
+    let help = if running {
+        tr("Stop").to_owned()
     } else {
-        for action in [Compile, DraftRun, TogglePdf] {
-            if c.inline_preview && action != Compile {
-                continue;
-            }
-            let (rect, response) = if action == Compile && running {
-                // Casa com os controles juntos de compilar e receita, que não têm espaço entre
-                // si.
-                let width = tool_width(size * 2.05)
-                    + tool_width(size * 1.35)
-                    + super::styles::active(c).icon_padding();
-                super::widgets::tool(ui, c, width)
-            } else if action == Compile {
-                let spacing = ui.spacing().item_spacing.x;
-                ui.spacing_mut().item_spacing.x = 0.;
-                let (run, arrow) = if ui.layout().main_dir() == egui::Direction::RightToLeft {
-                    let arrow = outline(ui, size * 1.35);
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    (outline(ui, size * 2.05), arrow)
-                } else {
-                    let run = outline(ui, size * 2.05);
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    (run, outline(ui, size * 1.35))
-                };
-                let center = arrow.0.center();
-                let offset = |x, y| center + egui::vec2(x, y) * size;
-                super::widgets::glyph(
-                    ui,
-                    vec![offset(-0.28, -0.13), offset(0.28, -0.13), offset(0., 0.18)],
-                    accent,
-                    true,
-                );
-                let button = arrow.1.on_hover_text(&s.run_recipe);
-                (chosen, recipe, dropup_open) = recipe_menu(&button, s, c, true, format);
-                run
-            } else {
-                let is_enabled = action.fits(format);
-                ui.add_enabled_ui(is_enabled, |ui| outline(ui, size * 2.35))
-                    .inner
-            };
-            let accent = if action.fits(format) {
-                accent
-            } else {
-                accent.gamma_multiply(0.35)
-            };
-            let point = |x, y| rect.center() + egui::vec2(x, y) * (size / 18.);
-            let filled = c.toolbar_style == "filled";
-            let glyph = |vertices| super::widgets::glyph(ui, vertices, accent, filled);
-            if c.toolbar_style == "ascii" && !(running && action == Compile) {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    if action == TogglePdf {
-                        &s.pdf_ascii
-                    } else if action == DraftRun {
-                        &s.draft_ascii
-                    } else {
-                        &s.run_ascii
-                    },
-                    egui::FontId::monospace(size),
-                    accent,
-                );
-            } else if action == TogglePdf {
-                glyph(vec![
-                    point(-6., -8.),
-                    point(2., -8.),
-                    point(6., -4.),
-                    point(6., 8.),
-                    point(-6., 8.),
-                ]);
-                let ink = if filled { palette.bg } else { accent };
-                for y in [-1., 3.] {
-                    ui.painter()
-                        .line_segment([point(-3., y), point(3., y)], (1.2, ink));
-                }
-            } else if action == DraftRun && !filled {
-                glyph(vec![
-                    point(3., -9.),
-                    point(-6., 1.),
-                    point(-0.5, 1.),
-                    point(-3., 9.),
-                    point(6., -1.),
-                    point(0.5, -1.),
-                ]);
-            } else if action == DraftRun {
-                glyph(vec![point(3., -9.), point(-6., 1.), point(1., 1.)]);
-                glyph(vec![point(-1., -1.), point(6., -1.), point(-3., 9.)]);
-            } else if running {
-                glyph(vec![
-                    point(-6., -6.),
-                    point(6., -6.),
-                    point(6., 6.),
-                    point(-6., 6.),
-                ]);
-            } else {
-                glyph(vec![point(-5., -8.), point(8., 0.), point(-5., 8.)]);
-            }
-            if response
+        let automatic = if c.auto_compile_on_save {
+            format!("\n✓ {}", s.compile_on_save)
+        } else {
+            String::new()
+        };
+        let way = way_label(c, format);
+        format!("{}\n{way}{automatic}", tip(Compile, Compile.label(s)))
+    };
+    let color = if running { p.warning } else { p.accent };
+    let main = word(ui, c, &format!("{label:>longest$}"), color).on_hover_text(help);
+    if main.clicked() {
+        chosen = Some(Compile);
+    }
+    if !c.inline_preview {
+        for (action, label, help) in [
+            (DraftRun, "draft", s.draft_help.as_str()),
+            (TogglePdf, "pdf", ""),
+        ] {
+            let button = ui
+                .add_enabled_ui(action.fits(format), |ui| word(ui, c, tr(label), p.soft))
+                .inner
                 .on_disabled_hover_text(action.misfit(format))
-                .on_hover_text(if action == DraftRun {
-                    format!("{}\n{}", tip(action, action.label(s)), s.draft_help)
-                } else if action == Compile && running {
-                    "Stop".to_owned()
-                } else if action == Compile {
-                    format!(
-                        "{}\n{}{}",
-                        tip(action, action.label(s)),
-                        way_label(c, format),
-                        if c.auto_compile_on_save {
-                            format!("\n✓ {}", s.compile_on_save)
-                        } else {
-                            String::new()
-                        }
-                    )
-                } else {
-                    tip(action, action.label(s))
-                })
-                .clicked()
-            {
+                .on_hover_text(format!("{}\n{help}", tip(action, action.label(s))).trim());
+            if button.clicked() {
                 chosen = Some(action);
             }
         }
     }
-
-    (chosen, recipe, dropup_open)
+    (chosen, recipe, is_open)
 }
 
 #[test]
-fn stop_matches_armed_compile_and_arrow_at_800() {
+fn a_build_moves_nothing_in_the_status_line() {
     let keys = Bindings::parse(crate::keybinds::template()).unwrap();
-    for style in &crate::ui::styles::names() {
-        let style = style.as_str();
-        let c = Config {
-            ui_style: style.into(),
-            auto_compile_on_save: true,
-            inline_preview: false,
-            ..Default::default()
-        };
-        let ctx = egui::Context::default();
-        let mut widths = [0.; 2];
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800., 600.),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                for (i, running) in [false, true].into_iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = super::styles::active(&c).status_gap();
-                        let before = ui.cursor().left();
-                        actions(ui, &Strings::default(), &c, &keys, running, Format::Latex);
-                        widths[i] = ui.cursor().left() - before;
-                    });
-                }
-            },
-        );
-        output.textures_delta.clear();
-        assert!((widths[0] - widths[1]).abs() < 0.1, "{style}: {widths:?}");
-    }
+    let c = Config {
+        ui_style: super::styles::TUI.into(),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let mut widths = [0.; 2];
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        for (i, running) in [false, true].into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                actions(ui, &Strings::default(), &c, &keys, running, Format::Latex);
+                widths[i] = ui.min_rect().width();
+            });
+        }
+    });
+    output.textures_delta.clear();
+    assert!(
+        widths[0] > 100. && (widths[0] - widths[1]).abs() < 0.1,
+        "{widths:?}"
+    );
 }
 
 #[test]
@@ -612,11 +461,7 @@ fn dropup_runs_once_above_the_status_bar() {
         .1
         .iter()
         .find_map(|shape| match &shape.shape {
-            Shape::Path(path)
-                if path.points.len() == 3
-                    && path.closed
-                    && shape.shape.visual_bounding_rect().height() < 9. =>
-            {
+            Shape::Text(text) if text.galley.text() == "\u{25b4}" => {
                 Some(shape.shape.visual_bounding_rect().center())
             }
             _ => None,

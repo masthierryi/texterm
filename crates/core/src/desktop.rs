@@ -1,11 +1,11 @@
-//! O que se pede ao sistema: abrir um arquivo, mostrá-lo na pasta, escolher outro.
+//! What is asked of the system: to open a file, show it in its folder, choose another.
 //!
-//! Ideia central: um lugar só para cada diferença entre os sistemas, e nenhum
-//! caminho passa por um interpretador de comandos. Entra: um caminho ou endereço.
-//! Sai: o programa do sistema aberto, ou a janela de arquivos com o dono certo.
+//! The idea: a single place for each difference between the systems, and no path goes
+//! through a command interpreter. In: a path or an address. Out: the program of the
+//! system open, or the file window with the right owner.
 use std::{io, path::Path, process::Command};
 
-/// Abre um arquivo no programa padrão dele.
+/// Opens a file in its default program.
 pub fn open(path: &Path) -> io::Result<()> {
     if cfg!(any(test, feature = "testing")) {
         return Ok(());
@@ -17,7 +17,7 @@ pub fn open(path: &Path) -> io::Result<()> {
             UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL,
         };
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // O nome termina em zero e vive até o fim da chamada.
+        // The name ends in zero and lives until the end of the call.
         let result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -39,7 +39,7 @@ pub fn open(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Mostra um arquivo no gerenciador do sistema.
+/// Shows a file in the file manager of the system.
 pub fn reveal(path: &Path) -> io::Result<()> {
     if cfg!(any(test, feature = "testing")) {
         return Ok(());
@@ -51,7 +51,7 @@ pub fn reveal(path: &Path) -> io::Result<()> {
         .spawn()?;
     #[cfg(target_os = "macos")]
     Command::new("open").arg("-R").arg(path).spawn()?;
-    // O Linux não tem um jeito comum de selecionar um arquivo; abre-se a pasta.
+    // Linux has no common way to select a file; the folder opens.
     #[cfg(not(any(windows, target_os = "macos")))]
     Command::new("xdg-open")
         .arg(if path.is_dir() {
@@ -63,7 +63,8 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Em testes sem janela, pedir um arquivo equivale a cancelar o seletor.
+/// The file picker of the system, always over the main window. In the tests there is no
+/// window: to ask for a file is to cancel.
 pub fn file_dialog() -> Option<rfd::FileDialog> {
     if cfg!(any(test, feature = "testing")) {
         return None;
@@ -92,7 +93,8 @@ impl raw_window_handle::HasWindowHandle for DialogOwner {
     fn window_handle(
         &self,
     ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        // Só na linha da janela, entre a instalação da subclasse e o WM_NCDESTROY.
+        // Only on the thread of the window, between the installation of the subclass and
+        // WM_NCDESTROY.
         Ok(unsafe {
             raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
                 self.0,

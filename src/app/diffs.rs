@@ -1,14 +1,14 @@
-//! Comparar com o disco ou com o Git, e levar o resultado ao documento.
+//! Comparing with the disk or with Git, and taking the result to the document.
 //!
-//! Ideia central: outro programa mudou o arquivo e há texto não salvo; em vez de
-//! perguntar qual dos dois perder, mostram-se os dois e juntam-se. Entra: um documento
-//! em conflito. Sai: o texto junto, como uma edição que se desfaz.
+//! The idea: another program changed the file and there is unsaved text; instead of
+//! asking which of the two to lose, both are shown and merged. In: a document in
+//! conflict. Out: the merged text, as an edit that can be undone.
 use super::*;
 use crate::integrations::git::{Comparison, Job, Visit};
 use ui::diff_view::{Action as DiffAction, Source};
 
 impl Texterm {
-    /// Abre o texto não salvo de um documento contra o arquivo dele.
+    /// Opens the unsaved text of a document against its file.
     pub(super) fn compare_with_disk(&mut self, index: usize) {
         let buffer = &self.buffers[index];
         let Some(path) = buffer.path.clone() else {
@@ -19,7 +19,7 @@ impl Texterm {
             Err(e) => return self.report(&self.strings.open_error.clone(), &e.to_string()),
         };
         let name = path.to_string_lossy();
-        // A origem distingue um estado do arquivo de outro.
+        // The origin tells one state of the file from another.
         let source = format!("disk {}", crate::files::sha256_hex(&disk));
         let document = crate::diff::DiffDocument::disk(
             &name,
@@ -33,7 +33,7 @@ impl Texterm {
         self.diffs.open(document, Source::Disk);
     }
 
-    /// Grava o que se combinou em uma comparação com o disco.
+    /// Writes what was combined in a comparison with the disk.
     pub(super) fn join_with_disk(&mut self, view: usize) {
         let document = &self.diffs.views[view].document;
         let path = PathBuf::from(&document.relative_path);
@@ -50,7 +50,7 @@ impl Texterm {
         };
         let source = format!("disk {}", crate::files::sha256_hex(disk.as_bytes()));
         if source != document.source_ref {
-            // Mudou mais uma vez enquanto a comparação estava aberta.
+            // It changed once more while the comparison was open.
             self.compare_with_disk(index);
             self.notices = Some("The file changed again. Here is the new comparison.".into());
             return;
@@ -84,7 +84,6 @@ impl Texterm {
                 Footer {
                     danger: "Discard",
                     cancel: "Keep editing",
-                    esc: true,
                     ..Default::default()
                 }
                 .modal_footer(ui, &self.config)
@@ -136,7 +135,9 @@ impl Texterm {
             return;
         }
         let paths: Vec<_> = match view.source {
-            Source::GitSnapshot(_) | Source::History(_) | Source::Disk => vec![],
+            Source::GitSnapshot(_) | Source::History(_) | Source::Disk | Source::Proposal(_) => {
+                vec![]
+            }
             Source::Git(_) => self
                 .git
                 .as_ref()
@@ -339,6 +340,10 @@ impl Texterm {
             return;
         };
         let access = self.git_access();
+        let is_current = match &self.diffs.views[i].source {
+            Source::Proposal(base) => self.is_current(base),
+            _ => true,
+        };
         let view = &mut self.diffs.views[i];
         let blocked = match &view.source {
             Source::Git(_) => match &self.git {
@@ -373,7 +378,10 @@ impl Texterm {
                     None
                 }
             }
-            Source::GitSnapshot(_) | Source::Session | Source::Disk => None,
+            Source::Proposal(_) if !is_current => {
+                Some("The text changed. Open the suggestion again from the conversation.")
+            }
+            Source::GitSnapshot(_) | Source::Session | Source::Disk | Source::Proposal(_) => None,
         };
         let Some(action) = view.show(ui, &self.config, blocked) else {
             return;
@@ -386,7 +394,7 @@ impl Texterm {
         if matches!(action, DiffAction::Reload) {
             let name = view.document.relative_path.clone();
             match &mut view.source {
-                Source::GitSnapshot(_) | Source::Disk => {}
+                Source::GitSnapshot(_) | Source::Disk | Source::Proposal(_) => {}
                 Source::Git(_) => self.visit_git(name, Visit::Reload),
                 Source::History(review) => match review.reload(&name, &self.buffers) {
                     Ok(doc) => {
@@ -442,6 +450,8 @@ impl Texterm {
                 }
             }
             (Source::Disk, DiffAction::Apply) => self.join_with_disk(i),
+            (Source::Proposal(_), DiffAction::Apply) => self.accept_proposal(i),
+            (Source::Proposal(_), DiffAction::Abort) => self.close_diff(i),
             (Source::Session, DiffAction::Apply) => {
                 match self.collaboration.apply_session_diff(doc) {
                     Ok(()) => (),

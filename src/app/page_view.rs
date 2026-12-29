@@ -1,12 +1,12 @@
-//! O texto como página: ao lado do código, ou no lugar dele.
+//! The text as a page: beside the code, or in its place.
 //!
-//! Ideia central: as duas formas usam o que já desenha o modo Fast. No lugar do
-//! código, o editor continua sendo o editor, estreito e sobre a folha. Ao lado,
-//! esta é uma segunda vista do mesmo documento, só de leitura: não há cópia do
-//! texto nem compilação, e o que se digita aparece no quadro seguinte.
+//! The idea: both forms use what Fast Mode already draws. In the place of the code, the
+//! editor is still the editor, narrow and over the sheet. Beside, this is a second view
+//! of the same document, only to read: there is no copy of the text nor compilation, and
+//! what is typed appears in the next frame.
 //!
-//! Entra: o documento ativo e a linha no alto do editor. Sai: a folha, na mesma
-//! altura. Um clique nela leva o cursor à linha.
+//! In: the active document and the line at the top of the editor. Out: the sheet, at the
+//! same height. A click on it takes the cursor to the line.
 use super::*;
 use crate::{
     config::PageView,
@@ -18,31 +18,37 @@ use crate::{
 };
 use egui::{Rangef, UiBuilder};
 
-/// Cada lado precisa ao menos disto para se ler.
+/// Each side needs at least this to be read.
 const NARROW: f32 = 300.;
 
 #[derive(Default)]
 pub(super) struct Page {
     preview: Preview,
     layout: Viewport,
-    /// A linha no alto do editor na última vez em que a folha a seguiu.
+    /// The line at the top of the editor the last time the sheet followed it.
     followed: f32,
+    /// Two halves do not fit in the window.
+    is_narrow: bool,
 }
 
 impl Texterm {
-    /// Como a página aparece neste documento agora.
+    /// How the page appears in this document now. Without room for the page beside, the
+    /// formulas and tables are drawn in the text: Fast Mode is never only code.
     pub(super) fn page_view(&self) -> PageView {
         let is_drawn = self.is_fast() && self.config.fast_render_enabled;
-        match is_drawn && self.active().kind == BufferKind::Document {
-            true => self.config.page_view,
-            false => PageView::Off,
+        let has_page = is_drawn && self.active().kind == BufferKind::Document;
+        match self.config.page_view {
+            PageView::Beside if self.page.is_narrow => PageView::Off,
+            view if has_page => view,
+            _ => PageView::Off,
         }
     }
 
-    /// O editor e, se pedida e se couber, a página ao lado.
+    /// The editor and, if asked and if it fits, the page beside.
     pub(super) fn editor_and_page(&mut self, ui: &mut Ui) {
         let area = ui.available_rect_before_wrap();
-        if self.page_view() != PageView::Beside || area.width() < 2. * NARROW {
+        self.page.is_narrow = area.width() < 2. * NARROW;
+        if self.page_view() != PageView::Beside {
             return self.editor(ui);
         }
         let id = ui.id().with("page_edge");
@@ -74,8 +80,8 @@ impl Texterm {
 
     fn page(&mut self, ui: &mut Ui) {
         let palette = crate::theme::palette(&self.config);
-        // Quem lê uma folha não precisa de colunas: o texto usa a letra da interface, e só
-        // o código fica com a do editor.
+        // Who reads a sheet needs no columns: the text uses the letter of the interface,
+        // and only the code keeps the one of the editor.
         let font = FontId::new(self.config.editor_font_size + 1., self.ui_font.clone());
         let mono = FontId::new(self.config.editor_font_size, self.font.clone());
         let buffer = &mut self.buffers[self.active];
@@ -86,12 +92,14 @@ impl Texterm {
             &self.strings,
             buffer.path.as_deref(),
             &font,
+            PageView::Beside,
         );
         style.mono = mono;
         let Page {
             preview,
             layout,
             followed,
+            ..
         } = &mut self.page;
         let root = self.project.project_root.as_deref();
         preview.only_read();
@@ -101,8 +109,8 @@ impl Texterm {
         layout.comment_opacity = Some(self.config.fast_comment_opacity);
         layout.is_tight = true;
         layout.prepare(ui, buffer, &view, width, &font, palette);
-        // A folha anda com o editor, e fica onde a pessoa a deixou enquanto ele
-        // não anda.
+        // The sheet moves with the editor, and stays where the person left it while the
+        // editor does not move.
         let code = &self.layout_cache;
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("page")
@@ -161,7 +169,7 @@ impl Texterm {
     }
 }
 
-/// A largura do texto na folha: a escolhida, se couber.
+/// The width of the text on the sheet: the chosen one, if it fits.
 pub(super) fn column(ui: &Ui, c: &Config, font: &FontId, available: f32) -> f32 {
     let cell = ui.fonts_mut(|fonts| fonts.glyph_width(font, '0'));
     (c.page_columns as f32 * cell)
@@ -170,7 +178,7 @@ pub(super) fn column(ui: &Ui, c: &Config, font: &FontId, available: f32) -> f32 
         .floor()
 }
 
-/// Onde as linhas de quebra visíveis ficaram depois de medidas.
+/// Where the visible break lines ended up after being measured.
 pub(super) fn breaks(
     cards: &[Card],
     view: &Projection,

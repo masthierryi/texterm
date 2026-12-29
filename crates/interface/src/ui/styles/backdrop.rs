@@ -1,15 +1,16 @@
-//! O fundo da janela: o vidro do Windows (Acrylic, Mica) e o grão por cima das cores.
+//! The background of the window: the glass of Windows (Acrylic, Mica) and the grain over
+//! the colors.
 //!
-//! Ideia central: o vidro é do sistema; pede-se a ele e pinta-se a janela com a cor
-//! meio transparente. O grão é uma imagem pequena repetida, feita uma vez. Onde não há
-//! vidro, fica a cor. Entra: a configuração. Sai: a janela com o fundo pedido.
+//! The idea: the glass belongs to the system; it is asked for it and the window is
+//! painted with the half transparent color. The grain is a small repeated image, made
+//! once. Where there is no glass, the color stays. In: the settings. Out: the window with
+//! the requested background.
 use crate::config::Config;
 use crate::config::WindowBackdrop;
 
 const GRAIN: usize = 128;
 
-/// Um ruído de valores que se repete sem emenda, sempre o mesmo, em torno do cinza
-/// médio.
+/// A value noise that repeats without a seam, always the same, around the middle gray.
 pub fn grain_image() -> egui::ColorImage {
     let mut state = 0x9E37_79B9_u32;
     let pixels = (0..GRAIN * GRAIN)
@@ -172,8 +173,8 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
         (rect.min.to_vec2() * ppp / GRAIN as f32).to_pos2(),
         rect.size() * ppp / GRAIN as f32,
     );
-    // A transparência zero torna a cor aditiva: o grão clareia e nunca escurece o
-    // vidro.
+    // Zero alpha makes the color additive: the grain lightens and never darkens the
+    // glass.
     let k = (c.backdrop_noise.clamp(0., 1.) * 0.12 * 255.) as u8;
     let tint = egui::Color32::from_rgba_premultiplied(k, k, k, 0);
     egui::Shape::image(texture.id(), rect, uv, tint)
@@ -192,12 +193,12 @@ fn strip_native_caption(hwnd: windows_sys::Win32::Foundation::HWND) {
     if hwnd.is_null() {
         return;
     }
-    // SAFETY: `hwnd` é uma janela viva do Win32 que pertence a este processo.
+    // SAFETY: `hwnd` is a live Win32 window that belongs to this process.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        // Uma janela sobreposta sem moldura (sem WS_POPUP, que desliga os fundos do
-        // Windows 11) e sem WS_CAPTION nem WS_SYSMENU, para o sistema nunca desenhar os
-        // próprios botões.
+        // An overlapped window without a frame (without WS_POPUP, which turns off the
+        // backgrounds of Windows 11) and without WS_CAPTION nor WS_SYSMENU, so that the
+        // system never draws its own buttons.
         let next = (style & !(WS_POPUP | WS_CAPTION | WS_SYSMENU))
             | WS_THICKFRAME
             | WS_MINIMIZEBOX
@@ -232,8 +233,8 @@ pub fn attach(context: &eframe::CreationContext<'_>, c: &Config) {
 #[cfg(not(windows))]
 pub fn attach(_: &eframe::CreationContext<'_>, _: &Config) {}
 
-/// O número da versão do Windows por `RtlGetVersion`, que ao contrário de
-/// `GetVersionEx` não é limitado pelo manifesto do programa.
+/// The version number of Windows by `RtlGetVersion`, which unlike `GetVersionEx` is not
+/// limited by the manifest of the program.
 #[cfg(windows)]
 fn windows_build() -> u32 {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -248,8 +249,8 @@ fn windows_build() -> u32 {
     }
     type RtlGetVersion = unsafe extern "system" fn(*mut VersionInfo) -> i32;
     let module: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
-    // SAFETY: a ntdll está em todo processo; a assinatura é a de
-    // RtlGetVersion(PRTL_OSVERSIONINFOW), e `info` vive mais que a chamada.
+    // SAFETY: ntdll is in every process; the signature is the one of
+    // RtlGetVersion(PRTL_OSVERSIONINFOW), and `info` outlives the call.
     unsafe {
         let ntdll = GetModuleHandleW(module.as_ptr());
         if ntdll.is_null() {
@@ -271,13 +272,12 @@ fn windows_build() -> u32 {
     }
 }
 
-/// O primeiro Windows 11 com `DWMWA_SYSTEMBACKDROP_TYPE` (22H2).
+/// The first Windows 11 with `DWMWA_SYSTEMBACKDROP_TYPE` (22H2).
 #[cfg(windows)]
 const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 
-// Só os materiais do sistema precisam da moldura de vidro inteira. A transparência
-// simples usa a área transparente do winit, também nas configurações antigas abaixo de
-// 100%.
+// Only the materials of the system need the whole glass frame. The simple transparency
+// uses the transparent area of winit, also in the old settings below 100%.
 #[cfg(any(windows, test))]
 fn client_composition(c: &Config, system_materials: bool) -> (i32, bool) {
     match c.window_backdrop {
@@ -309,16 +309,16 @@ fn frame_tracks_live_backdrop_switches() {
     }
 }
 
-// Devolve a região vazia que o winit instala com with_transparent(true). Mudar o
-// material depois de a janela existir pode desfazê-la.
+// Gives back the empty region winit installs with with_transparent(true). Changing the
+// material after the window exists may undo it.
 #[cfg(windows)]
 fn transparent_client(hwnd: windows_sys::Win32::Foundation::HWND, enable: bool) {
     use windows_sys::Win32::Graphics::{
         Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
         Gdi::{CreateRectRgn, DeleteObject},
     };
-    // SAFETY: hwnd é da linha da interface. O DWM copia a região durante a chamada, e o
-    // nosso identificador pode ser solto logo depois.
+    // SAFETY: hwnd belongs to the thread of the interface. DWM copies the region during
+    // the call, and our handle may be released right after.
     unsafe {
         let mut settings = DWM_BLURBEHIND {
             dwFlags: DWM_BB_ENABLE,
@@ -342,8 +342,8 @@ fn transparent_client(hwnd: windows_sys::Win32::Foundation::HWND, enable: bool) 
     }
 }
 
-/// Aplica o fundo. A translucidez vem da transparência de cada pixel, e o texto e os
-/// ícones continuam nítidos.
+/// Applies the background. The translucency comes from the transparency of each pixel,
+/// and the text and the icons stay sharp.
 #[cfg(windows)]
 pub fn apply(c: &Config) {
     use windows_sys::Win32::{
@@ -363,10 +363,9 @@ pub fn apply(c: &Config) {
     let dark = i32::from(palette.bg.r() < 128);
     let win11 = windows_build() >= SYSTEM_BACKDROP_BUILD;
 
-    // SAFETY: hwnd é a janela viva deste processo; os ponteiros vivem mais que as
-    // chamadas.
+    // SAFETY: hwnd is the live window of this process; the pointers outlive the calls.
     unsafe {
-        // DWMWA_COLOR_NONE tira a borda do DWM com a janela ativa ou não.
+        // DWMWA_COLOR_NONE removes the border of DWM with the window active or not.
         let none = 0xffff_fffeu32;
         DwmSetWindowAttribute(
             hwnd,
@@ -399,7 +398,7 @@ pub fn apply(c: &Config) {
             WindowBackdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
             WindowBackdrop::Mica => DWMSBT_MAINWINDOW,
         };
-        // SAFETY: hwnd está vivo, e o Windows 11 a partir de 22621 aceita
+        // SAFETY: hwnd is alive, and Windows 11 from 22621 on accepts
         // DWMWA_SYSTEMBACKDROP_TYPE.
         unsafe {
             let extended = DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0;
@@ -417,14 +416,14 @@ pub fn apply(c: &Config) {
     ) {
         // Windows 10 / early 11 regular per-pixel transparency (no blur).
         accent_policy(hwnd, 0, 0);
-        // SAFETY: hwnd está vivo.
+        // SAFETY: hwnd is alive.
         unsafe {
             DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
     } else {
-        // O Acrylic do Windows 10: não estende as margens do DWM sobre ele e mantém a
-        // cor com transparência de ao menos 0x18, para o DWM não a pintar de preto.
-        // SAFETY: hwnd está vivo.
+        // The Acrylic of Windows 10: does not extend the margins of DWM over it and keeps
+        // the color with a transparency of at least 0x18, so that DWM does not paint it
+        // black. SAFETY: hwnd is alive.
         unsafe {
             DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
@@ -434,8 +433,7 @@ pub fn apply(c: &Config) {
         acrylic_ok = accent_policy(hwnd, 4, tint);
     }
     if c.window_backdrop == WindowBackdrop::Acrylic && !acrylic_ok {
-        // Tenta uma vez sem o vidro do sistema, limpando o que tiver sido aplicado pela
-        // metade.
+        // Tries once without the glass of the system, cleaning what was applied halfway.
         let mut fallback = c.clone();
         fallback.window_backdrop = transparency_backend(false);
         apply(&fallback);
@@ -465,8 +463,8 @@ fn accent_policy(hwnd: windows_sys::Win32::Foundation::HWND, state: u32, tint: u
     }
     type SetWca = unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND, *mut Data) -> i32;
     let module: Vec<u16> = "user32.dll\0".encode_utf16().collect();
-    // SAFETY: a user32 está sempre carregada em um processo com janelas; a assinatura é
-    // a documentada de SetWindowCompositionAttribute.
+    // SAFETY: user32 is always loaded in a process with windows; the signature is the
+    // documented one of SetWindowCompositionAttribute.
     unsafe {
         let user32 = GetModuleHandleW(module.as_ptr());
         if user32.is_null() {

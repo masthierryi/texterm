@@ -14,4 +14,4 @@ Include the version (`texterm --version`), the system, what an attacker controls
 
 Code execution, file access outside the project or data sent without a request, starting from something another person controls: a document that is only opened, a picture, a session guest, a package file, a settings file.
 
-Compiling a document runs TeX with your user, by design. A document that reads files or runs commands *through TeX* counts only when texterm said it would not, as in `texterm serve --host-compile`. The threat model is in [docs/seguranca.md](docs/seguranca.md) (Portuguese).
+Compiling a document runs TeX with your user, by design. A document that reads files or runs commands *through TeX* counts only when texterm said it would not, as in `texterm serve --host-compile`. The threat model is in [docs/en/security.md](docs/en/security.md).

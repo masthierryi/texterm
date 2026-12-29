@@ -62,14 +62,14 @@ This preset gives tabs equal widths. Switch to `tab_sizing = "fit_text"` to size
 
 - Use a filename stem of up to 48 ASCII letters, digits, spaces, hyphens or underscores. Avoid a leading space or underscore. Built-in IDs and `skinned` are reserved.
 - Use a built-in ID for `base_style`. Check the exported specification for supported IDs and the options each base accepts. An unknown ID can silently fall back to the default painter.
-- For custom window controls, add `icons_dir = "Paper Desk/icons"` and put `pin.svg`, `minimize.svg`, `maximize.svg` or `close.svg` there. Missing controls use built-in drawings. This hook currently covers window controls. The activity bar uses [Texterm's icon sheet](crates/interface/data/icons.txt).
+- For custom window controls, add `icons_dir = "Paper Desk/icons"` and put `pin.svg`, `minimize.svg`, `maximize.svg` or `close.svg` there. Missing controls use built-in drawings. This hook covers the window controls. The other icons come from [Texterm's sheets](crates/interface/data/icons), in one of six finishes: `icon_style` takes `vector`, `tinted`, `tiles`, `drafting`, `pixels` or `stickers`.
 - For textured buttons, add `assets_dir = "Paper Desk/assets"` and place `button.png` there. The renderer splits it into a 3 × 3 grid so the corners keep their shape as the button grows. Relative paths start in `styles/`.
 
 Share the TOML and its asset folders together. Include the theme separately and name it in the installation instructions. A recipient needs a build that knows the base style.
 
 ## Build a new style in Rust
 
-Read the [architecture map](docs/arquitetura.md) and [contribution guide](CONTRIBUTING.md) first. Run `cargo run --locked` from the repository root to see the current interface. Take a baseline screenshot before editing.
+Read the [architecture map](docs/en/architecture.md) and [contribution guide](CONTRIBUTING.md) first. Run `cargo run --locked` from the repository root to see the current interface. Take a baseline screenshot before editing.
 
 ### Turn visual details into implementation rules
 
@@ -94,37 +94,52 @@ Follow one interaction through the files. For example, the editor reserves a str
 
 | Responsibility | Files and entry points |
 | --- | --- |
-| Style registration, options, loading and saving | [styles/mod.rs](crates/interface/src/ui/styles/mod.rs) owns `UiStyle`, `painters`, `scan`, `switch` and the option schemas. [styles/graphic.rs](crates/interface/src/ui/styles/graphic.rs) owns `LOOKS`, `Face`, defaults and painting. |
-| Colors and contrast | [theme.rs](crates/core/src/theme.rs) registers palettes in `PALETTES`. `frame` sits behind the panes, `panel` fills tool windows, `bg` fills the editor and `soft` colors secondary text. |
-| Window layout and actions | [layout.rs](src/app/layout.rs) reserves the panes and dividers. [app/shell.rs](src/app/shell.rs) routes actions. Use a dedicated module under `src/app/shell/` for custom composition. |
+| Style registration, options, loading and saving | [styles/mod.rs](crates/interface/src/ui/styles/mod.rs) owns `UiStyle`, `painters`, `scan`, `switch` and the option schemas. [styles/graphic.rs](crates/interface/src/ui/styles/graphic.rs) owns `Look` (the measures, the font, the themes and the icons), `Skin` (how each piece is painted; its functions already draw Modern) and the list `SKINS`. Each other style is a file beside it: `orchard`, `studio`, `blocks`, `doll` and `code`. |
+| Colors and contrast | [theme.rs](crates/core/src/theme.rs) registers palettes: complete ones in `PALETTES`, and ones made from eight colors in `OF_STYLES`. `frame` sits behind the panes, `panel` fills tool windows, `bg` fills the editor and `soft` colors secondary text. |
+| Window layout and actions | [layout.rs](src/app/layout.rs) reserves the panes and dividers. [app/shell.rs](src/app/shell.rs) builds the bars out of small pieces and routes actions. A style that arranges them in another way has a module of its own under `src/app/shell/`, as `code.rs` and `blocks.rs` do. |
 | Shared controls | [ui/shell.rs](crates/interface/src/ui/shell.rs) draws bars and pane titles. [window_controls.rs](crates/interface/src/ui/window_controls.rs) connects button geometry to hit testing. |
 | Editor and PDF tabs | [tabs.rs](crates/interface/src/ui/tabs.rs) handles labels, scrolling, selection and closing. [widgets.rs](crates/interface/src/ui/widgets.rs) lays out the button. `paint_tab_track` and `paint_tab` draw behind it. |
 | Project navigation | [project_tree.rs](crates/interface/src/ui/project_tree.rs) lays out rows. [file_icons.rs](crates/interface/src/ui/file_icons.rs) maps file types to icons and tints. |
-| Menus, dialogs and settings | Start with `visuals`, `paint_row`, `popup_frame`, `modal_frame` and `paint_button` in the graphical painter. Inspect [dropdowns](crates/interface/src/ui/widgets.rs), [dialogs](crates/interface/src/ui/dialogs.rs), [Quick Open](crates/interface/src/ui/finder.rs) and [Settings](crates/interface/src/ui/settings_modal.rs) for local layout decisions. |
+| Menus, dialogs and settings | Start with `visuals`, `row`, `popup_frame`, `modal_frame` and `button` in the `Skin`. Inspect [dropdowns](crates/interface/src/ui/widgets.rs), [dialogs](crates/interface/src/ui/dialogs.rs), [Quick Open](crates/interface/src/ui/finder.rs) and [Settings](crates/interface/src/ui/settings_modal.rs) for local layout decisions. |
 | Tests and translations | [App tests](src/app/tests.rs) exercise whole frames. Geometry tests live beside the painters. Route new UI text through `tr` and add [Brazilian Portuguese translations](crates/core/locales/pt-BR.toml). |
 
 ### Add a sibling style
 
-A minimal `LOOKS` entry can reuse an existing face while the geometry is under development. Choose an unused ID and name.
+A style is a file with a `Look`, which says what is data, and a `Skin`, which says how the pieces are drawn. What you leave out is drawn as in Modern, so a new style can start with a few lines and grow while you look at it. Choose an unused ID and name.
 
 ```rust
-Look {
+//! Paper Desk: compact tabs and squared controls.
+use super::graphic::{Brush, Look, MODERN_LOOK, Skin};
+use egui::Rect;
+
+pub struct PaperDesk;
+
+static LOOK: Look = Look {
     id: "paper_desk",
     name: "Paper Desk",
     about: "Compact tabs and squared controls",
-    themes: None,
-    font: crate::ui::fonts::SCREEN,
     radius: 0,
     gap: 4.,
-    face: Face::Square,
-},
+    tab: 30.,
+    ..MODERN_LOOK
+};
+
+impl Skin for PaperDesk {
+    fn look(&self) -> &'static Look {
+        &LOOK
+    }
+    /// The chosen row of the project tree, from edge to edge.
+    fn tree_row(&self, b: Brush, rect: Rect) {
+        b.painter.rect_filled(rect, 0., b.p.selection);
+    }
+}
 ```
 
-Follow `paint_tab` to change an outline. Follow the caller that allocates the tab strip to move the entire row. Changing a default radius only affects painters that read it.
+Follow `tab` to change an outline. Follow the caller that allocates the tab strip to move the entire row. Changing a default radius only affects painters that read it.
 
-1. **Register the design.** Give it a stable ID, display name and short description in `LOOKS`. Update the array length and the built-in list test. The painter registry iterates over `LOOKS`. Use a new `Face` when the design needs distinct drawing rules. Follow the compiler through the exhaustive matches.
-2. **Separate color from geometry.** Give the look a dark and light pair if it needs one. Check `themes_for` when switching styles. It preserves a theme chosen outside the built-in style pairs. Test with an unrelated palette to catch hard-coded colors.
-3. **Keep the new layout local.** For a custom shell, put the style-specific composition in `src/app/shell/<id>.rs` and declare the module in `src/app/shell.rs`. Keep `src/app.rs` unchanged. Dispatch through `UiStyle` so presets inherit the behavior of their base painter. Prefer an existing style method when one already describes the difference.
+1. **Register the design.** Save the file in `crates/interface/src/ui/styles/`, declare it in `styles/mod.rs` and add it to `SKINS` in `graphic.rs`. The list of Settings, the presets and the tests read that list. Add the name to the built-in list test and translate the `about` sentence.
+2. **Separate color from geometry.** Give the look a dark and light pair in `themes` if it needs one. A style remembers its own options and theme when the person switches between styles. Test with an unrelated palette to catch hard-coded colors.
+3. **Keep the new layout local.** Prefer a measure in `Look` or a function of `Skin` when one describes the difference. For a custom shell, put the composition in `src/app/shell/<id>.rs`, declare the module in `src/app/shell.rs`, and use the pieces that are there: `right_side`, `left_side`, `menu_button`, `compile_button`, `mode_switch` and the others. Presets inherit the behavior of their base painter.
 4. **Reuse behavior.** Give the new geometry real Texterm actions. Check `is_awake` and `fits` for module and format support. Continue to use the shared tab strip, focus handling and resize dividers. Leave the [detached PDF window](src/app/pdf_window.rs) able to draw from its own state.
 5. **Expose only useful knobs.** For a new configurable dimension, trace one existing option through the schema, defaults, `read`, `write`, Settings and persistence. A new key in a TOML example alone cannot create a control.
 
@@ -228,7 +243,7 @@ Derive the design from the target images. If an existing style has the
 wrong silhouette, implement the missing geometry within the chosen scope.
 Never use a screenshot as the interface or add decorative fake controls.
 
-Read AGENTS.md and docs/arquitetura.md first. Inspect the actual style
+Read AGENTS.md and docs/en/architecture.md first. Inspect the actual style
 loader, painters and shell. Before editing, give me a short table mapping
 each visible region to its measurements, states, Texterm action and code
 owner. Mark estimates and missing views. Then continue with implementation.

@@ -1,10 +1,10 @@
-//! A revisão do documento aberto, ortografia e gramática, e o menu do botão
-//! direito.
+//! The check of the open document, spelling and grammar, and the menu of the right
+//! button.
 //!
-//! Ideia central: nada roda enquanto se digita. Uma pausa depois da última
-//! tecla, o texto (um `Rope`, que se copia de graça) vai para outra thread e
-//! volta como trechos. Até lá, os trechos antigos andam com cada edição. Com
-//! os dois módulos dormindo não há dicionário na memória nem thread.
+//! The idea: nothing runs while typing. One pause after the last key, the text (a `Rope`,
+//! copied for free) goes to another thread and comes back as ranges. Until then, the old
+//! ranges move with each edit. With both modules sleeping there is no dictionary in
+//! memory nor thread.
 use super::*;
 use crate::{
     grammar::{self, Mistake},
@@ -18,36 +18,35 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Digita-se por este tempo antes de o texto ser conferido de novo.
+/// One types for this long before the text is checked again.
 const PAUSE: Duration = Duration::from_millis(400);
 
-/// O que uma revisão achou, em caracteres do texto.
+/// What a check found, in characters of the text.
 #[derive(Default)]
 pub(super) struct Found {
     pub words: Vec<Range<usize>>,
     pub mistakes: Vec<Mistake>,
 }
 
-/// O que está sob o último clique do botão direito.
+/// What is under the last click of the right button.
 pub(super) struct Clicked {
     range: Range<usize>,
     proposals: Vec<String>,
-    /// A palavra que pode entrar no dicionário, ou o motivo da gramática.
+    /// The word that may enter the dictionary, or the reason of the grammar.
     word: Option<String>,
     why: &'static str,
 }
 
 #[derive(Default)]
 pub(super) struct Spelling {
-    /// Os idiomas de `speller`.
+    /// The languages of `speller`.
     languages: Vec<String>,
     speller: Option<Arc<Speller>>,
     loading: Option<Receiver<Arc<Speller>>>,
-    /// O texto visto por último e as palavras erradas dele, levadas junto com cada
-    /// edição.
+    /// The text seen last and its wrong words, taken along with each edit.
     text: Option<Rope>,
     pub found: Found,
-    /// O que estava ligado na última revisão.
+    /// What was on in the last check.
     checks: (bool, bool),
     checked: Option<Rope>,
     checking: Option<Receiver<(Rope, Found)>>,
@@ -56,13 +55,13 @@ pub(super) struct Spelling {
 }
 
 impl Spelling {
-    /// Lê os dicionários de novo, por exemplo depois de baixar um.
+    /// Reads the dictionaries again, for example after downloading one.
     pub fn reload(&mut self) {
         *self = Self::default();
     }
 
     pub fn update(&mut self, ctx: &Context, config: &Config, buffer: &DocumentBuffer) {
-        // Registros e arquivos de dados não são texto corrido.
+        // Logs and data files are not running text.
         let is_prose = buffer.kind == BufferKind::Document
             && buffer
                 .path
@@ -147,7 +146,7 @@ impl Spelling {
         }));
     }
 
-    /// Segue uma edição que terminou no cursor até a próxima conferência.
+    /// Follows an edit that ended at the cursor until the next check.
     fn shift(&mut self, cursor: usize, grown: isize) {
         let start = cursor.saturating_sub(grown.max(0) as usize);
         let follow = |range: &mut Range<usize>| {
@@ -165,8 +164,8 @@ impl Spelling {
         self.found.mistakes.retain_mut(|m| follow(&mut m.chars));
     }
 
-    /// Guarda o que há sob o clique. A ortografia vem antes: sem a palavra
-    /// certa, a frase não se lê.
+    /// Keeps what is under the click. Spelling comes first: without the right word, the
+    /// sentence cannot be read.
     fn click(&mut self, buffer: &DocumentBuffer, position: usize) {
         let is_here = |r: &Range<usize>| r.start <= position && position <= r.end;
         let fit = |r: &Range<usize>| r.start.min(buffer.len())..r.end.min(buffer.len());
@@ -209,7 +208,7 @@ pub(super) enum EditorMenu {
     All,
 }
 
-/// O menu do botão direito. Devolve o que foi escolhido.
+/// The menu of the right button. Gives back what was chosen.
 pub(super) fn editor_menu(
     response: &egui::Response,
     spelling: &mut Spelling,
@@ -287,7 +286,7 @@ pub(super) fn editor_menu(
     chosen
 }
 
-/// Linhas pontilhadas sob os trechos que estão na tela.
+/// Dotted lines under the ranges that are on the screen.
 pub(super) fn paint_wrong<'a>(
     painter: &egui::Painter,
     output: &egui::text_edit::TextEditOutput,
@@ -364,13 +363,13 @@ fn wrong_words_move_with_the_text_until_the_next_check() {
         },
         ..Default::default()
     };
-    // Três caracteres digitados em 8.
+    // Three characters typed at 8.
     spelling.shift(11, 3);
     assert_eq!(spelling.found.words, [2..5, 13..17, 23..27]);
-    // Digitar dentro de uma palavra a esquece.
+    // Typing inside a word forgets it.
     spelling.shift(15, 1);
     assert_eq!(spelling.found.words, [2..5, 24..28]);
-    // Dois caracteres apagados antes do último.
+    // Two characters deleted before the last.
     spelling.shift(20, -2);
     assert_eq!(spelling.found.words, [2..5, 22..26]);
 }

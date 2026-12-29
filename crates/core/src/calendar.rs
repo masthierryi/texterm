@@ -1,6 +1,6 @@
-//! Datas do calendário gregoriano em UTC, contadas de 1970-01-01, e o tempo
-//! passado em palavras. O sistema não diz o fuso de um jeito só, então a tela
-//! mostra "há 3 h" em vez de uma hora que poderia estar errada.
+//! Dates of the Gregorian calendar in UTC, counted from 1970-01-01, and elapsed time in
+//! words. No system tells the time zone in the same way, so the screen shows "3 h ago"
+//! instead of an hour that could be wrong.
 use crate::i18n::{message, tr};
 
 fn now() -> u64 {
@@ -8,7 +8,7 @@ fn now() -> u64 {
     now.unwrap_or_default().as_secs()
 }
 
-/// O tempo desde `seconds` (de 1970), ou a data depois de um mês.
+/// The time since `seconds` (from 1970), or the date after a month.
 pub fn ago(seconds: u64) -> String {
     elapsed(now().saturating_sub(seconds)).unwrap_or_else(|| date(seconds / 86400))
 }
@@ -29,7 +29,7 @@ pub fn today() -> String {
     date(now() / 86400)
 }
 
-/// Ano, mês e dia, como em `2000-02-29`.
+/// Year, month and day, as in `2000-02-29`.
 pub fn date(days: u64) -> String {
     let z = days + 719468;
     let era = z / 146097;

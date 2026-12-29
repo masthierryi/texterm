@@ -1,9 +1,9 @@
-//! Quais linhas aparecem: as dobras e o que o modo Fast esconde.
+//! Which lines appear: the folds and what Fast Mode hides.
 //!
-//! Ideia central: a tela não mostra o texto, mostra uma projeção dele, uma lista de
-//! vãos entre o que se vê. Toda conta entre linha do texto e linha da tela passa por
-//! ela. Digitar em um parágrafo não muda as dobras, e nesse caso elas não são
-//! calculadas de novo. Entra: o texto. Sai: `Projection`.
+//! The idea: the screen does not show the text, it shows a projection of it, a list of
+//! gaps between what is seen. Every calculation between a line of the text and a line of
+//! the screen goes through it. Typing in a paragraph does not change the folds, and then
+//! they are not computed again. In: the text. Out: `Projection`.
 use crate::modules::Module;
 
 #[cfg(test)]
@@ -22,8 +22,7 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 fn literal_ends(text: &str, end: &str) -> bool {
-    // Um sinal de porcentagem é uma letra em uma listagem, mas comenta o que fecha um
-    // TikZ.
+    // A percent sign is a letter in a listing, but comments out what closes a TikZ.
     let Some((before, _)) = text.split_once(end) else {
         return false;
     };
@@ -226,8 +225,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    /// Os títulos do Markdown e do Typst, até o próximo da mesma altura, e os blocos de
-    /// código.
+    /// The titles of Markdown and Typst, up to the next of the same height, and the code
+    /// blocks.
     fn heading_folds(&self) -> BTreeMap<usize, usize> {
         let format = self.format();
         let mut ranges = BTreeMap::new();
@@ -252,7 +251,7 @@ impl DocumentBuffer {
                         ranges.insert(start, last);
                     }
                 }
-                // `#` é uma seção, como nos níveis do LaTeX.
+                // `#` is a section, as in the levels of LaTeX.
                 let level = (depth + 1).min(6);
                 if self.fold_options.levels[level] {
                     stack.push((line, depth));
@@ -267,8 +266,8 @@ impl DocumentBuffer {
         }
         ranges
     }
-    // Editar um texto comum não muda as dobras nem os separadores. Cuidado com linhas
-    // em branco, faixas de comentário e o fim de ambientes literais.
+    // Editing common text does not change the folds nor the separators. Care with blank
+    // lines, comment bands and the end of literal environments.
     pub(super) fn ordinary_line(&self, line: usize) -> bool {
         let text = std::borrow::Cow::from(self.rope().line(line));
         let body = text.trim_start();
@@ -311,7 +310,7 @@ impl DocumentBuffer {
         }
     }
 }
-// Em um título dobrado, o último caractere à vista vem antes do corpo escondido.
+// In a folded title, the last character in sight comes before the hidden body.
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Gap {
@@ -325,8 +324,8 @@ pub struct Gap {
 }
 #[derive(Clone)]
 pub struct Projection {
-    // Uma linha de lista meio código, meio desenho. Tem tantos caracteres quanto a do
-    // texto.
+    // A list line half code, half drawing. It has as many characters as the one of the
+    // text.
     pub inline_item: Option<(usize, Arc<str>)>,
     pub folds: Arc<BTreeMap<usize, usize>>,
     pub gaps: Arc<Vec<Gap>>,
@@ -383,8 +382,8 @@ impl Projection {
             .get(self.gaps.partition_point(|g| g.last < first))
             .is_some_and(|g| g.line <= last)
     }
-    // Só as dobras e o preâmbulo tiram quebras de linha. As outras linhas desenhadas
-    // mantêm a sua posição de cursor, mesmo no meio de um bloco.
+    // Only the folds and the preamble remove line breaks. The other drawn lines keep
+    // their cursor position, even in the middle of a block.
     pub fn reserve(
         &mut self,
         bounds: &[(usize, usize)],

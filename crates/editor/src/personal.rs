@@ -1,15 +1,15 @@
-//! As palavras que a pessoa ensinou ao corretor.
+//! The words the person taught to the spell checker.
 //!
-//! Um só arquivo, `dictionary.toml`, vale para todos os idiomas e não muda
-//! quando os dicionários mudam. Cada idioma é uma linha e só aparece quando
-//! ganha a primeira palavra:
+//! A single file, `dictionary.toml`, serves all the languages and does not change when
+//! the dictionaries change. Each language is a line and only appears when it gets the
+//! first word:
 //!
 //! ```toml
 //! pt = ["abntex", "olá-mundo"]
 //! ```
 //!
-//! Ideia central: o arquivo é da pessoa. Uma palavra nova entra no texto que
-//! já está lá, sem escrever o resto de novo, e comentários e ordem ficam.
+//! The idea: the file belongs to the person. A new word enters the text that is already
+//! there, without writing the rest again, and comments and order stay.
 use crate::{
     files::{folders::config_dir, write_data_file},
     i18n::tr_comments,
@@ -26,8 +26,8 @@ pub fn path() -> PathBuf {
     config_dir().join("dictionary.toml")
 }
 
-/// O arquivo como está, ou o começo dele. As versões anteriores guardavam uma
-/// lista sem idioma, que entra no idioma dado e deixa de existir.
+/// The file as it is, or its beginning. Earlier versions kept a list without a language,
+/// which enters the given language and ceases to exist.
 pub fn open(language: &str) -> io::Result<String> {
     let old = config_dir().join("dictionaries/personal.txt");
     let mut text = match fs::read_to_string(path()) {
@@ -49,7 +49,7 @@ fn write(text: &str) -> io::Result<()> {
     write_data_file(&path(), |file| io::Write::write_all(file, text.as_bytes()))
 }
 
-/// Todas as palavras, sem distinguir o idioma.
+/// All the words, whatever the language.
 pub fn words(text: &str) -> Result<HashSet<String>, toml::de::Error> {
     let table: toml::Table = text.parse()?;
     let lists = table.values().filter_map(toml::Value::as_array).flatten();
@@ -62,7 +62,7 @@ pub fn learn(language: &str, word: &str) -> io::Result<()> {
     write(&with(&text, language, word))
 }
 
-/// O texto com mais uma palavra na lista do idioma.
+/// The text with one more word in the list of the language.
 fn with(text: &str, language: &str, word: &str) -> String {
     if words(text).is_ok_and(|words| words.contains(word)) {
         return text.to_owned();
@@ -95,7 +95,7 @@ fn settings_files_of_the_editor_explain_themselves_in_portuguese() {
     for file in [HEADER, keybinds::template()] {
         assert_eq!(untranslated_comments(file), [""; 0]);
     }
-    // Um título de Markdown dentro de um snippet também começa com `# `.
+    // A Markdown title inside a snippet also starts with `# `.
     let (header, _) = store::DEFAULT.split_once("[tex]\nDelimiters").unwrap();
     assert_eq!(untranslated_comments(header), [""; 0]);
 }
@@ -110,9 +110,9 @@ fn a_new_word_keeps_what_the_person_wrote() {
     let known = words(&text).unwrap();
     assert_eq!(known.len(), 4, "{text}");
     assert!(known.contains("maçã \"🙂\"") && known.contains("facto"));
-    // A mesma palavra não entra duas vezes, em idioma nenhum.
+    // The same word does not enter twice, in any language.
     assert_eq!(with(&text, "en", "facto"), text);
-    // Nenhum idioma aparece sem palavras.
+    // No language appears without words.
     assert_eq!(words(HEADER).unwrap().len(), 0);
     assert!(!HEADER.lines().any(|line| line.starts_with("pt")));
 }

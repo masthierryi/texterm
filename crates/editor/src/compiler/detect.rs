@@ -1,9 +1,9 @@
-//! Lê o documento e escolhe o motor e o programa de bibliografia.
+//! Reads the document and chooses the engine and the bibliography program.
 //!
-//! Ideia central: o próprio documento diz do que precisa (`fontspec` pede LuaLaTeX ou
-//! XeLaTeX, `biblatex` pede Biber), e assim ninguém precisa saber o que é uma receita.
-//! Não entram Perl nem latexmk. Entra: o preâmbulo e o que há instalado. Sai: os
-//! passos da compilação.
+//! The idea: the document itself says what it needs (`fontspec` asks for LuaLaTeX or
+//! XeLaTeX, `biblatex` asks for Biber), and so nobody needs to know what a recipe is.
+//! Neither Perl nor latexmk takes part. In: the preamble and what is installed. Out: the
+//! steps of the compilation.
 use crate::latex::{included_files, strip_comments};
 use crate::{
     config::Config,
@@ -17,7 +17,7 @@ use std::{
     sync::LazyLock,
 };
 
-/// Pacotes e classes que param com erro nos outros motores.
+/// Packages and classes that stop with an error in the other engines.
 const LUA_ONLY: &[&str] = &[
     "fontspec",
     "unicode-math",
@@ -45,7 +45,7 @@ pub struct Needs {
     pub has_index: bool,
 }
 
-/// O documento e cada arquivo local que ele carrega: capítulos, classes, pacotes.
+/// The document and each local file it loads: chapters, classes, packages.
 fn sources(main: &Path, text: String) -> Vec<String> {
     static LOADED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}")
@@ -83,8 +83,8 @@ fn sources(main: &Path, text: String) -> Vec<String> {
     texts
 }
 
-/// `% !TeX program = xelatex` e `% !BIB program = biber`, como outros editores os
-/// escrevem.
+/// `% !TeX program = xelatex` and `% !BIB program = biber`, as other editors write
+/// them.
 fn asked_for(text: &str, what: &str) -> Option<String> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -102,7 +102,7 @@ fn known<'a>(name: &str, list: &[&'a str]) -> Option<&'a str> {
     list.iter().find(|known| **known == name).copied()
 }
 
-/// Letras para as quais o pdfLaTeX não tem fonte: emoji e escritas da Ásia.
+/// Letters for which pdfLaTeX has no font: emoji and writing systems of Asia.
 fn is_beyond_pdftex(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{109f}' | '\u{2e80}'..='\u{a4ff}' | '\u{ac00}'..='\u{d7ff}')
         || c >= '\u{1f000}'
@@ -161,12 +161,12 @@ pub fn read(main: &Path) -> Needs {
     Needs {
         engine,
         bibliography,
-        // O imakeidx roda o makeindex sozinho.
+        // imakeidx runs makeindex by itself.
         has_index: has("\\makeindex") && !names.contains("imakeidx"),
     }
 }
 
-/// Troca a receita automática pelos passos de que este documento precisa.
+/// Replaces the automatic recipe by the steps this document needs.
 pub fn settle(config: &mut Config, main: &Path) {
     if config.active_recipe != AUTO_RECIPE {
         return;
@@ -233,14 +233,14 @@ fn the_document_says_what_it_needs() {
         needs("\\usepackage[style=alphabetic, backend = bibtex]{biblatex}"),
         ("pdflatex", Some("bibtex"), false)
     );
-    // Os comentários não contam, a não ser os feitos para isto.
+    // Comments do not count, except the ones made for this.
     assert_eq!(needs("% \\usepackage{fontspec}\nx").0, "pdflatex");
     assert_eq!(
         needs("% !TeX program = xelatex\n%!BIB program = biber\nx"),
         ("xelatex", Some("biber"), false)
     );
     assert_eq!(needs("% !TEX TS-program = LuaLaTeX\nx").0, "lualatex");
-    // Um capítulo com emoji, uma classe do projeto com fontes próprias.
+    // A chapter with emoji, a class of the project with fonts of its own.
     assert_eq!(needs("\\input{caps/um}").0, "lualatex");
     assert_eq!(needs("\\documentclass{minha}").0, "lualatex");
     assert_eq!(needs("\\usepackage{amsmath, xeCJK}").0, "xelatex");

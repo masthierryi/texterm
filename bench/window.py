@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Mede o programa com janela: quanto demora a abrir, quanta memória e quanta CPU parado.
+"""Measures the program with its window: time to open, memory and CPU while idle.
 
     bench/window.py target/dist/texterm examples/thesis_benchmark/main.tex
 
-Ideia central: olhar de fora, como quem usa. Uma tela virtual (Xvfb) é fotografada até
-a imagem parar de mudar, e o Linux diz a memória e a CPU do processo. Cada abertura usa
-uma pasta pessoal vazia, então não há cache nem ajuste de ninguém no meio.
+The idea: to look from outside, as who uses it. A virtual screen (Xvfb) is photographed
+until the image stops changing, and Linux tells the memory and the CPU of the process.
+Each opening uses an empty home folder, so there is no cache nor setting of anybody.
 
-Não há placa de vídeo na tela virtual: quem desenha é o processador, e a memória que
-ficaria na placa entra na conta. Os números servem para comparar versões na mesma
-máquina, não para dizer quanto o programa ocupa em outra.
+There is no graphics card on the virtual screen: the processor draws, and the memory that
+would stay on the card enters the count. The numbers serve to compare versions on the
+same machine, not to say how much the program takes on another.
 
-Pede: Linux, Xvfb, xdotool e Pillow. Sai: uma tabela em Markdown.
+Needs: Linux, Xvfb, xdotool and Pillow. Out: a table in Markdown.
 """
 import os
 import pathlib
@@ -30,7 +30,8 @@ ASLEEP = ["typst", "markdown", "fast_mode", "pdf_viewer", "autocomplete", "snipp
           "folding", "symbols", "equations", "tables", "references", "templates", "images",
           "tikz", "spelling", "grammar", "history", "git"]
 SLEEP = "\n[modules]\n" + "".join(f"{module} = false\n" for module in ASLEEP)
-# Nome, se abre o documento, ajustes e a tecla a contar, em vez da abertura.
+# Name, whether it opens the document, settings and the key to time instead of the
+# opening.
 CASES = [
     ("Start page", False, "", None),
     ("A LaTeX file", True, "", None),
@@ -44,7 +45,7 @@ def start(program, document, settings):
     home = pathlib.Path(tempfile.mkdtemp(prefix="texterm-bench-"))
     (home / "config/texterm").mkdir(parents=True)
     hints = "show_hints_on_startup = " + ("false\n" if document else "true\n")
-    (home / "config/texterm/config.toml").write_text("schema_version = 1\n" + hints + settings)
+    (home / "config/texterm/config.toml").write_text("schema_version = 2\n" + hints + settings)
     env = dict(os.environ, HOME=str(home), DISPLAY=SCREEN, LIBGL_ALWAYS_SOFTWARE="1",
                XDG_CONFIG_HOME=str(home / "config"), XDG_DATA_HOME=str(home / "data"),
                XDG_CACHE_HOME=str(home / "cache"))
@@ -55,7 +56,7 @@ def start(program, document, settings):
 
 
 def opening(began):
-    """Quando apareceu a primeira imagem, e quando ela ficou como a final."""
+    """When the first picture appeared, and when it became like the final one."""
     shots = []
     while time.monotonic() - began < 4:
         shots.append((time.monotonic() - began, ImageGrab.grab(xdisplay=SCREEN).convert("L")))
@@ -63,7 +64,7 @@ def opening(began):
     first = next((t for t, image in shots if image.getbbox()), None)
 
     def settled(image):
-        # O cursor pisca: meio por cento da tela pode ser diferente.
+        # The cursor blinks: half a percent of the screen may differ.
         changed = ImageChops.difference(image, last).histogram()
         return sum(changed[8:]) < last.width * last.height / 200
 
@@ -71,7 +72,7 @@ def opening(began):
 
 
 def memory(pid):
-    """MiB só do processo, e MiB com a parte dele do que é dividido com outros."""
+    """MiB of the process alone, and MiB with its share of what is divided with others."""
     lines = pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()[1:]
     sizes = {line.split(":")[0]: int(line.split()[1]) / 1024 for line in lines}
     return sizes["Private_Clean"] + sizes["Private_Dirty"], sizes["Pss"]
@@ -84,7 +85,8 @@ def processor(pid):
 
 def main(program, document):
     program, document = os.path.abspath(program), os.path.abspath(document)
-    # Sem -noreset, a tela recomeça e derruba o programa quando a foto se desconecta.
+    # Without -noreset the screen starts again and takes the program down when the
+    # picture disconnects.
     screen = ["Xvfb", SCREEN, "-noreset", "-screen", "0", "1440x900x24"]
     screen = subprocess.Popen(screen, stderr=subprocess.DEVNULL)
     time.sleep(1)
@@ -98,7 +100,7 @@ def main(program, document):
                 try:
                     first, ready = opening(began)
                     if key:
-                        # Sem gerenciador de janelas, ninguém dá o foco a ela.
+                        # With no window manager, nobody gives it the focus.
                         env = dict(os.environ, DISPLAY=SCREEN)
                         find = ["xdotool", "search", "--onlyvisible", "--name", "texterm", "windowfocus"]
                         subprocess.run(find, env=env, stdout=subprocess.DEVNULL)
@@ -107,7 +109,7 @@ def main(program, document):
                         subprocess.run(["xdotool", "key", key], env=env)
                         first, ready = opening(began)
                         first = ready
-                    time.sleep(9)  # até o cursor parar de piscar
+                    time.sleep(9)  # until the cursor stops blinking
                     before, since = processor(process.pid), time.monotonic()
                     time.sleep(10)
                     busy = (processor(process.pid) - before) / (time.monotonic() - since) * 100

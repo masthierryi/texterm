@@ -1,8 +1,8 @@
-//! Liga as teclas aos snippets.
+//! Ties the keys to the snippets.
 //!
-//! Ideia central: o Tab expande, anda pelas paradas ou recua o texto, nessa ordem, e
-//! um evento do sistema pode trazer várias letras: cada uma é tratada sozinha, para o
-//! snippet que se abre pelo meio funcionar. Entra: a tecla. Sai: se ela foi usada.
+//! The idea: Tab expands, moves along the stops or indents the text, in this order, and
+//! one event of the system may bring several letters: each is treated alone, so that a
+//! snippet that opens in the middle works. In: the key. Out: whether it was used.
 use super::{
     buffer::DocumentBuffer,
     keymap::{KeyHandler, Outcome},
@@ -12,8 +12,8 @@ pub use crate::snippets::engine::Tabstops;
 use crate::{config::Config, format::Format, snippets::store::SnippetStore};
 use egui::Event;
 
-// Um evento de texto do sistema pode trazer várias teclas, também a que passa o Vim
-// para a inserção. Só o que a pessoa digitou passa pelos gatilhos.
+// A text event of the system may bring several keys, including the one that takes Vim to
+// insertion. Only what the person typed goes through the triggers.
 pub fn handle(
     handler: &mut dyn KeyHandler,
     event: &Event,

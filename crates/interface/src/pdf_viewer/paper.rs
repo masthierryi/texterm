@@ -1,6 +1,8 @@
-//! Envelhece só a margem visível de uma página, sem mudar o PDF nem sua textura.
-//! A mesma mancha translúcida se espelha nos quatro cantos e segue o zoom.
-//! Recebe os limites da folha e a opacidade, devolve desenhos sem interação.
+//! Aged paper: folds and stains in the margin of a page, without touching the PDF nor its
+//! image.
+//!
+//! The idea: one translucent stain, mirrored in the four corners, that follows the zoom. In:
+//! the edges of the sheet and its opacity. Out: drawings that take no clicks.
 use egui::{Color32, Painter, Rect, TextureHandle, pos2, vec2};
 
 fn stain() -> egui::ColorImage {

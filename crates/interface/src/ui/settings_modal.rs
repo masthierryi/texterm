@@ -1,11 +1,11 @@
-//! A janela de configurações.
+//! The settings window.
 //!
-//! Ideia central: as mudanças são feitas em um rascunho que o programa já mostra, e só
-//! são gravadas ao salvar. O que quase ninguém muda aparece com "configurações
-//! avançadas"; nada fica escondido da busca, que acha uma opção pelo nome ou pelo que
-//! ela faz. Uma página de módulo que dorme não aparece.
+//! The idea: the changes are made in a draft that the program already shows, and are only
+//! written on saving. What almost nobody changes appears with "advanced settings";
+//! nothing is hidden from the search, which finds an option by its name or by what it
+//! does. A page of a sleeping module does not appear.
 //!
-//! Entra: `Config`. Sai: o rascunho e um `SettingsAction`.
+//! In: `Config`. Out: the draft and a `SettingsAction`.
 mod layout_page;
 mod modules_page;
 #[cfg(test)]
@@ -25,7 +25,7 @@ use crate::{
 use egui::{Context, Id, Ui};
 
 const QUERY: &str = "settings_query";
-/// A última página com opções avançadas.
+/// The last page with advanced options.
 const PENDING: &str = "settings_pending_heading";
 
 fn query(ui: &Ui) -> String {
@@ -33,12 +33,12 @@ fn query(ui: &Ui) -> String {
         .unwrap_or_default()
 }
 
-/// Uma busca que nada encontra e anota o nome de cada ajuste por onde passa.
+/// A search that finds nothing and notes the name of each setting it goes through.
 const LISTING: &str = "\u{0}";
 
-/// O nome de todos os ajustes, para a paleta de comandos. Percorre as páginas
-/// sem tela, com a mesma função que as desenha: um ajuste novo aparece na
-/// paleta sem ninguém cadastrar.
+/// The name of all the settings, for the command palette. Goes through the pages without
+/// a screen, with the same function that draws them: a new setting appears in the palette
+/// without anybody registering it.
 pub fn labels(c: &Config, s: &Strings) -> Vec<String> {
     let ctx = Context::default();
     let mut c = c.clone();
@@ -66,14 +66,14 @@ pub fn labels(c: &Config, s: &Strings) -> Vec<String> {
     names
 }
 
-/// Abre a janela já com este ajuste procurado.
+/// Opens the window with this setting already searched.
 pub fn look_for(ctx: &Context, label: &str) {
     let id = Id::new("settings_search_text");
     ctx.data_mut(|d| d.insert_temp(id, label.to_owned()));
 }
 
-/// Se uma opção chamada `label` passa pela busca. Ao procurar, o primeiro achado de uma
-/// seção imprime o título dela.
+/// Whether an option called `label` passes the search. While searching, the first match
+/// of a section prints its title.
 fn visible(ui: &mut Ui, label: &str) -> bool {
     let q = query(ui);
     if q.is_empty() {
@@ -96,7 +96,7 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     hit
 }
 
-/// Se as opções de que poucos precisam aparecem. Uma busca sempre as acha.
+/// Whether the options few people need appear. A search always finds them.
 fn advanced(ui: &Ui, c: &Config) -> bool {
     c.advanced_settings || !query(ui).is_empty()
 }
@@ -109,15 +109,15 @@ fn heading(ui: &mut Ui, title: &str) {
     ui.add_space(2.);
 }
 
-/// Uma seção com título e uma moldura de um pixel. Ao procurar, as seções viram uma
-/// lista dos achados.
+/// A section with a title and a frame of one pixel. While searching, the sections become
+/// a list of the matches.
 fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
         let matched = [title, tr(title)]
             .iter()
             .any(|text| text.to_lowercase().contains(&query(ui)));
         if matched {
-            // Um título de seção que casa mostra a seção inteira.
+            // A section title that matches shows the whole section.
             heading(ui, title);
             let saved = query(ui);
             ui.data_mut(|d| d.remove_temp::<String>(Id::new(QUERY)));
@@ -138,8 +138,8 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Desenha `body` e tinge a área dele com o ponteiro em cima, quando o estilo realça as
-/// linhas das configurações.
+/// Draws `body` and tints its area with the pointer over it, when the style highlights
+/// the lines of the settings.
 fn hover_row(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let (style, p) = super::widgets::active_style(ui);
     let behind = ui.painter().add(egui::Shape::Noop);
@@ -162,10 +162,11 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let label = tr(label);
+    // Code writes the name over its control, always.
     let code = super::widgets::active_style(ui).0.code();
     if code || ui.available_width() < 310. {
-        let label = egui::RichText::new(label);
-        ui.add(egui::Label::new(if code { label.strong() } else { label }).wrap());
+        let name = egui::RichText::new(label);
+        ui.add(egui::Label::new(if code { name.strong() } else { name }).wrap());
         ui.set_width(ui.available_width().min(310.));
         ui.spacing_mut().text_edit_width = ui.available_width();
         control(ui);
@@ -220,10 +221,13 @@ fn slider<T: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<T>,
 ) -> egui::Rect {
     let control_w = ui.available_width();
-    let blocks = super::widgets::active_style(ui).0.blocks();
-    let numeric_w = (ui.text_style_height(&egui::TextStyle::Button)
-        * if blocks { 4.5 } else { 3. })
-    .min(control_w * 0.55);
+    // The pixel letters are wider.
+    let letters = match super::widgets::active_style(ui).0.blocks() {
+        true => 4.5,
+        false => 3.,
+    };
+    let numeric_w = ui.text_style_height(&egui::TextStyle::Button) * letters;
+    let numeric_w = numeric_w.min(control_w * 0.55);
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|ui| {
         let track_w = control_w - numeric_w - ui.spacing().item_spacing.x;
@@ -255,6 +259,7 @@ impl SettingOption for crate::config::CollabBindMode {
         match self {
             Self::Localhost => "Listen only on this computer.",
             Self::Tailscale => "Listen on the Tailscale network.",
+            Self::Direct => "Invite people on any network, without a server.",
         }
     }
 }
@@ -336,7 +341,7 @@ fn picker<T: PartialEq + Clone>(
     });
 }
 
-/// O primeiro item é o de fábrica, como em `Config::parse`.
+/// The first item is the factory one, as in `Config::parse`.
 fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) {
     let items: Vec<(String, &str)> = items.iter().map(|(id, n)| (id.to_string(), *n)).collect();
     picker(ui, label, value, &items, Some(0), |i| {
@@ -365,9 +370,9 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
     });
 }
 
-/// Um menu com um campo de busca. `list` roda uma vez ao abrir, e uma origem lenta (ler
-/// o disco) não se repete a cada quadro. Com `typefaces`, cada entrada aparece na
-/// própria fonte.
+/// A menu with a search field. `list` runs once on opening, and a slow source (reading
+/// the disk) does not repeat on each frame. With `typefaces`, each entry appears in its
+/// own font.
 fn searchable(
     ui: &mut Ui,
     s: &Strings,
@@ -379,8 +384,8 @@ fn searchable(
     searchable_with_default(ui, s, label, value, typefaces, None, list)
 }
 
-/// O `searchable` com uma primeira entrada opcional que grava um valor vazio (`default`
-/// é o texto dela, como "Do estilo (Segoe UI)").
+/// The `searchable` with an optional first entry that writes an empty value (`default` is
+/// its text, such as "From the style (Segoe UI)").
 fn searchable_with_default(
     ui: &mut Ui,
     s: &Strings,
@@ -535,7 +540,7 @@ fn buttons(ui: &mut Ui, c: &Config, labels: &[&str]) -> Option<usize> {
     clicked
 }
 
-/// Os idiomas a escolher: o nome do arquivo e o nome mostrado.
+/// The languages to choose: the name of the file and the name shown.
 fn languages() -> Vec<(String, String)> {
     use crate::i18n::{language_name, shipped_languages, system_language};
     let mut codes: Vec<String> = shipped_languages().map(str::to_owned).collect();
@@ -614,9 +619,6 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
                         .zip(PROVIDERS)
                 {
                     if widgets::tool_text(ui, c, label).clicked() {
-                        if c.ai_base_url.trim_end_matches('/') != url {
-                            c.ai_api_key.clear();
-                        }
                         c.ai_base_url = url.into();
                         c.ai_model = model.into();
                         models.refresh(ui.ctx(), c);
@@ -676,28 +678,8 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
             });
         });
         row(ui, &s.ai_api_key, |ui| {
-            ui.horizontal(|ui| {
-                let id = "show_api_key".into();
-                let visible = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-                ui.add(
-                    super::widgets::field(ui, &mut c.ai_api_key)
-                        .id_salt("settings_ai_api_key")
-                        .password(!visible)
-                        .desired_width(
-                            (ui.available_width()
-                                - widgets::visibility_width(ui, &p, visible)
-                                - ui.spacing().item_spacing.x)
-                                .max(0.),
-                        ),
-                );
-                let button = widgets::visibility_button(ui, c, visible);
-                if button
-                    .on_hover_text(if visible { &s.ai_mask } else { &s.ai_reveal })
-                    .clicked()
-                {
-                    ui.data_mut(|d| d.insert_temp(id, !visible));
-                }
-            });
+            let name = crate::integrations::ai::key_name(&c.ai_base_url);
+            super::key_field::show(ui, &p, &name);
         });
         if visible(ui, &s.ai_api_key) {
             ui.add(egui::Label::new(egui::RichText::new(&s.ai_env).weak()).wrap());
@@ -741,7 +723,7 @@ fn collaboration(
 ) {
     use crate::{collab::tailscale::Status, config::CollabBindMode};
     let p = c.clone();
-    card(ui, &p, "Online session · host & security", |ui| {
+    card(ui, &p, "Session", |ui| {
         row(ui, "Display name", |ui| {
             ui.add(
                 super::widgets::field(ui, &mut c.display_name)
@@ -753,13 +735,31 @@ fn collaboration(
         ui.add_enabled_ui(!state.running(), |ui| {
             pick(
                 ui,
-                "Bind mode",
+                "Network",
                 &mut c.collab_bind_mode,
                 &[
-                    (CollabBindMode::Localhost, "Localhost"),
+                    (CollabBindMode::Localhost, "This computer"),
                     (CollabBindMode::Tailscale, "Tailscale"),
+                    (CollabBindMode::Direct, "Direct"),
                 ],
             );
+            let who = match c.collab_bind_mode {
+                CollabBindMode::Localhost => {
+                    "Only programs on this computer can join. To invite other people, choose Direct or Tailscale."
+                }
+                CollabBindMode::Tailscale => {
+                    let hint = "ana@ufmg.br, *@ime.usp.br";
+                    text_row(ui, "Only these accounts", &mut c.collab_logins, hint);
+                    "Only devices of your Tailscale network can join, and Tailscale encrypts the traffic."
+                }
+                CollabBindMode::Direct => {
+                    text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
+                    "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists."
+                }
+            };
+            if query(ui).is_empty() {
+                ui.add(egui::Label::new(egui::RichText::new(tr(who)).weak()).wrap());
+            }
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
                 let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.collab_port.to_string());
@@ -773,23 +773,16 @@ fn collaboration(
             if !valid_port(ui.ctx(), c) && visible(ui, "Port") {
                 ui.colored_label(ui.visuals().error_fg_color, PORT_ERROR);
             }
-            toggle(ui, "Host compile", &mut c.collab_host_compile);
-            ui.horizontal(|ui| {
-                super::widgets::toggle(ui, "Allow .latexmkrc", &mut c.allow_latexmkrc);
-            let help = "Disabled by default: project latexmkrc files can execute arbitrary Perl code. Each project requires explicit local approval before its latexmkrc is used.";
-            if super::widgets::info_badge(ui, c, "?", help) {
-                ui.add(egui::Label::new(egui::RichText::new(help).weak()).wrap());
-            }
-            });
+            toggle(ui, "Compile for the guests", &mut c.collab_host_compile);
         });
-        if visible(ui, "Start Server invite security and host compile") {
+        if c.collab_host_compile && visible(ui, "Compile for the guests") {
             super::dialogs::modal_callout(ui, c, true, |ui| {
                 ui.label(tr(super::dialogs::HOST_WARNING));
-                ui.label(tr(
-                    "Shares eligible files in the open project. WebSocket traffic is unencrypted.",
-                ));
-                ui.label(tr("Share only with trusted people. WebSocket traffic is unencrypted. Host compilation can execute project code when .latexmkrc is allowed."));
             });
+        }
+        if query(ui).is_empty() {
+            let what = "Guests receive the text, the bibliography, the styles and the figures of the project. Settings, recipes and the Git history are never shared.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(what)).weak()).wrap());
         }
         if let Some(error) = state.error
             && query(ui).is_empty()
@@ -798,14 +791,20 @@ fn collaboration(
         }
         if state.guest() {
             if query(ui).is_empty() {
-                ui.weak(tr("Joined as guest. Use Tools → Exit Session to leave."));
+                ui.weak(tr(
+                    "You are a guest of this session. Tools > Exit Session leaves it.",
+                ));
             }
         } else if state.running() {
             if let Some(invite) = state.invite() {
                 if query(ui).is_empty() {
-                    ui.weak(tr("Connected as Host · Editor invite copied. Local Auto-Save paused. Use Save to write through the server."));
+                    ui.weak(tr("The session is open and the invite was copied. The session writes the files: Save sends the text to it."));
                 }
-                match buttons(ui, c, &["Copy Invite Link", "Stop Server", "Rotate Token"]) {
+                match buttons(
+                    ui,
+                    c,
+                    &["Copy Invite Link", "End session", "Replace the invite"],
+                ) {
                     Some(0) => ui.ctx().copy_text(invite.to_owned()),
                     Some(1) => state.request_end(),
                     Some(2) => state.rotate(),
@@ -813,9 +812,9 @@ fn collaboration(
                 }
             } else {
                 if query(ui).is_empty() {
-                    ui.label(tr("Connecting as Host…"));
+                    ui.label(tr("Starting the session…"));
                 }
-                if buttons(ui, c, &["Stop Server"]).is_some() {
+                if buttons(ui, c, &["End session"]).is_some() {
                     state.request_end();
                 }
             }
@@ -827,7 +826,7 @@ fn collaboration(
             }
         } else if ui
             .add_enabled_ui(valid_port(ui.ctx(), c), |ui| {
-                buttons(ui, c, &["Start Server"])
+                buttons(ui, c, &["Start session"])
             })
             .inner
             .is_some()
@@ -835,7 +834,7 @@ fn collaboration(
             *result = Some(SettingsAction::StartServer);
         }
     });
-    card(ui, &p, "Cloud & folder safety", |ui| {
+    card(ui, &p, "Project in a cloud folder", |ui| {
         if visible(
             ui,
             "Use isolated copy cloud folder safety OneDrive Dropbox Google Drive iCloud target",
@@ -843,13 +842,10 @@ fn collaboration(
             hover_row(ui, |ui| state.copy_setup(ui, c));
         }
     });
+    if c.collab_bind_mode != CollabBindMode::Tailscale && query(ui).is_empty() {
+        return;
+    }
     card(ui, &p, "Tailscale setup", |ui| {
-        if c.collab_bind_mode == CollabBindMode::Localhost && query(ui).is_empty() {
-            ui.weak(tr(
-                "Optional. Choose Tailscale as the bind mode to set up remote sharing.",
-            ));
-            return;
-        }
         if visible(ui, "Tailscale sharing") {
             ui.weak(tr(
                 "Install Tailscale and join the same tailnet as your invitees.",
@@ -916,15 +912,15 @@ pub enum SettingsAction {
     Save,
     Cancel,
     ClearProject,
-    /// Esquece a disposição guardada das janelas: `true` para todos os projetos.
+    /// Forgets the saved layout of the windows: `true` for all the projects.
     ClearState(bool),
-    /// Salva e segue para um arquivo que se edita como texto.
+    /// Saves and goes on to a file that is edited as text.
     Then(Action),
     Notice(String),
 }
 
-/// As duas chaves da rede e, dobrada, a lista do que a usa. A lista vem dos
-/// módulos: um módulo novo que use a rede aparece aqui sozinho.
+/// The two switches of the network and, folded, the list of what uses it. The list comes
+/// from the modules: a new module that uses the network appears here by itself.
 fn network(ui: &mut Ui, c: &mut Config) {
     let p = c.clone();
     card(ui, &p, "Network", |ui| {
@@ -1050,9 +1046,9 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
     });
 }
 
-/// Os dicionários escolhidos, e os que ainda faltam baixar.
-/// A revisão: o que se confere, em que idiomas, e as palavras da pessoa. Os
-/// idiomas servem às duas; o dicionário, só à ortografia.
+/// The chosen dictionaries, and the ones still to download. The check: what is checked,
+/// in which languages, and the words of the person. The languages serve both; the
+/// dictionary, only the spelling.
 fn spelling(ui: &mut Ui, c: &mut Config, result: &mut Option<SettingsAction>) {
     use crate::integrations::dictionaries::{Download, download, state};
     let p = c.clone();
@@ -1242,7 +1238,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             },
         );
         if c.ui_style != old {
-            // Cada estilo guarda as próprias opções; mostra as do novo.
+            // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
         }
         if visible(ui, &s.save_style) {
@@ -1279,7 +1275,8 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                     if super::widgets::tool_text(ui, &p, &s.save).clicked() || enter {
                         match super::styles::save_as(text, c) {
                             Ok(()) => {
-                                // O estilo novo começa com as opções atuais, sem reler nada.
+                                // The new style starts with the current options, without
+                                // reading anything again.
                                 c.ui_style = text.trim().to_owned();
                                 name = None;
                             }
@@ -1346,8 +1343,8 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             } else if matches!(mode, WindowBackdrop::PlainAlpha | WindowBackdrop::Acrylic)
                 && c.window_opacity == 1.
             {
-                // Desligar volta a opacidade a 100%. Mantém à vista a transparência simples se
-                // o vidro do sistema falhar.
+                // Turning it off takes the opacity back to 100%. Keeps the simple
+                // transparency in sight if the glass of the system fails.
                 c.window_opacity = 0.85;
             }
         }
@@ -1438,9 +1435,6 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
-        if !advanced(ui, &p) {
-            return;
-        }
         choice(
             ui,
             &s.icon_style_label,
@@ -1448,6 +1442,10 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &[
                 ("match", &s.match_style),
                 ("vector", &s.icons_vector),
+                ("tiles", tr("Tiles")),
+                ("drafting", tr("Drafting")),
+                ("pixels", tr("Pixels")),
+                ("stickers", tr("Stickers")),
                 ("ascii", &s.icons_ascii),
                 ("symbols", &s.icons_symbols),
             ],
@@ -1467,8 +1465,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
     card(ui, &p, &title, |ui| style_options(ui, c, s));
 }
 
-/// Os controles que o estilo ativo declara em `schema()`; gravados em
-/// `styles/<id>.toml`.
+/// The controls the active style declares in `schema()`; written in `styles/<id>.toml`.
 fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     use super::styles::{ParamKind, option_label, param_label, read, write};
     let style = super::styles::active(c);
@@ -1544,7 +1541,7 @@ fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// O que todo formato tem: quando compilar, o cache, as imagens e o modo Fast.
+/// What every format has: when to compile, the cache, the images and Fast Mode.
 fn compilation(
     ui: &mut Ui,
     ctx: &Context,
@@ -1696,7 +1693,7 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
 }
 
-/// O que só o TeX tem.
+/// What only TeX has.
 fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
     card(ui, &p, &s.compiler_mode, |ui| {
@@ -1735,6 +1732,16 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             toggle(ui, &s.tikz_externalize, &mut c.tikz_externalize);
         }
     });
+    if c.has(Module::Tikz) {
+        card(ui, &p, "Drawings", |ui| {
+            text_row(
+                ui,
+                "Drawing program",
+                &mut c.drawing_program,
+                "The one of the system for .tikz files",
+            );
+        });
+    }
     if advanced(ui, &p) {
         card(ui, &p, &s.draft_options, |ui| {
             toggles(
@@ -1762,7 +1769,7 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
 }
 
-/// Onde está um programa, ou como obtê-lo. Procura de novo a cada poucos segundos.
+/// Where a program is, or how to get it. Looks again every few seconds.
 pub(super) fn program_status(
     ui: &mut Ui,
     c: &Config,
@@ -1792,7 +1799,7 @@ pub(super) fn program_status(
         }
     });
 }
-/// Um campo para um caminho ou uma opção, com o que ele vale quando vazio.
+/// A field for a path or an option, with what it stands for when empty.
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
     row(ui, label, |ui| {
         ui.add(
@@ -1815,7 +1822,7 @@ pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
     let key = ("typst", &c.typst_program);
     program_status(ui, c, key, "https://typst.app/open-source", find);
 }
-/// O Pandoc e com que ele grava o PDF.
+/// Pandoc and what it writes the PDF with.
 pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     use crate::compiler::runner::markup;
     let pandoc = || {
@@ -2037,7 +2044,7 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// O campo de busca no alto da coluna. Devolve o que se procura, em minúsculas.
+/// The search field at the top of the column. Gives back what is searched, in lower case.
 fn search_field(ui: &mut Ui, s: &Strings) -> String {
     let id = Id::new("settings_search_text");
     let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
@@ -2056,7 +2063,7 @@ fn search_field(ui: &mut Ui, s: &Strings) -> String {
     q
 }
 
-/// As abas. As de um módulo que dorme não aparecem.
+/// The tabs. The ones of a sleeping module do not appear.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
 pub enum Tab {
     #[default]
@@ -2074,7 +2081,7 @@ pub enum Tab {
     Collaboration,
 }
 
-/// Cada aba: o ícone, o nome e se o módulo dela está acordado.
+/// Each tab: the icon, the name and whether its module is awake.
 fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
     let has_markup = c.has(Module::Typst) || c.has(Module::MarkdownPdf);
     let all = [
@@ -2112,38 +2119,29 @@ pub fn show(
 ) -> Option<SettingsAction> {
     let shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S));
     let mut result = None;
-    let available_rect = ctx.content_rect();
     let p = theme::palette(c);
     let style = super::styles::active(c);
     let has_shell = style.has_shell();
     let mut frame = style.modal_frame(&ctx.global_style(), p);
-    use super::styles::{blocks, graphic::bevel};
-    let blocks = style.blocks();
-    let margin = if blocks {
-        12.
-    } else if has_shell {
-        24.
-    } else {
-        0.
+    use super::styles::blocks::{self, bevel};
+    let is_stone = style.blocks();
+    // The margin of a page, the one of the column, and the size it wants.
+    let tall = (super::window_controls::free(ctx, c).y * 0.8).max(720.);
+    let (margin, pad, wanted) = match has_shell {
+        _ if is_stone => (12., 5., egui::vec2(890., 705.)),
+        _ if style.code() => (24., 12., egui::vec2(1160., 750.)),
+        true => (24., 12., egui::vec2(920., tall)),
+        false => (0., 0., egui::vec2(760., f32::INFINITY)),
     };
-    if blocks {
+    if is_stone {
         frame = frame.fill(blocks::SILVER).stroke((2., blocks::INK));
     }
     if has_shell {
-        // A coluna das abas vai até a borda da janela.
+        // The column of the tabs goes to the edge of the window.
         frame.inner_margin = egui::Margin::ZERO;
     }
-    let room = available_rect.size() - frame.total_margin().sum() - egui::vec2(32., 32.);
-    let size = room.min(if blocks {
-        egui::vec2(890., 705.)
-    } else if style.code() {
-        egui::vec2(1160., 750.)
-    } else if has_shell {
-        egui::vec2(920., (room.y * 0.8).max(720.))
-    } else {
-        egui::vec2(760., f32::INFINITY)
-    });
-    let size = size.max(egui::Vec2::ZERO);
+    let room = super::window_controls::free(ctx, c) - frame.total_margin().sum();
+    let size = room.min(wanted).max(egui::Vec2::ZERO);
     let modal = egui::Modal::new("settings".into())
         .area(egui::Modal::default_area("settings".into()).fade_in(false))
         .frame(frame)
@@ -2156,27 +2154,27 @@ pub fn show(
                 *tab = Tab::Modules;
             }
             let (mut whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            if blocks {
+            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+            if is_stone {
                 bevel(ui.painter(), whole, blocks::SILVER, false);
                 whole = whole.shrink(9.);
                 blocks::settings_visuals(ui.visuals_mut());
             }
-            let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+            // Code has a bar with the title and the search over both columns.
             let search = style.code().then(|| {
                 let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));
                 ui.painter()
                     .rect_filled(title, frame.corner_radius, p.frame);
                 ui.scope_builder(inside(title.shrink2(egui::vec2(8., 0.))), |ui| {
-                    let (response, close) = super::shell::pane_title(ui, c, tr("Settings"), |ui| {
+                    let (_, close) = super::shell::pane_title(ui, c, tr("Settings"), |ui| {
                         super::shell::title_button(ui, c, "close", &s.close, false)
                     });
                     if close.clicked() {
                         result = Some(SettingsAction::Cancel);
                     }
-                    response.on_hover_text(tr("Settings"));
                 });
-                let (bar, content) =
-                    rest.split_top_bottom_at_y(rest.top() + style.row_height(c) + 28.);
+                let under = rest.top() + style.row_height(c) + 28.;
+                let (bar, content) = rest.split_top_bottom_at_y(under);
                 whole = content;
                 ui.scope_builder(inside(bar.shrink(10.)), |ui| search_field(ui, s))
                     .inner
@@ -2186,14 +2184,10 @@ pub fn show(
                 .max(if has_shell { 212. } else { 150. })
                 .min(size.x * 0.4);
             let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
-            if blocks {
+            if is_stone {
                 bevel(ui.painter(), rail, egui::Color32::from_gray(142), true);
-                bevel(
-                    ui.painter(),
-                    page.with_max_y(page.bottom() - style.row_height(c) - 20.),
-                    egui::Color32::from_gray(177),
-                    true,
-                );
+                let text = page.with_max_y(page.bottom() - style.row_height(c) - 20.);
+                bevel(ui.painter(), text, egui::Color32::from_gray(177), true);
             } else if has_shell && !style.code() {
                 let radius = frame.corner_radius;
                 let radius = egui::CornerRadius {
@@ -2205,13 +2199,6 @@ pub fn show(
             }
             ui.painter()
                 .vline(rail.right(), rail.y_range(), (1., p.border));
-            let pad = if blocks {
-                5.
-            } else if has_shell {
-                12.
-            } else {
-                0.
-            };
             let column = rail
                 .shrink2(egui::vec2(pad, pad))
                 .with_max_x(rail.right() - pad.max(6.));
@@ -2225,8 +2212,8 @@ pub fn show(
                     egui::ScrollArea::vertical()
                         .id_salt("settings_rail")
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y =
-                                if has_shell && !style.code() { 4. } else { 0. };
+                            let air = if has_shell && !style.code() { 4. } else { 0. };
+                            ui.spacing_mut().item_spacing.y = air;
                             for (own, icon, name) in &tabs {
                                 let is_on = own == tab && q.is_empty();
                                 if super::shell::nav_row(ui, c, icon, name, is_on).clicked() {
@@ -2246,14 +2233,12 @@ pub fn show(
                 page.max - egui::vec2(margin, margin * 0.75),
             );
             let row = style.row_height(c);
-            let footer = row.ceil()
-                + if blocks {
-                    24.
-                } else if has_shell {
-                    14.
-                } else {
-                    6.
-                };
+            let air = match has_shell {
+                _ if is_stone => 24.,
+                true => 14.,
+                false => 6.,
+            };
+            let footer = row.ceil() + air;
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
                 if has_shell {
@@ -2356,7 +2341,7 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
         theme::choose(c, &chosen);
     }
 }
-/// A pasta do primeiro motor de TeX encontrado, conforme a distribuição.
+/// The folder of the first TeX engine found, according to the distribution.
 pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
     let folders = if c.tex_distribution == "Custom" {
         vec![c.tex_custom_bin_dir.trim().into()]
@@ -2382,7 +2367,7 @@ pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
     })
 }
 
-/// Que programas do TeX compilam, e onde estão.
+/// Which programs of TeX compile, and where they are.
 pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     choice(
         ui,

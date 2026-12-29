@@ -1,11 +1,15 @@
-//! Os serviços que o editor usa, um por arquivo.
+//! The services the editor uses, one for each file.
 //!
-//! `background` é o jeito único de fazer algo demorado: uma linha de execução, um
-//! canal e um pedido de redesenho quando a resposta chega.
+//! `background` is the only way of doing something that takes time: a thread, a channel
+//! and a redraw request when the answer arrives.
 pub mod ai;
+pub mod convert;
 pub mod copilot;
 pub mod dictionaries;
+pub mod forge;
+pub mod gallery;
 pub mod git;
+pub mod mendeley;
 pub mod references;
 pub mod zotero;
 

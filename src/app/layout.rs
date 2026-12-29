@@ -1,33 +1,41 @@
-//! Onde cada painel vai num quadro, e o que se pinta atrás deles.
+//! Where each panel goes in a frame, and what is painted behind them.
 //!
-//! `workspace` percorre a lista de painéis à vista, da borda para o meio, e
-//! cada um tira a sua parte do espaço que sobrou (`Panes::dock`). O editor
-//! fica com o resto. A lista vem de `config.panels`; o que F1 a F4 escondem
-//! está em `self.hidden` e não toca na configuração.
+//! `workspace` goes through the list of panels in sight, from the edge to the middle, and
+//! each takes its part of the space that was left (`Panes::dock`). The editor gets the
+//! rest. The list comes from `config.panels`; what F1 to F4 hide is in `self.hidden` and
+//! does not touch the settings.
 use super::*;
 use crate::panels::{Hide, Panel, Side};
 use egui::Color32;
-use ui::styles::PaneFrame;
+use ui::styles::{PaneFrame, graphic::Brush};
 
-/// O que os painéis de um quadro dividem enquanto são dispostos.
+/// What the panels of a frame share while they are laid out.
 pub(super) struct Panes {
-    /// Como o estilo gráfico emoldura cada painel.
+    skin: &'static dyn ui::styles::Skin,
+    /// How the graphical style frames each panel.
     frame: Option<PaneFrame>,
-    /// Metade do espaço entre dois painéis.
+    shadow: Option<egui::Shadow>,
+    /// Half of the space between two panels.
     gap: f32,
     row_height: f32,
     rects: Vec<(Rect, Color32)>,
     dividers: Vec<Divider>,
-    /// As páginas do PDF, que pintam o próprio fundo.
+    /// The pages of the PDF, which paint their own background.
     canvas: Rect,
 }
 
 impl Panes {
     pub(super) fn new(config: &Config) -> Self {
         let style = ui::styles::active(config);
-        let frame = style.pane_frame(config, crate::theme::palette(config));
+        let palette = crate::theme::palette(config);
+        let frame = style.pane_frame(config, palette);
         Self {
+            skin: style.skin(),
             frame,
+            shadow: style
+                .skin()
+                .pane_shadow(palette)
+                .filter(|_| frame.is_some()),
             gap: frame.map_or(0., |f| (f.gap / 2.).round()),
             row_height: style.row_height(config),
             rects: vec![],
@@ -38,14 +46,14 @@ impl Panes {
     pub(super) fn is_framed(&self) -> bool {
         self.frame.is_some()
     }
-    /// O espaço de um painel sozinho na janela dele.
+    /// The space of a panel alone in its window.
     pub(super) fn inside(&self, mut area: Rect) -> Rect {
         let gap = 2. * self.gap;
         area.min.x += gap;
         area.max -= vec2(gap, gap);
         area
     }
-    /// O único painel de uma janela.
+    /// The only panel of a window.
     pub(super) fn place(&mut self, rect: Rect, canvas: Rect) {
         self.canvas = canvas;
         self.add(rect.expand(self.gap), false);
@@ -55,8 +63,8 @@ impl Panes {
         Margin::same(self.gap as i8)
     }
 
-    /// Encosta um painel no seu lado do que sobrou, e registra a sua divisa.
-    fn dock<R>(
+    /// Leans a panel on its side of what was left, and records its divider.
+    pub(super) fn dock<R>(
         &mut self,
         ui: &mut Ui,
         split: Divider,
@@ -84,8 +92,8 @@ impl Panes {
         docked.inner
     }
 
-    /// Um painel com moldura que ocupa `rect` até a margem. As janelas de ferramenta
-    /// têm um fundo próprio.
+    /// A panel with a frame that takes `rect` up to the margin. The tool windows have a
+    /// background of their own.
     fn add(&mut self, rect: Rect, is_tool: bool) {
         if let Some(frame) = self.frame {
             let fill = if is_tool { frame.panel } else { frame.fill };
@@ -93,24 +101,35 @@ impl Panes {
         }
     }
 
-    /// Os painéis de cantos redondos. A janela atrás deles é recortada em retângulos,
-    /// para um painel translúcido não ficar duas vezes opaco: cada canto recebe de
-    /// volta a parte de fora da curva.
-    pub(super) fn surfaces(
-        &self,
-        window: Color32,
-        stone: Option<&egui::Painter>,
-    ) -> Vec<egui::Shape> {
+    /// The line around each panel and what the style puts over it.
+    pub(super) fn trim(&self, painter: &egui::Painter, p: crate::theme::Palette) {
+        let Some(frame) = self.frame else { return };
+        for (rect, _) in &self.rects {
+            let inside = egui::StrokeKind::Inside;
+            painter.rect_stroke(*rect, frame.radius, frame.stroke, inside);
+            self.skin.pane(Brush { painter, p }, *rect, frame.radius);
+        }
+    }
+
+    /// The panels with round corners. The window behind them is cut in rectangles, so
+    /// that a translucent panel does not become twice opaque: each corner gets back the
+    /// part outside the curve.
+    pub(super) fn surfaces(&self, window: Color32, ctx: &Context) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
         let radius = frame.radius as u8;
         let mut shapes = vec![];
+        if let Some(shadow) = self.shadow {
+            let around = self.rects.iter();
+            shapes.extend(around.map(|(rect, _)| shadow.as_shape(*rect, radius).into()));
+        }
         for &(mut rect, fill) in &self.rects {
-            // Painéis encostados têm a borda em comum: o do PDF contém o meio dele.
+            // Panels side by side have the edge in common: the one of the PDF contains
+            // its middle.
             let is_viewer = rect.contains(self.canvas.center());
             if is_viewer {
-                // O leitor pinta o resto: só ficam as abas.
+                // The reader paints the rest: only the tabs stay.
                 rect.max.y = self.canvas.top();
             }
             if !rect.is_positive() {
@@ -122,21 +141,15 @@ impl Panes {
             }
             let cut = [true, true, !is_viewer, !is_viewer];
             shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
-            if let Some(painter) = stone
-                && fill != frame.fill
-                && fill.a() == 255
-            {
-                shapes.push(ui::styles::blocks::masonry(painter, rect, fill));
-            } else {
-                shapes.push(egui::Shape::rect_filled(rect, corners, fill));
-            }
+            let is_tool = fill != frame.fill;
+            shapes.push(self.skin.pane_fill(ctx, rect, corners, fill, is_tool));
         }
         shapes
     }
 }
 
 impl Texterm {
-    /// Se F1 a F4 não o esconderam.
+    /// If F1 to F4 did not hide it.
     pub(super) fn sees(&self, panel: Panel) -> bool {
         let sides = self.config.panels.sides(self.config.modules);
         let own = sides.iter().find(|(own, _)| *own == panel);
@@ -144,7 +157,7 @@ impl Texterm {
         !self.hidden.iter().any(|hide| hide.covers(panel, side))
     }
 
-    /// F1 a F4: esconde, ou mostra de novo.
+    /// F1 to F4: hides, or shows again.
     pub(super) fn toggle_hidden(&mut self, hide: Hide) {
         match self.hidden.iter().position(|own| *own == hide) {
             Some(at) => drop(self.hidden.remove(at)),
@@ -153,7 +166,8 @@ impl Texterm {
         self.focus_editor = true;
     }
 
-    /// Quem pede um painel quer vê-lo: tira o que o escondia. Diz se havia.
+    /// Who asks for a panel wants to see it: removes what hid it. Says whether there was
+    /// something.
     pub(super) fn reveal(&mut self, panel: Panel) -> bool {
         let was_hidden = !self.sees(panel);
         let own_side = crate::panels::fixed_side(panel);
@@ -166,20 +180,25 @@ impl Texterm {
         was_hidden
     }
 
-    /// Os ajustes como a tela os mostra: sem as barras escondidas.
+    /// The settings as the screen shows them: without the hidden bars.
     pub(super) fn seen_config(&self) -> Config {
         let mut config = self.settings.as_ref().unwrap_or(&self.config).clone();
         config.show_status_bar &= self.sees(Panel::Status);
         config.enable_viewer_tabs &= self.sees(Panel::Tabs);
-        // Sem a barra de cima, os botões da janela ficariam sobre o texto.
+        // Without the bar on top, the buttons of the window would be over the text.
         config.pin_window_controls &= self.sees(Panel::Menu);
+        if !self.sees(Panel::Menu) {
+            // On the left they would be over the first button of the side bar.
+            config.window_controls_side = "right".into();
+        }
         config
     }
 
-    /// Os painéis à vista, da borda para o meio.
+    /// The panels in sight, from the edge to the middle.
     pub(super) fn docks(&self) -> Vec<(Panel, Side)> {
         let is_open = |panel| match panel {
             Panel::Tree => self.config.show_project_tree,
+            Panel::Outline => self.config.show_outline,
             Panel::Chat => self.chat.as_ref().is_some_and(|chat| chat.open),
             Panel::Pdf => self.show_pdf && !self.config.pdf_window,
             Panel::Strip => {
@@ -187,6 +206,7 @@ impl Texterm {
                     && self.diffs.active.is_none()
                     && self.active().kind == BufferKind::Document
             }
+            // In Blocks they are a chat over the panels.
             _ => self.config.show_problems_panel && !ui::styles::active(&self.config).blocks(),
         };
         let sides = self.config.panels.sides(self.config.modules).into_iter();
@@ -195,16 +215,26 @@ impl Texterm {
             .collect()
     }
 
-    /// Dispõe e pinta todos os painéis.
+    /// Lays out and paints all the panels.
     pub(super) fn workspace(&mut self, ui: &mut Ui, ctx: &Context, show_menu: bool) {
         let background =
             ui::styles::backdrop::pane_base(self.settings.as_ref().unwrap_or(&self.config));
         let style = ui::styles::active(&self.config);
-        // Uma borda grossa nunca pode cobrir o conteúdo, então ela aumenta a margem.
+        // A thick border can never cover the content, so it increases the margin.
         let padding = (self.config.padding + self.config.border_width)
             .round()
             .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
+        let palette = crate::theme::palette(&self.config);
+        // A translucent window shows what is behind it, not a pattern.
+        if style.has_shell() && background.a() == 255 {
+            let painter = ui.painter();
+            let brush = Brush {
+                painter,
+                p: palette,
+            };
+            style.skin().window(brush, ui.max_rect());
+        }
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
         let mut panes = Panes::new(&self.config);
@@ -231,7 +261,7 @@ impl Texterm {
                             self.menu(ui);
                         });
                 }
-                // A linha de estado do TUI fica sob o texto, ao lado das colunas.
+                // The status line of the TUI stays below the text, beside the columns.
                 let is_command = self.vim.mode == VimMode::Command;
                 let has_status = !has_shell && (seen.show_status_bar || is_command);
                 let docks = self.docks();
@@ -262,6 +292,7 @@ impl Texterm {
                     );
                     match split.pane {
                         Panel::Tree => self.tree_panel(ui, ctx, &mut panes, split),
+                        Panel::Outline => self.outline_panel(ui, ctx, &mut panes, split),
                         Panel::Chat => self.chat_panel(ui, ctx, &mut panes, split),
                         Panel::Pdf => self.pdf_panel(ui, &mut panes, split),
                         Panel::Strip if dropup_open => {}
@@ -273,7 +304,7 @@ impl Texterm {
                     || self.config.enable_editor_tabs && self.sees(Panel::Tabs)
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
-                // Cantos redondos precisam de algum ar.
+                // Round corners need some air; the tabs of Code touch the edge.
                 let code = style.code();
                 let inside = if panes.gap > 0. && !code { 6 } else { 0 };
                 if topbar {
@@ -288,12 +319,9 @@ impl Texterm {
                                     ..panes.margin()
                                 }),
                         )
-                        .show(ui, |ui| {
-                            if code {
-                                self.code_tabs(ui)
-                            } else {
-                                self.editor_tabs(ui)
-                            }
+                        .show(ui, |ui| match code {
+                            true => self.code_tabs(ui),
+                            false => self.editor_tabs(ui),
                         });
                     tabs = bar.response.rect;
                 }
@@ -305,10 +333,8 @@ impl Texterm {
             backdrop,
             ui::widgets::background_around(frame.response.rect, holes, background),
         );
-        ui.painter().set(
-            surfaces,
-            egui::Shape::Vec(panes.surfaces(background, style.blocks().then(|| ui.painter()))),
-        );
+        ui.painter()
+            .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -318,7 +344,6 @@ impl Texterm {
                 self.settings.as_ref().unwrap_or(&self.config),
             ),
         );
-        let palette = crate::theme::palette(&self.config);
         if self.config.padding > 0. && self.config.padding_border {
             let inner = frame
                 .response
@@ -331,16 +356,7 @@ impl Texterm {
                 egui::StrokeKind::Outside,
             );
         }
-        if let Some(f) = panes.frame {
-            for (rect, _) in &panes.rects {
-                if style.blocks() {
-                    ui::styles::blocks::frame(ui.painter(), *rect)
-                } else {
-                    ui.painter()
-                        .rect_stroke(*rect, f.radius, f.stroke, egui::StrokeKind::Inside);
-                }
-            }
-        }
+        panes.trim(ui.painter(), palette);
         if style.blocks() {
             self.blocks_messages(ui, frame.response.rect, gauges);
         }
@@ -386,7 +402,7 @@ impl Texterm {
     }
 
     fn chat_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
-        // Uma coluna inteira passa ao lado da linha de estado do TUI.
+        // A whole column goes beside the status line of the TUI.
         let beside_status =
             !split.side.is_row() && panes.frame.is_none() && self.seen_config().show_status_bar;
         let row_height = panes.row_height;
@@ -412,12 +428,7 @@ impl Texterm {
             self.persist(config, ctx);
         }
         if let Some(edit) = edit {
-            self.cancel_figure();
-            self.completion = None;
-            self.tabstops = None;
-            edit.apply(&mut self.buffers[self.active]);
-            self.focus_editor = true;
-            self.reveal_cursor = true;
+            self.propose(edit);
         }
     }
 
@@ -427,8 +438,8 @@ impl Texterm {
         panes.canvas = panes.dock(ui, split, Margin::ZERO, |ui| self.pdf_pane(ui, row_height));
     }
 
-    /// A fórmula ou a tabela sob o cursor. Embaixo ou em cima ela só aparece
-    /// quando há uma; ao lado fica sempre, para o texto não andar.
+    /// The formula or the table under the cursor. Below or above, it only appears when
+    /// there is one; beside, it always stays, so that the text does not move.
     fn strip_panel(&mut self, ui: &mut Ui, panes: &mut Panes, split: Divider) {
         let buffer = &self.buffers[self.active];
         let is_row = split.side.is_row();
@@ -442,7 +453,7 @@ impl Texterm {
         let height =
             self.live_strip
                 .height(ui, buffer, &self.config, &self.strings, width - 32., chosen);
-        // Uma moldura redonda precisa de ar por dentro.
+        // A round frame needs air inside.
         let air = if panes.is_framed() { 6 } else { 0 };
         let split = match height {
             None if is_row => return,
@@ -484,12 +495,15 @@ impl Texterm {
         if close {
             self.action(Action::Problems, ctx)
         }
-        if let Some(problem) = jump {
-            self.go_to_problem(&problem, ctx);
+        match jump {
+            Some(ui::problems_panel::Pick::Go(problem)) => self.go_to_problem(&problem, ctx),
+            Some(ui::problems_panel::Pick::Package(package)) => self.require_package(package),
+            Some(ui::problems_panel::Pick::Explain(problem)) => self.explain_problem(&problem, ctx),
+            None => {}
         }
     }
 
-    /// Abre o arquivo do problema e põe o cursor nele.
+    /// Opens the file of the problem and puts the cursor on it.
     pub(super) fn go_to_problem(&mut self, problem: &Diagnostic, ctx: &Context) {
         let main = self.build_path();
         let is_open = problem.target(main.as_deref()).is_none_or(|path| {
@@ -502,7 +516,7 @@ impl Texterm {
         }
     }
 
-    /// O editor ou uma comparação. `tabs` é a faixa de cima, se houver.
+    /// The editor or a comparison. `tabs` is the strip on top, if there is one.
     fn center_panel(&mut self, ui: &mut Ui, panes: &mut Panes, topbar: bool, tabs: Rect) {
         let gap = panes.gap as i8;
         let central = egui::CentralPanel::default()
@@ -512,7 +526,7 @@ impl Texterm {
                     .outer_margin(Margin {
                         left: gap,
                         right: gap,
-                        // A faixa de abas acima já tem o espaço de cima.
+                        // The strip of tabs above already has the space on top.
                         top: if topbar { 0 } else { gap },
                         bottom: gap,
                     }),

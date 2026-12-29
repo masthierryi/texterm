@@ -3,7 +3,7 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "0.6.0-alpha.1"
+version = "0.6.1-beta.1"
 license = "MIT OR Apache-2.0"
 edition = "2024"
 publish = false
@@ -40,13 +40,13 @@ sha2 = "0.10"
 similar = { version = "2.7", default-features = false }
 subtle = "2.6.1"
 tempfile = "3"
-tokio = { version = "1", features = ["rt", "macros", "net", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toml_edit = "0.25"
 unicode-normalization = "0.1"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Media_Audio", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 yrs = { version = "=0.28.2", features = ["sync"] }
 
 [package]
@@ -80,6 +80,7 @@ libc.workspace = true
 winresource = "0.1"
 
 [dev-dependencies]
+serde_json.workspace = true
 texterm-interface = { path = "crates/interface", features = ["testing"] }
 
 # Keep line numbers in backtraces, skip the debugger-only data.

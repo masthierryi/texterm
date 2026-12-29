@@ -1,15 +1,15 @@
-//! Compila Markdown, pelo Pandoc, e Typst.
+//! Compiles Markdown, through Pandoc, and Typst.
 //!
-//! Ideia central: os dois são programas que a pessoa instala; aqui só se montam os
-//! argumentos e se lê a resposta. O Markdown passa por um filtro nosso que desenha em
-//! qualquer motor o HTML de um README e recusa arquivo de fora do projeto. O estilo
-//! (GitHub, acadêmico ou próprio) é um cabeçalho para o motor escolhido.
+//! The idea: both are programs the person installs; here only the arguments are built and
+//! the answer read. Markdown goes through a filter of ours that draws the HTML of a
+//! README in any engine and refuses a file from outside the project. The style (GitHub,
+//! academic or custom) is a header for the chosen engine.
 //!
-//! Entra: o documento e o motor. Sai: o PDF na pasta da compilação.
+//! In: the document and the engine. Out: the PDF in the folder of the compilation.
 use super::*;
 use crate::{format::Format, programs};
 
-/// O que pode gravar o PDF para o Pandoc, o melhor primeiro.
+/// What can write the PDF for Pandoc, the best first.
 pub const ENGINES: [&str; 6] = [
     "lualatex",
     "xelatex",
@@ -19,7 +19,7 @@ pub const ENGINES: [&str; 6] = [
     "wkhtmltopdf",
 ];
 
-/// A linguagem que um motor lê, que é a dos estilos dele.
+/// The language an engine reads, which is the one of its styles.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Backend {
     Tex,
@@ -44,7 +44,7 @@ fn find_engine(name: &str, config: &Config) -> Option<PathBuf> {
     };
     programs::find(name, chosen)
 }
-/// O motor das configurações, ou o primeiro que este computador tem.
+/// The engine of the settings, or the first this computer has.
 pub fn pdf_engine(config: &Config) -> Option<(&'static str, PathBuf)> {
     ENGINES
         .into_iter()
@@ -52,7 +52,7 @@ pub fn pdf_engine(config: &Config) -> Option<(&'static str, PathBuf)> {
         .find_map(|name| Some((name, find_engine(name, config)?)))
 }
 
-/// Grava o PDF no cache e o publica como qualquer outra compilação.
+/// Writes the PDF in the cache and publishes it as any other compilation.
 pub(super) fn build(
     format: Format,
     cache: &Cache,
@@ -75,8 +75,8 @@ pub(super) fn build(
         cmd.creation_flags(0x0800_0000);
     }
     cmd.stdin(Stdio::null());
-    // Um programa aberto pela área de trabalho pode não ter idioma nenhum, e aí o
-    // Pandoc não consegue dar nome a um arquivo com acento.
+    // A program opened from the desktop may have no language at all, and then Pandoc
+    // cannot name a file with an accent.
     let is_utf8 = |name| {
         std::env::var(name).is_ok_and(|v| v.to_ascii_lowercase().replace('-', "").contains("utf8"))
     };
@@ -91,7 +91,7 @@ pub(super) fn build(
     emit(Progress::Step(1, 1, name.into()));
     let mut done = None;
     if let (Format::Typst, Some((live, since)), false) = (format, &cache.live, cache.tools.hosted) {
-        // Um arquivo só dele: o de `typst compile` pode ser escrito ao mesmo tempo.
+        // A file only for it: the one of `typst compile` may be written at the same time.
         let own = cache.output().with_extension("live.pdf");
         let mut cmd = typst("watch", cache, config, &own)?;
         cmd.current_dir(folder);
@@ -150,7 +150,7 @@ fn typst(verb: &str, cache: &Cache, config: &Config, pdf: &Path) -> io::Result<C
     let mut cmd = Command::new(program);
     cmd.args([verb, "--diagnostic-format", "short"]);
     let root = config.typst_root.trim();
-    // Quem escreve estes arquivos é um convidado da sessão: nada de fora do projeto.
+    // Who writes these files is a guest of the session: nothing from outside the project.
     if !root.is_empty() && !cache.tools.hosted {
         cmd.arg("--root").arg(root);
     } else if let Some(root) = &cache.root {
@@ -207,7 +207,7 @@ fn pandoc(
     )));
     let mut cmd = Command::new(program);
     cmd.arg(&cache.source).args(["--standalone", "-o"]).arg(pdf);
-    // Motores como o LuaLaTeX chamam outros da mesma pasta.
+    // Engines such as LuaLaTeX call others of the same folder.
     if let Some(folder) = path.parent() {
         let old = std::env::var_os("PATH").unwrap_or_default();
         let folders = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&old));
@@ -226,8 +226,8 @@ fn pandoc(
             .to_owned(),
         ));
     }
-    // `[@key]` precisa de uma bibliografia: a que o cabeçalho cita, ou
-    // `references.bib`, onde a janela de referências grava.
+    // `[@key]` needs a bibliography: the one the header cites, or `references.bib`, where
+    // the references window writes.
     let beside = cache.source.with_file_name("references.bib");
     if text.contains("\nbibliography:") {
         cmd.arg("--citeproc");
@@ -237,8 +237,9 @@ fn pandoc(
     Ok(cmd)
 }
 
-/// O filtro que entende o HTML dentro do texto e não deixa passar um arquivo de
-/// fora do projeto. Vem antes das citações, que ele guarda como estão.
+/// The filter that understands the HTML inside the text and does not let a file from
+/// outside the project through. It comes before the citations, which it keeps as they
+/// are.
 fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
     let filter = cache.output().with_file_name("html.lua");
     fs::write(&filter, include_str!("../../../data/markdown/html.lua"))?;
@@ -251,7 +252,7 @@ fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
         .map_or(0, |inside| inside.components().count());
     let root = root.to_string_lossy().replace('\\', "/");
     cmd.env("TEXTERM_ROOT", format!("{}/", root.trim_end_matches('/')));
-    // Uma figura pode estar em outra pasta do projeto.
+    // A figure may be in another folder of the project.
     cmd.env("TYPST_ROOT", root.trim_end_matches('/'));
     cmd.env("TEXTERM_DEPTH", depth.to_string());
     cmd.env(
@@ -266,8 +267,8 @@ fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
     Ok(())
 }
 
-/// As opções de um estilo, as linhas para o cabeçalho do documento e as cores do
-/// código. O que o documento diz no próprio cabeçalho vale mais.
+/// The options of a style, the lines for the header of the document and the colors of the
+/// code. What the document says in its own header counts more.
 fn style(name: &str, backend: Backend) -> (String, &'static str) {
     macro_rules! data {
         ($file:literal) => {
@@ -291,8 +292,8 @@ fn style(name: &str, backend: Backend) -> (String, &'static str) {
         });
     }
     if backend == Backend::Typst {
-        // Versões antigas do Pandoc dão ao Typst uma lista de fontes vazia, o que é um
-        // erro. As últimas daqui vêm com o próprio Typst.
+        // Old versions of Pandoc give Typst an empty list of fonts, which is an error.
+        // The last ones here come with Typst itself.
         let fonts: &[&str] = if name == "github" {
             &[
                 "Segoe UI",
@@ -368,13 +369,13 @@ fn add_style(
     Ok(())
 }
 
-/// Lê `main.typ:3:5: error: unknown variable`.
+/// Reads `main.typ:3:5: error: unknown variable`.
 fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic> {
     static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^(.+?):(\d+):(\d+): (error|warning): (.+)$").unwrap()
     });
     let folder = source.parent().unwrap_or(Path::new("."));
-    // Pandoc: `Error at "a.md" (line 3, column 4): …`, ou o que o TeX disse.
+    // Pandoc: `Error at "a.md" (line 3, column 4): …`, or what TeX said.
     static PANDOC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r#"(?m)^Error at .*?\(?line (\d+),? column (\d+)\)?:?\s*\n?(.*)$|^! (.+)$|^(.+ not found\. Please select a different --pdf-engine.*)$"#,
@@ -392,6 +393,7 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
             message: message.map_or("", |m| m.as_str()).trim().to_owned(),
             compiler: true,
             length: 1,
+            package: None,
         }
     });
     LINE.captures_iter(text)
@@ -404,6 +406,7 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
                 message: found[5].to_owned(),
                 compiler: true,
                 length: 1,
+                package: None,
             })
         })
         .chain(of_pandoc)
@@ -483,7 +486,7 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mut config = config;
-        // Um Pandoc que roda e falha precisa mostrar o que disse.
+        // A Pandoc that runs and fails has to show what it said.
         let program = folder.path().join("pandoc");
         fs::write(
             &program,
@@ -491,6 +494,15 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        // A test beside this one that starts a program inherits the open file for an
+        // instant, and Linux refuses to run what somebody still writes.
+        let is_busy = || {
+            let started = std::process::Command::new(&program).output();
+            started.is_err_and(|error| error.kind() == io::ErrorKind::ExecutableFileBusy)
+        };
+        while is_busy() {
+            std::thread::yield_now();
+        }
         config.pandoc_program = program.display().to_string();
         config.typst_program = program.display().to_string();
         config.markdown_engine = "typst".into();

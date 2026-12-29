@@ -1,14 +1,13 @@
-//! Um snippet: o que se digita, onde vale e o que aparece. Aqui ele se lê, do
-//! TOML ou de um arquivo do UltiSnips, e se compara com o que está antes do
-//! cursor. Nenhum código de snippet é executado: o que uma expressão regular
-//! captura entra como texto.
+//! A snippet: what is typed, where it is valid and what appears. Here it is read, from
+//! TOML or from a file of UltiSnips, and compared with what is before the cursor. No
+//! snippet code is executed: what a regular expression captures enters as text.
 use super::context::eval_context;
 use crate::format::Format;
 use regex::{Captures, Regex};
 use ropey::Rope;
 use std::{collections::HashMap, ops::Range, sync::LazyLock};
 
-/// Uma linha do TOML.
+/// A line of the TOML.
 #[derive(Default)]
 pub(super) struct Entry {
     pub on: String,
@@ -18,7 +17,7 @@ pub(super) struct Entry {
     pub when: String,
 }
 impl Entry {
-    /// Nada quando falta `on` ou `to`, ou quando há um nome desconhecido.
+    /// Nothing when `on` or `to` is missing, or when there is an unknown name.
     pub fn read(table: &toml_edit::InlineTable) -> Option<Self> {
         let mut entry = Self::default();
         for (key, value) in table {
@@ -61,8 +60,8 @@ pub(super) struct Expansion {
     pub fields: Vec<(u32, Range<usize>)>,
 }
 
-// Os valores de fábrica costumam ter comandos com grupos. Uma chave com barra é uma
-// letra.
+// The factory values usually have commands with groups. A brace with a backslash is a
+// letter.
 fn default_value(source: &str) -> Option<&str> {
     let mut depth = 0;
     let mut escaped = false;
@@ -82,7 +81,7 @@ fn default_value(source: &str) -> Option<&str> {
     None
 }
 
-// O que foi capturado entra como texto literal. Nenhum código de snippet é executado.
+// What was captured enters as literal text. No snippet code is executed.
 fn template(body: &str) -> Vec<Part> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -136,7 +135,7 @@ fn template(body: &str) -> Vec<Part> {
     parts
 }
 
-/// Os snippets de um arquivo do UltiSnips, com a categoria de cada um.
+/// The snippets of a file of UltiSnips, with the category of each.
 pub(super) fn ultisnips(source: &str) -> Vec<(String, Entry)> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -234,8 +233,8 @@ impl Definition {
         })
     }
 
-    /// O que se digita e o que sai, para a folha. Um padrão é mostrado como algo que
-    /// casa com ele: `x2` em vez de `([A-Za-z])(\\d)`.
+    /// What is typed and what comes out, for the sheet. A pattern is shown as something
+    /// that matches it: `x2` instead of `([A-Za-z])(\\d)`.
     pub fn sample(&self) -> (String, String) {
         let mut typed = self.trigger.clone();
         let mut groups = None;
@@ -257,7 +256,7 @@ impl Definition {
             groups = pattern.captures(&typed);
         }
         let result = self.render(groups.as_ref(), "", "\n", 0);
-        // Uma marca de onde se continua a digitar.
+        // A mark of where to go on typing.
         let mut chars: Vec<char> = result.text.chars().collect();
         for (number, place) in result.fields.iter().rev() {
             if *number > 0 && place.is_empty() {
@@ -272,7 +271,7 @@ impl Definition {
         prefix: &'a str,
         rope: &Rope,
         line_start: usize,
-        // O que o contexto lê quando o documento não é LaTeX.
+        // What the context reads when the document is not LaTeX.
         other: Option<&Rope>,
     ) -> Option<(usize, Option<Captures<'a>>)> {
         let (before, groups) = if let Some(pattern) = &self.pattern {
@@ -284,8 +283,8 @@ impl Definition {
         if before.len() == prefix.len() {
             return None;
         }
-        // Um gatilho aninhado só pode usar o campo ativo. As condições de borda ainda
-        // olham o texto que está antes dele.
+        // A nested trigger may only use the active field. The border conditions still
+        // look at the text before it.
         let start = line_start + before.chars().count();
         if self.boundary
             && start > 0
@@ -352,7 +351,7 @@ fn samples_show_what_to_type() {
     );
     assert_eq!(sample("Fraction"), pair("//", "\\frac{…}{…}"));
     assert_eq!(sample("Fraction with preceding numerator").0, "x^2/");
-    // Nenhum padrão fica para o leitor decifrar.
+    // No pattern is left for the reader to decipher.
     assert!(all.reference().all(|d| !d.typed.contains("\\d")));
 }
 

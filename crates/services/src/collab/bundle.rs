@@ -1,9 +1,9 @@
-//! Compila um projeto da sessão e distribui o resultado.
+//! Compiles a project of the session and distributes the result.
 //!
-//! Ideia central: o que se compila é uma cópia congelada, e é essa que foi aprovada; a
-//! pasta viva pode mudar entre o sim e o TeX. Os arquivos vão pela rede com o seu
-//! SHA-256 por nome, e quem já tem um não o pede. Entra: o pedido de alguém. Sai: o PDF
-//! e o mapa, para todos.
+//! The idea: what is compiled is a frozen copy, and that is the one that was approved;
+//! the live folder may change between the yes and TeX. The files go through the network
+//! with their SHA-256 for a name, and who already has one does not ask for it. In: the
+//! request of somebody. Out: the PDF and the map, for all.
 use super::{
     Frame, FrameKind, Project, Server, boundary,
     storage::{BundleKind, Storage},
@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-// Um começo virtual tira os caminhos do anfitrião do mapa do SyncTeX.
+// A virtual beginning removes the paths of the host from the SyncTeX map.
 pub const SAVED_ROOT: &str = "/texterm-saved";
 
 #[derive(Clone)]
@@ -77,16 +77,14 @@ struct Job {
     files: BTreeMap<String, Arc<Vec<u8>>>,
     store: Storage,
     seq: u64,
-    rc: Vec<(String, String)>,
 }
 impl Job {
     fn capture(p: &Project, seq: u64) -> io::Result<Self> {
         let mut files = BTreeMap::new();
-        let mut rc = Vec::new();
         for id in p.sizes.keys() {
             let path = &p.meta.files[id];
             let name = boundary::portable(path)?;
-            if !p.path(id)?.is_file() || !boundary::allowed(&name, p.boundary.rc) {
+            if !p.path(id)?.is_file() || !boundary::allowed(&name) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             let bytes = if let Some(blob) = p.files.get(id) {
@@ -94,11 +92,6 @@ impl Job {
             } else {
                 Arc::new(p.fetch(id)?)
             };
-            if path.file_name().is_some_and(|n| {
-                n.eq_ignore_ascii_case("latexmkrc") || n.eq_ignore_ascii_case(".latexmkrc")
-            }) {
-                rc.push((name.clone(), sha256_hex(&bytes)));
-            }
             files.insert(name, bytes);
         }
         let main = p
@@ -130,14 +123,12 @@ impl Job {
                     .map(|(name, _)| name.clone())
             })
             .ok_or(io::ErrorKind::InvalidInput)?;
-        rc.sort();
         Ok(Self {
             workspace: p.isolated.then(|| p.boundary.root.clone()),
             main,
             files,
             seq,
             store: p.store.clone(),
-            rc,
         })
     }
 
@@ -219,8 +210,8 @@ impl Job {
     }
 
     fn run(self, version: u64, policy: super::Policy) -> io::Result<Published> {
-        // Mantém congelada a cópia permitida que se compila. Um anfitrião isolado deixa
-        // até esse rascunho no volume da sessão.
+        // Keeps frozen the permitted copy that is compiled. An isolated host leaves even
+        // this draft on the volume of the session.
         let dir = if let Some(workspace) = self.workspace {
             let scratch =
                 crate::files::paths::confined_path(&workspace, std::path::Path::new(".texterm"))?;
@@ -258,12 +249,8 @@ impl Job {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let main = local(&relative);
-        let (pdf, map) = crate::compiler::runner::host_compile(
-            &main,
-            policy.allow_latexmkrc,
-            policy.timeout(),
-            policy.cap(),
-        )?;
+        let (pdf, map) =
+            crate::compiler::runner::host_compile(&main, policy.timeout(), policy.cap())?;
         self.store.put_bundle(BundleKind::Pdf, &pdf)?;
         self.store.put_bundle(BundleKind::SyncTex, &map)?;
         let ready = PdfReady {
@@ -328,10 +315,10 @@ impl Server {
         }
     }
 
-    // Cada sessão só pode ter um pedido na fila. A vez sobrevive à conexão e fica com
-    // quem compila até os processos terminarem. Só o canal privado da janela que
-    // hospeda pode anunciar uma geração local. Nunca vem da rede um caminho de cache,
-    // um comando ou um código a compilar.
+    // Each session can only have one request in the queue. The turn survives the
+    // connection and stays with who compiles until the processes end. Only the private
+    // channel of the window that hosts may announce a local generation. A cache path, a
+    // command or a code to compile never comes from the network.
     pub async fn publish_saved(
         self: Arc<Self>,
         main: std::path::PathBuf,
@@ -390,16 +377,11 @@ impl Server {
             let project = self.project.lock().unwrap();
             Job::capture(&project, self.sequence.load(Ordering::SeqCst))?
         };
-        let needs_rc =
-            !job.rc.is_empty() && self.compiles.lock().unwrap().approved.as_ref() != Some(&job.rc);
-        // Mantém a regra interativa que já existia para os pedidos comuns da janela.
-        if (needs_rc || self.policy.stdio && !self.policy.allow_latexmkrc)
-            && !self.approve(needs_rc).await?
-        {
+        // With a window, a person allows each request.
+        if self.policy.stdio && !self.approve().await? {
             let _ = replies.send("COMPILE_DENIED").await;
             return Ok(());
         }
-        self.compiles.lock().unwrap().approved = Some(job.rc.clone());
         let main = self.project.lock().unwrap().boundary.root.join(&job.main);
         if replies.send("COMPILE_ALLOWED").await.is_err() {
             return Ok(());
@@ -427,8 +409,8 @@ impl super::Policy {
     }
 }
 
-// Um quadro por volta, alternando entre as transferências. Nenhum pedaço de arquivo
-// ocupa a fila de edições.
+// One frame for each turn, alternating between the transfers. No piece of a file takes
+// the queue of edits.
 #[derive(Default)]
 pub struct Transfers(VecDeque<(u64, Arc<Vec<u8>>, Option<usize>)>);
 impl Transfers {
@@ -494,7 +476,7 @@ async fn saved_host_pair_is_shared_only_through_the_local_pipe() -> io::Result<(
         .to_string_lossy()
         .into_owned();
     for stdio in [false, true] {
-        let project = Project::open(&root, &root.join(".texterm"), false, true)?;
+        let project = Project::open(&root, &root.join(".texterm"), true)?;
         let host = Arc::new(Server::new(
             project,
             super::Policy {
@@ -529,47 +511,17 @@ async fn saved_host_pair_is_shared_only_through_the_local_pipe() -> io::Result<(
     runner::clean_build(&main, None)
 }
 
-#[tokio::test]
-async fn changed_rc_requires_local_confirmation_even_with_host_role() -> io::Result<()> {
+/// Neither the configuration of TeX nor a Perl program of the project is part of a session.
+#[test]
+fn a_build_of_the_session_has_no_configuration() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     fs::write(root.join("main.tex"), "test")?;
-    fs::write(root.join("texmf.cnf"), "blocked")?;
-    for stdio in [false, true] {
-        fs::write(root.join("latexmkrc"), "1;")?;
-        let p = Project::open(root, &root.join(".texterm"), true, true)?;
-        let job = Job::capture(&p, 0)?;
-        assert!(!job.files.contains_key("texmf.cnf"));
-        assert_eq!(job.rc.len(), 1);
-        let host = Arc::new(Server::new(
-            p,
-            super::Policy {
-                host_compile: true,
-                allow_latexmkrc: true,
-                stdio,
-                ..Default::default()
-            },
-        )?);
-        host.compiles.lock().unwrap().approved = Some(job.rc);
-        host.save_project_file(
-            root,
-            &serde_json::to_string(&(root.join("latexmkrc"), "2;"))?,
-        )?;
-        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
-        let worker = tokio::spawn(host.clone().compile(tx));
-        if stdio {
-            tokio::time::timeout(Duration::from_secs(2), async {
-                while host.compiles.lock().unwrap().local_only != Some(1) {
-                    tokio::task::yield_now().await
-                }
-            })
-            .await?;
-            assert!(rx.try_recv().is_err());
-            assert_eq!(host.confirm(1, false), "OK CONFIRM_COMPILE");
-        }
-        worker.await??;
-        assert_eq!(rx.recv().await, Some("COMPILE_DENIED"));
+    for name in ["texmf.cnf", "latexmkrc", ".latexmkrc", "LatexMkRC"] {
+        fs::write(root.join(name), "private")?;
     }
+    let job = Job::capture(&Project::open(root, &root.join(".texterm"), true)?, 0)?;
+    assert_eq!(job.files.keys().collect::<Vec<_>>(), ["main.tex"]);
     Ok(())
 }
 
@@ -583,7 +535,7 @@ fn renamed_main_keeps_its_id_across_restart() -> io::Result<()> {
         r"\documentclass{article}\input{sec_crlf}",
     )?;
     fs::write(root.join("aaa.tex"), r"\documentclass{book}")?;
-    let p = Project::open(root, &data, false, true)?;
+    let p = Project::open(root, &data, true)?;
     let id = p.meta.main_id.clone().unwrap();
     let server = Server::new(p, Default::default())?;
     server.file_op(super::tree::Command::Rename {
@@ -592,7 +544,7 @@ fn renamed_main_keeps_its_id_across_restart() -> io::Result<()> {
         overwrite: false,
     })?;
     drop(server);
-    let p = Project::open(root, &data, false, true)?;
+    let p = Project::open(root, &data, true)?;
     assert_eq!(Job::capture(&p, 0)?.main, "maain.tex");
     Ok(())
 }

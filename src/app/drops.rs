@@ -1,8 +1,8 @@
-//! O que se solta no editor: uma imagem, um `.bib`, um arquivo do projeto.
+//! What is dropped in the editor: an image, a `.bib`, a file of the project.
 //!
-//! Ideia central: o que o arquivo é diz o que escrever, e o formato do documento diz
-//! como. Uma imagem de fora é copiada para a pasta de figuras; a de dentro é só citada.
-//! Entra: os arquivos e o lugar. Sai: o código no lugar.
+//! The idea: what the file is says what to write, and the format of the document says
+//! how. An image from outside is copied to the figures folder; one from inside is only
+//! cited. In: the files and the place. Out: the code in the place.
 use super::*;
 
 const PICTURES: &[&str] = &["png", "jpg", "jpeg", "pdf", "eps", "svg"];
@@ -12,7 +12,7 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
     list.iter().any(|e| extension == *e)
 }
 
-/// O código que usa um arquivo. `path` parte do documento principal.
+/// The code that uses a file. `path` starts from the main document.
 fn code_for(format: Format, path: &str, c: &Config, s: &Strings) -> String {
     use crate::editor::pieces::{figure, include, picture};
     if !has_extension(Path::new(path), PICTURES) {
@@ -25,8 +25,8 @@ fn code_for(format: Format, path: &str, c: &Config, s: &Strings) -> String {
 }
 
 impl Texterm {
-    /// Usa os arquivos em uma posição do texto. As imagens de fora são copiadas para a
-    /// pasta de figuras do projeto.
+    /// Uses the files at a position of the text. The images from outside are copied to
+    /// the figures folder of the project.
     pub(super) fn drop_files(&mut self, paths: &[PathBuf], position: usize, ctx: &Context) {
         if let [path] = paths
             && !self.is_in_project(path)
@@ -48,7 +48,7 @@ impl Texterm {
         };
         let format = self.active().format();
         let mut pieces = Vec::new();
-        // Com o módulo de imagens dormindo, nada se copia para o projeto.
+        // With the images module sleeping, nothing is copied to the project.
         let copies = self.config.has(Module::Images);
         let is_used = |path: &&PathBuf| path.is_file() && (copies || self.is_in_project(path));
         for path in paths.iter().filter(is_used) {
@@ -97,7 +97,7 @@ impl Texterm {
     }
 }
 
-/// Copia com um nome livre: `mapa.png`, `mapa-2.png`…
+/// Copies with a free name: `map.png`, `map-2.png`…
 fn copy_picture(path: &Path, folder: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();

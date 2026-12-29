@@ -1,9 +1,9 @@
-//! O que de um projeto pode atravessar a rede.
+//! What of a project may cross the network.
 //!
-//! Ideia central: um arquivo tem um nome portátil, em UTF-8, com `/`, a partir da raiz,
-//! e que valha em qualquer sistema: nada de `CON`, de ponto no fim ou de dois nomes que
-//! só mudam a maiúscula. Os produtos da compilação e os segredos (`.git`, `texmf.cnf`)
-//! nunca atravessam. Entra: um caminho. Sai: o nome portátil, ou uma recusa.
+//! The idea: a file has a portable name, in UTF-8, with `/`, from the root, and valid on
+//! any system: no `CON`, no dot at the end and no two names that only differ in upper
+//! case. The products of the compilation and the secrets (`.git`, `texmf.cnf`) never
+//! cross. In: a path. Out: the portable name, or a refusal.
 use crate::files::paths;
 use std::{
     fs,
@@ -90,17 +90,13 @@ fn directory(name: &str) -> bool {
         )
 }
 
-/// Os nomes que podem ser compartilhados. Em um PDF a pasta também conta: veja
-/// `Boundary::file`.
-pub fn allowed(relative: &str, rc: bool) -> bool {
+/// The names that may be shared. For a PDF the folder also counts: see `Boundary::file`.
+pub fn allowed(relative: &str) -> bool {
     let lower = relative.to_lowercase();
     let mut parts = lower.split('/');
     let name = parts.next_back().unwrap();
     if !component(name) || !parts.clone().all(directory) {
         return false;
-    }
-    if matches!(name, "latexmkrc" | ".latexmkrc") {
-        return rc;
     }
     match name.rsplit_once('.') {
         Some(("", _)) | None => false,
@@ -134,7 +130,7 @@ pub fn allowed(relative: &str, rc: bool) -> bool {
     }
 }
 
-/// Pastas cujos PDFs são figuras, use quem usar.
+/// Folders whose PDFs are figures, whoever uses them.
 fn is_figure_folder(name: &str) -> bool {
     matches!(
         name,
@@ -151,22 +147,21 @@ fn is_figure_folder(name: &str) -> bool {
     )
 }
 
-/// Os PDFs que os documentos de uma pasta incluem, e quando foram lidos.
+/// The PDFs the documents of a folder include, and when they were read.
 type Figures = Option<(std::time::Instant, std::collections::HashSet<String>)>;
 
 pub struct Boundary {
     pub root: PathBuf,
-    pub rc: bool,
     excluded: Vec<PathBuf>,
     figures: std::sync::Mutex<Figures>,
 }
 
 impl Boundary {
-    pub fn new(root: PathBuf, data: &Path, rc: bool) -> Self {
-        Self::with_workspace(root, data, rc, false)
+    pub fn new(root: PathBuf, data: &Path) -> Self {
+        Self::with_workspace(root, data, false)
     }
 
-    pub fn with_workspace(root: PathBuf, data: &Path, rc: bool, isolated: bool) -> Self {
+    pub fn with_workspace(root: PathBuf, data: &Path, isolated: bool) -> Self {
         let mut excluded = Vec::new();
         if data != root && data.starts_with(&root) {
             excluded.push(data.to_owned());
@@ -187,14 +182,13 @@ impl Boundary {
         }
         Self {
             root,
-            rc,
             excluded,
             figures: Default::default(),
         }
     }
 
-    /// Um PDF é compartilhado quando é uma figura do trabalho: está em uma pasta de
-    /// figuras, ou algum documento o inclui. Os outros ficam privados.
+    /// A PDF is shared when it is a figure of the work: it is in a figures folder, or
+    /// some document includes it. The others stay private.
     fn is_figure(&self, relative: &Path) -> io::Result<bool> {
         let mut folders = relative.parent().into_iter().flatten();
         if folders.any(|name| is_figure_folder(&name.to_string_lossy().to_lowercase())) {
@@ -214,7 +208,7 @@ impl Boundary {
         Ok(is_known)
     }
 
-    /// O que `\\includegraphics` e `\\includepdf` citam em cada documento.
+    /// What `\\includegraphics` and `\\includepdf` cite in each document.
     fn included_pdfs(&self) -> std::collections::HashSet<String> {
         static INCLUDED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
             regex::Regex::new(concat!(
@@ -275,8 +269,8 @@ impl Boundary {
 
     fn resolve(&self, relative: &Path) -> io::Result<PathBuf> {
         let path = paths::confined_path(&self.root, relative)?;
-        // Recusa outras grafias do sistema (como os nomes curtos do Windows) que levam
-        // a um caminho diferente do conferido.
+        // Refuses other spellings of the system (such as the short names of Windows) that
+        // lead to a path different from the checked one.
         let expected = self.root.join(relative.components().collect::<PathBuf>());
         if path != expected || self.excluded.iter().any(|dir| path.starts_with(dir)) {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -285,7 +279,7 @@ impl Boundary {
     }
 
     pub fn file(&self, relative: &Path) -> io::Result<PathBuf> {
-        if !allowed(&portable(relative)?, self.rc) {
+        if !allowed(&portable(relative)?) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let path = self.resolve(relative)?;
@@ -315,7 +309,7 @@ impl Boundary {
         Ok(path)
     }
 
-    // Confere cada nível de pasta, também os nomes que não são compartilhados.
+    // Checks each folder level, also the names that are not shared.
     pub fn destination(&self, relative: &Path) -> io::Result<PathBuf> {
         let path = self.file(relative)?;
         let mut parent = self.root.clone();
@@ -336,8 +330,8 @@ impl Boundary {
         self.scan_with_exclusions(|_, _| {})
     }
 
-    /// Diz quais arquivos foram pulados sem entrar em pastas excluídas, links,
-    /// metadados ou dados do programa. O mesmo passeio decide o que se compartilha.
+    /// Says which files were skipped without entering excluded folders, links, metadata
+    /// or data of the program. The same walk decides what is shared.
     pub fn scan_with_exclusions(
         &self,
         mut skipped: impl FnMut(&Path, u64),
@@ -413,7 +407,7 @@ fn only_pdfs_that_are_figures_are_shared() {
         "\\includegraphics<2>[scale=2]{curva.pdf}",
     )
     .unwrap();
-    let boundary = Boundary::new(root.clone(), &root.join(".texterm"), false);
+    let boundary = Boundary::new(root.clone(), &root.join(".texterm"));
     let mut shared: Vec<_> = boundary.scan().unwrap();
     shared.retain(|p| p.extension().is_some_and(|e| e == "pdf"));
     shared.sort();

@@ -1,11 +1,11 @@
-//! A altura de cada linha, para rolar sem saltos um texto de alturas diferentes.
+//! The height of each line, to scroll without jumps a text of different heights.
 //!
-//! Ideia central: a soma acumulada das alturas. Achar a linha em uma altura é uma
-//! busca binária; mudar uma altura refaz só a soma dali para a frente, uma vez por
-//! quadro. Uma linha ainda não medida vale uma. Entra: alturas medidas. Sai: a
-//! posição de cada linha.
+//! The idea: the running sum of the heights. Finding the line at a height is a binary
+//! search; changing a height redoes only the sum from there on, once for each frame. A
+//! line not measured yet counts as one. In: measured heights. Out: the position of each
+//! line.
 
-/// As linhas do código escondidas atrás do desenho que está no lugar delas.
+/// The lines of the code hidden behind the drawing that is in their place.
 pub struct CoveredLines {
     pub start: usize,
     pub end: usize,
@@ -13,8 +13,8 @@ pub struct CoveredLines {
     pub height: f32,
 }
 
-// As posições têm uma a mais, para a borda de baixo da última linha. As medidas são
-// juntadas antes de refazer o que vem depois, uma vez por janela.
+// The positions have one more, for the bottom edge of the last line. The measures are
+// gathered before redoing what comes after, once for each window.
 #[derive(Default)]
 pub struct HeightMap {
     line_heights: Vec<f32>,
@@ -53,15 +53,15 @@ impl HeightMap {
         self.dirty = self.dirty.min(at);
         self.commit();
     }
-    /// Uma edição que muda a estrutura também pode mudar a projeção das linhas
-    /// seguintes.
+    /// An edit that changes the structure may also change the projection of the lines
+    /// after it.
     pub fn invalidate_from(&mut self, first: usize, lines: usize) {
         let at = first.min(self.line_heights.len()).min(lines);
         self.replace_rows(at, self.line_heights.len() - at, lines - at);
     }
-    /// A altura de uma linha de um bloco desenhado. No editor cada linha mantém a
-    /// sua e a última leva o que sobra, para o texto não andar quando o bloco
-    /// abre; na página (`is_tight`) elas dividem só o que o desenho ocupa.
+    /// The height of a line of a drawn block. In the editor each line keeps its own and
+    /// the last takes what is left, so that the text does not move when the block opens;
+    /// on the page (`is_tight`) they only share what the drawing takes.
     pub fn block_line(
         &self,
         line: usize,

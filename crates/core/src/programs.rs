@@ -1,13 +1,14 @@
-//! Acha os programas que a pessoa instala: Pandoc, Typst e motores de PDF.
+//! Finds the programs the person installs: Pandoc, Typst and PDF engines.
 //!
-//! Um programa aberto antes de o instalador terminar tem o PATH antigo, e no Mac um
-//! aplicativo nunca recebe o do terminal; por isso as pastas de costume também contam.
+//! A program opened before the installer finished has the old PATH, and on a Mac an
+//! application never gets the one of the terminal; that is why the usual folders count
+//! too.
 use std::{
     env,
     path::{Path, PathBuf},
 };
 
-/// `chosen` é o que as configurações dizem: um programa, a pasta dele ou nada.
+/// `chosen` is what the settings say: a program, its folder or nothing.
 pub fn find(name: &str, chosen: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", env::consts::EXE_SUFFIX);
     let chosen = chosen.trim();
@@ -50,8 +51,7 @@ fn usual_folders(name: &str) -> Vec<PathBuf> {
         }
     };
     if cfg!(windows) {
-        // O Pandoc se instala para um ou para todos; os outros são gerenciadores de
-        // pacotes.
+        // Pandoc installs itself for one or for all; the others are package managers.
         add("LOCALAPPDATA", &["Pandoc", "Microsoft\\WinGet\\Links"]);
         add("LOCALAPPDATA", &["Programs", "Programs\\Typst"]);
         for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
@@ -74,7 +74,7 @@ fn usual_folders(name: &str) -> Vec<PathBuf> {
     folders
 }
 
-/// O PATH que o Windows dá aos programas abertos daqui em diante.
+/// The PATH that Windows gives to the programs opened from now on.
 #[cfg(windows)]
 fn new_path() -> Vec<PathBuf> {
     use std::os::windows::process::CommandExt;
@@ -97,7 +97,7 @@ fn new_path() -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// Lê `    Path    REG_EXPAND_SZ    %USERPROFILE%\bin;C:\b`.
+/// Reads `    Path    REG_EXPAND_SZ    %USERPROFILE%\bin;C:\b`.
 #[cfg(any(windows, test))]
 fn registry_folders(text: &str, variable: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let value = text.lines().find_map(|line| {

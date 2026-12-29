@@ -1,14 +1,14 @@
-//! Os documentos abertos: trocar, salvar, recarregar e fechar.
+//! The open documents: change, save, reload and close.
 //!
-//! Ideia central: a aba da frente é sempre `buffers[active]`, e um arquivo está aberto
-//! uma vez só. O que outro programa mudou é relido se não há nada a perder; se há, vira
-//! uma pergunta. Entra: um caminho. Sai: a aba certa na frente.
+//! The idea: the tab in front is always `buffers[active]`, and a file is open only once.
+//! What another program changed is read again if there is nothing to lose; if there is,
+//! it becomes a question. In: a path. Out: the right tab in front.
 use super::*;
 
 impl Texterm {
     pub(super) fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
-        // O que se recupera não é de confiança. Nunca entra em nenhuma das prévias
-        // antes de a pessoa poder olhar e salvar o texto.
+        // What is recovered is not trusted. It never enters any of the previews before
+        // the person can look at the text and save it.
         self.config.inline_preview = false;
         self.config.live_preview_strip = false;
         self.fast_preview = None;
@@ -142,7 +142,7 @@ impl Texterm {
         saved
     }
 
-    /// `since` é a hora em que o arquivo começou a ser escrito.
+    /// `since` is the moment the file started to be written.
     pub(super) fn after_save(&mut self, index: usize, since: std::time::Instant) {
         self.diffs.recheck();
         if let Some(git) = &mut self.git {
@@ -162,15 +162,15 @@ impl Texterm {
                 crate::project::resolve_main_tex(path, self.project.project_root.as_deref(), chosen)
             };
             if crate::project::compiles(&main) {
-                // Só gravações completas chegam aqui. Um salvamento posterior toma o lugar do
-                // único prazo pendente, mesmo durante a limpeza.
+                // Only complete writes arrive here. A later save takes the place of the
+                // only pending deadline, even during the cleaning.
                 if let Some(build) = &self.build
                     && build.automatic
                 {
                     build.control.cancel();
                 }
-                // O Typst aberto já está compilando; o LaTeX é caro e espera
-                // para ver se há outro salvamento.
+                // The open Typst is already compiling; LaTeX is expensive and waits to
+                // see if there is another save.
                 let pause = if Format::of(&main) == Format::Typst {
                     0
                 } else {
@@ -195,7 +195,7 @@ impl Texterm {
             format => format,
         };
         let path = buffer.path.clone().filter(|_| !ask).or_else(|| {
-            // O formato do documento vem primeiro na lista.
+            // The format of the document comes first in the list.
             let mut formats: Vec<_> = Format::all_awake().collect();
             formats.sort_by_key(|other| *other != format);
             let dialog = crate::desktop::file_dialog()?;
@@ -309,7 +309,7 @@ impl Texterm {
         true
     }
 
-    /// Por que um arquivo não foi salvo, e a saída.
+    /// Why a file was not saved, and the way out.
     fn save_problem(&self, index: usize, error: &io::Error) -> String {
         let mut text = message(&self.strings.save_error, "error", &error.to_string());
         if let Some(path) = &self.buffers[index].path {
@@ -324,9 +324,9 @@ impl Texterm {
         text
     }
 
-    /// Salvar sem ninguém pedir falhou. Diz-se uma vez em uma janela, depois na linha
-    /// de estado, e o mesmo texto não é tentado de novo: uma janela que volta a cada
-    /// pausa travaria o programa.
+    /// Saving without anybody asking failed. It is told once in a window, then in the
+    /// status line, and the same text is not tried again: a window that comes back at
+    /// each pause would lock the program.
     fn autosave_failed(&mut self, index: usize, error: &io::Error) {
         let Some(path) = self.buffers[index].path.clone() else {
             return;
@@ -403,8 +403,8 @@ impl Texterm {
             .any(|b| b.dirty && b.path.as_ref().is_some_and(|p| p.starts_with(path)))
     }
 
-    /// Fecha todos os documentos de um arquivo ou pasta apagado. A posição 0 sempre tem
-    /// um documento.
+    /// Closes all the documents of a deleted file or folder. Position 0 always has a
+    /// document.
     pub(super) fn close_buffers_under(&mut self, path: &Path) {
         self.buffers
             .retain(|b| !b.path.as_ref().is_some_and(|p| p.starts_with(path)));
@@ -450,8 +450,9 @@ impl Texterm {
             return;
         }
         if self.collaboration.owns(&path) {
-            // Quem hospeda é o único que grava o projeto. Espera a confirmação de SAVE
-            // antes de marcar o documento como salvo e pôr uma compilação na fila.
+            // Who hosts is the only one that writes the project. Waits for the
+            // confirmation of SAVE before marking the document as saved and putting a
+            // compilation in the queue.
             if b.shared_id().is_some() {
                 self.save(0);
             }
@@ -504,8 +505,8 @@ impl Texterm {
             if self.collaboration.owns(&job.path) {
                 continue;
             }
-            // Só publica se a mesma revisão ainda não foi salva, também depois de as
-            // abas mudarem de lugar.
+            // Only publishes if the same revision was not saved yet, also after the tabs
+            // change place.
             let Some(index) = self.buffers.iter().position(|b| {
                 b.dirty
                     && !b.review_snapshot
@@ -581,12 +582,13 @@ impl Texterm {
             self.autosave = Some((b.rope().clone(), std::time::Instant::now()));
         }
         let elapsed = self.autosave.as_ref().unwrap().1.elapsed();
-        // Com o Typst aberto, mostrar o resultado custa pouco: uma pausa curta.
-        let pause = match self.typst {
-            Some(_) => self.config.auto_save_delay_ms.min(250),
-            None => self.config.auto_save_delay_ms,
-        };
-        if let Some(wait) = std::time::Duration::from_millis(pause).checked_sub(elapsed) {
+        let own = std::time::Duration::from_millis(self.config.auto_save_delay_ms);
+        // With Typst open, showing the result costs little: a short pause.
+        let pause = self
+            .typst
+            .as_ref()
+            .map_or(own, |live| live.pause().min(own));
+        if let Some(wait) = pause.checked_sub(elapsed) {
             ctx.request_repaint_after(wait);
         } else if self.notices.is_none() {
             self.queue_autosave();
@@ -613,8 +615,8 @@ impl Texterm {
     }
 }
 
-/// O que passa a valer quando um arquivo de ajustes é salvo. Um arquivo com
-/// erro não chega ao disco: o programa não abriria com ele.
+/// What becomes valid when a settings file is saved. A file with an error does not reach
+/// the disk: the program would not open with it.
 enum Loaded {
     Recipes(Vec<crate::recipes::CompileRecipe>),
     Themes(crate::theme::Catalog),

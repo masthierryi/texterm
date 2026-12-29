@@ -1,11 +1,11 @@
-//! Os convites de uma sessão.
+//! The invites of a session.
 //!
-//! Ideia central: o segredo só existe por extenso ao criar o convite e ao conferi-lo;
-//! fica guardado o seu resumo, e a comparação leva sempre o mesmo tempo. Cada convite
-//! tem um papel e o seu próprio sinal de revogação. Errar gasta fichas de um balde por
-//! endereço, e quem erra muito espera.
+//! The idea: the secret only exists in full when the invite is created and when it is
+//! checked; its digest is what is kept, and the comparison always takes the same time.
+//! Each invite has a role and its own revocation signal. Missing spends tokens of a
+//! bucket for each address, and who misses a lot waits.
 //!
-//! Entra: um segredo e de onde veio. Sai: o papel, ou uma recusa.
+//! In: a secret and where it came from. Out: the role, or a refusal.
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -70,8 +70,8 @@ enum Key {
 struct Failures(HashMap<Key, Bucket>);
 
 impl Failures {
-    // Limita as chaves que um atacante controla. Com todos os baldes em uso, as novas
-    // dividem um só até que os antigos se encham de novo.
+    // Limits the keys an attacker controls. With all the buckets in use, new ones share a
+    // single one until the old ones fill up again.
     fn key(&mut self, key: Key) -> Key {
         if self.0.len() < MAX_KEYS || self.0.contains_key(&key) {
             return key;
@@ -166,8 +166,7 @@ impl Access {
         }))))
     }
 
-    // GET_INVITE cria uma credencial nova. Os convites anteriores valem até
-    // ROTATE_TOKEN.
+    // GET_INVITE creates a new credential. Earlier invites are valid until ROTATE_TOKEN.
     pub fn invite(&self, address: SocketAddr, project: &str, role: Role) -> io::Result<String> {
         use std::fmt::Write;
         let mut secret = String::with_capacity(64);
@@ -188,8 +187,8 @@ impl Access {
     pub fn rotate(&self) -> io::Result<()> {
         let mut store = self.0.lock().unwrap();
         store.salt = random()?;
-        // Largar todos os emissores acorda todas as sessões, mesmo no meio de uma
-        // escrita parada.
+        // Dropping all the senders wakes all the sessions, even in the middle of a
+        // stopped write.
         store.credentials.clear();
         Ok(())
     }
@@ -212,9 +211,9 @@ impl Access {
             store.failures.record(Key::Peer(ip));
             return Err(Denied::Limited);
         }
-        // Compara resumos de tamanho fixo, nunca os segredos. Percorre todas as
-        // credenciais mesmo depois de achar uma. A inscrição é feita sob a mesma trava
-        // da troca.
+        // Compares digests of fixed size, never the secrets. Goes through all the
+        // credentials even after finding one. The subscription is made under the same
+        // lock as the rotation.
         let mut grant = None;
         for entry in &store.credentials {
             if bool::from(entry.hash.ct_eq(&hash)) {
