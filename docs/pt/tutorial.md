@@ -100,7 +100,31 @@ com o botão direito e escolha **Definir como documento principal**.
 | `Ctrl+Alt+S` | Guarda uma versão com nome. **Arquivo > Histórico de versões** compara e restaura |
 | `F10` | Git |
 
-## 6. Do seu jeito
+## 6. Colaboração online
+
+Neste exercício, use dois computadores conectados pelo Tailscale. O anfitrião precisa do projeto e
+ambos os computadores precisam do texterm. Para outras redes, consulte
+[Colaboração online](collaboration.md).
+
+1. Instale e conecte o [Tailscale](https://tailscale.com/download) nos dois computadores. Confirme
+   que o convidado tem acesso ao anfitrião pela tailnet ou por compartilhamento autorizado.
+2. No anfitrião, abra o projeto, salve as alterações e ative **Colaboração** em
+   **Configurações > Módulos**. Abra **Ferramentas > Hospedar / Configurar colaboração**.
+3. Em **Rede**, selecione **Tailscale**. Deixe **Só estas contas** vazio para o teste ou informe
+   o login Tailscale do convidado. Mantenha a porta TCP `8420` se estiver livre e permitida no
+   firewall e nas regras da tailnet. Selecione **Iniciar a sessão**.
+4. Envie o convite copiado em privado. No convidado, ative **Colaboração**, abra
+   **Ferramentas > Entrar em um projeto**, cole o convite e selecione **Entrar**.
+5. Abra o mesmo documento nos dois computadores. Digite uma frase e observe a alteração no outro
+   editor. Salve o documento para gravar o texto atual no projeto.
+6. O convidado seleciona **Ferramentas > Sair da sessão**. O anfitrião encerra a sessão ao terminar.
+
+Para um convidado fora da tailnet, o anfitrião pode selecionar **Direta**. O retransmissor público
+padrão ajuda a estabelecer a conexão cifrada. Compare o código do convidado com o da janela de
+aprovação do anfitrião antes de selecionar **Permitir**. Consulte
+[Colaboração online](collaboration.md#qual-rede) para opções de retransmissor, portas e segurança.
+
+## 7. Do seu jeito
 
 - `F1` a `F4` escondem os painéis da esquerda, de baixo, de cima e da direita, como `h j k l` no
   Vim. **Configurações > Disposição** muda o lado de cada um.

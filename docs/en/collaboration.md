@@ -1,94 +1,164 @@
-# Writing together
+# Online collab
+
+Edit the same project in a live texterm session. The host runs the session on their computer and
+guests join with an invite. Everyone uses texterm. The host must remain online while guests connect.
 
 | Situation | Use | Guests need TeX? | Host stays on? |
 | --- | --- | --- | --- |
-| One at a time, no setup | A cloud folder | Yes | No |
-| Each at their own time, with history | Git, and suggestions | Yes | No |
-| **At the same time** | A session of texterm | No, if the host compiles | Yes |
+| One person at a time | A cloud folder | For local builds | No |
+| Work at different times, with history | Git and suggestions | For local builds | No |
+| Edit at the same time | A texterm session | No, if the host compiles for guests | Yes |
 
 ![Two people in the same text](../../assets/screenshots/session.gif)
 
-## A session
+## Start a session
 
-There is no account, no server of ours and no version on the web: the computer of who hosts is the
-server, and everybody uses texterm.
+### Host
 
-**To host.** Wake **Collaboration** in **Settings > Modules**, open the project and choose **Tools >
-Host / Collaboration Settings**. Send the invite: there is one to read and another to write, and
-changing it puts out who used the old one.
+1. Open the project in texterm and save pending edits.
+2. Enable **Collaboration** in **Settings > Modules**, then open **Tools > Host / Collaboration Settings**.
+3. Under **Network**, choose **This computer**, **Tailscale** or **Direct**. See [Which network](#which-network)
+   before starting. Check the port and, if needed, enable **Compile for the guests**.
+4. Select **Start session**. The invite is copied when the session is ready. Use **Copy Invite Link**
+   to copy it again and send it privately to the intended guest.
+5. Keep the session open. Use **End session** when finished. **Replace the invite** revokes old invites
+   and disconnects their users.
 
-**To join.** **Tools > Join Hosted Project**, and paste the invite.
+The graphical host starts a separate session process. Open document edits synchronize live.
+Save the document to write the current text to the project. For a synchronized project folder, consider **Project in a cloud folder > Use isolated copy**.
+The session works on a local copy and compares changes with the original before writing them back.
 
-### Which network
+### Guest
 
-```mermaid
-flowchart TD
-    q{Where are the others?} -->|on this computer, for a test| L[This computer]
-    q -->|all have Tailscale| T[Tailscale]
-    q -->|anywhere, nothing to install| D[Direct]
-    style L fill:#5c5c5c,color:#fff,stroke:none
-    style T fill:#1a7f64,color:#fff,stroke:none
-    style D fill:#3067f0,color:#fff,stroke:none
-```
+1. Enable **Collaboration** in **Settings > Modules** if the tools are hidden. For Tailscale, complete
+   the network setup below first.
+2. Open **Tools > Join Hosted Project**, paste the complete invite and select **Join**.
+3. In **Direct** mode, compare the code shown while connecting with the host over a trusted channel.
+   The host selects **Allow** or **Refuse**. Wait for the project to download.
+4. Edit in the session. Use **Tools > Exit Session** to leave. Downloaded working files are kept
+   separately from personal projects in a temporary folder.
 
-| Mode | How it works | Who can enter |
+Treat the invite like a password. Anyone who obtains it may attempt to join. Keep it out of public
+channels and bug reports.
+
+## Which network
+
+| Mode | Setup and reach | Port and encryption |
 | --- | --- | --- |
-| **This computer** | Listens only on `127.0.0.1` | Nobody from outside |
-| **Tailscale** | Through your [Tailscale](https://tailscale.com) network, which encrypts | Who has the invite; or only the accounts you list (`ana@ufmg.br, *@ime.usp.br`), confirmed by Tailscale. That is how the login of a university or company works here |
-| **Direct** | Through [iroh](https://iroh.computer): the two computers find each other and talk encrypted from end to end, behind any router, with no account and nothing to configure | Who has the invite **knocks first**: you see a name and a code, the guest sees the same code, and you open the door or not |
+| **This computer** | Test with another texterm process on the host computer. Other devices cannot join. | WebSocket on `127.0.0.1`, default TCP port `8420`. No external network is needed. |
+| **Tailscale** | Install and sign in to Tailscale on both devices. The guest needs access to the host through the tailnet or an authorized shared device. | texterm binds to the host's active Tailscale IPv4 address and selected TCP port (default `8420`). Tailscale encrypts traffic between devices. |
+| **Direct** | Invite people on different networks through iroh. No Tailscale account or manual router forwarding is normally needed. A relay can help establish or carry the connection. | iroh encrypts the connection end to end. The texterm WebSocket port stays local to the host; internet transport uses iroh's UDP connectivity and, when needed, the relay. |
 
-> [!IMPORTANT]
-> A direct session asks for help from a **relay** to make the two computers meet, and to pass on
-> sealed packets when no direct path exists. The relay sees the addresses of both, when and how
-> much. **It never sees the text.** From the start it is the public one of n0, who make iroh;
-> `collab_relay` can be `none` (only works when a direct path exists) or the address of yours.
+This computer and Tailscale use the invite as the access credential. Direct sessions in the
+**graphical host** also ask for approval. The port must be available on the host. For Tailscale, allow the selected TCP port through the host
+firewall and tailnet access policy. To change the port, end and restart the session. For Direct,
+forwarding the texterm port on the router does not configure iroh.
 
-### A relay of your own
+### Tailscale setup
 
-[`packaging/relay/`](https://github.com/masthierryi/texterm/tree/main/packaging/relay) has a
-`compose.yaml` and its settings. It needs a machine with a public address and a name in the DNS:
+1. Install [Tailscale](https://tailscale.com/download) on both devices. Sign in and connect each
+   device. Check with `tailscale status` and `tailscale ip -4`.
+2. Use the same tailnet or share the host device with the guest through Tailscale. Check access rules
+   if the guest cannot reach the host.
+3. On the host select **Tailscale**. **Only these accounts** accepts comma-separated logins or domain
+   patterns, for example `ana@ufmg.br, *@ime.usp.br`. Leave it empty to allow reachable devices with
+   the invite. When set, texterm checks the Tailscale identity; tagged devices without a user login
+   do not match.
+4. Start the session and send the invite. The guest stays connected to Tailscale and joins in texterm.
+
+An invite does not grant tailnet access. Configure sharing and access rules separately. Tailscale may
+itself use a relay when a direct network path is unavailable.
+
+### Direct setup
+
+1. On the host select **Direct**. Set **Relay** to `public` for the default n0 relay, `none` to
+   disable relaying, or the URL of a separately operated relay.
+2. Start the session and send the invite privately. The guest needs texterm with direct collaboration
+   support and internet access for the public relay. A build made with `--no-default-features` omits
+   direct sessions.
+3. When the guest joins, verify the matching code and admit the guest. A reconnect within the same
+   session can reuse the previous admission.
+
+The relay can see network addresses, timing and traffic volume. It cannot read the end-to-end
+encrypted text. The public relay is operated by n0 and has no service guarantee. With `none`, iroh
+must establish a direct path. Restrictive firewalls or NATs may prevent this. A custom relay or
+Tailscale may help when the public path is blocked.
+
+### Run a relay
+
+The repository's [packaging/relay](https://github.com/masthierryi/texterm/tree/main/packaging/relay)
+contains a Docker Compose configuration. It requires a public server and a DNS name pointing to it.
+
+1. Edit `relay.toml` and replace the hostname and contact email. Ensure the server can obtain a
+   certificate for that name.
+2. Allow inbound TCP ports `80` and `443` and UDP port `7842` as configured in `compose.yaml`.
+   Port 80 is used for certificate issuance, 443 for HTTPS and 7842/UDP for address discovery.
+3. From that directory run
+
+   ```sh
+   docker compose up -d
+   ```
+
+4. On the host set **Relay** to the HTTPS URL, for example `https://relay.example.org`. Start a new
+   session and share its new invite. The invite carries the host's relay address to the guest.
+
+A relay forwards encrypted traffic and does not host the project. To keep the whole session on a
+server, run `texterm serve` on that server instead.
+
+### Local network and command line
+
+For a same-computer test, use **This computer** and join on the same machine. For other devices,
+prefer Tailscale or Direct. The command line also supports binding to a LAN address, but plain
+`ws://` sends the token and text without encryption. Use a trusted encrypted network or a properly
+configured TLS reverse proxy before exposing such a listener. Do not expose it directly to the
+public internet.
+
+For a LAN test, add `--bind 192.168.1.20` to the first command, using the host's
+actual LAN address. Allow the chosen TCP port through the host firewall. The guest joins with the
+printed invite from a device that can reach that address. Plain LAN WebSockets expose the invite
+and text to anyone able to intercept the traffic.
+
+Examples for a project directory named `thesis`
 
 ```sh
-docker compose up -d
+texterm serve --project thesis --initialize --port 8420
+texterm serve --project thesis --initialize --tailscale --logins "ana@ufmg.br,*@ime.usp.br"
+texterm serve --project thesis --initialize --direct public
 ```
 
-Then `collab_relay = "https://relay.example.org"` in texterm, for host and guests.
+Run one command at a time. The first listens on loopback. `--initialize` shares eligible project files
+and reconciles them on restart. The server prints an editor invite. Without `--stdio-control`,
+a direct session admits anyone with the invite without interactive host approval. Use the graphical
+host for approval prompts, or integrate `--stdio-control` with a controller that answers admission
+requests. Stop with Ctrl+C. `texterm serve --help` lists all options.
 
-<details>
-<summary>Why iroh, and not a Docker container with the whole session?</summary>
+## Builds by the host
 
-A container needs a server, a domain and someone to look after them, before the first word. Most
-people who write a paper together have none of the three. iroh needs nothing: it adds 10 MB to the
-program and one meeting point that cannot read what passes. For who has a server, the container is
-still worth it for the relay, and that is what `packaging/relay` is. `texterm serve` itself also
-runs on a server, without a window, with the project in its disk.
+Guests without TeX can request a build when **Compile for the guests** is enabled. The host approves
+or denies each request; the resulting PDF is shared with the session. This runs a guest's document
+on the host machine. Use it only with trusted collaborators and read the
+[threat model](security.md#builds-by-the-host---host-compile) first. Build restrictions are not an
+operating-system sandbox.
 
-</details>
+## What is shared
 
-### Builds by the host
+Only eligible project files are shared, including text, bibliographies, classes, styles and figures.
+Settings, recipes, snippets, `.latexmkrc`, `texmf.cnf` and `.git` are excluded. A PDF crosses only when
+it is a figure or an authorized build result.
 
-Guests without TeX can ask the host to compile. Each request waits for an answer of the host, and
-the PDF goes to everybody. **Read the [threat model](security.md#builds-by-the-host---host-compile)
-first**: this runs their document on your machine.
+Session state is stored in a SQLite database in texterm's data folder, outside the project. A
+disconnected guest can reconnect while the host session is still running. Invites and chat are not
+stored in the session database.
 
-### What is shared
+### Connection problems
 
-Only the kinds of file a document uses: text, bibliography, classes, styles and figures. Your
-recipes, settings, snippets, `.latexmkrc`, `texmf.cnf` and `.git` never cross, in either direction.
-A PDF crosses only when it is a figure of some document.
-
-The state of the session is a SQLite database in the data folder of texterm, not in the project, so
-a synchronized folder does not damage it. A guest who falls comes back without losing what was
-written. If the project is in a cloud folder, texterm offers to work on a copy and, at the end,
-compares each file before giving it back.
-
-### From the command line
-
-```sh
-texterm serve --project thesis --direct public      # or --tailscale
-```
-
-`texterm serve --help` lists the options.
+- **No host found:** Confirm the session is running and the invite is complete and current.
+- **This computer:** The invite works only on the host computer. Choose Tailscale or Direct for a remote guest.
+- **Tailscale:** Check both devices' connection status, sharing permissions, access rules and the
+  host firewall for the chosen TCP port.
+- **Direct:** Check the host's approval dialog and compare the code. If `none` fails, try `public`.
+  Restrictive networks may require Tailscale or a reachable custom relay.
+- **Invite rejected:** Ask the host for the current invite. Replacing an invite revokes the old one.
 
 ## Suggested changes
 

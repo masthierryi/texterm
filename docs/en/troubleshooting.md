@@ -51,12 +51,53 @@ The model has to be running: `ollama serve` and `ollama pull llama3.2`. In **Set
 Assistant**, refresh the list of models. Offline mode refuses services from outside, but not a model
 on this computer.
 
-## A direct session does not connect
+## Online collab does not connect
 
-Both sides need the internet, and the host has to open the door when the guest knocks. With
-`collab_relay = "none"` it only connects when a direct path exists; go back to `public` to tell the
-two cases apart. Some companies and universities block what is not the web: try
-[Tailscale](collaboration.md#which-network) or a relay of your own on port 443.
+Start with [Online collab](collaboration.md#which-network) and check the host's selected network.
+The invite contains an access credential. Send it privately and avoid including it in logs or issues.
+
+1. On the host, confirm **Start session** completed and the session is still running. Copy the
+   current invite with **Copy Invite Link**. Replacing an invite revokes the old one.
+2. On the guest, open **Tools > Join Hosted Project** and paste the complete link. Enable
+   **Collaboration** in **Settings > Modules** if the tools are absent.
+3. Check **Settings > General > Network**. Offline mode can block sessions when
+   **Offline mode blocks sessions** is enabled.
+
+### This computer or Tailscale
+
+- **This computer:** The invite uses `127.0.0.1`. Join from the host computer. For another device,
+  restart with Tailscale or Direct and send the new invite.
+- **Tailscale:** Run `tailscale status` and `tailscale ip -4` on both devices. Sign in and connect
+  them. Confirm the guest has access to the host through the tailnet or device sharing.
+- Check tailnet access rules and the host firewall for the chosen TCP port (default `8420`).
+  On Windows, run `Test-NetConnection HOST_TAILSCALE_IP -Port 8420` from the guest, replacing the
+  address and port with the host's values. A successful ping alone does not confirm TCP access.
+- If **Only these accounts** is set, check the guest's Tailscale login against the list. Tagged
+  devices without a user login do not match. An invite does not grant tailnet access.
+
+### A direct session does not connect
+
+- In the graphical host, look for the admission prompt and compare the code with the guest over a
+  trusted channel. The guest waits until the host allows or refuses entry.
+- Check that both builds support Direct. Builds made with `--no-default-features` omit it.
+- With relay `none`, iroh needs a direct network path. Try `public` on the host, restart the session
+  and send the new invite. Restrictive NATs or firewalls can prevent direct UDP connections.
+- If the public relay is blocked, try Tailscale or a reachable [custom relay](collaboration.md#run-a-relay).
+  The relay deployment needs TCP 80 and 443 and UDP 7842 as configured in the repository. The
+  texterm TCP port stays local in Direct mode; forwarding it on the router does not help.
+
+### A LAN command-line session does not connect
+
+A plain `ws://` LAN listener exposes the token and text in transit. Prefer Tailscale or Direct.
+For a controlled test, bind to the host's LAN address, allow the chosen TCP port in the firewall,
+and confirm the guest can reach that address. Never expose the plain listener to the public internet.
+See [Local network and command line](collaboration.md#local-network-and-command-line).
+
+### Host compilation is unavailable
+
+Enable **Compile for the guests** on the host and approve the request when prompted. The host needs
+a working compiler for the document. Only enable this for trusted collaborators. See the
+[threat model](security.md#builds-by-the-host---host-compile) for the limits of build protection.
 
 ## A key is asked again each time
 

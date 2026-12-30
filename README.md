@@ -45,7 +45,7 @@ Paste from a spreadsheet, merge cells, align with a click. The code comes out in
 
 ![The table editor](assets/screenshots/tables.gif)
 
-## Online collab, without an account (local-hosted, TailScale or Public relay)
+## Online collab
 
 Send an invite. The computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile. It also supports connection via TailScale and local-host network. 
 

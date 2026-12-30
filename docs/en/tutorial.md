@@ -117,7 +117,30 @@ it and choose **Set as main document**.
 | `Ctrl+Alt+S` | Saves a named version. **File > Version History** compares and restores |
 | `F10` | Git |
 
-## 6. Make it yours
+## 6. Online collab
+
+For this exercise, use two computers connected through Tailscale. The host needs the project and
+both devices need texterm. For other network options, see [Online collab](collaboration.md).
+
+1. Install and connect [Tailscale](https://tailscale.com/download) on both computers. Confirm that
+   the guest can access the host through the tailnet or an authorized device share.
+2. On the host, open the project, save pending edits and enable **Collaboration** in
+   **Settings > Modules**. Open **Tools > Host / Collaboration Settings**.
+3. Select **Tailscale** under **Network**. Leave **Only these accounts** empty for this test, or
+   enter the guest's Tailscale login. Keep the default TCP port `8420` if it is available and
+   permitted by the host firewall and tailnet rules. Select **Start session**.
+4. Send the copied invite privately. On the guest computer, enable **Collaboration**, open
+   **Tools > Join Hosted Project**, paste the invite and select **Join**.
+5. Open the same document on both computers. Type a short sentence and observe the update in the
+   other editor. Save the document to write the current text to the project.
+6. The guest selects **Tools > Exit Session**. The host selects **End session** when finished.
+
+For a guest outside the tailnet, the host can select **Direct** instead. The default public relay
+helps establish the encrypted connection. Compare the code shown to the guest with the host's
+approval dialog before selecting **Allow**. See [Online collab](collaboration.md#which-network) for
+relay choices, port details and security considerations.
+
+## 7. Make it yours
 
 - `F1` to `F4` hide the left, bottom, top and right panels, as `h j k l` in Vim. **Settings >
   Layout** changes the side of each one.

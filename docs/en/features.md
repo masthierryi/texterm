@@ -91,11 +91,10 @@ way. In Typst and Markdown, about 96 % in 36 documents.
 *Limit:* Mendeley, the people of GitHub, GitLab and Gitea, and the gallery were tested against
 imitations of those services, not against real accounts.
 
-## 👥 Together
+## 👥 Online collab
 
 The same text at the same time, with cursors, margin comments, suggestions, chat and, if the host
-allows it, builds for who has no TeX. No account, and no server of ours. See [Writing
-together](collaboration.md).
+allows it, builds for who has no TeX. No account, and no server of ours. See [Online collab](collaboration.md).
 
 ## 🤖 AI, only if you want it
 

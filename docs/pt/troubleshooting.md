@@ -51,12 +51,56 @@ O modelo precisa estar rodando: `ollama serve` e `ollama pull llama3.2`. Em **Co
 Assistente de IA**, atualize a lista de modelos. O modo offline recusa serviços de fora, mas não um
 modelo neste computador.
 
-## Uma sessão direta não conecta
+## A colaboração online não conecta
 
-Os dois lados precisam de internet, e o anfitrião precisa abrir a porta quando o convidado bate. Com
-`collab_relay = "none"` ela só conecta quando há um caminho direto; volte a `public` para distinguir
-os dois casos. Algumas empresas e universidades bloqueiam o que não é web: tente a
-[Tailscale](collaboration.md#qual-rede) ou um retransmissor seu na porta 443.
+Comece em [Colaboração online](collaboration.md#qual-rede) e confira a rede escolhida pelo
+anfitrião. O convite contém uma credencial de acesso. Envie-o em privado e evite incluí-lo em logs
+ou relatos de erro.
+
+1. No anfitrião, confirme que **Iniciar a sessão** terminou e que a sessão continua aberta. Copie o
+   convite atual. Trocar o convite revoga o anterior.
+2. No convidado, abra **Ferramentas > Entrar em um projeto** e cole o link completo. Ative
+   **Colaboração** em **Configurações > Módulos** se as ferramentas estiverem ocultas.
+3. Confira **Configurações > Geral > Rede**. O modo offline pode bloquear sessões quando
+   **O modo offline bloqueia sessões** estiver ativado.
+
+### Este computador ou Tailscale
+
+- **Este computador:** O convite usa `127.0.0.1`. Entre no computador anfitrião. Para outro
+  dispositivo, reinicie com Tailscale ou Direta e envie o novo convite.
+- **Tailscale:** Execute `tailscale status` e `tailscale ip -4` nos dois dispositivos. Entre na
+  conta e conecte-os. Confira o acesso pela tailnet ou pelo compartilhamento do dispositivo.
+- Confira as regras da tailnet e o firewall do anfitrião para a porta TCP escolhida (padrão `8420`).
+  No Windows, execute `Test-NetConnection HOST_TAILSCALE_IP -Port 8420` no convidado, substituindo
+  o endereço e a porta. Um ping bem-sucedido não confirma o acesso TCP.
+- Se **Só estas contas** estiver preenchido, confira o login Tailscale do convidado na lista.
+  Dispositivos identificados apenas por tags não correspondem a um login. O convite não concede
+  acesso à tailnet.
+
+### Uma sessão direta não conecta
+
+- Na interface do anfitrião, procure o pedido de entrada e compare o código com o do convidado por
+  um canal confiável. O convidado aguarda a autorização ou a recusa.
+- Confira se as duas versões incluem Direta. Compilações com `--no-default-features` não a incluem.
+- Com o retransmissor `none`, o iroh precisa de um caminho direto. No anfitrião, tente `public`,
+  reinicie a sessão e envie o novo convite. NATs e firewalls restritivos podem impedir conexões UDP.
+- Se o retransmissor público estiver bloqueado, tente Tailscale ou um
+  [retransmissor próprio](collaboration.md#executar-um-retransmissor) acessível. A configuração do
+  repositório usa TCP 80 e 443 e UDP 7842. Na conexão Direta, a porta TCP do texterm fica local;
+  encaminhá-la no roteador não resolve a conexão.
+
+### Uma sessão de rede local pela linha de comando não conecta
+
+Um serviço `ws://` na rede local expõe o token e o texto durante a transmissão. Prefira Tailscale
+ou Direta. Para um teste controlado, use o endereço local do anfitrião, libere a porta TCP no
+firewall e confirme que o convidado alcança esse endereço. Evite expor o serviço sem criptografia
+à internet. Consulte [Rede local e linha de comando](collaboration.md#rede-local-e-linha-de-comando).
+
+### A compilação no anfitrião não está disponível
+
+Ative **Compilar para os convidados** e autorize o pedido quando solicitado. O anfitrião precisa
+de um compilador funcional para o documento. Use apenas com colaboradores confiáveis. Consulte o
+[modelo de ameaças](../en/security.md#builds-by-the-host---host-compile) para os limites da proteção.
 
 ## Uma chave é pedida de novo a cada vez
 

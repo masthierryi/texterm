@@ -92,11 +92,10 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 *Limite:* o Mendeley, as pessoas do GitHub, GitLab e Gitea, e a galeria foram testados contra
 imitações desses serviços, e não com contas reais.
 
-## 👥 Junto
+## 👥 Colaboração online
 
 O mesmo texto ao mesmo tempo, com cursores, comentários na margem, sugestões, chat e, se o anfitrião
-permitir, compilação para quem não tem TeX. Sem conta e sem servidor nosso. Veja [Escrever com
-outras pessoas](collaboration.md).
+permitir, compilação para quem não tem TeX. Sem conta e sem servidor nosso. Veja [Colaboração online](collaboration.md).
 
 ## 🤖 IA, só para quem quiser
 
