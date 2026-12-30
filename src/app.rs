@@ -7,6 +7,7 @@
 mod bars;
 mod build;
 mod conversion;
+mod desktop;
 mod dialogs;
 mod diffs;
 mod documents;
@@ -29,6 +30,7 @@ mod settings;
 mod shell;
 mod spelling;
 mod suggestions;
+mod temporary;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -86,7 +88,6 @@ enum Pending {
     Recovered,
     Join,
     ExitSession,
-    Open,
     CloseBuffer,
     Quit,
 }
@@ -199,7 +200,6 @@ pub struct Texterm {
     /// Asked for in the settings, which close when the server is ready.
     server_starting: bool,
     rows: Option<rows::Rows>,
-    row_goal: Option<f32>,
     spelling: spelling::Spelling,
     compiler_tab: bool,
     build_log: String,
@@ -237,7 +237,7 @@ pub struct Texterm {
     permit_close: bool,
     after_merge: Option<Pending>,
     switch_prompt: Option<Pending>,
-    switch_file: Option<PathBuf>,
+    desktop: desktop::Desktop,
     after_sync: Option<Pending>,
     sync_after_copy: Option<PathBuf>,
     deferred_saves: Vec<ropey::Rope>,
@@ -292,7 +292,6 @@ impl Texterm {
             // from the settings.
             ui::styles::load(&mut config, true);
         }
-        ui::styles::backdrop::preload(ctx);
         ui::styles::backdrop::attach(context, &config);
         let recipe_watch = FileWatch::file(&crate::recipes::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {
@@ -433,7 +432,6 @@ impl Texterm {
             session_chat: Default::default(),
             server_starting: false,
             rows: None,
-            row_goal: None,
             spelling: Default::default(),
             compiler_tab: false,
             build_log: String::new(),
@@ -468,7 +466,7 @@ impl Texterm {
             permit_close: false,
             after_merge: None,
             switch_prompt: None,
-            switch_file: None,
+            desktop: Default::default(),
             after_sync: None,
             sync_after_copy: None,
             deferred_saves: vec![],
@@ -508,6 +506,7 @@ impl Texterm {
 
 impl eframe::App for Texterm {
     fn on_exit(&mut self) {
+        self.save_desktop();
         self.collaboration.stop();
         if let Some(build) = self.build.take() {
             build.control.cancel();
@@ -529,7 +528,7 @@ impl eframe::App for Texterm {
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         let active = self.settings.as_ref().unwrap_or(&self.config);
-        if active.needs_alpha() {
+        if active.transparent_surface() {
             [0.0, 0.0, 0.0, 0.0]
         } else {
             ui::styles::backdrop::pane_base(active)
@@ -545,7 +544,7 @@ impl eframe::App for Texterm {
             return;
         }
         #[cfg(windows)]
-        WINDOW_SCALE.set(ctx.pixels_per_point());
+        window_input(ctx, &self.config);
         let seen = self.seen_config();
         let rect = input.screen_rect.unwrap_or_else(|| ctx.viewport_rect());
         let viewport = input.viewport();
@@ -592,7 +591,7 @@ impl eframe::App for Texterm {
                 modifiers,
             } = event
             {
-                if *pressed && modifiers.alt {
+                if *pressed && modifiers.alt && self.config.alt_mouse_window {
                     self.resize_commit = None;
                     self.resize_until = None;
                     self.secondary_resize = Some(ResizeDrag {
@@ -723,15 +722,7 @@ impl Texterm {
         self.log_backdrop(ui);
         let show_menu = self.menu_visible(&ctx);
         self.workspace(ui, &ctx, show_menu);
-        if !ctx.input(|i| i.pointer.any_down())
-            && let Err(e) = self.project.remember(&self.config)
-        {
-            self.notices = Some(message(
-                &self.strings.project_error,
-                "error",
-                &e.to_string(),
-            ));
-        }
+        self.track_desktop(&ctx);
         self.menu_hint(&ctx, show_menu);
         self.chrome(ui);
         self.capture_resize(ui, &ctx);

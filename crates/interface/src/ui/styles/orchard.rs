@@ -54,6 +54,24 @@ fn raised(p: Palette, rect: Rect, radius: f32) -> Shape {
     ])
 }
 
+#[test]
+fn pane_corners_cover_square_child_fills() {
+    let ctx = egui::Context::default();
+    let p = crate::theme::palette(&crate::config::Config::default());
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        Orchard.pane(
+            Brush {
+                p,
+                painter: ui.painter(),
+            },
+            Rect::from_min_size(egui::Pos2::ZERO, vec2(200., 100.)),
+            14.,
+        );
+    });
+    out.textures_delta.clear();
+    assert!(out.shapes.iter().any(|s| matches!(s.shape, Shape::Mesh(_))));
+}
+
 impl Skin for Orchard {
     fn look(&self) -> &'static Look {
         &LOOK
@@ -87,8 +105,13 @@ impl Skin for Orchard {
         p.fg
     }
     fn head(&self, _: Brush, _: Rect) {}
-    fn pane_line(&self, p: Palette) -> Stroke {
-        Stroke::new(1., glass(p, 0.55))
+    fn pane(&self, b: Brush, rect: Rect, radius: f32) {
+        // Cover square fills painted by children after the pane background.
+        b.painter.add(crate::ui::widgets::corner_masks(
+            rect, radius, b.p.frame, [true; 4],
+        ));
+        b.painter
+            .rect_stroke(rect, radius, (1., glass(b.p, 0.55)), StrokeKind::Inside);
     }
     fn pane_shadow(&self, p: Palette) -> Option<egui::Shadow> {
         Some(shadow(5, 18, if p.is_dark() { 120 } else { 48 }))

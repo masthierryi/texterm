@@ -375,6 +375,7 @@ impl Texterm {
     }
 
     fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
+        self.tree.root_locked = self.root_locked();
         let old = (self.config.hide_build_files, self.config.show_project_tree);
         let request = panes.dock(ui, split, Margin::ZERO, |ui| {
             self.tree.show(

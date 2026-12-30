@@ -52,13 +52,11 @@ corner_radius = 5
 pin_window_controls = true
 sidebar_width = 280.0
 panel_elevation = 0.5
-tab_sizing = "equal_width"
-tab_width_ch = 20
 scrollbar_behavior = "hover"
 scrollbar_width = 6.0
 ```
 
-This preset gives tabs equal widths. Switch to `tab_sizing = "fit_text"` to size each tab by its contents. The width in characters applies only to `equal_width`. The base painter supplies the tab outline.
+Set `tab_sizing = "equal_width"` and `tab_width_ch = 20` in `config.toml` to use equal widths across styles. Use `tab_sizing = "fit_text"` to size tabs by their contents. The base painter supplies the tab outline.
 
 - Use a filename stem of up to 48 ASCII letters, digits, spaces, hyphens or underscores. Avoid a leading space or underscore. Built-in IDs and `skinned` are reserved.
 - Use a built-in ID for `base_style`. Check the exported specification for supported IDs and the options each base accepts. An unknown ID can silently fall back to the default painter.

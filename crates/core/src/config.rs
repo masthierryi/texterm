@@ -23,11 +23,11 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, sync::LazyLock};
 
 /// The version of the format of `config.toml`.
-pub const SCHEMA: i64 = 2;
+pub const SCHEMA: i64 = 4;
 
 const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 # What the program loads is in the [modules] table, at the end.
-schema_version = 2
+schema_version = 4
 
 # Collaboration, Git and network
 display_name = "" # shown to the others in a session
@@ -61,6 +61,8 @@ tab_sizing = "fit_text"
 tab_width_ch = 18
 ui_style = "modern_gui" # modern_gui, tui, or a style of the styles folder
 window_backdrop = "solid"
+alt_mouse_window = true
+style_decorations = true
 backdrop_noise = 0.0
 fast_blocks_inherit = true
 fast_blocks_opacity = 0.5
@@ -158,6 +160,7 @@ panel_elevation = 0.5
 # Menus and discovery.
 menu_bar_mode = "hidden" # hover, always, or hidden
 blocks_menu_bar_mode = "always"
+tui_menu_bar_mode = "always"
 show_hints_on_startup = true
 
 # Editing.
@@ -377,6 +380,8 @@ pub struct Config {
     #[serde(skip)]
     pub style_drafts: std::collections::BTreeMap<String, toml::Table>,
     pub window_backdrop: WindowBackdrop,
+    pub alt_mouse_window: bool,
+    pub style_decorations: bool,
     pub backdrop_noise: f32,
     pub fast_blocks_inherit: bool,
     pub fast_blocks_opacity: f32,
@@ -455,6 +460,7 @@ pub struct Config {
     pub padding: f32,
     pub menu_bar_mode: String,
     pub blocks_menu_bar_mode: String,
+    pub tui_menu_bar_mode: String,
     pub show_hints_on_startup: bool,
     pub corner_radius: u8,
     pub editor_mode: String,
@@ -766,6 +772,10 @@ impl Config {
             };
         }
         Ok(config)
+    }
+
+    pub fn transparent_surface(&self) -> bool {
+        self.needs_alpha() || (self.pdf_transparency && !self.pdf_match_interface_opacity && self.pdf_opacity < 1.)
     }
 
     pub fn needs_alpha(&self) -> bool {

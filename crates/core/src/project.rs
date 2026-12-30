@@ -18,6 +18,9 @@ use std::{
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Workspace {
+    view: Option<crate::workspace::View>,
+    #[serde(default)]
+    editor_font_size: Option<f32>,
     show_project_tree: bool,
     problems_panel_height: f32,
     project_tree_width: f32,
@@ -44,6 +47,8 @@ impl Default for Workspace {
 impl Workspace {
     fn capture(c: &Config, main_tex: Option<PathBuf>) -> Self {
         Self {
+            view: None,
+            editor_font_size: Some(c.editor_font_size),
             show_project_tree: c.show_project_tree,
             problems_panel_height: c.problems_panel_height,
             project_tree_width: c.project_tree_width,
@@ -64,6 +69,9 @@ impl Workspace {
         }
     }
     fn apply(&self, c: &mut Config) {
+        if let Some(size) = self.editor_font_size.filter(|size| size.is_finite()) {
+            c.editor_font_size = size.clamp(8., 36.);
+        }
         c.show_project_tree = self.show_project_tree;
         c.problems_panel_height = self.problems_panel_height.clamp(90., 450.);
         c.project_tree_width = self.project_tree_width;
@@ -82,17 +90,27 @@ impl Workspace {
         c.project_tree_width = c.project_tree_width.clamp(160., 560.);
     }
 }
+const SCHEMA: i64 = 1;
 type States = BTreeMap<String, Workspace>;
 fn states(path: &Path) -> io::Result<States> {
-    match fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).map_err(io::Error::other),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(States::new()),
-        Err(e) => Err(e),
+    if !path.try_exists()? {
+        return Ok(States::new());
     }
+    let opened = crate::files::schema::open(path, SCHEMA, |old| {
+        let mut table = old
+            .and_then(|s| s.parse::<toml::Table>().ok())
+            .unwrap_or_default();
+        table.insert(crate::files::schema::KEY.into(), SCHEMA.into());
+        table.to_string()
+    })?;
+    let mut table = toml::from_str::<toml::Table>(&opened.text).map_err(io::Error::other)?;
+    table.remove(crate::files::schema::KEY);
+    table.try_into().map_err(io::Error::other)
 }
 #[derive(Default)]
 pub struct Project {
     pub splits: SplitSizes,
+    pub view: Option<crate::workspace::View>,
     pub project_root: Option<PathBuf>,
     pub main_tex: Option<PathBuf>,
     pub manual_main_tex: Option<PathBuf>,
@@ -289,6 +307,7 @@ impl Project {
             && let Some(state) = states(path)?.remove(&self.key)
         {
             state.apply(c);
+            self.view = state.view;
             self.manual_main_tex = state
                 .manual_main_tex
                 .filter(|p| self.entries.contains(p) && tex(p) && !self.dirs.contains(p));
@@ -345,15 +364,25 @@ impl Project {
         }
         self.store(state, &config_dir().join("projects_state.toml"))
     }
-    fn store(&mut self, state: Workspace, path: &Path) -> io::Result<()> {
+    pub fn remember_view(&mut self, c: &Config, view: crate::workspace::View) -> io::Result<()> {
+        if self.view.as_ref() != Some(&view) {
+            self.view = Some(view);
+            self.last = None;
+        }
+        self.remember(c)
+    }
+    fn store(&mut self, mut state: Workspace, path: &Path) -> io::Result<()> {
         let mut all = states(path)?;
-        all.insert(self.key.clone(), state.clone());
+        let settings = state.clone();
+        state.view = self.view.clone();
+        all.insert(self.key.clone(), state);
         Self::write_states(path, &all)?;
-        self.last = Some(state);
+        self.last = Some(settings);
         Ok(())
     }
     fn write_states(path: &Path, all: &States) -> io::Result<()> {
-        let text = toml::to_string_pretty(all).map_err(io::Error::other)?;
+        let body = toml::to_string_pretty(all).map_err(io::Error::other)?;
+        let text = format!("schema_version = {SCHEMA}\n{body}");
         use std::io::Write;
         write_data_file(path, |file| file.write_all(text.as_bytes()))
     }
@@ -457,7 +486,7 @@ impl Project {
         if !self.entries.iter().any(|entry| entry == source)
             || !original.starts_with(&base)
             || !destination.starts_with(&base)
-            || destination.starts_with(&original)
+            || !destination.is_dir()
             || directory.is_symlink()
         {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -485,7 +514,19 @@ impl Project {
             target = directory.join(copy);
         }
         let _writer = crate::files::writer_lock::ProjectWriter::local(directory)?;
-        copy_entry(source, &target)?;
+        // Read the whole tree before creating anything under it. In particular the
+        // destination cannot occur in its own list of children.
+        let mut entries = Vec::new();
+        snapshot(source, &target, &mut entries)?;
+        for (from, to, dir) in entries {
+            if dir {
+                fs::create_dir(to)?;
+            } else {
+                let mut input = fs::File::open(from)?;
+                let mut output = fs::File::create_new(to)?;
+                io::copy(&mut input, &mut output)?;
+            }
+        }
         Ok(target)
     }
 
@@ -579,7 +620,11 @@ impl Project {
         Ok(target)
     }
 }
-fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
+fn snapshot(
+    source: &Path,
+    target: &Path,
+    entries: &mut Vec<(PathBuf, PathBuf, bool)>,
+) -> io::Result<()> {
     let metadata = source.symlink_metadata()?;
     #[cfg(windows)]
     {
@@ -588,18 +633,15 @@ fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
             return Err(io::ErrorKind::InvalidInput.into());
         }
     }
-    if metadata.is_file() {
-        let mut input = fs::File::open(source)?;
-        let mut output = fs::File::create_new(target)?;
-        io::copy(&mut input, &mut output)?;
-    } else if metadata.is_dir() {
-        fs::create_dir(target)?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    entries.push((source.into(), target.into(), metadata.is_dir()));
+    if metadata.is_dir() {
         for entry in fs::read_dir(source)? {
             let entry = entry?;
-            copy_entry(&entry.path(), &target.join(entry.file_name()))?;
+            snapshot(&entry.path(), &target.join(entry.file_name()), entries)?;
         }
-    } else {
-        return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(())
 }
@@ -613,14 +655,26 @@ pub enum Operation {
 }
 
 #[test]
-fn recursive_copy_avoids_overwrite_and_descendants() {
+fn recursive_copy_snapshots_descendants() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("chapters");
     fs::create_dir_all(dir.join("nested")).unwrap();
     let file = dir.join("nested/file.tex");
     fs::write(&file, "sample").unwrap();
     let project = Project::open(root.path().to_owned()).unwrap();
-    assert!(project.copy_into(&dir, &dir.join("nested")).is_err());
+    for destination in [&dir, &dir.join("nested")] {
+        let child = project.copy_into(&dir, destination).unwrap();
+        assert_eq!(
+            fs::read_to_string(child.join("nested/file.tex")).unwrap(),
+            "sample"
+        );
+        assert!(
+            !child
+                .join(destination.strip_prefix(&dir).unwrap())
+                .join("chapters")
+                .exists()
+        );
+    }
     let copy = project.copy_into(&dir, root.path()).unwrap();
     assert_eq!(
         fs::read_to_string(copy.join("nested/file.tex")).unwrap(),
@@ -883,4 +937,21 @@ fn unrelated_documents_above_are_not_the_main_file() {
     assert_eq!(resolve_main_tex(&part, Some(root), None), other);
     fs::write(&other, r"\documentclass{article}\input{capítulos/um}").unwrap();
     assert_eq!(resolve_main_tex(&part, None, None), other);
+}
+
+#[test]
+fn workspace_upgrade_keeps_previous_settings_and_a_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("projects_state.toml");
+    let old = "[book]\nword_wrap = false\nproject_tree_width = 333.0\n";
+    fs::write(&file, old).unwrap();
+    let state = states(&file).unwrap().remove("book").unwrap();
+    assert!(!state.word_wrap);
+    assert_eq!(state.project_tree_width, 333.);
+    assert_eq!(state.editor_font_size, None);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("projects_state.toml.v0.bak")).unwrap(),
+        old
+    );
+    assert_eq!(states(&file).unwrap().len(), 1);
 }

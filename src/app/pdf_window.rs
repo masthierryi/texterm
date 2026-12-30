@@ -47,6 +47,14 @@ struct Contents {
 pub(super) struct PdfWindow(Option<Arc<Mutex<Contents>>>);
 
 impl PdfWindow {
+    pub(super) fn remember(&self, view: &mut crate::workspace::View) {
+        if let Some(contents) = self.lock()
+            && let Some(pdf) = &contents.view
+        {
+            super::desktop::remember_reader(view, &contents.tabs, pdf);
+        }
+    }
+
     fn lock(&self) -> Option<MutexGuard<'_, Contents>> {
         let contents = self.0.as_ref()?;
         Some(contents.lock().unwrap_or_else(|broken| broken.into_inner()))
@@ -219,7 +227,7 @@ impl Contents {
                 return true;
             };
             if *button == PointerButton::Secondary {
-                if *pressed && modifiers.alt {
+                if *pressed && modifiers.alt && controls.alt_mouse_window {
                     self.resize = Some(ResizeDrag {
                         geometry: WindowResize {
                             viewport: id(),
@@ -248,7 +256,7 @@ impl Contents {
             }
             let control = ui::window_controls::hit(rect, *pos, &controls);
             let title = rect.top() + ui::window_controls::height(&controls);
-            let command = if modifiers.alt && !modifiers.ctrl {
+            let command = if controls.alt_mouse_window && modifiers.alt && !modifiers.ctrl {
                 ViewportCommand::StartDrag
             } else if let Some((direction, _)) = resize_zone(rect, *pos) {
                 ViewportCommand::BeginResize(direction)
@@ -543,6 +551,9 @@ mod tests {
             let (commands, _) = send(&mut app, vec![press(x, 12., Primary, true, false)]);
             assert_eq!(commands, [command]);
         }
+        app.pdf_window.lock().unwrap().config = Config::parse("alt_mouse_window = false").unwrap();
+        let alt = [Primary, Secondary].map(|b| press(350., 400., b, true, true));
+        assert_eq!(send(&mut app, alt.into()), (vec![], 2));
         // The editor keeps its own events.
         let mut input = egui::RawInput {
             events: vec![press(350., 400., Primary, true, false)],

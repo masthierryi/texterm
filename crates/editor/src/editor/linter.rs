@@ -89,7 +89,7 @@ impl Diagnostic {
             "[{}] {}: {}",
             self.severity(s),
             self.location(base),
-            self.message.trim()
+            crate::i18n::tr_message(self.message.trim())
         )
     }
 }
@@ -145,6 +145,63 @@ fn environment(s: &str) -> Option<(usize, &str)> {
     is_name.then(|| (s.len() - name.len() + end + 1, &name[..end]))
 }
 
+/// With an outer macro, TeX has already read the percent as a comment
+/// before the URL command can change its category. Plain groups are safe.
+fn macro_argument(mut prefix: &str, optional: bool) -> bool {
+    static COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\\([a-zA-Z@]+)\*?\s*(?:\[[^\[\]]*\]\s*)?$").unwrap()
+    });
+    // Walk back over earlier arguments. Only count later groups for commands
+    // of known arity: in \textbf{x}{...} the second group is independent.
+    let mut argument = 1;
+    prefix = prefix.trim_end();
+    while prefix.ends_with('}') {
+        if optional || argument == 3 || super::syntax::escaped(prefix, prefix.len() - 1) {
+            return false;
+        }
+        let mut depth = 0;
+        let Some((start, _)) = prefix.rmatch_indices(['{', '}']).find(|&(i, brace)| {
+            if super::syntax::escaped(prefix, i) {
+                return false;
+            }
+            depth += if brace == "}" { 1 } else { -1 };
+            depth == 0
+        }) else {
+            return false;
+        };
+        prefix = prefix[..start].trim_end();
+        argument += 1;
+    }
+    let Some(command) = COMMAND.captures(prefix) else {
+        return false;
+    };
+    if super::syntax::escaped(prefix, command.get(0).unwrap().start()) {
+        return false;
+    }
+    if optional {
+        return matches!(
+            &command[1],
+            "part"
+                | "chapter"
+                | "section"
+                | "subsection"
+                | "subsubsection"
+                | "paragraph"
+                | "subparagraph"
+                | "caption"
+                | "item"
+        );
+    }
+    let arity = match &command[1] {
+        "centering" | "noindent" | "raggedleft" | "raggedright" => 0,
+        "textcolor" | "colorbox" | "href" | "hyperlink" | "hypertarget" | "texorpdfstring"
+        | "rotatebox" | "scalebox" | "parbox" | "frac" => 2,
+        "fcolorbox" | "resizebox" | "multicolumn" => 3,
+        _ => 1,
+    };
+    argument <= arity
+}
+
 impl Analyzer {
     pub fn update(&mut self, ctx: &egui::Context, b: &DocumentBuffer, s: &Strings) {
         if !b.is_latex() {
@@ -198,11 +255,44 @@ impl Analyzer {
             known = (byte, known.1 + text[known.0..byte].chars().count());
             known.1
         };
-        while let Some((found, name)) = token(&text, cursor) {
+        while let Some((mut found, name)) = token(&text, cursor) {
+            // TeX ends inline math at a paragraph break. Do not let the next
+            // paragraph's first formula steal this one's closing delimiter.
+            if let Some(open) = stacks.get_mut("$").filter(|v| !v.is_empty()) {
+                let gap = &text[cursor..found.start];
+                if gap
+                    .split_terminator('\n')
+                    .skip(1)
+                    .any(|line| line.trim().is_empty())
+                {
+                    self.issues.push((
+                        open.pop().unwrap(),
+                        true,
+                        s.unclosed.replace("{token}", "$"),
+                    ));
+                } else if &text[found.clone()] == "$$" {
+                    // Adjacent inline formulas, as in $a$$b$.
+                    found.end -= 1;
+                }
+            }
             cursor = found.end;
             let token = &text[found.clone()];
             if let Some(length) = url_length(&text[found.start..]) {
                 cursor = found.start + length;
+                let address = &text[found.start..cursor];
+                if let Some((offset, _)) = address
+                    .match_indices('%')
+                    .find(|(i, _)| !super::syntax::escaped(address, *i))
+                    && ["{", "["].into_iter().any(|open| {
+                        stacks.get(open).into_iter().flatten().any(|span| {
+                            let start = b.rope().char_to_byte(span.start);
+                            macro_argument(&text[..start], open == "[")
+                        })
+                    })
+                {
+                    let at = chars(found.start + offset);
+                    self.issues.push((at..at + 1, true, s.url_percent.clone()));
+                }
                 continue;
             }
             if token == r"\v"
@@ -451,6 +541,71 @@ mod tests {
             let d = &diagnostics[0];
             assert_eq!((d.line, d.column, d.length), (2, 9, 1), "{code}");
         }
+    }
+
+    #[test]
+    fn raw_url_percent_warns_only_in_a_macro_argument() {
+        for (text, count) in [
+            (r"{\url{x%20y}} \href{x%20y}{ok}", 0),
+            (r"\textbf{\url{x\%20y}}", 0),
+            (r"\textcolor{red}{\url{x\%20y}}", 0),
+            (r"\section*{🙂 \url{x%20y}}", 1),
+            (r"\footnote{see {\href{x%2Fy}{link}}}", 1),
+        ] {
+            let b = DocumentBuffer::new(None, BufferKind::Document, text);
+            let mut a = Analyzer::default();
+            a.scan(&b, &Strings::default());
+            assert_eq!(a.issues.len(), count, "{text}");
+            for (span, warning, _) in a.issues {
+                assert!(warning && b.rope().slice(span) == "%");
+            }
+        }
+    }
+
+    #[test]
+    fn url_percent_in_later_arguments_and_free_groups() {
+        for url in [r"\url", r"\nolinkurl", r"\path", r"\href"] {
+            let label = if url == r"\href" { "{link}" } else { "" };
+            let address = format!(r"{url}{{çãé🙂%20y}}{label}");
+            for (outer, warns) in [
+                (r"\textcolor{red}{@}", true),
+                (r"\textcolor[HTML]{FF0000} {see {@}}", true),
+                (r"\fcolorbox{black}{white}{@}", true),
+                (r"\multicolumn{2}{p{5cm}}{@}", true),
+                (r"\href{https://example.org}{@}", true),
+                (r"\section[@]{Title}", true),
+                (r"\textbf{x}{@}", false),
+                (r"\color{red}{@}", false),
+                (r"\centering{@}", false),
+                (r"\\section{@}", false),
+                (r"\textcolor{red}{x}{@}", false),
+                (r"{x}{@}", false),
+            ] {
+                let text = outer.replace('@', &address);
+                let b = DocumentBuffer::new(None, BufferKind::Document, &text);
+                let mut a = Analyzer::default();
+                a.scan(&b, &Strings::default());
+                assert_eq!(a.issues.len(), usize::from(warns), "{text}");
+                if warns {
+                    let (span, warning, _) = &a.issues[0];
+                    assert!(*warning && b.rope().slice(span.clone()) == "%", "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unclosed_math_stops_at_a_paragraph() {
+        let b = DocumentBuffer::new(
+            None,
+            BufferKind::Document,
+            "ç ã é 🙂 $x\r\n \r\n$y$ and $a$$b$",
+        );
+        let mut a = Analyzer::default();
+        a.scan(&b, &Strings::default());
+        let d = a.diagnostics(&b);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].line, d[0].column), (1, 9));
     }
 
     #[test]

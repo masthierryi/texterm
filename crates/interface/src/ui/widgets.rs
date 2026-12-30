@@ -762,13 +762,17 @@ pub fn described_row(
     r.on_hover_text(label)
 }
 
-/// A menu drawn by the active style for `button`, walked through with the mouse and with
-/// the arrows and Enter. Gives back the chosen index.
+/// Allow for the scrollbar and leave room for the popup frame.
+pub fn list_width(ui: &Ui, width: f32) -> f32 {
+    let room = ui.ctx().content_rect().width() - 32.;
+    (width + 12.).min(room).max(40.)
+}
+
+/// Choose a row with the mouse or with the arrows and Enter.
 pub fn options_popup(
     button: &Response,
     labels: &[&str],
     selected: Option<usize>,
-    width: f32,
     default: Option<usize>,
     describe: impl Fn(usize) -> String,
 ) -> Option<usize> {
@@ -777,29 +781,23 @@ pub fn options_popup(
     let cursor_id = button.id.with("options_cursor");
     let last = labels.len().saturating_sub(1);
     let mut chosen = None;
-    let popup = dropdown(button).width(width).show(|ui| {
+    let popup = dropdown(button).show(|ui| {
         dropdown_spacing(ui);
         let default_width = default.and_then(|i| labels.get(i)).map_or(0., |label| {
             rows_width(ui, [*label]) + label_width(ui, ["[default]"].into_iter(), 12.)
         });
-        let width = width
-            .max(rows_width(ui, labels.iter().copied()).max(default_width) + 12.)
-            .min(ctx.content_rect().width() - ui.spacing().window_margin.sum().x);
+        let longest = rows_width(ui, labels.iter().copied());
+        let inner = list_width(ui, longest.max(default_width));
         let mut cursor = ui
             .data(|d| d.get_temp::<usize>(cursor_id))
             .unwrap_or(selected.unwrap_or(0))
             .min(last);
-        let (up, down, enter) = if ctx.text_edit_focused() {
-            (false, false, false)
-        } else {
-            ui.input_mut(|i| {
-                (
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                )
-            })
-        };
+        use egui::Key::{ArrowDown, ArrowUp, Enter};
+        let focused = ctx.text_edit_focused();
+        let [up, down, enter] = ui.input_mut(|i| {
+            [ArrowUp, ArrowDown, Enter]
+                .map(|key| !focused && i.consume_key(egui::Modifiers::NONE, key))
+        });
         if up {
             cursor = cursor.saturating_sub(1);
         }
@@ -811,7 +809,6 @@ pub fn options_popup(
         let keyboard =
             up || down || (!moved && ui.data(|d| d.get_temp::<bool>(cursor_id)).unwrap_or(false));
         ui.data_mut(|d| d.insert_temp(cursor_id, keyboard));
-        let inner = (width - ui.spacing().menu_margin.sum().x - 2.).max(40.);
         ui.set_width(inner);
         egui::ScrollArea::vertical()
             .max_height(240.)
@@ -1050,52 +1047,55 @@ impl Models {
         let button = dropdown_button(ui, if show_usage { &label } else { model }, width)
             .on_hover_text(&label);
         let mut changed = false;
-        dropdown(&button)
-            .width(420_f32.min(ui.ctx().content_rect().width() - 24.))
-            .show(|ui| {
-                dropdown_spacing(ui);
-                if self.pending.is_some() {
-                    ui.weak(&s.ai_loading);
-                } else if self.models.is_empty() {
-                    ui.weak(&s.ai_offline);
-                }
-                ui.label(&s.ai_custom);
-                let custom = ui.add(
-                    field(ui, model)
-                        .id_salt("custom_model")
-                        .desired_width(f32::INFINITY),
-                );
-                changed |= custom.changed();
-                if custom.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    ui.close();
-                }
-                let mut preview = model.clone();
-                let default = crate::config::Config::default().ai_model;
-                egui::ScrollArea::vertical().max_height(220.).show_rows(
-                    ui,
-                    row_height(ui),
-                    self.models.len(),
-                    |ui, range| {
-                        for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
-                            let name = badge(id, Some(*free));
-                            let row =
-                                described_row(ui, &name, *id == default, id == model, None, None);
-                            if row.hovered() {
-                                preview.clone_from(id);
-                            }
-                            if row.clicked() {
-                                *model = id.clone();
-                                changed = true;
-                                ui.close();
-                            }
+        dropdown(&button).show(|ui| {
+            dropdown_spacing(ui);
+            let width = self
+                .models
+                .iter()
+                .map(|(id, free)| row_width(ui, &badge(id, Some(*free)), ""))
+                .fold(row_width(ui, &s.ai_custom, ""), f32::max);
+            ui.set_width(list_width(ui, width.max(168.)));
+            if self.pending.is_some() {
+                ui.weak(&s.ai_loading);
+            } else if self.models.is_empty() {
+                ui.weak(&s.ai_offline);
+            }
+            ui.label(&s.ai_custom);
+            let custom = ui.add(
+                field(ui, model)
+                    .id_salt("custom_model")
+                    .desired_width(f32::INFINITY),
+            );
+            changed |= custom.changed();
+            if custom.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                ui.close();
+            }
+            let mut preview = model.clone();
+            let default = crate::config::Config::default().ai_model;
+            egui::ScrollArea::vertical().max_height(220.).show_rows(
+                ui,
+                row_height(ui),
+                self.models.len(),
+                |ui, range| {
+                    for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
+                        let name = badge(id, Some(*free));
+                        let row = described_row(ui, &name, *id == default, id == model, None, None);
+                        if row.hovered() {
+                            preview.clone_from(id);
                         }
-                    },
-                );
-                description(
-                    ui,
-                    format!("Send AI requests to the configured provider using {preview}."),
-                );
-            });
+                        if row.clicked() {
+                            *model = id.clone();
+                            changed = true;
+                            ui.close();
+                        }
+                    }
+                },
+            );
+            description(
+                ui,
+                format!("Send AI requests to the configured provider using {preview}."),
+            );
+        });
         changed
     }
 }
@@ -1342,11 +1342,13 @@ fn dropdown_hover_description_and_selection() {
             },
             |ui| {
                 let button = dropdown_button(ui, "Select", 240.);
+                if let Some(rect) = dropdown(&button).get_popup_rect() {
+                    assert!(rect.width() < 230., "{rect:?}");
+                }
                 if let Some(i) = options_popup(
                     &button,
                     &["Alpha", "ç ã é 😀"],
                     Some(0),
-                    240.,
                     Some(0),
                     |i| format!("Description {i}"),
                 ) {

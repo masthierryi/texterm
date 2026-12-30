@@ -54,6 +54,9 @@ enum Replacement<'a> {
 
 #[derive(Clone)]
 pub struct DocumentBuffer {
+    /// Last painted editor offset, restored once when switching back to this tab.
+    pub scroll: [f32; 2],
+    pub restore_scroll: bool,
     pub snippet_session: crate::snippets::engine::SnippetSession,
     pub path: Option<PathBuf>,
     pub session_created_images: Vec<PathBuf>,
@@ -61,6 +64,8 @@ pub struct DocumentBuffer {
     pub kind: BufferKind,
     rope: Rope,
     revision: u64,
+    // A separator added by the last format command, removable on a second press.
+    pub(super) format_space: Option<usize>,
     line_ending: LineEnding,
     pub on_mutation: Option<MutationHook>,
     binding: replica::Binding,
@@ -118,12 +123,15 @@ impl DocumentBuffer {
     pub fn new(path: Option<PathBuf>, kind: BufferKind, text: &str) -> Self {
         let rope = Rope::from_str(text);
         Self {
+            scroll: [0.; 2],
+            restore_scroll: false,
             snippet_session: Default::default(),
             path,
             kind,
             session_created_images: vec![],
             image_versions: Default::default(),
             revision: 0,
+            format_space: None,
             on_mutation: None,
             binding: Default::default(),
             line_ending: LineEnding::detect(text).unwrap_or(LineEnding::Lf),
@@ -524,6 +532,7 @@ impl DocumentBuffer {
                 self.len()
             }
         };
+        self.format_space = None;
         self.revision = self
             .revision
             .checked_add(1)

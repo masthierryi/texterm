@@ -134,7 +134,9 @@ impl WindowResize {
     pub(super) fn update(&self, ctx: &Context, pointer: Pos2) -> Rect {
         let target = self.target(pointer);
         let id = self.viewport;
-        ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(target.min));
+        if target.min != self.outer.min {
+            ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(target.min));
+        }
         ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(target.size()));
         ctx.request_repaint_of(id);
         target

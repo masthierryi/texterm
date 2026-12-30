@@ -16,6 +16,7 @@ pub enum Request {
     Initialize,
     Main(Option<PathBuf>),
     Open(PathBuf),
+    Root(PathBuf),
     CopyInto(PathBuf, PathBuf),
     Overwrite(Operation, PathBuf, String),
     Edit(Operation, PathBuf, String, Option<PathBuf>),
@@ -26,10 +27,11 @@ pub enum Request {
 }
 #[derive(Default)]
 pub struct Tree {
-    show_hidden: bool,
+    pub show_hidden: bool,
+    pub root_locked: bool,
     hosting: bool,
     offline: bool,
-    expanded: std::collections::HashSet<PathBuf>,
+    pub expanded: std::collections::HashSet<PathBuf>,
     /// The last clicked file, and all the ones chosen with Ctrl or Shift.
     selected: Option<PathBuf>,
     chosen: std::collections::BTreeSet<PathBuf>,
@@ -164,12 +166,7 @@ impl Tree {
                 self.picked(path).into_iter().filter_map(beside).collect()
             }
             egui::Key::V => {
-                let is_source = self.clipboard.iter().any(|source| source == path);
-                let destination = if dir && !is_source {
-                    path
-                } else {
-                    path.parent()?
-                };
+                let destination = if dir { path } else { path.parent()? };
                 let sources = self.clipboard.iter().cloned();
                 sources.map(|p| (p, destination.to_owned())).collect()
             }
@@ -261,6 +258,7 @@ impl Tree {
                 &s.reveal_file,
                 &s.set_main,
                 &s.clear_main,
+                tr("Use this folder as project root"),
             ],
         );
         let is_group = !root && self.picked(path).len() > 1;
@@ -318,6 +316,21 @@ impl Tree {
                 },
             );
         }
+        if dir && !root && !is_group {
+            let enabled = !self.hosting
+                && !self.root_locked
+                && !crate::files::writer_lock::ProjectWriter::server_active(path).unwrap_or(true);
+            if ui
+                .add_enabled_ui(enabled, |ui| {
+                    super::widgets::item(ui, tr("Use this folder as project root"))
+                })
+                .inner
+                .clicked()
+            {
+                *request = Some(Request::Root(path.into()));
+                ui.close();
+            }
+        }
         if !is_group && !dir && crate::project::compiles(path) {
             if super::widgets::item(ui, &s.set_main).clicked() {
                 *request = Some(Request::Main(Some(path.to_owned())));
@@ -365,8 +378,15 @@ impl Tree {
     }
 
     fn filter_rows(&mut self, ui: &mut Ui, c: &mut crate::config::Config) {
-        super::widgets::toggle(ui, "Show hidden files", &mut self.show_hidden);
-        super::widgets::toggle(ui, "Hide build/temp", &mut c.hide_build_files);
+        let labels = ["Show hidden files", "Hide build/temp"];
+        let switch = super::widgets::active_style(ui).0.skin().switch_size();
+        ui.set_width(super::widgets::label_width(
+            ui,
+            labels.into_iter(),
+            switch.x + 16.,
+        ));
+        super::widgets::toggle(ui, labels[0], &mut self.show_hidden);
+        super::widgets::toggle(ui, labels[1], &mut c.hide_build_files);
     }
 
     /// The menu of a file in the Git folder or in the trash.
@@ -989,6 +1009,20 @@ fn git_and_the_trash_are_read_only_when_open() {
 }
 
 #[test]
+fn layout_regression_filter_width() {
+    let ctx = egui::Context::default();
+    let mut c = crate::config::Config::default();
+    super::styles::apply(&ctx, &c, egui::FontFamily::Proportional);
+    ctx.run_ui(Default::default(), |ui| {
+        ui.set_max_width(500.);
+        Tree::default().filter_rows(ui, &mut c);
+        assert!(ui.min_size().x < 260.);
+    })
+    .textures_delta
+    .clear();
+}
+
+#[test]
 fn independent_project_filters() {
     for hidden in [false, true] {
         for build in [false, true] {
@@ -1052,9 +1086,12 @@ fn tree_clipboard_requires_focus() {
     };
     assert!(frame(false, duplicate.clone()).is_none());
     assert!(frame(true, Event::Copy).is_none());
-    for event in [Event::Paste(String::new()), duplicate] {
+    for (event, target) in [
+        (Event::Paste(String::new()), dir.as_path()),
+        (duplicate, root.path()),
+    ] {
         assert!(
-            matches!(frame(true,event),Some(Request::CopyInto(source,dest)) if source == dir && dest == root.path())
+            matches!(frame(true,event),Some(Request::CopyInto(source,dest)) if source == dir && dest == target)
         );
     }
 }
@@ -1131,4 +1168,74 @@ fn offline_tree_drops_pending_edits_and_disables_transfers() {
     assert!(tree.edit.is_none());
     tree.begin(Operation::Rename, path, String::new());
     assert!(tree.edit.is_some());
+}
+
+#[test]
+fn folder_menu_respects_project_protection_in_all_styles() {
+    use egui::{Context, Event, PointerButton, RawInput, Shape};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    for style in [
+        "modern_gui",
+        "tui",
+        "blocks",
+        "code",
+        "orchard",
+        "studio",
+        "doll",
+    ] {
+        let ctx = Context::default();
+        let config = crate::config::Config {
+            ui_style: style.into(),
+            ..Default::default()
+        };
+        super::widgets::sync_style(&ctx, &config);
+        let s = Strings::default();
+        let mut tree = Tree::default();
+        let mut run = |events, hosting, locked| {
+            tree.collaboration(hosting, true);
+            tree.root_locked = locked;
+            let mut result = None;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    tree.actions(ui, &s, path, false, true, false, &mut result);
+                },
+            );
+            out.textures_delta.clear();
+            let place = out.shapes.iter().find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text().contains("Use this folder as project root") => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            (result, place)
+        };
+        let pos = run(vec![], false, false)
+            .1
+            .unwrap_or_else(|| panic!("{style}"));
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for (hosting, locked) in [(true, false), (false, true), (false, false)] {
+            run(vec![], hosting, locked);
+            let event = run(
+                vec![Event::PointerMoved(pos), button(true), button(false)],
+                hosting,
+                locked,
+            )
+            .0;
+            assert_eq!(
+                matches!(event,Some(Request::Root(p)) if p==path),
+                !(hosting || locked),
+                "{style}"
+            );
+        }
+    }
 }

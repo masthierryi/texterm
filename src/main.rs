@@ -44,17 +44,22 @@ fn window_options() -> eframe::NativeOptions {
             ..usual(adapter)
         });
     }
+    let window = workspace::Window::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_icon(WINDOW_ICON.clone())
+        .with_decorations(false)
+        .with_transparent(TRANSPARENT_VIEWPORT)
+        .with_inner_size(window.size.unwrap_or([900., 640.]))
+        .with_min_inner_size([360., 240.])
+        .with_maximized(window.maximized);
+    if let Some(position) = window.position {
+        viewport = viewport.with_position(position);
+    }
     eframe::NativeOptions {
         wgpu_options: graphics,
-        // egui already softens every edge. Four samples per pixel on top of that cost
-        // 32 MiB in a 1920 x 1080 window and change no pixel by more than 9%.
-        multisampling: 0,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(WINDOW_ICON.clone())
-            .with_decorations(false)
-            .with_transparent(TRANSPARENT_VIEWPORT)
-            .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([360.0, 240.0]),
+        // FAST and tool glyphs are triangle meshes without egui's feathered edges.
+        multisampling: 4,
+        viewport,
         ..Default::default()
     }
 }
@@ -149,9 +154,6 @@ fn main() -> eframe::Result {
                 }),
             );
             let mut app = app::Texterm::new(context, config, strings, notice, first_launch);
-            if let Some(path) = requested {
-                app.open_argument(path, &context.egui_ctx);
-            }
             match recovery::Recovery::open(&crate::files::folders::local_dir().join("recovery")) {
                 Ok(recovery) => {
                     recovery.install_hook();
@@ -159,6 +161,7 @@ fn main() -> eframe::Result {
                 }
                 Err(error) => app.recovery_error(error),
             }
+            app.resume_desktop(requested, first_launch);
             Ok(Box::new(app))
         }),
         &events,

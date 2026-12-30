@@ -80,12 +80,12 @@ const TAB_WIDTH: StyleParamSpec = StyleParamSpec {
     ..slider("tab_width_ch", 8., 48., true)
 };
 
+pub const TAB_OPTIONS: &[StyleParamSpec] = &[TAB_SIZING, TAB_WIDTH];
+
 pub const TUI_SCHEMA: &[StyleParamSpec] = &[
     slider("border_width", 0.5, 2.5, false),
     slider("workspace_padding", 0., 48., false),
     toggle("padding_border"),
-    TAB_SIZING,
-    TAB_WIDTH,
 ];
 
 pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
@@ -94,8 +94,6 @@ pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
     select("window_controls_side", &["left", "right"]),
     slider("sidebar_width", 160., 560., false),
     slider("panel_elevation", 0., 1., false),
-    TAB_SIZING,
-    TAB_WIDTH,
     select("scrollbar_behavior", &["always", "hover", "hidden"]),
     slider("scrollbar_width", 2., 24., false),
     select("pdf_bar", &["bottom", "top"]),
@@ -542,20 +540,20 @@ fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
     &ALL
 }
 
-/// Blocks opens with the menu in sight, and keeps that choice apart.
+/// Blocks and TUI open with the menu in sight and keep that choice apart.
 pub fn menu_mode(c: &Config) -> &str {
-    if active(c).blocks() {
-        &c.blocks_menu_bar_mode
-    } else {
-        &c.menu_bar_mode
+    match active(c) {
+        s if !s.has_shell() => &c.tui_menu_bar_mode,
+        s if s.blocks() => &c.blocks_menu_bar_mode,
+        _ => &c.menu_bar_mode,
     }
 }
 
 pub fn set_menu_mode(c: &mut Config, mode: &str) {
-    if active(c).blocks() {
-        c.blocks_menu_bar_mode = mode.into();
-    } else {
-        c.menu_bar_mode = mode.into();
+    match active(c) {
+        s if !s.has_shell() => c.tui_menu_bar_mode = mode.into(),
+        s if s.blocks() => c.blocks_menu_bar_mode = mode.into(),
+        _ => c.menu_bar_mode = mode.into(),
     }
 }
 
@@ -1239,6 +1237,47 @@ mod tests {
                 output.textures_delta.clear();
                 assert!(output.shapes.len() > 20, "{} in {name}", look.id);
             }
+        }
+    }
+
+    #[test]
+    fn layout_regression_global_tabs_and_menu() {
+        let root = tempfile::tempdir().unwrap();
+        let mut c = Config {
+            tab_sizing: TabSizing::EqualWidth,
+            tab_width_ch: 31,
+            ..Default::default()
+        };
+        for &(id, _) in painters() {
+            let old = std::mem::replace(&mut c.ui_style, id.into());
+            switch_in(root.path(), &mut c, &old);
+            assert_eq!(
+                (c.tab_sizing, c.tab_width_ch),
+                (TabSizing::EqualWidth, 31),
+                "{id}"
+            );
+            if id == TUI {
+                assert_eq!(menu_mode(&c), "always");
+            }
+        }
+    }
+
+    #[test]
+    fn rendering_decorations_are_saved_per_style() {
+        let root = tempfile::tempdir().unwrap();
+        let mut c = Config::default();
+        for id in ["studio", "orchard", "blocks", "doll"] {
+            c.ui_style = id.into();
+            load_in(root.path(), &mut c, false);
+            assert_eq!(read(&c, "style_decorations"), Some(true.into()));
+            write(&mut c, "style_decorations", &false.into());
+            commit_in(root.path(), &mut c).unwrap();
+        }
+        for id in ["studio", "orchard", "blocks", "doll"] {
+            c.ui_style = id.into();
+            write(&mut c, "style_decorations", &true.into());
+            load_in(root.path(), &mut c, false);
+            assert_eq!(read(&c, "style_decorations"), Some(false.into()));
         }
     }
 

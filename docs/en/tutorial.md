@@ -22,6 +22,9 @@ for the format (LaTeX, Typst or Markdown) and a name, and creates the folder wit
 5. Write a mistake on purpose (`\secton{x}`) and compile. `F7` opens the problems, and `Alt+F8` goes
    from one to the next.
 
+Texterm translates build summaries and recognized diagnostics into the interface language.
+The build log preserves the compiler's original output, which may be in English.
+
 ![Jumping between the PDF and the text](../../assets/screenshots/jumps.gif)
 
 > [!TIP]
@@ -67,7 +70,7 @@ connect](configuration.md#zotero-and-mendeley)).
    notes.
 2. `F5` makes the PDF with Pandoc. The engine and the style (GitHub, academic or yours) are in
    **Settings > Typst and Markdown**.
-3. HTML inside the `.md` works as in a README of GitHub:
+3. The PDF supports a subset of HTML in Markdown. Leave blank lines around Markdown blocks inside tags.
 
 ```markdown
 <div align="center">
@@ -83,7 +86,23 @@ Text with a <mark>highlight</mark> and H<sub>2</sub>O.
 </details>
 ```
 
-Scripts never run, and files outside the folder of the project are refused.
+In a PDF, `<details>` always shows its contents, with the summary in bold. A centered
+`<div>` centers its contents. The GitHub style changes the appearance. The PDF engine
+determines how the document is drawn.
+
+| PDF engine | HTML and custom styles |
+| --- | --- |
+| pdfLaTeX, XeLaTeX, LuaLaTeX | The filter converts supported tags to LaTeX. Use a `.tex` preamble for custom styles. |
+| Typst | The filter converts supported tags to Typst. Use a `.typ` file with set and show rules. |
+| WeasyPrint, wkhtmltopdf | Use inline `<style>` blocks or a custom `.css` file. CSS support varies by engine. |
+
+For a custom stylesheet, select **Pandoc default** and an HTML engine, then set **Custom
+style file**. This skips the GitHub and academic styles. Pandoc still supplies the HTML
+template and the filter still removes scripts, frames and unsupported markup.
+
+Offline Mode blocks remote images. A failed download leaves a warning and a placeholder.
+For TeX engines, use PNG or PDF in place of SVG. The filter omits SVG images so that
+compiling the document does not require shell escape.
 
 ## 5. A project with several files
 

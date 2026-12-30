@@ -478,8 +478,6 @@ impl UiStyle for Graphic {
             ("window_controls_side", text(look.controls_side)),
             ("sidebar_width", Value::Float(250.)),
             ("panel_elevation", Value::Float(0.5)),
-            ("tab_sizing", text("fit_text")),
-            ("tab_width_ch", Value::Integer(18)),
             ("scrollbar_behavior", text("hover")),
             ("scrollbar_width", Value::Float(8.)),
             ("pdf_bar", text(look.pdf_bar)),

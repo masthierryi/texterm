@@ -105,6 +105,9 @@ impl Texterm {
         preview.only_read();
         let cards = preview.project_cards(buffer, &mut view, root, self.project.revision);
         let area = ui.available_rect_before_wrap();
+        // A vertical ScrollArea inherits the parent's horizontal clip. Keep the
+        // sheet and its line-sized click targets inside the right pane.
+        ui.shrink_clip_rect(area);
         let width = column(ui, &self.config, &font, area.width() - 16.);
         layout.comment_opacity = Some(self.config.fast_comment_opacity);
         layout.is_tight = true;

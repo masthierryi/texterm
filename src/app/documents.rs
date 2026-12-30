@@ -87,7 +87,8 @@ impl Texterm {
         self.vim.reset();
         self.tabstops = None;
         self.focus_editor = true;
-        self.reveal_cursor = true;
+        self.buffers[index].restore_scroll = true;
+        self.reveal_cursor = self.buffers[index].scroll == [0.; 2];
     }
 
     pub(super) fn open_auxiliary(&mut self, kind: BufferKind) {
@@ -153,7 +154,11 @@ impl Texterm {
             && let Some(path) = self.buffers[index].path.as_deref()
             && (crate::project::compiles(path) || bibliography(path))
         {
-            let chosen = self.project.manual_main_tex.as_deref();
+            let chosen = self
+                .project
+                .manual_main_tex
+                .as_deref()
+                .filter(|_| self.is_in_project(path));
             let main = if index == 0 {
                 self.build_path().unwrap_or_else(|| path.to_owned())
             } else if !crate::project::tex(path) && !bibliography(path) {
@@ -207,6 +212,7 @@ impl Texterm {
                 name.to_string_lossy().into_owned()
             });
             dialog
+                .add_filter(tr("All files"), &["*"])
                 .set_title(if ask {
                     &self.strings.save_as
                 } else {

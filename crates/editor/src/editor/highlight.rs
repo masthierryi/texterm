@@ -80,10 +80,19 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
             continue;
         }
         let mut tail = 0;
-        for token in pattern.captures_iter(line) {
+        while let Some(token) = pattern.captures_at(line, tail) {
             let matched = token.get(0).expect("The complete match is present");
             if tail < matched.start() {
                 job.append(&line[tail..matched.start()], 0.0, format(p.fg));
+            }
+            if syntax == Syntax::Latex
+                && token.name("command").is_some()
+                && let Some(len) = crate::latex::url_length(&line[matched.start()..])
+            {
+                tail = matched.start() + len;
+                job.append(matched.as_str(), 0., format(p.command));
+                job.append(&line[matched.end()..tail], 0., format(p.string));
+                continue;
             }
             if let Some(cmd) = token.name("envcommand") {
                 for (part, color) in [
@@ -118,7 +127,8 @@ pub fn layout(text: &str, syntax: Syntax, font: &FontId, p: crate::theme::Palett
             }
             if token.name("text").is_some() && !line.contains(['#', '(', ':']) {
                 // Quotes in running text are quotes, and not a string of code.
-                tail = matched.start();
+                job.append(matched.as_str(), 0., format(p.fg));
+                tail = matched.end();
                 continue;
             }
             let color = [
@@ -649,5 +659,24 @@ fn every_format_has_its_colors_and_keeps_the_text() {
         ("let x = 1;", Code, "x", p.string),
     ] {
         assert_eq!(color(line, syntax, piece), expected, "{line}: {piece}");
+    }
+}
+
+#[test]
+fn url_percent_ends_at_the_address() {
+    let p = crate::theme::palette(&Default::default());
+    for cmd in [r"\url", r"\nolinkurl", r"\path", r"\href[pdfnewwindow]"] {
+        let line = format!(r"🙂 {cmd} {{a%20çãé%2F}}{{label}} \url{{b%c}} \textbf{{ok}}% real");
+        let job = layout(&line, Syntax::Latex, &FontId::monospace(14.), p);
+        assert_eq!(job.text, line);
+        let comment = job
+            .sections
+            .iter()
+            .find(|s| s.format.color == p.comment)
+            .unwrap();
+        assert_eq!(
+            usize::from(comment.byte_range.start),
+            line.rfind('%').unwrap()
+        );
     }
 }

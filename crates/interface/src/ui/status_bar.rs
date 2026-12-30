@@ -26,21 +26,21 @@ impl Steps {
                 items.join(", ").replace(['\r', '\n'], " ")
             }
         };
-        format!(
+        crate::i18n::tr_message(&format!(
             "Summary: {seconds:.1} s | ran: {} | skipped: {}",
             list(&self.ran),
             list(&self.skipped)
-        )
+        ))
     }
     pub fn finished(&self, seconds: f64, ok: bool) -> String {
         let n = self.ran.len();
         let k = self.skipped.len();
         if !ok {
-            format!("✗ err · {seconds:.1} s")
+            format!("✗ {} · {seconds:.1} s", tr("err"))
         } else if k == 0 {
             format!("✓ {seconds:.1} s")
         } else {
-            format!("✓ {n}/{} ({k} skip) · {seconds:.1} s", n + k)
+            format!("✓ {n}/{} ({k} {}) · {seconds:.1} s", n + k, tr("skip"))
         }
     }
 }
@@ -485,4 +485,22 @@ fn dropup_runs_once_above_the_status_bar() {
         }
     }
     assert_eq!(c.selected_recipe().name, "LuaLaTeX");
+}
+
+#[test]
+fn portuguese_build_report() {
+    let pt = Strings::load("pt-BR");
+    pt.activate();
+    let steps = Steps {
+        ran: vec!["pdflatex".into()],
+        skipped: vec!["biber".into()],
+    };
+    let report = steps.summary(1.5);
+    let status = steps.finished(1.5, true);
+    Strings::default().activate();
+    assert_eq!(
+        report,
+        "Resumo: 1.5 s | executados: pdflatex | omitidos: biber"
+    );
+    assert!(!status.contains("skip"));
 }

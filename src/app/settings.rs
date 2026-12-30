@@ -11,10 +11,10 @@ impl Texterm {
         if config.always_on_top != self.config.always_on_top {
             apply_window_level(ctx, config.always_on_top);
         }
-        if (config.window_backdrop, config.window_opacity, &config.theme)
+        if (config.window_backdrop, config.transparent_surface(), &config.theme)
             != (
                 self.config.window_backdrop,
-                self.config.window_opacity,
+                self.config.transparent_surface(),
                 &self.config.theme,
             )
         {

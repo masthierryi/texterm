@@ -228,7 +228,21 @@ impl Texterm {
         self.reveal_cursor = true;
         let mut config = self.config.clone();
         match action {
-            Action::Open => self.request(Pending::Open, ctx),
+            Action::Open => {
+                if let Some(path) = crate::desktop::file_dialog().and_then(|dialog| {
+                    dialog
+                        .set_title(&self.strings.open)
+                        .add_filter(
+                            &self.strings.document_file_type,
+                            &["tex", "typ", "md", "markdown", "bib", "sty", "cls"],
+                        )
+                        .add_filter(tr("All files"), &["*"])
+                        .pick_file()
+                }) {
+                    self.open_project_file(path);
+                }
+            }
+
             Action::SaveVersion | Action::VersionHistory => {
                 if !self.can_save_version() {
                     self.notices =
@@ -483,6 +497,10 @@ impl Texterm {
                 self.next_problem(back, ctx);
                 return;
             }
+            Action::TempFile => {
+                self.desktop.temporary = Some(Default::default());
+                return;
+            }
             Action::New => {
                 self.save_before_switch();
                 let empty = DocumentBuffer::new(None, BufferKind::Document, "");
@@ -733,7 +751,8 @@ impl Texterm {
 
     /// Whether an action opened something that takes the keyboard.
     fn dialog_opened(&self) -> bool {
-        self.version_label.is_some()
+        self.desktop.temporary.is_some()
+            || self.version_label.is_some()
             || self.versions.is_some()
             || self.settings.is_some()
             || self.info.is_some()
@@ -759,7 +778,7 @@ impl Texterm {
     }
 
     pub(super) fn window_drag(&self, pos: egui::Pos2, m: egui::Modifiers) -> bool {
-        m.alt && !m.ctrl && (self.config.editor_mode == "vim" || !self.editor_rect.contains(pos))
+        self.config.alt_mouse_window && m.alt && !m.ctrl && (self.config.editor_mode == "vim" || !self.editor_rect.contains(pos))
     }
 
     /// The command tied to a key. Undo and redo also answer while it is held.
@@ -894,7 +913,11 @@ impl Texterm {
         {
             return true;
         }
-        if self.switch_prompt.is_some() || self.version_label.is_some() || self.versions.is_some() {
+        if self.desktop.temporary.is_some()
+            || self.switch_prompt.is_some()
+            || self.version_label.is_some()
+            || self.versions.is_some()
+        {
             return true;
         }
         if self.diffs.active.is_none() {
@@ -1294,7 +1317,7 @@ impl Texterm {
             self.reveal_cursor = true;
             return Continue(consumed);
         }
-        if inserting && self.move_on_screen(event) {
+        if self.move_on_screen(event) {
             return Continue(true);
         }
         let handler: &mut dyn KeyHandler = if vim {
@@ -1370,6 +1393,7 @@ impl Texterm {
                     }
                 }
                 match outcome {
+                    Outcome::VisualRows(offset) => self.vim_rows(offset),
                     Outcome::Action(action) => self.action(action, ctx),
                     Outcome::Copy(text) => ctx.copy_text(text),
                     Outcome::UnknownCommand(command) => {
@@ -1420,7 +1444,7 @@ impl Texterm {
             }
             self.build_summary = build.steps.summary(build.started.elapsed().as_secs_f64());
             // Who receives protects the cleaning. A newer save still owns its deadline.
-            self.build_status = Some("■ cancel".into());
+            self.build_status = Some(format!("■ {}", tr("cancel")));
             self.compiler_issues.clear();
             ctx.request_repaint();
             return;

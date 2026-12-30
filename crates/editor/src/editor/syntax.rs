@@ -141,6 +141,16 @@ pub fn marks(format: Format, style: Style, is_math: bool) -> Option<(&'static st
     })
 }
 
+pub(super) fn escaped(text: &str, byte: usize) -> bool {
+    text.as_bytes()[..byte]
+        .iter()
+        .rev()
+        .take_while(|&&value| value == b'\\')
+        .count()
+        % 2
+        != 0
+}
+
 /// The pair of equal marks (`**`, `_`) around a stretch of the paragraph, in characters:
 /// with the marks and without them.
 pub fn between(

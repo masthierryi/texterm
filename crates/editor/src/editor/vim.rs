@@ -155,6 +155,14 @@ impl VimKeyHandler {
         self.named = None;
     }
 
+    pub fn start_navigation(&mut self, buffer: &mut DocumentBuffer, shift: bool) {
+        self.clear_pending();
+        buffer.snippet_session = Default::default();
+        if shift && self.mode == VimMode::Normal {
+            self.mode = VimMode::Visual;
+        }
+    }
+
     fn save_register(&mut self, yank: bool) {
         if let Some(name) = self.named {
             self.registers
@@ -683,11 +691,7 @@ impl VimKeyHandler {
                 Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
             );
             if boundary || arrow || matches!(key, Key::PageUp | Key::PageDown) {
-                self.clear_pending();
-                buffer.snippet_session = Default::default();
-                if moving && modifiers.shift && boundary {
-                    self.mode = VimMode::Visual;
-                }
+                self.start_navigation(buffer, modifiers.shift && boundary);
             }
             if moving && boundary {
                 move_boundary(
@@ -775,6 +779,11 @@ impl VimKeyHandler {
             (VimMode::Command, Some(s)) => self.command.push_str(s),
             (_, Some(s)) => {
                 for c in s.chars() {
+                    if self.pending == "g" && matches!(c, 'j' | 'k') {
+                        let count = self.count.max(1) as isize;
+                        self.clear_pending();
+                        return Outcome::VisualRows(if c == 'j' { count } else { -count });
+                    }
                     self.command_character(c, buffer, config);
                 }
                 return self.yank.take().map_or(Outcome::Handled, Outcome::Copy);

@@ -86,24 +86,30 @@ pub fn grain_around(
     ];
     egui::Shape::Vec(parts.into_iter().map(|r| grain(ctx, r, c)).collect())
 }
-pub fn preload(ctx: &egui::Context) {
+fn grain_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::new("backdrop_grain");
-    if ctx
-        .data(|d| d.get_temp::<egui::TextureHandle>(id))
-        .is_none()
-    {
+    let cached = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    cached.unwrap_or_else(|| {
         let texture = ctx.load_texture(
             "backdrop_grain",
             grain_image(),
             egui::TextureOptions::NEAREST_REPEAT,
         );
-        ctx.data_mut(|d| d.insert_temp(id, texture));
-    }
+        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+        texture
+    })
 }
 #[test]
-fn grain_ready_before_first_frame() {
+fn rendering_grain_is_available_without_main_viewport_preload() {
     let ctx = egui::Context::default();
-    preload(&ctx);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(100.));
+    let config = Config { backdrop_noise: 0.6, window_opacity: 0.5, ..Default::default() };
+    assert!(matches!(grain(&ctx, rect, &config), egui::Shape::Mesh(_)));
+}
+
+#[test]
+fn grain_texture_is_reused() {
+    let ctx = egui::Context::default();
     let c = Config {
         backdrop_noise: 0.5,
         ..Default::default()
@@ -114,7 +120,6 @@ fn grain_ready_before_first_frame() {
         _ => panic!(),
     };
     let first = texture();
-    preload(&ctx);
     assert_eq!(first, texture());
 }
 fn transparency_backend(acrylic_available: bool) -> WindowBackdrop {
@@ -163,11 +168,7 @@ pub fn grain(ctx: &egui::Context, rect: egui::Rect, c: &Config) -> egui::Shape {
     if c.backdrop_noise <= 0. || !rect.is_positive() {
         return egui::Shape::Noop;
     }
-    let Some(texture) =
-        ctx.data(|d| d.get_temp::<egui::TextureHandle>(egui::Id::new("backdrop_grain")))
-    else {
-        return egui::Shape::Noop;
-    };
+    let texture = grain_texture(ctx);
     let ppp = ctx.pixels_per_point();
     let uv = egui::Rect::from_min_size(
         (rect.min.to_vec2() * ppp / GRAIN as f32).to_pos2(),
@@ -284,7 +285,7 @@ fn client_composition(c: &Config, system_materials: bool) -> (i32, bool) {
         WindowBackdrop::Mica | WindowBackdrop::Acrylic => {
             (if system_materials { -1 } else { 0 }, false)
         }
-        WindowBackdrop::PlainAlpha | WindowBackdrop::Solid => (0, c.needs_alpha()),
+        WindowBackdrop::PlainAlpha | WindowBackdrop::Solid => (0, c.transparent_surface()),
     }
 }
 

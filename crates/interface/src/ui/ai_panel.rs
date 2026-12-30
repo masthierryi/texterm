@@ -430,13 +430,9 @@ impl Panel {
         let mut create = false;
         let style = styles::active(c);
         ui.spacing_mut().item_spacing.x = style.status_gap();
-        let height = if style.terminal_labels() {
-            widgets::row_height(ui)
-        } else {
-            style.tab_height(c)
-        };
+        let height = style.tab_height(c);
         let mut clear = false;
-        widgets::tab_bar(ui, palette, |ui| {
+        ui.horizontal(|ui| {
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             let size = egui::vec2(ui.available_width(), height);
             ui.allocate_ui_with_layout(size, layout, |ui| {
@@ -445,55 +441,49 @@ impl Panel {
                 let more = head_button(ui, c, "more", "More", false);
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp("chat_more".into(), more.id));
-                widgets::dropdown(&more).show(|ui| {
-                    widgets::dropdown_spacing(ui);
-                    let state = Some(Some(c.ghost_text_enabled));
-                    let names = [tr("Inline completion"), &s.ai_refresh, &s.ai_clear];
-                    ui.set_min_width(widgets::rows_width(ui, names));
-                    if widgets::row(ui, names[0], "", state).clicked() {
-                        self.toggle_inline = true;
-                        ui.close();
-                    }
-                    if widgets::row(ui, names[1], "", None).clicked() {
-                        self.models.refresh(ui.ctx(), c);
-                        ui.close();
-                    }
-                    if widgets::row(ui, names[2], "", None).clicked() {
-                        clear = true;
-                        ui.close();
-                    }
-                });
+                widgets::dropdown(&more)
+                    .align(egui::RectAlign::BOTTOM_END)
+                    .show(|ui| {
+                        widgets::dropdown_spacing(ui);
+                        let state = Some(Some(c.ghost_text_enabled));
+                        let names = [tr("Inline completion"), &s.ai_refresh, &s.ai_clear];
+                        ui.set_width(widgets::rows_width(ui, names));
+                        if widgets::row(ui, names[0], "", state).clicked() {
+                            self.toggle_inline = true;
+                            ui.close();
+                        }
+                        if widgets::row(ui, names[1], "", None).clicked() {
+                            self.models.refresh(ui.ctx(), c);
+                            ui.close();
+                        }
+                        if widgets::row(ui, names[2], "", None).clicked() {
+                            clear = true;
+                            ui.close();
+                        }
+                    });
                 create = head_button(ui, c, "plus", &s.ai_new, false).clicked();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ScrollArea::horizontal()
-                        .id_salt("chat_tabs")
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for (i, tab) in self.tabs.iter().enumerate() {
-                                let title = message(&s.ai_chat, "id", &tab.id.to_string());
-                                let is_open = i == self.active;
-                                let response = widgets::tab_with_layout(
-                                    ui,
-                                    palette,
-                                    &title,
-                                    is_open,
-                                    |ui, button| ui.add(button.min_size(egui::vec2(0., height))),
-                                );
-                                if response.clicked() {
-                                    self.active = i;
-                                    self.focus = true;
-                                }
-                                if is_open && self.focus {
-                                    response.scroll_to_me(None);
-                                }
-                                // Only the open conversation closes: one target at a
-                                // time.
-                                if is_open && head_button(ui, c, "close", &s.close, false).clicked()
-                                {
-                                    close = Some(i);
-                                }
-                            }
-                        });
+                    use super::tabs::{self, Action};
+                    let tabs: Vec<_> = self
+                        .tabs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, tab)| tabs::Tab {
+                            index,
+                            path: None,
+                            dirty: false,
+                            closable: index == self.active,
+                            caption: Some(message(&s.ai_chat, "id", &tab.id.to_string())),
+                        })
+                        .collect();
+                    match tabs::strip(ui, "chat_tabs", &tabs, None, self.active, c, s) {
+                        Some(Action::Select(i)) => {
+                            self.active = i;
+                            self.focus = true;
+                        }
+                        Some(Action::Close(i)) => close = Some(i),
+                        None => {}
+                    }
                 });
             });
         });

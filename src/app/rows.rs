@@ -1,66 +1,100 @@
-//! Up, down, Home and End inside a line that wraps on the screen.
-//!
-//! The idea: the key walks through what is seen, not through the lines of the file; the
-//! measured text of the previous frame says what is above and below. In: the key and the
-//! drawing. Out: the cursor.
+//! Move and paint the caret on the visual rows of the last measured editor window.
+//! A source offset at a soft break has two screen positions. Keep the side chosen by
+//! the key or pointer, and the original x coordinate during vertical motion.
 use super::*;
 use crate::editor::folding::Projection;
 use std::sync::Arc;
 
-/// The text as it was drawn the last time.
 pub(super) struct Rows {
     pub text: ropey::Rope,
     pub galley: Arc<egui::Galley>,
     pub view: Projection,
+    pub cursor: Cursor,
 }
 
-/// Where the key leads, or `None` when the line does not wrap there and the common
-/// movement by lines is valid. `goal` keeps the column of the first.
-pub(super) fn move_by_row(
-    rows: &Rows,
-    key: Key,
-    cursor: usize,
-    goal: &mut Option<f32>,
-) -> Option<usize> {
-    if !rows.view.contains(cursor) {
-        return None;
+#[derive(Clone, Copy, Default)]
+pub(super) struct Cursor {
+    source: usize,
+    trailing: bool,
+    goal: Option<f32>,
+}
+
+impl Cursor {
+    pub fn hit(source: usize, cursor: CCursor) -> Self {
+        Self {
+            source,
+            trailing: !cursor.prefer_next_row,
+            goal: None,
+        }
     }
-    let galley = &rows.galley;
-    let here = CCursor::new(rows.view.visible(cursor));
-    let place = galley.layout_from_cursor(here);
-    let continues = |row: usize| galley.rows.get(row).is_some_and(|r| !r.ends_with_newline);
-    let starts_inside = place.row > 0 && continues(place.row - 1);
-    let ends_inside = continues(place.row) && place.row + 1 < galley.rows.len();
-    let target = match key {
-        Key::ArrowUp | Key::ArrowDown => {
-            let is_up = key == Key::ArrowUp;
-            if !(if is_up { starts_inside } else { ends_inside }) {
-                return None;
+
+    pub fn visible(self, view: &Projection, source: usize) -> CCursor {
+        CCursor {
+            prefer_next_row: source != self.source || !self.trailing,
+            ..CCursor::new(view.visible(source))
+        }
+    }
+}
+
+impl Rows {
+    pub fn cursor_for(&self, buffer: &DocumentBuffer) -> Cursor {
+        if self.cursor.source == buffer.cursor && buffer.same_revision(&self.text) {
+            self.cursor
+        } else {
+            Cursor::default()
+        }
+    }
+
+    fn step(&mut self, buffer: &mut DocumentBuffer, key: Key, extend: bool) -> bool {
+        if matches!(key, Key::Home | Key::End | Key::ArrowLeft | Key::ArrowRight) {
+            // Even Home on an empty line starts a new column, at the same offset.
+            self.cursor.goal = None;
+        }
+        if !buffer.same_revision(&self.text) || self.view.hidden(buffer.cursor) {
+            return false;
+        }
+        let cursor = self.cursor_for(buffer);
+        let here = cursor.visible(&self.view, buffer.cursor);
+        let galley = &self.galley;
+        let (target, goal) = match key {
+            Key::ArrowUp => galley.cursor_up_one_row(&here, cursor.goal),
+            Key::ArrowDown => galley.cursor_down_one_row(&here, cursor.goal),
+            Key::Home | Key::End => {
+                let row = galley.layout_from_cursor(here).row;
+                let starts_inside = row > 0 && !galley.rows[row - 1].ends_with_newline;
+                let ends_inside =
+                    row + 1 < galley.rows.len() && !galley.rows[row].ends_with_newline;
+                if !starts_inside && !ends_inside {
+                    // Keep smart Home on an unwrapped, indented line.
+                    return false;
+                }
+                let edge = if key == Key::Home {
+                    galley.cursor_begin_of_row(&here)
+                } else {
+                    galley.cursor_end_of_row(&here)
+                };
+                (edge, None)
             }
-            let row = &galley.rows[if is_up { place.row - 1 } else { place.row + 1 }];
-            let x = *goal.get_or_insert_with(|| galley.pos_from_cursor(here).left());
-            galley.cursor_from_pos(vec2(x, row.rect().center().y))
+            _ => return false,
+        };
+        // egui returns no horizontal goal at the edge of the measured window.
+        if goal.is_none() && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+            return false;
         }
-        Key::Home if starts_inside && usize::from(place.column) > 0 => {
-            galley.cursor_begin_of_row(&here)
+        let source = self.view.source(usize::from(target.index));
+        if self.view.hidden(source) {
+            return false;
         }
-        Key::End if ends_inside => {
-            // The end of a wrapped line is also the beginning of the next.
-            let end = galley.cursor_end_of_row(&here);
-            let last = CCursor::new(usize::from(end.index).saturating_sub(1));
-            if usize::from(last.index) <= usize::from(here.index) {
-                return None;
-            }
-            last
-        }
-        _ => return None,
-    };
-    let target = rows.view.source(usize::from(target.index));
-    (target != cursor).then_some(target)
+        buffer.move_to(source, extend);
+        self.cursor = Cursor {
+            goal,
+            ..Cursor::hit(buffer.cursor, target)
+        };
+        true
+    }
 }
 
 impl Texterm {
-    /// Takes care of the key when the cursor is on a wrapped line.
     pub(super) fn move_on_screen(&mut self, event: &Event) -> bool {
         let Event::Key {
             key,
@@ -71,7 +105,12 @@ impl Texterm {
         else {
             return false;
         };
-        if matches!(key, Key::PageUp | Key::PageDown) && !modifiers.command && !modifiers.alt {
+        let vim = self.config.editor_mode == "vim";
+        if matches!(key, Key::PageUp | Key::PageDown)
+            && !modifiers.command
+            && !modifiers.alt
+            && (!vim || self.vim.mode == VimMode::Insert)
+        {
             // Two lines stay on the screen, so as not to lose the place.
             let shown = self.editor_rect.height() / self.layout_cache.base_height().max(1.);
             let lines = (shown as isize).saturating_sub(2).max(1);
@@ -81,71 +120,45 @@ impl Texterm {
             self.reveal_cursor = true;
             return true;
         }
-        if !matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End) {
-            self.row_goal = None;
+        if modifiers.ctrl
+            || modifiers.alt
+            || modifiers.command
+            || vim && self.vim.mode == VimMode::Command
+        {
             return false;
         }
-        if modifiers.ctrl || modifiers.alt || modifiers.command || !self.config.word_wrap {
-            return false;
-        }
+        let extend = modifiers.shift || vim && self.vim.mode == VimMode::Visual;
         let buffer = &mut self.buffers[self.active];
-        let Some(rows) = self
-            .rows
-            .as_ref()
-            .filter(|r| r.text.is_instance(buffer.rope()))
-        else {
+        let Some(rows) = &mut self.rows else {
             return false;
         };
-        let target = move_by_row(rows, *key, buffer.cursor, &mut self.row_goal);
-        if matches!(key, Key::Home | Key::End) {
-            self.row_goal = None;
+        if !rows.step(buffer, *key, extend) {
+            return false;
         }
-        let Some(target) = target else {
-            return false;
-        };
-        buffer.move_to(target.min(buffer.len()), modifiers.shift);
+        if vim {
+            self.vim.start_navigation(buffer, modifiers.shift);
+        }
         self.reveal_cursor = true;
         true
     }
-}
 
-#[test]
-fn a_wrapped_line_is_walked_row_by_row() {
-    let ctx = Context::default();
-    let text = "ação palavra outra 😀 palavra\nfim";
-    let mut found = Vec::new();
-    ctx.run_ui(Default::default(), |ui| {
-        if !found.is_empty() {
-            return;
-        }
-        let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
-        let view = Projection::new(&mut buffer);
-        let font = FontId::monospace(12.);
-        let width = ui.fonts_mut(|f| f.glyph_width(&font, 'a')) * 14.;
-        let galley = ui
-            .painter()
-            .layout(text.into(), font, egui::Color32::WHITE, width);
-        let rows = Rows {
-            text: buffer.rope().clone(),
-            galley,
-            view,
+    /// Vim's gj and gk use the same rows as the arrows. Without wrapping, or
+    /// outside the measured window, the remaining steps are ordinary lines.
+    pub(super) fn vim_rows(&mut self, mut offset: isize) {
+        let key = if offset < 0 {
+            Key::ArrowUp
+        } else {
+            Key::ArrowDown
         };
-        let mut goal = None;
-        let down = move_by_row(&rows, Key::ArrowDown, 2, &mut goal).unwrap();
-        let up = move_by_row(&rows, Key::ArrowUp, down, &mut goal).unwrap();
-        let last = text
-            .find("\nfim")
-            .map(|b| text[..b].chars().count())
-            .unwrap();
-        found = vec![
-            down > 2 && up == 2,
-            move_by_row(&rows, Key::ArrowDown, last, &mut None).is_none(),
-            move_by_row(&rows, Key::ArrowUp, 1, &mut None).is_none(),
-            move_by_row(&rows, Key::Home, 1, &mut None).is_none(),
-            move_by_row(&rows, Key::End, 1, &mut None).is_some_and(|end| end > 1 && end < last),
-        ];
-    })
-    .textures_delta
-    .clear();
-    assert_eq!(found, [true; 5]);
+        let buffer = &mut self.buffers[self.active];
+        let extend = self.vim.mode == VimMode::Visual;
+        if let Some(rows) = &mut self.rows {
+            while offset != 0 && rows.step(buffer, key, extend) {
+                offset -= offset.signum();
+            }
+        }
+        if offset != 0 {
+            buffer.vertical(offset, extend);
+        }
+    }
 }

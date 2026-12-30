@@ -17,6 +17,8 @@ mod multiple;
 mod proposals;
 mod speed;
 mod vim;
+mod workspace;
+mod wrap;
 
 /// Runs a test in a process of its own, for what touches things of the whole program and
 /// would disturb the tests running beside it.
@@ -36,7 +38,7 @@ fn apart(test: &str) {
 fn plain() -> Config {
     Config {
         ui_style: "tui".into(),
-        menu_bar_mode: "hover".into(),
+        tui_menu_bar_mode: "hover".into(),
         scrollbar_mode: "hidden".into(),
         padding: 10.,
         corner_radius: 4,
@@ -1281,6 +1283,23 @@ fn code_keeps_project_search_alongside_the_menu_and_the_file_below_it() {
 }
 
 #[test]
+fn compact_document_toolbar_keeps_modes_and_build() {
+    for id in ["orchard", "studio", "doll"] {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: id.into(),
+            ..Default::default()
+        });
+        app.buffers[0] =
+            DocumentBuffer::new(Some("paper.tex".into()), BufferKind::Document, "text");
+        let text = draw(&ctx, &mut app, vec2(680., 540.), vec![]);
+        assert!(
+            text.contains("Source") && text.contains("Fast") && text.contains("Compile"),
+            "{id} {text}"
+        );
+    }
+}
+
+#[test]
 fn live_style_switch_preserves_visible_text() {
     let ctx = Context::default();
     let config = Config {
@@ -1306,6 +1325,10 @@ fn live_style_switch_preserves_visible_text() {
         "modern_gui",
         "tui",
         "code",
+        "orchard",
+        "studio",
+        "blocks",
+        "doll",
         "modern_gui",
         "tui",
         "modern_gui",
@@ -1972,10 +1995,7 @@ fn resize_coalesces_moves_and_commits_the_release_position() {
             commands.contains(&ViewportCommand::InnerSize(rect.size() + pos.to_vec2())),
             expected
         );
-        assert_eq!(
-            commands.contains(&ViewportCommand::OuterPosition(Pos2::ZERO)),
-            expected
-        );
+        assert!(!commands.contains(&ViewportCommand::OuterPosition(Pos2::ZERO)));
         output.textures_delta.clear();
     }
     let target = drag.geometry.update(&ctx, pos2(19., 19.));
@@ -4638,6 +4658,33 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
 }
 
 #[test]
+fn rendering_formula_and_symbol_meshes_have_multisampling() {
+    let mut cache = crate::preview::math::MathCache::default();
+    for (src, display) in [(r"\frac{a}{b}", false), ("∑", true)] {
+        let formula = cache.get(src, display, 18., egui::Color32::WHITE, 1.).unwrap();
+        assert!(formula.shapes.iter().any(|s| matches!(s, egui::Shape::Mesh(_))));
+    }
+    assert_eq!(crate::window_options().multisampling, 4);
+}
+
+#[test]
+fn rendering_alt_bindings_can_be_disabled() {
+    let ctx = Context::default();
+    let config = Config::parse("alt_mouse_window = false").unwrap();
+    let mut app = Texterm::new(&eframe::CreationContext::_new_kittest(ctx.clone()), config, Strings::default(), None, false);
+    let mut input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+        events: [PointerButton::Primary, PointerButton::Secondary].map(|button| Event::PointerButton {
+            pos: pos2(400.,300.), button, pressed: true, modifiers: Modifiers::ALT,
+        }).into(),
+        ..Default::default()
+    };
+    app.raw_input_hook(&ctx, &mut input);
+    assert_eq!(input.events.len(), 2);
+    assert!(app.native_gesture.is_none() && app.secondary_resize.is_none());
+}
+
+#[test]
 fn native_viewport_uses_default_transparent_window_setup() {
     let options = crate::window_options();
     assert_eq!(options.viewport.transparent, Some(true));
@@ -4681,6 +4728,11 @@ fn clear_color_is_transparent_when_translucent_or_backdrop_active() {
     }
     assert_eq!(app.clear_color(&visuals)[3], 1.0);
 
+    app.config.pdf_window = true;
+    app.config.pdf_match_interface_opacity = false;
+    app.config.pdf_opacity = 0.5;
+    assert_eq!(app.clear_color(&visuals)[3], 0.);
+    app.config.pdf_opacity = 1.;
     app.config.window_opacity = 0.7;
     assert_eq!(app.clear_color(&visuals), [0.0, 0.0, 0.0, 0.0]);
 
@@ -5282,4 +5334,41 @@ fn a_drawing_comes_back_from_another_program() {
     let mine = app.active().rope().to_string();
     assert_eq!(follow(&mut app, &saved.replace("(1,1)", "(2,2)")), mine);
     assert!(app.notices.unwrap().contains("did not enter") && app.drawing.is_none());
+}
+
+#[test]
+fn syntax_and_indent_in_every_style() {
+    for style in [
+        "modern_gui",
+        "tui",
+        "blocks",
+        "code",
+        "orchard",
+        "studio",
+        "doll",
+    ] {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.into(),
+            inline_preview: false,
+            ..plain()
+        });
+        app.buffers[0] = DocumentBuffer::new(
+            Some("test.tex".into()),
+            BufferKind::Document,
+            r"\url{a%20b} \textbf{ok}",
+        );
+        let size = vec2(1920., 1080.);
+        let shown = draw(&ctx, &mut app, size, vec![]);
+        assert!(shown.contains("textbf"), "{style}");
+        assert!(Action::SmartIndent.fits(app.format()));
+        app.buffers[0] =
+            DocumentBuffer::new(Some("test.typ".into()), BufferKind::Document, "$dxd$");
+        app.buffers[0].cursor = 3;
+        app.buffers[0].selection = Some(2);
+        app.action(Action::Bold, &ctx);
+        let shown = draw(&ctx, &mut app, size, vec![]);
+        assert!(shown.contains("d bold(x)d"), "{style}");
+        assert!(!Action::SmartIndent.fits(app.format()));
+        assert!(Action::SmartIndent.misfit(app.format()).contains(".bib"));
+    }
 }

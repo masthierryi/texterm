@@ -818,6 +818,7 @@ interface_texts! {
     next_match = "Next";
     replace_all = "Replace all";
     unclosed = "Unclosed {token}";
+    url_percent = "Inside a macro argument, write \\% in the address to avoid starting a comment.";
     orphan = "Unexpected {token}";
     mismatch = "Expected {expected}, found {token}";
     add = "Add";

@@ -85,6 +85,7 @@ pub fn settings_visuals(v: &mut egui::Visuals) {
     v.dark_mode = false;
     v.weak_text_color = Some(C::from_gray(66));
     v.extreme_bg_color = C::from_gray(220);
+    v.faint_bg_color = SILVER;
     v.text_cursor.stroke.color = INK;
     v.hyperlink_color = C::from_rgb(28, 71, 125);
     v.selection.stroke.color = INK;
@@ -100,6 +101,26 @@ pub fn settings_visuals(v: &mut egui::Visuals) {
         w.weak_bg_fill = C::from_gray(217);
         w.fg_stroke.color = INK;
         w.bg_stroke.color = IRON;
+    }
+}
+
+#[test]
+fn rendering_translucent_tool_panes_keep_the_wall() {
+    let ctx = Context::default();
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(240., 400.));
+    let wall = Blocks.pane_fill(&ctx, rect, 0.into(), C::from_black_alpha(96), true);
+    let Shape::Vec(layers) = wall else { panic!("missing wall") };
+    let Shape::Vec(tiles) = &layers[0] else { panic!("missing tiles") };
+    assert!(matches!(&tiles[0], Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color.a() > 0 && v.color.a() <= 96)));
+}
+
+#[test]
+fn layout_regression_settings_contrast() {
+    let mut v = egui::Visuals::dark();
+    settings_visuals(&mut v);
+    assert!(v.faint_bg_color.intensity() - v.text_color().intensity() > 0.45);
+    for color in [v.weak_text_color(), v.hyperlink_color] {
+        assert!(C::from_gray(177).intensity() - color.intensity() > 0.38);
     }
 }
 

@@ -148,7 +148,7 @@ impl Texterm {
             if matches!(action, Pending::Join) {
                 self.collaboration.cancel_join();
             }
-            self.switch_file = None;
+            self.tools.new_project = None;
         }
     }
 

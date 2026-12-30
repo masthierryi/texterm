@@ -117,6 +117,7 @@ const NOTES: [(&str, &str); 7] = [
 #[rustfmt::skip]
 const KEYS: &[Key] = &[
     app("file", "new_file", "Ctrl+N", "", Action::New),
+    app("file","temp_file","","",Action::TempFile),
     app("file", "open_file", "Ctrl+O", "", Action::Open),
     app("file", "open_folder", "Ctrl+Alt+O", "the whole project", Action::Folder),
     app("file", "quick_open", "Ctrl+P", "finds files, titles, labels and commands by typing", Action::Quick),

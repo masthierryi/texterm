@@ -80,25 +80,7 @@ fn pdfium() -> Result<&'static Pdfium, String> {
         .map_err(Clone::clone)
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Fit {
-    Width,
-    #[default]
-    Page,
-    Manual,
-}
-
-#[derive(Default, Clone, Copy)]
-struct Position {
-    page: usize,
-    ratio: f32,
-    pan: f32,
-    zoom: f32,
-    fit: Fit,
-    /// Scrolled by hand or by a jump. Until then the page stays in the middle of the
-    /// panel, also while the panel changes size.
-    free: bool,
-}
+use crate::workspace::{Fit, Position};
 
 use crate::compiler::{alignment::PrintedWord, synctex::Destination};
 use crate::files::watch::FileWatch;
@@ -142,7 +124,7 @@ pub struct PdfView {
     sizes: Vec<Vec2>,
     offsets: Vec<f32>,
     page_extent: Vec2,
-    position: Position,
+    pub position: Position,
     textures: HashMap<usize, (i32, egui::TextureHandle)>,
     // Keeps the last painted frame, without depending on what leaves the cache or is read
     // again.
@@ -482,6 +464,36 @@ fn status_notice<'a>(
             }
         })
     }
+}
+
+#[test]
+fn layout_regression_stale_in_bar() {
+    let ctx = egui::Context::default();
+    let c = Config {
+        ui_style: "studio".into(),
+        pdf_bar: "bottom".into(),
+        ..Default::default()
+    };
+    crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Proportional);
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
+    let mut pdf = PdfView {
+        sync_message: Some("stale".into()),
+        ..Default::default()
+    };
+    let mut edge = 0.;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(480., 320.))),
+            ..Default::default()
+        },
+        |ui| {
+            edge = ui.available_rect_before_wrap().bottom()
+                - crate::ui::styles::active(&c).tab_height(&c);
+            pdf.show(ui, None, None, 24., &c, &Strings::default(), &keys, false);
+        },
+    );
+    out.textures_delta.clear();
+    assert!(out.shapes.iter().any(|item| matches!(&item.shape,egui::Shape::Text(t) if t.galley.text()=="stale" && t.pos.y>=edge)));
 }
 
 #[test]
@@ -1542,8 +1554,9 @@ impl PdfView {
         .map(str::to_owned);
         let mut asked = None;
         if has_header {
-            asked = self.header(ui, header, c, s, &label, below_tabs, &response);
-            if let Some(notice) = &notice {
+            let stale = notice.as_deref() == Some(tr("stale"));
+            asked = self.header(ui, header, c, s, &label, below_tabs, &response, stale);
+            if !stale && let Some(notice) = &notice {
                 floating_notice(ui, &painter, area, notice);
             }
         }
@@ -1637,6 +1650,7 @@ impl PdfView {
         label: &str,
         below_tabs: bool,
         viewer: &egui::Response,
+        stale: bool,
     ) -> Option<ViewerEvent> {
         use crate::ui::shell::title_button;
         let theme = crate::theme::palette(c);
@@ -1674,12 +1688,23 @@ impl PdfView {
         let mut inside = rect.shrink2(vec2(8., 0.));
         // With the main bar hidden, the buttons of the window are on this corner.
         inside.max.x -= crate::ui::window_controls::overlap(ui.ctx(), rect, c);
+        if stale {
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let text = painter.text(
+                inside.left_center(),
+                egui::Align2::LEFT_CENTER,
+                tr("stale"),
+                font,
+                theme.fg,
+            );
+            inside.min.x = (text.right() + 8.).min(inside.right());
+        }
         let mut row = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inside)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        row.set_clip_rect(rect.intersect(ui.clip_rect()));
+        row.set_clip_rect(inside.intersect(ui.clip_rect()));
         row.spacing_mut().item_spacing.x = 2.;
         let mut button = |ui: &mut Ui, icon, tip: &str, lit, event| {
             if title_button(ui, c, icon, tip, lit).clicked() {
@@ -2123,6 +2148,25 @@ fn images_share_zoom_pan_and_missing_file_recovery() {
         view.next_check = None;
         draw(&mut view, &config, false);
         assert_eq!(view.sizes, [vec2(30., 60.)]);
+    }
+}
+
+#[test]
+fn rendering_high_zoom_refines_visible_pages_with_a_pixel_budget() {
+    let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 600.));
+    for size in [vec2(600., 800.), vec2(800., 600.), Vec2::splat(800.)] {
+        let mut view = PdfView { sizes: vec![size; 6], ..Default::default() };
+        view.position.fit = Fit::Manual;
+        view.position.zoom = 10.;
+        let requests = view.requests(&[(2, area)], area, false, 1.5, MAX_EDGE);
+        assert!(requests[0].width > 4096);
+        let pixels = |r: &RasterRequest| {
+            let h = (r.width as f32 * size.y / size.x).ceil() as usize;
+            assert!(h <= 8192 && r.width <= 8192);
+            h * r.width as usize
+        };
+        assert!(pixels(&requests[0]) <= 24 * 1024 * 1024);
+        assert!(requests.iter().map(pixels).sum::<usize>() <= 42 * 1024 * 1024);
     }
 }
 

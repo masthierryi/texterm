@@ -34,8 +34,6 @@ impl UiStyle for Tui {
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),
             ("padding_border", Value::Boolean(false)),
-            ("tab_sizing", Value::String("fit_text".into())),
-            ("tab_width_ch", Value::Integer(18)),
             // Fixed: a terminal has no round corners, window buttons in sight nor
             // elevation.
             ("corner_radius", Value::Integer(0)),

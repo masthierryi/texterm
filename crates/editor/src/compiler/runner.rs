@@ -12,6 +12,7 @@ use super::diagnostics;
 use crate::editor::linter::Diagnostic;
 use crate::files::{folders::project_hash, sha256_hex};
 use crate::format::Format;
+use crate::i18n::{tr, tr_message};
 use crate::{
     config::Config,
     modules::Module,
@@ -687,7 +688,10 @@ fn execute(
     let (mut child, _job) = spawned.map_err(|err| {
         io::Error::new(
             err.kind(),
-            format!("Cannot run {}. {err}", cmd.get_program().to_string_lossy()),
+            tr_message(&format!(
+                "Cannot run {}. {err}",
+                cmd.get_program().to_string_lossy()
+            )),
         )
     })?;
     let stdout = child.stdout.take().unwrap();
@@ -1023,16 +1027,17 @@ fn publish(
     let publication = pending.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            "The compiler left an incomplete PDF",
+            tr("The compiler left an incomplete PDF"),
         )
     })?;
     if publication.has_no_map && Format::of(&cache.source) == Format::Latex {
         emit(Progress::Line(
-            "[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone.".into(),
+            tr("[texterm] The SyncTeX map is incomplete. Jumps use the text of the PDF alone.")
+                .into(),
         ));
     }
     if let Some(warning) = publication.commit()? {
-        emit(Progress::Line(warning));
+        emit(Progress::Line(tr_message(&warning)));
     }
     state.finished = true;
     Ok(())
@@ -1100,7 +1105,7 @@ fn build(
                     })
             })
         {
-            return Err(io::Error::other("Unsafe host build settings"));
+            return Err(io::Error::other(tr("Unsafe host build settings")));
         }
     }
     job.tools = Tools::resolve(config, steps, control)?;
@@ -1114,9 +1119,9 @@ fn build(
     control.0.lock().unwrap().finished = true;
     if control.cancelled() {
         if let Err(error) = sidecar.cancel() {
-            emit(Progress::Line(format!(
+            emit(Progress::Line(tr_message(&format!(
                 "Warning: cancelled build cleanup: {error}"
-            )));
+            ))));
         }
         return Err(io::ErrorKind::Interrupted.into());
     }
@@ -1187,19 +1192,19 @@ fn run_steps(
             // The document decides. A recipe made for another still works.
             let Some(needed) = bibliography::backend(&output)? else {
                 emit(Progress::Line(
-                    "This document has no bibliography to process.".into(),
+                    tr("This document has no bibliography to process.").into(),
                 ));
                 emit(Progress::Skipped(
                     i + 1,
                     steps.len(),
-                    format!("{} (no bibliography)", step.program),
+                    format!("{} ({})", step.program, tr("no bibliography")),
                 ));
                 continue;
             };
             if needed != tool {
-                emit(Progress::Line(format!(
+                emit(Progress::Line(tr_message(&format!(
                     "This document needs {needed}, not {tool}. Running {needed}."
-                )));
+                ))));
                 step = backends.iter().find(|step| step.program == needed).unwrap();
                 tool = needed.into();
             }
@@ -1208,7 +1213,7 @@ fn run_steps(
             emit(Progress::Skipped(
                 i + 1,
                 steps.len(),
-                format!("{} (no index)", step.program),
+                format!("{} ({})", step.program, tr("no index")),
             ));
             continue;
         }
@@ -1224,7 +1229,7 @@ fn run_steps(
                 emit(Progress::Skipped(
                     i + 1,
                     steps.len(),
-                    format!("{} (unchanged inputs)", step.program),
+                    format!("{} ({})", step.program, tr("unchanged inputs")),
                 ));
                 continue;
             }
@@ -1236,7 +1241,7 @@ fn run_steps(
             emit(Progress::Skipped(
                 i + 1,
                 steps.len(),
-                format!("{} (references settled)", step.program),
+                format!("{} ({})", step.program, tr("references settled")),
             ));
             continue;
         }
@@ -1564,7 +1569,7 @@ pub fn start(
             if let Some(_lease) = Lease::acquire(cache.root.as_deref().unwrap_or(&cache.source)) {
                 controlled(&control, &cache, &config, &emit)
             } else {
-                Err(io::Error::other("Compilation already running"))
+                Err(io::Error::other(tr("Compilation already running")))
             };
         control.0.lock().unwrap().finished = true;
         let trigger = if automatic { "auto" } else { "manual" };
@@ -1580,7 +1585,17 @@ pub fn start(
             started.elapsed().as_secs_f64()
         );
         eprintln!("{line}");
-        emit(Progress::Line(line));
+        let report = format!(
+            "{} {}={} {}={} {}={:.3}s",
+            tr_message(&recipe),
+            tr("trigger"),
+            tr(trigger),
+            tr("outcome"),
+            tr(status),
+            tr("elapsed"),
+            started.elapsed().as_secs_f64()
+        );
+        emit(Progress::Line(report));
         emit(Progress::Done(outcome));
     });
     result

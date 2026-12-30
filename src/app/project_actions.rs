@@ -49,26 +49,62 @@ impl Texterm {
     }
 
     pub(super) fn open_folder(&mut self, root: PathBuf, guest: bool) {
+        self.load_folder(root, guest, false);
+    }
+
+    pub(super) fn root_locked(&self) -> bool {
+        self.collaboration.running()
+            || self.collaboration.copy_busy()
+            || self.collaboration.merging()
+            || self.server_starting
+            || self.build.is_some()
+            || !self.saving.is_empty()
+            || self.figure.is_some()
+            || self.pending.is_some()
+            || self.switch_prompt.is_some()
+            || self.after_merge.is_some()
+            || self.after_sync.is_some()
+    }
+
+    fn use_root(&mut self, path: PathBuf) {
+        let Some(root) = self.project.project_root.as_deref() else {
+            return;
+        };
+        if self.root_locked()
+            || !self.project.dirs.contains(&path)
+            || path == root
+            || !path.is_dir()
+            || !path
+                .strip_prefix(root)
+                .is_ok_and(|relative| crate::files::paths::confined_path(root, relative).is_ok())
+            || crate::files::writer_lock::ProjectWriter::server_active(&path).unwrap_or(true)
+        {
+            return;
+        }
+        self.load_folder(path, false, true);
+    }
+
+    fn load_folder(&mut self, root: PathBuf, guest: bool, keep_tabs: bool) {
         let isolated = self.collaboration.is_copy(&root);
         match Project::open(root) {
             Ok(project) => {
-                for i in 0..self.buffers.len() {
-                    if !self.discard_images(i) {
-                        return;
+                self.remember_view();
+                if !keep_tabs {
+                    for i in 0..self.buffers.len() {
+                        if !self.discard_images(i) {
+                            return;
+                        }
                     }
+                    self.buffers = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
                 }
-                if guest || isolated {
-                    if guest {
-                        self.collaboration.activate_guest();
-                    }
-                    self.revision = None;
-                    self.sync_index = None;
-                    self.queued_compile = None;
-                } else {
+                self.queued_compile = None;
+                self.revision = None;
+                self.sync_index = None;
+                if guest {
+                    self.collaboration.activate_guest();
+                } else if !isolated {
                     self.collaboration.stop();
                 }
-                self.buffers = vec![DocumentBuffer::new(None, BufferKind::Document, "")];
-                self.switch(0);
                 self.tree = Default::default();
                 self.viewer = Default::default();
                 self.project.global(&mut self.config);
@@ -100,7 +136,11 @@ impl Texterm {
                 }
                 self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
                 self.compiler_issues.clear();
-                if let Some(main) = self.project.main_tex.clone().or_else(|| {
+                let restored = !guest && !isolated && self.restore_view(keep_tabs);
+                if restored || keep_tabs {
+                    self.switch(if keep_tabs { self.active } else { 0 });
+                    self.reveal_cursor = false;
+                } else if let Some(main) = self.project.main_tex.clone().or_else(|| {
                     self.project
                         .entries
                         .iter()
@@ -109,13 +149,6 @@ impl Texterm {
                 }) {
                     self.open_project_file(main);
                 } else {
-                    let old = std::mem::replace(
-                        &mut self.buffers[0],
-                        DocumentBuffer::new(None, BufferKind::Document, ""),
-                    );
-                    if old.dirty || old.path.is_some() || !old.session_created_images.is_empty() {
-                        self.buffers.push(old)
-                    }
                     self.switch(0);
                 }
             }
@@ -130,6 +163,10 @@ impl Texterm {
     }
 
     pub(super) fn project_request(&mut self, request: Request) {
+        if let Request::Root(path) = request {
+            self.use_root(path);
+            return;
+        }
         if let Request::Many(requests) = request {
             for request in requests {
                 self.project_request(request);
@@ -182,7 +219,7 @@ impl Texterm {
             }
         }
         match request {
-            Request::Many(_) => {}
+            Request::Many(_) | Request::Root(_) => {}
             Request::Initialize => {
                 self.collaboration_settings();
             }

@@ -30,17 +30,29 @@ impl Texterm {
     pub(super) fn drop_files(&mut self, paths: &[PathBuf], position: usize, ctx: &Context) {
         if let [path] = paths
             && !self.is_in_project(path)
-            && (path.is_dir() || crate::project::compiles(path))
+            && path.is_dir()
         {
-            if path.is_dir() {
-                self.tools.new_project = Some(path.clone());
-                self.request(Pending::Folder, ctx);
-            } else {
-                self.switch_file = Some(path.clone());
-                self.request(Pending::Open, ctx);
-            }
+            self.tools.new_project = Some(path.clone());
+            self.request(Pending::Folder, ctx);
             return;
         }
+        // Native drops reach the same editor response over the tree and the text.
+        // Keep the insertion path for figures and internal project links.
+        let (documents, links): (Vec<_>, Vec<_>) = paths.iter().partition(|p| {
+            !self.is_in_project(p)
+                && p.is_file()
+                && !has_extension(p, PICTURES)
+                && !ui::tabs::supported(p)
+        });
+        if !links.is_empty() {
+            self.insert_links(links, position);
+        }
+        for path in documents {
+            self.open_project_file(path.clone());
+        }
+    }
+
+    fn insert_links(&mut self, paths: Vec<&PathBuf>, position: usize) {
         let root = crate::editor::clipboard_image::image_root(self.active(), &self.project);
         let Some(root) = root.filter(|_| self.active().kind == BufferKind::Document) else {
             self.notices = Some(self.strings.need_path.clone());
@@ -51,7 +63,7 @@ impl Texterm {
         // With the images module sleeping, nothing is copied to the project.
         let copies = self.config.has(Module::Images);
         let is_used = |path: &&PathBuf| path.is_file() && (copies || self.is_in_project(path));
-        for path in paths.iter().filter(is_used) {
+        for path in paths.into_iter().filter(is_used) {
             let used = if self.is_in_project(path) || path.starts_with(&root) {
                 Ok(path.clone())
             } else {
@@ -89,7 +101,7 @@ impl Texterm {
         let _ = self.project.refresh();
     }
 
-    fn is_in_project(&self, path: &Path) -> bool {
+    pub(super) fn is_in_project(&self, path: &Path) -> bool {
         self.project
             .project_root
             .as_deref()

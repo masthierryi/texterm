@@ -59,10 +59,12 @@ impl Texterm {
         let right_edge = right_side(ui, &self.config, |ui| {
             self.panel_buttons(ui, width >= 800., width >= 1050., asked);
             ui.add_space(4.);
-            self.compile_button(ui, width < 540., asked);
-            if width > ROOM_FOR_EXTRAS {
-                self.recipe_button(ui, width > ROOM_FOR_RECIPE, asked);
-            }
+            self.compile_button(
+                ui,
+                width < 540.,
+                (width > ROOM_FOR_EXTRAS).then_some(width > ROOM_FOR_RECIPE),
+                asked,
+            );
             if is_document && width > ROOM_FOR_SWITCH {
                 self.mode_switch(ui, asked);
             } else if is_document && self.config.has(Module::Fast) {

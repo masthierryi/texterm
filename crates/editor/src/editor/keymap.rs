@@ -11,7 +11,10 @@ use std::ops::Range;
 #[cfg(test)]
 use super::buffer::BufferKind;
 pub use super::vim::{VimKeyHandler, VimMode};
-use super::{buffer::DocumentBuffer, syntax::Style};
+use super::{
+    buffer::DocumentBuffer,
+    syntax::{Style, escaped},
+};
 use crate::{
     config::{Config, PageView},
     format::Format,
@@ -38,6 +41,7 @@ pub enum Action {
     SetMain,
     ClearMain,
     New,
+    TempFile,
     ReopenClosed,
     Save,
     Open,
@@ -152,6 +156,7 @@ pub const COMMANDS: &[Action] = &[
     Action::NextProblem(false),
     Action::NextProblem(true),
     Action::New,
+    Action::TempFile,
     Action::ReopenClosed,
     Action::Save,
     Action::SaveAs,
@@ -251,6 +256,7 @@ impl Action {
             Self::SetMain => &strings.set_main,
             Self::ClearMain => &strings.clear_main,
             Self::New => "New document",
+            Self::TempFile => "Create temp file",
             Self::ReopenClosed => "Reopen the closed tab",
             Self::Palette => "Command palette",
             Self::Replace => "Replace...",
@@ -421,6 +427,9 @@ impl Action {
     /// Why it is faded.
     pub fn misfit(self, format: Format) -> String {
         use crate::i18n::tr;
+        if self == Self::SmartIndent {
+            return tr("Smart Indent indents LaTeX environments and formats .bib entries.").into();
+        }
         if format == Format::Typst && self == Self::TogglePreview {
             return tr("The Typst PDF serves as the preview. Enable compilation on save.").into();
         }
@@ -467,6 +476,7 @@ pub fn matches_modifiers<'a>(parts: impl Iterator<Item = &'a str>, modifiers: Mo
 pub enum Outcome {
     Ignored,
     Handled,
+    VisualRows(isize),
     Action(Action),
     Copy(String),
     UnknownCommand(String),
@@ -802,14 +812,32 @@ pub fn format(
     if style == Style::Color && is_math && !has_selection {
         return None;
     }
-    let (before, after) = super::syntax::marks(buffer.format(), style, is_math)?;
+    let format = buffer.format();
+    let marks = super::syntax::marks(format, style, is_math)?;
+    // Inside a word Typst reads both emphasis marks literally, and Pandoc
+    // reads underscores literally. Recognize either spelling on a second press.
+    let alternative = match (format, style, is_math) {
+        (Format::Typst, Style::Bold, false) => Some(("#strong[", "]")),
+        (Format::Typst, Style::Italic, false) => Some(("#emph[", "]")),
+        (Format::Markdown, Style::Italic, false) => Some(("*", "*")),
+        _ => None,
+    };
     if action != Action::TextColor
-        && let Some((outer, inner)) = if before == after {
-            super::syntax::between(buffer, &range, before)
-        } else {
-            enclosing(buffer, &range, before, after)
-        }
+        && let Some((mut outer, inner)) =
+            [Some(marks), alternative]
+                .into_iter()
+                .flatten()
+                .find_map(|(before, after)| {
+                    if before == after {
+                        super::syntax::between(buffer, &range, before)
+                    } else {
+                        enclosing(buffer, &range, before, after)
+                    }
+                })
     {
+        if buffer.format_space == Some(outer.start) {
+            outer.start -= 1;
+        }
         let content = buffer.rope().slice(inner.clone()).to_string();
         let translate =
             |position: usize| position.clamp(inner.start, inner.end) - inner.start + outer.start;
@@ -823,7 +851,23 @@ pub fn format(
         return None;
     }
     let content = buffer.rope().slice(range.clone()).to_string();
-    buffer.replace(range.clone(), &format!("{before}{content}{after}"));
+    let letter = |at| {
+        buffer
+            .rope()
+            .get_char(at)
+            .is_some_and(char::is_alphanumeric)
+    };
+    let left = range.start > 0 && letter(range.start - 1);
+    let inside = left && content.starts_with(char::is_alphanumeric)
+        || letter(range.end) && content.ends_with(char::is_alphanumeric);
+    let (before, after) = alternative.filter(|_| inside).unwrap_or(marks);
+    let separate =
+        format == Format::Typst && is_math && left && before.starts_with(char::is_alphabetic);
+    let space = if separate { " " } else { "" };
+    buffer.replace(range.clone(), &format!("{space}{before}{content}{after}"));
+    if separate {
+        buffer.format_space = Some(range.start + 1);
+    }
     if action == Action::TextColor {
         let start = range.start + before.find("red").unwrap();
         let body = range.start + before.chars().count();
@@ -834,7 +878,7 @@ pub fn format(
             vec![body..end - after.chars().count(), end..end],
         ));
     } else {
-        let start = range.start + before.chars().count();
+        let start = range.start + space.len() + before.chars().count();
         buffer.move_to(start, false);
         buffer.move_to(start + content.chars().count(), !content.is_empty());
     }
@@ -935,16 +979,6 @@ fn enclosing(
         }
     }
     None
-}
-
-fn escaped(text: &str, byte: usize) -> bool {
-    text.as_bytes()[..byte]
-        .iter()
-        .rev()
-        .take_while(|&&value| value == b'\\')
-        .count()
-        % 2
-        != 0
 }
 
 #[cfg(test)]
@@ -1464,9 +1498,48 @@ fn bold_and_italic_use_the_marks_of_the_format() {
         ("a.typ", "a ação 🙂", "ação", Bold, "a *ação* 🙂"),
         ("a.typ", "a ação 🙂", "ação", Italic, "a _ação_ 🙂"),
         ("a.typ", "$x é$", "x", Bold, "$bold(x) é$"),
+        ("a.typ", "$dsvsdvsd$", "svsdv", Bold, "$d bold(svsdv)sd$"),
+        ("a.typ", "$çãéx$", "x", Italic, "$çãé italic(x)$"),
+        ("a.typ", "$d x$", "x", Italic, "$d italic(x)$"),
+        ("a.typ", "$x_y$", "y", Bold, "$x_bold(y)$"),
+        ("a.typ", "dxd", "x", Bold, "d#strong[x]d"),
+        ("a.typ", "dxd", "x", Italic, "d#emph[x]d"),
+        ("a.md", "dxd", "x", Italic, "d*x*d"),
+        ("a.md", "dxd", "x", Bold, "d**x**d"),
+        ("a.md", "$dxd$", "x", Italic, r"$d\mathit{x}d$"),
+        ("a.tex", "$dxd$", "x", Bold, r"$d\mathbf{x}d$"),
+        ("a.tex", "dxd", "x", Italic, r"d\textit{x}d"),
         ("a.tex", "a ação 🙂", "ação", Bold, r"a \textbf{ação} 🙂"),
         ("a.txt", "a ação 🙂", "ação", Bold, "a ação 🙂"),
     ] {
         assert_eq!(press(name, text, word, action), expected);
+    }
+}
+
+#[test]
+fn indent_explains_the_supported_files() {
+    assert!(Action::SmartIndent.fits(Format::Latex));
+    for format in [Format::Typst, Format::Markdown, Format::Plain] {
+        assert!(!Action::SmartIndent.fits(format));
+        let tip = Action::SmartIndent.misfit(format);
+        assert!(tip.contains("LaTeX") && tip.contains(".bib"), "{tip}");
+    }
+}
+
+#[test]
+fn color_tabstops_survive_adjacent_text() {
+    for (file, input, expected) in [
+        ("a.typ", "$dxd$", "$d#text(fill: red)[$x$]d$"),
+        ("a.typ", "dxd", "d#text(fill: red)[x]d"),
+        ("a.tex", "$dxd$", r"$d{\color{red}x}d$"),
+        ("a.tex", "dxd", r"d\textcolor{red}{x}d"),
+        ("a.md", "$dxd$", r"$d{\color{red}x}d$"),
+    ] {
+        let mut b = DocumentBuffer::new(Some(file.into()), BufferKind::Document, input);
+        b.cursor = input.find('x').unwrap() + 1;
+        b.selection = Some(b.cursor - 1);
+        format(&mut b, Action::TextColor, &Config::default()).unwrap();
+        assert_eq!(b.rope().to_string(), expected);
+        assert_eq!(b.rope().slice(b.selected()), "red");
     }
 }

@@ -66,6 +66,33 @@ fn draw(
 }
 
 #[test]
+fn chat_tab_has_an_embedded_close_marker() {
+    let c = Config {
+        ui_style: "tui".into(),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
+    let mut panel = Panel::default();
+    panel.new_tab(&c, &Strings::default());
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        ui.set_width(400.);
+        ui.set_max_height(450.);
+        panel.show(
+            ui,
+            &c,
+            &Strings::default(),
+            &Project::default(),
+            &DocumentBuffer::new(None, BufferKind::Document, ""),
+        );
+    });
+    out.textures_delta.clear();
+    assert!(out.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="x" && t.pos.y < 45.)
+    ));
+}
+
+#[test]
 fn inline_pill_changes_real_setting_in_both_styles() {
     for style in &crate::ui::styles::names() {
         let style = style.as_str();

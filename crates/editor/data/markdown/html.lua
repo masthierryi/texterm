@@ -280,13 +280,40 @@ local function clean(element)
   return element
 end
 
-local safe = {
-  Image = function(image)
-    if not is_safe(image.src) then
-      return pandoc.Emph({ pandoc.Str("[" .. BLOCKED .. ": " .. image.src:gsub("^.*[/\\]", "") .. "]") })
+-- Resolve network images once, before Pandoc turns them into temporary
+-- files with opaque names. Report a filename, never a signed query string.
+local function picture(image)
+  local src = image.src
+  local path = src:match("^[^?#]*")
+  local name = path:match("([^/\\]+)$") or "?"
+  if src:lower():match("^data:") then name = "data" end
+  local function omit(reason)
+    local warning = (os.getenv("TEXTERM_WARNING") or "Warning") .. ": " .. reason
+    io.stderr:write("[texterm] ", warning, " (", name:gsub("%c", ""), ")\n")
+    local alt = pandoc.utils.stringify(image.caption)
+    return pandoc.Emph({ pandoc.Str("[" .. reason .. ": " .. (alt ~= "" and alt or name) .. "]") })
+  end
+  if not is_safe(src) then return omit(BLOCKED) end
+  local svg = os.getenv("TEXTERM_SVG") or "SVG omitted: use PNG or PDF for TeX"
+  if IS_TEX and (path:lower():match("%.svgz?$") or src:lower():match("^data:image/svg")) then
+    return omit(svg)
+  end
+  if src:lower():match("^%s*https?://") then
+    local ok, mime, data = pcall(pandoc.mediabag.fetch, src)
+    if not ok or not data or not mime or not mime:match("^image/") then
+      local error = tostring(mime)
+      local code = error:match("HTTP[^%d]*(%d%d%d)") or error:match("statusCode = (%d%d%d)")
+      local reason = os.getenv("TEXTERM_DOWNLOAD") or "Image download failed"
+      return omit(code and reason .. " (HTTP " .. code .. ")" or reason)
     end
-    return clean(image)
-  end,
+    if IS_TEX and mime:match("svg") then return omit(svg) end
+    pandoc.mediabag.insert(src, mime, data)
+  end
+  return clean(image)
+end
+
+local safe = {
+  Image = picture,
   Link = function(link)
     local scheme = link.target:match("^%s*(%a[%w+.-]+):")
     if scheme and not ({ http = 1, https = 1, mailto = 1, doi = 1, tel = 1, ftp = 1 })[scheme:lower()] then

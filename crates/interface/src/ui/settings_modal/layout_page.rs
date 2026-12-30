@@ -41,7 +41,6 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                         &button,
                         &names,
                         selected,
-                        width,
                         Some(0),
                         |i| items[i].1.into(),
                     );

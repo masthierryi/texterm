@@ -27,6 +27,8 @@ pub mod sounds;
 pub mod suggestions;
 pub mod survey;
 pub mod symbols;
+pub mod temporary;
 pub mod tex_paths;
 pub mod theme;
 pub mod typst_math;
+pub mod workspace;

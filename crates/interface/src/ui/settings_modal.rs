@@ -103,9 +103,7 @@ fn advanced(ui: &Ui, c: &Config) -> bool {
 
 fn heading(ui: &mut Ui, title: &str) {
     ui.add_space(6.);
-    let color = super::widgets::active_style(ui).1.muted;
-    let title = egui::RichText::new(tr(title)).small().color(color);
-    ui.label(title);
+    ui.label(egui::RichText::new(tr(title)).small().weak());
     ui.add_space(2.);
 }
 
@@ -334,7 +332,7 @@ fn picker<T: PartialEq + Clone>(
         let button = super::widgets::dropdown_button(ui, text, width);
         let names: Vec<&str> = items.iter().map(|(_, name)| *name).collect();
         if let Some(index) =
-            super::widgets::options_popup(&button, &names, selected, width, default, describe)
+            super::widgets::options_popup(&button, &names, selected, default, describe)
         {
             *value = items[index].0.clone();
         }
@@ -412,88 +410,84 @@ fn searchable_with_default(
             });
         }
         let mut preview = caption_value.to_string();
-        super::widgets::dropdown(&button)
-            .width(width.max(220.))
-            .show(|ui| {
-                super::widgets::dropdown_spacing(ui);
-                let mut filter = ui
-                    .data(|d| d.get_temp::<String>(filter_id))
-                    .unwrap_or_default();
-                let edit = ui.add(
-                    super::widgets::field(ui, &mut filter)
-                        .id(filter_id.with("edit"))
-                        .hint_text(&s.settings_search)
-                        .desired_width(f32::INFINITY),
-                );
-                if button.clicked() {
-                    edit.request_focus();
+        super::widgets::dropdown(&button).show(|ui| {
+            super::widgets::dropdown_spacing(ui);
+            let items = ui
+                .data(|d| d.get_temp::<Vec<String>>(id))
+                .unwrap_or_default();
+            let longest = super::widgets::rows_width(ui, items.iter().map(String::as_str));
+            let first = default.map_or(0., |label| super::widgets::row_width(ui, label, "default"));
+            ui.set_width(super::widgets::list_width(ui, longest.max(first).max(148.)));
+            let mut filter = ui
+                .data(|d| d.get_temp::<String>(filter_id))
+                .unwrap_or_default();
+            let edit = ui.add(
+                super::widgets::field(ui, &mut filter)
+                    .id(filter_id.with("edit"))
+                    .hint_text(&s.settings_search)
+                    .desired_width(f32::INFINITY),
+            );
+            if button.clicked() {
+                edit.request_focus();
+            }
+
+            let needle = filter.to_lowercase();
+            let shown: Vec<_> = items
+                .iter()
+                .filter(|name| name.to_lowercase().contains(&needle))
+                .collect();
+            ui.add_space(4.);
+            let height = super::widgets::row_height(ui);
+            if let Some(caption) = default {
+                let response =
+                    super::widgets::described_row(ui, caption, true, value.is_empty(), None, None);
+                if response.hovered() {
+                    preview = caption.to_owned();
                 }
-                let items = ui
-                    .data(|d| d.get_temp::<Vec<String>>(id))
-                    .unwrap_or_default();
-                let needle = filter.to_lowercase();
-                let shown: Vec<_> = items
-                    .iter()
-                    .filter(|name| name.to_lowercase().contains(&needle))
-                    .collect();
-                ui.add_space(4.);
-                let height = super::widgets::row_height(ui);
-                if let Some(caption) = default {
-                    let response = super::widgets::described_row(
-                        ui,
-                        caption,
-                        true,
-                        value.is_empty(),
-                        None,
-                        None,
-                    );
-                    if response.hovered() {
-                        preview = caption.to_owned();
-                    }
-                    if response.clicked() {
-                        value.clear();
-                        ui.close();
-                    }
+                if response.clicked() {
+                    value.clear();
+                    ui.close();
                 }
-                egui::ScrollArea::vertical().max_height(260.).show_rows(
-                    ui,
-                    height,
-                    shown.len(),
-                    |ui, range| {
-                        for name in &shown[range] {
-                            let family = typefaces
-                                .then(|| crate::ui::fonts::preview(ui.ctx(), name))
-                                .flatten();
-                            let selected = value.as_str() == name.as_str();
-                            let response = super::widgets::described_row(
-                                ui,
-                                name,
-                                default.is_none()
-                                    && name.as_str() == if typefaces { "Iosevka" } else { "en" },
-                                selected,
-                                None,
-                                family,
-                            );
-                            if response.hovered() {
-                                preview = name.to_string();
-                            }
-                            if response.clicked() {
-                                *value = (*name).clone();
-                                ui.close();
-                            }
+            }
+            egui::ScrollArea::vertical().max_height(260.).show_rows(
+                ui,
+                height,
+                shown.len(),
+                |ui, range| {
+                    for name in &shown[range] {
+                        let family = typefaces
+                            .then(|| crate::ui::fonts::preview(ui.ctx(), name))
+                            .flatten();
+                        let selected = value.as_str() == name.as_str();
+                        let response = super::widgets::described_row(
+                            ui,
+                            name,
+                            default.is_none()
+                                && name.as_str() == if typefaces { "Iosevka" } else { "en" },
+                            selected,
+                            None,
+                            family,
+                        );
+                        if response.hovered() {
+                            preview = name.to_string();
                         }
-                    },
-                );
-                super::widgets::description(
-                    ui,
-                    if typefaces {
-                        format!("Use {preview} for {label}.")
-                    } else {
-                        format!("Display the interface in {preview}.")
-                    },
-                );
-                ui.data_mut(|d| d.insert_temp(filter_id, filter));
-            });
+                        if response.clicked() {
+                            *value = (*name).clone();
+                            ui.close();
+                        }
+                    }
+                },
+            );
+            super::widgets::description(
+                ui,
+                if typefaces {
+                    format!("Use {preview} for {label}.")
+                } else {
+                    format!("Display the interface in {preview}.")
+                },
+            );
+            ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        });
     });
 }
 
@@ -1241,6 +1235,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
         }
+        toggle(ui, "Move and resize windows with Alt + mouse", &mut c.alt_mouse_window);
         if visible(ui, &s.save_style) {
             let id = Id::new("new_style_name");
             let mut name = ui.data(|d| d.get_temp::<Option<String>>(id)).flatten();
@@ -1469,7 +1464,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
 fn style_options(ui: &mut Ui, c: &mut Config, s: &Strings) {
     use super::styles::{ParamKind, option_label, param_label, read, write};
     let style = super::styles::active(c);
-    for spec in style.schema() {
+    for spec in style.schema().iter().chain(super::styles::TAB_OPTIONS) {
         if let Some((key, value)) = spec.when
             && read(c, key).as_ref().and_then(|v| v.as_str()) != Some(value)
         {
@@ -1788,7 +1783,9 @@ pub(super) fn program_status(
     let p = theme::palette(c);
     ui.horizontal_wrapped(|ui| match status.1 {
         Some(found) => {
-            let text = egui::RichText::new(found).monospace().color(p.accent);
+            let text = egui::RichText::new(found)
+                .monospace()
+                .color(ui.visuals().hyperlink_color);
             ui.add(egui::Label::new(text).wrap().selectable(true));
         }
         None => {

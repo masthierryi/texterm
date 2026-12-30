@@ -8,31 +8,28 @@ use super::*;
 impl Texterm {
     /// Whether the menu appears now: always, while open or under the pointer.
     pub(super) fn menu_visible(&mut self, ctx: &Context) -> bool {
-        if ui::styles::active(&self.config).has_shell() {
-            let mode = ui::styles::menu_mode(&self.config);
-            let style = ui::styles::active(&self.config);
-            // Only Blocks shows it with the pointer; in a narrow window it has two lines.
-            let is_narrow = shell::blocks::is_narrow(ctx.content_rect().width(), &self.config);
-            let extra = match self.menu_hover && is_narrow {
-                true => style.row_height(&self.config) + 4.,
-                false => 0.,
-            };
-            let bottom = ui::shell::toolbar_height(&self.config) + extra;
-            self.menu_hover = style.blocks()
-                && mode == "hover"
-                && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= bottom));
-            return self.menu_open || self.menu_expanded || mode == "always" || self.menu_hover;
-        }
-        let pointer = ctx.input(|input| input.pointer.hover_pos());
-        self.menu_hover = self.config.menu_bar_mode == "hover"
-            && pointer.is_some_and(|p| {
-                p.y <= if self.menu_hover || self.menu_open {
-                    36. + self.config.padding
-                } else {
-                    7.
-                }
-            });
-        self.menu_open || self.config.menu_bar_mode == "always" || self.menu_hover
+        let c = &self.config;
+        let style = ui::styles::active(c);
+        let mode = ui::styles::menu_mode(c);
+        let bottom = if style.blocks() {
+            let mut height = ui::shell::toolbar_height(c);
+            if self.menu_hover && shell::blocks::is_narrow(ctx.content_rect().width(), c) {
+                height += style.row_height(c) + 4.;
+            }
+            height
+        } else if style.has_shell() {
+            -1.
+        } else if self.menu_hover || self.menu_open {
+            36. + c.padding
+        } else {
+            7.
+        };
+        self.menu_hover =
+            mode == "hover" && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= bottom));
+        self.menu_open
+            || (style.has_shell() && self.menu_expanded)
+            || mode == "always"
+            || self.menu_hover
     }
 
     /// Says how to bring the hidden menu back.
@@ -259,7 +256,10 @@ impl Texterm {
                         .on_hover_ui(|ui| {
                             for issue in self.issues.iter().take(8) {
                                 let at = format!("{}:{}", issue.line, issue.column);
-                                ui.label(format!("{at} {}", issue.message));
+                                ui.label(format!(
+                                    "{at} {}",
+                                    crate::i18n::tr_message(&issue.message)
+                                ));
                             }
                         })
                         .clicked();

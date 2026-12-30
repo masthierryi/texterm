@@ -154,7 +154,12 @@ impl Texterm {
             &font,
             palette,
         );
+        let restore = std::mem::take(&mut buffer.restore_scroll);
         let reveal_cursor = std::mem::take(&mut self.reveal_cursor);
+        if restore {
+            cache.scroll = buffer.scroll[1];
+            offset = Some(cache.scroll);
+        }
         // The scrolling belongs to ScrollArea. The repeated keys are applied once, after
         // prepare gives back the anchor of the height map and before the visible lines
         // are chosen.
@@ -202,6 +207,9 @@ impl Texterm {
             offset = Some(
                 ((cache.top(line) + cache.top(line + 1) - self.editor_rect.height()) * 0.5).max(0.),
             );
+        }
+        if restore {
+            scroll_area = scroll_area.horizontal_scroll_offset(buffer.scroll[0]);
         }
         if let Some(y) = offset {
             scroll_area = scroll_area.vertical_scroll_offset(
@@ -254,12 +262,19 @@ impl Texterm {
             }
             let mut text = std::borrow::Cow::Borrowed(galley.text());
             view.window(buffer.rope().line_to_char(first), text.chars().count());
+            let mut row_cursor = self
+                .rows
+                .as_ref()
+                .map(|r| r.cursor_for(buffer))
+                .unwrap_or_default();
+            let primary = row_cursor.visible(&view, buffer.cursor);
             let visual = self.config.editor_mode == "vim" && self.vim.mode == VimMode::Visual;
             let selection = CCursorRange {
-                primary: CCursor::new(view.visible(buffer.cursor)),
-                secondary: CCursor::new(view.visible(
-                    buffer.selection.filter(|_| !visual).unwrap_or(buffer.cursor),
-                )),
+                primary,
+                secondary: buffer
+                    .selection
+                    .filter(|_| !visual)
+                    .map_or(primary, |at| CCursor::new(view.visible(at))),
                 h_pos: None,
             };
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
@@ -343,7 +358,10 @@ impl Texterm {
                 }
                 let index_at = |pos: Pos2, buffer: &DocumentBuffer| {
                     let cursor = output.galley.cursor_from_pos(pos - output.galley_pos);
-                    view.source(usize::from(cursor.index)).min(buffer.len())
+                    (
+                        view.source(usize::from(cursor.index)).min(buffer.len()),
+                        cursor,
+                    )
                 };
                 let unit_at = |buffer: &DocumentBuffer, at: usize, is_line: bool| {
                     if is_line {
@@ -421,6 +439,7 @@ impl Texterm {
                         }
                     } else {
                         buffer.drag_to(anchor, position);
+                        row_cursor = rows::Cursor::hit(buffer.cursor, cursor);
                     }
                     if speed != 0. && down {
                         ui.scroll_with_delta_animation(
@@ -460,6 +479,7 @@ impl Texterm {
                         .source(usize::from(range.primary.index))
                         .min(buffer.len());
                     buffer.cursor = buffer.cursor.min(buffer.line_end(buffer.line()));
+                    row_cursor = rows::Cursor::hit(buffer.cursor, range.primary);
                     buffer.selection = (!range.is_empty()).then_some(
                         buffer
                             .selection
@@ -478,7 +498,8 @@ impl Texterm {
                         && let Some(pos) = pointer.filter(|pos| card_at(*pos).is_none())
                     {
                         let is_line = self.clicks.2 == 3;
-                        let unit = unit_at(buffer, index_at(pos, buffer), is_line);
+                        let (at, _) = index_at(pos, buffer);
+                        let unit = unit_at(buffer, at, is_line);
                         buffer.move_to(unit.start, false);
                         buffer.move_to(unit.end, true);
                         self.drag_unit = Some((unit, is_line));
@@ -490,10 +511,11 @@ impl Texterm {
                     && output.response.contains_pointer()
                 {
                     // The menu is about the selection when opened over it.
-                    let at = index_at(pos, buffer);
+                    let (at, cursor) = index_at(pos, buffer);
                     let chosen = buffer.selected();
                     if chosen.is_empty() || !(chosen.start..=chosen.end).contains(&at) {
                         buffer.move_to(at, false);
+                        row_cursor = rows::Cursor::hit(buffer.cursor, cursor);
                     }
                     output.response.request_focus();
                 }
@@ -507,7 +529,7 @@ impl Texterm {
                         && numbers.is_pointer_button_down_on()
                         && let Some(pos) = pointer
                     {
-                        let at = index_at(pos2(output.galley_pos.x, pos.y), buffer);
+                        let (at, _) = index_at(pos2(output.galley_pos.x, pos.y), buffer);
                         let line = unit_at(buffer, at, true);
                         if !ui.input(|i| i.modifiers.shift) {
                             buffer.move_to(line.start, false);
@@ -641,9 +663,10 @@ impl Texterm {
                         self.tabstops = None;
                     }
                 }
+                let cursor = row_cursor.visible(&view, buffer.cursor);
                 let caret = output
                     .galley
-                    .pos_from_cursor(CCursor::new(view.visible(buffer.cursor)))
+                    .pos_from_cursor(cursor)
                     .translate(output.galley_pos.to_vec2());
                 let mut row = ui.clip_rect();
                 let mut caret_paint = None;
@@ -715,7 +738,7 @@ impl Texterm {
                             caret_paint = Some(caret_shape(
                                 ui,
                                 &output,
-                                view.visible(buffer.cursor),
+                                cursor,
                                 mode,
                                 &font,
                                 palette,
@@ -724,10 +747,11 @@ impl Texterm {
                         }
                     }
                 }
-                self.rows = self.config.word_wrap.then(|| rows::Rows {
+                self.rows = wrap.then(|| rows::Rows {
                     text: buffer.rope().clone(),
                     galley: output.galley.clone(),
                     view: view.clone(),
+                    cursor: row_cursor,
                 });
                 let place = |at| (view.contains(at) && !view.hidden(at)).then(|| view.visible(at));
                 let found = &self.spelling.found;
@@ -1066,6 +1090,7 @@ impl Texterm {
             });
         });
         cache.scroll = scroll_result.state.offset.y;
+        self.buffers[self.active].scroll = scroll_result.state.offset.into();
         // The editor is drawn after the PDF. egui may release the focus during
         // TextEdit::show because the click was outside its rectangle.
         if let Some(target) = self.jumps.focus.take() {
@@ -1249,7 +1274,7 @@ fn paint_peer(
 fn caret_shape(
     ui: &Ui,
     output: &egui::text_edit::TextEditOutput,
-    cursor: usize,
+    cursor: CCursor,
     mode: VimMode,
     font: &FontId,
     palette: Palette,
@@ -1258,7 +1283,7 @@ fn caret_shape(
     let clip = ui.clip_rect();
     let caret = output
         .galley
-        .pos_from_cursor(CCursor::new(cursor))
+        .pos_from_cursor(cursor)
         .translate(output.galley_pos.to_vec2());
     let cell = ui.fonts_mut(|fonts| fonts.glyph_width(font, '0'));
     let pixel = 1. / ui.ctx().pixels_per_point();
@@ -1266,7 +1291,7 @@ fn caret_shape(
     let underline = mode == VimMode::Replace;
     let next = output
         .galley
-        .pos_from_cursor(CCursor::new(cursor + 1))
+        .pos_from_cursor(CCursor::new(usize::from(cursor.index) + 1))
         .translate(output.galley_pos.to_vec2());
     let glyph_width = next.left() - caret.left();
     let cell = if next.top() == caret.top() && glyph_width > 0. {

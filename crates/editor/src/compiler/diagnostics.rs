@@ -36,7 +36,7 @@ fn resolve(main: &Path, root: Option<&Path>, name: &str) -> PathBuf {
 
 /// TeX writes `l.12 text read` up to where it stopped: the last command or word is what
 /// it did not understand. Marks that piece instead of the beginning of the line.
-fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
+fn point_at_last_token(problem: &mut Diagnostic, read: &str, source: Option<&str>) {
     let start = match read.rfind('\\') {
         Some(at) if read[at + 1..].chars().all(char::is_alphanumeric) => at,
         _ => read.rfind(char::is_whitespace).map_or(0, |at| at + 1),
@@ -48,16 +48,30 @@ fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
     if problem.message.starts_with("Undefined control sequence") && token.starts_with('\\') {
         problem.message = format!("Undefined control sequence: {token}");
     }
-    // The beginning of a long line becomes "...": the rest is found in the file.
-    let before = match read.strip_prefix("...") {
-        None => Some(read[..start].chars().count()),
-        Some(tail) => problem.path.as_ref().and_then(|path| {
-            let text = std::fs::read_to_string(path).ok()?;
-            let line = text.lines().nth(problem.line - 1)?;
-            let at = line.find(tail)? + start - "...".len();
-            Some(line.get(..at)?.chars().count())
-        }),
-    };
+    // A generated or stale line number can be past EOF. Use TeX's context
+    // only when it identifies one source line unambiguously.
+    let tail = read.strip_prefix("...").unwrap_or(read);
+    let before = source
+        .and_then(|text| {
+            let mut unique = None;
+            let mut count = 0;
+            for (i, line) in text.lines().enumerate() {
+                let Some(offset) = line.find(tail) else {
+                    continue;
+                };
+                let at = offset + start.checked_sub(read.len() - tail.len())?;
+                let column = line.get(..at)?.chars().count();
+                if i + 1 == problem.line {
+                    return Some(column);
+                }
+                unique = Some((i + 1, column));
+                count += 1;
+            }
+            let (line, column) = unique.filter(|_| count == 1)?;
+            problem.line = line;
+            Some(column)
+        })
+        .or_else(|| (tail == read).then(|| read[..start].chars().count()));
     if let Some(before) = before {
         problem.column = before + 1;
         problem.length = token.chars().count();
@@ -66,6 +80,7 @@ fn point_at_last_token(problem: &mut Diagnostic, read: &str) {
 
 pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
     let mut result = Vec::<Diagnostic>::new();
+    let mut sources = BTreeMap::new();
     let mut pending: Option<usize> = None;
     let mut stack = Vec::<Option<PathBuf>>::new();
     let mut continuation = None::<usize>;
@@ -117,9 +132,22 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
             if let Some(i) = pending.take()
                 && let Some(c) = LINE.captures(line)
             {
-                result[i].line = c[1].parse().unwrap_or(1);
-                let read = line[c[0].len()..].trim_start();
-                point_at_last_token(&mut result[i], read);
+                let issue = &mut result[i];
+                if let Some(open) = LINE.captures(&issue.message) {
+                    // Environment mismatch: l.N points at the end, the message
+                    // itself names the opening line.
+                    issue.line = open[1].parse().unwrap_or(issue.line).max(1);
+                } else {
+                    issue.line = c[1].parse().unwrap_or(1).max(1);
+                    let read = line[c[0].len()..].trim_start();
+                    let source = issue.path.as_ref().and_then(|p| {
+                        sources
+                            .entry(p.clone())
+                            .or_insert_with(|| std::fs::read_to_string(p).ok())
+                            .as_deref()
+                    });
+                    point_at_last_token(issue, read, source);
+                }
             }
             continue;
         }
@@ -186,6 +214,34 @@ pub fn parse(path: &Path, root: Option<&Path>, text: &str) -> Vec<Diagnostic> {
             length: 1,
             package: None,
         });
+    }
+    // Missing $ can also mean a stray underscore. Move only when the
+    // linter actually found an unmatched delimiter in this file.
+    let mut openings = BTreeMap::new();
+    for d in &mut result {
+        if d.message.starts_with("Missing $ inserted")
+            && let Some(path) = d.path.as_deref()
+        {
+            let dollars = openings.entry(path).or_insert_with(|| {
+                let Some(text) = sources
+                    .entry(path.to_owned())
+                    .or_insert_with(|| std::fs::read_to_string(path).ok())
+                else {
+                    return Vec::new();
+                };
+                let b = DocumentBuffer::new(Some(path.to_owned()), BufferKind::Document, text);
+                syntax(&b, &Strings::default())
+                    .into_iter()
+                    .filter(|p| p.warning && b.rope().get_char(p.position(&b)) == Some('$'))
+                    .collect()
+            });
+            if let Some(i) = dollars.iter().rposition(|p| p.line <= d.line) {
+                let open = dollars.remove(i);
+                d.line = open.line;
+                d.column = open.column;
+                d.length = open.length;
+            }
+        }
     }
     result
 }
@@ -460,4 +516,48 @@ fn project_scan_prefers_unsaved_buffers() {
     assert_eq!((issues[0].line, issues[0].column), (2, 3));
     assert_eq!(issues[1].path, Some(other));
     assert_eq!(issues[1].line, 2);
+}
+
+#[test]
+fn reported_end_resolves_to_opening_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tex");
+    std::fs::write(
+        &path,
+        "\\begin{document}\nç ã é 🙂 $x\nmore\n\\end{document}",
+    )
+    .unwrap();
+    let d = parse(
+        &path,
+        None,
+        "! Missing $ inserted.\nl.4 \\end{document}\n! LaTeX Error: \\begin{itemize} on input line 2 ended by \\end{document}.\nl.4 \\end{document}",
+    );
+    assert_eq!((d[0].line, d[0].column, d[0].length), (2, 9, 1));
+    assert_eq!(d[1].line, 2);
+}
+
+#[test]
+fn stale_tex_line_recovers_unique_source_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tex");
+    std::fs::write(&path, "first\n  ação 🙂 \\oops more\nlast").unwrap();
+    let d = parse(
+        &path,
+        None,
+        "! Undefined control sequence.\nl.999 ação 🙂 \\oops",
+    );
+    assert_eq!((d[0].line, d[0].column), (2, 10));
+}
+
+#[test]
+fn missing_dollar_does_not_reuse_a_previous_paragraph() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tex");
+    std::fs::write(&path, "a $x\n\nfoo_bar\n").unwrap();
+    let d = parse(
+        &path,
+        None,
+        "! Missing $ inserted.\nl.2 \n! Missing $ inserted.\nl.3 foo_",
+    );
+    assert_eq!((d[0].line, d[1].line), (1, 3));
 }

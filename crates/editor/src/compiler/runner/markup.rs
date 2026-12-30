@@ -112,7 +112,11 @@ pub(super) fn build(
             execute(cmd, control, emit)?
         }
     };
-    emit(Progress::Diagnostics(problems(&output, &cache.source)));
+    emit(Progress::Diagnostics(problems(
+        &output,
+        &cache.source,
+        &text,
+    )));
     if !success || !pdf.is_file() {
         return Ok(false);
     }
@@ -200,9 +204,11 @@ fn pandoc(
         io::Error::other(text.replace("{engine}", &config.markdown_engine))
     })?;
     emit(Progress::Line(format!(
-        "pandoc: {}  ·  pdf-engine: {engine} ({})  ·  style: {}",
+        "pandoc: {}  ·  {}: {engine} ({})  ·  {}: {}",
         program.display(),
+        tr("PDF engine"),
         path.display(),
+        tr("Style of the document"),
         config.markdown_style
     )));
     let mut cmd = Command::new(program);
@@ -263,7 +269,13 @@ fn add_html(cmd: &mut Command, cache: &Cache) -> io::Result<()> {
             "0"
         },
     );
-    cmd.env("TEXTERM_BLOCKED", crate::i18n::tr("Image blocked"));
+    cmd.env("TEXTERM_BLOCKED", tr("Image blocked"));
+    cmd.env("TEXTERM_WARNING", tr("Warning"));
+    cmd.env(
+        "TEXTERM_SVG",
+        tr("SVG omitted to avoid shell escape in TeX. Use PNG or PDF."),
+    );
+    cmd.env("TEXTERM_DOWNLOAD", tr("Image download failed"));
     Ok(())
 }
 
@@ -292,25 +304,40 @@ fn style(name: &str, backend: Backend) -> (String, &'static str) {
         });
     }
     if backend == Backend::Typst {
-        // Old versions of Pandoc give Typst an empty list of fonts, which is an error.
-        // The last ones here come with Typst itself.
-        let fonts: &[&str] = if name == "github" {
-            &[
-                "Segoe UI",
-                "Helvetica",
-                "Noto Sans",
-                "Liberation Sans",
-                "DejaVu Sans",
-            ]
+        // Pandoc's Typst template calls rgb() on the color values and
+        // interpolates mainfont as a single string. Only adapt our defaults.
+        settings = settings
+            .replace("RoyalBlue", "'0969da'")
+            .replace("MidnightBlue", "'191970'")
+            .replace(": black", ": '000000'");
+        let font = if name == "github" && cfg!(windows) {
+            "Segoe UI"
         } else {
-            &[]
+            "New Computer Modern"
         };
-        settings.push_str("mainfont:\n");
-        for font in fonts.iter().chain(&["New Computer Modern"]) {
-            settings.push_str(&format!("  - {font}\n"));
-        }
+        settings.push_str(&format!("mainfont: {font}\n"));
     }
     (settings, header)
+}
+
+fn highlighting(help: &str) -> &'static str {
+    if help.contains("--syntax-highlighting") {
+        "--syntax-highlighting=tango"
+    } else {
+        "--highlight-style=tango"
+    }
+}
+
+#[test]
+fn highlighting_matches_pandoc_capabilities() {
+    assert_eq!(
+        highlighting("--highlight-style=STYLE"),
+        "--highlight-style=tango"
+    );
+    assert_eq!(
+        highlighting("--highlight-style=STYLE --syntax-highlighting=STYLE"),
+        "--syntax-highlighting=tango"
+    );
 }
 
 fn add_style(
@@ -325,7 +352,15 @@ fn add_style(
     let (settings, header) = style(&config.markdown_style, backend);
     if config.markdown_style == "github" {
         cmd.arg("--from=markdown+autolink_bare_uris+emoji+lists_without_preceding_blankline");
-        cmd.arg("--highlight-style=tango");
+        let mut help = Command::new(cmd.get_program());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            help.creation_flags(0x0800_0000);
+        }
+        crate::network::confine(&mut help);
+        let help = help.arg("--help").output()?;
+        cmd.arg(highlighting(&String::from_utf8_lossy(&help.stdout)));
     }
     let mut own = Path::new(config.markdown_style_file.trim()).to_owned();
     if !own.as_os_str().is_empty() && !own.is_absolute() {
@@ -370,7 +405,7 @@ fn add_style(
 }
 
 /// Reads `main.typ:3:5: error: unknown variable`.
-fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic> {
+fn problems(text: &str, source: &Path, input: &str) -> Vec<Diagnostic> {
     static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^(.+?):(\d+):(\d+): (error|warning): (.+)$").unwrap()
     });
@@ -396,10 +431,43 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
             package: None,
         }
     });
+    let warnings = text.lines().filter_map(|line| {
+        let message = line.strip_prefix("[texterm] ")?;
+        let name = message.strip_suffix(')')?.rsplit_once(" (")?.1;
+        let (line, column) = input
+            .lines()
+            .enumerate()
+            .find_map(|(i, line)| {
+                let (before, _) = line.split_once(name)?;
+                Some((i + 1, before.chars().count() + 1))
+            })
+            .unwrap_or((1, 1));
+        Some(Diagnostic {
+            path: Some(source.to_owned()),
+            line,
+            column,
+            warning: true,
+            message: message.to_owned(),
+            compiler: true,
+            length: 1,
+            package: None,
+        })
+    });
     LINE.captures_iter(text)
         .filter_map(|found| {
             Some(crate::editor::linter::Diagnostic {
-                path: Some(folder.join(&found[1])),
+                // Typst on Windows prints a verbatim path. Keep the editor's
+                // spelling for the same file so highlights reach the open tab.
+                path: Some({
+                    let path = folder.join(&found[1]);
+                    if crate::files::paths::lookup_key(&path).is_ok_and(|k| {
+                        crate::files::paths::lookup_key(source).is_ok_and(|s| s == k)
+                    }) {
+                        source.to_owned()
+                    } else {
+                        path
+                    }
+                }),
                 line: found[2].parse().ok()?,
                 column: found[3].parse().ok()?,
                 warning: &found[4] == "warning",
@@ -410,6 +478,7 @@ fn problems(text: &str, source: &Path) -> Vec<crate::editor::linter::Diagnostic>
             })
         })
         .chain(of_pandoc)
+        .chain(warnings)
         .collect()
 }
 
@@ -418,6 +487,7 @@ fn typst_problems_have_a_place() {
     let found = problems(
         "main.typ:3:5: error: unknown variable: ação\nother",
         Path::new("/a/main.typ"),
+        "",
     );
     assert_eq!((found.len(), found[0].line, found[0].column), (1, 3, 5));
     assert_eq!(found[0].path.as_deref(), Some(Path::new("/a/main.typ")));
@@ -515,12 +585,13 @@ fn a_missing_program_is_not_confused_with_one_that_failed() {
 #[test]
 fn pandoc_problems_have_a_place() {
     let text = "Error at \"a.md\" (line 3, column 4):\nunexpected ç\n";
-    let found = problems(text, Path::new("/a/a.md"));
+    let found = problems(text, Path::new("/a/a.md"), "");
     assert_eq!((found[0].line, found[0].column), (3, 4));
     assert_eq!(found[0].message, "unexpected ç");
     let found = problems(
         "Error producing PDF.\n! Undefined control sequence.\n",
         Path::new("a.md"),
+        "",
     );
     assert_eq!(
         (found[0].line, &*found[0].message),
@@ -645,5 +716,125 @@ Tecla <kbd>Ctrl</kbd>, H<sub>2</sub>O, <mark>marca</mark> e <span style="color:#
         assert_eq!(out.matches("blocked").count(), 2, "{engine}\n{out}");
         assert_eq!(log.contains("<style>"), !engine.contains('w'), "{log}");
         println!("{engine}: {} bytes", fs::metadata(&pdf).unwrap().len());
+    }
+}
+
+#[test]
+#[ignore = "Requires Pandoc with Lua and pdfLaTeX"]
+fn github_pdf_survives_bad_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.md");
+    let text = "Before\n\n![broken](https://example.invalid/400.png)\n\n![vector](local.svg)\n\n<details><summary>More</summary>\n\n<div align=\"center\">Centered</div>\n\n</details>\n\nAfter";
+    fs::write(&source, text).unwrap();
+    fs::write(
+        dir.path().join("local.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>"#,
+    )
+    .unwrap();
+    let cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+    let config = Config {
+        markdown_engine: "pdflatex".into(),
+        markdown_style: "github".into(),
+        ..Config::default()
+    };
+    let pdf = dir.path().join("test.pdf");
+    let mut cmd = pandoc(&cache, &config, &pdf, text, &|_| {}).unwrap();
+    crate::network::cut(&mut cmd);
+    cmd.current_dir(dir.path());
+    let filter = cache.output().with_file_name("html.lua");
+    // Keep the test offline even when simulating a server error.
+    let mock = r#"
+pandoc.mediabag.fetch = function() error("HTTP 400 Bad Request") end
+"#;
+    fs::write(
+        &filter,
+        format!("{mock}\n{}", fs::read_to_string(&filter).unwrap()),
+    )
+    .unwrap();
+    for offline in ["1", "0"] {
+        cmd.env("TEXTERM_OFFLINE", offline);
+        let out = cmd.output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{log}");
+        assert!(!log.contains("Deprecated") && log.contains("SVG"), "{log}");
+        assert_eq!(log.contains("HTTP 400"), offline == "0", "{log}");
+        let found = problems(&log, &source, text);
+        assert_eq!(found.iter().map(|d| d.line).collect::<Vec<_>>(), [3, 5]);
+        assert_eq!(found.len(), 2, "{log}");
+        assert!(found.iter().all(|d| d.warning));
+        let out = Command::new("pdftotext")
+            .arg(&pdf)
+            .arg("-")
+            .output()
+            .unwrap();
+        let words = String::from_utf8_lossy(&out.stdout);
+        for expected in ["Before", "More", "Centered", "After"] {
+            assert!(words.contains(expected), "{words}");
+        }
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn typst_verbatim_path_targets_open_buffer() {
+    let main = Path::new(r"C:\docs\ação.typ");
+    let error = r"\\?\C:\docs\ação.typ:2:9: error: unclosed delimiter";
+    let found = problems(error, main, "");
+    assert_eq!(found[0].path.as_deref(), Some(main));
+    assert_eq!((found[0].line, found[0].column), (2, 9));
+}
+
+#[test]
+fn typst_presets_have_one_font_and_hex_colors() {
+    for style_name in ["github", "academic", "plain"] {
+        let (yaml, _) = style(style_name, Backend::Typst);
+        assert!(yaml.lines().any(|line| line.starts_with("mainfont: ")));
+        for (key, value) in yaml.lines().filter_map(|line| line.split_once(": ")) {
+            if key.ends_with("color") {
+                let hex = value.trim_matches('\'');
+                assert!(
+                    hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{yaml}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Requires Pandoc with Lua"]
+fn details_and_alignment_are_preserved_per_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.md");
+    fs::write(
+        &source,
+        "<details><summary>Summary</summary>\n\n<div align=\"center\">Example</div>\n\n</details>",
+    )
+    .unwrap();
+    let cache = Cache::new(source.clone(), BuildMode::Full).unwrap();
+    fs::create_dir_all(&cache.directory).unwrap();
+    for (to, heading, center) in [
+        ("latex", r"\textbf{Summary}", r"\begin{center}"),
+        ("typst", "#strong[Summary]", "#align(center)"),
+        ("html", "<strong>Summary</strong>", "text-align: center"),
+    ] {
+        let mut cmd = Command::new("pandoc");
+        cmd.arg(&source).args([
+            "-t",
+            to,
+            "--from=markdown+autolink_bare_uris+emoji+lists_without_preceding_blankline",
+        ]);
+        add_html(&mut cmd, &cache).unwrap();
+        crate::network::cut(&mut cmd);
+        let out = cmd.output().unwrap();
+        let result = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success()
+                && result.contains(heading)
+                && result.contains(center)
+                && result.contains("Example"),
+            "{to}: {result} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

@@ -160,7 +160,8 @@ impl Texterm {
         {
             self.build_error(
                 path,
-                "Wait for Git or resolve conflicts in Git source control before compiling.".into(),
+                tr("Wait for Git or resolve conflicts in Git source control before compiling.")
+                    .into(),
                 automatic,
             );
             return;
@@ -195,7 +196,8 @@ impl Texterm {
         self.build_log.clear();
         if self.buffers.iter().any(|b| b.dirty) {
             self.build_log
-                .push_str("Compiling saved files. Unsaved edits are excluded.\n");
+                .push_str(tr("Compiling saved files. Unsaved edits are excluded."));
+            self.build_log.push('\n');
         }
         self.build_summary.clear();
         let is_latex = Format::of(&path) == Format::Latex;
@@ -255,13 +257,13 @@ impl Texterm {
             let event = match build.result.try_recv() {
                 Ok(event) => event,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(_) => runner::Progress::Done(Err(io::Error::other("Build worker stopped"))),
+                Err(_) => runner::Progress::Done(Err(io::Error::other(tr("Build worker stopped")))),
             };
             if build.control.cancelled() {
                 match event {
                     runner::Progress::Done(_) => {
                         self.build = None;
-                        self.build_status = Some("■ cancelled".into());
+                        self.build_status = Some(format!("■ {}", tr("cancelled")));
                         self.compiler_issues.clear();
                         return;
                     }
@@ -443,16 +445,18 @@ impl Texterm {
             .as_deref()
             .filter(|p| crate::project::compiles(p) || bibliography(p))
             .map(|p| {
+                let chosen = self
+                    .project
+                    .manual_main_tex
+                    .as_deref()
+                    .filter(|_| self.is_in_project(p));
                 if Format::of(p) != Format::Latex {
-                    return crate::project::main_document(
-                        p,
-                        self.project.manual_main_tex.as_deref(),
-                    );
+                    return crate::project::main_document(p, chosen);
                 }
                 crate::project::resolve_source(
                     p,
                     self.project.project_root.as_deref(),
-                    self.project.manual_main_tex.as_deref(),
+                    chosen,
                     (!bibliography(p))
                         .then(|| document.rope().to_string())
                         .as_deref(),

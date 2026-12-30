@@ -163,6 +163,7 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
     let size = vec2(ui.available_width(), widgets::row_height(ui) + 4.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let (style, active) = widgets::active_style(ui);
+    let radius = ui.visuals().widgets.inactive.corner_radius;
     let is_lit = is_selected || response.hovered();
     if is_lit {
         let fill = if is_selected {
@@ -170,8 +171,7 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
         } else {
             active.fg.gamma_multiply(0.07)
         };
-        ui.painter()
-            .rect_filled(rect, if style.terminal_labels() { 0 } else { 5 }, fill);
+        ui.painter().rect_filled(rect, radius, fill);
     }
     ui.painter().text(
         rect.left_center() + vec2(8., 0.),
@@ -186,9 +186,9 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
     );
     // A strip with the colors of the theme.
     let strip = Rect::from_center_size(rect.right_center() - vec2(58., 0.), vec2(100., 16.));
-    ui.painter().rect_filled(strip, 5., p.bg);
+    ui.painter().rect_filled(strip, radius, p.bg);
     ui.painter()
-        .rect_stroke(strip, 5., (1., p.border), egui::StrokeKind::Inside);
+        .rect_stroke(strip, radius, (1., p.border), egui::StrokeKind::Inside);
     let colors = [p.fg, p.accent, p.keyword, p.string, p.number, p.error];
     for (i, color) in colors.into_iter().enumerate() {
         let at = strip.left_center() + vec2(13. + 15. * i as f32, 0.);
@@ -201,18 +201,18 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
 }
 
 /// A small picture of the program with the colors of a theme.
-fn thumbnail(ui: &Ui, rect: Rect, p: &Palette) {
+fn thumbnail(ui: &Ui, rect: Rect, p: &Palette, radius: u8) {
     let paint = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    paint.rect_filled(rect, 7., p.frame);
+    paint.rect_filled(rect, radius, p.frame);
     let inner = rect.shrink(5.);
     let split = inner.left() + inner.width() * 0.3;
     let tree = Rect::from_min_max(inner.min, pos2(split - 2., inner.bottom()));
     let editor = Rect::from_min_max(pos2(split + 2., inner.top()), inner.max);
-    paint.rect_filled(tree, 4., p.panel);
-    paint.rect_filled(editor, 4., p.bg);
+    paint.rect_filled(tree, radius.min(4), p.panel);
+    paint.rect_filled(editor, radius.min(4), p.bg);
     let line = |x: f32, y: f32, width: f32, color: Color32| {
         let bar = Rect::from_min_size(pos2(x, y), vec2(width, 2.5));
-        paint.rect_filled(bar, 1., color);
+        paint.rect_filled(bar, radius.min(1), color);
     };
     let step = (editor.height() - 8.) / 5.;
     for row in 0..4 {
@@ -324,6 +324,7 @@ fn pictures(
     group: &[&(String, Palette)],
     current: &str,
 ) -> Option<String> {
+    let radius = super::styles::active(c).button_radius(c);
     let active = theme::palette(c);
     let gap = 12.;
     let columns = ((ui.available_width() + gap) / 172.).floor().max(1.);
@@ -340,7 +341,7 @@ fn pictures(
                 let mut picture = rect;
                 picture.max.y -= caption;
                 if ui.is_rect_visible(rect) {
-                    thumbnail(ui, picture, p);
+                    thumbnail(ui, picture, p, radius);
                 }
                 let ring = if name == current {
                     (2., active.accent)
@@ -350,11 +351,11 @@ fn pictures(
                     (1., active.border)
                 };
                 ui.painter()
-                    .rect_stroke(picture, 7., ring, egui::StrokeKind::Outside);
+                    .rect_stroke(picture, radius, ring, egui::StrokeKind::Outside);
                 let mut job = egui::text::LayoutJob::simple_singleline(
                     name.clone(),
                     egui::TextStyle::Button.resolve(ui.style()),
-                    active.fg,
+                    ui.visuals().text_color(),
                 );
                 job.wrap = egui::text::TextWrapping::truncate_at_width(width);
                 let text = ui.painter().layout_job(job);
@@ -362,7 +363,7 @@ fn pictures(
                     rect.center().x - text.size().x / 2.,
                     rect.bottom() - caption + 5.,
                 );
-                ui.painter().galley(at, text, active.fg);
+                ui.painter().galley(at, text, ui.visuals().text_color());
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::Button,
@@ -392,6 +393,31 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }]
+    }
+
+    #[test]
+    fn layout_regression_terminal_thumbnail() {
+        let c = Config {
+            ui_style: "tui".into(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(480., 320.))),
+                ..Default::default()
+            },
+            |ui| {
+                pictures(ui, &c, &[&("Sample".into(), theme::palette(&c))], "Sample");
+            },
+        );
+        out.textures_delta.clear();
+        for item in out.shapes {
+            if let egui::Shape::Rect(r) = item.shape {
+                assert_eq!(r.corner_radius, egui::CornerRadius::ZERO);
+            }
+        }
     }
 
     #[test]

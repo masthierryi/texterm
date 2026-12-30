@@ -41,7 +41,7 @@ fn tab_labels(tabs: &[Tab], root: Option<&Path>, untitled: &str) -> Vec<(String,
         .iter()
         .map(|tab| {
             let Some(path) = tab.path else {
-                return untitled.to_owned();
+                return tab.caption.clone().unwrap_or_else(|| untitled.to_owned());
             };
             let full = display_path(path);
             if let Some(root) = &root {
@@ -122,7 +122,8 @@ pub fn strip(
         ui.allocate_ui_with_layout(row, layout, |ui| {
             ui.spacing_mut().item_spacing.x = if style.code() { 0. } else { 3. };
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
-                if let Some(caption) = &tab.caption {
+                let file = tab.path.is_some() || tab.caption.is_none();
+                if file && let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
                 // In Code a tab with changes has a dot where the close button is.
@@ -139,7 +140,7 @@ pub fn strip(
                     active == tab.index,
                     |ui, button| {
                         let mut button = button.min_size(egui::vec2(0., height));
-                        if style.has_shell() {
+                        if file && style.has_shell() {
                             button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
                         }
                         if tab.closable {
@@ -154,7 +155,7 @@ pub fn strip(
                         }
                     },
                 );
-                if style.has_shell() {
+                if file && style.has_shell() {
                     let path = tab.path.unwrap_or(Path::new("untitled.tex"));
                     let kind = super::file_icons::kind(path, false, false, false);
                     let left = response.rect.left() + ui.spacing().button_padding.x;
@@ -458,9 +459,9 @@ pub fn supported(path: &Path) -> bool {
 
 #[derive(Default)]
 pub struct Viewer {
-    paths: Vec<PathBuf>,
+    pub paths: Vec<PathBuf>,
     pub selected: Option<PathBuf>,
-    compiled_closed: bool,
+    pub compiled_closed: bool,
 }
 
 impl Viewer {

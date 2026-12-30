@@ -66,10 +66,9 @@ pub fn panel(
     let margin = egui::Margin::symmetric(8, 4);
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         if *compiler && !summary.is_empty() {
-            let summary = crate::i18n::tr_message(summary);
-            let text = egui::RichText::new(&summary).color(p.soft);
+            let text = egui::RichText::new(summary).color(p.soft);
             ui.add(egui::Label::new(text).truncate())
-                .on_hover_text(&summary);
+                .on_hover_text(summary);
         }
         egui::ScrollArea::both()
             .auto_shrink([false, false])

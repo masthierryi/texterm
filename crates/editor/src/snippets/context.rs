@@ -36,8 +36,15 @@ impl Context {
         for line in rope.slice(..cursor.min(rope.len_chars())).lines() {
             state.comment = false;
             let text = std::borrow::Cow::from(line);
-            for token in TOKENS.captures_iter(&text) {
-                let raw = &token[0];
+            let mut at = 0;
+            while let Some(token) = TOKENS.captures_at(&text, at) {
+                let m = token.get(0).unwrap();
+                if let Some(n) = crate::latex::url_length(&text[m.start()..]) {
+                    at = m.start() + n;
+                    continue;
+                }
+                at = m.end();
+                let raw = m.as_str();
                 if let Some(name) = token.get(2) {
                     let name = name.as_str().trim();
                     if &token[1] == "begin" {
@@ -171,6 +178,8 @@ fn context_precedence_comments_and_nested_modes() {
     assert!(check(r"λ \$ \%", "!math() and not comment()"));
     assert!(check(r"λ \$ \%", "text()") && !check("$", "text()") && !check("%", "text()"));
     assert!(check(r"λ % $", "comment() && !math()"));
+    assert!(check(r"\url{a%20é} $x", "math() && !comment()"));
+    assert!(check(r"\href{a%20é}{x% more", "comment()"));
     assert!(check("% $ \nabc", "not comment()"));
     assert!(check(
         r"\begin{align*}\begin{cases}",

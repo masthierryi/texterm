@@ -85,30 +85,53 @@ fn square_button(
     response.on_hover_text(tip)
 }
 
-/// The main action of the window: the only filled pill of the bar. While compiling, it
-/// stops the compilation and says so.
-pub fn run_button(ui: &mut Ui, c: &Config, label: &str, tip: &str, is_running: bool) -> Response {
+#[test]
+fn layout_regression_build_width() {
+    for id in ["orchard", "studio", "blocks", "doll"] {
+        let c = Config {
+            ui_style: id.into(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |ui| {
+            let run = run_button(ui, &c, "Compile", "", false, false).rect.width();
+            let arrow = icon_button(ui, &c, "down", "", false).rect.width();
+            let stop = run_button(ui, &c, "Stop", "", true, true).rect.width();
+            assert_eq!(run + ui.spacing().item_spacing.x + arrow, stop, "{id}");
+        })
+        .textures_delta
+        .clear();
+    }
+}
+
+/// Stop takes the recipe arrow's place when the two buttons merge.
+pub fn run_button(
+    ui: &mut Ui,
+    c: &Config,
+    label: &str,
+    tip: &str,
+    is_running: bool,
+    merge: bool,
+) -> Response {
     let p = theme::palette(c);
     let style = super::styles::active(c);
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let kind = if is_running {
-        ButtonKind::Secondary
-    } else {
-        ButtonKind::Primary
-    };
-    let ink = if is_running {
-        p.fg
-    } else {
-        style.button_text(p, kind)
-    };
-    let ink = if ui.is_enabled() {
-        ink
-    } else {
-        ink.gamma_multiply(0.45)
-    };
-    let text = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    use ButtonKind::{Primary, Secondary};
+    let kind = if is_running { Secondary } else { Primary };
+    let mut ink = style.button_text(p, kind);
+    if !ui.is_enabled() {
+        ink = ink.gamma_multiply(0.45);
+    }
+    let painter = ui.painter();
+    let measure = |name: &str| painter.layout_no_wrap(name.into(), font.clone(), ink);
+    let text = measure(label);
     let inside = SIZE + 6. + text.size().x;
-    let size = vec2(inside + 30., button_size(c));
+    let other = measure(tr(if is_running { "Compile" } else { "Stop" }));
+    let mut width = SIZE + 36. + text.size().x.max(other.size().x);
+    if merge {
+        width += button_size(c) + ui.spacing().item_spacing.x;
+    }
+    let size = vec2(width, button_size(c));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
     if ui.is_enabled() || is_running {

@@ -10,9 +10,6 @@ use crate::i18n::tr;
 impl Texterm {
     pub(super) fn dirty_for(&self, pending: Pending) -> Option<usize> {
         match pending {
-            Pending::Open => {
-                (!self.config.enable_editor_tabs && self.buffers[0].dirty).then_some(0)
-            }
             Pending::CloseBuffer => self.active().dirty.then_some(self.active),
             Pending::Folder
             | Pending::Recovered
@@ -24,11 +21,7 @@ impl Texterm {
 
     /// Whether the pending action would lose the document.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
-        match pending {
-            Pending::Open => index == 0,
-            Pending::CloseBuffer => index == self.active,
-            _ => true,
-        }
+        !matches!(pending, Pending::CloseBuffer) || index == self.active
     }
 
     pub(super) fn request(&mut self, pending: Pending, ctx: &Context) {
@@ -62,8 +55,7 @@ impl Texterm {
                 return;
             }
         }
-        if self.collaboration.isolated() && !matches!(pending, Pending::CloseBuffer | Pending::Open)
-        {
+        if self.collaboration.isolated() && !matches!(pending, Pending::CloseBuffer) {
             self.after_merge = Some(pending);
             self.collaboration.stop();
             return;
@@ -102,80 +94,6 @@ impl Texterm {
             Pending::Join => {
                 if let Some(root) = self.collaboration.prepared_root() {
                     self.open_folder(root, true);
-                }
-            }
-            Pending::Open => {
-                if let Some(path) = self.switch_file.take().or_else(|| {
-                    crate::desktop::file_dialog()?
-                        .set_title(&self.strings.open)
-                        .add_filter(
-                            &self.strings.document_file_type,
-                            &["tex", "typ", "md", "markdown", "bib", "sty", "cls"],
-                        )
-                        .add_filter(tr("All files"), &["*"])
-                        .pick_file()
-                }) {
-                    let outside = self
-                        .project
-                        .project_root
-                        .as_ref()
-                        .is_none_or(|root| !path.starts_with(root));
-                    if outside && self.session_git_root().is_some() {
-                        self.switch_file = Some(path);
-                        self.switch_prompt = Some(Pending::Open);
-                        return;
-                    }
-                    if self.collaboration.isolated() && outside {
-                        self.switch_file = Some(path);
-                        self.after_merge = Some(Pending::Open);
-                        self.collaboration.stop();
-                        return;
-                    }
-                    if self.config.enable_editor_tabs {
-                        if self.open_project_file(path)
-                            && outside
-                            && self.project.project_root.is_some()
-                        {
-                            self.project.global(&mut self.config);
-                            self.project = Project::default();
-                            self.tree = Tree::default();
-                            self.viewer = Default::default();
-                            self.compiler_issues.clear();
-                            self.resolve_document();
-                        }
-                        return;
-                    }
-                    let result = if let Some(index) = self.buffers.iter().position(|b| {
-                        b.kind == BufferKind::Document && b.path.as_ref() == Some(&path)
-                    }) && index > 0
-                    {
-                        Ok(self.buffers.remove(index))
-                    } else {
-                        DocumentBuffer::open(path, BufferKind::Document)
-                    };
-                    match result {
-                        Ok(buffer) => {
-                            if !self.discard_images(0) {
-                                self.buffers.push(buffer);
-                                return;
-                            }
-                            if outside {
-                                self.project.global(&mut self.config);
-                                if self.config.inline_preview {
-                                    self.show_pdf = false;
-                                }
-                                self.project = Project::default();
-                                self.viewer = Default::default();
-                                self.compiler_issues.clear();
-                            }
-                            self.buffers[0] = buffer;
-                            self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
-                            self.switch(0);
-                        }
-                        Err(error) => {
-                            self.report(&self.strings.open_error.clone(), &error.to_string())
-                        }
-                    }
                 }
             }
             Pending::CloseBuffer => {
@@ -270,6 +188,10 @@ impl Texterm {
             return;
         }
         if self.notices.is_none() && self.pending.is_none() {
+            if self.desktop.temporary.is_some() {
+                self.temp_dialog(ctx);
+                return;
+            }
             if self.tools.panel.is_some() {
                 self.tool_dialog(ctx);
                 return;
@@ -364,7 +286,7 @@ impl Texterm {
             self.switch_prompt = None;
             if choice == 2 {
                 self.discard_on_stop = false;
-                self.switch_file = None;
+                self.tools.new_project = None;
                 if matches!(action, Pending::Join) {
                     self.collaboration.cancel_join();
                 }
@@ -570,7 +492,7 @@ impl Texterm {
         };
 
         use crate::ui::settings_modal::{self, SettingsAction};
-        let previous = (draft.window_backdrop, draft.needs_alpha());
+        let previous = (draft.window_backdrop, draft.transparent_surface());
         let action = settings_modal::show(
             ctx,
             draft,
@@ -589,7 +511,7 @@ impl Texterm {
                     });
                 });
         }
-        if previous != (draft.window_backdrop, draft.needs_alpha()) {
+        if previous != (draft.window_backdrop, draft.transparent_surface()) {
             ui::styles::backdrop::apply(draft);
         }
         if let Some(action) = action {
@@ -888,7 +810,7 @@ impl Texterm {
                 })
             },
         );
-        match modal.inner {
+        match modal.inner.or_else(|| modal.should_close().then_some(2)) {
             Some(0) => {
                 for index in 0..self.buffers.len() {
                     let should_save = self.buffers[index].dirty && self.concerns(pending, index);
@@ -907,13 +829,7 @@ impl Texterm {
                 if matches!(pending, Pending::Join) {
                     self.collaboration.cancel_join();
                 }
-                self.pending = None;
-                self.focus_editor = true;
-            }
-            _ if modal.should_close() => {
-                if matches!(pending, Pending::Join) {
-                    self.collaboration.cancel_join();
-                }
+                self.tools.new_project = None;
                 self.pending = None;
                 self.focus_editor = true;
             }
@@ -1008,6 +924,11 @@ impl Texterm {
                 self.focus_editor = true;
             }
             Go::Settings => self.action(Action::Settings, ctx),
+            Go::New => self.action(Action::New, ctx),
+            Go::Temp => self.action(Action::TempFile, ctx),
+            Go::File(path) => {
+                self.open_project_file(path);
+            }
             Go::OpenFile => self.action(Action::Open, ctx),
             Go::OpenFolder => self.action(Action::Folder, ctx),
             Go::Project(folder) => self.open_project(folder, ctx),
@@ -1129,6 +1050,7 @@ impl Texterm {
             || self.collaboration.dialog.is_some()
             || self.finder.is_some()
             || self.themes.is_some()
+            || self.desktop.temporary.is_some()
             || self.tools.panel.is_some()
             || self.tree.edit.is_some()
             || self.tree.overwrite.is_some()

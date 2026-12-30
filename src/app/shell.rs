@@ -92,9 +92,10 @@ impl Texterm {
         };
         let height = shell::toolbar_height(&config);
         if self.sees(Panel::Menu) {
-            // In a narrow window the menu of Blocks takes a second line of the ceiling.
+            // Keep document controls on their own line when the menu would crowd them.
             let is_narrow = blocks::is_narrow(ui.available_width(), &config);
-            let extra = match is_stone && show_menu && is_narrow {
+            let separate = !style.code() && skin.look().gap > 0.;
+            let extra = match separate && show_menu && is_narrow {
                 true => style.row_height(&config) + 4.,
                 false => 0.,
             };
@@ -104,9 +105,17 @@ impl Texterm {
                     .max_rect()
                     .split_top_bottom_at_y(ui.max_rect().top() + height);
                 let inside = |rect: Rect| egui::UiBuilder::new().max_rect(rect);
-                ui.scope_builder(inside(line), |ui| self.main_toolbar(ui, show_menu));
+                ui.scope_builder(inside(line), |ui| {
+                    self.main_toolbar(ui, show_menu && (is_stone || extra == 0.))
+                });
                 if extra > 0. {
                     ui.scope_builder(inside(menu), |ui| self.menu(ui));
+                    if !self.menu_open
+                        && ui.input(|i| i.pointer.any_pressed())
+                        && !ui.rect_contains_pointer(menu)
+                    {
+                        self.menu_expanded = false;
+                    }
                 }
             });
         }
@@ -254,24 +263,35 @@ impl Texterm {
 
     fn usual_toolbar(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
         let bar = ui.max_rect();
-        let width = bar.width();
-        let is_document = self.active().kind == BufferKind::Document;
-        let right_edge = right_side(ui, &self.config, |ui| {
-            self.bar_button(
-                ui,
-                "settings",
-                Action::Settings,
-                self.settings.is_some(),
-                asked,
-            );
-            self.panel_buttons(ui, true, true, asked);
+        let c = &self.config;
+        let simple = ui::styles::active(c).skin().look().gap > 0.;
+        let scale = if simple { c.ui_font_size / 13. } else { 1. };
+        let width = bar.width() / scale;
+        let document = self.active().kind == BufferKind::Document;
+        let right_edge = right_side(ui, c, |ui| {
+            let panels = !simple || width > ROOM_FOR_MODES;
+            if panels {
+                let open = self.settings.is_some();
+                self.bar_button(ui, "settings", Action::Settings, open, asked);
+            }
+            self.panel_buttons(ui, panels, panels, asked);
             ui.add_space(4.);
-            self.compile_button(ui, false, asked);
-            if width > ROOM_FOR_EXTRAS {
-                self.recipe_button(ui, width > ROOM_FOR_RECIPE, asked);
-                if !self.is_fast() {
+            if !simple || document {
+                let threshold = if simple { 1150. } else { ROOM_FOR_RECIPE };
+                let named = width > threshold && (!simple || !show_menu);
+                let recipe = (width > ROOM_FOR_EXTRAS).then_some(named);
+                self.compile_button(ui, simple && width < 480., recipe, asked);
+                if simple && Action::DraftRun.fits(self.format()) {
+                    ui.add_enabled_ui(self.build.is_none() && self.can_compile(), |ui| {
+                        self.bar_button(ui, "draft", Action::DraftRun, false, asked);
+                    });
+                }
+                if recipe.is_some() && (!simple || width > 900.) && !self.is_fast() {
                     self.save_and_compile_button(ui, asked);
                 }
+            }
+            if simple && (show_menu || width <= 660.) {
+                return;
             }
             if width > ROOM_FOR_SEARCH {
                 ui.add_space(4.);
@@ -281,13 +301,18 @@ impl Texterm {
             }
         });
         let room = bar.with_max_x(right_edge - 8.);
-        let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
-            if !self.menu_button(ui, show_menu, f32::INFINITY) {
+        let left_edge = left_side(ui, &c.clone(), room, |ui| {
+            if self.menu_button(ui, show_menu, f32::INFINITY) {
+                return;
+            }
+            if !simple {
                 asked.action = asked.action.or(self.project_names(ui, width));
+            } else if document {
+                self.mode_switch(ui, asked);
             }
         });
         // In the middle of the window, or of what was left between both sides.
-        if show_menu || !is_document || width <= ROOM_FOR_MODES {
+        if simple || show_menu || !document || width <= ROOM_FOR_MODES {
             return;
         }
         // Half of what the two names take, in any language of the program.
@@ -342,7 +367,7 @@ impl Texterm {
     }
 
     /// `is_small` leaves only the icon.
-    fn compile_button(&self, ui: &mut Ui, is_small: bool, asked: &mut Asked) {
+    fn compile_button(&self, ui: &mut Ui, is_small: bool, recipe: Option<bool>, asked: &mut Asked) {
         let is_running = self.build.is_some();
         let label = tr(if is_running { "Stop" } else { "Compile" });
         let tip = match is_running {
@@ -350,15 +375,21 @@ impl Texterm {
             false => self.tip(Action::Compile, &self.strings.compile),
         };
         let c = &self.config;
-        let button = ui.add_enabled_ui(self.can_compile(), |ui| match is_small {
+        let merge = is_running && recipe == Some(false);
+        let button = ui.add_enabled_ui(self.can_compile() || is_running, |ui| match is_small {
             true => {
                 let icon = if is_running { "stop" } else { "play" };
                 shell::icon_button(ui, c, icon, &tip, is_running)
             }
-            false => shell::run_button(ui, c, label, &tip, is_running),
+            false => shell::run_button(ui, c, label, &tip, is_running, merge),
         });
         if button.inner.clicked() {
             asked.action = Some(Action::Compile);
+        }
+        if let Some(named) = recipe
+            && !merge
+        {
+            self.recipe_button(ui, named, asked);
         }
     }
 
@@ -461,14 +492,8 @@ impl Texterm {
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned());
         let mut chosen = None;
-        let button = shell::name_button(
-            ui,
-            c,
-            None,
-            name.as_deref().unwrap_or(tr("No project")),
-            true,
-            220.,
-        );
+        let title = name.as_deref().unwrap_or(tr("No project"));
+        let button = shell::name_button(ui, c, None, title, true, 220.);
         ui::widgets::dropdown(&button).show(|ui| {
             ui::widgets::dropdown_spacing(ui);
             let actions = [Action::Folder, Action::Open, Action::NewProject];
@@ -501,10 +526,8 @@ impl Texterm {
                 text.push_str(&format!("  •{}", repo.count));
             }
             let branch = shell::name_button(ui, c, Some("branch"), &text, false, 200.);
-            if branch
-                .on_hover_text(self.tip(Action::Git, &s.git_title))
-                .clicked()
-            {
+            let tip = self.tip(Action::Git, &s.git_title);
+            if branch.on_hover_text(tip).clicked() {
                 chosen = Some(Action::Git);
             }
         }
@@ -539,7 +562,7 @@ impl Texterm {
         let p = crate::theme::palette(&self.config);
         if let Some(status) = &self.build_status {
             let (mark, rest) = status.split_once(' ').unwrap_or(("", status));
-            let time = rest.trim_start_matches("err · ");
+
             let (color, name) = match mark {
                 "✓" => (p.success, "Build completed"),
                 "✗" => (p.error, "Build failed"),
@@ -549,8 +572,8 @@ impl Texterm {
             };
             // How many steps ran stays in the log of the compilation.
             let time = match mark {
-                "✓" => time.rsplit(" · ").next().unwrap_or(time),
-                _ => time,
+                "✓" | "✗" => rest.rsplit(" · ").next().unwrap_or(rest),
+                _ => rest,
             };
             return (color, format!("{}  ·  {time}", tr(name)));
         }

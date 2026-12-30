@@ -38,7 +38,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
     Some(match action {
         Open => "file",
         Folder => "folder",
-        Action::NewProject | New => "plus",
+        Action::NewProject | New | TempFile => "plus",
         Save => "save",
         SaveAs => "copy",
         SaveVersion => "reference",
@@ -87,28 +87,20 @@ pub fn open_first(ctx: &egui::Context) {
 }
 
 fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAction)] {
+    use ToolAction::*;
     if guest {
-        &[
-            ("Session chat", ToolAction::Chat),
-            ("Exit Session", ToolAction::Exit),
-        ]
+        &[("Session chat", Chat), ("Exit Session", Exit)]
     } else if running {
         &[
-            (
-                "Host / Collaboration Settings",
-                ToolAction::CollaborationSettings,
-            ),
-            ("Copy Invite Link", ToolAction::CopyInvite),
-            ("Session chat", ToolAction::Chat),
-            ("End session", ToolAction::Stop),
+            ("Host / Collaboration Settings", CollaborationSettings),
+            ("Copy Invite Link", CopyInvite),
+            ("Session chat", Chat),
+            ("End session", Stop),
         ]
     } else {
         &[
-            (
-                "Host / Collaboration Settings",
-                ToolAction::CollaborationSettings,
-            ),
-            ("Join Hosted Project...", ToolAction::Open(Dialog::Join)),
+            ("Host / Collaboration Settings", CollaborationSettings),
+            ("Join Hosted Project...", Open(Dialog::Join)),
         ]
     }
 }
@@ -133,7 +125,7 @@ pub fn show(
         (
             &s.file_menu,
             &[
-                &[Open, Folder, Action::NewProject],
+                &[New, TempFile, Open, Folder, Action::NewProject],
                 &[Save, SaveAs, AutoSave],
                 &[SaveVersion, VersionHistory],
                 &[ImportDocument, ExportDocument],
@@ -202,7 +194,12 @@ pub fn show(
         section
             .iter()
             .copied()
-            .filter(|action| action.is_awake(c.modules))
+            .filter(|&a| {
+                a.is_awake(c.modules)
+                    && !(running && a == DraftRun
+                        || a == SetMain && !main.0
+                        || a == ClearMain && !main.1)
+            })
             .collect()
     };
     let groups: Vec<(&str, Vec<Vec<Action>>)> = all
@@ -216,6 +213,180 @@ pub fn show(
         })
         .filter(|(title, sections)| !sections.is_empty() || *title == tools && has_tools)
         .collect();
+    let blocks = super::styles::active(c).blocks();
+    let mut draw_menu = |ui: &mut Ui, sections: &[Vec<Action>]| {
+        let chord = |a| {
+            if running && a == Compile {
+                String::new()
+            } else {
+                keys.active_chord(a, c.inline_preview)
+            }
+        };
+        let (mark, mode, next) = match super::styles::menu_mode(c) {
+            "always" => (Some(true), &s.always, "hidden"),
+            "hidden" => (Some(false), &s.hidden, "hover"),
+            _ => (None, &s.hover, "always"),
+        };
+        let menu_label = format!("{}: {mode}", s.menu_mode);
+        let label = |a: Action| match a {
+            ToggleMenu => menu_label.as_str(),
+            Compile if running => "■ Stop",
+            _ => a.label(s),
+        };
+        let mut width = 0f32;
+        for &a in sections.iter().flatten() {
+            width = width.max(row_width(ui, label(a), &chord(a)));
+            if a == TogglePreview {
+                width = width.max(row_width(ui, &s.compiler_mode, ""));
+            }
+        }
+        if sections.is_empty() {
+            let (git, ai) = (has(Module::Git), has(Module::Ai));
+            let collaboration = has(Module::Collab);
+            let panel = chord(Git);
+            let assistant = chord(Ai);
+            let items = session_items(collab.running(), collab.guest())
+                .iter()
+                .copied()
+                .filter(|(_, a)| match a {
+                    ToolAction::Open(_) | ToolAction::CollaborationSettings => collaboration,
+                    ToolAction::CopyInvite => collab.invite().is_some(),
+                    _ => true,
+                });
+            use ToolAction::{Completion, Context};
+            let context = c.ai_include_active_context;
+            let options = [
+                ("AI completion", c.ghost_text_enabled, Completion),
+                ("Include active context", context, Context),
+            ];
+            if git {
+                width = row_width(ui, "Git Panel", &panel).max(row_width(ui, "Git Sync", ""));
+            }
+            for (name, _) in items.clone() {
+                width = width.max(row_width(ui, name, ""));
+            }
+            if ai {
+                width = width.max(row_width(ui, "AI Assistant", &assistant));
+                for (name, ..) in options {
+                    width = width.max(row_width(ui, name, ""));
+                }
+            }
+            ui.set_width(width);
+            if git {
+                super::widgets::group_name(ui, "Git");
+                if icon_row(ui, Some("branch"), "Git Panel", &panel, None).clicked() {
+                    chosen = Some(Git);
+                }
+                if ui
+                    .add_enabled_ui(sync_block.is_none(), |ui| row(ui, "Git Sync", "", None))
+                    .inner
+                    .on_disabled_hover_text(sync_block.unwrap_or_default())
+                    .clicked()
+                {
+                    session = Some(ToolAction::Sync);
+                }
+            }
+            if collaboration || collab.running() {
+                if git {
+                    super::widgets::divider(ui);
+                }
+                super::widgets::group_name(ui, "Collaboration");
+                for (label, action) in items {
+                    if row(ui, label, "", None).clicked() {
+                        session = Some(action);
+                    }
+                }
+            }
+            if ai {
+                if git || collaboration || collab.running() {
+                    super::widgets::divider(ui);
+                }
+                super::widgets::group_name(ui, "AI");
+                if icon_row(ui, Some("ai"), "AI Assistant", &assistant, None).clicked() {
+                    chosen = Some(Ai);
+                }
+                for (label, enabled, action) in options {
+                    if row(ui, label, "", Some(Some(enabled))).clicked() {
+                        session = Some(action);
+                    }
+                }
+            }
+            if chosen.is_some() || session.is_some_and(tool_closes) {
+                ui.close();
+            }
+            return;
+        }
+        ui.set_width(width);
+        for (i, section) in sections.iter().enumerate() {
+            if i > 0 {
+                super::widgets::divider(ui);
+            }
+            for &a in section {
+                if a == ToggleMenu {
+                    if row(ui, &menu_label, &chord(a), Some(mark)).clicked() {
+                        chosen = Some(MenuMode(next));
+                    }
+                    continue;
+                }
+                let state = match a {
+                    AlwaysOnTop => Some(c.always_on_top),
+                    AutoSave => Some(c.auto_save),
+                    CompileOnSave => Some(c.auto_compile_on_save),
+                    Status(_) => Some(c.show_status_bar),
+                    LineNumbers => Some(c.line_numbers),
+                    ToggleRelative => Some(c.relative_line_numbers),
+                    Wrap => Some(c.word_wrap),
+                    Tree => Some(c.show_project_tree),
+                    Problems => Some(c.show_problems_panel),
+                    Outline => Some(c.show_outline),
+                    LiveStrip => Some(c.live_preview_strip),
+                    Sheet(view) => Some(c.inline_preview && c.page_view == view),
+                    PdfWindow => Some(c.pdf_window),
+                    TogglePdf => Some(pdf),
+                    TogglePreview => Some(c.inline_preview),
+                    SpellCheck => Some(c.spell_check),
+                    GrammarCheck => Some(c.grammar_check),
+                    SetVim(v) => Some(v == (c.editor_mode == "vim")),
+                    _ => None,
+                };
+                if a == TogglePreview
+                    && row(ui, &s.compiler_mode, "", Some(Some(!c.inline_preview))).clicked()
+                    && c.inline_preview
+                {
+                    chosen = Some(a);
+                }
+                let icon = match (blocks, a) {
+                    (true, Compile) => Some("run"),
+                    (true, TogglePreview) => Some("bolt"),
+                    (true, Sheet(PageView::Single)) => Some("eye"),
+                    (true, Sheet(PageView::Beside)) => Some("book"),
+                    (true, CompileOnSave) => Some("switch"),
+                    _ => icon_of(a),
+                };
+                let key = chord(a);
+                let item = ui
+                    .add_enabled_ui(a.fits(format), |ui| {
+                        icon_row(ui, icon, label(a), &key, state.map(Some))
+                    })
+                    .inner;
+                if !a.fits(format) {
+                    item.on_disabled_hover_text(a.misfit(format));
+                    continue;
+                }
+                if a == TogglePreview {
+                    item.clone().on_hover_text(&s.workflow_help);
+                } else if a == DraftRun {
+                    item.clone().on_hover_text(&s.draft_help);
+                }
+                if item.clicked() && (a != TogglePreview || !c.inline_preview) {
+                    chosen = Some(a);
+                    if closes(a) {
+                        ui.close();
+                    }
+                }
+            }
+        }
+    };
     egui::MenuBar::new()
         .config(
             egui::containers::menu::MenuConfig::default()
@@ -233,7 +404,6 @@ pub fn show(
             let current = ids
                 .iter()
                 .position(|id| egui::Popup::is_id_open(ui.ctx(), *id));
-            let blocks = super::styles::active(c).blocks();
             let buttons: Vec<_> = groups
                 .iter()
                 .enumerate()
@@ -271,210 +441,12 @@ pub fn show(
                     .show(|ui| {
                         super::widgets::dropdown_spacing(ui);
 
-                        let mut width = 0f32;
-                        for &action in sections.iter().flat_map(|group| group.iter()) {
-                            let chord = keys.active_chord(action, c.inline_preview);
-                            let labels: Vec<String> = match action {
-                                ToggleMenu => [&s.always, &s.hidden, &s.hover]
-                                    .into_iter()
-                                    .map(|v| format!("{}: {v}", s.menu_mode))
-                                    .collect(),
-                                TogglePreview => {
-                                    vec![action.label(s).to_owned(), s.compiler_mode.clone()]
-                                }
-                                _ => vec![action.label(s).to_owned()],
-                            };
-                            for label in &labels {
-                                width = width.max(row_width(ui, label, &chord));
-                            }
-                        }
-                        if sections.is_empty() {
-                            let (git, ai) = (has(Module::Git), has(Module::Ai));
-                            let collaboration = has(Module::Collab);
-                            let panel = keys.active_chord(Git, c.inline_preview);
-                            let assistant = keys.active_chord(Ai, c.inline_preview);
-                            let items = session_items(collab.running(), collab.guest());
-                            let width = row_width(ui, "Host / Collaboration Settings", "")
-                                .max(row_width(ui, "AI Assistant", &assistant))
-                                .max(row_width(ui, "Git Panel", &panel));
-                            ui.set_width(width);
-                            if git {
-                                super::widgets::group_name(ui, "Git");
-                                if icon_row(ui, Some("branch"), "Git Panel", &panel, None).clicked()
-                                {
-                                    chosen = Some(Git);
-                                }
-                                if ui
-                                    .add_enabled_ui(sync_block.is_none(), |ui| {
-                                        row(ui, "Git Sync", "", None)
-                                    })
-                                    .inner
-                                    .on_disabled_hover_text(sync_block.unwrap_or_default())
-                                    .clicked()
-                                {
-                                    session = Some(ToolAction::Sync);
-                                }
-                            }
-                            if collaboration || collab.running() {
-                                if git {
-                                    super::widgets::divider(ui);
-                                }
-                                super::widgets::group_name(ui, "Collaboration");
-                                for &(label, action) in items {
-                                    if matches!(
-                                        action,
-                                        ToolAction::Open(_) | ToolAction::CollaborationSettings
-                                    ) && !collaboration
-                                    {
-                                        continue;
-                                    }
-                                    if matches!(action, ToolAction::CopyInvite)
-                                        && collab.invite().is_none()
-                                    {
-                                        continue;
-                                    }
-                                    if row(ui, label, "", None).clicked() {
-                                        session = Some(action);
-                                    }
-                                }
-                            }
-                            if ai {
-                                if git || collaboration || collab.running() {
-                                    super::widgets::divider(ui);
-                                }
-                                super::widgets::group_name(ui, "AI");
-                                if icon_row(ui, Some("ai"), "AI Assistant", &assistant, None)
-                                    .clicked()
-                                {
-                                    chosen = Some(Ai);
-                                }
-                                for (label, enabled, action) in [
-                                    (
-                                        "AI completion",
-                                        c.ghost_text_enabled,
-                                        ToolAction::Completion,
-                                    ),
-                                    (
-                                        "Include active context",
-                                        c.ai_include_active_context,
-                                        ToolAction::Context,
-                                    ),
-                                ] {
-                                    if row(ui, label, "", Some(Some(enabled))).clicked() {
-                                        session = Some(action);
-                                    }
-                                }
-                            }
-                            if chosen.is_some() || session.is_some_and(tool_closes) {
-                                ui.close();
-                            }
-                            return;
-                        }
-                        ui.set_width(width);
-                        for (i, section) in sections.iter().enumerate() {
-                            if section.contains(&SetMain) && !main.0 && !main.1 {
-                                continue;
-                            }
-                            if i > 0 {
-                                super::widgets::divider(ui);
-                            }
-                            for &a in section {
-                                if running && a == DraftRun {
-                                    continue;
-                                }
-                                if a == SetMain && !main.0 || a == ClearMain && !main.1 {
-                                    continue;
-                                }
-                                if a == ToggleMenu {
-                                    let (state, label, next) = match super::styles::menu_mode(c) {
-                                        "always" => (Some(true), &s.always, "hidden"),
-                                        "hidden" => (Some(false), &s.hidden, "hover"),
-                                        _ => (None, &s.hover, "always"),
-                                    };
-                                    if row(
-                                        ui,
-                                        &format!("{}: {}", s.menu_mode, label),
-                                        &keys.active_chord(a, c.inline_preview),
-                                        Some(state),
-                                    )
-                                    .clicked()
-                                    {
-                                        chosen = Some(MenuMode(next));
-                                    }
-                                    continue;
-                                }
-                                let state = match a {
-                                    AlwaysOnTop => Some(c.always_on_top),
-                                    AutoSave => Some(c.auto_save),
-                                    CompileOnSave => Some(c.auto_compile_on_save),
-                                    Status(_) => Some(c.show_status_bar),
-                                    LineNumbers => Some(c.line_numbers),
-                                    ToggleRelative => Some(c.relative_line_numbers),
-                                    Wrap => Some(c.word_wrap),
-                                    Tree => Some(c.show_project_tree),
-                                    Problems => Some(c.show_problems_panel),
-                                    Outline => Some(c.show_outline),
-                                    LiveStrip => Some(c.live_preview_strip),
-                                    Sheet(view) => Some(c.inline_preview && c.page_view == view),
-                                    PdfWindow => Some(c.pdf_window),
-                                    TogglePdf => Some(pdf),
-                                    TogglePreview => Some(c.inline_preview),
-                                    SpellCheck => Some(c.spell_check),
-                                    GrammarCheck => Some(c.grammar_check),
-                                    SetVim(v) => Some(v == (c.editor_mode == "vim")),
-                                    _ => None,
-                                };
-                                if a == TogglePreview
-                                    && row(ui, &s.compiler_mode, "", Some(Some(!c.inline_preview)))
-                                        .clicked()
-                                    && c.inline_preview
-                                {
-                                    chosen = Some(a);
-                                }
-                                let chord = keys.active_chord(a, c.inline_preview);
-                                let item = ui
-                                    .add_enabled_ui(a.fits(format), |ui| {
-                                        icon_row(
-                                            ui,
-                                            if blocks {
-                                                match a {
-                                                    Compile => Some("run"),
-                                                    TogglePreview => Some("bolt"),
-                                                    Sheet(PageView::Single) => Some("eye"),
-                                                    Sheet(PageView::Beside) => Some("book"),
-                                                    CompileOnSave => Some("switch"),
-                                                    _ => icon_of(a),
-                                                }
-                                            } else {
-                                                icon_of(a)
-                                            },
-                                            if running && a == Compile {
-                                                "■ Stop"
-                                            } else {
-                                                a.label(s)
-                                            },
-                                            if running && a == Compile { "" } else { &chord },
-                                            state.map(Some),
-                                        )
-                                    })
-                                    .inner;
-                                if !a.fits(format) {
-                                    item.on_disabled_hover_text(a.misfit(format));
-                                    continue;
-                                }
-                                if a == TogglePreview {
-                                    item.clone().on_hover_text(&s.workflow_help);
-                                } else if a == DraftRun {
-                                    item.clone().on_hover_text(&s.draft_help);
-                                }
-                                if item.clicked() && (a != TogglePreview || !c.inline_preview) {
-                                    chosen = Some(a);
-                                    if closes(a) {
-                                        ui.close();
-                                    }
-                                }
-                            }
-                        }
+                        let room = (ui.ctx().content_rect().bottom() - button.rect.bottom() - 24.)
+                            .max(32.);
+                        egui::ScrollArea::vertical()
+                            .max_height(room)
+                            .min_scrolled_height(32.)
+                            .show(ui, |ui| draw_menu(ui, &sections));
                     })
                     .is_some();
             }
@@ -491,6 +463,70 @@ pub fn show(
             }
         });
     (open, chosen, session)
+}
+
+#[test]
+fn layout_regression_short_menu() {
+    let keys = Bindings::parse(crate::keybinds::template()).unwrap();
+    for id in crate::ui::styles::names() {
+        let ctx = egui::Context::default();
+        let c = Config {
+            ui_style: id.clone(),
+            ..Default::default()
+        };
+        crate::ui::styles::apply(&ctx, &c, super::styles::active(&c).default_ui_font().1);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 540.));
+        open_first(&ctx);
+        let mut last = None;
+        let mut reached = false;
+        for frame in 0..9 {
+            let mut events = vec![egui::Event::PointerMoved(egui::pos2(70., 110.))];
+            if frame >= 3 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Page,
+                    delta: egui::vec2(0., -1.),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Default::default(),
+                });
+            }
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show(
+                        ui,
+                        &Strings::default(),
+                        &c,
+                        &keys,
+                        None,
+                        false,
+                        false,
+                        (false, false),
+                        &Default::default(),
+                        Format::Latex,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            let strings = Strings::default();
+            reached |= out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==Quit.label(&strings) && s.clip_rect.contains_rect(s.shape.visual_bounding_rect()) && screen.contains_rect(s.shape.visual_bounding_rect())));
+            last = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.pos.y > 40. => {
+                        Some((t.pos.y + t.galley.size().y).min(s.clip_rect.bottom()))
+                    }
+                    _ => None,
+                })
+                .reduce(f32::max);
+        }
+        assert!(reached, "Last File item unreachable in {id}");
+        assert!(last.is_some_and(|y| y < 535.), "{id} {last:?}");
+    }
 }
 
 #[test]
@@ -583,7 +619,7 @@ fn view_stays_open_across_mode_changes() {
     let s = Strings::default();
     let mut c = Config {
         ui_style: "tui".into(),
-        menu_bar_mode: "hover".into(),
+        tui_menu_bar_mode: "hover".into(),
         ..Default::default()
     };
     let frame = |events, c: &Config| {
@@ -662,7 +698,7 @@ fn view_stays_open_across_mode_changes() {
         assert!(open);
         let (_, action) = click(locate(&out, &s.menu_mode), &c);
         assert!(matches!(action,Some(MenuMode(value)) if value==next));
-        c.menu_bar_mode = next.into();
+        super::styles::set_menu_mode(&mut c, next);
     }
     assert!(frame(vec![], &c).0.0);
     for (label, expected) in [

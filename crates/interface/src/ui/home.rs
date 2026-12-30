@@ -55,6 +55,9 @@ pub enum Go {
     Settings,
     OpenFolder,
     OpenFile,
+    New,
+    Temp,
+    File(PathBuf),
     Project(PathBuf),
     Create(Template, PathBuf),
 }
@@ -62,6 +65,7 @@ pub enum Go {
 pub struct Home {
     pub page: Page,
     recent: Vec<Recent>,
+    temporary: Vec<PathBuf>,
     filter: String,
     templates: Vec<Template>,
     chosen: usize,
@@ -90,6 +94,7 @@ impl Home {
         let mut home = Self {
             page,
             recent: recent::load(),
+            temporary: crate::temporary::recent(),
             filter: String::new(),
             templates: Template::all(),
             chosen: 0,
@@ -193,10 +198,7 @@ impl Home {
                     .scope_builder(UiBuilder::new().max_rect(page), |ui| match self.page {
                         Page::Projects => self.projects(ui, c),
                         Page::New => self.new_project(ui, c),
-                        Page::Start => {
-                            start(ui, c, s, keys);
-                            None
-                        }
+                        Page::Start => start(ui, c, s, keys, self),
                     })
                     .inner;
                 go = go.take().or(own);
@@ -245,6 +247,12 @@ impl Home {
                 self.error.clear();
             }
         }
+        if nav_row(ui, c, "file", "New document", false).clicked() {
+            go = Some(Go::New);
+        }
+        if nav_row(ui, c, "new_file", "Create temp file", false).clicked() {
+            go = Some(Go::Temp);
+        }
         if nav_row(ui, c, "settings", "Settings", false).clicked() {
             go = Some(Go::Settings);
         }
@@ -266,10 +274,10 @@ impl Home {
     fn projects(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
         let mut go = None;
         headline(ui, c, "Projects");
-        if self.recent.is_empty() {
+        if self.recent.is_empty() && self.temporary.is_empty() {
             return self.first_time(ui, c);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let buttons = ["Open folder", "Open file"].map(|text| widgets::tool_width(ui, c, text));
             let new = ["Blank project", "New project"].map(|text| widgets::tool_width(ui, c, text));
             let used = buttons.iter().chain(&new).sum::<f32>() + 5. * ui.spacing().item_spacing.x;
@@ -300,6 +308,22 @@ impl Home {
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.;
+                let files = self
+                    .temporary
+                    .iter()
+                    .filter(|p| p.display().to_string().to_lowercase().contains(&wanted));
+                for path in files {
+                    if count == 0 {
+                        ui.strong(tr("Recent temporary files"));
+                    }
+                    count += 1;
+                    if recent_link(ui, path) {
+                        go = Some(Go::File(path.clone()));
+                    }
+                }
+                if !self.recent.is_empty() {
+                    ui.strong(tr("Recent projects"));
+                }
                 for own in &self.recent {
                     let path = own.path.display().to_string();
                     if !path.to_lowercase().contains(&wanted) {
@@ -872,7 +896,18 @@ fn template_card(
 
 /// First steps: the style, the editing mode, the programs, the modules and the shortcuts
 /// worth knowing on the first day.
-fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
+fn recent_link(ui: &mut Ui, path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    ui.add(egui::Button::selectable(false, name.as_ref()).truncate())
+        .on_hover_text(path.display().to_string())
+        .clicked()
+}
+
+fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings, home: &Home) -> Option<Go> {
+    let mut go = None;
     headline(ui, c, "Getting started");
     egui::ScrollArea::vertical()
         .auto_shrink(false)
@@ -883,6 +918,26 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
             let part = |ui: &mut Ui, title: &str, body: &mut dyn FnMut(&mut Ui)| {
                 styles::active(&look).section(ui, &look, tr(title), body);
             };
+            if home.recent.iter().any(|r| r.path.is_dir()) {
+                ui.strong(tr("Recent projects"));
+                ui.horizontal_wrapped(|ui| {
+                    for r in home.recent.iter().filter(|r| r.path.is_dir()).take(5) {
+                        if recent_link(ui, &r.path) {
+                            go = Some(Go::Project(r.path.clone()));
+                        }
+                    }
+                });
+            }
+            if !home.temporary.is_empty() {
+                ui.strong(tr("Recent temporary files"));
+                ui.horizontal_wrapped(|ui| {
+                    for p in home.temporary.iter().take(5) {
+                        if recent_link(ui, p) {
+                            go = Some(Go::File(p.clone()));
+                        }
+                    }
+                });
+            }
             part(ui, "Interface style", &mut |ui| style_cards(ui, c));
             part(ui, "Editing", &mut |ui| {
                 let now = usize::from(c.editor_mode == "vim");
@@ -944,6 +999,7 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings) {
                 widgets::toggle(ui, text, &mut c.show_hints_on_startup);
             });
         });
+    go
 }
 
 /// A program: where it is, or where it comes from.

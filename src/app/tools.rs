@@ -161,14 +161,13 @@ impl Texterm {
     }
 
     /// Opens the file or the folder given on the command line.
-    pub fn open_argument(&mut self, path: PathBuf, ctx: &Context) {
+    pub fn open_argument(&mut self, path: PathBuf) {
         self.home = None;
         self.focus_editor = true;
         if path.is_dir() {
             self.open_folder(path, false);
         } else {
-            self.switch_file = Some(path);
-            self.finish(Pending::Open, ctx);
+            self.open_project_file(path);
         }
     }
 
