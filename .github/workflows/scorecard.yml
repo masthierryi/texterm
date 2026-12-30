@@ -1,0 +1,62 @@
+name: Scorecard supply-chain security
+
+on:
+  # Executa quando regras de proteção de branch mudam
+  branch_protection_rule:
+  # Executa toda semana automaticamente (sábados às 01:30 UTC)
+  schedule:
+    - cron: '30 1 * * 6'
+  # Executa a cada push na branch principal
+  push:
+    branches: [ main ]
+  # Permite disparar manualmente pela aba Actions na primeira vez
+  workflow_dispatch:
+
+# Princípio do menor privilégio: o próprio Scorecard cobra isso em Token-Permissions.
+permissions: read-all
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    permissions:
+      # Necessário para publicar o relatório .sarif em Security > Code scanning
+      security-events: write
+      # Necessário para publicar o resultado público (usado pelo badge) via OIDC
+      id-token: write
+      # Necessário para actions/checkout ler o repositório
+      contents: read
+      # Permite ler metadados de workflows/execuções do repositório público
+      actions: read
+
+    steps:
+      # DICA: Para nota máxima em Pinned-Dependencies, fixe cada action pelo SHA completo
+      # (veja o guia abaixo usando o template oficial do GitHub ou a ferramenta pinact).
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run analysis
+        uses: ossf/scorecard-action@v2
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Publica o resultado na API pública da OpenSSF (necessário para o badge funcionar).
+          # Só funciona em repositórios públicos.
+          publish_results: true
+          # Opcional: se o check Branch-Protection reclamar de acesso, crie um PAT somente-leitura
+          # salvo no secret SCORECARD_TOKEN e descomente a linha abaixo:
+          # repo_token: ${{ secrets.SCORECARD_TOKEN }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload to code-scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: results.sarif
