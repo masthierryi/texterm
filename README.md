@@ -33,33 +33,36 @@
 
 **You see the document while you write it.** Formulas, tables, figures, theorems and citations are drawn in the text itself, without compiling. Put the cursor in one and its code comes back.
 
-## The PDF and the text are one thing
+## Improved SyncTex 
 
 Double-click a word in the PDF and the cursor goes to that word. Not to its line: to the word. It works the other way too, and [99.8 % of the words land exactly](docs/en/performance.md#jumps), measured with real TeX.
 
 ![Jumping between the PDF and the text](assets/screenshots/jumps.gif)
 
-## Tables without suffering
+## Table and matrix visual editor
 
-Paste from a spreadsheet, merge cells, align with a click. The code comes out in LaTeX, Typst or Markdown, and a table already in your document opens in the same window.
+Paste from a spreadsheet, merge cells, align with a click. The code comes out in LaTeX, Typst or Markdown, and a table already in your document can also be edited visually.
 
 ![The table editor](assets/screenshots/tables.gif)
 
-## Write together, without an account
+## Online collab, without an account (local-hosted, TailScale or Public relay)
 
-Send an invite. The two computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile.
+Send an invite. The computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile. It also supports connection via TailScale and local-host network. 
 
 ![Two people in the same text](assets/screenshots/session.gif)
 
-## It compiles by reading the document
+## Out-of-Source Compiling and Multi-Layer Caching 
 
-`F5`, and that is all. The engine, the bibliography program and the number of passes are chosen for you, without Perl or `latexmk`, and no auxiliary file enters your folder. With Typst, the PDF follows what you type:
+Keeps project directories clean by isolating all auxiliary artifacts  inside `%LOCALAPPDATA%\texterm\build\<project_hash>\` and copying only `<main>.pdf` back. Support multi-engine reciepes (`xe`, `Lua`, `pdf` - latex). Pre-compiled pramble, TikZ externalization, MiKTeX auto-install packages. Typst live compilation and markdown to pdf.
 
 ![Typst while typing](assets/screenshots/typst.gif)
 
 ## It is yours
 
-Seven styles, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [build an interface of your own from a screenshot](CUSTOMIZING.md).
+Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [build an interface of your own](CUSTOMIZING.md). 
+
+> [!WARNING]
+> Styles may recieve a refactoring: I'm thinking on putting styles as downloadable zips in another repo, sou you don't need to recompile and the binary doesn't grow. 
 
 ![Changing the style](assets/screenshots/styles.gif)
 
@@ -69,7 +72,7 @@ Seven styles, more than thirty color themes, Vim or standard keys, panels on any
 - **Checks while you type**: what does not close, the label nobody defined, the package that is missing.
 - **Spelling and grammar**, offline, in several languages at once.
 - **Git**, local versions with side-by-side comparison, and suggested changes you accept or not.
-- **AI, only if you want it**: off by default, with a local model or your own key. It never writes in the document by itself.
+- **AI, only if you want it**: off by default, with a local model or your own key. It never writes in the document by itself (No O-auth yet).
 - **Word, LibreOffice and HTML**, in and out, with Pandoc.
 
 The whole list, with the limits of each part, is in [Features](docs/en/features.md).
@@ -93,13 +96,12 @@ The programs are not signed, so the system warns once. [Details, checksums and b
 
 | Key | |
 | --- | --- |
-| `F5` · `F6` | Compile · draft, without pictures |
 | `Ctrl+Shift+V` | Fast Mode |
 | `Ctrl+P` · `Ctrl+Shift+P` | Go to a file, section or label · run any command |
 | `Alt+S` `Alt+E` `Alt+T` `Alt+R` | A symbol, an equation, a table, a reference |
 | `F1` `F2` `F3` `F4` | Hide the left, bottom, top and right sides, as `h j k l` |
-| `F7` `F8` `F9` `F10` | Problems · PDF · AI · Git |
-| `F11` | Every shortcut and snippet |
+| `F5` · `F6`  `F7` `F8` | Compile · draft, without pictures · Problems · PDF |
+| `F9` `F10` `F11` | AI · Git · Every shortcut and snippet |
 
 </details>
 
