@@ -28,6 +28,7 @@ mod rows;
 mod session;
 mod settings;
 mod shell;
+mod snippet_hint;
 mod spelling;
 mod suggestions;
 mod temporary;
@@ -89,6 +90,7 @@ enum Pending {
     Join,
     ExitSession,
     CloseBuffer,
+    CloseTab(usize),
     Quit,
 }
 struct PendingSave {

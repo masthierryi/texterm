@@ -87,7 +87,10 @@ impl Outline {
                 )
             });
             // Let DWM retain the strips while they move, including over acrylic.
-            if guides.iter().any(|g| g.is_null() || SetLayeredWindowAttributes(*g, 0, 255, LWA_ALPHA) == 0) {
+            if guides
+                .iter()
+                .any(|g| g.is_null() || SetLayeredWindowAttributes(*g, 0, 255, LWA_ALPHA) == 0)
+            {
                 for guide in guides {
                     if !guide.is_null() {
                         DestroyWindow(guide);

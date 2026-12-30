@@ -134,7 +134,10 @@ impl WindowResize {
     pub(super) fn update(&self, ctx: &Context, pointer: Pos2) -> Rect {
         let target = self.target(pointer);
         let id = self.viewport;
-        if !matches!(self.direction, ResizeDirection::East | ResizeDirection::South | ResizeDirection::SouthEast) {
+        if !matches!(
+            self.direction,
+            ResizeDirection::East | ResizeDirection::South | ResizeDirection::SouthEast
+        ) {
             ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(target.min));
         }
         ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(target.size()));

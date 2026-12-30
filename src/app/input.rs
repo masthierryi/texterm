@@ -778,7 +778,10 @@ impl Texterm {
     }
 
     pub(super) fn window_drag(&self, pos: egui::Pos2, m: egui::Modifiers) -> bool {
-        self.config.alt_mouse_window && m.alt && !m.ctrl && (self.config.editor_mode == "vim" || !self.editor_rect.contains(pos))
+        self.config.alt_mouse_window
+            && m.alt
+            && !m.ctrl
+            && (self.config.editor_mode == "vim" || !self.editor_rect.contains(pos))
     }
 
     /// The command tied to a key. Undo and redo also answer while it is held.

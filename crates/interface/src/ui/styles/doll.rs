@@ -135,7 +135,13 @@ impl Skin for Doll {
     }
     fn window(&self, ctx: &egui::Context, p: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
         let strength = if p.is_dark() { 0.07 } else { 0.5 };
-        materials::cover(ctx, rect, Material::Hearts, Color32::WHITE.gamma_multiply(strength), fill)
+        materials::cover(
+            ctx,
+            rect,
+            Material::Hearts,
+            Color32::WHITE.gamma_multiply(strength),
+            fill,
+        )
     }
     fn scene(&self, b: Brush, rect: Rect) {
         let [top, bottom] = [b.p.frame, b.p.frame.lerp_to_gamma(b.p.accent, 0.35)];
@@ -182,7 +188,8 @@ impl Skin for Doll {
                 } else {
                     [candy(b.p), candy(b.p).lerp_to_gamma(Color32::WHITE, 0.4)]
                 };
-                b.painter.add(materials::blend(cloth, [top, top, bottom, bottom]));
+                b.painter
+                    .add(materials::blend(cloth, [top, top, bottom, bottom]));
                 // Lace: half circles with a hole each, under a seam.
                 let lace = paper(b.p);
                 let mut x = rect.left() + 8.;

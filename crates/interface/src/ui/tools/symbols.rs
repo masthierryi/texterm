@@ -120,3 +120,9 @@ impl Panel for Symbols {
         }
     }
 }
+#[test]
+fn typst_integral_inserts_the_unicode_character() {
+    let symbol = SYMBOLS.iter().find(|s| s.command == r"\int").unwrap();
+    assert_eq!(insertion(symbol, Format::Typst).text, "∫");
+    assert_eq!(insertion(symbol, Format::Latex).text, r"\int ");
+}

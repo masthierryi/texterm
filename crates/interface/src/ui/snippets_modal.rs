@@ -4,6 +4,7 @@
 //! the person, with what each writes. In: the store of snippets. Out: the page.
 use super::help_modals::{columns, is_wanted, query, render_cheatsheet_card, render_key_pill};
 use crate::{
+    format::Format,
     i18n::{Strings, tr},
     snippets::store::{Reference, SnippetStore},
 };
@@ -42,7 +43,7 @@ fn context_label<'a>(s: &'a Strings, context: &'a str) -> Cow<'a, str> {
     label.as_str().into()
 }
 
-pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
+pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore, format: Format) {
     let query = query(ui);
     if query.is_empty() {
         ui.weak(tr(
@@ -51,7 +52,7 @@ pub fn show(ui: &mut Ui, s: &Strings, store: &SnippetStore) {
         ui.add_space(6.);
     }
     let mut groups = std::collections::BTreeMap::new();
-    for entry in store.reference() {
+    for entry in store.reference_for(format) {
         let category = if entry.category.is_empty() {
             &s.snippet_uncategorized
         } else {

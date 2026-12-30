@@ -33,12 +33,19 @@ pub fn read(name: &str) -> Result<Option<String>, String> {
     if !outcome(unsafe { CredReadW(target(name).as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) })? {
         return Ok(None);
     }
+    if found.is_null() {
+        return Err("Credential Manager: missing credential pointer".into());
+    }
     // Windows gives a pointer to its own memory, valid until `CredFree`.
     let bytes = unsafe {
         let credential = &*found;
         let size = credential.CredentialBlobSize as usize;
         let bytes = match size {
             0 => Vec::new(),
+            _ if credential.CredentialBlob.is_null() || size > isize::MAX as usize => {
+                CredFree(found.cast());
+                return Err("Credential Manager: invalid credential blob".into());
+            }
             _ => std::slice::from_raw_parts(credential.CredentialBlob, size).to_vec(),
         };
         CredFree(found.cast());

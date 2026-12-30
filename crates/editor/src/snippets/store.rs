@@ -130,6 +130,20 @@ impl SnippetStore {
         })
     }
 
+    /// The sheet follows the document, with LaTeX as the fallback for plain files.
+    pub fn reference_for(&self, format: Format) -> impl Iterator<Item = Reference<'_>> {
+        let format = if format == Format::Plain {
+            Format::Latex
+        } else {
+            format
+        };
+        self.reference().filter(move |entry| entry.format == format)
+    }
+
+    pub fn tab_at(&self, b: &DocumentBuffer) -> bool {
+        engine::tab_at(&self.definitions, b)
+    }
+
     pub fn expand(&self, b: &mut DocumentBuffer, auto: bool) -> Option<Tabstops> {
         engine::expand(&self.definitions, b, auto, 0)
     }
@@ -221,6 +235,43 @@ fn with(text: &str, key: &str, category: &str, entries: &[(String, Entry)]) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::buffer::BufferKind;
+
+    #[test]
+    fn reference_uses_the_open_format() {
+        let store = SnippetStore::shipped();
+        for (format, expected) in [
+            (Format::Latex, Format::Latex),
+            (Format::Typst, Format::Typst),
+            (Format::Markdown, Format::Markdown),
+            (Format::Plain, Format::Latex),
+        ] {
+            let entries: Vec<_> = store.reference_for(format).collect();
+            assert!(!entries.is_empty());
+            assert!(entries.iter().all(|entry| entry.format == expected));
+        }
+    }
+
+    #[test]
+    fn tab_hint_matches_only_available_manual_triggers() {
+        let store = SnippetStore::parse(
+            "[tex]\na = [{ on = 'ff', to = 'fraction', options = 'w' }, { on = 'auto', to = 'x', options = 'A' }]\n[typ]\na = [{ on = 'zz', to = 'z', options = 'w' }]",
+        ).unwrap();
+        for (path, text, cursor, expected) in [
+            ("a.tex", "ç ff 😀", 3, true),
+            ("a.tex", "ç ff 😀", 4, true),
+            ("a.tex", "aff", 3, false),
+            ("a.tex", "auto", 4, false),
+            ("a.typ", "ff", 2, false),
+            ("a.typ", "zz", 1, true),
+            ("a.txt", "ff", 2, false),
+        ] {
+            let mut b = DocumentBuffer::new(Some(path.into()), BufferKind::Document, text);
+            b.move_to(cursor, false);
+            assert_eq!(store.tab_at(&b), expected, "{path} {text} {cursor}");
+            assert_eq!(b.rope().to_string(), text);
+        }
+    }
 
     #[test]
     fn each_format_has_its_own_table() {

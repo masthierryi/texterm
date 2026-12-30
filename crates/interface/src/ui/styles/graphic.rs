@@ -162,7 +162,8 @@ pub trait Skin: Sync {
     }
     /// Behind the start page. The styles with space between the panes have one.
     fn scene(&self, b: Brush, rect: Rect) {
-        b.painter.add(self.window(b.painter.ctx(), b.p, rect, rect, b.p.frame));
+        b.painter
+            .add(self.window(b.painter.ctx(), b.p, rect, rect, b.p.frame));
     }
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         let line = (1., b.p.border);

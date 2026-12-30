@@ -685,6 +685,12 @@ impl Texterm {
                     // arrive after the focus of egui.
                     if interactive && ui.memory(|m| m.has_focus(id)) && !view.hidden(buffer.cursor)
                     {
+                        if self.config.has(Module::Snippets)
+                            && self.completion.is_none()
+                            && self.snippets.tab_at(buffer)
+                        {
+                            super::snippet_hint::paint(ui, caret, palette, &self.strings.tab_key);
+                        }
                         if output.response.gained_focus() || pressed || output.response.dragged() {
                             self.caret_steady_until = now + 0.55;
                         }
@@ -814,7 +820,11 @@ impl Texterm {
                 if let Some(menu) = &self.completion
                     && view.contains(buffer.cursor)
                     && interactive
-                    && output.response.has_focus()
+                    && (ui.memory(|m| m.has_focus(id))
+                        || ui.input(|i| i.pointer.latest_pos()).is_some_and(|pos| {
+                            ui.ctx().layer_id_at(pos)
+                                == Some(crate::editor::autocomplete::Completion::layer())
+                        }))
                     && let Some(index) =
                         menu.show(ui.ctx(), caret.left_bottom(), palette, |ui, area, sign| {
                             Self::draw_sign(&mut self.tools.math, ui, area, sign)
@@ -1156,6 +1166,15 @@ impl Texterm {
             }
             return;
         }
+        if close {
+            let pending = if index == self.active {
+                Pending::CloseBuffer
+            } else {
+                Pending::CloseTab(index)
+            };
+            self.request(pending, ui.ctx());
+            return;
+        }
         self.diffs.active = None;
         self.focus_editor = true;
         if index != self.active {
@@ -1167,9 +1186,6 @@ impl Texterm {
             } else {
                 self.switch(index);
             }
-        }
-        if close {
-            self.request(Pending::CloseBuffer, ui.ctx());
         }
     }
 }

@@ -272,6 +272,50 @@ fn fraction(prefix: &str, start: usize) -> Option<(usize, Expansion)> {
     None
 }
 
+/// Whether the word at the cursor can be expanded with Tab in its current context.
+pub(super) fn tab_at(defs: &[Definition], b: &DocumentBuffer) -> bool {
+    let format = b.format();
+    if format == Format::Plain || !b.selected().is_empty() {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut start = b.cursor;
+    let mut end = b.cursor;
+    while start > 0 && b.rope().get_char(start - 1).is_some_and(word) {
+        start -= 1;
+    }
+    while b.rope().get_char(end).is_some_and(word) {
+        end += 1;
+    }
+    if start == end {
+        return false;
+    }
+    let around = (format != Format::Latex).then(|| place(b, start));
+    if matches!(around, Some(Place::Code | Place::Comment)) {
+        return false;
+    }
+    let other = Rope::from_str(if around == Some(Place::Math) { "$" } else { "" });
+    let line = b.rope().line_to_char(b.rope().char_to_line(start));
+    let prefix = b.rope().slice(line..end).to_string();
+    let before_name = prefix.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if before_name.len() < prefix.len() && before_name.ends_with('\\') {
+        return false;
+    }
+    defs.iter().filter(|d| !d.automatic).any(|d| {
+        (d.format == format
+            || d.format == Format::Latex
+                && format == Format::Markdown
+                && around == Some(Place::Math))
+            && d.matches(
+                &prefix,
+                b.rope(),
+                line,
+                (format != Format::Latex).then_some(&other),
+            )
+            .is_some_and(|(at, _)| at == start)
+    })
+}
+
 pub(super) fn expand(
     defs: &[Definition],
     b: &mut DocumentBuffer,

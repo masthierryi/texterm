@@ -11,6 +11,7 @@ impl Texterm {
     pub(super) fn dirty_for(&self, pending: Pending) -> Option<usize> {
         match pending {
             Pending::CloseBuffer => self.active().dirty.then_some(self.active),
+            Pending::CloseTab(i) => self.buffers.get(i).filter(|b| b.dirty).map(|_| i),
             Pending::Folder
             | Pending::Recovered
             | Pending::Join
@@ -21,7 +22,11 @@ impl Texterm {
 
     /// Whether the pending action would lose the document.
     fn concerns(&self, pending: Pending, index: usize) -> bool {
-        !matches!(pending, Pending::CloseBuffer) || index == self.active
+        match pending {
+            Pending::CloseBuffer => index == self.active,
+            Pending::CloseTab(i) => index == i,
+            _ => true,
+        }
     }
 
     pub(super) fn request(&mut self, pending: Pending, ctx: &Context) {
@@ -55,7 +60,9 @@ impl Texterm {
                 return;
             }
         }
-        if self.collaboration.isolated() && !matches!(pending, Pending::CloseBuffer) {
+        if self.collaboration.isolated()
+            && !matches!(pending, Pending::CloseBuffer | Pending::CloseTab(_))
+        {
             self.after_merge = Some(pending);
             self.collaboration.stop();
             return;
@@ -114,6 +121,13 @@ impl Texterm {
                     self.buffers[0] = DocumentBuffer::new(None, BufferKind::Document, "");
                 }
                 self.switch(0);
+            }
+            Pending::CloseTab(index) => {
+                if index == self.active {
+                    self.finish(Pending::CloseBuffer, ctx);
+                } else {
+                    self.close_inactive_tab(index);
+                }
             }
             Pending::Quit => {
                 for index in 0..self.buffers.len() {
@@ -705,7 +719,12 @@ impl Texterm {
                             ui::pdf_cheatsheet_modal::show(ui, s, keys, false);
                         }
                         if is_shown(Action::SnippetRef) {
-                            ui::snippets_modal::show(ui, &self.strings, &self.snippets);
+                            ui::snippets_modal::show(
+                                ui,
+                                &self.strings,
+                                &self.snippets,
+                                self.active().format(),
+                            );
                         }
                         if is_search && ui.cursor().top() - top < self.config.ui_font_size * 2. {
                             ui.weak(crate::i18n::tr("Nothing found"));
@@ -821,8 +840,8 @@ impl Texterm {
                 self.finish(pending, ctx);
             }
             Some(1) => {
-                self.discard_on_stop =
-                    self.collaboration.running() && !matches!(pending, Pending::CloseBuffer);
+                self.discard_on_stop = self.collaboration.running()
+                    && !matches!(pending, Pending::CloseBuffer | Pending::CloseTab(_));
                 self.finish(pending, ctx);
             }
             Some(2) => {

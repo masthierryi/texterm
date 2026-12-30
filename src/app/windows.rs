@@ -27,11 +27,20 @@ pub(super) fn pdf_input(ctx: &Context, title: &str, c: &Config) {
     let hwnd = if let Some((hwnd, ..)) = previous {
         hwnd
     } else {
-        let Some(hwnd) = backdrop::pdf_window(title) else { return };
-        if !install(hwnd, 2) { return; }
+        let Some(hwnd) = backdrop::pdf_window(title) else {
+            return;
+        };
+        if !install(hwnd, 2) {
+            return;
+        }
         hwnd
     };
-    let next = (hwnd, c.window_backdrop, c.transparent_surface(), crate::theme::palette(c).bg);
+    let next = (
+        hwnd,
+        c.window_backdrop,
+        c.transparent_surface(),
+        crate::theme::palette(c).bg,
+    );
     if previous != Some(next) {
         PDF.set(Some(next));
         // The subclass clears PDF as soon as the native window is destroyed.
@@ -128,7 +137,11 @@ fn install(hwnd: HWND, id: usize) -> bool {
             }
             _ => {}
         }
-        let scale = if id == 1 { WINDOW_SCALE.get() } else { PDF_SCALE.get() };
+        let scale = if id == 1 {
+            WINDOW_SCALE.get()
+        } else {
+            PDF_SCALE.get()
+        };
         if resize_outline::handle(window, event, wparam, lparam, scale) {
             return 0;
         }
@@ -151,9 +164,10 @@ fn install(hwnd: HWND, id: usize) -> bool {
                     vec2(client.right as f32, client.bottom as f32) / scale,
                 );
                 let pos = pos2(point.x as f32 / scale, point.y as f32 / scale);
-                let alt_drag = ALT_MOUSE.get() && unsafe {
-                    GetKeyState(VK_MENU as i32) < 0 && GetKeyState(VK_CONTROL as i32) >= 0
-                };
+                let alt_drag = ALT_MOUSE.get()
+                    && unsafe {
+                        GetKeyState(VK_MENU as i32) < 0 && GetKeyState(VK_CONTROL as i32) >= 0
+                    };
                 let hit = if alt_drag {
                     Some(HTCAPTION)
                 } else if let Some((edge, _)) =

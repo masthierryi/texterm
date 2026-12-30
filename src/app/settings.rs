@@ -11,13 +11,15 @@ impl Texterm {
         if config.always_on_top != self.config.always_on_top {
             apply_window_level(ctx, config.always_on_top);
         }
-        if (config.window_backdrop, config.transparent_surface(), &config.theme)
-            != (
-                self.config.window_backdrop,
-                self.config.transparent_surface(),
-                &self.config.theme,
-            )
-        {
+        if (
+            config.window_backdrop,
+            config.transparent_surface(),
+            &config.theme,
+        ) != (
+            self.config.window_backdrop,
+            self.config.transparent_surface(),
+            &self.config.theme,
+        ) {
             ui::styles::backdrop::apply(&config);
         }
         if config.language != self.config.language {

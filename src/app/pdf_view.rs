@@ -158,6 +158,12 @@ pub(super) struct Scene {
     row_height: f32,
 }
 impl Scene {
+    pub(super) fn focused_path(&self, tabs: &ui::tabs::Viewer) -> Option<PathBuf> {
+        tabs.selected
+            .clone()
+            .or_else(|| self.compiled.clone().filter(|_| !tabs.compiled_closed))
+    }
+
     pub(super) fn name(&self, tabs: &ui::tabs::Viewer) -> String {
         let path = tabs.selected.as_ref().or(self.compiled.as_ref());
         let name = path.and_then(|path| path.file_name()).unwrap_or_default();

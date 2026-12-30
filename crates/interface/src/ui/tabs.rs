@@ -35,6 +35,23 @@ fn display_path(path: &Path) -> String {
     path.strip_prefix("//?/").unwrap_or(&path).to_owned()
 }
 
+fn middle_title(text: &str, limit: usize) -> String {
+    let chars: Vec<_> = text.chars().collect();
+    if chars.len() <= limit {
+        return text.to_owned();
+    }
+    if limit == 0 {
+        return String::new();
+    }
+    let start = limit / 2;
+    let end = (limit - 1) / 2;
+    format!(
+        "{}…{}",
+        chars[..start].iter().collect::<String>(),
+        chars[chars.len() - end..].iter().collect::<String>()
+    )
+}
+
 fn tab_labels(tabs: &[Tab], root: Option<&Path>, untitled: &str) -> Vec<(String, String)> {
     let root = root.map(display_path);
     let paths: Vec<_> = tabs
@@ -117,6 +134,14 @@ pub fn strip(
     let width_left = free.width() - super::window_controls::overlap(ui.ctx(), row, config);
     let area = egui::ScrollArea::horizontal().id_salt(id);
     let scroll = area.max_width(width_left).show(ui, |ui| {
+        if ui.rect_contains_pointer(row.with_max_x(row.left() + width_left)) {
+            let delta = ui.input_mut(|i| {
+                let delta = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta.y = 0.;
+                delta
+            });
+            ui.scroll_with_delta(egui::vec2(delta, 0.));
+        }
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
@@ -126,6 +151,26 @@ pub fn strip(
                 if file && let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
+                let room = width
+                    - 2. * ui.spacing().button_padding.x
+                    - if file && style.has_shell() {
+                        ICON_ROOM.x + 4.
+                    } else {
+                        0.
+                    }
+                    - if tab.closable { 19. } else { 0. };
+                let mut limit = name.chars().count();
+                while limit > 1
+                    && ui
+                        .painter()
+                        .layout_no_wrap(middle_title(&name, limit), font.clone(), palette.fg)
+                        .size()
+                        .x
+                        > room
+                {
+                    limit -= 1;
+                }
+                name = middle_title(&name, limit);
                 // In Code a tab with changes has a dot where the close button is.
                 if tab.dirty && !(style.code() && tab.closable) {
                     name.push(' ');
@@ -561,4 +606,10 @@ impl Viewer {
         }
         true
     }
+}
+
+#[test]
+fn long_titles_keep_both_ends() {
+    assert_eq!(middle_title("çãé🦀abcdefgh", 7), "çãé…fgh");
+    assert_eq!(middle_title("short", 7), "short");
 }

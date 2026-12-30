@@ -648,3 +648,60 @@ fn a_bibliography_offers_entries_and_fields() {
         );
     }
 }
+#[test]
+fn clicking_a_citation_completion_selects_the_row() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+    let names = Names {
+        citations: vec![
+            Name {
+                text: "knuth1984".into(),
+                detail: "Knuth".into(),
+            },
+            Name {
+                text: "knuth2020".into(),
+                detail: "Second".into(),
+            },
+        ],
+        ..Default::default()
+    };
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, r"\cite{kn");
+    b.move_to(b.len(), false);
+    let menu = Completion::detect(&b, &names).unwrap();
+    let ctx = egui::Context::default();
+    let pos = Pos2::new(100., 100.);
+    let frame = |events| {
+        let mut chosen = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(800., 600.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |_ui| {
+                chosen = menu.show(
+                    &ctx,
+                    pos,
+                    crate::theme::find("Default")
+                        .unwrap_or_else(|| crate::theme::palette(&Default::default())),
+                    |_, _, _| {},
+                );
+            },
+        );
+        output.textures_delta.clear();
+        chosen
+    };
+    frame(vec![]);
+    frame(vec![]);
+    let p = pos + egui::vec2(20., 8.);
+    let button = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(p), button(true)]);
+    assert_eq!(frame(vec![button(false)]), Some(0));
+}

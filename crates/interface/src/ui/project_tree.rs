@@ -12,6 +12,8 @@ use crate::{
 };
 use egui::Ui;
 use std::path::{Path, PathBuf};
+mod sort;
+use sort::{Order, Sort};
 pub enum Request {
     Initialize,
     Main(Option<PathBuf>),
@@ -27,6 +29,8 @@ pub enum Request {
 }
 #[derive(Default)]
 pub struct Tree {
+    sort: Sort,
+    focused: Option<PathBuf>,
     pub show_hidden: bool,
     pub root_locked: bool,
     hosting: bool,
@@ -378,7 +382,12 @@ impl Tree {
     }
 
     fn filter_rows(&mut self, ui: &mut Ui, c: &mut crate::config::Config) {
-        let labels = ["Show hidden files", "Hide build/temp"];
+        let labels = [
+            "Show hidden files",
+            "Hide build/temp",
+            "Folders first",
+            "Reverse",
+        ];
         let switch = super::widgets::active_style(ui).0.skin().switch_size();
         ui.set_width(super::widgets::label_width(
             ui,
@@ -387,6 +396,22 @@ impl Tree {
         ));
         super::widgets::toggle(ui, labels[0], &mut self.show_hidden);
         super::widgets::toggle(ui, labels[1], &mut c.hide_build_files);
+        super::widgets::toggle(ui, tr(labels[2]), &mut self.sort.folders_first);
+        super::widgets::toggle(ui, tr(labels[3]), &mut self.sort.reverse);
+        egui::ComboBox::from_id_salt("tree_order")
+            .selected_text(tr(if self.sort.order == Order::Modified {
+                "Last modified"
+            } else {
+                "Alphabetical"
+            }))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut self.sort.order,
+                    Order::Alphabetical,
+                    tr("Alphabetical"),
+                );
+                ui.selectable_value(&mut self.sort.order, Order::Modified, tr("Last modified"));
+            });
     }
 
     /// The menu of a file in the Git folder or in the trash.
@@ -523,6 +548,7 @@ impl Tree {
         p: &Project,
         c: &mut crate::config::Config,
         repo: Option<&crate::integrations::git::Repository>,
+        focused: Option<&Path>,
     ) -> Option<Request> {
         let mut request = None;
         let Some(root) = &p.project_root else {
@@ -546,6 +572,17 @@ impl Tree {
             });
             return request;
         };
+        let reveal = self.focused.as_deref() != focused;
+        if reveal {
+            self.focused = focused.map(Path::to_owned);
+            if let Some(path) = focused {
+                for parent in path.ancestors().skip(1).take_while(|p| *p != root) {
+                    if parent.starts_with(root) {
+                        self.expanded.insert(parent.to_owned());
+                    }
+                }
+            }
+        }
         if self.edit.as_ref().is_some_and(|(_, path, _)| {
             path != root
                 && (!p.entries.contains(path)
@@ -616,7 +653,9 @@ impl Tree {
             let mut picked: Option<&Path> = None;
             let deleted = repo.map_or(&[][..], |r| r.deleted.as_slice());
             let first = tucked.entries.iter().map(|path| (path, false));
-            for (path, missing) in first.chain(tree_rows(&p.entries, deleted)) {
+            let mut ordered: Vec<_> = tree_rows(&p.entries, deleted).collect();
+            self.sort.order(&mut ordered, &p.dirs);
+            for (path, missing) in first.chain(ordered) {
                 let Ok(relative) = path.strip_prefix(root) else {
                     continue;
                 };
@@ -700,8 +739,15 @@ impl Tree {
                     colors,
                     depth,
                     dir.then_some(expanded),
-                    r.contains_pointer() || self.chosen.contains(path),
+                    r.contains_pointer()
+                        || focused == Some(path.as_path())
+                        || self.chosen.len() > 1
+                            && self.chosen.contains(path)
+                            && ui.memory(|m| m.has_focus(Self::focus_id())),
                 );
+                if reveal && focused == Some(path.as_path()) {
+                    r.scroll_to_me(None);
+                }
                 let pos = rect.left_center() + egui::vec2(icon_x, 0.);
                 let left = pos - egui::vec2(8., 0.);
                 if !is_bare {
@@ -1115,7 +1161,7 @@ fn creation_and_rename_keyboard() {
             },
             |ui| {
                 request = tree
-                    .show(ui, &strings, &p, &mut config, None)
+                    .show(ui, &strings, &p, &mut config, None, None)
                     .or_else(|| tree.modal(ui.ctx(), &strings, &config));
             },
         )

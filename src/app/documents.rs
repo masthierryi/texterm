@@ -6,6 +6,36 @@
 use super::*;
 
 impl Texterm {
+    /// Remove a background tab while retaining the current document and its state.
+    pub(super) fn close_inactive_tab(&mut self, index: usize) {
+        if index >= self.buffers.len() || index == self.active || !self.discard_images(index) {
+            return;
+        }
+        self.closed.extend(self.buffers[index].path.clone());
+        self.buffers.remove(index);
+        if self.active > index {
+            self.active -= 1;
+        }
+        if index == 0 {
+            if let Some(document) = self
+                .buffers
+                .iter()
+                .position(|b| b.kind == BufferKind::Document)
+            {
+                self.buffers.swap(0, document);
+                if self.active == document {
+                    self.active = 0;
+                } else if self.active == 0 {
+                    self.active = document;
+                }
+            } else {
+                self.buffers
+                    .insert(0, DocumentBuffer::new(None, BufferKind::Document, ""));
+                self.active += 1;
+            }
+        }
+    }
+
     pub(super) fn restore_buffers(&mut self, buffers: Vec<DocumentBuffer>) {
         // What is recovered is not trusted. It never enters any of the previews before
         // the person can look at the text and save it.
