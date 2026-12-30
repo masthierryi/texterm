@@ -18,6 +18,7 @@ use winit::{
 };
 
 thread_local! {
+    pub static VIM_KEYS: Cell<bool> = const {Cell::new(false)};
     static HELD: RefCell<Vec<egui::Event>> = const { RefCell::new(Vec::new()) };
     /// The project tree pastes files, and then Ctrl+V also belongs to it.
     pub static TREE_FOCUSED: Cell<bool> = const { Cell::new(false) };
@@ -62,16 +63,72 @@ fn stolen(
     (command_key(modifiers) && is_ours).then_some(key)
 }
 
+// US-International can report diaeresis or acute instead of the ASCII key.
+fn dead_command(key: &winit::keyboard::Key, place: PhysicalKey, shift: bool) -> Option<char> {
+    let winit::keyboard::Key::Dead(accent) = key else {
+        return None;
+    };
+    match place {
+        PhysicalKey::Code(KeyCode::Quote) => Some(if shift { '"' } else { '\'' }),
+        PhysicalKey::Code(KeyCode::Backquote) => Some(if shift { '~' } else { '`' }),
+        PhysicalKey::Code(KeyCode::Digit6) if shift => Some('^'),
+        _ => accent.filter(|c| matches!(c, '^' | '"' | '\'' | '`' | '~')),
+    }
+}
+
+#[cfg(windows)]
+fn consume_accent() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_SPACE,
+    };
+    let space = u32::from(VK_SPACE);
+    // Same operation as winit Window::reset_dead_keys. Both buffers live for the call.
+    unsafe {
+        ToUnicode(
+            space,
+            MapVirtualKeyW(space, MAPVK_VK_TO_VSC),
+            [0; 256].as_ptr(),
+            [0u16; 8].as_mut_ptr(),
+            8,
+            0,
+        );
+    }
+}
+
 impl ApplicationHandler<UserEvent> for Keys<'_> {
     fn window_event(&mut self, events: &ActiveEventLoop, window: WindowId, event: WindowEvent) {
         if let WindowEvent::ModifiersChanged(modifiers) = &event {
             self.modifiers = modifiers.state();
         }
+        if VIM_KEYS.get()
+            && let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == ElementState::Pressed
+            && !self
+                .modifiers
+                .intersects(ModifiersState::CONTROL | ModifiersState::ALT)
+            && let Some(c) = dead_command(
+                &key.logical_key,
+                key.physical_key,
+                self.modifiers.shift_key(),
+            )
+        {
+            #[cfg(windows)]
+            consume_accent();
+            HELD.with_borrow_mut(|held| held.push(egui::Event::Text(c.to_string())));
+            self.app
+                .window_event(events, window, WindowEvent::RedrawRequested);
+            return;
+        }
         if let WindowEvent::KeyboardInput { event: pressed, .. } = &event
             && pressed.state == ElementState::Pressed
             && let letter = pressed.logical_key.to_text().unwrap_or_default()
             && let place = pressed.physical_key
-            && let Some(key) = stolen(letter, place, self.modifiers, TREE_FOCUSED.get())
+            && let Some(key) = stolen(
+                letter,
+                place,
+                self.modifiers,
+                TREE_FOCUSED.get() || VIM_KEYS.get(),
+            )
         {
             let modifiers = egui::Modifiers {
                 alt: self.modifiers.alt_key(),
@@ -121,6 +178,25 @@ impl ApplicationHandler<UserEvent> for Keys<'_> {
     }
     fn device_event(&mut self, events: &ActiveEventLoop, device: DeviceId, event: DeviceEvent) {
         self.app.device_event(events, device, event);
+    }
+}
+
+#[test]
+fn international_vim_keys() {
+    use winit::keyboard::Key;
+    for (code, shift, c) in [
+        (KeyCode::Digit6, true, '^'),
+        (KeyCode::Quote, false, '\''),
+        (KeyCode::Quote, true, '"'),
+        (KeyCode::Backquote, false, '`'),
+        (KeyCode::Backquote, true, '~'),
+    ] {
+        let place = PhysicalKey::Code(code);
+        assert_eq!(dead_command(&Key::Dead(None), place, shift), Some(c));
+        assert_eq!(
+            dead_command(&Key::Character("é".into()), place, shift),
+            None
+        );
     }
 }
 

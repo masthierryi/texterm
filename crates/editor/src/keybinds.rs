@@ -255,14 +255,27 @@ pub fn template() -> &'static str {
                 let keys = KEYS.iter().filter(move |key| key.0 == group);
                 keys.filter(move |key| !key.2.is_empty() == on)
             };
-            let line = |(_, name, chords, note, _): &Key| {
+            let line = |(_, name, chords, note, bound): &Key| {
+                let reserved = chords.split('|').any(|part| {
+                    part.trim()
+                        .strip_prefix("Ctrl+")
+                        .and_then(parse_key)
+                        .is_some_and(vim_key)
+                });
+                let disabled = matches!(bound, Bound::App(Action::TextColor))
+                    || reserved && matches!(bound, Bound::App(_));
+                let vim = if disabled {
+                    " # disabled in Vim mode"
+                } else {
+                    ""
+                };
                 let chords = toml_edit::Value::from(*chords);
                 let note = if note.is_empty() {
                     String::new()
                 } else {
                     format!(" # {note}")
                 };
-                format!("{name} = {chords}{note}\n")
+                format!("{name} = {chords}{vim}{note}\n")
             };
             text.extend(own(true).map(line));
             if own(false).next().is_some() {
@@ -284,8 +297,7 @@ const HEADER: &str = "\
 # Ctrl+Delete; Tab and Shift+Tab with lines selected.
 #
 # In Vim mode, outside Insert, a key alone is always of Vim, and so are Ctrl+R, Ctrl+D,
-# Ctrl+U and Ctrl+B. The others with Ctrl or Alt work in every mode, except bold, italic and color,
-# which need Insert or Visual.
+# Ctrl+U, Ctrl+B, Ctrl+F and Ctrl+V. Disabled bindings remain available in Insert.
 ";
 
 pub fn path() -> PathBuf {
@@ -300,9 +312,14 @@ pub struct Bindings {
     pub problems: Vec<String>,
 }
 
-/// The keys with Ctrl that belong to Vim outside the insert mode: redo, half page and
-/// page.
-const VIM_KEYS: [egui::Key; 4] = [egui::Key::R, egui::Key::D, egui::Key::U, egui::Key::B];
+/// Plain Ctrl chords reserved outside Insert.
+fn vim_key(key: egui::Key) -> bool {
+    use egui::Key::*;
+    matches!(
+        key,
+        OpenBracket | CloseBracket | F | V | H | G | Z | Y | L | I | R | D | U | B
+    )
+}
 
 fn parse_key(name: &str) -> Option<egui::Key> {
     let name = name.trim();
@@ -508,7 +525,7 @@ impl Bindings {
         if vim_normal
             && !modifiers.alt
             && (key.symbol_or_name().chars().count() == 1 && !modifiers.ctrl
-                || modifiers.ctrl && !modifiers.shift && VIM_KEYS.contains(key))
+                || modifiers.ctrl && !modifiers.shift && vim_key(*key))
         {
             return None;
         }
@@ -647,7 +664,8 @@ fn vim_keeps_its_own_keys_outside_insert() {
     use egui::{Key, Modifiers};
     let keys = Bindings::parse("[editor]\nfind = 'g | Ctrl+F'").unwrap();
     assert_eq!(keys.shortcut(&press(Key::G, Modifiers::NONE), true), None);
-    for key in [Key::R, Key::D, Key::U, Key::B, Key::I] {
+    assert!(template().contains("find = \"Ctrl+F\" # disabled in Vim mode"));
+    for key in [Key::F, Key::V, Key::R, Key::D, Key::U, Key::B, Key::I] {
         assert_eq!(
             keys.shortcut(&press(key, Modifiers::CTRL), true),
             None,

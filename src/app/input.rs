@@ -762,7 +762,11 @@ impl Texterm {
     fn shortcut(&self, event: &Event) -> Option<Action> {
         let vim = self.config.editor_mode == "vim";
         self.bindings
-            .mode_shortcut(event, vim && !self.vim.allows_formatting(), self.is_fast())
+            .mode_shortcut(
+                event,
+                vim && self.vim.mode != VimMode::Insert,
+                self.is_fast(),
+            )
             .or_else(|| {
                 if let Event::Key {
                     repeat: true,
@@ -778,7 +782,7 @@ impl Texterm {
                     self.bindings
                         .mode_shortcut(
                             &initial,
-                            vim && !self.vim.allows_formatting(),
+                            vim && self.vim.mode != VimMode::Insert,
                             self.is_fast(),
                         )
                         .filter(|a| matches!(a, Action::Undo | Action::Redo))
@@ -949,6 +953,7 @@ impl Texterm {
     }
 
     pub(super) fn handle_input(&mut self, ctx: &Context) {
+        crate::keys::VIM_KEYS.set(false);
         if self.keyboard_is_taken(ctx) {
             return;
         }
@@ -995,6 +1000,11 @@ impl Texterm {
                 break;
             }
         }
+        crate::keys::VIM_KEYS.set(
+            focused
+                && self.config.editor_mode == "vim"
+                && matches!(self.vim.mode, VimMode::Normal | VimMode::Visual),
+        );
         ctx.input_mut(|input| {
             let mut index = 0;
             input.events.retain(|_| {

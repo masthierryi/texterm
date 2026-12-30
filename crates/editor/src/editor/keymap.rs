@@ -750,28 +750,6 @@ pub(super) fn word_backward(buffer: &DocumentBuffer, mut index: usize) -> usize 
     index
 }
 
-pub(super) fn word_end(buffer: &DocumentBuffer, index: usize) -> usize {
-    let mut index = (index + 1).min(buffer.len());
-    while buffer
-        .rope()
-        .get_char(index)
-        .is_some_and(char::is_whitespace)
-    {
-        index += 1;
-    }
-    if let Some(character) = buffer.rope().get_char(index) {
-        let class = word_class(character);
-        while buffer
-            .rope()
-            .get_char(index + 1)
-            .is_some_and(|c| word_class(c) == class)
-        {
-            index += 1;
-        }
-    }
-    index
-}
-
 pub fn format(
     buffer: &mut DocumentBuffer,
     action: Action,
@@ -1035,7 +1013,7 @@ mod tests {
         let config = Config::default();
         for (keys, expected) in [
             ("dw", "ã é 🙂\r\nfim"),
-            ("vld", " ã é 🙂\r\nfim"),
+            ("vld", "ã é 🙂\r\nfim"),
             ("i🙂", "🙂ç ã é 🙂\r\nfim"),
             ("R🙂", "🙂 ã é 🙂\r\nfim"),
             ("yyP", "ç ã é 🙂\r\nç ã é 🙂\r\nfim"),
@@ -1053,11 +1031,12 @@ mod tests {
         let mut vim = VimKeyHandler::default();
         vim.handle(&Event::Text("dw".into()), &mut b, &config);
         assert_eq!(changes.try_recv().unwrap().0, LocalUser);
-        // This keyboard does not repeat with the dot. The text of the commands is apart.
+        // A batched dot repeats once, then the command line takes the rest.
         vim.handle(&Event::Text(".:w".into()), &mut b, &config);
         assert!(matches!(vim.submit(&mut b), Outcome::Action(Action::Save)));
+        assert_eq!(changes.try_recv().unwrap().0, LocalUser);
         assert!(changes.try_recv().is_err());
-        assert_eq!(b.rope().to_string(), "ã é 🙂");
+        assert_eq!(b.rope().to_string(), "é 🙂");
     }
 
     #[test]

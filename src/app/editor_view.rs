@@ -254,9 +254,12 @@ impl Texterm {
             }
             let mut text = std::borrow::Cow::Borrowed(galley.text());
             view.window(buffer.rope().line_to_char(first), text.chars().count());
+            let visual = self.config.editor_mode == "vim" && self.vim.mode == VimMode::Visual;
             let selection = CCursorRange {
                 primary: CCursor::new(view.visible(buffer.cursor)),
-                secondary: CCursor::new(view.visible(buffer.selection.unwrap_or(buffer.cursor))),
+                secondary: CCursor::new(view.visible(
+                    buffer.selection.filter(|_| !visual).unwrap_or(buffer.cursor),
+                )),
                 h_pos: None,
             };
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
@@ -802,6 +805,20 @@ impl Texterm {
                     }
                 }
                 let painter = ui.painter().with_clip_rect(clip);
+                if visual && self.vim.mode == VimMode::Visual {
+                    for span in self.vim.visual_ranges(buffer) {
+                        let shown = view.visible(span.start)..view.visible(span.end);
+                        if !shown.is_empty() {
+                            paint_editor_span(
+                                &painter,
+                                &output,
+                                shown,
+                                1,
+                                palette.accent.gamma_multiply(0.35),
+                            );
+                        }
+                    }
+                }
                 for peer in self.collaboration.cursors(buffer) {
                     paint_peer(&painter, &output, &view, buffer, peer);
                 }

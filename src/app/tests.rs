@@ -15,6 +15,7 @@ mod failures;
 mod monkey;
 mod proposals;
 mod speed;
+mod vim;
 
 /// Runs a test in a process of its own, for what touches things of the whole program and
 /// would disturb the tests running beside it.
