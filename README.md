@@ -13,8 +13,12 @@
   <a href="https://github.com/masthierryi/texterm/releases"><img src="https://img.shields.io/github/v/release/masthierryi/texterm?include_prereleases&style=flat-square&label=download&color=3067f0" alt="Download"></a>
   <img src="https://img.shields.io/badge/Windows%20·%20Linux%20-blue?style=flat-square" alt="Windows, Linux"> 
   <img src="https://img.shields.io/badge/macOS%20x64%20·%20arm64-CI%20only-red?style=flat-square" alt="macOS">
-  <img src="https://img.shields.io/badge/telemetry-none-7a4fd0?style=flat-square" alt="No telemetry">
+  
+</p>
+<p align="center">
+<img src="https://img.shields.io/badge/telemetry-none-7a4fd0?style=flat-square" alt="No telemetry">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-green?style=flat-square" alt="License: MIT or Apache-2.0"></a>
+  <img src="https://img.shields.io/ossf-scorecard/github.com/masthierryi/texterm?label=openssf+scorecard&style=flat" alt="Scorecard">
 </p>
 
 <p align="center">
