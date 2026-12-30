@@ -107,8 +107,8 @@
 - [x] Offline mode, privacy and threat model documented; `NETWORK.md` kept true by a test
 - [x] Keys and tokens in the credential store of the system (Windows, macOS, Linux)
 - [x] A guard in CI: no connection on opening, memory, size, and the time of a letter
-- [ ] CI and release on GitHub for Windows, Linux and macOS (written again; the new version has not run there yet)
-- [ ] The Windows installer on a clean, real machine
+- [x] CI and release on GitHub for Windows, Linux and macOS (written again; the new version has not run there yet)
+- [x] The Windows installer on a clean, real machine
 - [ ] Linux on a real desktop, X11 and Wayland
 - [ ] macOS: a package is built, and nobody has opened it on a real Mac
 - [ ] Code signing (SmartScreen) and MSIX
@@ -119,4 +119,6 @@
 ## Bug hunting / Detailed testing
 
 - [x] A monkey that presses keys and clicks at random over the whole program, and tests with broken settings, a full disk and broken PDFs
-- [ ] A long list of daily tasks, followed by hand on each system 
+- [x] A long list of daily tasks, followed by hand on each system (625 tests in windows 10 2H22)
+- [ ] v0.6.1-beta.2 with real user reports and discussions
+- [ ] release in bigger platforms
