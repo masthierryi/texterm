@@ -637,7 +637,7 @@ impl eframe::App for Texterm {
                 return true;
             }
             suppress_release = false;
-            gesture = if modifiers.alt && !modifiers.ctrl {
+            gesture = if self.window_drag(*pos, *modifiers) {
                 Some(ViewportCommand::StartDrag)
             } else if let Some((direction, _)) = resize_zone(rect, *pos) {
                 Some(ViewportCommand::BeginResize(direction))

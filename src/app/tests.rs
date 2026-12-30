@@ -13,6 +13,7 @@ fn collaboration_host_child() -> io::Result<()> {
 
 mod failures;
 mod monkey;
+mod multiple;
 mod proposals;
 mod speed;
 mod vim;

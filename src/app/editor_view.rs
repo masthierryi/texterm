@@ -371,6 +371,32 @@ impl Texterm {
                         height,
                     ))
                 };
+                let origin = ui.input(|i| i.pointer.press_origin());
+                let multi = interactive
+                    && self.config.editor_mode != "vim"
+                    && ui.input(|i| i.modifiers.alt)
+                    && origin
+                        .or(pointer)
+                        .is_some_and(|p| clip.contains(p) && p.x >= output.galley_pos.x);
+                if pressed && interactive && !multi && output.response.is_pointer_button_down_on() {
+                    buffer.secondary.clear();
+                }
+                if multi
+                    && (down || released)
+                    && let Some(pos) = pointer
+                {
+                    let at = index_at(pos, buffer).0;
+                    if ui.input(|i| i.modifiers.shift)
+                        && let Some(origin) = origin
+                    {
+                        buffer.select_columns(index_at(origin, buffer).0, at);
+                    } else if pressed {
+                        buffer.toggle_caret(at);
+                    }
+                    output.response.request_focus();
+                    self.selection_drag = None;
+                    ui.ctx().request_repaint();
+                }
                 if let Some((owner, anchor, captured)) = self.selection_drag
                     && owner == id
                     && (captured || moving)
@@ -421,10 +447,11 @@ impl Texterm {
                     output.response.request_focus();
                     self.reveal_cursor = true;
                     ui.ctx().request_repaint();
-                } else if (output.response.dragged()
-                    || output.response.is_pointer_button_down_on()
-                    || (output.response.clicked()
-                        && (!view.preview || ui.input(|i| i.pointer.primary_pressed()))))
+                } else if !multi
+                    && (output.response.dragged()
+                        || output.response.is_pointer_button_down_on()
+                        || (output.response.clicked()
+                            && (!view.preview || ui.input(|i| i.pointer.primary_pressed()))))
                     && (down || released)
                     && self.drag_unit.is_none()
                     && let Some(range) = output.state.cursor.char_range()
@@ -443,7 +470,7 @@ impl Texterm {
                             }),
                     );
                 }
-                if pressed && interactive && output.response.is_pointer_button_down_on() {
+                if !multi && pressed && interactive && output.response.is_pointer_button_down_on() {
                     self.selection_drag =
                         Some((id, buffer.selection.unwrap_or(buffer.cursor), false));
                     output.response.request_focus();
@@ -805,19 +832,34 @@ impl Texterm {
                     }
                 }
                 let painter = ui.painter().with_clip_rect(clip);
-                if visual && self.vim.mode == VimMode::Visual {
-                    for span in self.vim.visual_ranges(buffer) {
-                        let shown = view.visible(span.start)..view.visible(span.end);
-                        if !shown.is_empty() {
-                            paint_editor_span(
-                                &painter,
-                                &output,
-                                shown,
-                                1,
-                                palette.accent.gamma_multiply(0.35),
+                let fill = palette.accent.gamma_multiply(0.35);
+                let paint_span = |span: std::ops::Range<usize>| {
+                    let shown = view.visible(span.start)..view.visible(span.end);
+                    if !shown.is_empty() {
+                        paint_editor_span(&painter, &output, shown, 1, fill);
+                    }
+                };
+                if self.config.editor_mode != "vim" {
+                    for span in &buffer.secondary {
+                        paint_span(span.clone());
+                        if view.contains(span.end) && !view.hidden(span.end) {
+                            let at = CCursor::new(view.visible(span.end));
+                            let pos = output
+                                .galley
+                                .pos_from_cursor(at)
+                                .translate(output.galley_pos.to_vec2());
+                            painter.vline(
+                                pos.left(),
+                                pos.y_range(),
+                                egui::Stroke::new(pixel, palette.cursor),
                             );
                         }
                     }
+                } else if self.vim.mode == VimMode::Visual {
+                    self.vim
+                        .visual_ranges(buffer)
+                        .into_iter()
+                        .for_each(paint_span);
                 }
                 for peer in self.collaboration.cursors(buffer) {
                     paint_peer(&painter, &output, &view, buffer, peer);

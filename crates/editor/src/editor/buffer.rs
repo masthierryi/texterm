@@ -12,6 +12,7 @@ use regex::Regex;
 use ropey::Rope;
 use std::{fs, io, ops::Range, path::PathBuf, sync::LazyLock};
 
+mod multiple;
 pub mod replica;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -65,6 +66,7 @@ pub struct DocumentBuffer {
     binding: replica::Binding,
     pub cursor: usize,
     pub selection: Option<usize>,
+    pub secondary: Vec<Range<usize>>,
     typing: Option<(usize, std::time::Instant)>,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
@@ -129,6 +131,7 @@ impl DocumentBuffer {
             rope,
             cursor: 0,
             selection: None,
+            secondary: Vec::new(),
             typing: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -334,6 +337,7 @@ impl DocumentBuffer {
     }
 
     pub fn move_to(&mut self, position: usize, extend: bool) {
+        self.secondary.clear();
         self.typing = None;
         self.selection = extend.then_some(self.selection.unwrap_or(self.cursor));
         let at = position.min(self.len());
@@ -524,6 +528,7 @@ impl DocumentBuffer {
             .revision
             .checked_add(1)
             .expect("buffer revision exhausted");
+        self.secondary.clear();
         self.cursor = range.start + inserted;
         self.selection = None;
         #[cfg(debug_assertions)]

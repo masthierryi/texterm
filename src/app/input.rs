@@ -758,15 +758,15 @@ impl Texterm {
         });
     }
 
+    pub(super) fn window_drag(&self, pos: egui::Pos2, m: egui::Modifiers) -> bool {
+        m.alt && !m.ctrl && (self.config.editor_mode == "vim" || !self.editor_rect.contains(pos))
+    }
+
     /// The command tied to a key. Undo and redo also answer while it is held.
     fn shortcut(&self, event: &Event) -> Option<Action> {
-        let vim = self.config.editor_mode == "vim";
+        let vim = self.config.editor_mode == "vim" && self.vim.mode != VimMode::Insert;
         self.bindings
-            .mode_shortcut(
-                event,
-                vim && self.vim.mode != VimMode::Insert,
-                self.is_fast(),
-            )
+            .mode_shortcut(event, vim, self.is_fast())
             .or_else(|| {
                 if let Event::Key {
                     repeat: true,
@@ -780,11 +780,7 @@ impl Texterm {
                         *repeat = false;
                     }
                     self.bindings
-                        .mode_shortcut(
-                            &initial,
-                            vim && self.vim.mode != VimMode::Insert,
-                            self.is_fast(),
-                        )
+                        .mode_shortcut(&initial, vim, self.is_fast())
                         .filter(|a| matches!(a, Action::Undo | Action::Redo))
                 } else {
                     None
@@ -1244,6 +1240,15 @@ impl Texterm {
         }
         if !focused {
             return Continue(consumed);
+        }
+        if !vim && let Some(outcome) = self.buffers[self.active].multiple_input(event) {
+            if let Outcome::Copy(text) = outcome {
+                ctx.copy_text(text);
+            }
+            self.completion = None;
+            self.tabstops = None;
+            self.reveal_cursor = true;
+            return Continue(true);
         }
         if self.figure_event(event, ctx) {
             return Continue(true);
