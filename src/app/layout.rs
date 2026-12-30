@@ -206,7 +206,7 @@ impl Texterm {
             Panel::Tree => self.config.show_project_tree,
             Panel::Outline => self.config.show_outline,
             Panel::Chat => self.chat.as_ref().is_some_and(|chat| chat.open),
-            Panel::Pdf => self.show_pdf && !self.config.pdf_window,
+            Panel::Pdf => self.show_pdf && !self.config.pdf_window && self.diffs.active.is_none(),
             Panel::Strip => {
                 self.config.live_preview_strip
                     && self.diffs.active.is_none()

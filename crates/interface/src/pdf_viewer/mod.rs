@@ -749,15 +749,15 @@ impl PdfView {
         let p = &mut self.position;
         let last = self.sizes.len().saturating_sub(1);
         match a {
-            ScrollUp | ScrollDown if c.pdf_view_mode == "continuous" => {
+            ScrollUp | ScrollDown => {
                 self.motion += if a == ScrollUp { -120. } else { 120. };
             }
-            Previous | Next | First | Last | ScrollUp | ScrollDown => {
+            Previous | Next | First | Last => {
                 self.motion = 0.;
                 let page = match a {
                     First => 0,
                     Last => last,
-                    Previous | ScrollUp => p.page.saturating_sub(1),
+                    Previous => p.page.saturating_sub(1),
                     _ => p.page + 1,
                 };
                 self.go_to(page);
@@ -1250,6 +1250,7 @@ impl PdfView {
                     }
                 });
             }
+            scroll.y += std::mem::take(&mut self.motion);
             if !continuous && scroll.y != 0. && !response.dragged() && !panning {
                 let p = &mut self.position;
                 let height = self.sizes[p.page].y * p.zoom;
@@ -1265,16 +1266,6 @@ impl PdfView {
                     p.ratio = 0.;
                     scroll.y = 0.;
                 }
-            }
-            if continuous && !resizing && self.motion != 0. {
-                let step = self.motion * (1. - (-16. * ui.input(|i| i.stable_dt)).exp());
-                self.motion -= step;
-                scroll.y += step;
-                if self.motion.abs() < 0.5 {
-                    scroll.y += self.motion;
-                    self.motion = 0.;
-                }
-                ui.ctx().request_repaint();
             }
             if scroll != Vec2::ZERO || zoom_delta != 0. {
                 self.jump = None;

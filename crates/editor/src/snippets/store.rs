@@ -219,16 +219,27 @@ fn with(text: &str, key: &str, category: &str, entries: &[(String, Entry)]) -> S
         let fields: Vec<_> = fields
             .map(|(k, text)| format!("{k} = {}", value(text)))
             .collect();
-        let _ = writeln!(list, "{{ {} }},", fields.join(", "));
+        let _ = writeln!(list, "    {{ {} }},", fields.join(", "));
     }
     list.push_str("]\n");
-    let header = format!("[{key}]\n");
-    match text.find(&header) {
+    let header = format!("[{key}]");
+    let end = text.match_indices(&header).find_map(|(at, _)| {
+        let rest = &text[at + header.len()..];
+        if (at == 0 || text[..at].ends_with('\n'))
+            && (rest.starts_with('\n') || rest.starts_with("\r\n"))
+        {
+            rest.find('\n')
+                .map(|newline| at + header.len() + newline + 1)
+        } else {
+            None
+        }
+    });
+    match end {
         Some(at) => {
-            let (before, after) = text.split_at(at + header.len());
+            let (before, after) = text.split_at(at);
             format!("{before}{list}{after}")
         }
-        None => format!("{text}\n{header}{list}"),
+        None => format!("{text}\n{header}\n{list}"),
     }
 }
 
@@ -236,6 +247,50 @@ fn with(text: &str, key: &str, category: &str, entries: &[(String, Entry)]) -> S
 mod tests {
     use super::*;
     use crate::editor::buffer::BufferKind;
+
+    #[test]
+    fn imported_categories_are_indented_and_preserve_multiline_bodies() {
+        let entry = Entry {
+            on: "é".into(),
+            to: "\\foo{$1}\n\tç 😀".into(),
+            about: "Example".into(),
+            ..Entry::default()
+        };
+        let text = with(
+            "schema_version = 1\n[tex]\n",
+            "tex",
+            "Personal",
+            &[(String::new(), entry)],
+        );
+        assert!(text.contains("    { on = 'é', about = 'Example', to = '''\n"));
+        let store = SnippetStore::parse(&text).unwrap();
+        assert_eq!(store.reference().next().unwrap().result, "\\foo{…}\n\tç 😀");
+    }
+
+    #[test]
+    fn imports_into_windows_line_endings_without_repeating_the_table() {
+        let entry = Entry {
+            on: "x".into(),
+            to: "y".into(),
+            ..Entry::default()
+        };
+        let text = with(
+            "schema_version = 1\r\n[tex]\r\n",
+            "tex",
+            "Personal",
+            &[(String::new(), entry)],
+        );
+        assert_eq!(text.matches("[tex]").count(), 1);
+        assert_eq!(
+            SnippetStore::parse(&text)
+                .unwrap()
+                .reference()
+                .next()
+                .unwrap()
+                .result,
+            "y"
+        );
+    }
 
     #[test]
     fn reference_uses_the_open_format() {

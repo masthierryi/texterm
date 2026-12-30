@@ -57,7 +57,13 @@ impl Texterm {
         let width = bar.width() * 13. / self.config.ui_font_size;
         let is_document = self.active().kind == BufferKind::Document;
         let right_edge = right_side(ui, &self.config, |ui| {
-            self.panel_buttons(ui, width >= 800., width >= 1050., asked);
+            let no_sidebar = !self.sees(Panel::LeftBar);
+            self.panel_buttons(
+                ui,
+                no_sidebar && width >= 800.,
+                no_sidebar && width >= 1050.,
+                asked,
+            );
             ui.add_space(4.);
             self.compile_button(
                 ui,
@@ -65,13 +71,15 @@ impl Texterm {
                 (width > ROOM_FOR_EXTRAS).then_some(width > ROOM_FOR_RECIPE),
                 asked,
             );
-            if is_document && width > ROOM_FOR_SWITCH {
-                self.mode_switch(ui, asked);
-            } else if is_document && self.config.has(Module::Fast) {
-                let toggle = Action::TogglePreview;
-                ui.add_enabled_ui(toggle.fits(self.format()), |ui| {
-                    self.bar_button(ui, "bolt", toggle, self.is_fast(), asked)
-                });
+            if is_document && self.config.has(Module::Fast) {
+                if width > ROOM_FOR_SWITCH {
+                    self.mode_switch(ui, asked);
+                } else {
+                    let toggle = Action::TogglePreview;
+                    ui.add_enabled_ui(toggle.fits(self.format()), |ui| {
+                        self.bar_button(ui, "bolt", toggle, self.is_fast(), asked)
+                    });
+                }
             }
             if width <= ROOM_FOR_FINDER {
                 self.bar_button(ui, "search", Action::Quick, self.finder.is_some(), asked);

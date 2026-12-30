@@ -230,8 +230,8 @@ const KEYS: &[Key] = &[
 
     pdf("previous_page", "Left | PageUp", "", PdfAction::Previous),
     pdf("next_page", "Right | PageDown", "", PdfAction::Next),
-    pdf("scroll_up", "K", "", PdfAction::ScrollUp),
-    pdf("scroll_down", "J", "", PdfAction::ScrollDown),
+    pdf("scroll_up", "Up | K", "", PdfAction::ScrollUp),
+    pdf("scroll_down", "Down | J", "", PdfAction::ScrollDown),
     pdf("first_page", "Home | gg", "gg is G twice, as in Vim", PdfAction::First),
     pdf("last_page", "End | Shift+G", "", PdfAction::Last),
     pdf("zoom_in", "Plus | Equals", "", PdfAction::ZoomIn),
@@ -716,6 +716,15 @@ fn pdf_shortcuts_are_scoped_and_configurable() {
         Some(PdfAction::Recolor)
     );
     assert_eq!(press(Key::J, Modifiers::NONE, false), None);
+    assert_eq!(press(Key::ArrowUp, Modifiers::NONE, false), None);
+    assert_eq!(
+        press(Key::ArrowUp, Modifiers::NONE, true),
+        Some(PdfAction::ScrollUp)
+    );
+    assert_eq!(
+        press(Key::ArrowDown, Modifiers::NONE, true),
+        Some(PdfAction::ScrollDown)
+    );
     assert_eq!(
         press(Key::J, Modifiers::NONE, true),
         Some(PdfAction::ScrollDown)

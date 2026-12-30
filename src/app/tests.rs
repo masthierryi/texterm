@@ -1283,6 +1283,43 @@ fn code_keeps_project_search_alongside_the_menu_and_the_file_below_it() {
 }
 
 #[test]
+fn toolbars_and_diff_panels_across_styles() {
+    for style in [
+        "modern_gui",
+        "tui",
+        "blocks",
+        "code",
+        "orchard",
+        "studio",
+        "doll",
+    ] {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.into(),
+            modules: Modules::ALL,
+            pdf_window: false,
+            ..Default::default()
+        });
+        app.buffers[0] =
+            DocumentBuffer::new(Some("paper.tex".into()), BufferKind::Document, "text");
+        app.show_pdf = true;
+        for size in [vec2(680., 540.), vec2(1920., 1080.)] {
+            assert!(!draw(&ctx, &mut app, size, vec![]).is_empty(), "{style}");
+        }
+        assert!(
+            app.docks().iter().any(|(panel, _)| *panel == Panel::Pdf),
+            "{style}"
+        );
+        app.diffs.active = Some(0);
+        assert!(
+            !app.docks().iter().any(|(panel, _)| *panel == Panel::Pdf),
+            "{style}"
+        );
+        app.diffs.active = None;
+        assert!(app.show_pdf && app.docks().iter().any(|(panel, _)| *panel == Panel::Pdf));
+    }
+}
+
+#[test]
 fn compact_document_toolbar_keeps_modes_and_build() {
     for id in ["orchard", "studio", "doll"] {
         let (ctx, mut app) = bare_app(Config {

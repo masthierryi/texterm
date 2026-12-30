@@ -209,17 +209,21 @@ impl Texterm {
         if self.can_save_version() {
             bottom.insert(0, button("history", Action::VersionHistory, false));
         }
-        // These two have the settings here, and not in the bar on top.
-        if style.blocks() && c.has(Module::Pdf) {
+        if c.has(Module::Pdf) {
             bottom.push(button("book", Action::TogglePdf, self.show_pdf));
         }
-        if is_code || style.blocks() {
+        if c.has(Module::Ai) {
             bottom.push(button(
-                "settings",
-                Action::Settings,
-                self.settings.is_some(),
+                "ai",
+                Action::Ai,
+                self.chat.as_ref().is_some_and(|chat| chat.open),
             ));
         }
+        bottom.push(button(
+            "settings",
+            Action::Settings,
+            self.settings.is_some(),
+        ));
         let tip = |action, label: &str| self.tip(action, label);
         if style.blocks() {
             top.append(&mut bottom);
@@ -269,7 +273,7 @@ impl Texterm {
         let width = bar.width() / scale;
         let document = self.active().kind == BufferKind::Document;
         let right_edge = right_side(ui, c, |ui| {
-            let panels = !simple || width > ROOM_FOR_MODES;
+            let panels = !self.sees(Panel::LeftBar) && (!simple || width > ROOM_FOR_MODES);
             if panels {
                 let open = self.settings.is_some();
                 self.bar_button(ui, "settings", Action::Settings, open, asked);
@@ -280,12 +284,15 @@ impl Texterm {
                 let threshold = if simple { 1150. } else { ROOM_FOR_RECIPE };
                 let named = width > threshold && (!simple || !show_menu);
                 let recipe = (width > ROOM_FOR_EXTRAS).then_some(named);
-                self.compile_button(ui, simple && width < 480., recipe, asked);
-                if simple && Action::DraftRun.fits(self.format()) {
+                if document {
+                    self.toolbar_mode(ui, width, asked);
+                }
+                if simple && Action::DraftRun.fits(self.format()) && width > 560. {
                     ui.add_enabled_ui(self.build.is_none() && self.can_compile(), |ui| {
                         self.bar_button(ui, "draft", Action::DraftRun, false, asked);
                     });
                 }
+                self.compile_button(ui, width < 480., recipe, asked);
                 if recipe.is_some() && (!simple || width > 900.) && !self.is_fast() {
                     self.save_and_compile_button(ui, asked);
                 }
@@ -301,29 +308,27 @@ impl Texterm {
             }
         });
         let room = bar.with_max_x(right_edge - 8.);
-        let left_edge = left_side(ui, &c.clone(), room, |ui| {
+        left_side(ui, &c.clone(), room, |ui| {
             if self.menu_button(ui, show_menu, f32::INFINITY) {
                 return;
             }
             if !simple {
                 asked.action = asked.action.or(self.project_names(ui, width));
-            } else if document {
-                self.mode_switch(ui, asked);
             }
         });
-        // In the middle of the window, or of what was left between both sides.
-        if simple || show_menu || !document || width <= ROOM_FOR_MODES {
+    }
+
+    fn toolbar_mode(&self, ui: &mut Ui, width: f32, asked: &mut Asked) {
+        if !self.config.has(Module::Fast) {
             return;
         }
-        // Half of what the two names take, in any language of the program.
-        let half = 6. * self.config.ui_font_size;
-        let least = left_edge + half + 12.;
-        let most = right_edge - half - 12.;
-        if least <= most {
-            let x = bar.center().x.clamp(least, most);
-            let place =
-                Rect::from_center_size(pos2(x, bar.center().y), vec2(2. * half, bar.height()));
-            in_line(ui, place, |ui| self.mode_switch(ui, asked));
+        if width > 480. {
+            self.mode_switch(ui, asked);
+        } else {
+            let action = Action::TogglePreview;
+            ui.add_enabled_ui(action.fits(self.format()), |ui| {
+                self.bar_button(ui, "eye", action, self.is_fast(), asked);
+            });
         }
     }
 

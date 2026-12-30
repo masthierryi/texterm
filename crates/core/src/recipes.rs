@@ -57,7 +57,23 @@ pub fn recipe_template(recipes: &[CompileRecipe]) -> String {
 # Save to reload, then select a default recipe in Settings under LaTeX.
 "#,
     );
+    let defaults = recipe_presets();
+    let notes = [
+        "Runs LuaLaTeX once.",
+        "Runs LuaLaTeX and Biber to resolve citations.",
+        "Runs LuaLaTeX until references settle, with preamble caching.",
+        "Runs pdfLaTeX until references settle, with preamble caching.",
+        "Runs XeLaTeX until references settle, with preamble caching.",
+        "Runs Tectonic with the document path supplied by the runner.",
+    ];
     for (index, recipe) in recipes.iter().enumerate() {
+        if let Some((_, note)) = defaults
+            .iter()
+            .zip(notes)
+            .find(|(default, _)| *default == recipe)
+        {
+            text.push_str(&format!("\n# {note}\n"));
+        }
         text.push_str(&format!(
             "\n[recipe_{}]\nname = {}\n",
             index + 1,
@@ -246,6 +262,15 @@ fn recipes_go_to_the_file_and_back() {
     recipes[2].option = Some(RecipeOption::Draft);
     let text = recipe_template(&recipes);
     assert!(text.contains("[recipe_1]"));
+    assert_eq!(parse_recipes(&text).unwrap(), recipes);
+}
+
+#[test]
+fn default_recipes_are_explained_without_changing_their_values() {
+    let recipes = recipe_presets();
+    let text = recipe_template(&recipes);
+    assert!(text.contains("# Runs LuaLaTeX once."));
+    assert!(text.contains("# Runs LuaLaTeX and Biber"));
     assert_eq!(parse_recipes(&text).unwrap(), recipes);
 }
 

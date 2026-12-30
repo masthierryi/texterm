@@ -26,6 +26,7 @@ struct Caret {
 impl Texterm {
     pub(super) fn editor(&mut self, ui: &mut Ui) {
         let interactive = !self.collaboration.merging() && !self.modal_open();
+        let fast = self.is_fast();
         let page_view = self.page_view();
         let is_page = page_view == PageView::Single;
         let id = self.editor_id();
@@ -546,6 +547,7 @@ impl Texterm {
                 }
                 if interactive
                     && kind == BufferKind::Document
+                    && !fast
                     && (output.response.double_clicked()
                         || output.response.clicked() && ui.input(|i| i.modifiers.ctrl))
                     && let Some(pos) = output.response.interact_pointer_pos()
@@ -633,7 +635,8 @@ impl Texterm {
                             (buffer.rope().line_to_char(target) + column)
                                 .min(buffer.line_end(target))
                         });
-                    if ui.input(|i| i.modifiers.ctrl)
+                    if !fast
+                        && ui.input(|i| i.modifiers.ctrl)
                         && let Some(path) = buffer.path.clone()
                     {
                         sync_click = Some((path, position));

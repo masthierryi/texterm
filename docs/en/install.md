@@ -30,6 +30,17 @@ One page shows what the computer already has and offers what is missing:
 > check the file first, compare it with `SHA256SUMS.txt`: `Get-FileHash .\texterm-*-setup.exe
 > -Algorithm SHA256`
 
+The installer does not add texterm to the shell PATH. With the default installation folder,
+PowerShell can run the CLI by its full path.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\texterm\texterm.exe" --version
+& "$env:LOCALAPPDATA\Programs\texterm\texterm.exe" --help
+```
+
+For a custom installation folder, substitute its path. To use `texterm` in the current
+PowerShell session, add that folder to `$env:Path`.
+
 Rather not install? Extract the `.zip` and open `texterm.exe`.
 
 ## Linux

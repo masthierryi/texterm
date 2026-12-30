@@ -119,7 +119,7 @@ impl Texterm {
     /// Leaves the reader in its window, and only redraws it when there is something new
     /// to see.
     pub(super) fn leave_pdf(&mut self, ctx: &Context) {
-        let is_open = self.show_pdf && self.config.pdf_window;
+        let is_open = self.show_pdf && self.config.pdf_window && self.diffs.active.is_none();
         crate::pdf_viewer::set_apart(ctx, is_open.then(id));
         if !is_open || self.pdf.is_none() {
             self.pdf_window.0 = None;

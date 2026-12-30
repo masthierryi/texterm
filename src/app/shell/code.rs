@@ -16,7 +16,8 @@ impl Texterm {
             let has_problems = c.show_problems_panel;
             self.bar_button(ui, "panel_bottom", Action::Problems, has_problems, asked);
             self.bar_button(ui, "panel_left", Action::Tree, c.show_project_tree, asked);
-            self.panel_buttons(ui, true, true, asked);
+            let no_sidebar = !self.sees(Panel::LeftBar);
+            self.panel_buttons(ui, no_sidebar, no_sidebar, asked);
             if !c.enable_editor_tabs || !self.sees(Panel::Tabs) {
                 self.file_actions(ui, asked);
             }
@@ -106,13 +107,14 @@ impl Texterm {
         let is_running = self.build.is_some();
         let run = if is_running { "stop" } else { "play" };
         for (icon, action, is_on) in [
-            ("split", Action::TogglePdf, self.show_pdf),
-            ("eye", Action::TogglePreview, self.is_fast()),
             (run, Action::Compile, is_running),
+            ("eye", Action::TogglePreview, self.is_fast()),
+            ("draft", Action::DraftRun, false),
+            ("split", Action::TogglePdf, self.show_pdf),
             ("bolt", Action::CompileOnSave, c.auto_compile_on_save),
         ] {
             let is_there = action.is_awake(c.modules) && action.fits(self.format());
-            if !is_there || ui.available_width() < unit(c, 130.) {
+            if !is_there || ui.available_width() < unit(c, 32.) {
                 continue;
             }
             let tip = match action {

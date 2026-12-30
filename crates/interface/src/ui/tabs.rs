@@ -151,7 +151,11 @@ pub fn strip(
                 if file && let Some(caption) = &tab.caption {
                     name = format!("{caption} · {name}");
                 }
-                let room = width
+                let tab_width = match config.tab_sizing {
+                    TabSizing::FitText => width_left,
+                    TabSizing::EqualWidth => width,
+                };
+                let room = tab_width
                     - 2. * ui.spacing().button_padding.x
                     - if file && style.has_shell() {
                         ICON_ROOM.x + 4.
