@@ -58,8 +58,8 @@ impl Texterm {
                 && !self.collaboration.guest()
                 && !self.collaboration.isolated()
         });
-        if let Err(error) = self.desktop.window.save() {
-            eprintln!("{}", crate::privacy::redact(&error.to_string()));
+        if let Err(_error) = self.desktop.window.save() {
+            eprintln!("Failed to save desktop window state.");
         }
     }
 

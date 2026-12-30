@@ -814,7 +814,7 @@ async fn exchange(
                 let sender = responses.clone();
                 requests.spawn(async move {
                     if let Err(error) = host.compile(sender.clone()).await {
-                        eprintln!("Host compilation failed: {}", redact(&error.to_string()));
+                        eprintln!("Host compilation failed");
                         let code = if crate::compiler::runner::host_missing_input(&error) {
                             "COMPILE_MISSING_INPUT"
                         } else {
