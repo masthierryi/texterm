@@ -775,7 +775,8 @@ impl Config {
     }
 
     pub fn transparent_surface(&self) -> bool {
-        self.needs_alpha() || (self.pdf_transparency && !self.pdf_match_interface_opacity && self.pdf_opacity < 1.)
+        self.needs_alpha()
+            || (self.pdf_transparency && !self.pdf_match_interface_opacity && self.pdf_opacity < 1.)
     }
 
     pub fn needs_alpha(&self) -> bool {

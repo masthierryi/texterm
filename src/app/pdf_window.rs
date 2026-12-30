@@ -47,6 +47,19 @@ struct Contents {
 pub(super) struct PdfWindow(Option<Arc<Mutex<Contents>>>);
 
 impl PdfWindow {
+    pub(super) fn focused_path(&self, ctx: &Context) -> Option<std::path::PathBuf> {
+        if !ctx.input(|i| {
+            i.raw
+                .viewports
+                .get(&id())
+                .is_some_and(|v| v.focused == Some(true))
+        }) {
+            return None;
+        }
+        let contents = self.lock()?;
+        contents.scene.focused_path(&contents.tabs)
+    }
+
     pub(super) fn remember(&self, view: &mut crate::workspace::View) {
         if let Some(contents) = self.lock()
             && let Some(pdf) = &contents.view

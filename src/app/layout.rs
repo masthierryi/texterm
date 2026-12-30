@@ -145,7 +145,10 @@ impl Panes {
             }
             let cut = [true, true, !is_viewer, !is_viewer];
             shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
-            shapes.push(self.skin.pane_fill(ctx, rect, corners, fill, is_tool && self.decorations));
+            shapes.push(
+                self.skin
+                    .pane_fill(ctx, rect, corners, fill, is_tool && self.decorations),
+            );
         }
         shapes
     }
@@ -325,7 +328,12 @@ impl Texterm {
         let holes: Vec<_> = holes.chain([panes.canvas]).collect();
         ui.painter().set(
             backdrop,
-            ui::widgets::background_around(frame.response.rect, holes, ctx, self.settings.as_ref().unwrap_or(&self.config)),
+            ui::widgets::background_around(
+                frame.response.rect,
+                holes,
+                ctx,
+                self.settings.as_ref().unwrap_or(&self.config),
+            ),
         );
         ui.painter()
             .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));
@@ -370,6 +378,13 @@ impl Texterm {
 
     fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         self.tree.root_locked = self.root_locked();
+        let focused = self.pdf_window.focused_path(ctx).or_else(|| {
+            if self.show_pdf && PdfView::focused(ctx) {
+                self.viewer.selected.clone().or_else(|| self.compiled_tab())
+            } else {
+                self.active().path.clone()
+            }
+        });
         let old = (self.config.hide_build_files, self.config.show_project_tree);
         let request = panes.dock(ui, split, Margin::ZERO, |ui| {
             self.tree.show(
@@ -378,6 +393,7 @@ impl Texterm {
                 &self.project,
                 &mut self.config,
                 self.git.as_ref().and_then(|g| g.repo.as_ref()),
+                focused.as_deref(),
             )
         });
         let is_global = !self.config.remember_project_state || self.project.project_root.is_none();

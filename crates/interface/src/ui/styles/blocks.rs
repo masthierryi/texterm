@@ -109,9 +109,15 @@ fn rendering_translucent_tool_panes_keep_the_wall() {
     let ctx = Context::default();
     let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(240., 400.));
     let wall = Blocks.pane_fill(&ctx, rect, 0.into(), C::from_black_alpha(96), true);
-    let Shape::Vec(layers) = wall else { panic!("missing wall") };
-    let Shape::Vec(tiles) = &layers[0] else { panic!("missing tiles") };
-    assert!(matches!(&tiles[0], Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color.a() > 0 && v.color.a() <= 96)));
+    let Shape::Vec(layers) = wall else {
+        panic!("missing wall")
+    };
+    let Shape::Vec(tiles) = &layers[0] else {
+        panic!("missing tiles")
+    };
+    assert!(
+        matches!(&tiles[0], Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color.a() > 0 && v.color.a() <= 96))
+    );
 }
 
 #[test]

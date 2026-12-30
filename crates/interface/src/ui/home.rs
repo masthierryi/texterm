@@ -161,7 +161,9 @@ impl Home {
                     let skin = style.skin();
                     let b = super::styles::graphic::Brush { painter, p };
                     painter.rect_filled(whole, 0., p.frame.to_opaque());
-                    if c.style_decorations { skin.scene(b, whole); }
+                    if c.style_decorations {
+                        skin.scene(b, whole);
+                    }
                     let floor = (whole.height() * 0.14).min(130.);
                     let top = whole.top() + super::shell::toolbar_height(c) - 4.;
                     let card = |rect: Rect, left: f32, right: f32| {
@@ -176,7 +178,9 @@ impl Home {
                         painter.rect_filled(rect, frame.radius, fill.to_opaque());
                         let inside = StrokeKind::Inside;
                         painter.rect_stroke(rect, frame.radius, frame.stroke, inside);
-                        if c.style_decorations { skin.pane(b, rect, frame.radius); }
+                        if c.style_decorations {
+                            skin.pane(b, rect, frame.radius);
+                        }
                     }
                 } else {
                     ui.painter().rect_filled(whole, 0., p.panel.to_opaque());

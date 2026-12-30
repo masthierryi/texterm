@@ -1235,7 +1235,11 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
         }
-        toggle(ui, "Move and resize windows with Alt + mouse", &mut c.alt_mouse_window);
+        toggle(
+            ui,
+            "Move and resize windows with Alt + mouse",
+            &mut c.alt_mouse_window,
+        );
         if visible(ui, &s.save_style) {
             let id = Id::new("new_style_name");
             let mut name = ui.data(|d| d.get_temp::<Option<String>>(id)).flatten();

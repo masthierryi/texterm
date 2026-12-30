@@ -1023,7 +1023,14 @@ impl PdfView {
                 .flatten()
             {
                 if index < self.sizes.len() {
-                    let mut next = request(index, if distance == 1 { 8 * MIPIXELS } else { MIPIXELS });
+                    let mut next = request(
+                        index,
+                        if distance == 1 {
+                            8 * MIPIXELS
+                        } else {
+                            MIPIXELS
+                        },
+                    );
                     if distance == 2 {
                         next.width = next.width.min(512);
                     }
@@ -1314,8 +1321,11 @@ impl PdfView {
                 }
                 if let Ok((request, result)) = worker.receive.try_recv() {
                     worker.busy = false;
-                    if request.colors == colors && request.invert == invert
-                        && requests.iter().any(|r| r.index == request.index && request.width <= r.width)
+                    if request.colors == colors
+                        && request.invert == invert
+                        && requests
+                            .iter()
+                            .any(|r| r.index == request.index && request.width <= r.width)
                     {
                         match result {
                             Ok(image) => {
@@ -2172,7 +2182,10 @@ fn images_share_zoom_pan_and_missing_file_recovery() {
 fn rendering_high_zoom_refines_visible_pages_with_a_pixel_budget() {
     let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 600.));
     for size in [vec2(600., 800.), vec2(800., 600.), Vec2::splat(800.)] {
-        let mut view = PdfView { sizes: vec![size; 6], ..Default::default() };
+        let mut view = PdfView {
+            sizes: vec![size; 6],
+            ..Default::default()
+        };
         view.position.fit = Fit::Manual;
         view.position.zoom = 10.;
         let requests = view.requests(&[(2, area)], area, false, 1.5, MAX_EDGE);

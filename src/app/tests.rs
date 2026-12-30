@@ -4661,8 +4661,15 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
 fn rendering_formula_and_symbol_meshes_have_multisampling() {
     let mut cache = crate::preview::math::MathCache::default();
     for (src, display) in [(r"\frac{a}{b}", false), ("∑", true)] {
-        let formula = cache.get(src, display, 18., egui::Color32::WHITE, 1.).unwrap();
-        assert!(formula.shapes.iter().any(|s| matches!(s, egui::Shape::Mesh(_))));
+        let formula = cache
+            .get(src, display, 18., egui::Color32::WHITE, 1.)
+            .unwrap();
+        assert!(
+            formula
+                .shapes
+                .iter()
+                .any(|s| matches!(s, egui::Shape::Mesh(_)))
+        );
     }
     assert_eq!(crate::window_options().multisampling, 4);
 }
@@ -4671,12 +4678,23 @@ fn rendering_formula_and_symbol_meshes_have_multisampling() {
 fn rendering_alt_bindings_can_be_disabled() {
     let ctx = Context::default();
     let config = Config::parse("alt_mouse_window = false").unwrap();
-    let mut app = Texterm::new(&eframe::CreationContext::_new_kittest(ctx.clone()), config, Strings::default(), None, false);
+    let mut app = Texterm::new(
+        &eframe::CreationContext::_new_kittest(ctx.clone()),
+        config,
+        Strings::default(),
+        None,
+        false,
+    );
     let mut input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
-        events: [PointerButton::Primary, PointerButton::Secondary].map(|button| Event::PointerButton {
-            pos: pos2(400.,300.), button, pressed: true, modifiers: Modifiers::ALT,
-        }).into(),
+        events: [PointerButton::Primary, PointerButton::Secondary]
+            .map(|button| Event::PointerButton {
+                pos: pos2(400., 300.),
+                button,
+                pressed: true,
+                modifiers: Modifiers::ALT,
+            })
+            .into(),
         ..Default::default()
     };
     app.raw_input_hook(&ctx, &mut input);
@@ -5371,4 +5389,24 @@ fn syntax_and_indent_in_every_style() {
         assert!(!Action::SmartIndent.fits(app.format()));
         assert!(Action::SmartIndent.misfit(app.format()).contains(".bib"));
     }
+}
+
+#[test]
+fn closing_an_inactive_tab_preserves_the_active_document() {
+    let (ctx, mut app) = bare_app(Config::default());
+    app.buffers[0].path = Some(PathBuf::from("first.tex"));
+    app.buffers.push(DocumentBuffer::new(
+        Some(PathBuf::from("second.tex")),
+        BufferKind::Document,
+        "",
+    ));
+    app.buffers.push(DocumentBuffer::new(
+        Some(PathBuf::from("third.tex")),
+        BufferKind::Document,
+        "",
+    ));
+    app.switch(2);
+    app.request(Pending::CloseTab(0), &ctx);
+    assert_eq!(app.active().path.as_deref(), Some(Path::new("third.tex")));
+    assert_eq!(app.buffers.len(), 2);
 }

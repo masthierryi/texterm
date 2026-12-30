@@ -103,7 +103,11 @@ fn grain_texture(ctx: &egui::Context) -> egui::TextureHandle {
 fn rendering_grain_is_available_without_main_viewport_preload() {
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(100.));
-    let config = Config { backdrop_noise: 0.6, window_opacity: 0.5, ..Default::default() };
+    let config = Config {
+        backdrop_noise: 0.6,
+        window_opacity: 0.5,
+        ..Default::default()
+    };
     assert!(matches!(grain(&ctx, rect, &config), egui::Shape::Mesh(_)));
 }
 
@@ -365,7 +369,9 @@ pub fn pdf_window(title: &str) -> Option<windows_sys::Win32::Foundation::HWND> {
     unsafe extern "system" fn visit(window: Handle, data: isize) -> i32 {
         // SAFETY: EnumThreadWindows calls synchronously with our Search.
         let search = unsafe { &mut *(data as *mut Search) };
-        if window != search.root && unsafe { GetClassLongW(window, GCW_ATOM) == GetClassLongW(search.root, GCW_ATOM) } {
+        if window != search.root
+            && unsafe { GetClassLongW(window, GCW_ATOM) == GetClassLongW(search.root, GCW_ATOM) }
+        {
             let mut text = vec![0; search.title.len() + 2];
             let n = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
             if text[..n as usize] == search.title {
@@ -379,7 +385,11 @@ pub fn pdf_window(title: &str) -> Option<windows_sys::Win32::Foundation::HWND> {
     if root.is_null() {
         return None;
     }
-    let mut search = Search { root, title: title.encode_utf16().collect(), found: None };
+    let mut search = Search {
+        root,
+        title: title.encode_utf16().collect(),
+        found: None,
+    };
     unsafe {
         let thread = GetWindowThreadProcessId(root, std::ptr::null_mut());
         EnumThreadWindows(thread, Some(visit), (&mut search as *mut Search) as isize);
