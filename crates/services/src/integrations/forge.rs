@@ -656,7 +656,10 @@ mod tests {
             let error = forge("https://github.com/ana/tese", api)
                 .people()
                 .unwrap_err();
-            assert!(error.contains(words), "{head}: {error}");
+            assert!(
+                error.contains(words),
+                "{head}: expected refusal text was not found"
+            );
         }
         let gone = forge("https://github.com/ana/tese", "http://127.0.0.1:9".into()).people();
         assert!(gone.unwrap_err().contains("Could not reach github.com"));
