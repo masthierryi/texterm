@@ -3,7 +3,7 @@
 //! The idea: a material is an SVG in white that takes its colour when painted, so it
 //! follows whatever theme is in use. Each image is made once and is the same in every
 //! machine. In: a rectangle and a colour. Out: a shape.
-use egui::{Color32, Context, Painter, Rect, TextureHandle, TextureOptions, pos2};
+use egui::{Color32, Context, Rect, Shape, TextureHandle, TextureOptions, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Material {
@@ -43,17 +43,21 @@ fn texture(ctx: &Context, material: Material) -> TextureHandle {
 
 /// Covers `rect`. The pattern starts at the corner of the window, so that neighbours
 /// continue it without a seam.
-pub fn cover(painter: &Painter, rect: Rect, material: Material, tint: Color32) {
+pub fn cover(ctx: &Context, rect: Rect, material: Material, tint: Color32, fill: Color32) -> Shape {
     let (_, side) = drawing(material);
     let uv = Rect::from_min_max(
         pos2(rect.left() / side, rect.top() / side),
         pos2(rect.right() / side, rect.bottom() / side),
     );
-    painter.image(texture(painter.ctx(), material).id(), rect, uv, tint);
+    let tint = tint.gamma_multiply(fill.a() as f32 / 255.);
+    Shape::Vec(vec![
+        Shape::rect_filled(rect, 0., fill),
+        Shape::image(texture(ctx, material).id(), rect, uv, tint),
+    ])
 }
 
 /// Four colours, one per corner, that blend over `rect`.
-pub fn blend(painter: &Painter, rect: Rect, corners: [Color32; 4]) {
+pub fn blend(rect: Rect, corners: [Color32; 4]) -> Shape {
     let mut mesh = egui::Mesh::default();
     let places = [
         rect.left_top(),
@@ -66,7 +70,7 @@ pub fn blend(painter: &Painter, rect: Rect, corners: [Color32; 4]) {
     }
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(1, 2, 3);
-    painter.add(mesh);
+    Shape::mesh(mesh)
 }
 
 #[test]

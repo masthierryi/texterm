@@ -31,6 +31,7 @@ impl UiStyle for Tui {
     }
     fn defaults(&self) -> toml::Table {
         table(&[
+            ("style_decorations", Value::Boolean(true)),
             ("border_width", Value::Float(1.)),
             ("workspace_padding", Value::Float(0.)),
             ("padding_border", Value::Boolean(false)),

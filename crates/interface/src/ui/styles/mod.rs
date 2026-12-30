@@ -89,6 +89,7 @@ pub const TUI_SCHEMA: &[StyleParamSpec] = &[
 ];
 
 pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
+    toggle("style_decorations"),
     slider("corner_radius", 0., 16., true),
     toggle("pin_window_controls"),
     select("window_controls_side", &["left", "right"]),
@@ -101,6 +102,7 @@ pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
 
 pub fn param_label<'a>(s: &'a Strings, key: &str) -> &'a str {
     match key {
+        "style_decorations" => tr("Background decorations"),
         "border_width" => &s.border,
         "workspace_padding" => &s.padding,
         "padding_border" => &s.padding_border,
@@ -143,6 +145,7 @@ fn num(v: &toml::Value) -> Option<f64> {
 pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
     use toml::Value::{Boolean, Float, Integer, String as Text};
     Some(match key {
+        "style_decorations" => Boolean(c.style_decorations),
         "border_width" => Float(c.border_width.into()),
         "workspace_padding" => Float(c.padding.into()),
         "padding_border" => Boolean(c.padding_border),
@@ -177,6 +180,7 @@ pub fn read(c: &Config, key: &str) -> Option<toml::Value> {
 pub fn write(c: &mut Config, key: &str, v: &toml::Value) {
     let f = |lo: f64, hi: f64| num(v).map(|n| n.clamp(lo, hi) as f32);
     match key {
+        "style_decorations" => c.style_decorations = v.as_bool().unwrap_or(c.style_decorations),
         "border_width" => c.border_width = f(0.5, 2.5).unwrap_or(c.border_width),
         "workspace_padding" => c.padding = f(0., 48.).unwrap_or(c.padding),
         "padding_border" => c.padding_border = v.as_bool().unwrap_or(c.padding_border),
@@ -1205,7 +1209,7 @@ mod tests {
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let painter = ui.painter();
                     let b = Brush { painter, p };
-                    skin.window(b, rect);
+                    painter.add(skin.window(&ctx, p, rect, rect, p.frame));
                     skin.scene(b, rect);
                     for bar in [Bar::Top, Bar::Left, Bar::Status] {
                         skin.bar(b, rect, bar);

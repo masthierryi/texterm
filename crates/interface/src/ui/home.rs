@@ -161,7 +161,7 @@ impl Home {
                     let skin = style.skin();
                     let b = super::styles::graphic::Brush { painter, p };
                     painter.rect_filled(whole, 0., p.frame.to_opaque());
-                    skin.scene(b, whole);
+                    if c.style_decorations { skin.scene(b, whole); }
                     let floor = (whole.height() * 0.14).min(130.);
                     let top = whole.top() + super::shell::toolbar_height(c) - 4.;
                     let card = |rect: Rect, left: f32, right: f32| {
@@ -176,7 +176,7 @@ impl Home {
                         painter.rect_filled(rect, frame.radius, fill.to_opaque());
                         let inside = StrokeKind::Inside;
                         painter.rect_stroke(rect, frame.radius, frame.stroke, inside);
-                        skin.pane(b, rect, frame.radius);
+                        if c.style_decorations { skin.pane(b, rect, frame.radius); }
                     }
                 } else {
                     ui.painter().rect_filled(whole, 0., p.panel.to_opaque());
@@ -1114,8 +1114,7 @@ fn paint_window(painter: &egui::Painter, rect: Rect, style: &styles::Style, p: P
     let b = Brush { painter, p };
     let skin = style.skin();
     let gap = skin.look().gap * 0.5;
-    painter.rect_filled(rect, 0., p.frame);
-    skin.window(b, rect);
+    painter.add(skin.window(painter.ctx(), p, rect, rect, p.frame));
     let bar = rect.with_max_y(rect.top() + if gap > 0. { 26. } else { rect.height() * 0.2 });
     skin.bar(b, bar, Bar::Top);
     let body = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max).shrink(gap.max(1.));

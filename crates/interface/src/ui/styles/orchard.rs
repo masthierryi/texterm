@@ -79,10 +79,10 @@ impl Skin for Orchard {
     fn button_radius(&self, chosen: u8) -> u8 {
         chosen.min(9)
     }
-    fn window(&self, b: Brush, rect: Rect) {
+    fn window(&self, _: &egui::Context, p: Palette, whole: Rect, rect: Rect, fill: Color32) -> Shape {
         let light = |r, g, blue| {
-            let amount = if b.p.is_dark() { 0.36 } else { 0.42 };
-            b.p.frame
+            let amount = if p.is_dark() { 0.36 } else { 0.42 };
+            p.frame
                 .lerp_to_gamma(Color32::from_rgb(r, g, blue), amount)
         };
         let corners = [
@@ -91,7 +91,13 @@ impl Skin for Orchard {
             light(255, 120, 168),
             light(48, 196, 200),
         ];
-        materials::blend(b.painter, rect, corners);
+        let [nw, ne, sw, se] = corners;
+        let colors = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()].map(|at| {
+            let uv = (at - whole.min) / whole.size();
+            nw.lerp_to_gamma(ne, uv.x).lerp_to_gamma(sw.lerp_to_gamma(se, uv.x), uv.y)
+                .gamma_multiply(fill.a() as f32 / 255.)
+        });
+        materials::blend(rect, colors)
     }
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         if bar == Bar::Left {

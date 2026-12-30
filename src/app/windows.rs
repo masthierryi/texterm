@@ -5,15 +5,54 @@
 //! Out: the answer, or the message passed on.
 use super::*;
 
+use std::cell::Cell;
+use windows_sys::Win32::Foundation::HWND;
+
 thread_local! {
-    pub(super) static WINDOW_SCALE:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
+    static WINDOW_SCALE: Cell<f32> = const { Cell::new(1.) };
+    static PDF_SCALE: Cell<f32> = const { Cell::new(1.) };
+    static ALT_MOUSE: Cell<bool> = const { Cell::new(true) };
+    static PDF: Cell<Option<(HWND, config::WindowBackdrop, bool, egui::Color32)>> = const { Cell::new(None) };
+}
+
+pub(super) fn window_input(ctx: &Context, config: &Config) {
+    WINDOW_SCALE.set(ctx.pixels_per_point());
+    ALT_MOUSE.set(config.alt_mouse_window);
+}
+
+pub(super) fn pdf_input(ctx: &Context, title: &str, c: &Config) {
+    use ui::styles::backdrop;
+    PDF_SCALE.set(ctx.pixels_per_point());
+    let previous = PDF.get();
+    let hwnd = if let Some((hwnd, ..)) = previous {
+        hwnd
+    } else {
+        let Some(hwnd) = backdrop::pdf_window(title) else { return };
+        if !install(hwnd, 2) { return; }
+        hwnd
+    };
+    let next = (hwnd, c.window_backdrop, c.transparent_surface(), crate::theme::palette(c).bg);
+    if previous != Some(next) {
+        PDF.set(Some(next));
+        // The subclass clears PDF as soon as the native window is destroyed.
+        unsafe { backdrop::apply_to(hwnd, c) };
+    }
 }
 pub(super) mod resize_outline;
 
 pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(window) = context.window_handle()
+        && let RawWindowHandle::Win32(window) = window.as_raw()
+        && install(window.hwnd.get() as HWND, 1)
+    {
+        crate::desktop::set_dialog_owner(Some(window));
+    }
+}
+
+fn install(hwnd: HWND, id: usize) -> bool {
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{LPARAM, LRESULT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -33,7 +72,7 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         _: usize,
     ) -> LRESULT {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            IsZoomed, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
+            IsZoomed, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
         };
         match event {
             // winit needs the activation AND the keyboard focus to emit Focused. -1
@@ -41,6 +80,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             // activation.
             WM_NCACTIVATE => return unsafe { DefSubclassProc(window, event, wparam, -1) },
             WM_NCPAINT => return 0,
+            // The swap chain supplies every pixel. A GDI erase flashes between frames.
+            WM_ERASEBKGND => return 1,
             windows_sys::Win32::UI::WindowsAndMessaging::WM_GETMINMAXINFO if lparam != 0 => {
                 use windows_sys::Win32::{
                     Graphics::Gdi::{
@@ -87,7 +128,8 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
             }
             _ => {}
         }
-        if resize_outline::handle(window, event, wparam, lparam) {
+        let scale = if id == 1 { WINDOW_SCALE.get() } else { PDF_SCALE.get() };
+        if resize_outline::handle(window, event, wparam, lparam, scale) {
             return 0;
         }
         // Keeps the moving of the system, and goes back to its resizing if the outline
@@ -103,14 +145,13 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
                 x: lparam as i16 as i32,
                 y: (lparam >> 16) as i16 as i32,
             };
-            let scale = WINDOW_SCALE.get();
             if unsafe { GetClientRect(window, &mut client) } != 0 {
                 let bounds = Rect::from_min_size(
                     Pos2::ZERO,
                     vec2(client.right as f32, client.bottom as f32) / scale,
                 );
                 let pos = pos2(point.x as f32 / scale, point.y as f32 / scale);
-                let alt_drag = unsafe {
+                let alt_drag = ALT_MOUSE.get() && unsafe {
                     GetKeyState(VK_MENU as i32) < 0 && GetKeyState(VK_CONTROL as i32) >= 0
                 };
                 let hit = if alt_drag {
@@ -157,21 +198,17 @@ pub(super) fn suppress_windows_key_menu(context: &eframe::CreationContext<'_>) {
         // Windows calls this on the thread of the window, with the live handle.
         unsafe {
             if event == WM_NCDESTROY {
-                crate::desktop::set_dialog_owner(None);
+                if id == 1 {
+                    crate::desktop::set_dialog_owner(None);
+                } else {
+                    PDF.set(None);
+                }
                 RemoveWindowSubclass(window, Some(window_proc), id);
             }
             DefSubclassProc(window, event, wparam, lparam)
         }
     }
 
-    if let Ok(window) = context.window_handle()
-        && let RawWindowHandle::Win32(window) = window.as_raw()
-    {
-        // eframe creates the window on this thread before building the program.
-        unsafe {
-            if SetWindowSubclass(window.hwnd.get() as HWND, Some(window_proc), 1, 0) != 0 {
-                crate::desktop::set_dialog_owner(Some(window));
-            }
-        }
-    }
+    // Both viewports are created by eframe on this thread.
+    unsafe { SetWindowSubclass(hwnd, Some(window_proc), id, 0) != 0 }
 }

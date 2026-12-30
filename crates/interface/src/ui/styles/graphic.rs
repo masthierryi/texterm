@@ -155,11 +155,14 @@ pub trait Skin: Sync {
     fn button_radius(&self, chosen: u8) -> u8 {
         chosen.min(6)
     }
-    /// Behind everything, in a window that is not translucent.
-    fn window(&self, _: Brush, _: Rect) {}
+    /// One uncovered rectangle of the window. Patterns use window coordinates so
+    /// neighboring pieces meet without restarting at each pane.
+    fn window(&self, _: &egui::Context, _: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
+        Shape::rect_filled(rect, 0., fill)
+    }
     /// Behind the start page. The styles with space between the panes have one.
     fn scene(&self, b: Brush, rect: Rect) {
-        self.window(b, rect);
+        b.painter.add(self.window(b.painter.ctx(), b.p, rect, rect, b.p.frame));
     }
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         let line = (1., b.p.border);
@@ -467,12 +470,16 @@ impl UiStyle for Graphic {
         self.0
     }
     fn schema(&self) -> &'static [StyleParamSpec] {
-        MODERN_SCHEMA
+        match self.0.look().id {
+            "studio" | "orchard" | "blocks" | "doll" => MODERN_SCHEMA,
+            _ => &MODERN_SCHEMA[1..],
+        }
     }
     fn defaults(&self) -> toml::Table {
         let look = self.0.look();
         let text = |value: &str| Value::String(value.into());
         table(&[
+            ("style_decorations", Value::Boolean(true)),
             ("corner_radius", Value::Integer(look.radius.into())),
             ("pin_window_controls", Value::Boolean(true)),
             ("window_controls_side", text(look.controls_side)),

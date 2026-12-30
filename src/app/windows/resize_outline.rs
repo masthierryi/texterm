@@ -3,7 +3,7 @@
 //! Redrawing at each point of the drag stays behind the pointer. The idea: while
 //! dragging, an outline is shown, and the window changes once, at the end. In: the
 //! messages of the drag. Out: the outline and the final size.
-use super::{WINDOW_SCALE, WindowResize, resize_direction, resize_zone};
+use super::{ALT_MOUSE, WindowResize, resize_direction, resize_zone};
 use egui::{Pos2, Rect, ResizeDirection, pos2};
 use std::{cell::Cell, ptr::null_mut};
 use windows_sys::Win32::{
@@ -54,7 +54,7 @@ impl Drop for Outline {
 }
 
 impl Outline {
-    fn begin(window: HWND, event: u32, point: Pos2) -> Option<Self> {
+    fn begin(window: HWND, event: u32, point: Pos2, scale: f32) -> Option<Self> {
         let mut bounds = RECT::default();
         // The editor uses a window without a border. The geometry stays in points until
         // the final conversion to pixels.
@@ -62,18 +62,17 @@ impl Outline {
             if IsZoomed(window) != 0 || GetWindowRect(window, &mut bounds) == 0 {
                 return None;
             }
-            let scale = WINDOW_SCALE.get();
             let outer = Rect::from_min_max(
                 pos2(bounds.left as f32, bounds.top as f32) / scale,
                 pos2(bounds.right as f32, bounds.bottom as f32) / scale,
             );
             let client = Rect::from_min_size(Pos2::ZERO, outer.size());
             let pointer = point / scale;
-            let alt = GetKeyState(VK_MENU as i32) < 0;
+            let alt = ALT_MOUSE.get() && GetKeyState(VK_MENU as i32) < 0;
             let (direction, release) = gesture(event, alt, client, pointer)?;
             let guides = std::array::from_fn(|_| {
                 CreateWindowExW(
-                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                     windows_sys::core::w!("STATIC"),
                     null_mut(),
                     WS_POPUP | WS_DISABLED | SS_WHITERECT,
@@ -87,7 +86,8 @@ impl Outline {
                     null_mut(),
                 )
             });
-            if guides.iter().any(|g| g.is_null()) {
+            // Let DWM retain the strips while they move, including over acrylic.
+            if guides.iter().any(|g| g.is_null() || SetLayeredWindowAttributes(*g, 0, 255, LWA_ALPHA) == 0) {
                 for guide in guides {
                     if !guide.is_null() {
                         DestroyWindow(guide);
@@ -149,7 +149,7 @@ impl Outline {
     }
 }
 
-pub(super) fn handle(window: HWND, event: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+pub(super) fn handle(window: HWND, event: u32, wparam: WPARAM, lparam: LPARAM, scale: f32) -> bool {
     if !matches!(
         event,
         WM_LBUTTONDOWN
@@ -168,7 +168,7 @@ pub(super) fn handle(window: HWND, event: u32, wparam: WPARAM, lparam: LPARAM) -
     let point = pos2(lparam as i16 as f32, (lparam >> 16) as i16 as f32);
     let Some(outline) = ACTIVE.take() else {
         if matches!(event, WM_LBUTTONDOWN | WM_RBUTTONDOWN)
-            && let Some(outline) = Outline::begin(window, event, point)
+            && let Some(outline) = Outline::begin(window, event, point, scale)
         {
             ACTIVE.set(Some(outline));
             return true;

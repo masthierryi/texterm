@@ -1214,11 +1214,19 @@ fn backgrounds_leave_out_holes_in_any_order() {
 pub fn background_around(
     area: egui::Rect,
     holes: impl IntoIterator<Item = egui::Rect>,
-    color: egui::Color32,
+    ctx: &egui::Context,
+    c: &crate::config::Config,
 ) -> Shape {
+    let style = super::styles::active(c);
+    let p = crate::theme::palette(c);
+    let fill = super::styles::backdrop::pane_base(c);
     let mut shapes = Vec::new();
     background_regions(area, holes, |rect| {
-        shapes.push(Shape::rect_filled(rect, 0., color))
+        shapes.push(if c.style_decorations && style.has_shell() {
+            style.skin().window(ctx, p, area, rect, fill)
+        } else {
+            Shape::rect_filled(rect, 0., fill)
+        });
     });
     Shape::Vec(shapes)
 }

@@ -165,8 +165,9 @@ impl Texterm {
             .as_deref()
             .and_then(Path::file_stem)
             .unwrap_or_default();
+        let title = format!("{} — PDF", name.to_string_lossy());
         let window = egui::ViewportBuilder::default()
-            .with_title(format!("{} — PDF", name.to_string_lossy()))
+            .with_title(title.clone())
             .with_icon(crate::WINDOW_ICON.clone())
             .with_decorations(false)
             .with_transparent(crate::TRANSPARENT_VIEWPORT)
@@ -174,6 +175,8 @@ impl Texterm {
             .with_min_inner_size([360., 240.]);
         ctx.show_viewport_deferred(id(), window, move |ui, _| {
             let mut contents = shared.lock().unwrap_or_else(|broken| broken.into_inner());
+            #[cfg(windows)]
+            windows::pdf_input(ui.ctx(), &title, &contents.config);
             contents.show(ui);
         });
         if is_new {
@@ -387,7 +390,7 @@ impl Contents {
         let painter = ui.painter();
         painter.set(
             backdrop,
-            ui::widgets::background_around(area, holes, background),
+            ui::widgets::background_around(area, holes, &ctx, &config),
         );
         painter.set(surfaces, egui::Shape::Vec(panes.surfaces(background, &ctx)));
         painter.set(

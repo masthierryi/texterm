@@ -13,6 +13,9 @@
 - Identifiers, comments and `docs/en` in English; `docs/pt` has the pages for who uses the program, with the same names. Each file opens with what it solves, the idea, what goes in and what comes out.
 - An optimization says the simple version, why this one is faster and the measured gain.
 - Texts of the interface are formal, short and in the infinitive or third person; no jokes, no "you".
+- Fix the shared cause of a bug, not each symptom.
+- Never change `LIMIT` in `tools/loc.py`. If a change does not fit, stop and ask.
+- Never compress code or delete tests or comments to save lines.
 
 ## Where Things Live
 Each crate uses only the ones above it, and re-exports them, so `crate::` paths work everywhere.
@@ -64,7 +67,7 @@ Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing
 - No new dependency unless the prompt names it. List every added crate and why.
 - Never index or slice strings by byte offset from UI/char positions; use char-safe helpers and test with `ç ã é` and an emoji.
 - Never claim a feature in `README.md` or docs that is not implemented and tested.
-- Finish with a summary of at most 10 lines: files changed, tests added, anything skipped.
+- Finish with a summary of at most 10 lines: files changed, tests added, net code lines (`tools/loc.py` before and after, explaining any growth), anything skipped. A per-ID status table asked by the prompt does not count.
 
 ## Hard Technical Invariants
 - **egui 0.36.2 RwLock Deadlock:** Never call `ctx.load_texture`, `ctx.fonts_mut`, `ctx.set_fonts`, or `ctx.set_pixels_per_point` inside `ctx.data_mut(...)` or `ctx.fonts(...)` closures.

@@ -18,7 +18,8 @@ pub(super) struct Panes {
     /// Half of the space between two panels.
     gap: f32,
     row_height: f32,
-    rects: Vec<(Rect, Color32)>,
+    rects: Vec<(Rect, bool)>,
+    decorations: bool,
     dividers: Vec<Divider>,
     /// The pages of the PDF, which paint their own background.
     canvas: Rect,
@@ -38,6 +39,7 @@ impl Panes {
                 .filter(|_| frame.is_some()),
             gap: frame.map_or(0., |f| (f.gap / 2.).round()),
             row_height: style.row_height(config),
+            decorations: config.style_decorations,
             rects: vec![],
             dividers: vec![],
             canvas: Rect::NOTHING,
@@ -95,9 +97,8 @@ impl Panes {
     /// A panel with a frame that takes `rect` up to the margin. The tool windows have a
     /// background of their own.
     fn add(&mut self, rect: Rect, is_tool: bool) {
-        if let Some(frame) = self.frame {
-            let fill = if is_tool { frame.panel } else { frame.fill };
-            self.rects.push((rect.shrink(self.gap), fill));
+        if self.frame.is_some() {
+            self.rects.push((rect.shrink(self.gap), is_tool));
         }
     }
 
@@ -107,7 +108,9 @@ impl Panes {
         for (rect, _) in &self.rects {
             let inside = egui::StrokeKind::Inside;
             painter.rect_stroke(*rect, frame.radius, frame.stroke, inside);
-            self.skin.pane(Brush { painter, p }, *rect, frame.radius);
+            if self.decorations {
+                self.skin.pane(Brush { painter, p }, *rect, frame.radius);
+            }
         }
     }
 
@@ -124,7 +127,8 @@ impl Panes {
             let around = self.rects.iter();
             shapes.extend(around.map(|(rect, _)| shadow.as_shape(*rect, radius).into()));
         }
-        for &(mut rect, fill) in &self.rects {
+        for &(mut rect, is_tool) in &self.rects {
+            let fill = if is_tool { frame.panel } else { frame.fill };
             // Panels side by side have the edge in common: the one of the PDF contains
             // its middle.
             let is_viewer = rect.contains(self.canvas.center());
@@ -141,8 +145,7 @@ impl Panes {
             }
             let cut = [true, true, !is_viewer, !is_viewer];
             shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
-            let is_tool = fill != frame.fill;
-            shapes.push(self.skin.pane_fill(ctx, rect, corners, fill, is_tool));
+            shapes.push(self.skin.pane_fill(ctx, rect, corners, fill, is_tool && self.decorations));
         }
         shapes
     }
@@ -226,18 +229,9 @@ impl Texterm {
             .clamp(0., 127.) as i8;
         let backdrop = ui.painter().add(egui::Shape::Noop);
         let palette = crate::theme::palette(&self.config);
-        // A translucent window shows what is behind it, not a pattern.
-        if style.has_shell() && background.a() == 255 {
-            let painter = ui.painter();
-            let brush = Brush {
-                painter,
-                p: palette,
-            };
-            style.skin().window(brush, ui.max_rect());
-        }
         let surfaces = ui.painter().add(egui::Shape::Noop);
         let grain = ui.painter().add(egui::Shape::Noop);
-        let mut panes = Panes::new(&self.config);
+        let mut panes = Panes::new(self.settings.as_ref().unwrap_or(&self.config));
         let mut gauges = None;
         let frame = UiFrame::new()
             .stroke(egui::Stroke::new(
@@ -331,7 +325,7 @@ impl Texterm {
         let holes: Vec<_> = holes.chain([panes.canvas]).collect();
         ui.painter().set(
             backdrop,
-            ui::widgets::background_around(frame.response.rect, holes, background),
+            ui::widgets::background_around(frame.response.rect, holes, ctx, self.settings.as_ref().unwrap_or(&self.config)),
         );
         ui.painter()
             .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));

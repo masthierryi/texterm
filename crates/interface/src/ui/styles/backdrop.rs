@@ -347,15 +347,59 @@ fn transparent_client(hwnd: windows_sys::Win32::Foundation::HWND, enable: bool) 
 /// and the text and the icons stay sharp.
 #[cfg(windows)]
 pub fn apply(c: &Config) {
+    let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: attach records the editor created by eframe on this thread.
+    unsafe { apply_to(hwnd as _, c) }
+}
+
+/// eframe does not expose the native handle of a deferred viewport. Match only a
+/// sibling on the editor thread, with the same class and the exact PDF title.
+#[cfg(windows)]
+pub fn pdf_window(title: &str) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::{Foundation::HWND as Handle, UI::WindowsAndMessaging::*};
+    struct Search {
+        root: Handle,
+        title: Vec<u16>,
+        found: Option<Handle>,
+    }
+    unsafe extern "system" fn visit(window: Handle, data: isize) -> i32 {
+        // SAFETY: EnumThreadWindows calls synchronously with our Search.
+        let search = unsafe { &mut *(data as *mut Search) };
+        if window != search.root && unsafe { GetClassLongW(window, GCW_ATOM) == GetClassLongW(search.root, GCW_ATOM) } {
+            let mut text = vec![0; search.title.len() + 2];
+            let n = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
+            if text[..n as usize] == search.title {
+                search.found = Some(window);
+                return 0;
+            }
+        }
+        1
+    }
+    let root = HWND.load(std::sync::atomic::Ordering::Relaxed) as Handle;
+    if root.is_null() {
+        return None;
+    }
+    let mut search = Search { root, title: title.encode_utf16().collect(), found: None };
+    unsafe {
+        let thread = GetWindowThreadProcessId(root, std::ptr::null_mut());
+        EnumThreadWindows(thread, Some(visit), (&mut search as *mut Search) as isize);
+    }
+    search.found
+}
+
+/// Applies the same material to either viewport.
+///
+/// # Safety
+/// The handle must be null or a live texterm window on the calling thread.
+#[cfg(windows)]
+pub unsafe fn apply_to(hwnd: windows_sys::Win32::Foundation::HWND, c: &Config) {
     use windows_sys::Win32::{
-        Foundation::HWND as Handle,
         Graphics::Dwm::{
             DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
             DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
         },
         UI::Controls::MARGINS,
     };
-    let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed) as Handle;
     if hwnd.is_null() {
         return;
     }
@@ -437,7 +481,7 @@ pub fn apply(c: &Config) {
         // Tries once without the glass of the system, cleaning what was applied halfway.
         let mut fallback = c.clone();
         fallback.window_backdrop = transparency_backend(false);
-        apply(&fallback);
+        unsafe { apply_to(hwnd, &fallback) };
     } else if transparent {
         transparent_client(hwnd, true);
     }

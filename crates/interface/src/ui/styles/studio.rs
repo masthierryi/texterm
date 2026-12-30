@@ -47,14 +47,9 @@ impl Skin for Studio {
     fn button_radius(&self, chosen: u8) -> u8 {
         chosen.min(4)
     }
-    fn window(&self, b: Brush, rect: Rect) {
-        let strength = if b.p.is_dark() { 0.16 } else { 0.2 };
-        materials::cover(
-            b.painter,
-            rect,
-            Material::Grid,
-            b.p.accent.gamma_multiply(strength),
-        );
+    fn window(&self, ctx: &egui::Context, p: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
+        let strength = if p.is_dark() { 0.16 } else { 0.2 };
+        materials::cover(ctx, rect, Material::Grid, p.accent.gamma_multiply(strength), fill)
     }
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         match bar {

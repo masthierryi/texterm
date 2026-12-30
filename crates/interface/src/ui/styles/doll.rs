@@ -133,15 +133,17 @@ impl Skin for Doll {
     fn button_radius(&self, chosen: u8) -> u8 {
         chosen.min(14)
     }
-    fn window(&self, b: Brush, rect: Rect) {
-        let strength = if b.p.is_dark() { 0.07 } else { 0.5 };
-        let ink = Color32::WHITE.gamma_multiply(strength);
-        materials::cover(b.painter, rect, Material::Hearts, ink);
+    fn window(&self, ctx: &egui::Context, p: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
+        let strength = if p.is_dark() { 0.07 } else { 0.5 };
+        materials::cover(ctx, rect, Material::Hearts, Color32::WHITE.gamma_multiply(strength), fill)
     }
     fn scene(&self, b: Brush, rect: Rect) {
         let [top, bottom] = [b.p.frame, b.p.frame.lerp_to_gamma(b.p.accent, 0.35)];
-        materials::blend(b.painter, rect, [top, top, bottom, bottom]);
-        self.window(b, rect);
+        let mut background = self.window(b.painter.ctx(), b.p, rect, rect, top);
+        if let Shape::Vec(layers) = &mut background {
+            layers[0] = materials::blend(rect, [top, top, bottom, bottom]);
+        }
+        b.painter.add(background);
         // Clouds of cotton along the floor, two rows deep.
         for (row, (size, color)) in [(74., 0.55), (56., 0.9)].into_iter().enumerate() {
             let white = paper(b.p).gamma_multiply(color);
@@ -180,7 +182,7 @@ impl Skin for Doll {
                 } else {
                     [candy(b.p), candy(b.p).lerp_to_gamma(Color32::WHITE, 0.4)]
                 };
-                materials::blend(b.painter, cloth, [top, top, bottom, bottom]);
+                b.painter.add(materials::blend(cloth, [top, top, bottom, bottom]));
                 // Lace: half circles with a hole each, under a seam.
                 let lace = paper(b.p);
                 let mut x = rect.left() + 8.;

@@ -161,7 +161,18 @@ pub struct PdfView {
 }
 
 type Colors = Option<([u8; 4], [u8; 4])>;
-const MAX_EDGE: i32 = 4096;
+const MAX_EDGE: i32 = 8192;
+const MIPIXELS: usize = 1024 * 1024;
+const VISIBLE_PIXELS: usize = 24 * MIPIXELS;
+
+// Fit both texture axes and the RGBA budget, including a rounded-up final scanline.
+fn raster_width(size: Vec2, requested: i32, edge: i32, pixels: usize) -> i32 {
+    let aspect = f64::from(size.x) / f64::from(size.y);
+    let limit = (pixels as f64 * aspect).sqrt().min(edge as f64 * aspect) as i32;
+    let width = requested.clamp(1, limit.clamp(1, edge));
+    let height = (width as f64 / aspect).ceil();
+    width.min((pixels as f64 / height) as i32).max(1)
+}
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct RasterRequest {
     index: usize,
@@ -415,12 +426,14 @@ pub fn render(
     colors: Colors,
 ) -> Result<egui::ColorImage, PdfiumError> {
     let page = document.pages().get(index as PdfPageIndex)?;
+    let size = vec2(page.width().value, page.height().value);
+    let width = raster_width(size, width, MAX_EDGE, VISIBLE_PIXELS);
     let bitmap = page.render_with_config(
         &PdfRenderConfig::new()
             .set_clear_color(PdfColor::new(0, 0, 0, 0))
             .use_lcd_text_rendering(true)
             .render_annotations(true)
-            .set_target_width(width.clamp(1, MAX_EDGE))
+            .set_target_width(width)
             .set_maximum_width(MAX_EDGE)
             .set_maximum_height(MAX_EDGE),
     )?;
@@ -673,7 +686,7 @@ impl PdfView {
         {
             let image = image::open(path).map_err(|e| e.to_string())?;
             let size = vec2(image.width() as f32, image.height() as f32);
-            let limit = ctx.input(|i| i.max_texture_side).min(MAX_EDGE as usize) as u32;
+            let limit = ctx.input(|i| i.max_texture_side).min(4096) as u32;
             let rgba = if image.width().max(image.height()) > limit {
                 image.thumbnail(limit, limit)
             } else {
@@ -971,9 +984,8 @@ impl PdfView {
         Some((shown, strength))
     }
 
-    // Keeps the full resolution on both sides and cheaper previews one jump ahead. The
-    // same width steps serve the single page and the continuous scrolling, also with
-    // papers of different sizes.
+    // Reserve 96 MiB of RGBA for visible pages together, 32 MiB for each immediate
+    // neighbor and 4 MiB for each distant preview. The worker refines one page at a time.
     fn requests(
         &self,
         visible: &[(usize, Rect)],
@@ -987,7 +999,7 @@ impl PdfView {
         };
         let last = visible.last().unwrap().0;
         let room = area.size() - Vec2::splat(2. * self.air);
-        let request = |index: usize| {
+        let request = |index: usize, budget| {
             let size = self.sizes[index];
             let zoom = match self.position.fit {
                 Fit::Width if !continuous => room.x / size.x,
@@ -995,8 +1007,7 @@ impl PdfView {
                 _ => self.position.zoom,
             };
             let pixels = (size.x * zoom * scale * 2.).round() as i32;
-            let cap = ((limit as f32 * size.x / size.y).floor() as i32).clamp(1, limit);
-            let width = pixels.clamp(1, cap);
+            let width = raster_width(size, pixels, limit, budget);
             RasterRequest {
                 index,
                 width,
@@ -1004,14 +1015,15 @@ impl PdfView {
                 invert: self.invert,
             }
         };
-        let mut requests: Vec<_> = visible.iter().map(|&(i, _)| request(i)).collect();
+        let budget = VISIBLE_PIXELS / visible.len();
+        let mut requests: Vec<_> = visible.iter().map(|&(i, _)| request(i, budget)).collect();
         for distance in 1..=2 {
             for index in [Some(last + distance), first.checked_sub(distance)]
                 .into_iter()
                 .flatten()
             {
                 if index < self.sizes.len() {
-                    let mut next = request(index);
+                    let mut next = request(index, if distance == 1 { 8 * MIPIXELS } else { MIPIXELS });
                     if distance == 2 {
                         next.width = next.width.min(512);
                     }
@@ -1287,7 +1299,11 @@ impl PdfView {
                 let worker = self.document.as_mut().unwrap();
                 let wanted = |index| requests.iter().any(|r| r.index == index);
                 if !deferred {
-                    self.textures.retain(|&index, _| wanted(index));
+                    self.textures.retain(|&index, (width, _)| {
+                        requests.iter().enumerate().any(|(slot, r)| {
+                            r.index == index && (slot < visible.len() || *width <= r.width)
+                        })
+                    });
                     worker.failed.retain(|r, _| wanted(r.index));
                     self.text.retain(|&index, _| {
                         wanted(index)
@@ -1298,7 +1314,8 @@ impl PdfView {
                 }
                 if let Ok((request, result)) = worker.receive.try_recv() {
                     worker.busy = false;
-                    if request.colors == colors && request.invert == invert && wanted(request.index)
+                    if request.colors == colors && request.invert == invert
+                        && requests.iter().any(|r| r.index == request.index && request.width <= r.width)
                     {
                         match result {
                             Ok(image) => {
