@@ -9,3 +9,6 @@ pub mod parser;
 pub mod renderer;
 pub mod sheet;
 pub mod strip;
+
+#[cfg(test)]
+mod fuzz_tests;
