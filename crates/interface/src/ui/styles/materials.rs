@@ -11,6 +11,8 @@ pub enum Material {
     Grid,
     /// Hearts and dots of a gift wrap.
     Hearts,
+    /// Large squares with a white edge and a shine, as the glass of a world of cubes.
+    Glass,
 }
 
 /// The drawing of a material and its side in points.
@@ -23,6 +25,10 @@ fn drawing(material: Material) -> (&'static str, f32) {
         Material::Hearts => (
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="#fff"><path id="h" d="M12 17c-4-3-6-5-6-7.600a3 3 0 0 1 6-.9 3 3 0 0 1 6 .9c0 2.600-2 4.600-6 7.600z"/><path transform="translate(24 24)" d="M12 17c-4-3-6-5-6-7.600a3 3 0 0 1 6-.9 3 3 0 0 1 6 .9c0 2.600-2 4.600-6 7.600z"/><circle cx="36" cy="12" r="2"/><circle cx="12" cy="36" r="2"/></g></svg>"##,
             48.,
+        ),
+        Material::Glass => (
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M1 1h62v62H1z" fill="none" stroke="#fff" stroke-width="2"/><path d="M10 22h4v-4h4v-4h4v-4h4v4h-4v4h-4v4h-4v4h-4zM42 50h4v-4h4v-4h4v4h-4v4h-4v4h-4z" fill="#fff" fill-opacity=".7"/></svg>"##,
+            64.,
         ),
     }
 }
@@ -42,14 +48,13 @@ fn texture(ctx: &Context, material: Material) -> TextureHandle {
 }
 
 /// Covers `rect`. The pattern starts at the corner of the window, so that neighbours
-/// continue it without a seam.
+/// continue it without a seam. Only `fill` lets the light of a translucent window through.
 pub fn cover(ctx: &Context, rect: Rect, material: Material, tint: Color32, fill: Color32) -> Shape {
     let (_, side) = drawing(material);
     let uv = Rect::from_min_max(
         pos2(rect.left() / side, rect.top() / side),
         pos2(rect.right() / side, rect.bottom() / side),
     );
-    let tint = tint.gamma_multiply(fill.a() as f32 / 255.);
     Shape::Vec(vec![
         Shape::rect_filled(rect, 0., fill),
         Shape::image(texture(ctx, material).id(), rect, uv, tint),
@@ -75,10 +80,26 @@ pub fn blend(rect: Rect, corners: [Color32; 4]) -> Shape {
 
 #[test]
 fn materials_have_ink_and_air() {
-    for material in [Material::Grid, Material::Hearts] {
+    for material in [Material::Grid, Material::Hearts, Material::Glass] {
         let (svg, side) = drawing(material);
         let image = super::rasterize(svg.as_bytes(), side as u32).unwrap();
         let ink = image.pixels.iter().filter(|p| p.a() > 0).count();
         assert!(ink > 50 && ink < image.pixels.len(), "{material:?}: {ink}");
+    }
+}
+
+/// A faint window still shows its pattern: only the colour under it lets light through.
+#[test]
+fn patterns_do_not_fade_with_the_window() {
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(80.));
+    let tint = Color32::from_white_alpha(60);
+    for opacity in [1., 0.2] {
+        let fill = Color32::BLACK.gamma_multiply(opacity);
+        let Shape::Vec(layers) = cover(&Context::default(), rect, Material::Grid, tint, fill)
+        else {
+            panic!("missing pattern")
+        };
+        assert!(matches!(&layers[0], Shape::Rect(r) if r.fill == fill));
+        assert!(matches!(&layers[1], Shape::Mesh(m) if m.vertices[0].color == tint));
     }
 }

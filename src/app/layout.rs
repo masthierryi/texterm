@@ -103,8 +103,12 @@ impl Panes {
     }
 
     /// The line around each panel and what the style puts over it.
-    pub(super) fn trim(&self, painter: &egui::Painter, p: crate::theme::Palette) {
+    pub(super) fn trim(&self, painter: &egui::Painter, mut p: crate::theme::Palette) {
         let Some(frame) = self.frame else { return };
+        if frame.fill.a() < 255 {
+            // Nothing covers a corner without also covering what shows through it.
+            p.frame = Color32::TRANSPARENT;
+        }
         for (rect, _) in &self.rects {
             let inside = egui::StrokeKind::Inside;
             painter.rect_stroke(*rect, frame.radius, frame.stroke, inside);
@@ -555,5 +559,30 @@ impl Texterm {
             whole = whole.union(tabs);
         }
         panes.add(whole, false);
+    }
+}
+
+#[test]
+fn rendering_trims_leave_no_opaque_corner_on_a_translucent_window() {
+    for style in ui::styles::names() {
+        for opacity in [1., 0.5] {
+            let config = Config {
+                ui_style: style.clone(),
+                window_opacity: opacity,
+                ..Default::default()
+            };
+            let mut panes = Panes::new(&config);
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(300., 200.));
+            panes.place(rect, Rect::NOTHING);
+            let palette = crate::theme::palette(&config);
+            let mut output = Context::default().run_ui(Default::default(), |ui| {
+                panes.trim(ui.painter(), palette);
+            });
+            output.textures_delta.clear();
+            let is_masked = output.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Mesh(m) if m.vertices[0].color.a() == 255),
+            );
+            assert_eq!(is_masked, style == "orchard" && opacity == 1., "{style}");
+        }
     }
 }

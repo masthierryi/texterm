@@ -107,6 +107,7 @@ impl Texterm {
     pub(super) fn blocks_room(&mut self, ui: &mut Ui, c: &Config, command: bool) -> Option<Rect> {
         let mut gauges = None;
         let mut action = None;
+        let alpha = ui::styles::backdrop::pane_base(c).a();
         let side = |panel: egui::Panel, size: f32| {
             panel
                 .resizable(false)
@@ -121,7 +122,15 @@ impl Texterm {
                 70.
             };
             action = side(egui::Panel::bottom("blocks_hud"), height)
-                .show(ui, |ui| self.blocks_hud(ui, command, &mut gauges))
+                .show(ui, |ui| {
+                    let (painter, rect) = (ui.painter(), ui.max_rect());
+                    if c.style_decorations {
+                        blocks::floor(painter, rect, alpha);
+                    } else {
+                        blocks::plain_floor(painter, rect, alpha);
+                    }
+                    self.blocks_hud(ui, command, &mut gauges)
+                })
                 .inner;
         }
         let room = ui.available_rect_before_wrap();
@@ -140,7 +149,10 @@ impl Texterm {
                 if self.sees(Panel::Menu) {
                     place.min.y -= 8.;
                 }
-                blocks::outside(ui.painter(), place, is_right);
+                // Through a translucent window the glass of the style is seen instead.
+                if c.style_decorations && alpha == 255 {
+                    blocks::outside(ui.painter(), place, is_right);
+                }
             }
         }
         if let Some(action) = action {
@@ -156,7 +168,6 @@ impl Texterm {
         gauges: &mut Option<Rect>,
     ) -> Option<Action> {
         let r = ui.max_rect();
-        blocks::floor(ui.painter(), r);
         let inventory = self.sees(Panel::LeftBar);
         let status = self.sees(Panel::Status) && self.config.show_status_bar;
         let compact = r.height() < 65.;

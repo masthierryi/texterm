@@ -9,6 +9,7 @@
 use super::{
     ButtonKind,
     graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch},
+    materials::{self, Material},
 };
 use crate::{
     theme::Palette,
@@ -155,8 +156,9 @@ fn sheet(ctx: &Context) -> egui::TextureId {
     texture.id()
 }
 
-/// `mirror` turns the piece over, across or down, so that two in a row meet.
-fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2]) -> Shape {
+/// `mirror` turns the piece over, across or down, so that two in a row meet. `alpha` is how
+/// opaque it is.
+fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2], alpha: u8) -> Shape {
     let (mut min, mut max) = (vec2(x, y) / SHEET, vec2(x + w, y + h) / SHEET);
     if mirror[0] {
         std::mem::swap(&mut min.x, &mut max.x);
@@ -165,11 +167,11 @@ fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2]) -> Shap
         std::mem::swap(&mut min.y, &mut max.y);
     }
     let uv = Rect::from_min_max(min.to_pos2(), max.to_pos2());
-    Shape::image(sheet(ctx), r, uv, C::WHITE)
+    Shape::image(sheet(ctx), r, uv, C::from_white_alpha(alpha))
 }
 
 /// A piece repeated over `r` in tiles of about `size`, each one the mirror of the one before.
-fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2) -> Shape {
+fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2, alpha: u8) -> Shape {
     let count = |space: f32, one: f32| (space / one).round().max(1.) as usize;
     let (across, down) = (count(r.width(), size.x), count(r.height(), size.y));
     let step = r.size() / vec2(across as f32, down as f32);
@@ -178,7 +180,8 @@ fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2) -> Shape {
         for x in 0..across {
             let min = r.min + vec2(x as f32, y as f32) * step;
             let mirror = [x % 2 == 1, y % 2 == 1];
-            tiles.push(piece(ctx, Rect::from_min_size(min, step), part, mirror));
+            let place = Rect::from_min_size(min, step);
+            tiles.push(piece(ctx, place, part, mirror, alpha));
         }
     }
     Shape::Vec(tiles)
@@ -186,7 +189,7 @@ fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2) -> Shape {
 
 /// A plank, lighter by day.
 pub fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
-    let oak = piece(ctx, r, OAK, [false; 2]);
+    let oak = piece(ctx, r, OAK, [false; 2], 255);
     if is_dark {
         return oak;
     }
@@ -194,14 +197,19 @@ pub fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
     Shape::Vec(vec![oak, Shape::rect_filled(r, 0., day)])
 }
 
-pub fn floor(p: &Painter, r: Rect) {
-    p.add(tiled(p.ctx(), r, FLOOR, vec2(440., r.height())));
+pub fn floor(p: &Painter, r: Rect, alpha: u8) {
+    p.add(tiled(p.ctx(), r, FLOOR, vec2(440., r.height()), alpha));
+}
+
+/// The ground without its drawing. It stays dark, for the white words over it.
+pub fn plain_floor(p: &Painter, r: Rect, alpha: u8) {
+    p.rect_filled(r, 0., IRON.gamma_multiply(f32::from(alpha) / 255.));
 }
 
 /// A window of the room, on one of the sides.
 pub fn outside(p: &Painter, r: Rect, is_right: bool) {
     let part = if is_right { EAST } else { WEST };
-    p.add(piece(p.ctx(), r, part, [false; 2]));
+    p.add(piece(p.ctx(), r, part, [false; 2], 255));
 }
 
 /// The binding of a book around the page, with corners that do not stretch.
@@ -252,13 +260,20 @@ impl Skin for Blocks {
     fn button_radius(&self, _: u8) -> u8 {
         0
     }
+    /// A translucent window has glass where the picture of the room would be.
+    fn window(&self, ctx: &Context, _: Palette, _: Rect, rect: Rect, fill: C) -> Shape {
+        if fill.a() == 255 {
+            return Shape::rect_filled(rect, 0., fill);
+        }
+        materials::cover(ctx, rect, Material::Glass, C::from_white_alpha(150), fill)
+    }
     fn scene(&self, b: Brush, rect: Rect) {
         let (wall, ground) = rect.split_top_bottom_at_y(rect.bottom() - 70.);
         let shape = self.pane_fill(b.painter.ctx(), wall, 0.into(), b.p.panel.to_opaque(), true);
         b.painter.add(shape);
         let beams = wall.with_max_y(wall.top() + 44.);
         self.bar(b, beams, Bar::Top);
-        floor(b.painter, ground);
+        floor(b.painter, ground, 255);
         let edge = (3., INK);
         b.painter.hline(rect.x_range(), beams.bottom(), edge);
         b.painter.hline(rect.x_range(), ground.top(), edge);
@@ -267,7 +282,7 @@ impl Skin for Blocks {
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         if bar == Bar::Top {
             b.painter
-                .add(tiled(b.painter.ctx(), rect, OAK, vec2(370., 44.)));
+                .add(tiled(b.painter.ctx(), rect, OAK, vec2(370., 44.), 255));
         }
     }
     fn status_ink(&self, p: Palette) -> C {
@@ -287,11 +302,11 @@ impl Skin for Blocks {
         fill: C,
         is_tool: bool,
     ) -> Shape {
-        if !is_tool || fill.a() < 255 {
+        if !is_tool {
             return Shape::rect_filled(rect, corners, fill);
         }
         let veil = fill.gamma_multiply(if fill.r() > 128 { 0.84 } else { 0.22 });
-        let wall = tiled(ctx, rect, WALL, vec2(rect.width(), 268.));
+        let wall = tiled(ctx, rect, WALL, vec2(rect.width(), 268.), fill.a());
         Shape::Vec(vec![wall, Shape::rect_filled(rect, 0., veil)])
     }
     fn pane(&self, b: Brush, rect: Rect, _: f32) {

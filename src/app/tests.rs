@@ -4695,6 +4695,90 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
     }
 }
 
+/// What covers `point`, as the alpha of each layer.
+fn layers_at(shape: &egui::Shape, point: Pos2, is_mesh: bool, found: &mut Vec<u8>) {
+    match shape {
+        egui::Shape::Vec(items) => {
+            for item in items {
+                layers_at(item, point, is_mesh, found);
+            }
+        }
+        egui::Shape::Rect(r) if !is_mesh && r.rect.contains(point) => found.push(r.fill.a()),
+        egui::Shape::Mesh(m) if m.calc_bounds().contains(point) => {
+            found.extend(m.vertices.iter().map(|v| v.color.a()).max());
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn rendering_translucent_styles_keep_their_decoration_and_no_opaque_layer() {
+    let run = |style: &str, opacity: f32, decorations: bool| {
+        let ctx = Context::default();
+        let config = Config {
+            ui_style: style.into(),
+            style_decorations: decorations,
+            show_hints_on_startup: false,
+            window_backdrop: config::WindowBackdrop::PlainAlpha,
+            window_opacity: opacity,
+            ..Default::default()
+        };
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
+        app.notices = None;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 900.))),
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+        output.textures_delta.clear();
+        (output, app.editor_rect)
+    };
+    let at = |output: &egui::FullOutput, point: Pos2, is_mesh: bool| {
+        let mut found = vec![];
+        for item in &output.shapes {
+            if item.clip_rect.contains(point) {
+                layers_at(&item.shape, point, is_mesh, &mut found);
+            }
+        }
+        found
+    };
+    for style in [
+        "tui",
+        "modern_gui",
+        "blocks",
+        "code",
+        "orchard",
+        "studio",
+        "doll",
+    ] {
+        let (output, editor) = run(style, 0.5, true);
+        for point in [editor.center(), pos2(editor.left() - 90., 640.)] {
+            let layers = at(&output, point, false);
+            assert!(!layers.contains(&255), "{style} {point:?}: {layers:?}");
+        }
+    }
+    // Between the edge and the panes, and over the floor beside the inventory.
+    let (side, floor) = (pos2(30., 400.), pos2(330., 880.));
+    let (solid, _) = run("blocks", 1., true);
+    assert!(at(&solid, side, true).contains(&255) && at(&solid, floor, true).contains(&255));
+    let (clear, _) = run("blocks", 0.5, true);
+    for point in [side, floor] {
+        let layers = at(&clear, point, true);
+        assert!(
+            !layers.is_empty() && !layers.contains(&255),
+            "{point:?}: {layers:?}"
+        );
+    }
+    for opacity in [1., 0.5] {
+        let (plain, _) = run("blocks", opacity, false);
+        for point in [side, floor] {
+            assert_eq!(at(&plain, point, true), [0; 0], "{opacity} {point:?}");
+        }
+    }
+}
+
 #[test]
 fn rendering_formula_and_symbol_meshes_have_multisampling() {
     let mut cache = crate::preview::math::MathCache::default();
