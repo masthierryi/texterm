@@ -10,6 +10,8 @@
 use crate::*;
 use std::{ffi::OsString, path::PathBuf, process::exit};
 
+mod style;
+
 type Args<'a> = &'a mut dyn Iterator<Item = OsString>;
 
 struct Command {
@@ -25,6 +27,12 @@ const COMMANDS: &[Command] = &[
         takes: "[OPTIONS]",
         help: "Hosts a shared editing session (serve --help lists the options)",
         run: |args| collab::run(args).map_err(|error| error.to_string()),
+    },
+    Command {
+        name: "--import-style",
+        takes: "ZIP_OR_NAME",
+        help: "Installs and uses a local style ZIP; the .zip extension is optional",
+        run: style::import,
     },
     Command {
         name: "--reset-style",

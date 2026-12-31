@@ -413,6 +413,7 @@ Mica e Acrylic no Windows. Sons opcionais.
 <summary>O programa</summary>
 
 ### Estilos
+- **Linha de comando:** `texterm --import-style styles/orchard`, a partir da raiz do repositório, instala e ativa o ZIP local. A extensão `.zip` é opcional. O pacote fica na pasta de configuração do Texterm; o ZIP original permanece intacto.
 - **Usar:** **Configurações > Aparência**. Code e TUI vêm com o programa; os outros são ZIPs de
   [`styles/`](https://github.com/masthierryi/texterm/tree/main/styles), trazidos por **Importar estilo…**.
 - **Opções:** `ui_style`, e as de cada estilo, como `corner_radius` e `border_width`.
@@ -452,7 +453,7 @@ Mica e Acrylic no Windows. Sons opcionais.
 
 ### Linha de comando
 - **Usar:** `texterm ARQUIVO` ou `texterm PASTA`.
-- **Opções:** `serve`, `--reset-style`, `--install-dictionary`, `--bench`, `--check-fast-mode`, `--version`, `--help`.
+- **Opções:** `serve`, `--import-style ZIP_OR_NAME`, `--reset-style`, `--install-dictionary`, `--bench`, `--check-fast-mode`, `--version`, `--help`.
 - **Por trás:** uma tabela em `cli.rs`, e `--help` a imprime.
 
 </details>

@@ -413,6 +413,9 @@ Portuguese; Mica and Acrylic on Windows. Optional sounds.
 ### Styles
 - **Use:** **Settings > Appearance**. Code and TUI come with the program; optional packages are ZIPs from
   [`styles/`](https://github.com/masthierryi/texterm/tree/main/styles), brought by **Import Style…**.
+  To install and activate a local package without a window, run
+  `texterm --import-style styles/orchard` from the repository root. The `.zip` suffix is optional.
+  The package is installed in the Texterm configuration folder; the source ZIP is left unchanged.
 - **Options:** `ui_style`, and the ones of each style, such as `corner_radius` and `border_width`.
 - **Behind:** a package is only text files and pictures, read by the same code that draws Code. It has no code and no
   address, and is checked before anything is written. [Make one](https://github.com/masthierryi/texterm/blob/main/RICING.md).
@@ -449,7 +452,7 @@ Portuguese; Mica and Acrylic on Windows. Optional sounds.
 
 ### Command line
 - **Use:** `texterm FILE` or `texterm FOLDER`.
-- **Options:** `serve`, `--reset-style`, `--install-dictionary`, `--bench`, `--check-fast-mode`, `--version`, `--help`.
+- **Options:** `serve`, `--import-style ZIP_OR_NAME`, `--reset-style`, `--install-dictionary`, `--bench`, `--check-fast-mode`, `--version`, `--help`.
 - **Behind:** a table in `cli.rs`, and `--help` prints it.
 
 </details>

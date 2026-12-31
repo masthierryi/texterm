@@ -14,6 +14,15 @@ Optional UI style packages for [texterm](https://github.com/masthierryi/texterm)
 
 You can switch between installed styles at any time in **Settings > Appearance**.
 
+### Command line
+
+From this directory, run `texterm --import-style orchard`. From the repository root,
+run `texterm --import-style styles/orchard`. An explicit `.zip` suffix is also accepted.
+The command validates the local ZIP, installs and activates the style, and replaces
+an installed package with the same ID. It does not download anything or copy the ZIP.
+Installed files and settings live in the Texterm configuration directory, outside the
+program directory. The original ZIP is left unchanged.
+
 ---
 
 ## Built-in Defaults
