@@ -450,7 +450,8 @@ fn changed_files(ui: &mut Ui, git: &Git, c: &Config, job: &mut Option<Job>) {
     let Some(repo) = &git.repo else { return };
     if !repo.stats.is_empty() {
         egui::CollapsingHeader::new(tr_message(&format!("Changed files ({})", repo.stats.len())))
-            .default_open(true)
+            // The count in the title changes, and what the person opened stays open.
+            .id_salt("changed_files")
             .show(ui, |ui| {
                 modal_callout(ui, c, false, |ui| {
                     for (path, stats) in &repo.stats {
@@ -720,6 +721,7 @@ fn git_modes_fit_minimum_window() {
             git.repo = Some(crate::integrations::git::Repository {
                 branch: "writing".repeat(15),
                 warnings: vec!["ç ã é 😀.pdf".into()],
+                stats: [("introdução.tex".into(), "+3 / -1".into())].into(),
                 ..Default::default()
             });
             git.rules = Some(Ok("main.pdf".into()));
@@ -753,6 +755,10 @@ fn git_modes_fit_minimum_window() {
                             mode == GitMode::Simple,
                             "{style} {mode:?}"
                         );
+                        // The list of changes begins folded.
+                        let has_list = mode == GitMode::Simple;
+                        assert_eq!(has("Changed files (1)"), has_list, "{style} {mode:?}");
+                        assert!(!has("+3 -1"), "{style} {mode:?}");
                         assert!(has("Git Sync") || has("[Git Sync]"), "{style} {mode:?}");
                         assert_eq!(
                             has(&s.git_staged),

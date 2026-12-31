@@ -164,6 +164,15 @@ impl Modules {
         self.has(format) && (format != Markdown || has_part)
     }
 
+    /// The name of the tab with the settings of Typst and of the PDF of Markdown.
+    pub fn markup_tab(self) -> &'static str {
+        match (self.has(Typst), self.has(MarkdownPdf)) {
+            (true, false) => "Typst",
+            (false, true) => "Markdown",
+            _ => "Typst and Markdown",
+        }
+    }
+
     /// Without any format the editor would have nothing to edit: LaTeX comes back.
     pub fn with_a_format(self) -> Self {
         let has_one = FORMATS.iter().any(|format| self.has_format(*format));

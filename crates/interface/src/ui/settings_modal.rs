@@ -2144,6 +2144,10 @@ pub enum Tab {
 /// Each tab: the icon, the name and whether its module is awake.
 fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
     let has_markup = c.has(Module::Typst) || c.has(Module::MarkdownPdf);
+    let markup_icon = match c.has(Module::MarkdownPdf) {
+        true => "markdown",
+        false => "typst",
+    };
     let all = [
         (Tab::General, "sliders", s.general.as_str(), true),
         (Tab::Modules, "modules", "Modules", true),
@@ -2152,7 +2156,7 @@ fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
         (Tab::Layout, "panel_left", "Layout", true),
         (Tab::Compilation, "play", &s.compile_tab, true),
         (Tab::Latex, "tex", "LaTeX", c.has(Module::Latex)),
-        (Tab::Markup, "markdown", "Typst and Markdown", has_markup),
+        (Tab::Markup, markup_icon, c.modules.markup_tab(), has_markup),
         (Tab::Pdf, "pdf", &s.pdf_viewer_tab, c.has(Module::Pdf)),
         (Tab::Git, "branch", "Git", c.has(Module::Git)),
         (Tab::Ai, "ai", &s.ai_assistant, c.has(Module::Ai)),

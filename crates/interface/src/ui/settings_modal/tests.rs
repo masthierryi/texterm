@@ -407,6 +407,24 @@ fn a_sleeping_module_leaves_only_its_switch() {
         left,
         [&always[..], &[Tab::Compilation, Tab::Markup]].concat()
     );
+    // The tab of the two formats has the name of what is awake.
+    let name = |modules| {
+        let config = Config {
+            modules,
+            ..Default::default()
+        };
+        let all = tabs(&config, &strings);
+        all.iter().find(|tab| tab.0 == Tab::Markup).map(|tab| tab.2)
+    };
+    assert_eq!(name(Modules::ALL), Some("Typst and Markdown"));
+    assert_eq!(
+        name(Modules::ALL.with(Module::Markdown, false)),
+        Some("Typst")
+    );
+    assert_eq!(
+        name(Modules::ALL.with(Module::Typst, false)),
+        Some("Markdown")
+    );
     // The open tab fell asleep: the window shows where to wake it.
     let asleep = texts(&mut config, Tab::Collaboration);
     assert!(asleep.contains("Version history"), "{asleep}");
