@@ -55,7 +55,10 @@ impl Incoming {
         let folder = root.join(id);
         // A style of one file may keep its pictures in a folder with the same name.
         let is_other = folder.exists() && !folder.join("style.toml").is_file();
-        if is_other || read_file(root, id).is_some_and(|file| file.base_style.is_some()) {
+        if is_other
+            || read_file(root, id)
+                .is_some_and(|file| file.base_style.is_some_and(|base| base != id))
+        {
             return Err(message(
                 tr("Another style already uses the name {name}"),
                 "name",

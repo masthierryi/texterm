@@ -10,20 +10,10 @@ use std::sync::RwLock;
 /// The letter of the interface: the average between Inter and Inter Display, made by fea
 /// (`tools/fonte_tela.py`) for a dense screen at size 13.
 pub const SCREEN: &str = "Tela";
-pub const PIXEL: &str = "Pixelify Sans";
-pub const ROUND: &str = "Nunito";
 /// The fonts that come in the program, so that it is equal on every machine. All of them
 /// have the SIL OFL license, kept beside the files.
-const SHIPPED: [(&str, &[u8]); 4] = [
+const SHIPPED: [(&str, &[u8]); 2] = [
     (SCREEN, include_bytes!("../../data/fonts/Tela-Normal.otf")),
-    (
-        PIXEL,
-        include_bytes!("../../data/fonts/PixelifySans-Regular.ttf"),
-    ),
-    (
-        ROUND,
-        include_bytes!("../../data/fonts/Nunito-SemiBold.ttf"),
-    ),
     (
         "JetBrains Mono",
         include_bytes!("../../data/fonts/JetBrainsMono-Regular.ttf"),
@@ -151,6 +141,13 @@ pub fn scan_in_background() {
     std::thread::spawn(database);
 }
 
+/// Whether text can be written with a family.
+pub fn is_here(name: &str) -> bool {
+    families()
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
+}
+
 /// The names of the installed families, in order and without repetition.
 pub fn families() -> Vec<String> {
     let mut names: Vec<String> = database()
@@ -202,11 +199,13 @@ pub fn load(ctx: &Context, c: &crate::config::Config) -> (FontFamily, FontFamily
     let db = database();
     let mut defs = egui::FontDefinitions::default();
     let editor = family(&mut defs, db, &c.editor_font_family);
+    let (name, fallback) = crate::ui::styles::active(c).default_ui_font();
+    let of_style = family_or(&mut defs, db, name, fallback);
     let gui = if c.interface_font.trim().is_empty() {
-        let (name, fallback) = crate::ui::styles::active(c).default_ui_font();
-        family_or(&mut defs, db, name, fallback)
+        of_style
     } else {
-        family(&mut defs, db, &c.interface_font)
+        // A font that is not here, as the one of a package, leaves the one of the style.
+        family_or(&mut defs, db, &c.interface_font, of_style)
     };
     for (name, bytes) in WEIGHTS {
         let mut chain = defs.families.get(&gui).cloned().unwrap_or_default();

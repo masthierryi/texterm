@@ -1287,11 +1287,14 @@ fn outside_a_round_corner_is_the_window() {
             window_opacity: opacity,
             ..Default::default()
         };
-        let Shape::Vec(shapes) = background_around(area, &[pane], 14., none, &ctx, &c) else {
+        let shape = background_around(area, &[pane], 14., none, &ctx, &c);
+        if opacity == 1. {
             // An opaque window is whole: it goes under the panes too.
-            assert_eq!(opacity, 1.);
+            assert_eq!(super::styles::backdrop::pane_base(&c).a(), 255);
+            assert!(shape.visual_bounding_rect().contains_rect(area));
             continue;
-        };
+        }
+        let Shape::Vec(shapes) = shape else { panic!() };
         let Some(Shape::Mesh(corners)) = shapes.last() else {
             panic!()
         };

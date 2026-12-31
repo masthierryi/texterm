@@ -347,8 +347,10 @@ fn texts(config: &mut Config, tab: Tab) -> String {
     let ctx = Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 2400.));
     let mut found = String::new();
-    // The window only knows its size in the second frame.
-    for _ in 0..3 {
+    // The window only knows its size in the second frame. In some styles it has a height of
+    // its own, and the rest of the page is seen by scrolling.
+    for offset in [0f32, 0., 0., 500., 1000.] {
+        ctx.data_mut(|d| d.insert_temp(Id::new(("settings_offset", tab, false)), offset));
         let input = egui::RawInput {
             screen_rect: Some(screen),
             ..Default::default()
@@ -370,7 +372,14 @@ fn texts(config: &mut Config, tab: Tab) -> String {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned() + "\n"),
             _ => None,
         });
-        found = shown.collect();
+        let shown: Vec<String> = shown.collect();
+        if offset == 0. {
+            found.clear();
+            found.extend(shown);
+        } else {
+            let more: Vec<_> = shown.into_iter().filter(|t| !found.contains(t)).collect();
+            found.extend(more);
+        }
     }
     found
 }

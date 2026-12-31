@@ -125,7 +125,7 @@ fn hostile_pictures_and_fonts_are_refused() {
     assert!(asset("assets/a.png", png.get_ref()).is_err());
     let look = b"[fonts]\nMine = \"assets/a.ttf\"\n";
     let font = |bytes: &[u8]| read(&[("look.toml", look), ("assets/a.ttf", bytes)]);
-    let good = include_bytes!("../../../../data/fonts/Nunito-SemiBold.ttf");
+    let good = include_bytes!("../../../../../../styles/doll/assets/Nunito-SemiBold.ttf");
     assert_eq!(font(good).unwrap().fonts[0].0, "Mine");
     assert!(font(b"no font").is_err() && font(&good[..good.len() / 2]).is_err());
     assert!(read(&[("look.toml", look)]).is_err());

@@ -8,8 +8,9 @@ use super::{
     fonts,
     icons::{self, SIZE},
     styles::{
-        ButtonKind, Skin,
+        ButtonKind,
         graphic::{Brush, Look, Touch, unit},
+        package::Package,
     },
     widgets,
 };
@@ -30,7 +31,7 @@ pub fn side_width(c: &Config) -> f32 {
 }
 
 /// What the style paints a piece with.
-fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static dyn Skin, Brush<'a>) {
+fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static Package, Brush<'a>) {
     let brush = Brush {
         painter: ui.painter(),
         p: theme::palette(c),

@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     theme::Palette,
     ui::styles::{
-        self, ButtonKind, Skin,
+        self, ButtonKind,
         graphic::{Bar, Brush, Touch},
         package::{
             CODE, Package,
@@ -60,7 +60,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config, result: &mut Option<SettingsActi
     if !query(ui).is_empty() {
         return;
     }
-    if let Some(why) = style.problem() {
+    if let Some(why) = styles::problem(c) {
         ui.colored_label(ui.visuals().error_fg_color, why);
     }
     let removing = ui.data(|d| d.get_temp::<String>(Id::new(REMOVING)));
@@ -182,11 +182,15 @@ fn preview(ui: &mut Ui, c: &mut Config, incoming: &Incoming, result: &mut Option
     if choice != Some(0) {
         return;
     }
+    let was_code = styles::active(c).problem().is_some();
     *result = Some(match incoming.install() {
         Ok(()) => {
             let old = std::mem::replace(&mut c.ui_style, incoming.id().into());
             if old != c.ui_style {
                 styles::switch(c, &old);
+            } else if was_code {
+                // It was already chosen: its theme, icons and font were never put away.
+                styles::load(c, true);
             }
             SettingsAction::StylesChanged
         }

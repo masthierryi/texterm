@@ -598,6 +598,7 @@ impl Texterm {
                     return;
                 }
                 SettingsAction::StylesChanged => {
+                    ui::styles::load(&mut self.config, true);
                     self.next_fonts = Some(crate::ui::fonts::load(ctx, &self.config));
                     ctx.request_repaint();
                     return;

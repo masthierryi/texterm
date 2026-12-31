@@ -157,7 +157,6 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Drawn(icons::Set::Pixels) => 20.,
         IconStyle::Drawn(icons::Set::Own(pack)) => pack.least.max(16.),
         IconStyle::Drawn(_) | IconStyle::Symbols => 16.,
     }
@@ -285,7 +284,7 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         for style in [
             resolve(&modern),
             IconStyle::Drawn(icons::Set::Tinted),
-            IconStyle::Drawn(icons::Set::Pixels),
+            IconStyle::Drawn(super::styles::icon_set("pixels").unwrap()),
             IconStyle::Ascii,
             IconStyle::Symbols,
         ] {

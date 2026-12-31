@@ -60,15 +60,15 @@ ai_base_url = "http://localhost:11434/v1"
 ai_model = "llama3.2"
 
 # Appearance. Colors use red, green, blue, and alpha channels (0 to 255).
-theme = "Graphite Dark"
+theme = "Code Dark"
 # single: always `theme`. system: `theme_light` or `theme_dark`, as the system asks
 theme_mode = "single"
-theme_light = "Graphite Light"
-theme_dark = "Graphite Dark"
+theme_light = "Code Light"
+theme_dark = "Code Dark"
 relative_line_numbers = false
 tab_sizing = "fit_text"
 tab_width_ch = 18
-ui_style = "modern_gui" # modern_gui, tui, or a style of the styles folder
+ui_style = "code" # code, tui, or a style of the styles folder
 window_backdrop = "solid"
 alt_mouse_window = true
 style_decorations = true
@@ -134,13 +134,13 @@ project_tree_width = 250.0
 remember_project_state = true
 window_controls_style = "auto" # auto (the interface style's), dots, mac, or symbols
 window_controls_side = "right" # or left
-# match (the interface style's), vector, tiles, drafting, pixels or stickers;
+# match (the interface style's), vector, tinted, or the icons of an installed style;
 # ascii and symbols change only the icons of the project tree
 icon_style = "match"
 show_status_bar = true
 show_menu_hint = false
 border_width = 1.0
-interface_font = "" # empty: the font of the interface style, Iosevka in TUI and Inter in Modern GUI
+interface_font = "" # empty: the font of the interface style, Iosevka in TUI and Inter in Code
 ui_font_size = 13.0
 language = "auto"
 # The tabs of Settings that list every option, and not only the common ones
@@ -178,7 +178,7 @@ show_hints_on_startup = true # the welcome page, when no project is open
 open_last_project = true
 
 # Editing.
-corner_radius = 10
+corner_radius = 6
 pin_window_controls = true
 editor_mode = "standard" # standard or vim
 live_preview_strip = true
@@ -738,13 +738,6 @@ impl Config {
             (
                 &mut config.window_controls_style,
                 &["auto", "dots", "mac", "symbols"][..],
-            ),
-            (
-                &mut config.icon_style,
-                &[
-                    "match", "vector", "tiles", "drafting", "pixels", "stickers", "ascii",
-                    "symbols",
-                ],
             ),
             (&mut config.window_controls_side, &["right", "left"]),
             (&mut config.editor_mode, &["standard", "vim"]),

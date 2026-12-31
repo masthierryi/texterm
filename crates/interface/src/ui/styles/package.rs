@@ -3,14 +3,14 @@
 //! The idea: Code is a package too, `data/code`, read by the same code as the ones people
 //! import, so whatever Code does a package can do. What a package does not say is as in
 //! Code. `files` reads the bytes, `read` the TOML, `paint` draws the layers, and here a
-//! package becomes a `Skin`.
+//! package says how each piece is made.
 //!
 //! In: the files of a package. Out: the style and its warnings, or why it cannot be used.
 use super::{
     ButtonKind,
     graphic::{
-        Bar, Brush, Item, Look, MODERN_LOOK, Menu, Piece as Part, Skin, Slots, Touch, contrast,
-        item, knob_center, window_frame,
+        Bar, Brush, Item, Look, Menu, Piece as Part, START, Slots, Touch, contrast, item,
+        knob_center, window_frame,
     },
 };
 use crate::{
@@ -502,7 +502,14 @@ fn read_icons(look: &mut Look, mut r: Reader, files: &Files) -> Result<(), Strin
         size.ok_or_else(refused)?;
         pack.drawings.insert(name.to_owned(), bytes.clone());
     }
-    look.icons = Set::Own(Box::leak(Box::new(pack)));
+    // The lines of the program, as they are, are not one more set to choose.
+    let is_drawn = pack.width != 1.75 || pack.is_square || pack.least > 0.;
+    let is_own = is_drawn || pack.print.is_some() || !pack.drawings.is_empty();
+    look.icons = match pack.is_tinted {
+        _ if is_own || pack.is_plain_in_bars => Set::Own(Box::leak(Box::new(pack))),
+        true => Set::Tinted,
+        false => Set::Lines,
+    };
     Ok(())
 }
 
@@ -510,7 +517,7 @@ impl Package {
     /// Code, which is in the program.
     pub fn code() -> &'static Package {
         static CODE_PACKAGE: LazyLock<Package> = LazyLock::new(|| {
-            let files = [
+            Package::shipped(&[
                 ("style.toml", include_str!("../../../data/code/style.toml")),
                 (
                     "layout.toml",
@@ -518,11 +525,28 @@ impl Package {
                 ),
                 ("look.toml", include_str!("../../../data/code/look.toml")),
                 ("paint.toml", include_str!("../../../data/code/paint.toml")),
-            ];
-            let files = files.map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()));
-            Package::read_over(&Files::from(files), None).expect("the package of Code")
+            ])
         });
         &CODE_PACKAGE
+    }
+
+    /// What the terminal shares with the others, over the places and measures of `START`.
+    pub fn tui() -> &'static Package {
+        static TUI_PACKAGE: LazyLock<Package> = LazyLock::new(|| {
+            Package::shipped(&[
+                ("style.toml", include_str!("../../../data/tui/style.toml")),
+                ("look.toml", include_str!("../../../data/tui/look.toml")),
+                ("paint.toml", include_str!("../../../data/tui/paint.toml")),
+            ])
+        });
+        &TUI_PACKAGE
+    }
+
+    fn shipped(files: &[(&str, &str)]) -> Self {
+        let files = files
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec()));
+        Self::read_over(&files.collect(), None).expect("a package of the program")
     }
 
     /// A package of a person: what it does not say is as in Code.
@@ -647,7 +671,7 @@ impl Package {
         Ok(package)
     }
 
-    /// Where Code starts from: nothing drawn, and the measures of `MODERN_LOOK`.
+    /// Where Code and the terminal start from: nothing drawn, and the measures of `START`.
     fn empty() -> Self {
         let none = || (Ink::Fixed(Color32::TRANSPARENT), 0.);
         Self {
@@ -656,7 +680,7 @@ impl Package {
             warnings: vec![],
             themes: vec![],
             fonts: vec![],
-            look: &MODERN_LOOK,
+            look: &START,
             pieces: BTreeMap::new(),
             chrome: Chrome {
                 button_padding: [10., 4.],
@@ -1005,14 +1029,25 @@ fn whole(shapes: Vec<Shape>) -> Shape {
     Shape::Vec(shapes)
 }
 
-impl Skin for Package {
-    fn look(&self) -> &'static Look {
+/// How each piece is made.
+impl Package {
+    pub fn look(&self) -> &'static Look {
         self.look
     }
-    fn button_radius(&self, chosen: u8) -> u8 {
+    /// The corner of buttons and fields, from the corner chosen for the interface.
+    pub fn button_radius(&self, chosen: u8) -> u8 {
         chosen.min(self.button_radius as u8)
     }
-    fn window(&self, ctx: &Context, p: Palette, window: Rect, rect: Rect, given: Color32) -> Shape {
+    /// One uncovered rectangle of the window. Patterns use window coordinates so
+    /// neighboring pieces meet without restarting at each pane.
+    pub fn window(
+        &self,
+        ctx: &Context,
+        p: Palette,
+        window: Rect,
+        rect: Rect,
+        given: Color32,
+    ) -> Shape {
         let scope = Scope {
             window,
             given,
@@ -1020,7 +1055,8 @@ impl Skin for Package {
         };
         whole(self.shapes(&scope, "window", rect, Touch::Rest))
     }
-    fn window_at(&self, p: Palette, window: Rect, at: egui::Pos2, given: Color32) -> Color32 {
+    /// The colour of `window` at one point, for the pieces outside a round corner.
+    pub fn window_at(&self, p: Palette, window: Rect, at: egui::Pos2, given: Color32) -> Color32 {
         // No picture is needed for one colour.
         static NONE: LazyLock<Context> = LazyLock::new(Context::default);
         let scope = Scope {
@@ -1034,7 +1070,8 @@ impl Skin for Package {
             .find_map(|layer| layer.color_at(&scope, at))
             .unwrap_or(given)
     }
-    fn scene(&self, b: Brush, rect: Rect) {
+    /// Behind the start page. The styles with space between the panes have one.
+    pub fn scene(&self, b: Brush, rect: Rect) {
         if self.pieces.contains_key("scene") {
             self.paint(b, "scene", rect, Touch::Rest);
         } else {
@@ -1042,7 +1079,7 @@ impl Skin for Package {
             b.painter.add(shape);
         }
     }
-    fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
+    pub fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         let name = match bar {
             Bar::Top => "top_bar",
             Bar::Left => "left_bar",
@@ -1050,26 +1087,31 @@ impl Skin for Package {
         };
         self.paint(b, name, rect, Touch::Rest);
     }
-    fn status_ink(&self, p: Palette) -> Color32 {
+    /// The colour of the words in the status line.
+    pub fn status_ink(&self, p: Palette) -> Color32 {
         self.ink("status_bar", p, Touch::Rest)
     }
-    fn head(&self, b: Brush, rect: Rect) {
+    /// The strip with the title of a pane, or with the tabs.
+    pub fn head(&self, b: Brush, rect: Rect) {
         self.paint(b, "head", rect, Touch::Rest);
     }
-    fn title(&self, text: &str) -> String {
+    pub fn title(&self, text: &str) -> String {
         if self.is_title_upper {
             text.to_uppercase()
         } else {
             text.to_owned()
         }
     }
-    fn pane_line(&self, p: Palette) -> Stroke {
+    /// The line around a pane.
+    pub fn pane_line(&self, p: Palette) -> Stroke {
         self.line(p, &self.chrome.pane_line)
     }
-    fn pane(&self, b: Brush, rect: Rect, radius: f32) {
+    /// What goes over that line.
+    pub fn pane(&self, b: Brush, rect: Rect, radius: f32) {
         self.paint_round(b, "pane", rect, radius.into());
     }
-    fn pane_fill(
+    /// Inside a pane. The tool windows, and not the text nor the PDF, are `is_tool`.
+    pub fn pane_fill(
         &self,
         ctx: &Context,
         p: Palette,
@@ -1086,10 +1128,12 @@ impl Skin for Package {
         let name = if is_tool { "panel" } else { "paper" };
         whole(self.shapes(&scope, name, rect, Touch::Rest))
     }
-    fn pane_shadow(&self, p: Palette) -> Option<egui::Shadow> {
+    /// Behind a pane, before it is filled.
+    pub fn pane_shadow(&self, p: Palette) -> Option<egui::Shadow> {
         self.shadow("pane_shadow", p)
     }
-    fn button(&self, b: Brush, rect: Rect, kind: ButtonKind, touch: Touch, radius: f32) {
+    /// A button with a name.
+    pub fn button(&self, b: Brush, rect: Rect, kind: ButtonKind, touch: Touch, radius: f32) {
         let scope = Scope {
             corners: radius.into(),
             is_straight: radius == 0.,
@@ -1101,7 +1145,7 @@ impl Skin for Package {
         };
         b.painter.extend(self.shapes(&scope, name, rect, touch));
     }
-    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
+    pub fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
         let name = match kind {
             ButtonKind::Primary => "primary",
             ButtonKind::Secondary => "button",
@@ -1109,56 +1153,69 @@ impl Skin for Package {
         };
         self.ink(name, p, Touch::Rest)
     }
-    fn tool(&self, b: Brush, rect: Rect, touch: Touch) {
+    /// The square behind an icon, in the bars and in the titles.
+    pub fn tool(&self, b: Brush, rect: Rect, touch: Touch) {
         self.paint(b, "tool", rect, touch);
     }
-    fn tool_ink(&self, p: Palette, icon: &str, touch: Touch) -> Color32 {
+    /// The colour of a line icon over it.
+    pub fn tool_ink(&self, p: Palette, icon: &str, touch: Touch) -> Color32 {
         match self.icon_inks.iter().find(|(name, _)| name == icon) {
             Some((_, ink)) => ink.color(&p, p.frame),
             None => self.ink("tool", p, touch),
         }
     }
-    fn tool_icon(&self, side: f32) -> f32 {
+    /// The size of the icon in a button of this side.
+    pub fn tool_icon(&self, side: f32) -> f32 {
         if self.tool_icon > 0. {
             side * self.tool_icon
         } else {
             crate::ui::icons::SIZE.min(side - 6.)
         }
     }
-    fn name(&self, b: Brush, rect: Rect, touch: Touch) {
+    /// Behind a name of the main bar, such as the one of the project.
+    pub fn name(&self, b: Brush, rect: Rect, touch: Touch) {
         self.paint(b, "name", rect, touch);
     }
-    fn nav(&self, b: Brush, rect: Rect, touch: Touch) {
+    /// A page of a column of pages, and the colour of its name.
+    pub fn nav(&self, b: Brush, rect: Rect, touch: Touch) {
         self.paint(b, "nav", rect, touch);
     }
-    fn nav_ink(&self, p: Palette, is_on: bool) -> Color32 {
+    pub fn nav_ink(&self, p: Palette, is_on: bool) -> Color32 {
         self.ink("nav", p, Touch::of(is_on, false))
     }
-    fn side_tool(&self, b: Brush, rect: Rect, touch: Touch) {
+    /// A button of a side bar.
+    pub fn side_tool(&self, b: Brush, rect: Rect, touch: Touch) {
         self.paint(b, "side_tool", rect, touch);
     }
-    fn track(&self, b: Brush, rect: Rect) {
+    /// The groove of options side by side, and the piece that slides in it.
+    pub fn track(&self, b: Brush, rect: Rect) {
         self.paint(b, "track", rect, Touch::Rest);
     }
-    fn knob(&self, b: Brush, rect: Rect) {
+    pub fn knob(&self, b: Brush, rect: Rect) {
         self.paint(b, "knob", rect, Touch::Rest);
     }
-    fn track_ink(&self, p: Palette, is_on: bool, is_hovered: bool) -> Color32 {
+    /// The words over the groove, `is_on` over the piece.
+    pub fn track_ink(&self, p: Palette, is_on: bool, is_hovered: bool) -> Color32 {
         self.ink("track", p, Touch::of(is_on, is_hovered))
     }
-    fn field(&self, b: Brush, rect: Rect, is_hovered: bool) {
+    /// The search box of the main bar.
+    pub fn field(&self, b: Brush, rect: Rect, is_hovered: bool) {
         self.paint(b, "field", rect, lit(is_hovered));
     }
-    fn field_ink(&self, p: Palette) -> Color32 {
+    /// The words in it.
+    pub fn field_ink(&self, p: Palette) -> Color32 {
         self.ink("field", p, Touch::Rest)
     }
-    fn switch_size(&self) -> Vec2 {
+    pub fn switch_size(&self) -> Vec2 {
         self.switch.into()
     }
-    fn is_switch_first(&self) -> bool {
+    /// Whether it is before the name, and not at the right edge.
+    pub fn is_switch_first(&self) -> bool {
         self.is_switch_first
     }
-    fn switch(&self, b: Brush, rect: Rect, on: f32) {
+    /// `on` goes from 0 to 1 while it moves. Off, it is an outline with a small dot; on,
+    /// it is full.
+    pub fn switch(&self, b: Brush, rect: Rect, on: f32) {
         let on = if self.does_switch_jump {
             on.round()
         } else {
@@ -1171,7 +1228,8 @@ impl Skin for Package {
         b.painter
             .extend(self.blended(scope, "switch_knob", knob, on, Touch::On));
     }
-    fn slider(&self, b: Brush, track: Rect, x: f32, is_lit: bool) {
+    /// A value between two others: `x` is where the knob is.
+    pub fn slider(&self, b: Brush, track: Rect, x: f32, is_lit: bool) {
         let gap = self.slider_gap;
         // With no space around the knob, the full part is over the whole line.
         let rest = if gap > 0. {
@@ -1185,22 +1243,30 @@ impl Skin for Package {
         let knob = Rect::from_center_size(center, self.slider_knob.into());
         self.paint(b, "slider_knob", knob, lit(is_lit));
     }
-    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
+    /// A row of a menu or a list, `is_lit` under the pointer.
+    pub fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
         self.paint(b, "row", rect, lit(is_lit));
     }
-    fn row_ink(&self, p: Palette, is_lit: bool) -> Color32 {
+    /// The colour of its text.
+    pub fn row_ink(&self, p: Palette, is_lit: bool) -> Color32 {
         self.ink("row", p, lit(is_lit))
     }
-    fn tree_row(&self, b: Brush, rect: Rect) {
+    /// The chosen row of the project tree.
+    pub fn tree_row(&self, b: Brush, rect: Rect) {
         self.paint(b, "tree_row", rect, Touch::Rest);
     }
-    fn tab_track(&self, ctx: &Context, rect: Rect, p: Palette) -> Shape {
+    /// The groove behind the tabs.
+    pub fn tab_track(&self, ctx: &Context, rect: Rect, p: Palette) -> Shape {
         whole(self.shapes(&self.scope(ctx, p), "tabs", rect, Touch::Rest))
     }
-    fn tab(&self, ctx: &Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
+    /// A tab, which goes behind its name. The line is the colour of the text: blue is
+    /// selection.
+    pub fn tab(&self, ctx: &Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
         whole(self.shapes(&self.scope(ctx, p), "tab", rect, touch))
     }
-    fn window_button(&self, b: Brush, slot: Rect, index: usize, lit: f32, seen: f32) {
+    /// A button of the window, 0 to 3: pin, minimize, maximize, close. `lit` is how much
+    /// the pointer lights it, and `seen` how much it shows.
+    pub fn window_button(&self, b: Brush, slot: Rect, index: usize, lit: f32, seen: f32) {
         let scope = Scope {
             seen,
             ..self.scope(b.painter.ctx(), b.p)
@@ -1209,12 +1275,14 @@ impl Skin for Package {
         b.painter
             .extend(self.blended(scope, name, slot, lit, Touch::Hover));
     }
-    fn window_ink(&self, p: Palette, index: usize, lit: f32) -> Color32 {
+    /// The colour of its symbol.
+    pub fn window_ink(&self, p: Palette, index: usize, lit: f32) -> Color32 {
         let name = self.window_piece(index);
         let [rest, hover] = [Touch::Rest, Touch::Hover].map(|touch| self.ink(name, p, touch));
         rest.lerp_to_gamma(hover, lit)
     }
-    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+    /// The frame of a window over the others, and the one of a menu.
+    pub fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         let fill = self.chrome.modal.color(&p, p.frame);
         let frame = window_frame(style, fill).inner_margin(self.chrome.modal_margin);
         match &self.chrome.modal_line {
@@ -1222,7 +1290,7 @@ impl Skin for Package {
             None => frame,
         }
     }
-    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+    pub fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         self.framed(
             egui::Frame::menu(style),
             p,
@@ -1230,11 +1298,13 @@ impl Skin for Package {
             &self.chrome.menu_line,
         )
     }
-    fn settings_frame(&self, frame: egui::Frame, p: Palette) -> egui::Frame {
+    /// The settings: the frame, the whole surface, the column of the pages and one page.
+    pub fn settings_frame(&self, frame: egui::Frame, p: Palette) -> egui::Frame {
         let chrome = &self.chrome;
         self.framed(frame, p, &chrome.settings, &chrome.settings_line)
     }
-    fn menu_visuals(&self, v: &mut egui::Visuals, p: Palette) {
+    /// The colours of the menus and of the settings, with `has_own_ink`.
+    pub fn menu_visuals(&self, v: &mut egui::Visuals, p: Palette) {
         let Some(own) = &self.chrome.own else {
             return;
         };
@@ -1272,7 +1342,8 @@ impl Skin for Package {
             w.bg_stroke.color = line;
         }
     }
-    fn menu_name(&self, button: egui::Button<'static>, p: Palette) -> egui::Button<'static> {
+    /// The name of a menu in the bar on top.
+    pub fn menu_name(&self, button: egui::Button<'static>, p: Palette) -> egui::Button<'static> {
         match &self.chrome.menu_name {
             Some((fill, line)) => button
                 .fill(fill.color(&p, p.frame))
@@ -1280,7 +1351,9 @@ impl Skin for Package {
             None => button,
         }
     }
-    fn floor(&self, b: Brush, rect: Rect, alpha: u8, is_decorated: bool) {
+    /// With the tools below: the surface under them, and what is seen at one side of the
+    /// panes.
+    pub fn floor(&self, b: Brush, rect: Rect, alpha: u8, is_decorated: bool) {
         let scope = Scope {
             given: Color32::from_white_alpha(alpha),
             ..self.scope(b.painter.ctx(), b.p)
@@ -1289,11 +1362,12 @@ impl Skin for Package {
         b.painter
             .extend(self.shapes(&scope, name, rect, Touch::Rest));
     }
-    fn outside(&self, b: Brush, rect: Rect, is_right: bool) {
+    pub fn outside(&self, b: Brush, rect: Rect, is_right: bool) {
         let name = if is_right { "east" } else { "west" };
         self.paint(b, name, rect, Touch::Rest);
     }
-    fn gauges(&self, b: Brush, rect: Rect, warnings: usize, errors: usize, lines: usize) {
+    /// The errors, the warnings and the lines of the project, over the edge of the panes.
+    pub fn gauges(&self, b: Brush, rect: Rect, warnings: usize, errors: usize, lines: usize) {
         let scale = rect.width() / GAUGES;
         let scope = Scope {
             values: Values {
@@ -1309,10 +1383,12 @@ impl Skin for Package {
         shapes.iter_mut().for_each(|shape| shape.transform(place));
         b.painter.extend(shapes);
     }
-    fn binding(&self, b: Brush, rect: Rect) {
+    /// Around a page of aged paper, with `has_binding`.
+    pub fn binding(&self, b: Brush, rect: Rect) {
         self.paint(b, "binding", rect, Touch::Rest);
     }
-    fn pdf_bar(
+    /// The surface under the controls of the PDF.
+    pub fn pdf_bar(
         &self,
         ctx: &Context,
         rect: Rect,
@@ -1327,16 +1403,18 @@ impl Skin for Package {
         };
         whole(self.shapes(&scope, "pdf_bar", rect, Touch::Rest))
     }
-    fn modal_head(&self, b: Brush, rect: Rect, radius: u8) {
+    /// Behind the title of a window over the others.
+    pub fn modal_head(&self, b: Brush, rect: Rect, radius: u8) {
         self.paint_round(b, "modal_head", rect, CornerRadius::same(radius));
     }
-    fn finder_field(&self, p: Palette) -> egui::Frame {
+    /// The field of the finder, and its chosen row; `behind` goes under the words.
+    pub fn finder_field(&self, p: Palette) -> egui::Frame {
         egui::Frame::NONE
             .fill(self.chrome.finder.color(&p, p.frame))
             .corner_radius(self.chrome.finder_radius)
             .stroke(self.line(p, &self.chrome.finder_line))
     }
-    fn finder_row(&self, b: Brush, behind: ShapeIdx, rect: Rect) {
+    pub fn finder_row(&self, b: Brush, behind: ShapeIdx, rect: Rect) {
         let scope = self.scope(b.painter.ctx(), b.p);
         let shapes = self.shapes(&scope, "finder_row", rect, Touch::Rest);
         // A full row would hide what is behind it.
@@ -1346,16 +1424,17 @@ impl Skin for Package {
             b.painter.set(behind, whole(shapes));
         }
     }
-    fn settings(&self, b: Brush, rect: Rect) {
+    pub fn settings(&self, b: Brush, rect: Rect) {
         self.paint(b, "settings", rect, Touch::Rest);
     }
-    fn settings_rail(&self, b: Brush, rect: Rect, corners: CornerRadius) {
+    pub fn settings_rail(&self, b: Brush, rect: Rect, corners: CornerRadius) {
         self.paint_round(b, "settings_rail", rect, corners);
     }
-    fn settings_page(&self, b: Brush, rect: Rect) {
+    pub fn settings_page(&self, b: Brush, rect: Rect) {
         self.paint(b, "settings_page", rect, Touch::Rest);
     }
-    fn dropdown(&self, b: Brush, rect: Rect, is_own: bool, is_down: bool, is_lit: bool) {
+    /// The button of a list, over its fill.
+    pub fn dropdown(&self, b: Brush, rect: Rect, is_own: bool, is_down: bool, is_lit: bool) {
         let name = if is_own && self.pieces.contains_key("own_dropdown") {
             "own_dropdown"
         } else {
@@ -1363,10 +1442,12 @@ impl Skin for Package {
         };
         self.paint(b, name, rect, Touch::of(is_down, is_lit));
     }
-    fn divider(&self, b: Brush, rect: Rect) {
+    /// The line between two groups of a menu.
+    pub fn divider(&self, b: Brush, rect: Rect) {
         self.paint(b, "divider", rect, Touch::Rest);
     }
-    fn visuals(&self, style: &mut egui::Style, p: Palette) {
+    /// The egui visuals that are of the style, after the ones all of them have.
+    pub fn visuals(&self, style: &mut egui::Style, p: Palette) {
         let chrome = &self.chrome;
         style.spacing.button_padding = chrome.button_padding.into();
         style.spacing.menu_margin = egui::Margin::same(chrome.menu_margin as i8);

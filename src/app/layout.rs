@@ -10,7 +10,7 @@ use ui::styles::{PaneFrame, graphic::Brush};
 
 /// What the panels of a frame share while they are laid out.
 pub(super) struct Panes {
-    skin: &'static dyn ui::styles::Skin,
+    skin: &'static ui::styles::package::Package,
     palette: crate::theme::Palette,
     /// How the graphical style frames each panel.
     frame: Option<PaneFrame>,

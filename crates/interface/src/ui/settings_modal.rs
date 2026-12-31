@@ -183,7 +183,10 @@ fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
         ui.add(egui::Label::new(if is_stacked { name.strong() } else { name }).wrap());
         ui.set_width(ui.available_width().min(310.));
         ui.spacing_mut().text_edit_width = ui.available_width();
-        control(ui);
+        measured(ui, |ui| {
+            ui.set_width(ui.available_width());
+            control(ui)
+        });
         return;
     }
     let control_w = (ui.available_width() * 0.48).min(260.);
@@ -203,17 +206,19 @@ fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
             |ui| {
                 ui.set_width(control_w);
                 ui.spacing_mut().text_edit_width = control_w;
-                control(ui);
-                #[cfg(any(test, feature = "testing"))]
-                {
-                    let rect = ui.min_rect();
-                    ui.data_mut(|d| {
-                        d.get_temp_mut_or_default::<Vec<egui::Rect>>("settings_controls".into())
-                            .push(rect)
-                    });
-                }
+                measured(ui, control);
             },
         );
+    });
+}
+
+/// The control of a row, whose place the tests read.
+fn measured(ui: &mut Ui, control: impl FnOnce(&mut Ui)) {
+    let _rect = ui.scope(control).response.rect;
+    #[cfg(any(test, feature = "testing"))]
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Rect>>("settings_controls".into())
+            .push(_rect)
     });
 }
 
@@ -1248,7 +1253,11 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         heading(ui, &s.global_appearance);
     }
     card(ui, &p, &s.ui_style, |ui| {
-        let names = super::styles::names();
+        let mut names = super::styles::names();
+        if !names.contains(&c.ui_style) {
+            // The one that is not installed stays chosen.
+            names.push(c.ui_style.clone());
+        }
         let items: Vec<(String, &str)> = names
             .iter()
             .map(|id| (id.clone(), style_label(s, id)))
@@ -1259,7 +1268,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &s.ui_style,
             &mut c.ui_style,
             &items,
-            items.iter().position(|(v, _)| v == super::styles::MODERN),
+            items
+                .iter()
+                .position(|(v, _)| v == super::styles::package::CODE),
             |i| match super::styles::look(&items[i].0) {
                 Some(look) => tr(look.about).into(),
                 None if items[i].0 == super::styles::TUI => {
@@ -1477,21 +1488,15 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
-        choice(
-            ui,
-            &s.icon_style_label,
-            &mut c.icon_style,
-            &[
-                ("match", &s.match_style),
-                ("vector", &s.icons_vector),
-                ("tiles", tr("Tiles")),
-                ("drafting", tr("Drafting")),
-                ("pixels", tr("Pixels")),
-                ("stickers", tr("Stickers")),
-                ("ascii", &s.icons_ascii),
-                ("symbols", &s.icons_symbols),
-            ],
-        );
+        let mut icons = vec![
+            ("match", &*s.match_style),
+            ("vector", &s.icons_vector),
+            ("ascii", &s.icons_ascii),
+            ("symbols", &s.icons_symbols),
+        ];
+        let packs = super::styles::icon_sets().into_iter();
+        icons.extend(packs.map(|(style, pack)| (pack.name.as_str(), style)));
+        choice(ui, &s.icon_style_label, &mut c.icon_style, &icons);
     });
     if !advanced(ui, &p, Tab::Appearance) {
         return;
