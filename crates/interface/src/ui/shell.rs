@@ -194,11 +194,36 @@ pub fn name_button(
     response
 }
 
+/// The sign of an icon in the terminal, inside brackets.
+fn ascii(icon: &str) -> char {
+    match icon {
+        "book" => '?',
+        "folder" => '/',
+        "pages" => '=',
+        "plus" => '+',
+        "settings" => '*',
+        "sliders" => '~',
+        "modules" => '#',
+        "code" => '>',
+        "palette" => '%',
+        "panel_left" => '|',
+        "play" => '!',
+        "tex" => '\\',
+        "typst" => 't',
+        "markdown" => 'm',
+        "pdf" => 'p',
+        "branch" => 'Y',
+        "ai" => '&',
+        "people" => '@',
+        _ => '-',
+    }
+}
+
 /// A page of a navigation column: icon and name.
 pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) -> Response {
     let p = theme::palette(c);
     if super::styles::active(c).terminal_labels() {
-        let row = widgets::row(ui, label, "", None);
+        let row = widgets::row(ui, &format!("[{}] {}", ascii(icon), tr(label)), "", None);
         if is_on {
             let fill = p.accent.gamma_multiply(0.14);
             ui.painter().rect_filled(row.rect, 0., fill);
@@ -315,6 +340,11 @@ pub fn segmented(
     height: f32,
 ) -> Option<usize> {
     if super::styles::active(c).terminal_labels() {
+        if !ui.layout().is_horizontal() {
+            // One after the other in a line, whatever the page does.
+            let line = |ui: &mut Ui| segmented(ui, c, id, options, current, height);
+            return ui.horizontal_wrapped(line).inner;
+        }
         let mut chosen = None;
         for (i, (text, tip)) in options.iter().enumerate() {
             let mut button = super::widgets::choice_button(ui, c, text, i == current);
