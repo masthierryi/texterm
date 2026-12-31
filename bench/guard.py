@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fails when a change breaks one of the promises of the program:
 
-    python3 bench/guard.py target/release/texterm examples/thesis_benchmark
+    python3 bench/guard.py target/dist/texterm examples/thesis_benchmark
 
 It opens a project in a virtual screen, as a person would, with every module awake, and
 looks from outside. The idea is to catch a step backwards, not to measure: the limits

@@ -91,16 +91,16 @@ jobs:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
         run: |
           sudo apt-get install -y --no-install-recommends strace python3-pil
-          cargo build --release --locked
-          python3 bench/guard.py target/release/texterm examples/thesis_benchmark
+          # The build people download: `release` keeps the symbols, and its size says nothing.
+          cargo build --profile dist --locked
+          python3 bench/guard.py target/dist/texterm examples/thesis_benchmark
       - name: Five minutes open
         env:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
           LIBGL_ALWAYS_SOFTWARE: 1
         run: |
-          cargo build --release --locked
           status=0
-          timeout 300 xvfb-run -a ./target/release/texterm examples/thesis_benchmark || status=$?
+          timeout 300 xvfb-run -a ./target/dist/texterm examples/thesis_benchmark || status=$?
           test "$status" = 124
 
   dependencies:

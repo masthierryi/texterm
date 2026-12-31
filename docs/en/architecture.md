@@ -166,5 +166,6 @@ cargo test                                          # everything that does not d
 cargo test -- --ignored engine                      # real TeX, Typst and Pandoc
 cargo test -- --ignored the_monkey                  # random keys and clicks
 cargo test --release frame_speed -- --ignored --nocapture
-python3 bench/guard.py target/release/texterm examples/thesis_benchmark   # network, memory, processor
+cargo build --profile dist
+python3 bench/guard.py target/dist/texterm examples/thesis_benchmark   # network, memory, processor, size
 ```
