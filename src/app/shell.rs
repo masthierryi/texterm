@@ -727,18 +727,6 @@ impl Texterm {
                 }
             });
         });
-        if let Some(action) = chosen {
-            self.toolbar_action(action, ui.ctx());
-        }
-        if let Some(way) = recipe {
-            self.build_as(ui.ctx(), way);
-        }
-        if show_problems {
-            self.show_problems(ui.ctx());
-        }
-        if open_chat {
-            self.session_chat.open = !self.session_chat.open;
-            self.session_chat.focus = self.session_chat.open;
-        }
+        self.bar_clicks(ui.ctx(), chosen, recipe, show_problems, open_chat);
     }
 }

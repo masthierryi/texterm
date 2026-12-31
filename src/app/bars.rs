@@ -319,20 +319,32 @@ impl Texterm {
                 }
             });
         });
+        self.bar_clicks(ui.ctx(), chosen, recipe, show_problems, open_chat);
+        is_open
+    }
+
+    /// What the buttons of the bar below do, the same in every style.
+    pub(super) fn bar_clicks(
+        &mut self,
+        ctx: &Context,
+        chosen: Option<Action>,
+        recipe: Option<ui::status_bar::Way>,
+        show_problems: bool,
+        open_chat: bool,
+    ) {
         if let Some(action) = chosen {
-            self.toolbar_action(action, ui.ctx());
+            self.toolbar_action(action, ctx);
         }
         if let Some(way) = recipe {
-            self.build_as(ui.ctx(), way);
+            self.build_as(ctx, way);
         }
         if show_problems {
-            self.show_problems(ui.ctx());
+            self.show_problems(ctx);
         }
         if open_chat {
             self.session_chat.open = !self.session_chat.open;
             self.session_chat.focus = self.session_chat.open;
         }
-        is_open
     }
 
     pub(super) fn chrome(&self, ui: &Ui) {
