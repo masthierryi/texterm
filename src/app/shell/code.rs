@@ -25,7 +25,7 @@ impl Texterm {
         let room = bar.with_max_x(right_edge - 8.);
         let most = MENU * self.config.ui_font_size;
         let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
-            self.menu_button(ui, show_menu, most);
+            self.menu_button(ui, show_menu, false, most);
         });
         self.command_center(ui, room.with_min_x(left_edge + 8.), asked);
     }

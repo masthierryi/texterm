@@ -237,6 +237,8 @@ pub struct Texterm {
     menu_hover: bool,
     menu_open: bool,
     menu_expanded: bool,
+    /// The menu does not fit beside the logo and has a line of its own.
+    menu_below: bool,
     pending: Option<Pending>,
     permit_close: bool,
     after_merge: Option<Pending>,
@@ -462,6 +464,7 @@ impl Texterm {
             menu_hover: false,
             menu_open: false,
             menu_expanded: false,
+            menu_below: false,
             pending: None,
             permit_close: false,
             after_merge: None,

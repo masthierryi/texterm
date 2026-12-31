@@ -13,7 +13,7 @@ impl Texterm {
         let mode = ui::styles::menu_mode(c);
         let bottom = if style.blocks() {
             let mut height = ui::shell::toolbar_height(c);
-            if self.menu_hover && shell::blocks::is_narrow(ctx.content_rect().width(), c) {
+            if self.menu_hover && self.menu_below {
                 height += style.row_height(c) + 4.;
             }
             height

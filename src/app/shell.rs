@@ -73,7 +73,7 @@ fn left_side(ui: &mut Ui, c: &Config, room: Rect, show: impl FnOnce(&mut Ui)) ->
 }
 
 impl Texterm {
-    fn tip(&self, action: Action, label: &str) -> String {
+    pub(super) fn tip(&self, action: Action, label: &str) -> String {
         let label = tr(label).trim_end_matches("...");
         let chord = self.bindings.active_chord(action, self.is_fast());
         match chord.split('|').next().map(str::trim) {
@@ -108,9 +108,9 @@ impl Texterm {
         let height = shell::toolbar_height(&config);
         if self.sees(Panel::Menu) {
             // Keep document controls on their own line when the menu would crowd them.
-            let is_narrow = blocks::is_narrow(ui.available_width(), &config);
             let separate = !style.code() && skin.look().gap > 0.;
-            let extra = match separate && show_menu && is_narrow {
+            self.menu_below &= separate;
+            let extra = match show_menu && self.menu_below {
                 true => style.row_height(&config) + 4.,
                 false => 0.,
             };
@@ -121,9 +121,9 @@ impl Texterm {
                     .split_top_bottom_at_y(ui.max_rect().top() + height);
                 let inside = |rect: Rect| egui::UiBuilder::new().max_rect(rect);
                 ui.scope_builder(inside(line), |ui| {
-                    self.main_toolbar(ui, show_menu && (is_stone || extra == 0.))
+                    self.main_toolbar(ui, show_menu, separate)
                 });
-                if extra > 0. {
+                if extra > 0. && self.menu_below {
                     ui.scope_builder(inside(menu), |ui| self.menu(ui));
                     if !self.menu_open
                         && ui.input(|i| i.pointer.any_pressed())
@@ -247,7 +247,7 @@ impl Texterm {
         shell::side_bar(ui, c, &top, &bottom, tip)
     }
 
-    fn main_toolbar(&mut self, ui: &mut Ui, show_menu: bool) {
+    fn main_toolbar(&mut self, ui: &mut Ui, show_menu: bool, separate: bool) {
         let bar = ui.max_rect();
         // What has no button moves the window, as a title bar does.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
@@ -264,9 +264,9 @@ impl Texterm {
         if style.code() {
             self.code_toolbar(ui, show_menu, &mut asked);
         } else if style.blocks() {
-            self.blocks_toolbar(ui, show_menu, &mut asked);
+            self.blocks_toolbar(ui, show_menu, separate, &mut asked);
         } else {
-            self.usual_toolbar(ui, show_menu, &mut asked);
+            self.usual_toolbar(ui, show_menu, separate, &mut asked);
         }
         if let Some(action) = asked.action {
             self.toolbar_action(action, ui.ctx());
@@ -280,7 +280,7 @@ impl Texterm {
         }
     }
 
-    fn usual_toolbar(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
+    fn usual_toolbar(&mut self, ui: &mut Ui, show_menu: bool, separate: bool, asked: &mut Asked) {
         let bar = ui.max_rect();
         let c = &self.config;
         let simple = ui::styles::active(c).skin().look().gap > 0.;
@@ -325,7 +325,7 @@ impl Texterm {
         });
         let room = bar.with_max_x(right_edge - 8.);
         left_side(ui, &c.clone(), room, |ui| {
-            if self.menu_button(ui, show_menu, f32::INFINITY) {
+            if self.menu_button(ui, show_menu, separate, f32::INFINITY) {
                 return;
             }
             if !simple {
@@ -457,8 +457,9 @@ impl Texterm {
     }
 
     /// The symbol of the program and, with `show_menu`, the menu beside it, `most` wide.
-    /// Says whether the menu is there.
-    fn menu_button(&mut self, ui: &mut Ui, show_menu: bool, most: f32) -> bool {
+    /// Where it does not fit and `separate` allows, it goes to a line of its own. Says
+    /// whether the menu is beside.
+    fn menu_button(&mut self, ui: &mut Ui, show_menu: bool, separate: bool, most: f32) -> bool {
         let logo = shell::logo_button(ui, &self.config, tr("Main menu"), self.menu_expanded);
         if logo.clicked() {
             self.menu_expanded = !self.menu_expanded;
@@ -470,6 +471,19 @@ impl Texterm {
             return false;
         }
         let left = ui.cursor().left() + 4.;
+        if separate {
+            let end = left + ui::menu_bar::width(ui, &self.strings);
+            let below = end > ui.max_rect().right();
+            if below != self.menu_below {
+                self.menu_below = below;
+                // The bar has another height: this frame is laid out again.
+                ui.ctx().request_discard("the menu changed its line");
+                return !below;
+            }
+            if below {
+                return false;
+            }
+        }
         let middle = ui.max_rect().center().y;
         let room = Rect::from_min_max(
             pos2(left, middle - self.config.ui_font_size),

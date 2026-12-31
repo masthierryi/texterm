@@ -121,3 +121,45 @@ fn the_file_menu_opens_a_recent_project() {
         assert_eq!(opened, Some(root.as_path()), "{style}");
     }
 }
+
+/// Half of a Full HD screen has space for the menu beside the logo; a phone does not.
+#[test]
+fn the_menu_is_beside_the_logo_while_it_fits() {
+    fn find(shape: &egui::Shape, name: &str) -> Option<Rect> {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().find_map(|shape| find(shape, name)),
+            egui::Shape::Text(text) if text.galley.text() == name => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        }
+    }
+    for style in ["blocks", "orchard", "studio", "doll"] {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.into(),
+            window_controls_side: if style == "orchard" { "left" } else { "right" }.into(),
+            ..Default::default()
+        });
+        app.menu_expanded = true;
+        for (width, is_below) in [(960., false), (480., true), (960., false)] {
+            app.resize_until = None;
+            for _ in 0..3 {
+                frame_output(&ctx, &mut app, vec2(width, 1040.), vec![]);
+                app.resize_until = None;
+            }
+            let output = frame_output(&ctx, &mut app, vec2(width, 1040.), vec![]);
+            assert_eq!(app.menu_below, is_below, "{style} {width}");
+            let place = |name| output.shapes.iter().find_map(|s| find(&s.shape, name));
+            let help = place("Help").unwrap();
+            assert!(help.right() < width, "{style} {width}: {help:?}");
+            if !is_below {
+                let compile = place("Compile").unwrap();
+                assert!(
+                    help.right() < compile.left(),
+                    "{style}: {help:?} {compile:?}"
+                );
+                assert!((help.center().y - compile.center().y).abs() < 6., "{style}");
+            }
+        }
+    }
+}

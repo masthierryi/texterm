@@ -138,6 +138,33 @@ fn recent_projects(ui: &mut Ui) -> Option<std::path::PathBuf> {
     chosen
 }
 
+/// The most the names of the menus take side by side.
+pub fn width(ui: &Ui, s: &Strings) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let names = [
+        &s.file_menu,
+        &s.edit_menu,
+        tr("Insert"),
+        &s.view_menu,
+        &s.compiler_menu,
+        tr("Tools"),
+        &s.help_menu,
+    ];
+    // `MenuBar` has its own padding, not the one of `ui`.
+    let mut style = ui.style().as_ref().clone();
+    egui::containers::menu::menu_style(&mut style);
+    let padding = 2. * style.spacing.button_padding.x + GAP;
+    let widths = names.map(|name| {
+        let text = ui.painter();
+        let text = text.layout_no_wrap(name.to_owned(), font.clone(), egui::Color32::WHITE);
+        text.size().x + padding
+    });
+    widths.iter().sum()
+}
+
+/// Between the names of two menus.
+const GAP: f32 = 4.;
+
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -437,7 +464,7 @@ pub fn show(
         .ui(ui, |ui| {
             // Uses the natural width of the names, and the extra menu fits narrow
             // windows.
-            ui.spacing_mut().item_spacing.x = 4.;
+            ui.spacing_mut().item_spacing.x = GAP;
 
             let ids: Vec<_> = groups
                 .iter()
