@@ -363,29 +363,25 @@ impl Finder {
         let mut goal = None;
         let palette = crate::theme::palette(c);
         let style = super::styles::active(c);
-        let has_shell = style.has_shell();
+        let has_icons = !style.is_terminal();
+        let skin = style.skin();
+        let detail = skin.look().detail;
         let screen = ctx.content_rect();
-        let offset = (screen.height() * 0.09).min(72.);
-        let top = egui::vec2(0., if style.code() { 6. } else { offset });
+        let offset = match detail.finder_top {
+            0. => (screen.height() * 0.09).min(72.),
+            chosen => chosen,
+        };
+        let top = egui::vec2(0., offset);
         let area = egui::Modal::default_area("finder".into())
             .anchor(egui::Align2::CENTER_TOP, top)
             .fade_in(false);
         let mut frame = style.modal_frame(&ctx.global_style(), palette);
         let mut modal = egui::Modal::new("finder".into());
-        let mut input = egui::Frame::NONE;
-        if style.code() {
+        if detail.is_finder_plain {
             frame.fill = palette.panel;
             modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
-            input = input
-                .fill(palette.raised)
-                .corner_radius(3)
-                .stroke((1., palette.hot));
         }
-        if style.blocks() {
-            input = input
-                .fill(palette.bg)
-                .stroke((2., super::styles::blocks::IRON));
-        }
+        let input = skin.finder_field(palette);
         let modal = modal
             .area(area)
             .frame(frame.inner_margin(8))
@@ -395,14 +391,14 @@ impl Finder {
                     .id("finder_query".into())
                     .hint_text(&s.finder_hint)
                     .frame(input.inner_margin(egui::Margin {
-                        left: if has_shell { 36 } else { 6 },
+                        left: if has_icons { 36 } else { 6 },
                         right: 6,
-                        top: if style.code() { 4 } else { 9 },
-                        bottom: if style.code() { 4 } else { 9 },
+                        top: detail.finder_air,
+                        bottom: detail.finder_air,
                     }))
                     .desired_width(f32::INFINITY);
                 let field = ui.add(field);
-                if has_shell {
+                if has_icons {
                     let center = field.rect.left_center() + egui::vec2(18., 0.);
                     let size = super::icons::SIZE;
                     let place = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
@@ -431,7 +427,7 @@ impl Finder {
                             self.matches.iter().take(SHOWN).enumerate()
                         {
                             let entry = &self.entries[index];
-                            let mark = entry.filter.filter(|_| !has_shell);
+                            let mark = entry.filter.filter(|_| !has_icons);
                             let mark = mark.map_or(String::new(), |c| format!("{c} "));
                             let label = format!("{mark}{}", entry.text);
                             let background = ui.painter().add(egui::Shape::Noop);
@@ -444,20 +440,15 @@ impl Finder {
                             let response =
                                 super::widgets::icon_row(ui, icon, &label, &detail, None);
                             if row == self.selected {
-                                let (fill, radius) = if style.code() {
-                                    (palette.selection, 2)
-                                } else if has_shell {
-                                    (super::styles::graphic::press_fill(palette), 6)
+                                let painter = ui.painter();
+                                if has_icons {
+                                    let p = palette;
+                                    let brush = super::styles::graphic::Brush { painter, p };
+                                    skin.finder_row(brush, background, response.rect);
                                 } else {
-                                    (palette.accent.gamma_multiply(0.2), 0)
-                                };
-                                let shape = egui::Shape::rect_filled(response.rect, radius, fill);
-                                ui.painter().set(background, shape);
-                                if style.blocks() {
-                                    // Its rows are full: the chosen one gets an edge.
-                                    let edge = (2., egui::Color32::WHITE);
-                                    let inside = egui::StrokeKind::Inside;
-                                    ui.painter().rect_stroke(response.rect, 0., edge, inside);
+                                    let fill = palette.accent.gamma_multiply(0.2);
+                                    let shape = egui::Shape::rect_filled(response.rect, 0, fill);
+                                    painter.set(background, shape);
                                 }
                                 if up || down {
                                     response.scroll_to_me(None);

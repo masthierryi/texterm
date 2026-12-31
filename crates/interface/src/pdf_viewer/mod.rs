@@ -1182,12 +1182,15 @@ impl PdfView {
         let style = crate::ui::styles::active(c);
         // The graphical interface has the controls on top, at the height of the tabs of
         // the editor; the terminal has a status line below.
-        let has_header = style.has_shell();
-        // The page with the colours it was made with. In Blocks, on aged paper, it becomes a
-        // book: the table around it is its binding.
+        let has_header = !style.is_terminal();
+        // The page with the colours it was made with. Some styles make a book of aged paper:
+        // the table around it is its binding.
         let is_natural = !invert && colors.is_none();
         let is_aged = c.pdf_aged_paper && self.image.is_none();
-        let book = style.blocks() && is_aged && is_natural && c.pdf_canvas_match_theme;
+        let book = style.skin().look().detail.has_binding
+            && is_aged
+            && is_natural
+            && c.pdf_canvas_match_theme;
         self.air = if book {
             9.
         } else if has_header {
@@ -1459,7 +1462,7 @@ impl PdfView {
             book && is_desk && !continuous && matches!(self.position.fit, Fit::Width | Fit::Page);
         if bound {
             painter.rect_filled(area, 0., tint);
-            crate::ui::styles::blocks::binding(&painter, area);
+            style.skin().binding(&painter, area);
         } else if is_desk {
             desk(&painter, area, corners, theme);
             if self.image.is_none() {
@@ -1688,12 +1691,9 @@ impl PdfView {
             let [nw, ne, sw, se] = cut.map(|is_cut| if is_cut { radius } else { 0 });
             corners = egui::CornerRadius { nw, ne, sw, se };
         }
-        if style.blocks() {
-            let plank = crate::ui::styles::blocks::wood(ui.ctx(), rect, theme.is_dark());
-            painter.add(plank);
-        } else {
-            painter.rect_filled(rect, corners, surface(c, theme.panel));
-        }
+        let fill = surface(c, theme.panel);
+        let skin = style.skin();
+        painter.add(skin.pdf_bar(ui.ctx(), rect, corners, theme, fill));
         let edge = if is_on_top {
             rect.bottom() - 0.5
         } else {

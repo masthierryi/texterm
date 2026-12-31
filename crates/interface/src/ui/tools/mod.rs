@@ -112,7 +112,7 @@ fn tool_button(
 ) -> egui::Response {
     use crate::ui::{shell, styles, widgets};
     let tip = crate::i18n::tr(tip);
-    if styles::active(config).has_shell() {
+    if !styles::active(config).is_terminal() {
         shell::icon_button(ui, config, icon, tip, is_on)
     } else {
         widgets::choice_button(ui, config, name, is_on).on_hover_text(tip)

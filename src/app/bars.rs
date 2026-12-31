@@ -11,13 +11,15 @@ impl Texterm {
         let c = &self.config;
         let style = ui::styles::active(c);
         let mode = ui::styles::menu_mode(c);
-        let bottom = if style.blocks() {
+        let is_terminal = style.is_terminal();
+        let place = &style.skin().look().place;
+        let bottom = if !is_terminal && place.menu == ui::styles::Menu::Shown {
             let mut height = ui::shell::toolbar_height(c);
             if self.menu_hover && self.menu_below {
                 height += style.row_height(c) + 4.;
             }
             height
-        } else if style.has_shell() {
+        } else if !is_terminal {
             -1.
         } else if self.menu_hover || self.menu_open {
             36. + c.padding
@@ -27,7 +29,7 @@ impl Texterm {
         self.menu_hover =
             mode == "hover" && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= bottom));
         self.menu_open
-            || (style.has_shell() && self.menu_expanded)
+            || (!is_terminal && self.menu_expanded)
             || mode == "always"
             || self.menu_hover
     }
@@ -43,7 +45,7 @@ impl Texterm {
             }
         }
         if !show_menu
-            && !ui::styles::active(&self.config).has_shell()
+            && ui::styles::active(&self.config).is_terminal()
             && !self.home.is_some()
             && (self.config.show_menu_hint || self.menu_tip_until.is_some())
             && ui::menu_bar::hint(
@@ -155,7 +157,7 @@ impl Texterm {
     /// Col 4`.
     pub(super) fn mode_name(&self) -> String {
         let vim = self.config.editor_mode == "vim";
-        let terminal = ui::styles::active(&self.config).terminal_labels();
+        let terminal = ui::styles::active(&self.config).is_terminal();
         let strings = &self.strings;
         if terminal {
             if vim {

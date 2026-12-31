@@ -22,7 +22,7 @@ use std::{
 };
 
 pub mod backdrop;
-pub mod blocks;
+mod blocks;
 mod code;
 mod doll;
 pub mod graphic;
@@ -31,7 +31,7 @@ mod orchard;
 mod studio;
 pub mod tui;
 
-pub use graphic::{Graphic, SKINS, Skin, look};
+pub use graphic::{Graphic, Menu, SKINS, Skin, look};
 pub use tui::Tui;
 
 pub const TUI: &str = "tui";
@@ -299,12 +299,10 @@ pub trait UiStyle: Send + Sync {
     fn skin(&self) -> &'static dyn Skin {
         SKINS[0]
     }
-    /// Blocks and Code also arrange the window in another way.
-    fn blocks(&self) -> bool {
-        std::ptr::eq(self.skin().look(), &blocks::LOOK)
-    }
-    fn code(&self) -> bool {
-        std::ptr::eq(self.skin().look(), &code::LOOK)
+    /// The interface of a terminal: words instead of icons (`NORMAL`, `[COMPILE]`, `12:4`)
+    /// and a menu and lines of text, instead of the bars around the panes.
+    fn is_terminal(&self) -> bool {
+        false
     }
     /// The themes made for the style, dark and light, and whether it opens with the
     /// light one.
@@ -399,14 +397,8 @@ pub trait UiStyle: Send + Sync {
     /// The font of the interface when nobody chose one: the name of a family and the
     /// built-in one that replaces it.
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
-    /// The vocabulary of a terminal in the names: `NORMAL`, `[COMPILE]`, `12:4`.
-    fn terminal_labels(&self) -> bool;
     fn symbol(&self, gui: &'static str, terminal: &'static str) -> &'static str {
-        if self.terminal_labels() {
-            terminal
-        } else {
-            gui
-        }
+        if self.is_terminal() { terminal } else { gui }
     }
     /// Fills the strip behind the tabs (`behind`) and draws the edges; `active` is the
     /// rectangle of the open tab, if one is in sight.
@@ -449,11 +441,6 @@ pub trait UiStyle: Send + Sync {
         folder: Option<bool>,
         highlighted: bool,
     ) -> f32;
-    /// A main bar, bars with the buttons of the tool windows and a status line around the
-    /// panels, instead of a menu and lines of text buttons.
-    fn has_shell(&self) -> bool {
-        false
-    }
     fn tab_height(&self, c: &Config) -> f32 {
         self.row_height(c)
     }
@@ -558,20 +545,28 @@ pub fn status_palette(c: &Config) -> Palette {
     }
 }
 
-/// Blocks and TUI open with the menu in sight and keep that choice apart. Code always has it.
+/// TUI and the styles that open with the menu in sight keep that choice apart.
 pub fn menu_mode(c: &Config) -> &str {
-    match active(c) {
-        s if !s.has_shell() => &c.tui_menu_bar_mode,
-        s if s.code() => "always",
-        s if s.blocks() => &c.blocks_menu_bar_mode,
-        _ => &c.menu_bar_mode,
+    let style = active(c);
+    match style.skin().look().place.menu {
+        _ if style.is_terminal() => &c.tui_menu_bar_mode,
+        Menu::Fixed => "always",
+        Menu::Shown => &c.blocks_menu_bar_mode,
+        Menu::Chosen => &c.menu_bar_mode,
     }
 }
 
+/// Whether the menu cannot be hidden.
+pub fn is_menu_fixed(c: &Config) -> bool {
+    let style = active(c);
+    !style.is_terminal() && style.skin().look().place.menu == Menu::Fixed
+}
+
 pub fn set_menu_mode(c: &mut Config, mode: &str) {
-    match active(c) {
-        s if !s.has_shell() => c.tui_menu_bar_mode = mode.into(),
-        s if s.blocks() => c.blocks_menu_bar_mode = mode.into(),
+    let style = active(c);
+    match style.skin().look().place.menu {
+        _ if style.is_terminal() => c.tui_menu_bar_mode = mode.into(),
+        Menu::Shown => c.blocks_menu_bar_mode = mode.into(),
         _ => c.menu_bar_mode = mode.into(),
     }
 }
@@ -732,7 +727,7 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     } else if let IconStyle::Drawn(set) = ui_style.icon_style() {
         crate::ui::icons::choose(ctx, set, p.accent);
     }
-    let strong = ui_style.has_shell().then(|| {
+    let strong = (!ui_style.is_terminal()).then(|| {
         let title = crate::ui::fonts::strong(ctx, c.ui_font_size * 15. / 13.);
         [title, crate::ui::fonts::medium(ctx, c.ui_font_size)]
     });

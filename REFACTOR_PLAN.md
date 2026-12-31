@@ -4,7 +4,7 @@ This file is temporary: phase 8 deletes it. Each run continues from the first op
 
 - [x] 1. Study and design
 - [x] 2. Safety net
-- [ ] 3. Separate features from the interface
+- [x] 3. Separate features from the interface
 - [ ] 4. Loader and first styles
 - [ ] 5. Import in Settings
 - [ ] 6. Convert the other styles: Orchard, Modern GUI, Doll, Blocks

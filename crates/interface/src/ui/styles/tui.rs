@@ -254,7 +254,7 @@ impl UiStyle for Tui {
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
         ("Iosevka", egui::FontFamily::Monospace)
     }
-    fn terminal_labels(&self) -> bool {
+    fn is_terminal(&self) -> bool {
         true
     }
     fn window_controls(&self) -> &'static str {

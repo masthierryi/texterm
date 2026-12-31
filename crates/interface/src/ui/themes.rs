@@ -162,7 +162,7 @@ impl Selector {
 fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::Response {
     let size = vec2(ui.available_width(), widgets::row_height(ui) + 4.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let (style, active) = widgets::active_style(ui);
+    let (_, active) = widgets::active_style(ui);
     let radius = ui.visuals().widgets.inactive.corner_radius;
     let is_lit = is_selected || response.hovered();
     if is_lit {
@@ -178,10 +178,9 @@ fn theme_row(ui: &mut Ui, name: &str, p: &Palette, is_selected: bool) -> egui::R
         Align2::LEFT_CENTER,
         name,
         egui::TextStyle::Button.resolve(ui.style()),
-        if style.blocks() && !is_selected {
-            ui.visuals().text_color()
-        } else {
-            active.fg
+        match is_selected {
+            true => active.fg,
+            false => ui.visuals().text_color(),
         },
     );
     // A strip with the colors of the theme.

@@ -84,7 +84,7 @@ fn avatar(ui: &mut Ui, c: &Config, author: &str) {
         .unwrap_or('?')
         .to_uppercase()
         .to_string();
-    if style.terminal_labels() {
+    if style.is_terminal() {
         dialogs::badge(ui, c, &initial);
     } else {
         let (rect, _) =

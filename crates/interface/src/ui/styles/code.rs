@@ -2,16 +2,17 @@
 //! two curves over the document, the project is in the middle of the bar on top, menus and
 //! lists are compact, and the status line has the colour of the accent.
 //!
-//! What it arranges in another way is in `app/shell/code.rs`: the box that finds anything,
-//! and the actions at the end of the tabs.
+//! What it arranges in another way is in `Places`: the box that finds anything, and the
+//! actions at the end of the tabs.
 use super::{
     ButtonKind,
     graphic::{
-        Bar, Brush, Look, MODERN_LOOK, Skin, Touch, contrast, hover_fill, press_fill, shadow,
+        Bar, Brush, Detail, Look, MODERN_LOOK, Menu, PLACES, Piece, Places, Settings, Skin, Touch,
+        contrast, hover_fill, item, press_fill, shadow,
     },
 };
 use crate::{theme::Palette, ui::icons::Set};
-use egui::{Color32, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
+use egui::{Color32, Rect, Shape, Stroke, StrokeKind, Vec2, layers::ShapeIdx, vec2};
 
 pub struct Code;
 
@@ -34,6 +35,41 @@ pub(super) static LOOK: Look = Look {
     status: 23.,
     control: 46.,
     controls: "own",
+    place: Places {
+        is_file_with_tabs: true,
+        is_search_a_tool: true,
+        menu: Menu::Fixed,
+        start: &[&[item(Piece::Menu, 0.).wide(416.)]],
+        center: &[&[item(Piece::ProjectSearch, 0.).wide(600.)]],
+        end: &[
+            &[item(Piece::FileActions, 0.)],
+            &[item(Piece::Chat, 0.)],
+            &[item(Piece::Ai, 0.)],
+            &[item(Piece::Pdf, 0.)],
+            &[item(Piece::Tree, 0.)],
+            &[item(Piece::Problems, 0.)],
+        ],
+        ..PLACES
+    },
+    settings: Settings {
+        size: [1160., 750.],
+        gap: 0.,
+        is_stacked: true,
+        has_search_bar: true,
+        ..MODERN_LOOK.settings
+    },
+    detail: Detail {
+        menu_gap: 1.,
+        finder_top: 6.,
+        finder_air: 4,
+        is_finder_plain: true,
+        tab_gap: 0.,
+        are_tabs_small: true,
+        is_dot_in_close: true,
+        is_tree_tight: true,
+        are_folders_bare: true,
+        ..MODERN_LOOK.detail
+    },
     ..MODERN_LOOK
 };
 
@@ -162,6 +198,27 @@ impl Skin for Code {
     fn window_ink(&self, p: Palette, index: usize, lit: f32) -> Color32 {
         let over = if index == 3 { contrast(p.error) } else { p.fg };
         p.soft.lerp_to_gamma(over, lit)
+    }
+    fn modal_head(&self, b: Brush, rect: Rect, radius: u8) {
+        b.painter.rect_filled(rect, radius, b.p.frame);
+    }
+    fn finder_field(&self, p: Palette) -> egui::Frame {
+        egui::Frame::NONE
+            .fill(p.raised)
+            .corner_radius(3)
+            .stroke((1., p.hot))
+    }
+    fn finder_row(&self, b: Brush, behind: ShapeIdx, rect: Rect) {
+        b.painter
+            .set(behind, Shape::rect_filled(rect, 2., b.p.selection));
+    }
+    /// The column of the pages has no surface of its own.
+    fn settings_rail(&self, _: Brush, _: Rect, _: egui::CornerRadius) {}
+    fn dropdown(&self, b: Brush, rect: Rect, _: bool, _: bool, is_lit: bool) {
+        if is_lit {
+            b.painter
+                .rect_stroke(rect, 3., (1., b.p.hot), StrokeKind::Inside);
+        }
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         super::graphic::window_frame(style, p.bg).inner_margin(12)

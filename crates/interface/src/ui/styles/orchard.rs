@@ -5,7 +5,9 @@
 //! transparency over it, never a blur, so it costs nothing to draw.
 use super::{
     ButtonKind,
-    graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch, contrast, knob_center, shadow},
+    graphic::{
+        Bar, Brush, FLOATING, Look, MODERN_LOOK, Skin, Touch, contrast, knob_center, shadow,
+    },
     materials,
 };
 use crate::{theme::Palette, ui::icons::Set};
@@ -27,6 +29,7 @@ static LOOK: Look = Look {
     tab: 42.,
     controls: "mac",
     controls_side: "left",
+    place: FLOATING,
     ..MODERN_LOOK
 };
 

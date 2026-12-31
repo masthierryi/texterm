@@ -1,43 +1,18 @@
-//! What Code arranges in its own way: the bar on top has the box that finds anything, and
-//! the strip of tabs ends with the actions of the open file, with its path below.
+//! What goes with the open file: the box with the name of the project, and the strip of tabs
+//! that ends with the actions of the file, with its path below.
 //!
-//! In: the open file and the width that the menu and the buttons of the window leave. Out:
-//! the action that was clicked.
+//! In: the open file and the width that is free. Out: the action that was clicked.
 use super::*;
 
-/// The menu stays on the left even when the letters are large.
-const MENU: f32 = 32.;
-
 impl Texterm {
-    pub(super) fn code_toolbar(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
-        let bar = ui.max_rect();
-        let right_edge = right_side(ui, &self.config, |ui| {
-            let c = &self.config;
-            let has_problems = c.show_problems_panel;
-            self.bar_button(ui, "panel_bottom", Action::Problems, has_problems, asked);
-            self.bar_button(ui, "panel_left", Action::Tree, c.show_project_tree, asked);
-            let no_sidebar = !self.sees(Panel::LeftBar);
-            self.panel_buttons(ui, no_sidebar, no_sidebar, asked);
-            if !c.enable_editor_tabs || !self.sees(Panel::Tabs) {
-                self.file_actions(ui, asked);
-            }
-        });
-        let room = bar.with_max_x(right_edge - 8.);
-        let most = MENU * self.config.ui_font_size;
-        let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
-            self.menu_button(ui, show_menu, false, most);
-        });
-        self.command_center(ui, room.with_min_x(left_edge + 8.), asked);
-    }
-
     /// The name of the project, in the middle of the window, which finds any command, file or
     /// symbol, and the two arrows that go through the open files.
-    fn command_center(&self, ui: &mut Ui, room: Rect, asked: &mut Asked) {
+    pub(super) fn project_search(&self, ui: &mut Ui, room: Rect, most: f32, asked: &mut Asked) {
         let c = &self.config;
         let p = crate::theme::palette(c);
         let arrows = unit(c, 58.);
         let bar = ui.max_rect();
-        let width = (bar.width() * 0.32).min(600.).min(room.width() - arrows);
+        let width = (bar.width() * 0.32).min(most).min(room.width() - arrows);
         if width < unit(c, 86.) {
             return;
         }
@@ -67,7 +42,7 @@ impl Texterm {
     }
 
     /// The tabs, the actions of the file at their end, and its path below.
-    pub(in crate::app) fn code_tabs(&mut self, ui: &mut Ui) {
+    pub(in crate::app) fn tabs_with_file(&mut self, ui: &mut Ui) {
         let c = self.config.clone();
         let p = crate::theme::palette(&c);
         let style = ui::styles::active(&c);
@@ -99,7 +74,7 @@ impl Texterm {
         }
     }
 
-    fn file_actions(&self, ui: &mut Ui, asked: &mut Asked) {
+    pub(super) fn file_actions(&self, ui: &mut Ui, asked: &mut Asked) {
         let c = &self.config;
         if self.active().kind != BufferKind::Document {
             return;

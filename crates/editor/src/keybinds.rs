@@ -322,6 +322,12 @@ fn vim_key(key: egui::Key) -> bool {
     )
 }
 
+/// The stable name of a command, which `keybinds.toml` and the styles use.
+pub fn name_of(action: Action) -> Option<&'static str> {
+    let own = KEYS.iter().find(|key| key.4 == Bound::App(action));
+    own.map(|key| key.1)
+}
+
 fn parse_key(name: &str) -> Option<egui::Key> {
     let name = name.trim();
     egui::Key::from_name(name).or_else(|| egui::Key::from_name(&name.to_ascii_uppercase()))

@@ -1,4 +1,4 @@
-//! The experience of Blocks: how many lines the main document has, with the files of the
+//! The size of the project: how many lines the main document has, with the files of the
 //! project that it includes.
 //!
 //! The idea: another thread follows the inclusions, at most every two seconds. An open file
@@ -140,7 +140,7 @@ pub(super) fn lines(ctx: &egui::Context, app: &super::Texterm) -> usize {
         .filter(|r| main.starts_with(r))
         .unwrap_or(parent)
         .to_owned();
-    let id = egui::Id::new(("blocks_lines", &main, &root));
+    let id = egui::Id::new(("project_lines", &main, &root));
     let mut state = ctx.data(|d| d.get_temp::<Snapshot>(id)).unwrap_or_default();
     if !state.running
         && state

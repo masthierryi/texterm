@@ -62,6 +62,178 @@ pub struct Look {
     /// `symbols`, `mac` or `own`, when `Skin::window_button` draws them.
     pub controls: &'static str,
     pub controls_side: &'static str,
+    pub place: Places,
+    pub settings: Settings,
+    pub detail: Detail,
+}
+
+/// Where the parts of the program are around the panes.
+pub struct Places {
+    /// The tools in a row at the bottom, with the state of the document around them, instead
+    /// of at the left.
+    pub are_tools_below: bool,
+    /// The width of what is seen at the left and at the right of the panes, when the tools
+    /// are below, as a share of the free one.
+    pub outside: [f32; 2],
+    /// The problems over the panes, as a log, instead of in a panel.
+    pub do_problems_float: bool,
+    /// A line under each problem of the text.
+    pub are_problems_underlined: bool,
+    /// The path and the actions of the open file with the tabs, instead of in the bars.
+    pub is_file_with_tabs: bool,
+    /// The box that finds anything also has a button with the tools.
+    pub is_search_a_tool: bool,
+    pub menu: Menu,
+    /// The menu takes a line of its own when it does not fit in the bar.
+    pub can_menu_go_below: bool,
+    /// Commands with another icon in the menus, by the name they have in `keybinds.toml`.
+    pub menu_icons: &'static [(&'static str, &'static str)],
+    /// The bar on top, in the order of the screen.
+    pub start: Slots,
+    pub center: Slots,
+    pub end: Slots,
+}
+
+/// The menus of the bar on top.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    /// As the person chose for all the styles.
+    Chosen,
+    /// In sight from the start, with a choice of its own.
+    Shown,
+    /// Always there.
+    Fixed,
+}
+
+/// Each slot shows the first of its items that fits.
+pub type Slots = &'static [&'static [Item]];
+
+/// What the bar on top may have. Which commands are awake is not a matter of the style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// The symbol and the menus.
+    Menu,
+    Project,
+    Search,
+    SearchBox,
+    /// The name of the project as a search box, with the arrows of the open files.
+    ProjectSearch,
+    CompileOnSave,
+    Recipe,
+    /// Only the arrow of the recipe, which Stop covers.
+    RecipeArrow,
+    Compile,
+    CompileIcon,
+    Draft,
+    /// Source and Fast, side by side.
+    Modes,
+    FastIcon,
+    Chat,
+    /// These three only while the tools are hidden.
+    Ai,
+    Pdf,
+    Settings,
+    Tree,
+    Problems,
+    /// The actions of the file, while there are no tabs.
+    FileActions,
+    /// A small space.
+    Gap,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub piece: Piece,
+    /// The width of the window from which it fits, with text at 13.
+    pub from: f32,
+    /// The widest it may be, and 0 for any.
+    pub width: f32,
+    /// It leaves while the menu is in sight.
+    pub yields: bool,
+    /// Instead of the usual icon.
+    pub icon: &'static str,
+}
+
+pub const fn item(piece: Piece, from: f32) -> Item {
+    Item {
+        piece,
+        from,
+        width: 0.,
+        yields: false,
+        icon: "",
+    }
+}
+impl Item {
+    pub const fn wide(self, width: f32) -> Self {
+        Self { width, ..self }
+    }
+    pub const fn yields(self) -> Self {
+        Self {
+            yields: true,
+            ..self
+        }
+    }
+    pub const fn icon(self, icon: &'static str) -> Self {
+        Self { icon, ..self }
+    }
+}
+
+/// The window of the settings.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    /// Around a page, and around the column of the pages.
+    pub margin: f32,
+    pub pad: f32,
+    /// The size it wants; a height of 0 follows the window.
+    pub size: [f32; 2],
+    pub footer: f32,
+    /// What its edge takes.
+    pub inset: f32,
+    /// Between the names of the pages.
+    pub gap: f32,
+    /// The name of an option over its control, always.
+    pub is_stacked: bool,
+    /// A bar with the title and the search over the column and the page.
+    pub has_search_bar: bool,
+}
+
+/// Small measures and choices of the pieces.
+#[derive(Clone, Copy)]
+pub struct Detail {
+    /// The menus and the settings have an ink of their own, and not the one of the theme.
+    pub has_own_ink: bool,
+    /// Every row of a menu is full: the icon and the shortcut take the ink of the name.
+    pub are_rows_full: bool,
+    /// The frame of a window or of a menu is already whole.
+    pub are_frames_whole: bool,
+    /// Between the rows of a menu; 0 is a share of the row.
+    pub menu_gap: f32,
+    /// The letters of the numbers of a slider, in heights of a letter.
+    pub number_width: f32,
+    /// The rounding of a card with an explanation.
+    pub card: u8,
+    /// The finder: how far from the top (0 follows the window) and the air of the field.
+    pub finder_top: f32,
+    pub finder_air: i8,
+    /// The finder has the colour of a panel and does not dim the window.
+    pub is_finder_plain: bool,
+    pub tab_gap: f32,
+    pub are_tabs_small: bool,
+    /// The dot of a tab with changes takes the place of its close button, which only
+    /// appears under the pointer.
+    pub is_dot_in_close: bool,
+    /// In the project tree: the tools under the title, the rows together, folders without an
+    /// icon, and how much the names are over the plain colour of the theme.
+    pub are_tree_tools_below: bool,
+    pub is_tree_tight: bool,
+    pub are_folders_bare: bool,
+    pub tree_veil: f32,
+    pub is_tree_mark_plain: bool,
+    /// The width of the assistant, and the share of the PDF.
+    pub chat: f32,
+    pub pdf: f32,
+    /// Aged paper is a book with a binding.
+    pub has_binding: bool,
 }
 
 /// Modern, which the other tables copy to say only what changes.
@@ -88,6 +260,101 @@ pub const MODERN_LOOK: Look = Look {
     pdf_bar: "bottom",
     controls: "symbols",
     controls_side: "right",
+    place: PLACES,
+    settings: Settings {
+        margin: 24.,
+        pad: 12.,
+        size: [920., 0.],
+        footer: 14.,
+        inset: 0.,
+        gap: 4.,
+        is_stacked: false,
+        has_search_bar: false,
+    },
+    detail: Detail {
+        has_own_ink: false,
+        are_rows_full: false,
+        are_frames_whole: false,
+        menu_gap: 0.,
+        number_width: 3.,
+        card: 8,
+        finder_top: 0.,
+        finder_air: 9,
+        is_finder_plain: false,
+        tab_gap: 3.,
+        are_tabs_small: false,
+        is_dot_in_close: false,
+        are_tree_tools_below: false,
+        is_tree_tight: false,
+        are_folders_bare: false,
+        tree_veil: 0.,
+        is_tree_mark_plain: false,
+        chat: 340.,
+        pdf: 0.5,
+        has_binding: false,
+    },
+};
+
+/// The places of Modern: the menu, the project and, at the right, everything else.
+pub const PLACES: Places = Places {
+    are_tools_below: false,
+    outside: [0.; 2],
+    do_problems_float: false,
+    are_problems_underlined: true,
+    is_file_with_tabs: false,
+    is_search_a_tool: false,
+    menu: Menu::Chosen,
+    can_menu_go_below: false,
+    menu_icons: &[],
+    start: &[
+        &[item(Piece::Menu, 0.)],
+        &[item(Piece::Project, 0.).yields()],
+    ],
+    center: &[],
+    end: &[
+        &[
+            item(Piece::SearchBox, 1080.).wide(210.),
+            item(Piece::Search, 0.),
+        ],
+        &[item(Piece::Gap, 1080.)],
+        &[item(Piece::CompileOnSave, 560.)],
+        &[item(Piece::Recipe, 980.), item(Piece::RecipeArrow, 560.)],
+        &[item(Piece::Compile, 480.), item(Piece::CompileIcon, 0.)],
+        &[item(Piece::Modes, 480.), item(Piece::FastIcon, 0.)],
+        &[item(Piece::Gap, 0.)],
+        &[item(Piece::Chat, 0.)],
+        &[item(Piece::Ai, 0.)],
+        &[item(Piece::Pdf, 0.)],
+        &[item(Piece::Settings, 0.)],
+    ],
+};
+
+/// The places of the styles whose panes float: the menu has a line of its own where it does
+/// not fit, and the bar has less.
+pub const FLOATING: Places = Places {
+    can_menu_go_below: true,
+    start: &[&[item(Piece::Menu, 0.)]],
+    end: &[
+        &[
+            item(Piece::SearchBox, 1080.).wide(210.).yields(),
+            item(Piece::Search, 660.).yields(),
+        ],
+        &[item(Piece::Gap, 1080.).yields()],
+        &[item(Piece::CompileOnSave, 900.)],
+        &[
+            item(Piece::Recipe, 1150.).yields(),
+            item(Piece::RecipeArrow, 560.),
+        ],
+        &[item(Piece::Compile, 480.), item(Piece::CompileIcon, 0.)],
+        &[item(Piece::Draft, 560.)],
+        &[item(Piece::Modes, 480.), item(Piece::FastIcon, 0.)],
+        &[item(Piece::Gap, 0.)],
+        &[item(Piece::Chat, 0.)],
+        &[item(Piece::Ai, 760.)],
+        &[item(Piece::Pdf, 760.)],
+        &[item(Piece::Settings, 760.)],
+    ],
+    ..PLACES
 };
 
 pub static SKINS: [&dyn Skin; 6] = [
@@ -361,6 +628,57 @@ pub trait Skin: Sync {
     fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
         egui::Frame::menu(style)
     }
+    /// The surface under the controls of the PDF.
+    fn pdf_bar(
+        &self,
+        _: &egui::Context,
+        rect: Rect,
+        corners: egui::CornerRadius,
+        _: Palette,
+        fill: Color32,
+    ) -> Shape {
+        Shape::rect_filled(rect, corners, fill)
+    }
+    /// Around a page of aged paper, with `has_binding`.
+    fn binding(&self, _: &Painter, _: Rect) {}
+    /// Behind the title of a window over the others.
+    fn modal_head(&self, _: Brush, _: Rect, _radius: u8) {}
+    /// The field of the finder, and its chosen row; `behind` goes under the words.
+    fn finder_field(&self, _: Palette) -> egui::Frame {
+        egui::Frame::NONE
+    }
+    fn finder_row(&self, b: Brush, behind: ShapeIdx, rect: Rect) {
+        b.painter
+            .set(behind, Shape::rect_filled(rect, 6., press_fill(b.p)));
+    }
+    /// The settings: the frame, the whole surface, the column of the pages and one page.
+    fn settings_frame(&self, frame: egui::Frame) -> egui::Frame {
+        frame
+    }
+    fn settings(&self, _: Brush, _: Rect) {}
+    fn settings_rail(&self, b: Brush, rect: Rect, corners: egui::CornerRadius) {
+        b.painter.rect_filled(rect, corners, b.p.frame);
+    }
+    fn settings_page(&self, _: Brush, _: Rect) {}
+    /// The colours of the menus and of the settings, with `has_own_ink`.
+    fn menu_visuals(&self, _: &mut egui::Visuals) {}
+    /// The name of a menu in the bar on top.
+    fn menu_name(&self, button: egui::Button<'static>, _: Palette) -> egui::Button<'static> {
+        button
+    }
+    /// The button of a list, over its fill.
+    fn dropdown(&self, _: Brush, _: Rect, _is_light: bool, _is_down: bool, _is_lit: bool) {}
+    /// The line between two groups of a menu.
+    fn divider(&self, b: Brush, rect: Rect) {
+        b.painter
+            .hline(rect.x_range(), rect.center().y, (1., b.p.border));
+    }
+    /// With the tools below: the surface under them, and what is seen at one side of the
+    /// panes.
+    fn floor(&self, _: Brush, _: Rect, _alpha: u8, _is_decorated: bool) {}
+    fn outside(&self, _: Brush, _: Rect, _is_right: bool) {}
+    /// The errors, the warnings and the lines of the project, over the edge of the panes.
+    fn gauges(&self, _: Brush, _: Rect, _warnings: usize, _errors: usize, _lines: usize) {}
     /// The egui visuals that are of the style, after the ones all of them have.
     fn visuals(&self, _: &mut egui::Style, _: Palette) {}
 }
@@ -709,9 +1027,6 @@ impl UiStyle for Graphic {
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
         (self.0.look().font, egui::FontFamily::Proportional)
     }
-    fn terminal_labels(&self) -> bool {
-        false
-    }
     fn paint_tab_track(
         &self,
         painter: &Painter,
@@ -789,9 +1104,6 @@ impl UiStyle for Graphic {
             crate::ui::icons::paint(painter, place, arrow, 16., p.muted);
         }
         indent + 34.
-    }
-    fn has_shell(&self) -> bool {
-        true
     }
     fn tab_height(&self, c: &Config) -> f32 {
         unit(c, self.0.look().tab).max(26.)

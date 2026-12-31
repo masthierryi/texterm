@@ -4,11 +4,14 @@
 //!
 //! The picture of the room is `data/blocks.png`, a sheet with five pieces: two windows, a
 //! wall, a plank and the floor. The objects are in `data/icons/objects.txt`. The pieces that
-//! are lit from above and sunken are made here, with `bevel`. The arrangement of the window
-//! is in `app/shell/blocks.rs`.
+//! are lit from above and sunken are made here, with `bevel`. The tools below and the log of
+//! the problems are in `app/shell`.
 use super::{
     ButtonKind,
-    graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch},
+    graphic::{
+        Bar, Brush, Detail, Look, MODERN_LOOK, Menu, PLACES, Piece, Places, Settings, Skin, Touch,
+        item,
+    },
     materials::{self, Material},
 };
 use crate::{
@@ -20,10 +23,10 @@ use egui::{
     Vec2, pos2, vec2,
 };
 
-pub const GREEN: C = C::from_rgb(47, 135, 47);
-pub const IRON: C = C::from_gray(92);
-pub const SILVER: C = C::from_gray(199);
-pub const INK: C = C::from_gray(27);
+const GREEN: C = C::from_rgb(47, 135, 47);
+const IRON: C = C::from_gray(92);
+const SILVER: C = C::from_gray(199);
+const INK: C = C::from_gray(27);
 
 pub struct Blocks;
 
@@ -41,12 +44,69 @@ pub(super) static LOOK: Look = Look {
     // The hearts and the food are over the lower edge of the panes.
     pdf_bar: "top",
     controls: "own",
+    place: Places {
+        are_tools_below: true,
+        outside: [1., 0.83],
+        do_problems_float: true,
+        are_problems_underlined: false,
+        menu: Menu::Shown,
+        can_menu_go_below: true,
+        menu_icons: &[
+            ("compile", "run"),
+            ("toggle_preview", "bolt"),
+            ("page_view", "eye"),
+            ("page_beside", "book"),
+            ("compile_on_save", "switch"),
+        ],
+        start: &[
+            &[item(Piece::Menu, 0.).wide(416.)],
+            &[item(Piece::Project, 0.).yields()],
+        ],
+        center: &[&[item(Piece::SearchBox, 1140.).wide(280.)]],
+        end: &[
+            &[item(Piece::Gap, 1140.), item(Piece::Search, 0.)],
+            &[
+                item(Piece::Modes, 825.),
+                item(Piece::FastIcon, 0.).icon("bolt"),
+            ],
+            &[item(Piece::Recipe, 1320.), item(Piece::RecipeArrow, 560.)],
+            &[item(Piece::Compile, 540.), item(Piece::CompileIcon, 0.)],
+            &[item(Piece::Gap, 0.)],
+            &[item(Piece::Chat, 0.)],
+            &[item(Piece::Ai, 1050.)],
+            &[item(Piece::Pdf, 800.)],
+        ],
+        ..PLACES
+    },
+    settings: Settings {
+        margin: 12.,
+        pad: 5.,
+        size: [890., 705.],
+        footer: 24.,
+        inset: 9.,
+        ..MODERN_LOOK.settings
+    },
+    detail: Detail {
+        has_own_ink: true,
+        are_rows_full: true,
+        are_frames_whole: true,
+        number_width: 4.5,
+        card: 0,
+        are_tree_tools_below: true,
+        is_tree_tight: true,
+        tree_veil: 0.75,
+        is_tree_mark_plain: true,
+        chat: 244.,
+        pdf: 0.55,
+        has_binding: true,
+        ..MODERN_LOOK.detail
+    },
     ..MODERN_LOOK
 };
 
 /// Light above and on the left, shade below and on the right: the piece looks high, or
 /// sunken when `is_sunken`. Two points wide, so that it is seen to be a pixel.
-pub fn bevel(painter: &Painter, rect: Rect, fill: C, is_sunken: bool) {
+fn bevel(painter: &Painter, rect: Rect, fill: C, is_sunken: bool) {
     let is_solid = fill.a() == 255;
     if is_solid {
         painter.rect_filled(rect, 0., INK);
@@ -81,7 +141,7 @@ fn chosen(p: Palette) -> C {
 }
 
 /// The settings and the menus have dark ink, even when the editor has light letters.
-pub fn settings_visuals(v: &mut egui::Visuals) {
+fn settings_visuals(v: &mut egui::Visuals) {
     v.override_text_color = Some(INK);
     v.dark_mode = false;
     v.weak_text_color = Some(C::from_gray(66));
@@ -132,13 +192,13 @@ fn layout_regression_settings_contrast() {
 }
 
 /// A piece of the sheet: where it starts and its size, in pixels.
-type Piece = [f32; 4];
+type Part = [f32; 4];
 const SHEET: Vec2 = vec2(632., 587.);
-const WEST: Piece = [1., 1., 112., 563.];
-const EAST: Piece = [116., 1., 92., 585.];
-const WALL: Piece = [211., 1., 218., 270.];
-const OAK: Piece = [211., 274., 367., 42.];
-const FLOOR: Piece = [211., 319., 420., 77.];
+const WEST: Part = [1., 1., 112., 563.];
+const EAST: Part = [116., 1., 92., 585.];
+const WALL: Part = [211., 1., 218., 270.];
+const OAK: Part = [211., 274., 367., 42.];
+const FLOOR: Part = [211., 319., 420., 77.];
 
 fn sheet(ctx: &Context) -> egui::TextureId {
     let id = egui::Id::new("blocks_room");
@@ -158,7 +218,7 @@ fn sheet(ctx: &Context) -> egui::TextureId {
 
 /// `mirror` turns the piece over, across or down, so that two in a row meet. `alpha` is how
 /// opaque it is.
-fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2], alpha: u8) -> Shape {
+fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Part, mirror: [bool; 2], alpha: u8) -> Shape {
     let (mut min, mut max) = (vec2(x, y) / SHEET, vec2(x + w, y + h) / SHEET);
     if mirror[0] {
         std::mem::swap(&mut min.x, &mut max.x);
@@ -171,7 +231,7 @@ fn piece(ctx: &Context, r: Rect, [x, y, w, h]: Piece, mirror: [bool; 2], alpha: 
 }
 
 /// A piece repeated over `r` in tiles of about `size`, each one the mirror of the one before.
-fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2, alpha: u8) -> Shape {
+fn tiled(ctx: &Context, r: Rect, part: Part, size: Vec2, alpha: u8) -> Shape {
     let count = |space: f32, one: f32| (space / one).round().max(1.) as usize;
     let (across, down) = (count(r.width(), size.x), count(r.height(), size.y));
     let step = r.size() / vec2(across as f32, down as f32);
@@ -188,7 +248,7 @@ fn tiled(ctx: &Context, r: Rect, part: Piece, size: Vec2, alpha: u8) -> Shape {
 }
 
 /// A plank, lighter by day.
-pub fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
+fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
     let oak = piece(ctx, r, OAK, [false; 2], 255);
     if is_dark {
         return oak;
@@ -197,23 +257,23 @@ pub fn wood(ctx: &Context, r: Rect, is_dark: bool) -> Shape {
     Shape::Vec(vec![oak, Shape::rect_filled(r, 0., day)])
 }
 
-pub fn floor(p: &Painter, r: Rect, alpha: u8) {
+fn floor(p: &Painter, r: Rect, alpha: u8) {
     p.add(tiled(p.ctx(), r, FLOOR, vec2(440., r.height()), alpha));
 }
 
 /// The ground without its drawing. It stays dark, for the white words over it.
-pub fn plain_floor(p: &Painter, r: Rect, alpha: u8) {
+fn plain_floor(p: &Painter, r: Rect, alpha: u8) {
     p.rect_filled(r, 0., IRON.gamma_multiply(f32::from(alpha) / 255.));
 }
 
 /// A window of the room, on one of the sides.
-pub fn outside(p: &Painter, r: Rect, is_right: bool) {
+fn outside(p: &Painter, r: Rect, is_right: bool) {
     let part = if is_right { EAST } else { WEST };
     p.add(piece(p.ctx(), r, part, [false; 2], 255));
 }
 
 /// The binding of a book around the page, with corners that do not stretch.
-pub fn binding(p: &Painter, r: Rect) {
+fn binding(p: &Painter, r: Rect) {
     p.rect_stroke(r, 0., (6., C::from_rgb(103, 63, 40)), StrokeKind::Inside);
     p.rect_stroke(
         r.shrink(6.),
@@ -233,7 +293,7 @@ pub fn binding(p: &Painter, r: Rect) {
     }
 }
 
-pub fn frame(p: &Painter, r: Rect) {
+fn frame(p: &Painter, r: Rect) {
     let outer = r.expand(2.);
     p.rect_stroke(outer, 0., (1., INK), StrokeKind::Inside);
     p.rect_stroke(r, 0., (3., IRON), StrokeKind::Middle);
@@ -459,6 +519,71 @@ impl Skin for Blocks {
     fn window_ink(&self, p: Palette, _: usize, _: f32) -> C {
         p.fg
     }
+    fn pdf_bar(&self, ctx: &Context, rect: Rect, _: egui::CornerRadius, p: Palette, _: C) -> Shape {
+        wood(ctx, rect, p.is_dark())
+    }
+    fn binding(&self, painter: &Painter, rect: Rect) {
+        binding(painter, rect);
+    }
+    fn modal_head(&self, b: Brush, rect: Rect, _: u8) {
+        b.painter.add(wood(b.painter.ctx(), rect, b.p.is_dark()));
+    }
+    fn finder_field(&self, p: Palette) -> egui::Frame {
+        egui::Frame::NONE.fill(p.bg).stroke((2., IRON))
+    }
+    /// Its rows are full: the chosen one gets an edge.
+    fn finder_row(&self, b: Brush, _: egui::layers::ShapeIdx, rect: Rect) {
+        b.painter
+            .rect_stroke(rect, 0., (2., C::WHITE), StrokeKind::Inside);
+    }
+    fn settings_frame(&self, frame: egui::Frame) -> egui::Frame {
+        frame.fill(SILVER).stroke((2., INK))
+    }
+    fn settings(&self, b: Brush, rect: Rect) {
+        bevel(b.painter, rect, SILVER, false);
+    }
+    fn settings_rail(&self, b: Brush, rect: Rect, _: egui::CornerRadius) {
+        bevel(b.painter, rect, C::from_gray(142), true);
+    }
+    fn settings_page(&self, b: Brush, rect: Rect) {
+        bevel(b.painter, rect, C::from_gray(177), true);
+    }
+    fn menu_visuals(&self, v: &mut egui::Visuals) {
+        settings_visuals(v);
+    }
+    fn menu_name(&self, button: egui::Button<'static>, p: Palette) -> egui::Button<'static> {
+        button.fill(p.panel.gamma_multiply(0.48)).stroke((1., INK))
+    }
+    fn dropdown(&self, b: Brush, rect: Rect, is_light: bool, is_down: bool, is_lit: bool) {
+        bevel(
+            b.painter,
+            rect,
+            if is_light { SILVER } else { IRON },
+            is_down,
+        );
+        if is_lit {
+            b.painter
+                .rect_stroke(rect, 0., (2., GREEN), StrokeKind::Inside);
+        }
+    }
+    fn divider(&self, b: Brush, rect: Rect) {
+        let y = rect.center().y;
+        b.painter.hline(rect.x_range(), y, (1., IRON));
+        b.painter.hline(rect.x_range(), y + 1., (1., C::WHITE));
+    }
+    fn floor(&self, b: Brush, rect: Rect, alpha: u8, is_decorated: bool) {
+        if is_decorated {
+            floor(b.painter, rect, alpha);
+        } else {
+            plain_floor(b.painter, rect, alpha);
+        }
+    }
+    fn outside(&self, b: Brush, rect: Rect, is_right: bool) {
+        outside(b.painter, rect, is_right);
+    }
+    fn gauges(&self, b: Brush, rect: Rect, warnings: usize, errors: usize, lines: usize) {
+        gauges(b.painter, rect, warnings, errors, lines);
+    }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         egui::Frame::popup(style)
             .inner_margin(12)
@@ -544,7 +669,7 @@ fn experience_resets_at_each_hundred() {
     assert_eq!(experience(235), (2, 0.35));
 }
 
-pub fn gauges(p: &Painter, r: Rect, warnings: usize, errors: usize, lines: usize) {
+fn gauges(p: &Painter, r: Rect, warnings: usize, errors: usize, lines: usize) {
     let (level, progress) = experience(lines);
     let k = r.width() / 362.;
     let area = |x: f32, y: f32, w: f32, h: f32| {

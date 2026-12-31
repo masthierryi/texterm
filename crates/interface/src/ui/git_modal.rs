@@ -151,7 +151,7 @@ fn history(ui: &mut Ui, git: &Git, c: &Config, s: &Strings, job: &mut Option<Job
         for (i, commit) in repo.history.iter().enumerate() {
             ui.horizontal_top(|ui| {
                 let size = ui.text_style_height(&egui::TextStyle::Body);
-                if style.terminal_labels() {
+                if style.is_terminal() {
                     ui.monospace(if i == 0 {
                         "o─\n│"
                     } else if i + 1 == repo.history.len() {

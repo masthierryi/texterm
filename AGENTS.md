@@ -57,7 +57,7 @@ Settings files: a changed format raises its `SCHEMA`; `files/schema.rs` makes th
 Formats: ask `Format::of(path)` what a file is, never its extension, and dim what the format does not have. A text of the interface names LaTeX only when it is about LaTeX.
 Windows: the PDF window is a deferred viewport (`src/app/pdf_window.rs`). It draws by itself from `Contents`, without the main window.
 
-The graphical style (`has_shell`) draws what is around the panes in `ui/shell.rs` and `src/app/shell.rs`. Colors: `frame` is behind the panes, `panel` is a tool window, `bg` is the editor, and `soft` is secondary text.
+The graphical styles (not `is_terminal`) draw what is around the panes in `ui/shell.rs` and `src/app/shell.rs`. Colors: `frame` is behind the panes, `panel` is a tool window, `bg` is the editor, and `soft` is secondary text.
 
 Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing"))]`.
 

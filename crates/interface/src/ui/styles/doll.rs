@@ -6,7 +6,7 @@
 //! on the upper half. Everything else is made of circles and of one heart.
 use super::{
     ButtonKind,
-    graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch, contrast, knob_center},
+    graphic::{Bar, Brush, FLOATING, Look, MODERN_LOOK, Skin, Touch, contrast, knob_center},
     materials::{self, Material},
 };
 use crate::{
@@ -32,6 +32,7 @@ static LOOK: Look = Look {
     tool: 38.,
     tab: 44.,
     controls: "own",
+    place: FLOATING,
     ..MODERN_LOOK
 };
 

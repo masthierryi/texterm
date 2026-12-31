@@ -136,7 +136,7 @@ fn window<R>(
     let p = theme::palette(c);
     let style = styles::active(c);
     let mut frame = style.modal_frame(&ctx.global_style(), p);
-    if !style.blocks() {
+    if !style.skin().look().detail.are_frames_whole {
         frame = frame.stroke((1., p.border));
     }
     super::help_modals::modal(Id::new(id))
@@ -148,7 +148,7 @@ fn window<R>(
             );
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing.y =
-                style.row_height(c) * if style.terminal_labels() { 0.2 } else { 0.4 };
+                style.row_height(c) * if style.is_terminal() { 0.2 } else { 0.4 };
             body(ui)
         })
 }
@@ -161,12 +161,9 @@ pub fn modal_head(ui: &mut Ui, c: &Config, title: &str, buttons: impl FnOnce(&mu
     let size = egui::vec2(ui.available_width(), height);
     let band = egui::Rect::from_min_size(ui.next_widget_position(), size).expand(8.);
     let p = theme::palette(c);
-    if style.blocks() {
-        let plank = styles::blocks::wood(ui.ctx(), band, p.is_dark());
-        ui.painter().add(plank);
-    } else if style.code() {
-        ui.painter().rect_filled(band, c.corner_radius, p.frame);
-    }
+    let painter = ui.painter();
+    let brush = styles::graphic::Brush { painter, p };
+    style.skin().modal_head(brush, band, c.corner_radius);
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::right_to_left(egui::Align::Center),
@@ -190,7 +187,7 @@ pub fn nothing_yet(ui: &mut Ui, c: &Config, icon: &str, title: &str, why: &str, 
     let p = theme::palette(c);
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height().min(420.) * 0.22);
-        if !styles::active(c).terminal_labels() {
+        if !styles::active(c).is_terminal() {
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(44.), egui::Sense::hover());
             super::icons::paint(ui.painter(), rect, icon, 36., p.muted);
         }
@@ -207,22 +204,26 @@ pub fn modal_callout(ui: &mut Ui, c: &Config, warning: bool, body: impl FnOnce(&
     let p = theme::palette(c);
     let tint = if warning { p.warning } else { p.accent };
     let style = styles::active(c);
-    // In a window of Blocks with dark ink, the card is light too.
-    let is_light = style.blocks() && ui.visuals().text_color() == styles::blocks::INK;
-    if is_light || style.has_shell() && !warning {
+    // In a window with an ink of its own, the card is of that window and not of the theme.
+    let detail = style.skin().look().detail;
+    let is_own = detail.has_own_ink && ui.visuals().text_color() != p.fg;
+    if is_own || !style.is_terminal() && !warning {
         // A plain card: color is for what asks for attention.
         let (fill, border) = match warning {
             true => (
                 egui::Color32::from_rgb(239, 211, 155),
                 egui::Color32::from_rgb(116, 76, 28),
             ),
-            false if is_light => (ui.visuals().extreme_bg_color, styles::blocks::IRON),
+            false if is_own => (
+                ui.visuals().extreme_bg_color,
+                ui.visuals().widgets.inactive.bg_stroke.color,
+            ),
             false => (p.bg, p.border),
         };
         egui::Frame::new()
             .fill(fill)
             .stroke((1., border))
-            .corner_radius(if style.blocks() { 0 } else { 8 })
+            .corner_radius(detail.card)
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -308,7 +309,7 @@ pub fn tag(
         egui::Sense::hover()
     };
     let text = style.button_label(text);
-    let button = if style.terminal_labels() {
+    let button = if style.is_terminal() {
         egui::Button::new(egui::RichText::new(text).monospace().color(color)).frame(false)
     } else {
         let font = super::fonts::medium(ui.ctx(), c.ui_font_size * 12. / 13.);

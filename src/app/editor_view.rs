@@ -810,7 +810,12 @@ impl Texterm {
                 }
                 self.analyzer
                     .paint(ui, &output, buffer.cursor, &view, palette);
-                if !ui::styles::active(&self.config).blocks() {
+                if ui::styles::active(&self.config)
+                    .skin()
+                    .look()
+                    .place
+                    .are_problems_underlined
+                {
                     ui::problems_panel::paint(
                         ui,
                         &output,

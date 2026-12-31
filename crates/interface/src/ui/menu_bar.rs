@@ -250,13 +250,16 @@ pub fn show(
     let tools = tr("Tools");
     let has = |module| c.has(module);
     let has_tools = has(Module::Git) || has(Module::Ai) || has(Module::Collab) || collab.running();
+    let style = super::styles::active(c);
+    let is_fixed = super::styles::is_menu_fixed(c);
+    let icons = style.skin().look().place.menu_icons;
     let awake = |section: &&[Action]| -> Vec<Action> {
         section
             .iter()
             .copied()
             .filter(|&a| {
                 a.is_awake(c.modules)
-                    && !(a == ToggleMenu && super::styles::active(c).code())
+                    && !(a == ToggleMenu && is_fixed)
                     && !(running && a == DraftRun
                         || a == SetMain && !main.0
                         || a == ClearMain && !main.1)
@@ -274,7 +277,6 @@ pub fn show(
         })
         .filter(|(title, sections)| !sections.is_empty() || *title == tools && has_tools)
         .collect();
-    let blocks = super::styles::active(c).blocks();
     let mut draw_menu = |ui: &mut Ui, sections: &[Vec<Action>]| {
         let chord = |a| {
             if running && a == Compile {
@@ -419,14 +421,9 @@ pub fn show(
                 {
                     chosen = Some(a);
                 }
-                let icon = match (blocks, a) {
-                    (true, Compile) => Some("run"),
-                    (true, TogglePreview) => Some("bolt"),
-                    (true, Sheet(PageView::Single)) => Some("eye"),
-                    (true, Sheet(PageView::Beside)) => Some("book"),
-                    (true, CompileOnSave) => Some("switch"),
-                    _ => icon_of(a),
-                };
+                let name = crate::keybinds::name_of(a);
+                let own = icons.iter().find(|(own, _)| Some(*own) == name);
+                let icon = own.map_or_else(|| icon_of(a), |(_, icon)| Some(*icon));
                 let key = chord(a);
                 let item = ui
                     .add_enabled_ui(a.fits(format), |ui| {
@@ -477,13 +474,9 @@ pub fn show(
                 .iter()
                 .enumerate()
                 .map(|(i, (title, _))| {
-                    let mut button = egui::Button::new(*title);
-                    if blocks {
-                        let palette = crate::theme::palette(c);
-                        button = button
-                            .fill(palette.panel.gamma_multiply(0.48))
-                            .stroke((1., super::styles::blocks::INK));
-                    }
+                    let p = crate::theme::palette(c);
+                    let button = egui::Button::new(title.to_string());
+                    let mut button = style.skin().menu_name(button, p);
                     if current == Some(i) {
                         button = button.fill(ui.visuals().widgets.hovered.weak_bg_fill);
                     }

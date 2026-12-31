@@ -148,7 +148,7 @@ impl Home {
                 let p = theme::palette(c);
                 let style = super::styles::active(c);
                 // The letters of the terminal are wider.
-                let side = if style.terminal_labels() { 276. } else { 256. };
+                let side = if style.is_terminal() { 276. } else { 256. };
                 let side = unit(c, side).min(whole.width() * 0.4);
                 let (mut left, mut right) = whole.split_left_right_at_x(whole.left() + side);
                 let frame = style.pane_frame(c, p).filter(|frame| frame.gap > 0.);
@@ -222,7 +222,7 @@ impl Home {
         let mut go = None;
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.), Sense::hover());
         let mark = head.left_center() + vec2(28., 2.);
-        if styles::active(c).terminal_labels() {
+        if styles::active(c).is_terminal() {
             let font = FontId::monospace(c.ui_font_size);
             let logo = "+----+\n| f_ |\n+----+";
             ui.painter()
@@ -1096,7 +1096,7 @@ fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &st
             true => (p.success, "[ok]"),
             false => (p.warning, "[--]"),
         };
-        if styles::active(c).terminal_labels() {
+        if styles::active(c).is_terminal() {
             ui.label(RichText::new(mark).color(color));
         } else {
             let (dot, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());

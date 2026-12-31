@@ -5,7 +5,7 @@
 //! except the status line and the main action.
 use super::{
     ButtonKind,
-    graphic::{Bar, Brush, Look, MODERN_LOOK, Skin, Touch, contrast},
+    graphic::{Bar, Brush, FLOATING, Look, MODERN_LOOK, Skin, Touch, contrast},
     materials::{self, Material},
 };
 use crate::{theme::Palette, ui::icons::Set};
@@ -26,6 +26,7 @@ static LOOK: Look = Look {
     tool: 36.,
     tab: 34.,
     controls: "own",
+    place: FLOATING,
     ..MODERN_LOOK
 };
 
