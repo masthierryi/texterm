@@ -272,10 +272,15 @@ impl Chat {
 
     /// What arrived, for some seconds, near the corner of the window.
     fn note(&mut self, ctx: &egui::Context, c: &Config, me: &str) {
-        let Some((until, author, text)) = &self.arrived else {
+        let Some((until, author, text)) = &mut self.arrived else {
             return;
         };
-        let left = *until - ctx.input(|i| i.time);
+        let (now, is_focused) = ctx.input(|i| (i.time, i.focused));
+        if !is_focused {
+            // It waits for who is in another window.
+            *until = now + NOTE_TIME;
+        }
+        let left = *until - now;
         if left <= 0. {
             self.arrived = None;
             return;
@@ -293,7 +298,7 @@ impl Chat {
                     .stroke((1.5, color))
                     .show(ui, |ui| {
                         ui.set_max_width(c.ui_font_size * 22.);
-                        ui.label(RichText::new(author).strong().color(color));
+                        ui.label(RichText::new(&*author).strong().color(color));
                         let short: String = text.chars().take(140).collect();
                         ui.add(egui::Label::new(short).wrap().selectable(false));
                     });

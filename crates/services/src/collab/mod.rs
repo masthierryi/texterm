@@ -830,7 +830,9 @@ async fn exchange(
                 server.rotate()?;
                 return socket.reject(transport::AUTH_REVOKED).await;
             }
-            Action::Cursor if !grant.allow_cursor() => "RATE_LIMITED",
+            Action::Cursor if !awareness::is_chat(&frame) && !grant.allow_cursor() => {
+                "RATE_LIMITED"
+            }
             Action::Cursor => {
                 if let Some(frame) = awareness::relay(id, frame) {
                     *visible = true;

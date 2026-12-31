@@ -673,6 +673,13 @@ impl eframe::App for Texterm {
         }
     }
 
+    /// All that runs while the window is minimized.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().visible()) == Some(false) {
+            self.hear_session(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.bring_pdf(&ctx);

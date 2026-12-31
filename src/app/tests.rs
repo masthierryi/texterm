@@ -782,6 +782,36 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
             }
             assert!(!app.session_chat.open && texts.contains("veja a ação"));
             assert_eq!(app.collaboration.unread(), 1);
+            // Minimized, only the logic runs: a call still arrives, and the taskbar tells.
+            app.project = crate::project::Project::open(root_path.clone())?;
+            guest.say("@all, veja a ação");
+            let window = egui::ViewportInfo {
+                minimized: Some(true),
+                ..Default::default()
+            };
+            let hidden = egui::RawInput {
+                viewports: [(egui::ViewportId::ROOT, window)].into_iter().collect(),
+                focused: false,
+                ..Default::default()
+            };
+            let mut is_called = false;
+            let until = Instant::now() + Duration::from_secs(5);
+            while !is_called {
+                assert!(
+                    Instant::now() < until,
+                    "unread {}",
+                    app.collaboration.unread()
+                );
+                guest.poll(&ctx, Some(&mirror_root));
+                let out = ctx.run_logic(&hidden, |ctx| {
+                    eframe::App::logic(&mut app, ctx, &mut eframe::Frame::_new_kittest());
+                });
+                is_called = out.viewport_commands.values().flatten().any(|command| {
+                    matches!(command, egui::ViewportCommand::RequestUserAttention(_))
+                });
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.collaboration.unread(), 2);
             guest.stop();
             continue;
         }
