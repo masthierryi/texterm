@@ -230,7 +230,7 @@ end = [
 ```
 
 `from` is the width of the window where the item starts to fit. In a list inside the list, the first that
-fits is the one that appears. One that `yields` leaves when the room ends. The menu is always there: a style
+fits is the one that appears. One that `yields` measures `from` in what the open menu leaves, and so it is the first to go. The menu is always there: a style
 that forgets it gets it back.
 
 The items: `menu`, `project`, `search`, `search_box`, `project_search`, `compile`, `compile_icon`,

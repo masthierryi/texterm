@@ -5,10 +5,17 @@
 ### Added
 
 - **Styles are packages:** a ZIP of text files and pictures, imported in Settings with a preview, without compiling. [RICING.md](RICING.md) has the format, and `styles/` the ones to download.
+- **Suggestions of others are told by name,** and reviewed one after the other in the comparison itself.
+- **The terminal style** has its symbol, `[∫_]`, search, equation, table and references in the menu bar, and SOURCE / FAST beside the mode.
+- **[Every command](docs/en/commands.md)** in one page: what it does, how to open it and whether it goes online.
 
 ### Changed
 
 - **Only Code and TUI come with the program,** and new people start with Code. Modern, Orchard, Studio, Blocks and Doll are ZIPs. Who used one of them, or its theme, icons or font, keeps the choice, sees Code and is told which file to import; the options come back with it. The styles made from them (`styles/*.toml`) too.
+- **The name of the computer is never used.** Before the first suggestion or session, texterm asks how you want to be called.
+- While the window changes size, the panels follow it. The last drawing is kept only where the layout is slow.
+- The tabs of Code have Source / Fast and the recipes, and no longer the button of the PDF. *Move selection to a new file* is in the right button of the text.
+- An open menu bar hides the search and the recipes only where there is no room for both.
 - The ruler of Studio has no numbers, and the clouds of Doll repeat in two sizes.
 
 ## 0.6.1-beta.1

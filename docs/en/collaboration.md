@@ -163,8 +163,11 @@ stored in the session database.
 ## Suggested changes
 
 Select a stretch and choose **Edit > Suggest a change**. The document does not change: the
-suggestion waits until someone opens **Edit > Suggestions**, sees it as a comparison and accepts it
-or not.
+suggestion waits until someone reviews it. A notice tells who suggested something: **Review
+suggestions** opens the first one as a comparison, with its author and reason, and **Accept**, **Refuse**
+and **Next suggestion** beside. **Edit > Suggestions** lists all of them.
+
+The first time, texterm asks for the name that the others will see.
 
 - **Through Git or a cloud folder**, suggestions are in `suggestions/<name>.toml`, one file for each
   person, so two people never conflict.

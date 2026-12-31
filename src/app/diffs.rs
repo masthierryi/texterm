@@ -344,7 +344,12 @@ impl Texterm {
         let Some(i) = self.diffs.active else {
             return;
         };
+        if self.follow_suggestion(i) {
+            ui.ctx().request_repaint();
+            return;
+        }
         let access = self.git_access();
+        let is_locked = self.is_locked_thread();
         let is_current = match &self.diffs.views[i].source {
             Source::Proposal(base) => self.is_current(base),
             _ => true,
@@ -383,6 +388,9 @@ impl Texterm {
                 } else {
                     None
                 }
+            }
+            Source::Proposal(_) if is_locked => {
+                Some("Only who can write in this file answers its suggestions.")
             }
             Source::Proposal(_) if !is_current => {
                 Some("The text changed. Open the suggestion again from the conversation.")
@@ -458,6 +466,10 @@ impl Texterm {
             (Source::Disk, DiffAction::Apply) => self.join_with_disk(i),
             (Source::Proposal(_), DiffAction::Apply) => self.accept_proposal(i),
             (Source::Proposal(_), DiffAction::Abort) => self.close_diff(i),
+            (Source::Proposal(_), DiffAction::Refuse) => self.refuse_suggestion(),
+            (Source::Proposal(_), DiffAction::Another(forward)) => {
+                self.another_suggestion(forward);
+            }
             (Source::Session, DiffAction::Apply) => {
                 match self.collaboration.apply_session_diff(doc) {
                     Ok(()) => (),

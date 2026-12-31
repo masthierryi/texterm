@@ -507,6 +507,8 @@ impl Runner<'_> {
             .env("GCM_INTERACTIVE", "never")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .stdin(Stdio::null())
+            // Without a name in its settings, Git would sign with the user of the computer.
+            .args(["-c", "user.useConfigOnly=true"])
             .args(args);
         #[cfg(windows)]
         {
@@ -543,7 +545,7 @@ impl Runner<'_> {
                 || error.contains("would be overwritten")
             {
                 &s.git_conflict_error
-            } else if error.contains("identity unknown") || error.contains("auto-detect email") {
+            } else if error.contains("identity unknown") || error.contains("auto-detect") {
                 &s.git_identity_error
             } else if args[0] == "push"
                 && (error.contains("rejected")

@@ -92,14 +92,7 @@ impl Texterm {
         use ui::menu_bar::ToolAction;
         match session {
             Some(ToolAction::CollaborationSettings) => self.collaboration_settings(),
-            Some(ToolAction::Open(dialog)) => {
-                self.collaboration
-                    .name
-                    .clone_from(&self.config.display_name);
-                self.invite_visible = false;
-                self.collaboration.dialog = Some(dialog);
-                self.collaboration.error = None;
-            }
+            Some(ToolAction::Open(dialog)) => self.join_session(dialog),
             Some(ToolAction::Sync) => {
                 self.action(Action::Git, ui.ctx());
                 if let Some(git) = &mut self.git {
@@ -201,12 +194,12 @@ impl Texterm {
         }
     }
 
-    /// One line of words and symbols, as in a terminal: the mode and the file on the left, the state
-    /// and where the cursor is on the right. From the right to the left, what does not
-    /// fit is left out; the mode and the place always fit. Says whether the recipes are
-    /// open.
+    /// One line of words and symbols, as in a terminal: the mode, the two ways of seeing
+    /// the text and the file on the left, the state and where the cursor is on the right.
+    /// What does not fit leaves in the order of `sizes`, from its end. Says whether the
+    /// recipes are open.
     pub(super) fn statusline(&mut self, ui: &mut Ui) -> bool {
-        use ui::widgets::word;
+        use ui::widgets::{word, word_width};
         let c = &self.config;
         let s = &self.strings;
         let p = crate::theme::palette(c);
@@ -214,67 +207,107 @@ impl Texterm {
         let buffer = self.active();
         let is_vim = c.editor_mode == "vim";
         let is_document = buffer.kind == BufferKind::Document;
+        let is_fast = self.is_fast();
         let mode = self.mode_name();
+        let format = self.format();
+        let cell = c.ui_font_size * 0.62;
         let (mut chosen, mut recipe, mut is_open) = (None, None, false);
         let (mut show_problems, mut open_chat) = (false, false);
-        let cell = c.ui_font_size * 0.62;
-        let least = cell * (mode.chars().count() as f32 + 6.);
-        let fits = |ui: &Ui, letters: usize| ui.available_width() >= least + cell * letters as f32;
+
+        let line = message(&s.position, "line", &(buffer.line() + 1).to_string());
+        let position = message(&line, "column", &(buffer.column() + 1).to_string());
+        let warnings = self.issues.iter().filter(|issue| issue.warning).count();
+        let errors = self.issues.len() - warnings;
+        let counts = [(warnings, 'W', p.warning), (errors, 'E', p.error)];
+        let counts =
+            counts.map(|(count, letter, color)| (format!("{letter}{count}"), count, color));
+        let status = self.build_status.as_deref().map(crate::privacy::message);
+        let ways = [("Source", false), ("Fast", true)];
+        let ways = ways.map(|(name, fast)| (tr(name).to_uppercase(), fast));
+        let has_ways = is_document && Action::TogglePreview.fits(format);
+        let is_command = is_vim && self.vim.mode == VimMode::Command;
+        let badge = self.git.as_ref().and_then(|git| git.badge(s));
+        let badge = badge.filter(|_| c.git_mode == config::GitMode::Advanced);
+
+        let wide = |text: &str| word_width(ui, c, text);
+        let when = |is_there: bool, width: f32| if is_there { width } else { 0. };
+        let run = if is_fast {
+            wide("<*>")
+        } else {
+            wide("|>") + wide("^")
+        };
+        let sizes = [
+            when(is_document, run),
+            when(has_ways, ways.iter().map(|(name, _)| wide(name)).sum()),
+            wide(&mode) + cell,
+            wide(&position),
+            when(is_document && !is_fast, wide(">>")),
+            when(
+                is_document,
+                counts
+                    .iter()
+                    .map(|(text, count, _)| when(*count > 0, wide(text)))
+                    .sum(),
+            ),
+            // What it says may be long, and is cut.
+            status
+                .as_deref()
+                .map_or(0., |text| wide(text).min(24. * cell) + 2. * cell),
+            14. * cell,
+            when(is_document && !is_fast, wide("[p]")),
+            badge.as_deref().map_or(0., wide),
+            when(self.collaboration.count().is_some(), 14. * cell),
+        ];
+        let kept = ui::status_bar::fitting(ui.available_width(), &sizes);
+        let [
+            has_run,
+            has_ways,
+            has_mode,
+            has_position,
+            has_draft,
+            has_issues,
+            has_log,
+        ] = std::array::from_fn(|i| i < kept && sizes[i] > 0.);
+        let [has_path, has_pdf, has_badge, has_people] =
+            std::array::from_fn(|i| i + 7 < kept && sizes[i + 7] > 0.);
+
         ui.spacing_mut().item_spacing.x = 0.;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let line = message(&s.position, "line", &(buffer.line() + 1).to_string());
-            let position = message(&line, "column", &(buffer.column() + 1).to_string());
-            word(ui, c, &position, p.fg);
-            if is_document && fits(ui, 40) {
+            if has_position {
+                word(ui, c, &position, p.fg);
+            }
+            if has_run {
                 let is_running = self.build.is_some();
-                let format = self.format();
+                let extras = [has_draft, has_pdf];
+                let keys = &self.bindings;
                 (chosen, recipe, is_open) =
-                    ui::status_bar::actions(ui, s, c, &self.bindings, is_running, format);
-                let (work, name) = match self.is_fast() {
-                    true => ("<~>", tr("Fast Mode")),
-                    false => ("</>", tr("Source")),
-                };
-                let toggle = Action::TogglePreview;
-                if toggle.fits(format)
-                    && ui::status_bar::symbol(ui, c, work, name, p.soft)
-                        .on_hover_text(self.tip(toggle, name))
-                        .clicked()
-                {
-                    chosen = Some(toggle);
-                }
+                    ui::status_bar::actions(ui, s, c, keys, is_running, format, extras);
             }
-            if is_document && !self.issues.is_empty() && fits(ui, 30) {
-                let warnings = self.issues.iter().filter(|issue| issue.warning).count();
-                let errors = self.issues.len() - warnings;
-                for (count, letter, color) in [(warnings, 'W', p.warning), (errors, 'E', p.error)] {
-                    if count == 0 {
-                        continue;
-                    }
-                    let badge = word(ui, c, &format!("{letter}{count}"), color);
-                    show_problems |= badge
-                        .on_hover_ui(|ui| {
-                            for issue in self.issues.iter().take(8) {
-                                let at = format!("{}:{}", issue.line, issue.column);
-                                ui.label(format!(
-                                    "{at} {}",
-                                    crate::i18n::tr_message(&issue.message)
-                                ));
-                            }
-                        })
-                        .clicked();
-                }
+            for (text, _, color) in counts
+                .iter()
+                .filter(|(_, count, _)| has_issues && *count > 0)
+            {
+                show_problems |= word(ui, c, text, *color)
+                    .on_hover_ui(|ui| {
+                        for issue in self.issues.iter().take(8) {
+                            let at = format!("{}:{}", issue.line, issue.column);
+                            ui.label(format!("{at} {}", crate::i18n::tr_message(&issue.message)));
+                        }
+                    })
+                    .clicked();
             }
-            if c.git_mode == config::GitMode::Advanced
-                && let Some(badge) = self.git.as_ref().and_then(|git| git.badge(s))
-                && fits(ui, 24 + badge.chars().count())
-                && word(ui, c, &badge, p.soft)
+            if has_badge
+                && let Some(badge) = &badge
+                && word(ui, c, badge, p.soft)
                     .on_hover_text(&s.git_title)
                     .clicked()
             {
                 chosen = Some(Action::Git);
             }
-            let news = self.collaboration.unread() + self.session_chat.unread_news;
-            open_chat = ui::status_bar::collaborators(ui, self.collaboration.count(), news, c);
+            if has_people {
+                let news = self.collaboration.unread() + self.session_chat.unread_news;
+                open_chat = ui::status_bar::collaborators(ui, self.collaboration.count(), news, c);
+            }
             if is_vim && let Some(command) = self.vim.pending_command() {
                 let color = c.vim_showcmd_color.map_or(p.soft, |[r, g, b, a]| {
                     egui::Color32::from_rgba_unmultiplied(r, g, b, a)
@@ -284,10 +317,10 @@ impl Texterm {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // What is on the left has the room that the right left, and is cut in it.
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                if style.mode_block(ui, c, &mode).clicked() {
+                if has_mode && style.mode_block(ui, c, &mode).clicked() {
                     chosen = Some(Action::SetVim(!is_vim));
                 }
-                if is_vim && self.vim.mode == VimMode::Command {
+                if is_command {
                     let prompt = if self.vim.searching {
                         &s.search_prompt
                     } else {
@@ -297,6 +330,20 @@ impl Texterm {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;
                 }
+                for (name, fast) in ways.iter().filter(|_| has_ways) {
+                    let is_on = *fast == is_fast;
+                    let back = ui.painter().add(egui::Shape::Noop);
+                    let button = word(ui, c, name, if is_on { p.accent } else { p.soft });
+                    if is_on {
+                        let fill = p.accent.gamma_multiply(0.14);
+                        let shape = egui::Shape::rect_filled(button.rect, 0., fill);
+                        ui.painter().set(back, shape);
+                    }
+                    let tip = self.tip(Action::TogglePreview, name);
+                    if button.on_hover_text(tip).clicked() && !is_on {
+                        chosen = Some(Action::TogglePreview);
+                    }
+                }
                 if self.active > 0
                     && !c.enable_editor_tabs
                     && word(ui, c, tr("back"), p.accent)
@@ -305,21 +352,93 @@ impl Texterm {
                 {
                     chosen = Some(Action::BackToTex);
                 }
-                ui.add_space(cell);
-                let mut file = self.file_trail().join("/");
-                if buffer.dirty {
-                    file += " [+]";
+                if has_path {
+                    ui.add_space(cell);
+                    let mut file = self.file_trail().join("/");
+                    if buffer.dirty {
+                        file += " [+]";
+                    }
+                    let file = RichText::new(file).monospace().color(p.fg);
+                    let label = egui::Label::new(file).truncate().selectable(false);
+                    let room = ui.available_width() - sizes[6];
+                    let size = vec2(room.max(0.), ui.available_height());
+                    let line = Layout::left_to_right(Align::Center);
+                    ui.allocate_ui_with_layout(size, line, |ui| ui.add(label));
                 }
-                let file = RichText::new(file).monospace().color(p.fg);
-                ui.add(egui::Label::new(file).truncate().selectable(false));
-                if let Some(status) = &self.build_status {
+                if has_log && let Some(status) = &status {
                     ui.add_space(2. * cell);
-                    ui::status_bar::build_label(ui, &crate::privacy::message(status));
+                    ui::status_bar::build_label(ui, status);
                 }
             });
         });
         self.bar_clicks(ui.ctx(), chosen, recipe, show_problems, open_chat);
         is_open
+    }
+
+    /// The menu of the terminal: the symbol of the program, the names and, in the middle,
+    /// what the graphical styles have in the bar of icons.
+    pub(super) fn terminal_menu(&mut self, ui: &mut Ui) {
+        const LOGO: &str = "[∫_]";
+        let c = self.config.clone();
+        let p = crate::theme::palette(&c);
+        let bar = ui.max_rect();
+        let end = bar.right() - ui::window_controls::room(&c, "right");
+        let menus = ui::menu_bar::width(ui, &self.strings);
+        let logo = ui::widgets::word_width(ui, &c, LOGO);
+        let has_logo = menus + logo <= end - bar.left();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            if has_logo {
+                let button = ui::status_bar::symbol(ui, &c, LOGO, tr("Main menu"), p.accent);
+                if button.on_hover_text(tr("Main menu")).clicked() {
+                    ui::menu_bar::open_first(ui.ctx());
+                }
+            }
+            self.menu(ui);
+        });
+        let left = bar.left() + menus + if has_logo { logo } else { 0. } + c.ui_font_size;
+        let format = self.format();
+        let is_document = self.active().kind == BufferKind::Document;
+        let tools = [
+            ("[/]", "Search", Action::Quick),
+            ("[=]", "Equation", Action::Tool(keymap::Tool::Equation)),
+            ("[#]", "Table", Action::Tool(keymap::Tool::Table)),
+            ("[@]", "References", Action::Tool(keymap::Tool::References)),
+        ];
+        let is_there =
+            |action: Action| action == Action::Quick || is_document && action.is_awake(c.modules);
+        let tools = tools.into_iter().filter(|(.., action)| is_there(*action));
+        let short = tools
+            .clone()
+            .map(|(mark, name, action)| (mark.to_owned(), name, action));
+        let long = tools.map(|(mark, name, action)| {
+            (format!("{mark} {}", tr(name).to_lowercase()), name, action)
+        });
+        // With the names, only with the symbols, or nothing.
+        for tools in [long.collect::<Vec<_>>(), short.collect()] {
+            let widths = tools
+                .iter()
+                .map(|(text, ..)| ui::widgets::word_width(ui, &c, text));
+            let width: f32 = widths.sum();
+            if width > end - left {
+                continue;
+            }
+            let x = (bar.center().x - width / 2.).clamp(left, end - width);
+            let place = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
+            let line = Layout::left_to_right(Align::Center);
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(line));
+            ui.spacing_mut().item_spacing.x = 0.;
+            for (text, name, action) in tools {
+                let button = ui.add_enabled_ui(action.fits(format), |ui| {
+                    ui::status_bar::symbol(ui, &c, &text, tr(name), p.soft)
+                });
+                let button = button.inner.on_disabled_hover_text(action.misfit(format));
+                if button.on_hover_text(self.tip(action, name)).clicked() {
+                    self.toolbar_action(action, ui.ctx());
+                }
+            }
+            return;
+        }
     }
 
     /// What the buttons of the bar below do, the same in every style.

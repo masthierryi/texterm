@@ -58,8 +58,9 @@ Na tela, no registro do compilador, nas mensagens de erro e no que uma sessão e
 pessoal vira `~`, e chaves, senhas, convites e endereços de rede viram `[REDACTED]`. **Configurações >
 Geral > Privacidade** (`hide_user`) volta a mostrar o seu nome de usuário; o botão do registro é a mesma
 chave. Um campo com um caminho o mostra inteiro enquanto você o edita, e **Copiar caminho** copia o
-verdadeiro. Uma sugestão de mudança é assinada com o nome da sua conta só enquanto **Nome exibido**
-está vazio.
+verdadeiro. Uma sugestão de mudança e uma sessão mostram o **Nome exibido** das configurações, nunca o
+da sua conta: enquanto não há um, o texterm pergunta. Um commit sem nome no Git para com uma explicação, em
+vez de usar o do computador.
 
 No Windows, as primeiras compilações da 0.1.0 guardavam as configurações em `%USERPROFILE%\.config\texterm`. Nada
 mais lê essa pasta, e ela pode ser apagada.

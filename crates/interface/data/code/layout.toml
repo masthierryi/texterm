@@ -14,7 +14,7 @@ chat_width = 340
 pdf_share = 0.5
 
 # Each slot shows the first of its items that fits: `from` is the width of the window that it
-# needs, `width` the most it takes, and `yields` makes it leave while the menu is in sight.
+# needs, `width` the most it takes, and with `yields` the open menu does not count as room.
 [bar]
 start = [{ item = "menu", width = 416 }]
 center = [{ item = "project_search", width = 600 }]

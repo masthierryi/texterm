@@ -276,9 +276,7 @@ impl Texterm {
                     egui::Panel::top("menu")
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
-                        .show(ui, |ui| {
-                            self.menu(ui);
-                        });
+                        .show(ui, |ui| self.terminal_menu(ui));
                 }
                 // The status line of the TUI stays below the text, beside the columns.
                 let is_command = self.vim.mode == VimMode::Command;

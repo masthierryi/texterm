@@ -42,8 +42,14 @@ impl Entry {
         found.map_or("", |(_, value)| value)
     }
 
-    /// `Souza, Costa (2024). Marés`: one line to recognize the entry.
+    /// `Souza, Costa (2024) Marés`: one line to recognize the entry.
     pub fn summary(&self) -> String {
+        let [who, title] = self.who_and_title();
+        format!("{who} {title}").trim().to_owned()
+    }
+
+    /// The two halves of `summary`: who and when, and the title.
+    pub fn who_and_title(&self) -> [String; 2] {
         let people = [self.field("author"), self.field("editor")];
         let people = people.into_iter().find(|p| !p.is_empty()).unwrap_or("");
         let names: Vec<_> = people.split(" and ").map(last_name).collect();
@@ -52,12 +58,12 @@ impl Entry {
             some => some.join(", "),
         };
         let year = self.year();
-        let title = plain(self.field("title"));
-        [names, format!("({year})"), title]
-            .into_iter()
-            .filter(|part| !part.is_empty() && part != "()")
-            .collect::<Vec<_>>()
-            .join(" ")
+        let year = match year {
+            "" => String::new(),
+            year => format!("({year})"),
+        };
+        let who = format!("{names} {year}").trim().to_owned();
+        [who, plain(self.field("title"))]
     }
 
     pub fn year(&self) -> &str {

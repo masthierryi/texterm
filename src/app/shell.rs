@@ -295,10 +295,17 @@ impl Texterm {
         let bar = ui.max_rect();
         let c = self.config.clone();
         let place = &ui::styles::active(&c).skin().look().place;
-        let width = bar.width() * 13. / c.ui_font_size;
+        let scale = 13. / c.ui_font_size;
+        let width = bar.width() * scale;
+        // What yields has to fit beside the names of the menus.
+        let beside = match show_menu {
+            true => width - ui::menu_bar::width(ui, &self.strings) * scale,
+            false => width,
+        };
         let fitting = |slots: Slots| -> Vec<Item> {
             let fits = |item: &&Item| {
-                (width > item.from || item.from == 0.) && !(item.yields && show_menu)
+                let width = if item.yields { beside } else { width };
+                width > item.from || item.from == 0.
             };
             let chosen = slots.iter().filter_map(|slot| slot.iter().find(fits));
             chosen.copied().collect()
@@ -380,7 +387,7 @@ impl Texterm {
                     open(ui, "draft", Action::DraftRun, false);
                 });
             }
-            Piece::Modes => self.mode_switch(ui, asked),
+            Piece::Modes => self.mode_switch(ui, unit(c, 32.), asked),
             Piece::FastIcon => {
                 let action = Action::TogglePreview;
                 ui.add_enabled_ui(action.fits(self.format()), |ui| {
@@ -526,7 +533,7 @@ impl Texterm {
     }
 
     /// The code or Fast Mode.
-    fn mode_switch(&self, ui: &mut Ui, asked: &mut Asked) {
+    fn mode_switch(&self, ui: &mut Ui, height: f32, asked: &mut Asked) {
         let c = &self.config;
         if !c.has(Module::Fast) {
             return;
@@ -542,7 +549,7 @@ impl Texterm {
         let is_possible = action.fits(self.format());
         let picked = ui.add_enabled_ui(is_possible, |ui| {
             let now = usize::from(self.is_fast());
-            shell::segmented(ui, c, "modes", &modes, now, unit(c, 32.))
+            shell::segmented(ui, c, "modes", &modes, now, height)
         });
         if !is_possible {
             let why = action.misfit(self.format());
@@ -556,7 +563,8 @@ impl Texterm {
     fn project_name(&self, ui: &mut Ui) -> Option<Action> {
         let c = &self.config;
         let s = &self.strings;
-        if c.show_project_tree && self.sees(Panel::Tree) {
+        let is_in_tree = c.show_project_tree && self.sees(Panel::Tree);
+        if is_in_tree || ui.available_width() < unit(c, 90.) {
             return None;
         }
         let root = self.project.project_root.as_deref();

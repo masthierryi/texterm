@@ -312,8 +312,8 @@ impl Action {
             Self::DrawOutside => "Edit drawing in another program",
             Self::Suggest => "Suggest a change...",
             Self::Suggestions => "Suggestions...",
-            Self::ImportDocument => "Import document...",
-            Self::ExportDocument => "Export document...",
+            Self::ImportDocument => "Import (Word, LibreOffice, HTML, EPUB and others)...",
+            Self::ExportDocument => "Export (Word, LibreOffice, HTML, EPUB and others)...",
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
@@ -1542,4 +1542,21 @@ fn color_tabstops_survive_adjacent_text() {
         assert_eq!(b.rope().to_string(), expected);
         assert_eq!(b.rope().slice(b.selected()), "red");
     }
+}
+
+/// `docs/en/commands.md` has a line for each command, and the Portuguese page the same lines.
+#[test]
+fn every_command_is_documented() {
+    let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs");
+    let page = |name: &str| std::fs::read_to_string(format!("{docs}/{name}/commands.md")).unwrap();
+    let (english, portuguese) = (page("en"), page("pt"));
+    let strings = Strings::default();
+    let missing: Vec<_> = COMMANDS
+        .iter()
+        .map(|action| action.label(&strings))
+        .filter(|label| !english.contains(&format!("\n| **{label}** |")))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    let lines = |page: &str| page.lines().filter(|line| line.starts_with("| **")).count();
+    assert_eq!(lines(&english), lines(&portuguese));
 }

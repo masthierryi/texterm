@@ -103,7 +103,8 @@ Styles for ricers, more than thirty color themes, Vim or standard keys, panels o
 - **AI, only if you want it**: off by default, with a local model or your own key. It never writes in the document by itself (No O-auth yet).
 - **Word, LibreOffice and HTML**, in and out, with Pandoc.
 
-The whole list, with the limits of each part, is in [Features](docs/en/features.md).
+The whole list, with the limits of each part, is in [Features](docs/en/features.md), and
+[every command](docs/en/commands.md) says how to open it and whether it goes online.
 
 ## Private from the start
 

@@ -203,10 +203,13 @@ pub(super) enum EditorMenu {
     Replace(Range<usize>, String),
     Learn(String),
     ShowInPdf(usize),
+    Extract,
     Cut,
     Paste,
     All,
 }
+
+const EXTRACT: &str = "Move selection to a new file...";
 
 /// The menu of the right button. Gives back what was chosen.
 pub(super) fn editor_menu(
@@ -231,6 +234,7 @@ pub(super) fn editor_menu(
             &strings.tree_paste,
             "Show in the PDF",
             "Add to dictionary",
+            EXTRACT,
         ];
         let words = spelling
             .clicked
@@ -275,6 +279,12 @@ pub(super) fn editor_menu(
         }
         if row(ui, "Select all", "Ctrl+A", None).clicked() {
             chosen = Some(EditorMenu::All);
+        }
+        if !buffer.selected().is_empty()
+            && Action::Extract.fits(buffer.format())
+            && item(ui, EXTRACT).clicked()
+        {
+            chosen = Some(EditorMenu::Extract);
         }
         if has_pdf && item(ui, "Show in the PDF").clicked() {
             chosen = Some(EditorMenu::ShowInPdf(buffer.cursor));
@@ -333,6 +343,7 @@ impl Texterm {
                     self.report(&self.strings.save_error.clone(), &error.to_string());
                 }
             }
+            EditorMenu::Extract => self.action(Action::Extract, ctx),
             EditorMenu::Cut => {
                 let buffer = &mut self.buffers[self.active];
                 let range = buffer.selected();

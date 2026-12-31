@@ -224,7 +224,7 @@ impl Home {
         let mark = head.left_center() + vec2(28., 2.);
         if styles::active(c).is_terminal() {
             let font = FontId::monospace(c.ui_font_size);
-            let logo = "+----+\n| f_ |\n+----+";
+            let logo = "[∫_]";
             ui.painter()
                 .text(mark, Align2::CENTER_CENTER, logo, font, p.accent);
         } else {

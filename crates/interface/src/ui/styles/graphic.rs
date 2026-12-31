@@ -142,7 +142,7 @@ pub struct Item {
     pub from: f32,
     /// The widest it may be, and 0 for any.
     pub width: f32,
-    /// It leaves while the menu is in sight.
+    /// With the menu in sight, `from` counts what the menu leaves.
     pub yields: bool,
     /// Instead of the usual icon.
     pub icon: &'static str,

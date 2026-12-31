@@ -71,7 +71,6 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Git => "branch",
         Ai => "ai",
         Palette | Quick => "search",
-        Extract => "new_file",
         Suggest => "chat",
         Suggestions => "list",
         ImportDocument => "download",
@@ -198,7 +197,7 @@ pub fn show(
             &s.edit_menu,
             &[
                 &[Undo, Redo],
-                &[SmartIndent, Extract],
+                &[SmartIndent],
                 &[Suggest, Suggestions],
                 &[Bold, Italic, TextColor],
                 &[SpellCheck, GrammarCheck],
@@ -707,8 +706,16 @@ fn view_stays_open_across_mode_changes() {
                 );
                 result = (open, chosen);
                 ui.horizontal(|ui| {
-                    if let Some(a) =
-                        super::status_bar::actions(ui, &s, c, &keys, false, Format::Latex).0
+                    if let Some(a) = super::status_bar::actions(
+                        ui,
+                        &s,
+                        c,
+                        &keys,
+                        false,
+                        Format::Latex,
+                        [true; 2],
+                    )
+                    .0
                     {
                         result.1 = Some(a);
                     }

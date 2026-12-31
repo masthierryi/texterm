@@ -110,12 +110,8 @@ impl Texterm {
         self.completion = None;
         self.tabstops = None;
         self.buffers[self.active].replace(start..old.len() - end, &text);
-        if let (Some(done), Some(root)) = (self.reviewing.take(), &self.project.project_root)
-            && let Err(error) = crate::suggestions::remove(root, &done)
-        {
-            self.notices = Some(error.to_string());
-        }
         self.focus_editor = true;
         self.reveal_cursor = true;
+        self.finish_suggestion();
     }
 }

@@ -72,8 +72,13 @@ impl Texterm {
         if let Some(action) = asked.action {
             self.toolbar_action(action, ui.ctx());
         }
+        if let Some(way) = asked.way {
+            self.build_as(ui.ctx(), way);
+        }
     }
 
+    /// From the right: the recipes, the whole build, the draft, compiling on save and, at
+    /// the left of them, the code or Fast Mode.
     pub(super) fn file_actions(&self, ui: &mut Ui, asked: &mut Asked) {
         let c = &self.config;
         if self.active().kind != BufferKind::Document {
@@ -81,11 +86,16 @@ impl Texterm {
         }
         let is_running = self.build.is_some();
         let run = if is_running { "stop" } else { "play" };
+        if self.shows_compile() && self.format().compiles() && !is_running {
+            let arrow = shell::title_button(ui, c, "down", &self.strings.run_recipe, false);
+            let format = self.format();
+            let menu = ui::status_bar::recipe_menu(&arrow, &self.strings, c, false, format);
+            asked.action = asked.action.or(menu.0);
+            asked.way = menu.1;
+        }
         for (icon, action, is_on) in [
             (run, Action::Compile, is_running),
-            ("eye", Action::TogglePreview, self.is_fast()),
             ("draft", Action::DraftRun, false),
-            ("split", Action::TogglePdf, self.show_pdf),
             ("bolt", Action::CompileOnSave, c.auto_compile_on_save),
         ] {
             let compiles = [Action::Compile, Action::DraftRun, Action::CompileOnSave];
@@ -101,6 +111,15 @@ impl Texterm {
             };
             if shell::title_button(ui, c, icon, &tip, is_on).clicked() {
                 asked.action = Some(action);
+            }
+        }
+        // The names take room, and an open file needs some for its tab.
+        if ui.available_width() > unit(c, 300.) {
+            self.mode_switch(ui, unit(c, 22.), asked);
+        } else if Action::TogglePreview.fits(self.format()) && c.has(Module::Fast) {
+            let tip = self.tip(Action::TogglePreview, "Fast");
+            if shell::title_button(ui, c, "eye", &tip, self.is_fast()).clicked() {
+                asked.action = Some(Action::TogglePreview);
             }
         }
     }

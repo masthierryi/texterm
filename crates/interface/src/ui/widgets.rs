@@ -329,6 +329,15 @@ pub fn slider<T: egui::emath::Numeric>(
     response
 }
 
+/// How much `word` takes in a line.
+pub fn word_width(ui: &Ui, c: &crate::config::Config, text: &str) -> f32 {
+    let font = egui::FontId::monospace(c.ui_font_size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE);
+    galley.size().x + c.ui_font_size * 0.8
+}
+
 /// A word that can be clicked, which is how the terminal writes a button in a line.
 pub fn word(ui: &mut Ui, c: &crate::config::Config, text: &str, color: egui::Color32) -> Response {
     let font = egui::FontId::monospace(c.ui_font_size);

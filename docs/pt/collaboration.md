@@ -159,7 +159,11 @@ estiver ativa. Convites e chat não são armazenados no banco da sessão.
 ## Sugestões de mudança
 
 Selecione um trecho e escolha **Editar > Sugerir uma mudança**. O documento não muda: a sugestão
-espera até que alguém abra **Editar > Sugestões**, veja a comparação e aceite ou não.
+espera até que alguém a revise. Um aviso diz quem sugeriu algo: **Revisar sugestões** abre a primeira
+como uma comparação, com o autor e o motivo, e **Aceitar**, **Recusar** e **Próxima sugestão** ao lado.
+**Editar > Sugestões** lista todas.
+
+Na primeira vez, o texterm pergunta o nome que os outros verão.
 
 - **Pelo Git ou por uma pasta na nuvem**, elas ficam em `suggestions/<nome>.toml`, um arquivo por
   pessoa, e duas pessoas nunca entram em conflito.

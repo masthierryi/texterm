@@ -512,27 +512,28 @@ impl Tree {
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                use super::widgets::word;
+                use super::status_bar::symbol;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
                     for (op, name, label) in [
-                        (Operation::File, "+file", &s.new_file),
-                        (Operation::Folder, "+folder", &s.new_folder),
+                        (Operation::File, "[+]", &s.new_file),
+                        (Operation::Folder, "[/]", &s.new_folder),
                     ] {
                         let enabled = !(self.offline || self.hosting && op == Operation::Folder);
                         let button = ui
-                            .add_enabled_ui(enabled, |ui| word(ui, c, tr(name), colors.soft))
+                            .add_enabled_ui(enabled, |ui| symbol(ui, c, name, label, colors.soft))
                             .inner;
                         if button.on_hover_text(label).clicked() {
                             self.begin(op, root, String::new());
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = word(ui, c, tr("filter"), colors.soft)
-                            .on_hover_text(tr("Project tree filters"));
+                        let name = tr("Project tree filters");
+                        let button = symbol(ui, c, "[~]", name, colors.soft).on_hover_text(name);
                         self.filters(&button, c);
-                        let reveal = word(ui, c, tr("reveal"), colors.soft);
-                        if reveal.on_hover_text(&s.reveal_file).clicked() {
+                        let name = &s.reveal_file;
+                        let reveal = symbol(ui, c, "[>]", name, colors.soft);
+                        if reveal.on_hover_text(name).clicked() {
                             *request = Some(Request::Reveal(self.reveal_target(p, root)));
                         }
                     });

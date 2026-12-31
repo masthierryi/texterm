@@ -42,6 +42,19 @@ pub enum Action {
     Apply,
     Abort,
     Restore(Option<usize>),
+    /// Takes the suggestion of someone out of the list, without writing it.
+    Refuse,
+    /// The suggestion after this one, or before.
+    Another(bool),
+}
+
+/// Who suggested what a comparison shows, and which of the waiting ones it is.
+pub struct About {
+    pub author: String,
+    pub date: String,
+    pub reason: String,
+    /// From 1, and how many there are.
+    pub place: (usize, usize),
 }
 
 struct BinaryPreview {
@@ -93,6 +106,8 @@ pub struct DiffView {
     previews: Option<[BinaryPreview; 2]>,
     pub disk: Vec<DiskRevision>,
     pub stale: bool,
+    /// Only in the suggestion of a person.
+    pub about: Option<About>,
 }
 
 #[derive(Default)]
@@ -129,6 +144,7 @@ impl Tabs {
             previews: None,
             disk,
             stale: false,
+            about: None,
         });
         self.active = Some(self.views.len() - 1);
         // It is opened to see what changed, and not the top of the file.
@@ -344,8 +360,14 @@ impl DiffView {
                 {
                     action = Some(Action::Apply);
                 }
-                if is_proposal && widgets::tool_text(ui, c, "Discard").clicked() {
-                    action = Some(Action::Abort);
+                if is_proposal {
+                    let (label, answer) = match self.about {
+                        Some(_) => ("Refuse", Action::Refuse),
+                        None => ("Discard", Action::Abort),
+                    };
+                    if widgets::tool_text(ui, c, label).clicked() {
+                        action = Some(answer);
+                    }
                 }
                 if matches!(self.source, Source::Git(_))
                     && ui
@@ -359,6 +381,27 @@ impl DiffView {
                 }
             }
         });
+        if let Some(about) = &self.about {
+            let (at, count) = about.place;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                ui.strong(&about.author);
+                ui.weak(&about.date);
+                if count > 1 {
+                    ui.weak(format!("{at}/{count}"));
+                    for (label, forward) in
+                        [("Previous suggestion", false), ("Next suggestion", true)]
+                    {
+                        if widgets::tool_text(ui, c, label).clicked() {
+                            action = Some(Action::Another(forward));
+                        }
+                    }
+                }
+            });
+            if !about.reason.is_empty() {
+                ui.add(egui::Label::new(&about.reason).wrap());
+            }
+        }
         if let Some(msg) = doc.error.or(blocked.filter(|_| !self.stale)).or(doc.notice) {
             ui.colored_label(p.warning, tr(msg));
         }
