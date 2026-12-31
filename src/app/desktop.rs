@@ -1,5 +1,7 @@
-//! Restore the native window and the local workspace. Explicit paths and crash recovery
-//! take precedence over the last folder. Only named, readable tabs are reopened.
+//! Opens the program as it was closed: the native window and the local workspace.
+//!
+//! The idea: explicit paths and crash recovery take precedence over the last folder, and only
+//! named, readable tabs are reopened.
 use super::*;
 use crate::workspace::{Document, View, Window};
 use std::time::{Duration, Instant};
