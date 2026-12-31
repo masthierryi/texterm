@@ -1,9 +1,11 @@
-//! Ctrl+P: a single search for files, commands, settings, sections and labels.
+//! Ctrl+P: a single search for files, commands, settings, sections, labels and the text of
+//! the files.
 //!
-//! `open` gathers everything in a list of `Entry`; the sections and labels arrive later,
-//! from a thread that reads the project. Each key makes the order again (`search`), and
+//! `open` gathers everything in a list of `Entry`; the sections, the labels and the texts
+//! arrive later, from a thread that reads the project. Each key makes the order again (`search`), and
 //! `show` gives back what the person chose (`Goal`), which the program executes. The
-//! first typed sign filters: `>` commands, `#` sections, `@` labels, `:` a line. Case and
+//! first typed sign filters: `>` commands, `#` sections, `@` labels, `%` text, `:` a line.
+//! The lines of the files come after everything that has a name. Case and
 //! accents count in what the person wrote (`matching.rs`), never in commands and settings.
 use super::matching::{self, Exact};
 use crate::{
@@ -27,6 +29,10 @@ use std::{
 
 /// The most lines drawn. Typing one more letter is better than scrolling beyond them.
 const SHOWN: usize = 60;
+/// The most lines of text that a search brings.
+const MOST_LINES: usize = 40;
+/// Files longer than this are data, not text that somebody wrote.
+const LARGEST: u64 = 4 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Goal {
@@ -42,7 +48,7 @@ pub enum Goal {
 }
 
 struct Entry {
-    /// `>`, `#` or `@`; the files do not have one.
+    /// `>`, `#`, `@` or `%`; the files do not have one.
     filter: Option<char>,
     text: String,
     /// What the search compares.
@@ -91,10 +97,20 @@ impl Entry {
     }
 }
 
+/// A file whose lines are searched.
+struct Text {
+    path: Option<PathBuf>,
+    name: String,
+    text: String,
+    /// The same lines, as the search compares them.
+    folded: String,
+}
+
 pub struct Finder {
     query: String,
     entries: Vec<Entry>,
-    places: Option<Receiver<Vec<Entry>>>,
+    texts: Vec<Text>,
+    places: Option<Receiver<(Vec<Entry>, Vec<Text>)>>,
     /// The indices of the entries that match, the best first, and whether only the
     /// initials do.
     matches: Vec<(usize, bool)>,
@@ -161,40 +177,55 @@ impl Finder {
             .map(|(_, b)| (b.path.clone(), b.rope().clone()))
             .collect();
         let closed: Vec<_> = files
-            .filter(|path| crate::project::compiles(path))
+            .filter(|path| {
+                let is_note = path.extension().is_some_and(|e| e == "txt");
+                is_note || Format::by_name(path) != Format::Plain
+            })
             .filter(|path| !open.iter().any(|(p, _)| p.as_ref() == Some(path)))
             .cloned()
             .collect();
+        let exact = Exact::of(config);
         let places = background(ctx, move || {
             let open = open
                 .into_iter()
                 .map(|(path, rope)| (path, rope.to_string()));
             let closed = closed.into_iter().filter_map(|path| {
-                let text = std::fs::read_to_string(&path).ok()?;
+                let size = std::fs::metadata(&path).ok()?.len();
+                let text = (size <= LARGEST).then(|| std::fs::read_to_string(&path))?;
+                let text = text.ok()?;
                 Some((Some(path), text))
             });
-            let mut places = Vec::new();
+            let (mut places, mut texts) = (Vec::new(), Vec::new());
             for (path, text) in open.chain(closed) {
                 let format = path.as_deref().map_or_else(Format::untitled, Format::of);
-                for (line, kind, title) in landmarks(format, &text) {
+                let file = path.as_deref().map(&name).unwrap_or_default();
+                let has_places = path.as_deref().is_none_or(crate::project::compiles);
+                let found = has_places.then(|| landmarks(format, &text));
+                for (line, kind, title) in found.into_iter().flatten() {
                     let filter = match kind {
                         Landmark::Section => '#',
                         Landmark::Label => '@',
                     };
-                    let file = path.as_deref().map(&name).unwrap_or_default();
                     let detail = format!("{file}:{}", line + 1);
                     let goal = Goal::Line(path.clone(), line);
                     places.push(Entry::new(Some(filter), title, detail, goal));
                 }
+                texts.push(Text {
+                    path,
+                    name: file,
+                    folded: exact.fold(&text),
+                    text,
+                });
             }
-            places
+            (places, texts)
         });
         let mut finder = Self {
             query: String::new(),
             entries,
+            texts: vec![],
             places: Some(places),
             matches: vec![],
-            exact: Exact::of(config),
+            exact,
             selected: 0,
             current: buffers[active].path.clone(),
         };
@@ -209,7 +240,9 @@ impl Finder {
     }
 
     fn search(&mut self) {
-        self.entries.retain(|entry| entry.filter != Some(':'));
+        // What the last search made goes away with it.
+        self.entries
+            .retain(|entry| !matches!(entry.filter, Some(':' | '%')));
         let query = self.query.trim_start();
         if let Some(number) = query.strip_prefix(':') {
             self.matches.clear();
@@ -223,8 +256,8 @@ impl Finder {
             }
             return;
         }
-        let filter = query.chars().next().filter(|c| ">#@".contains(*c));
-        let query = query.trim_start_matches(['>', '#', '@']);
+        let filter = query.chars().next().filter(|c| ">#@%".contains(*c));
+        let query = query.trim_start_matches(['>', '#', '@', '%']);
         let (own, others) = (Exact::NOTHING.fold(query), self.exact.fold(query));
         for entry in &mut self.entries {
             if entry.folded.is_empty() {
@@ -249,6 +282,57 @@ impl Finder {
         let found = found.into_iter();
         self.matches = found.map(|(similar, _, index)| (index, similar)).collect();
         self.selected = 0;
+        // One or two letters are in every line.
+        let is_long = query.trim().chars().count() > 2;
+        if filter == Some('%') || filter.is_none() && is_long {
+            let query = query.trim().to_owned();
+            self.search_lines(&query);
+        }
+    }
+
+    /// The lines of the files with the whole query, which a section or a label above does not
+    /// show yet.
+    fn search_lines(&mut self, query: &str) {
+        let wanted = self.exact.fold(query);
+        if wanted.is_empty() {
+            return;
+        }
+        let mut found = Vec::new();
+        for own in &mut self.texts {
+            if own.folded.is_empty() {
+                own.folded = self.exact.fold(&own.text);
+            }
+            let lines = own.folded.lines().zip(own.text.lines()).enumerate();
+            for (line, (folded, text)) in lines {
+                let Some(at) = folded.find(&wanted) else {
+                    continue;
+                };
+                let goal = Goal::Line(own.path.clone(), line);
+                let mut shown = self.matches.iter();
+                if shown.any(|(index, _)| self.entries[*index].goal == goal) {
+                    continue;
+                }
+                // A paragraph may be a single long line: the piece around the word shows.
+                let before = folded[..at].chars().count().saturating_sub(24);
+                let start = if before > 0 { "…" } else { "" };
+                let piece: String = text.chars().skip(before).take(120).collect();
+                let detail = format!("{}:{}", own.name, line + 1);
+                let text = format!("{start}{}", piece.trim());
+                found.push(Entry::new(Some('%'), text, detail, goal));
+                if found.len() == MOST_LINES {
+                    break;
+                }
+            }
+            if found.len() == MOST_LINES {
+                break;
+            }
+        }
+        let first = self.entries.len();
+        // Before what matches only by its initials.
+        let place = self.matches.partition_point(|(_, is_similar)| !is_similar);
+        let lines = (first..first + found.len()).map(|index| (index, false));
+        self.matches.splice(place..place, lines);
+        self.entries.append(&mut found);
     }
 
     /// `Some(None)` closes without going anywhere.
@@ -259,9 +343,10 @@ impl Finder {
         s: &Strings,
         has_folder: bool,
     ) -> Option<Option<Goal>> {
-        if let Some(places) = self.places.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((places, texts)) = self.places.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.places = None;
             self.entries.extend(places);
+            self.texts = texts;
             self.search();
         }
         let shown = self.matches.len().min(SHOWN);
@@ -394,6 +479,7 @@ impl Finder {
                     if matching::toggles(ui, c) {
                         self.exact = Exact::of(c);
                         self.entries.iter_mut().for_each(|e| e.folded.clear());
+                        self.texts.iter_mut().for_each(|t| t.folded.clear());
                         self.search();
                     }
                     if !has_folder && super::widgets::tool_text(ui, c, &s.folder).clicked() {
@@ -471,7 +557,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();
         let chapter = root.join("capítulo.tex");
-        std::fs::write(&chapter, "\n\\section{Discussão}\\label{sec:disc}").unwrap();
+        std::fs::write(
+            &chapter,
+            "\n\\section{Discussão}\\label{sec:disc}\nOs pêssegos 🙂 maduros",
+        )
+        .unwrap();
         std::fs::write(root.join("main.tex"), "\\section{Old}").unwrap();
         let project = Project::open(root.clone()).unwrap();
         let text = "\\section{Só na tela}";
@@ -514,6 +604,8 @@ mod tests {
                 ("capitulo", Goal::File(chapter.clone())),
                 ("#discussao", Goal::Line(Some(chapter.clone()), 1)),
                 ("@disc", Goal::Line(Some(chapter.clone()), 1)),
+                ("PESSEGOS", Goal::Line(Some(chapter.clone()), 2)),
+                ("%discuss", Goal::Line(Some(chapter.clone()), 1)),
                 ("# tela", Goal::Line(Some(root.join("main.tex")), 0)),
                 ("> draft run", Goal::Command(Action::DraftRun)),
                 (
@@ -535,9 +627,13 @@ mod tests {
             finder.query = "#old".into();
             finder.search();
             assert!(finder.matches.is_empty(), "the open document wins");
+            finder.query = "%old".into();
+            finder.search();
+            assert!(finder.matches.is_empty(), "also in the text");
             // Asked to, case and accents count, but never in the names of the program.
             finder.exact = Exact::of(&Config::default());
             finder.entries.iter_mut().for_each(|e| e.folded.clear());
+            finder.texts.iter_mut().for_each(|t| t.folded.clear());
             for (query, count) in [("capitulo", 0), ("capítulo", 1), ("#discussão", 0)] {
                 finder.query = query.into();
                 finder.search();

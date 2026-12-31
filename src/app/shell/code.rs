@@ -59,7 +59,7 @@ impl Texterm {
                 .stroke((1., p.strong))
                 .truncate();
             let find = ui.add_sized([width, unit(c, 24.)], button);
-            let tip = self.tip(Action::Quick, "Finds any command, file or symbol");
+            let tip = self.tip(Action::Quick, "Finds any command, file, section or text");
             if find.on_hover_text(tip).clicked() {
                 asked.action = Some(Action::Quick);
             }

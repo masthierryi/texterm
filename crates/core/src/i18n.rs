@@ -684,8 +684,8 @@ interface_texts! {
     apply = "Apply";
     name = "Name";
     quick = "Go to Anything";
-    finder_hint = "Files, commands, sections and labels";
-    finder_filters = "> commands   # sections   @ labels   : line";
+    finder_hint = "Files, commands, sections, labels and text";
+    finder_filters = "> commands   # sections   @ labels   % text   : line";
     finder_empty = "Nothing found.";
     delete_confirm = "Move {path} to the project’s .texterm-trash folder?";
     delete = "Delete";

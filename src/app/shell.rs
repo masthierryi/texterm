@@ -450,7 +450,7 @@ impl Texterm {
     fn finder_box(&self, ui: &mut Ui, width: f32, asked: &mut Asked) {
         let chord = self.bindings.chord(Action::Quick);
         let chord = chord.split('|').next().unwrap_or_default().trim();
-        let tip = tr("Finds any command, file or symbol");
+        let tip = tr("Finds any command, file, section or text");
         if shell::search_box(ui, &self.config, width, chord, tip).clicked() {
             asked.action = Some(Action::Quick);
         }
