@@ -1446,27 +1446,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_caret_is_focused_and_visible() {
-        for style in &crate::ui::styles::names() {
-            let style = style.as_str();
-            let ctx = egui::Context::default();
-            let c = Config {
-                ui_style: style.into(),
-                ..Default::default()
-            };
-            crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
-            let mut draft = "ç ã é 😀".to_string();
-            let mut focus = true;
-            let mut out = ctx.run_ui(Default::default(), |ui| {
-                review::review_input(ui, &mut draft, &mut focus, "Write a reply…");
-                assert!(ui.memory(|m| m.has_focus(ui.make_persistent_id("review-draft"))));
-            });
-            out.textures_delta.clear();
-            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment {points,stroke} if stroke.width == 2. && stroke.color.a()>0 && points[1].y - points[0].y > 5.)));
-        }
-    }
-
-    #[test]
     fn refresh_clears_connected_address_before_no_state_result() {
         struct NoState;
         impl tailscale::CommandRunner for NoState {

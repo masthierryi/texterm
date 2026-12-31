@@ -637,6 +637,7 @@ pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -
         "minus" => "-",
         "more" => "...",
         "file" => "@",
+        "quote" => ">",
         _ => name,
     };
     let p = theme::palette(c);

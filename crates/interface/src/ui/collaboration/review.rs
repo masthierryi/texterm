@@ -3,12 +3,15 @@
 //! The idea: the conversation is tied to a stretch and appears beside it; if the stretch
 //! was deleted, it goes on in the panel and says so. In: clicks on the margin. Out:
 //! actions in the journal of comments.
-use super::{Collaboration, Config, DocumentBuffer};
+use super::{
+    Collaboration, Config, DocumentBuffer,
+    chat::{Places, message, pick_call, type_at_end},
+};
 use crate::i18n::tr;
 use crate::{
     editor::buffer::replica::Thread,
     theme,
-    ui::{dialogs, styles, widgets},
+    ui::{dialogs, shell, styles, widgets},
 };
 use egui::{Context, Id, Pos2, Ui};
 
@@ -19,6 +22,8 @@ pub(super) struct ReviewPanel {
     rect: Option<egui::Rect>,
     reply: Option<String>,
     draft: String,
+    /// The chosen line in the list that `@` opens.
+    choice: usize,
     focus: bool,
     confirm: bool,
 }
@@ -30,10 +35,18 @@ impl ReviewPanel {
     }
 }
 
-pub(super) fn review_input(ui: &mut Ui, draft: &mut String, focus: &mut bool, hint: &str) -> bool {
+/// Where one writes, with the list of people that `@` opens. Says whether Enter sent it.
+fn review_input(ui: &mut Ui, panel: &mut ReviewPanel, people: &Places, hint: &str) -> bool {
+    let ReviewPanel {
+        draft,
+        choice,
+        focus,
+        ..
+    } = panel;
     let id = ui.make_persistent_id("review-draft");
-    if std::mem::take(focus) {
-        ui.memory_mut(|m| m.request_focus(id));
+    let has_focus = ui.memory(|m| m.has_focus(id));
+    if pick_call(ui, draft, choice, people, has_focus) | std::mem::take(focus) {
+        type_at_end(ui.ctx(), id, draft);
     }
     let submit = dialogs::submit_enter(ui, id);
     egui::ScrollArea::vertical()
@@ -45,7 +58,7 @@ pub(super) fn review_input(ui: &mut Ui, draft: &mut String, focus: &mut bool, hi
                 egui::TextEdit::multiline(draft)
                     .id(id)
                     .hint_text(hint)
-                    .desired_rows(3)
+                    .desired_rows(2)
                     .desired_width(f32::INFINITY)
                     .char_limit(2048),
             );
@@ -114,9 +127,7 @@ fn header(ui: &mut Ui, c: &Config, thread: Option<&Thread>, pinned: bool) -> boo
         }
         if pinned {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = widgets::tool_text(ui, c, styles::active(c).symbol("×", "x"))
-                    .on_hover_text(tr("Close"))
-                    .clicked();
+                close = shell::head_button(ui, c, "close", "Close", false).clicked();
             });
         }
     });
@@ -136,32 +147,100 @@ fn change(ui: &mut Ui, c: &Config, before: &str, after: &str) {
     }
 }
 
+/// What a message says as a quotation: `> ` before each line, without what it quoted.
+fn quoted(body: &str) -> String {
+    let own = body.lines().filter(|line| !line.starts_with('>'));
+    let own: Vec<_> = own.filter(|line| !line.trim().is_empty()).collect();
+    let mut text = own.join("\n");
+    if let Some((end, _)) = text.char_indices().nth(QUOTE) {
+        text.truncate(end);
+        text.push('…');
+    }
+    let lines = text.lines().map(|line| format!("> {line}\n"));
+    lines.collect()
+}
+
+/// The characters of a quotation.
+const QUOTE: usize = 280;
+
+/// A message: who, the button that quotes it, and the text with its quotations apart.
+/// Gives back the quotation asked for.
+fn said(
+    ui: &mut Ui,
+    c: &Config,
+    people: &mut Places,
+    (author, body): &(String, String),
+    writable: bool,
+) -> Option<String> {
+    let p = theme::palette(c);
+    let mut quote = None;
+    ui.horizontal(|ui| {
+        avatar(ui, c, author);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if writable && shell::head_button(ui, c, "quote", "Quote", false).clicked() {
+                quote = Some(quoted(body));
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(author).strong()).truncate());
+            });
+        });
+    });
+    // The lines of text are not as tall as a button.
+    let button_height = std::mem::take(&mut ui.spacing_mut().interact_size.y);
+    for line in body.lines() {
+        let Some(line) = line.strip_prefix('>') else {
+            message(ui, people, line, p.accent);
+            continue;
+        };
+        let margin = egui::Margin {
+            left: 8,
+            ..Default::default()
+        };
+        let place = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+            ui.visuals_mut().override_text_color = Some(p.soft);
+            message(ui, people, line.trim_start(), p.soft);
+        });
+        let place = place.response.rect;
+        ui.painter()
+            .vline(place.left() + 2., place.y_range(), (2., p.accent));
+    }
+    ui.spacing_mut().interact_size.y = button_height;
+    quote
+}
+
+/// The messages, with a line between two of them, and then the actions. Gives back the
+/// quotation asked for.
 fn thread_card(
     ui: &mut Ui,
     c: &Config,
+    people: &mut Places,
     (t, before): (&Thread, &str),
-    multiple: bool,
+    (multiple, writable): (bool, bool),
     actions: impl FnOnce(&mut Ui),
-) {
-    dialogs::card(ui, c).show(ui, |ui| {
+) -> Option<String> {
+    let mut quote = None;
+    // Only a conversation among others needs a box around it.
+    let frame = match multiple {
+        true => dialogs::card(ui, c),
+        false => egui::Frame::NONE,
+    };
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         if multiple {
             status(ui, c, t);
         }
-        for (author, body) in &t.messages {
-            ui.horizontal_top(|ui| {
-                avatar(ui, c, author);
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(author).strong()).wrap());
-                    ui.add(egui::Label::new(body).wrap());
-                });
-            });
+        for (i, said_by) in t.messages.iter().enumerate() {
+            if i > 0 {
+                widgets::divider(ui);
+            }
+            quote = said(ui, c, people, said_by, writable).or(quote.take());
         }
         if let Some(after) = t.suggestion.as_ref().filter(|_| !t.resolved) {
             change(ui, c, before, after);
         }
         actions(ui);
     });
+    quote
 }
 
 fn popover(
@@ -190,9 +269,10 @@ fn popover(
             style
                 .modal_frame(ui.style(), theme::palette(c))
                 .stroke((1., theme::palette(c).border))
+                .inner_margin(8)
                 .show(ui, |ui| {
                     ui.set_width(width);
-                    ui.spacing_mut().item_spacing = egui::Vec2::splat(style.status_gap());
+                    ui.spacing_mut().item_spacing = egui::Vec2::splat(style.status_gap().max(4.));
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     body(ui);
                 });
@@ -223,6 +303,7 @@ impl Collaboration {
             rect: None,
             reply: None,
             draft: String::new(),
+            choice: 0,
             focus: true,
             confirm: false,
         });
@@ -290,6 +371,16 @@ impl Collaboration {
             span.map_or(String::new(), |span| b.rope().slice(span).to_string())
         };
         let max_height = ctx.content_rect().height() * 0.4;
+        let online = self.server.as_ref().map(|s| s.presence.names());
+        let people = |threads: &[Thread]| {
+            let said = threads.iter().flat_map(|t| &t.messages);
+            let mut names: Vec<_> = said.map(|(author, _)| author.clone()).collect();
+            names.extend(online.clone().unwrap_or_default());
+            names.sort();
+            names.dedup();
+            names.retain(|other| other != name);
+            Places::people(names)
+        };
         let Some(panel) = &mut self.review else {
             // With only the pointer over it there is no draft, action, focus request nor
             // clickable area.
@@ -300,6 +391,7 @@ impl Collaboration {
                     .filter(|t| display(row_of(t)) == display(row))
                     .collect();
                 if !threads.is_empty() {
+                    let mut people = people(&threads);
                     popover(ctx, c, pos, false, |ui| {
                         ui.style_mut().interaction.selectable_labels = false;
                         header(ui, c, threads.first(), false);
@@ -307,7 +399,10 @@ impl Collaboration {
                             .max_height(max_height)
                             .show(ui, |ui| {
                                 for t in &threads {
-                                    thread_card(ui, c, (t, &words(t)), threads.len() > 1, |_| {});
+                                    let kind = (threads.len() > 1, false);
+                                    let card = (t, words(t));
+                                    let card = (card.0, card.1.as_str());
+                                    thread_card(ui, c, &mut people, card, kind, |_| {});
                                 }
                             });
                     });
@@ -334,6 +429,8 @@ impl Collaboration {
         let words: Vec<String> = threads.iter().map(words).collect();
         let mut close = false;
         let mut accepted = None;
+        let mut quote = None;
+        let mut people = people(&threads);
         let rect = popover(ctx, c, panel.position, true, |ui| {
             if panel.confirm {
                 ui.disable();
@@ -344,7 +441,9 @@ impl Collaboration {
                     .max_height(max_height)
                     .show(ui, |ui| {
                         for (t, before) in threads.iter().zip(&words) {
-                            thread_card(ui, c, (t, before), threads.len() > 1, |ui| {
+                            let kind = (threads.len() > 1, writable);
+                            let card = (t, before.as_str());
+                            let asked = thread_card(ui, c, &mut people, card, kind, |ui| {
                                 if !writable {
                                     return;
                                 }
@@ -408,11 +507,24 @@ impl Collaboration {
                                     }
                                 });
                             });
+                            if let Some(text) = asked {
+                                quote = Some((t.id.clone(), text));
+                            }
                         }
                     });
             }
             if !writable || close {
                 return;
+            }
+            if let Some((thread, text)) = quote.take() {
+                // A draft goes on in its conversation, with the quotation at its end.
+                if panel.draft.is_empty() {
+                    panel.reply = Some(thread);
+                } else if !panel.draft.ends_with('\n') {
+                    panel.draft.push('\n');
+                }
+                panel.draft += &text;
+                panel.focus = true;
             }
             let reply = panel.reply.is_some();
             let missing = reply && selected.is_none();
@@ -421,8 +533,8 @@ impl Collaboration {
             }
             let enter = review_input(
                 ui,
-                &mut panel.draft,
-                &mut panel.focus,
+                panel,
+                &people,
                 if reply {
                     "Write a reply…"
                 } else {
@@ -627,8 +739,10 @@ mod tests {
             assert_eq!(submit_label(&c, false), "Add comment");
             assert!(submit_label(&c, true).ends_with("Reply"));
             let ctx = Context::default();
-            let mut draft = String::new();
-            let mut focus = true;
+            let mut collab = Collaboration::default();
+            collab.open_review("main", 0, Pos2::ZERO);
+            let panel = collab.review.as_mut().unwrap();
+            let people = Places::people(vec!["Maria Silva".into()]);
             let enter = |modifiers| Event::Key {
                 key: Key::Enter,
                 physical_key: None,
@@ -644,7 +758,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        sent = review_input(ui, &mut draft, &mut focus, "Reply");
+                        sent = review_input(ui, panel, &people, "Reply");
                     },
                 )
                 .textures_delta
@@ -657,7 +771,41 @@ mod tests {
                 enter(Modifiers::SHIFT)
             ]));
             assert!(frame(vec![enter(Modifiers::NONE)]));
-            assert_eq!(draft, "ç ã é 🙂\n");
+            // The Enter that chooses a name does not send.
+            assert!(!frame(vec![Event::Text("@mar".into())]));
+            assert!(!frame(vec![enter(Modifiers::NONE)]));
+            assert!(!frame(vec![Event::Text("oi".into())]));
+            assert_eq!(panel.draft, "ç ã é 🙂\n@Maria.Silva oi");
         }
+    }
+
+    #[test]
+    fn review_caret_is_focused_and_visible() {
+        for style in &crate::ui::styles::names() {
+            let style = style.as_str();
+            let ctx = egui::Context::default();
+            let c = Config {
+                ui_style: style.into(),
+                ..Default::default()
+            };
+            crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
+            let mut collab = Collaboration::default();
+            collab.open_review("main", 0, Pos2::ZERO);
+            let panel = collab.review.as_mut().unwrap();
+            panel.draft = "ç ã é 😀".into();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                review_input(ui, panel, &Places::people(Vec::new()), "Write a reply…");
+                assert!(ui.memory(|m| m.has_focus(ui.make_persistent_id("review-draft"))));
+            });
+            out.textures_delta.clear();
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment {points,stroke} if stroke.width == 2. && stroke.color.a()>0 && points[1].y - points[0].y > 5.)));
+        }
+    }
+
+    #[test]
+    fn a_quotation_has_only_what_the_person_wrote() {
+        assert_eq!(quoted("> antes\nç ã 🙂\n\nfim"), "> ç ã 🙂\n> fim\n");
+        let long = quoted(&"é🙂 ".repeat(500));
+        assert_eq!(long.chars().count(), QUOTE + 4);
     }
 }
