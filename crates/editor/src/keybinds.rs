@@ -191,7 +191,7 @@ const KEYS: &[Key] = &[
     app("editor", "complete", "Ctrl+Space", "asks for the suggestions of commands, citations and files", Action::Complete),
     app("editor", "suggest", "", "a change to the selection, for someone to accept", Action::Suggest),
     app("editor", "suggestions", "", "the ones that wait in the project", Action::Suggestions),
-    app("editor", "draw_outside", "", "the TikZ or CeTZ drawing at the cursor, in the program of the settings", Action::DrawOutside),
+    app("editor", "draw_outside", "", "the TikZ or CeTZ drawing at the cursor, in a program installed apart", Action::DrawOutside),
     app("editor", "extract_selection", "Ctrl+Shift+X", "moves it to a new file, included in its place", Action::Extract),
     app("editor", "toggle_fold", "Ctrl+Shift+[ | Ctrl+Shift+]", "hides or shows the section or environment", Action::ToggleFold),
     app("editor", "fold_all", "Ctrl+Alt+[", "", Action::FoldAll),

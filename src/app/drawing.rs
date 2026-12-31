@@ -1,7 +1,7 @@
 //! A drawing of the document in another program, and back.
 //!
 //! texterm has no canvas of its own: there are good programs for TikZ (TikZiT, KTikZ,
-//! TikzEdt). The idea: the drawing at the cursor goes to a file apart and the program opens
+//! TikzEdt), which the person installs and `programs::drawing` finds. The idea: the drawing at the cursor goes to a file apart and the program opens
 //! it; each time it is saved there, it takes the place of the drawing here, as an edit that
 //! can be undone. If the drawing changed here meanwhile, nobody loses: the text stays and a
 //! notice says so. In: the cursor inside a `tikzpicture`, or a `canvas` of CeTZ. Out: edits.
@@ -93,6 +93,14 @@ impl Texterm {
             }
             _ => ("drawing.tikz", String::new()),
         };
+        let program = crate::programs::drawing(&self.config.drawing_program);
+        // No editor of TikZ reads CeTZ: without a choice, it is the program of the system.
+        let is_system = format == Format::Typst && self.config.drawing_program.trim().is_empty();
+        if program.is_none() && !is_system {
+            let text = "Drawings open in another program, which does not come with texterm. Install TikZiT, KTikZ or TikzEdt, or paste the path of a program in Settings > LaTeX > Drawings.";
+            self.notices = Some(tr(text).into());
+            return;
+        }
         let open = || -> io::Result<Drawing> {
             let folder = tempfile::Builder::new()
                 .prefix("texterm-drawing-")
@@ -100,11 +108,12 @@ impl Texterm {
             let file = folder.path().join(name);
             fs::write(&file, format!("{head}{}\n", now.text))?;
             let watch = FileWatch::file(&file, ctx.clone()).map_err(io::Error::other)?;
-            let program = self.config.drawing_program.trim();
-            if program.is_empty() {
-                crate::desktop::open(&file)?;
-            } else {
-                std::process::Command::new(program).arg(&file).spawn()?;
+            match program.filter(|_| !is_system) {
+                Some(program) if !cfg!(test) => {
+                    std::process::Command::new(program).arg(&file).spawn()?;
+                }
+                Some(_) => {}
+                None => crate::desktop::open(&file)?,
             }
             Ok(Drawing {
                 _folder: folder,

@@ -1836,11 +1836,22 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
     if c.has(Module::Tikz) {
         card(ui, &p, "Drawings", |ui| {
+            let text = "Drawings are edited in another program, which does not come with texterm: TikZiT, KTikZ, TikzEdt or another.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+            if visible(ui, "Drawing program") {
+                let find = || {
+                    Some(crate::privacy::shown(crate::programs::drawing(
+                        &c.drawing_program,
+                    )?))
+                };
+                let key = ("drawing", &c.drawing_program);
+                program_status(ui, c, key, "https://tikzit.github.io", find);
+            }
             text_row(
                 ui,
                 "Drawing program",
                 &mut c.drawing_program,
-                "The one of the system for .tikz files",
+                "Detected automatically. Or paste the path of the program",
             );
         });
     }

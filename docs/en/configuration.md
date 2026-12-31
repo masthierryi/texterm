@@ -172,8 +172,20 @@ public in this repository. Register one, free, in a minute:
 
 ## Drawings
 
-`drawing_program` names what opens a TikZ or CeTZ drawing: TikZiT, KTikZ, TikzEdt or another. Empty,
-it is the program the system uses for `.tikz` files.
+**texterm does not draw: you need another program, installed apart.** *Insert > Edit drawing in another
+program* opens the drawing at the cursor in it, and each save there comes back to the document.
+
+1. Install one: [TikZiT](https://tikzit.github.io) for diagrams of nodes and edges (it reads only a part
+   of TikZ), or [KTikZ / QtikZ](https://github.com/fhackenberger/ktikz) or TikzEdt, where you write the
+   code beside its picture.
+2. texterm finds these by themselves, in the `PATH` and in the usual folders. **Settings > LaTeX >
+   Drawings** shows which one it found.
+3. If it found none, or you want another, paste there the path of the program, such as
+   `C:\tikzit\tikzit.exe`. The path with quotes of *Copy as path* also works. In the file it is
+   `drawing_program`.
+
+A CeTZ drawing, of Typst, opens in the program you chose or, without one, in what the system uses for
+`.typ` files: the editors of TikZ do not read it.
 
 ## Dictionary
 

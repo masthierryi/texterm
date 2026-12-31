@@ -91,7 +91,7 @@ expression is looked for as it was typed, so `/\section` and `/\begin{` find the
 | **Table...** | **Insert**, `Alt+T` | Tables and matrices as in a spreadsheet. It edits the one under the cursor. | No |
 | **Reference...** | **Insert**, `Alt+R` | Cites from the project, Zotero and Mendeley, or finds an article and adds it. | Only a search outside the project: `api.crossref.org`, `export.arxiv.org`, `doi.org`, `api.zotero.org`, `api.mendeley.com` |
 | **Paste Image from Clipboard** | **Insert**, `Ctrl+Alt+V` | Saves the picture and writes its figure. | No |
-| **Edit drawing in another program** | **Insert** | The TikZ or CeTZ drawing at the cursor, in the program of the settings. | No |
+| **Edit drawing in another program** | **Insert** | The TikZ or CeTZ drawing at the cursor, in another program, such as TikZiT, which [you install apart](configuration.md#drawings). | No |
 
 ## Building and the PDF
 

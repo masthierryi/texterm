@@ -171,8 +171,20 @@ ficaria público neste repositório. Registre o seu, de graça, em um minuto:
 
 ## Desenhos
 
-`drawing_program` diz o que abre um desenho em TikZ ou CeTZ: TikZiT, KTikZ, TikzEdt ou outro. Vazio,
-é o programa que o sistema usa para arquivos `.tikz`.
+**O texterm não desenha: é preciso outro programa, instalado à parte.** *Inserir > Editar desenho em
+outro programa* abre nele o desenho sob o cursor, e cada gravação lá volta para o documento.
+
+1. Instale um: [TikZiT](https://tikzit.github.io) para diagramas de nós e arestas (ele lê só uma parte
+   do TikZ), ou [KTikZ / QtikZ](https://github.com/fhackenberger/ktikz) ou TikzEdt, em que se escreve o
+   código ao lado da figura.
+2. O texterm os encontra sozinho, no `PATH` e nas pastas de costume. **Configurações > LaTeX >
+   Desenhos** mostra qual foi encontrado.
+3. Se nenhum foi, ou se você quer outro, cole ali o caminho do programa, como
+   `C:\tikzit\tikzit.exe`. O caminho com aspas de *Copiar como caminho* também serve. No arquivo é
+   `drawing_program`.
+
+Um desenho em CeTZ, do Typst, abre no programa escolhido ou, sem um, no que o sistema usa para arquivos
+`.typ`: os editores de TikZ não o leem.
 
 ## Dicionário
 

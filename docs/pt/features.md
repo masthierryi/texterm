@@ -28,8 +28,8 @@ formato não tem aparece apagado.
 - **Janelas de inserir**: símbolos (`Alt+S`), equações com prévia (`Alt+E`), tabelas e matrizes como
   em uma planilha (`Alt+T`), referências (`Alt+R`), imagens coladas (`Ctrl+Alt+V`) ou arrastadas.
 - **O desenho no programa dele.** *Inserir > Editar desenho em outro programa* abre o desenho em
-  TikZ ou CeTZ sob o cursor no programa escolhido (TikZiT, KTikZ…); cada gravação lá volta como uma
-  edição aqui.
+  TikZ ou CeTZ sob o cursor no TikZiT, no KTikZ ou em outro, que
+  [você instala à parte](configuration.md#desenhos); cada gravação lá volta como uma edição aqui.
 - **Estrutura** do documento inteiro, **dobras**, e uma seleção que vira um arquivo próprio
   (botão direito ou `Ctrl+Shift+X`).
 - **Ortografia** em vários idiomas ao mesmo tempo e **gramática** por uma tabela de erros comuns em

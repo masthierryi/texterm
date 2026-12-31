@@ -5576,11 +5576,23 @@ fn a_drawing_comes_back_from_another_program() {
     let main = folder.path().join("main.tex");
     let text = "Ação 🙂\r\n\\begin{tikzpicture}\r\n\\draw (0,0);\r\n\\end{tikzpicture}\r\nfim\r\n";
     fs::write(&main, text).unwrap();
-    let (ctx, mut app) = bare_app(Config::default());
+    let program = folder.path().join("ação.exe");
+    let (ctx, mut app) = bare_app(Config {
+        drawing_program: format!("\"{}\"", program.display()),
+        ..Config::default()
+    });
     assert!(app.open_project_file(main));
     app.draw_outside(&ctx);
     assert!(app.notices.take().unwrap().contains("Place the cursor"));
     app.buffers[0].move_to(40, false);
+    app.draw_outside(&ctx);
+    assert!(app.notices.take().unwrap().contains("Install TikZiT"));
+    fs::write(&program, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     app.draw_outside(&ctx);
     let file = app.drawing.as_ref().unwrap().file();
     let sent = fs::read_to_string(&file).unwrap();

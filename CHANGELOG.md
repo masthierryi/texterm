@@ -21,6 +21,7 @@
 - In the terminal style, the bar of the PDF has the height and the line of the bars beside it, and the buttons of tables and matrices have signs.
 - The formulas of Fast Mode are larger, so that they look the size of the text.
 - **Suggestions open straight in the comparison,** without a window before it: author, reason, file and *1 of 5* above, with Accept, Reject and Skip. *1 of 5* lists them all.
+- **The program for TikZ drawings is found by itself** (TikZiT, KTikZ or TikzEdt), or you paste its path in Settings. The settings and [the docs](docs/en/configuration.md#drawings) say that it is installed apart.
 
 ## 0.6.1-beta.1
 

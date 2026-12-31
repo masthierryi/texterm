@@ -28,8 +28,8 @@ does not have is dimmed.
 - **Insert windows**: symbols (`Alt+S`), equations with a preview (`Alt+E`), tables and matrices as
   in a spreadsheet (`Alt+T`), references (`Alt+R`), pasted pictures (`Ctrl+Alt+V`) or dropped ones.
 - **A drawing in its own program.** *Insert > Edit drawing in another program* opens the TikZ or
-  CeTZ drawing at the cursor in the program you chose (TikZiT, KTikZ…); each save there comes back
-  as an edit here.
+  CeTZ drawing at the cursor in TikZiT, KTikZ or another, which
+  [you install apart](configuration.md#drawings); each save there comes back as an edit here.
 - **Outline** of the whole document, **folds**, and a selection that becomes a file of its own
   (right button, or `Ctrl+Shift+X`).
 - **Spelling** in several languages at once, and **grammar** from a table of common mistakes in
