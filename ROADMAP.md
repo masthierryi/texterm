@@ -124,5 +124,6 @@
 
 - [x] A monkey that presses keys and clicks at random over the whole program, and tests with broken settings, a full disk and broken PDFs
 - [x] A long list of daily tasks, followed by hand on each system (625 tests in windows 10 2H22)
-- [ ] v0.6.1-beta.2 with real user reports and discussions
+- [x] Help: Getting Started, shortcut and snippet cheatsheets, interface and PDF help, and the writing helper
+- [ ] v0.6.2-beta.1 with real user reports and discussions
 - [ ] release in bigger platforms

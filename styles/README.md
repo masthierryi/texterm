@@ -1,6 +1,6 @@
 # texterm — UI Styles
 
-Custom UI styles, themes, and layout presets for [texterm](https://github.com/masthierryi/texterm).
+Optional UI style packages for [texterm](https://github.com/masthierryi/texterm).
 
 > [!NOTE]
 > UI styles are currently distributed in this repository and may be moved to a dedicated styles repository in the future. The installation flow (`Settings > Appearance > Import Style`) will remain unchanged.
@@ -18,7 +18,7 @@ You can switch between installed styles at any time in **Settings > Appearance**
 
 ## Built-in Defaults
 
-These two styles ship inside the binary and require no download.
+Code and TUI ship inside the binary from `crates/interface/data/`. Optional styles use the same package format in `styles/<id>/`. Edit the folder and run `python3 tools/styles.py` to regenerate its ZIP. See [RICING.md](../RICING.md) for the format.
 
 ### 1. TUI *(built-in default)*
 

@@ -140,6 +140,15 @@ One door for each, so checking the promise is reading one file:
 | `vault.rs` | Keys and tokens, in the credential store of the system. A `Secret` prints as `[REDACTED]` |
 | `privacy.rs` | Every log shown or written |
 
+## Interface styles
+
+Code and TUI are embedded packages in `crates/interface/data/code/` and
+`crates/interface/data/tui/`. Optional styles live separately in `styles/<id>/`;
+`tools/styles.py` builds their ZIPs. Both use the same package reader and painter
+in `crates/interface/src/ui/styles/package/`. Keep colors in themes, placement in
+`layout.toml`, drawing in `paint.toml`, and measurements in `look.toml`.
+See [RICING.md](../../RICING.md) for the package format.
+
 ## Adding something
 
 | To add | Change |

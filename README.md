@@ -104,7 +104,7 @@ Styles for ricers, more than thirty color themes, Vim or standard keys, panels o
 - **Word, LibreOffice and HTML**, in and out, with Pandoc.
 
 The whole list, with the limits of each part, is in [Features](docs/en/features.md), and
-[every command](docs/en/commands.md) says how to open it and whether it goes online.
+[every command](docs/en/features.md) says how to open it and whether it goes online.
 
 ## Private from the start
 

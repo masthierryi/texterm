@@ -1546,11 +1546,11 @@ fn color_tabstops_survive_adjacent_text() {
     }
 }
 
-/// `docs/en/commands.md` has a line for each command, and the Portuguese page the same lines.
+/// `docs/en/features.md` has a line for each command, and the Portuguese page the same lines.
 #[test]
 fn every_command_is_documented() {
     let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs");
-    let page = |name: &str| std::fs::read_to_string(format!("{docs}/{name}/commands.md")).unwrap();
+    let page = |name: &str| std::fs::read_to_string(format!("{docs}/{name}/features.md")).unwrap();
     let (english, portuguese) = (page("en"), page("pt"));
     let strings = Strings::default();
     let missing: Vec<_> = COMMANDS
