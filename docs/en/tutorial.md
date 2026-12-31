@@ -119,8 +119,9 @@ it and choose **Set as main document**.
 
 ## 6. Online collab
 
-For this exercise, use two computers connected through Tailscale. The host needs the project and
-both devices need texterm. For other network options, see [Online collab](collaboration.md).
+### Tailscale
+
+The host needs the project and both devices need texterm. For other network options, see [Online collab](collaboration.md).
 
 1. Install and connect [Tailscale](https://tailscale.com/download) on both computers. Confirm that
    the guest can access the host through the tailnet or an authorized device share.
@@ -131,14 +132,25 @@ both devices need texterm. For other network options, see [Online collab](collab
    permitted by the host firewall and tailnet rules. Select **Start session**.
 4. Send the copied invite privately. On the guest computer, enable **Collaboration**, open
    **Tools > Join Hosted Project**, paste the invite and select **Join**.
-5. Open the same document on both computers. Type a short sentence and observe the update in the
-   other editor. Save the document to write the current text to the project.
+5. Enjoy.
 6. The guest selects **Tools > Exit Session**. The host selects **End session** when finished.
 
-For a guest outside the tailnet, the host can select **Direct** instead. The default public relay
-helps establish the encrypted connection. Compare the code shown to the guest with the host's
-approval dialog before selecting **Allow**. See [Online collab](collaboration.md#which-network) for
-relay choices, port details and security considerations.
+### Direct 
+
+The host needs the project and both devices need only texterm. 
+
+1. On the host, open the project, save pending edits and enable **Collaboration** in
+   **Settings > Modules**. Open **Tools > Host / Collaboration Settings**.
+2. Select **Direct** under **Network**. Keep the default TCP port if it is available and
+   permitted by the host firewall and tailnet rules. Select **Start session**.
+3. Send the copied invite. On the guest computer, enable **Collaboration**, open
+   **Tools > Join Hosted Project**, paste the invite and select **Join**.
+4. In the host, accept the guests joining after confirming the security code.
+5. Enjoy. 
+
+The default public relay helps establish the encrypted connection. Compare the code shown to the guest with the host's approval dialog before selecting **Allow**. See [Online collab](collaboration.md#which-network) for relay choices, port details and security considerations, folder/cloud protection and git syncing. 
+
+
 
 ## 7. Make it yours
 

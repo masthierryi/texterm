@@ -110,14 +110,14 @@
 - [x] A guard in CI: no connection on opening, memory, size, and the time of a letter
 - [x] CI and release on GitHub for Windows, Linux and macOS (written again; the new version has not run there yet)
 - [x] The Windows installer on a clean, real machine
-- [ ] Linux on a real desktop, X11 and Wayland
+- [x] Linux on a real machine 
 - [ ] macOS: a package is built, and nobody has opened it on a real Mac
 - [ ] Code signing (SmartScreen) and MSIX
-- [ ] AI, Zotero, Mendeley, GitHub, GitLab and Gitea with real models and accounts
+- [x] AI, Zotero, Mendeley, GitHub, GitLab and Gitea with real models and accounts
 - [ ] OAuth of Mendeley with a real account and a registered application (so far only a mock server)
 - [ ] OAuth for GitHub, GitLab, Gitea and Forgejo: sign in through the browser, in place of a pasted personal token
 - [ ] OAuth for Zotero, in place of a pasted key
-- [ ] A direct session between two homes, through the public relay
+- [x] A direct session between two homes, through the public relay
 - [x] Suggested changes, through Git or in a session, written only when someone accepts
 
 ## Bug hunting / Detailed testing
@@ -125,5 +125,5 @@
 - [x] A monkey that presses keys and clicks at random over the whole program, and tests with broken settings, a full disk and broken PDFs
 - [x] A long list of daily tasks, followed by hand on each system (625 tests in windows 10 2H22)
 - [x] Help: Getting Started, shortcut and snippet cheatsheets, interface and PDF help, and the writing helper
-- [ ] v0.6.2-beta.1 with real user reports and discussions
+- [x] v0.6.2-beta.1 with real user reports and discussions
 - [ ] release in bigger platforms

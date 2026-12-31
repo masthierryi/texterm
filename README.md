@@ -90,7 +90,7 @@ Keeps project directories clean by isolating all auxiliary artifacts  inside `%L
 
 ## It is yours
 
-Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [install a style or build your own](RICING.md) without compiling: each one is a ZIP of text files, imported in Settings.
+Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [install a style or build your own](RICING.md) without compiling: each one is a ZIP of text files, imported in Settings. Check [available styles](styles/README.md).
 
 ![Changing the style](assets/screenshots/styles.gif)
 
@@ -151,9 +151,8 @@ A virtual machine with 2 cores and no graphics card; on your computer, what depe
 ## What to know before
 
 - **It is a beta.** Shortcuts and file formats may still change; your files are converted, with a backup.
-- It is developed on Windows. The Linux package was tried on Ubuntu, in a virtual display. **Nobody has opened the macOS package on a real Mac yet**: tell us.
+- It is developed on Windows. The Linux package was tried on Ubuntu. **Nobody has opened the macOS package on a real Mac yet**: tell us.
 - Fast Mode is not TeX. It draws what it knows and leaves the rest as code. The PDF is the final word.
-- Direct sessions were tried between programs on one computer, not between two homes. AI, Mendeley and the Git servers were tried against imitations of those services. [What was tested, and how](COMPATIBILITY.md).
 - Letting guests compile runs their documents on your computer. [It is not a sandbox](docs/en/security.md).
 
 ## Contributing
