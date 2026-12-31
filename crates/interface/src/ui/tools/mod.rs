@@ -5,6 +5,7 @@
 //! `Answer`, and the program is who inserts. In: `Desk`. Out: `Answer`.
 mod equation;
 mod grid;
+mod helper;
 mod references;
 pub mod reopen;
 mod symbols;
@@ -64,6 +65,7 @@ pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
         Tool::Equation => Box::new(equation::Equation::open(selection, format)),
         Tool::Table => Box::new(table::Table::open(selection, format)),
         Tool::References => Box::new(references::References::default()),
+        Tool::Helper => Box::new(helper::Helper::new(format)),
     }
 }
 

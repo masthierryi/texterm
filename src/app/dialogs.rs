@@ -708,6 +708,7 @@ impl Texterm {
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
         let id = Id::new("cheatsheets");
         let mut switch = None;
+        let mut is_helper = false;
         let modal = ui::help_modals::modal(id)
             .frame(
                 ui::styles::active(&self.config)
@@ -728,6 +729,8 @@ impl Texterm {
                                 switch = Some(tab);
                             }
                         }
+                        let label = crate::i18n::tr("Writing helper");
+                        is_helper = ui::widgets::tab(ui, palette, label, false).clicked();
                     });
                     ui.add_space(4.);
                     ui::help_modals::search(ui);
@@ -766,7 +769,11 @@ impl Texterm {
                         }
                     });
             });
-        if let Some(tab) = switch {
+        if is_helper {
+            self.info = None;
+            ui::help_modals::forget_search(ctx);
+            self.open_tool(crate::editor::keymap::Tool::Helper, ctx);
+        } else if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
         } else if modal.should_close() {

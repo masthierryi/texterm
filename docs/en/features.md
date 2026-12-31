@@ -27,6 +27,8 @@ does not have is dimmed.
   \right)`. Typing `(`, `[` or `$` over a selection wraps it.
 - **Insert windows**: symbols (`Alt+S`), equations with a preview (`Alt+E`), tables and matrices as
   in a spreadsheet (`Alt+T`), references (`Alt+R`), pasted pictures (`Ctrl+Alt+V`) or dropped ones.
+- **Writing helper** (`Alt+H`): say what you want, such as *one equation on top of another*, and it shows
+  the code for the open document, ready to insert, beside the same in LaTeX or Typst.
 - **A drawing in its own program.** *Insert > Edit drawing in another program* opens the TikZ or
   CeTZ drawing at the cursor in TikZiT, KTikZ or another, which
   [you install apart](configuration.md#drawings); each save there comes back as an edit here.

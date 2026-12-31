@@ -90,6 +90,7 @@ expression is looked for as it was typed, so `/\section` and `/\begin{` find the
 | **Equation...** | **Insert**, `Alt+E` | An equation, with a preview while you write. | No |
 | **Table...** | **Insert**, `Alt+T` | Tables and matrices as in a spreadsheet. It edits the one under the cursor. | No |
 | **Reference...** | **Insert**, `Alt+R` | Cites from the project, Zotero and Mendeley, or finds an article and adds it. | Only a search outside the project: `api.crossref.org`, `export.arxiv.org`, `doi.org`, `api.zotero.org`, `api.mendeley.com` |
+| **Writing helper...** | **Help**, beside the cheatsheets; `Alt+H` | Finds how to write something by what you want: *one equation on top of another*, *two pictures side by side*. Each way has its code for the open document, with **Insert**, and beside it the same in LaTeX or Typst. | No |
 | **Paste Image from Clipboard** | **Insert**, `Ctrl+Alt+V` | Saves the picture and writes its figure. | No |
 | **Edit drawing in another program** | **Insert** | The TikZ or CeTZ drawing at the cursor, in another program, such as TikZiT, which [you install apart](configuration.md#drawings). | No |
 

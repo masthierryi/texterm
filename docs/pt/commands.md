@@ -90,6 +90,7 @@ como expressão é procurado como foi digitado, e assim `/\section` e `/\begin{`
 | **Equação...** | **Inserir**, `Alt+E` | Uma equação, com prévia enquanto se escreve. | Não |
 | **Tabela...** | **Inserir**, `Alt+T` | Tabelas e matrizes como em uma planilha. Edita a que está sob o cursor. | Não |
 | **Referência...** | **Inserir**, `Alt+R` | Cita do projeto, do Zotero e do Mendeley, ou acha um artigo e o acrescenta. | Só a busca fora do projeto: `api.crossref.org`, `export.arxiv.org`, `doi.org`, `api.zotero.org`, `api.mendeley.com` |
+| **Ajuda para escrever...** | **Ajuda**, ao lado da referência rápida; `Alt+H` | Acha como escrever algo pelo que você quer: *uma equação em cima da outra*, *duas imagens lado a lado*. Cada jeito traz o código para o documento aberto, com **Inserir**, e ao lado o mesmo em LaTeX ou Typst. | Não |
 | **Colar imagem da área de transferência** | **Inserir**, `Ctrl+Alt+V` | Salva a imagem e escreve a figura. | Não |
 | **Editar desenho em outro programa** | **Inserir** | O desenho em TikZ ou CeTZ sob o cursor, em outro programa, como o TikZiT, que [você instala à parte](configuration.md#desenhos). | Não |
 

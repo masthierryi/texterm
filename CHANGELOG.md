@@ -9,6 +9,7 @@
 - **The terminal style** has its symbol, `[∫_]`, search, equation, table and references in the menu bar, and SOURCE / FAST beside the mode.
 - **[Every command](docs/en/commands.md)** in one page: what it does, how to open it and whether it goes online.
 - **More of Vim:** `:wq`, `:x`, `:42`, `:s` and `:%s`, `?`, `*`, `#`, searches with regular expressions, `;` and `,`, `dj`, `dG`, `d}` and `<<`.
+- **Writing helper** (`Alt+H`), beside the cheatsheets: say what you want, such as *one equation on top of another*, and insert the code, with the same in LaTeX or Typst beside it.
 
 ### Changed
 

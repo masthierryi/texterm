@@ -60,6 +60,7 @@ pub fn icon_of(action: Action) -> Option<&'static str> {
         Action::Tool(Tool::Equation) => "equation",
         Action::Tool(Tool::Table) => "table",
         Action::Tool(Tool::References) => "reference",
+        Action::Tool(Tool::Helper) => "search",
         Compile => "play",
         DraftRun => "draft",
         CleanAuxRebuild => "restart",
@@ -240,7 +241,7 @@ pub fn show(
             &s.help_menu,
             &[
                 &[GettingStarted],
-                &[SnippetRef, KeyRef, PdfRef],
+                &[Action::Tool(Tool::Helper), SnippetRef, KeyRef, PdfRef],
                 &[Guide, About],
             ],
         ),

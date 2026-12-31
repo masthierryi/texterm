@@ -1,0 +1,412 @@
+@@ Equations one below the other, aligned
+@? equation equations many several together aligned align stack stacked top above below under over multiline lines steps derivation equal sign equação equações várias juntas alinhadas alinhar empilhar empilhadas cima abaixo embaixo linhas passos dedução igual
+@$ amsmath
+@latex
+\begin{align}
+  a &= b + c \\
+    &= d□
+\end{align}
+@typst
+$ a &= b + c \
+    &= d□ $
+@markdown
+$$
+\begin{aligned}
+  a &= b + c \\
+    &= d□
+\end{aligned}
+$$
+@@ Equations one below the other, centered
+@? equation equations many several together centered center gather gathered stack stacked top above below under over lines equação equações várias juntas centralizadas centralizar empilhar empilhadas cima abaixo embaixo linhas
+@$ amsmath
+@latex
+\begin{gather}
+  a = b + c \\
+  x = y□
+\end{gather}
+@typst
+$ a = b + c \
+  x = y□ $
+@markdown
+$$
+\begin{gathered}
+  a = b + c \\
+  x = y□
+\end{gathered}
+$$
+@@ Several lines under one number
+@? equation long split break lines one single number numbered many together multiline equação longa dividir quebrar linhas único número numerada várias juntas
+@$ amsmath
+@latex
+\begin{equation}
+  \begin{split}
+    a &= b + c \\
+      &= d□
+  \end{split}
+\end{equation}
+@typst
+#math.equation(
+  block: true,
+  numbering: "(1)",
+  $ a &= b + c \
+      &= d□ $,
+)
+@@ System of equations
+@? system equations brace bracket left curly simultaneous many together linear stack sistema equações chave chaves simultâneas várias juntas linear lineares
+@$ amsmath
+@latex
+\[
+  \left\{
+  \begin{aligned}
+    x + y &= 1 \\
+    x - y &= 0□
+  \end{aligned}
+  \right.
+\]
+@typst
+$ cases(
+  x + y &= 1,
+  x - y &= 0□,
+) $
+@markdown
+$$
+\left\{
+\begin{aligned}
+  x + y &= 1 \\
+  x - y &= 0□
+\end{aligned}
+\right.
+$$
+@@ Function defined by cases
+@? cases piecewise function defined parts if otherwise condition brace curly casos função partes definida se senão caso contrário condição chave chaves
+@$ amsmath
+@latex
+\[
+  f(x) =
+  \begin{cases}
+    x  & \text{if } x \ge 0 \\
+    -x & \text{otherwise}□
+  \end{cases}
+\]
+@typst
+$ f(x) = cases(
+  x & "if" x >= 0,
+  -x & "otherwise"□,
+) $
+@markdown
+$$
+f(x) =
+\begin{cases}
+  x  & \text{if } x \ge 0 \\
+  -x & \text{otherwise}□
+\end{cases}
+$$
+@@ Equations side by side
+@? equation equations side beside same line row horizontal two many together space equação equações lado mesma linha horizontal duas várias juntas espaço
+@$ amsmath
+@latex
+\[
+  a = b \qquad c = d□
+\]
+@typst
+$ a = b wide c = d□ $
+@markdown
+$$
+a = b \qquad c = d□
+$$
+@@ Numbered equation
+@? equation number numbered numbering label reference display equação número numerada numerar numeração rótulo referência destacada
+@latex
+\begin{equation}
+  a = b□
+  \label{eq:name}
+\end{equation}
+@typst
+#math.equation(block: true, numbering: "(1)", $ a = b□ $) <eq:name>
+@@ Equation on its own line
+@? equation display alone line center centered block unnumbered without number equação sozinha destacada linha centralizada centro bloco sem número
+@latex
+\[
+  a = b□
+\]
+@typst
+$ a = b□ $
+@markdown
+$$
+a = b□
+$$
+@@ Text above or below a sign
+@? text word above over top below under sign arrow equal overset underset stack symbol another letter texto palavra cima sobre embaixo abaixo sinal seta igual símbolo outro letra
+@$ amsmath
+@math
+@latex
+a \overset{\text{def}}{=} b□
+@typst
+a =^"def" b□
+@markdown
+a \overset{\text{def}}{=} b□
+@@ Brace below a part of the formula
+@? brace curly below under underbrace overbrace explain note part comment chave embaixo abaixo sob explicar explicação nota parte comentário
+@$ amsmath
+@math
+@latex
+\underbrace{a + b}_{\text{note}} + c□
+@typst
+underbrace(a + b, "note") + c□
+@markdown
+\underbrace{a + b}_{\text{note}} + c□
+@@ Fraction
+@? fraction divide division over ratio quotient numerator denominator half fração dividir divisão sobre razão quociente numerador denominador metade
+@math
+@latex
+\frac{a}{b}□
+@typst
+frac(a, b)□
+@markdown
+\frac{a}{b}□
+@@ Sum with limits
+@? sum summation sigma limits from to series add total soma somatório limites de até série total
+@math
+@latex
+\sum_{i=1}^{n} a_i□
+@typst
+sum_(i=1)^n a_i□
+@markdown
+\sum_{i=1}^{n} a_i□
+@@ Integral with limits
+@? integral integrate limits from to area calculus integral integrar limites área cálculo
+@math
+@latex
+\int_{a}^{b} f(x) \, dx□
+@typst
+integral_a^b f(x) dif x□
+@markdown
+\int_{a}^{b} f(x) \, dx□
+@@ Matrix
+@? matrix array rows columns brackets parentheses vector linear algebra matriz linhas colunas colchetes parênteses vetor álgebra linear
+@$ amsmath
+@math
+@latex
+\begin{pmatrix}
+  a & b \\
+  c & d□
+\end{pmatrix}
+@typst
+mat(
+  a, b;
+  c, d□;
+)
+@markdown
+\begin{pmatrix}
+  a & b \\
+  c & d□
+\end{pmatrix}
+@@ Brackets that grow with the formula
+@? brackets parentheses big bigger large tall size grow left right fit around fraction parênteses colchetes grandes maiores tamanho crescem ajustar envolta fração
+@math
+@latex
+\left( \frac{a}{b} \right)□
+@typst
+lr((a/b))□
+@markdown
+\left( \frac{a}{b} \right)□
+@@ Figure with a caption
+@? figure picture image photo graphic caption legend insert include float figura imagem foto gráfico legenda inserir incluir
+@$ graphicx
+@latex
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{figure.png}
+  \caption{Caption□}
+  \label{fig:name}
+\end{figure}
+@typst
+#figure(
+  image("figure.png", width: 80%),
+  caption: [Caption□],
+) <fig:name>
+@markdown
+![Caption□](figure.png){#fig:name width=80%}
+@@ Two pictures side by side
+@? figure figures picture pictures image images photo two side beside together same line row subfigure compare figura figuras imagem imagens foto fotos duas lado juntas mesma linha subfigura comparar
+@$ graphicx
+@$ subcaption
+@latex
+\begin{figure}[htbp]
+  \centering
+  \begin{subfigure}{0.48\linewidth}
+    \includegraphics[width=\linewidth]{left.png}
+    \caption{Left□}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}{0.48\linewidth}
+    \includegraphics[width=\linewidth]{right.png}
+    \caption{Right}
+  \end{subfigure}
+  \caption{Both}
+  \label{fig:both}
+\end{figure}
+@typst
+#figure(
+  grid(
+    columns: 2,
+    gutter: 1em,
+    figure(image("left.png"), caption: [Left□], numbering: none),
+    figure(image("right.png"), caption: [Right], numbering: none),
+  ),
+  caption: [Both],
+) <fig:both>
+@markdown
+![Left□](left.png){width=48%} ![Right](right.png){width=48%}
+@@ Table with a caption
+@? table grid rows columns data caption legend spreadsheet tabela grade linhas colunas dados legenda planilha
+@$ booktabs
+@latex
+\begin{table}[htbp]
+  \centering
+  \caption{Caption□}
+  \label{tab:name}
+  \begin{tabular}{lr}
+    \toprule
+    Name & Value \\
+    \midrule
+    One  & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+@typst
+#figure(
+  table(
+    columns: 2,
+    table.header([Name], [Value]),
+    [One], [1],
+  ),
+  caption: [Caption□],
+) <tab:name>
+@markdown
+| Name | Value |
+| :--- | ----: |
+| One  |     1 |
+
+: Caption□
+@@ List with bullets
+@? list bullet bullets points items unordered dots topics lista marcadores pontos itens tópicos bolinhas
+@latex
+\begin{itemize}
+  \item First□
+  \item Second
+\end{itemize}
+@typst
+- First□
+- Second
+@markdown
+- First□
+- Second
+@@ Numbered list
+@? list number numbers numbered ordered steps enumerate items lista número números numerada ordenada passos enumerar itens
+@latex
+\begin{enumerate}
+  \item First□
+  \item Second
+\end{enumerate}
+@typst
++ First□
++ Second
+@markdown
+1. First□
+2. Second
+@@ List of terms and definitions
+@? list term terms definition definitions description glossary meaning dictionary lista termo termos definição definições descrição glossário significado
+@latex
+\begin{description}
+  \item[Term] Definition□
+\end{description}
+@typst
+/ Term: Definition□
+@markdown
+Term
+:   Definition□
+@@ Footnote
+@? footnote note foot bottom page comment nota rodapé pé página comentário
+@latex
+\footnote{Note□}
+@typst
+#footnote[Note□]
+@markdown
+^[Note□]
+@@ Quotation in a block
+@? quote quotation citation block passage excerpt said indented citação bloco trecho longa recuada aspas disse
+@latex
+\begin{quote}
+  Text□
+\end{quote}
+@typst
+#quote(block: true)[
+  Text□
+]
+@markdown
+> Text□
+@@ Cite a reference
+@? cite citation reference bibliography source article book author citar citação referência bibliografia fonte artigo livro autor
+@latex
+\cite{key□}
+@typst
+#cite(<key□>)
+@markdown
+[@key□]
+@@ Refer to a figure, table or equation
+@? refer reference cross mention number figure table equation section label link ref referir referência cruzada mencionar número figura tabela equação seção rótulo
+@latex
+\ref{fig:name□}
+@typst
+#ref(<fig:name□>)
+@@ Link to a page
+@? link url address site web page internet hyperlink click endereço site página internet clicar
+@$ hyperref
+@latex
+\href{https://example.org}{text□}
+@typst
+#link("https://example.org")[text□]
+@markdown
+[text□](https://example.org)
+@@ Code in a block
+@? code program listing source monospace verbatim block script código programa fonte bloco monoespaçado
+@latex
+\begin{verbatim}
+print("Hello")□
+\end{verbatim}
+@typst
+```python
+print("Hello")□
+```
+@markdown
+```python
+print("Hello")□
+```
+@@ Text in columns
+@? columns column two text side beside newspaper split colunas coluna duas texto lado jornal dividir
+@$ multicol
+@latex
+\begin{multicols}{2}
+  Text□
+\end{multicols}
+@typst
+#columns(2)[
+  Text□
+]
+@@ Centered text
+@? center centered middle align text centralizar centralizado centro meio alinhar texto
+@latex
+\begin{center}
+  Text□
+\end{center}
+@typst
+#align(center)[
+  Text□
+]
+@@ New page
+@? page break new next jump start página quebra nova próxima pular
+@latex
+\newpage
+@typst
+#pagebreak()

@@ -27,6 +27,8 @@ formato não tem aparece apagado.
   Digitar `(`, `[` ou `$` sobre uma seleção a envolve.
 - **Janelas de inserir**: símbolos (`Alt+S`), equações com prévia (`Alt+E`), tabelas e matrizes como
   em uma planilha (`Alt+T`), referências (`Alt+R`), imagens coladas (`Ctrl+Alt+V`) ou arrastadas.
+- **Ajuda para escrever** (`Alt+H`): diga o que quer, como *uma equação em cima da outra*, e ela mostra o
+  código para o documento aberto, pronto para inserir, ao lado do mesmo em LaTeX ou Typst.
 - **O desenho no programa dele.** *Inserir > Editar desenho em outro programa* abre o desenho em
   TikZ ou CeTZ sob o cursor no TikZiT, no KTikZ ou em outro, que
   [você instala à parte](configuration.md#desenhos); cada gravação lá volta como uma edição aqui.

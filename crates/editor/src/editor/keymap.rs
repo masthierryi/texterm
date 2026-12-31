@@ -29,6 +29,8 @@ pub enum Tool {
     Equation,
     Table,
     References,
+    /// How to write what one wants, by the intention.
+    Helper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +174,7 @@ pub const COMMANDS: &[Action] = &[
     Action::Tool(Tool::Equation),
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
+    Action::Tool(Tool::Helper),
     Action::Find,
     Action::Replace,
     Action::FindNext(false),
@@ -250,6 +253,7 @@ impl Action {
             Self::Tool(Tool::Equation) => "Equation...",
             Self::Tool(Tool::Table) => "Table...",
             Self::Tool(Tool::References) => "Reference...",
+            Self::Tool(Tool::Helper) => "Writing helper...",
             Self::NewProject => "New project...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
@@ -415,11 +419,7 @@ impl Action {
             Self::TextColor | Self::Extract | Self::DrawOutside => {
                 matches!(format, Format::Latex | Format::Typst)
             }
-            Self::Bold
-            | Self::Italic
-            | Self::Comment
-            | Self::PasteImage
-            | Self::Tool(Tool::Symbols | Tool::Equation | Tool::Table | Tool::References) => {
+            Self::Bold | Self::Italic | Self::Comment | Self::PasteImage | Self::Tool(_) => {
                 format != Format::Plain
             }
             _ => true,

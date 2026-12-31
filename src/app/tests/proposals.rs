@@ -39,7 +39,7 @@ fn answers(content: &str) -> (String, std::sync::mpsc::Receiver<String>) {
     (address, asked)
 }
 
-pub(super) fn click_on(ctx: &Context, app: &mut Texterm, size: egui::Vec2, label: &str) {
+fn click_on(ctx: &Context, app: &mut Texterm, size: egui::Vec2, label: &str) {
     let mut input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         ..Default::default()
