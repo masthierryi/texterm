@@ -102,7 +102,7 @@ fn advanced(ui: &Ui, c: &Config, tab: Tab) -> bool {
     c.advanced_tabs.contains(&tab.key()) || !query(ui).is_empty()
 }
 
-/// The switch at the top of a tab, where it has something to show.
+/// The switch beside the name of a tab, where it has something to show.
 fn advanced_switch(ui: &mut Ui, c: &mut Config, tab: Tab) {
     // All that these have is common.
     if matches!(tab, Tab::Modules | Tab::Git) {
@@ -2360,12 +2360,21 @@ pub fn show(
             let footer = row.ceil() + air;
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
-                if has_shell {
+                {
                     let name = tabs.iter().find(|(own, ..)| own == tab);
                     let name = name.map_or("", |(.., name)| *name);
                     let title = if searching { "Search results" } else { name };
-                    let font = super::fonts::strong(ui.ctx(), c.ui_font_size * 22. / 13.);
-                    ui.label(egui::RichText::new(tr(title)).font(font));
+                    let size = if has_shell { 22. / 13. } else { 1. };
+                    let font = super::fonts::strong(ui.ctx(), c.ui_font_size * size);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(tr(title)).font(font));
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| {
+                            if !searching {
+                                advanced_switch(ui, c, *tab);
+                            }
+                        });
+                    });
                     ui.add_space(2.);
                 }
                 let width = ui.available_width();
@@ -2384,9 +2393,6 @@ pub fn show(
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         if !searching && *tab != Tab::Collaboration {
                             ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
-                        }
-                        if !searching {
-                            advanced_switch(ui, c, *tab);
                         }
                         for (page, ..) in tabs.iter().filter(|(own, ..)| searching || own == tab) {
                             match page {

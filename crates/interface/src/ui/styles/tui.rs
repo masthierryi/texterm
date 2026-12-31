@@ -150,16 +150,19 @@ impl UiStyle for Tui {
         let mark = if value { "[x]" } else { "[ ]" };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
-            let mark = ui.add(
-                egui::Label::new(RichText::new(mark).monospace().color(p.accent))
-                    .selectable(false)
-                    .sense(Sense::click()),
-            );
-            let text = ui.add(
-                egui::Label::new(label)
-                    .selectable(false)
-                    .sense(Sense::click()),
-            );
+            let mark = RichText::new(mark).monospace().color(p.accent);
+            let part = |text: egui::WidgetText| {
+                let part = egui::Label::new(text).selectable(false);
+                part.sense(Sense::click())
+            };
+            let (mark, text) = (part(mark.into()), part(label.into()));
+            // The mark comes before the name also in a row that starts on the right.
+            let (mark, text) = if ui.layout().prefer_right_to_left() {
+                let text = ui.add(text);
+                (ui.add(mark), text)
+            } else {
+                (ui.add(mark), ui.add(text))
+            };
             mark.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label)
             });
