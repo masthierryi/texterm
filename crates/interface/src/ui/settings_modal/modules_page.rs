@@ -53,7 +53,10 @@ pub(in crate::ui) fn module_toggle(ui: &mut Ui, c: &mut Config, module: Module) 
         crate::ui::widgets::toggle(ui, info.name, &mut on);
     });
     if is_last {
-        let why = "At least one of LaTeX, Typst and Markdown must remain active.";
+        let why = match module {
+            Module::Fast => "Fast Mode is the only active view of the only active format.",
+            _ => "At least one of LaTeX, Typst and Markdown must remain active.",
+        };
         button.response.on_disabled_hover_text(tr(why));
     }
     if on != c.modules.is_set(module) {

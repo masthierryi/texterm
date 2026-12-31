@@ -160,7 +160,7 @@ impl Modules {
 
     /// Markdown without PDF and without Fast Mode does nothing: it counts as sleeping.
     pub fn has_format(self, format: Module) -> bool {
-        let has_part = self.has(MarkdownPdf) || self.has(MarkdownFast);
+        let has_part = self.has(MarkdownPdf) || self.has(MarkdownFast) && self.has(Fast);
         self.has(format) && (format != Markdown || has_part)
     }
 
@@ -260,6 +260,10 @@ fn one_format_is_always_awake() {
     assert!(!modules.has(Latex) && modules.is_last_format(Typst));
     assert!(!modules.has(MarkdownPdf) && modules.is_set(MarkdownPdf));
     assert!(!Modules::default().is_last_format(Latex));
+    // With nothing but Markdown in Fast Mode, neither of the two can sleep.
+    let only = read("latex = false\ntypst = false\nmarkdown_pdf = false");
+    assert!(only.is_last_format(Fast) && only.is_last_format(MarkdownFast));
+    assert!(!only.is_last_format(Pdf) && !Modules::default().is_last_format(Fast));
     let text = toml::to_string(&modules).unwrap();
     assert_eq!(read(&text), modules);
 }
