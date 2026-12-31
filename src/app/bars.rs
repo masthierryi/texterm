@@ -199,18 +199,7 @@ impl Texterm {
         }
     }
 
-    /// How far down the text the cursor is, as Vim says it.
-    fn place(&self) -> String {
-        let buffer = self.active();
-        let (line, last) = (buffer.line(), buffer.rope().len_lines().saturating_sub(1));
-        match line {
-            0 => tr("Top").into(),
-            _ if line >= last => tr("Bottom").into(),
-            _ => format!("{}%", line * 100 / last),
-        }
-    }
-
-    /// One line of words, as in a terminal: the mode and the file on the left, the state
+    /// One line of words and symbols, as in a terminal: the mode and the file on the left, the state
     /// and where the cursor is on the right. From the right to the left, what does not
     /// fit is left out; the mode and the place always fit. Says whether the recipes are
     /// open.
@@ -233,18 +222,22 @@ impl Texterm {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let line = message(&s.position, "line", &(buffer.line() + 1).to_string());
             let position = message(&line, "column", &(buffer.column() + 1).to_string());
-            if fits(ui, 20) {
-                word(ui, c, &self.place(), p.soft);
-            }
             word(ui, c, &position, p.fg);
             if is_document && fits(ui, 40) {
                 let is_running = self.build.is_some();
                 let format = self.format();
                 (chosen, recipe, is_open) =
                     ui::status_bar::actions(ui, s, c, &self.bindings, is_running, format);
-                let work = tr(if self.is_fast() { "fast" } else { "source" });
+                let (work, name) = match self.is_fast() {
+                    true => ("<~>", tr("Fast Mode")),
+                    false => ("</>", tr("Source")),
+                };
                 let toggle = Action::TogglePreview;
-                if toggle.fits(format) && word(ui, c, work, p.soft).clicked() {
+                if toggle.fits(format)
+                    && ui::status_bar::symbol(ui, c, work, name, p.soft)
+                        .on_hover_text(self.tip(toggle, name))
+                        .clicked()
+                {
                     chosen = Some(toggle);
                 }
             }

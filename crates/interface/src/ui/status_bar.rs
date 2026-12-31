@@ -320,8 +320,23 @@ pub fn recipe_menu(
     (chosen, recipe, is_open)
 }
 
-/// What the terminal offers for a document, in words: `pdf  draft  compile ▴`, where the
-/// arrow opens the recipes, or `render` in Fast Mode. Laid out from right to left.
+/// A button of the terminal: a symbol of the keyboard, with its name for who points at it
+/// and for a screen reader.
+pub fn symbol(
+    ui: &mut Ui,
+    c: &Config,
+    symbol: &str,
+    name: &str,
+    color: egui::Color32,
+) -> egui::Response {
+    let button = super::widgets::word(ui, c, symbol, color);
+    let is_enabled = ui.is_enabled();
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, is_enabled, name));
+    button
+}
+
+/// What the terminal offers for a document, in symbols: `[p] >> |> ^`, for the PDF, the
+/// draft, compiling and the recipes, or `<*>` in Fast Mode. Laid out from right to left.
 pub fn actions(
     ui: &mut Ui,
     s: &Strings,
@@ -330,7 +345,6 @@ pub fn actions(
     running: bool,
     format: Format,
 ) -> (Option<Action>, Option<Way>, bool) {
-    use super::widgets::word;
     let p = crate::theme::palette(c);
     let tip = |action: Action, label: &str| {
         let chords = keys.active_chord(action, c.inline_preview);
@@ -353,16 +367,18 @@ pub fn actions(
         } else {
             p.muted
         };
-        let render =
-            word(ui, c, tr("render"), color).on_hover_text(tip(ToggleRender, &s.toggle_render));
+        let render = symbol(ui, c, "<*>", &s.toggle_render, color)
+            .on_hover_text(tip(ToggleRender, &s.toggle_render));
         return (render.clicked().then_some(ToggleRender), None, false);
     }
-    let arrow = word(ui, c, "\u{25b4}", p.muted).on_hover_text(&s.run_recipe);
+    let arrow = symbol(ui, c, "^", &s.run_recipe, p.muted).on_hover_text(&s.run_recipe);
     let (mut chosen, recipe, is_open) = recipe_menu(&arrow, s, c, true, format);
-    let [compile, stop] = ["compile", "stop"].map(tr);
-    // Both take the room of the longer one, so nothing moves when a build starts.
-    let longest = compile.chars().count().max(stop.chars().count());
-    let label = if running { stop } else { compile };
+    // Both have two letters, so nothing moves when a build starts.
+    let (mark, name) = if running {
+        ("[]", tr("Stop"))
+    } else {
+        ("|>", Compile.label(s))
+    };
     let help = if running {
         tr("Stop").to_owned()
     } else {
@@ -375,17 +391,19 @@ pub fn actions(
         format!("{}\n{way}{automatic}", tip(Compile, Compile.label(s)))
     };
     let color = if running { p.warning } else { p.accent };
-    let main = word(ui, c, &format!("{label:>longest$}"), color).on_hover_text(help);
+    let main = symbol(ui, c, mark, name, color).on_hover_text(help);
     if main.clicked() {
         chosen = Some(Compile);
     }
     if !c.inline_preview {
-        for (action, label, help) in [
-            (DraftRun, "draft", s.draft_help.as_str()),
-            (TogglePdf, "pdf", ""),
+        for (action, mark, help) in [
+            (DraftRun, ">>", s.draft_help.as_str()),
+            (TogglePdf, "[p]", ""),
         ] {
             let button = ui
-                .add_enabled_ui(action.fits(format), |ui| word(ui, c, tr(label), p.soft))
+                .add_enabled_ui(action.fits(format), |ui| {
+                    symbol(ui, c, mark, action.label(s), p.soft)
+                })
                 .inner
                 .on_disabled_hover_text(action.misfit(format))
                 .on_hover_text(format!("{}\n{help}", tip(action, action.label(s))).trim());
@@ -462,7 +480,7 @@ fn dropup_runs_once_above_the_status_bar() {
         .1
         .iter()
         .find_map(|shape| match &shape.shape {
-            Shape::Text(text) if text.galley.text() == "\u{25b4}" => {
+            Shape::Text(text) if text.galley.text() == "^" => {
                 Some(shape.shape.visual_bounding_rect().center())
             }
             _ => None,

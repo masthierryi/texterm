@@ -394,17 +394,18 @@ fn the_status_line_says_the_mode_and_the_file() {
                 _ => None,
             })
             .collect();
-        let mode = if fast { "fast" } else { "source" };
-        for expected in [mode, "STD", "status.tex", "1:1", "Top"] {
+        let mode = if fast { "<~>" } else { "</>" };
+        for expected in [mode, "STD", "status.tex", "1:1"] {
             assert!(
                 labels.iter().any(|l| l == expected),
                 "{expected}: {labels:?}"
             );
         }
         assert!(
-            !labels
-                .iter()
-                .any(|label| label.contains("History") || label.contains("Save Version")),
+            !labels.iter().any(|label| label == "Top"
+                || label.contains('%')
+                || label.contains("History")
+                || label.contains("Save Version")),
             "{labels:?}"
         );
     }

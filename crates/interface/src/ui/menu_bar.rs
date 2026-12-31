@@ -751,14 +751,10 @@ fn view_stays_open_across_mode_changes() {
     };
     c.inline_preview = true;
     let fast = frame(vec![], &c).1;
-    assert_eq!(click(locate(&fast, "render"), &c).1, Some(ToggleRender));
+    assert_eq!(click(locate(&fast, "<*>"), &c).1, Some(ToggleRender));
     c.inline_preview = false;
     let (_, out) = frame(vec![], &c);
-    for (word, action) in [
-        ("pdf", TogglePdf),
-        ("draft", DraftRun),
-        ("compile", Compile),
-    ] {
+    for (word, action) in [("[p]", TogglePdf), (">>", DraftRun), ("|>", Compile)] {
         assert_eq!(click(locate(&out, word), &c).1, Some(action));
     }
     click(locate(&out, &s.view_menu), &c);
