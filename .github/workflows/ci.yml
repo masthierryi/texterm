@@ -92,7 +92,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends strace python3-pil
           cargo build --release --locked
-          bench/guard.py target/release/texterm examples/thesis_benchmark
+          python3 bench/guard.py target/release/texterm examples/thesis_benchmark
       - name: Five minutes open
         env:
           TEXTERM_PDFIUM_PATH: ${{ github.workspace }}/pdfium/libpdfium.so
