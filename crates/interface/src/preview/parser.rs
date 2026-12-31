@@ -1457,7 +1457,7 @@ fn setting(lines: &[&str]) -> Option<usize> {
         return None;
     }
     // A definition of many lines; what never closes stays as it is.
-    (1..=lines.len().min(40)).find_map(|count| {
+    (1..=lines.len().min(40)).find(|&count| {
         let text = lines[..count].join("\n");
         let mut rest = text.trim()[1 + name.len()..].trim_start_matches('*').trim();
         // `\newcommand\x{…}`, without braces around the name.
@@ -1467,7 +1467,7 @@ fn setting(lines: &[&str]) -> Option<usize> {
         while let Some((_, next)) = group(rest, '{', '}').or_else(|| group(rest, '[', ']')) {
             rest = next.trim_start();
         }
-        rest.is_empty().then_some(count)
+        rest.is_empty()
     })
 }
 
