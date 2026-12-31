@@ -719,11 +719,7 @@ impl Texterm {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 ui.add_space(12.);
                 if is_vim && self.vim.mode == VimMode::Command {
-                    let prompt = if self.vim.searching {
-                        &s.search_prompt
-                    } else {
-                        &s.command_prompt
-                    };
+                    let prompt = self.vim.prompt();
                     let text = format!("{prompt}{}", self.vim.command);
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;

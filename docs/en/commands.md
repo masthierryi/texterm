@@ -62,6 +62,26 @@ A command whose module sleeps leaves the menus: see [Modules](configuration.md#m
 | **Edit dictionary** | **File** | The words that you accept. | No |
 | **Edit Snippets** | **File** | The short words that become longer text. | No |
 
+### Vim
+
+Beside the motions, the operators `d c y > <`, the text objects, `.` and the registers:
+
+| Keys | What they do |
+| --- | --- |
+| `:w` `:q` `:q!` | Save; close the tab; quit without saving. |
+| `:wq` `:x` | Save and close the tab. |
+| `:42` `:$` | Go to a line, or to the last one. |
+| `/` `?` `n` `N` | Search down or up, and again in the same way or the other. |
+| `*` `#` | The next or the previous place of the word under the cursor. |
+| `:s/a/b/` `:%s/a/b/g` | Replace in the line, in the selected lines, or in the whole document. `:2,5s` and `:.,$s` name the lines; the flags are `g`, `i` and `I`. |
+| `f` `t` `F` `T` `;` `,` | Find a character in the line, and again in the same way or the other. |
+| `dj` `dk` `dG` `d}` `d{` | Delete the lines down, up or to the end, or up to the end or the start of the paragraph. The same with `c` and `y`. |
+| `>>` `<<` `>j` `<G` | Indent and unindent lines. |
+
+A search is a regular expression, written as in Vim: `\(a\|b\)`, `x\+`, `\<word\>`, or `(a|b)` after `\v`. In
+the replacement, `&` is what was found, `\1` its first group and `\r` a new line. What finds nothing as an
+expression is looked for as it was typed, so `/\section` and `/\begin{` find the commands.
+
 ## Inserting
 
 | Feature | How to open | What it does | Goes online? |

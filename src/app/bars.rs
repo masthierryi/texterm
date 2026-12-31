@@ -321,11 +321,7 @@ impl Texterm {
                     chosen = Some(Action::SetVim(!is_vim));
                 }
                 if is_command {
-                    let prompt = if self.vim.searching {
-                        &s.search_prompt
-                    } else {
-                        &s.command_prompt
-                    };
+                    let prompt = self.vim.prompt();
                     let text = format!(" {prompt}{}", self.vim.command);
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;

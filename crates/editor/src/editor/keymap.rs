@@ -127,6 +127,8 @@ pub enum Action {
     MenuMode(&'static str),
     SmartIndent,
     CloseBuffer,
+    /// `:wq`.
+    SaveAndClose,
     BackToTex,
     CycleBuffer(bool),
     Status(Option<bool>),
@@ -350,7 +352,7 @@ impl Action {
                     &strings.next_buffer
                 }
             }
-            Self::CloseBuffer | Self::BackToTex => &strings.back_to_document,
+            Self::CloseBuffer | Self::SaveAndClose | Self::BackToTex => &strings.back_to_document,
             Self::Status(_) => &strings.status,
             Self::Relative(_) => &strings.relative,
             Self::ForceQuit | Self::Quit => &strings.quit,

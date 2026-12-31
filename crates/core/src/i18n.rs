@@ -856,8 +856,6 @@ interface_texts! {
     snippet_uncategorized = "Uncategorized";
     snippet_context_comment = "Comment";
     snippet_context_env = "Env: {environment}";
-    command_prompt = ":";
-    search_prompt = "/";
     position = "{line}:{column}";
     dirty_marker = "●";
     help_button = "[?]";

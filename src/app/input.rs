@@ -559,6 +559,12 @@ impl Texterm {
                 ui::styles::set_menu_mode(&mut config, mode);
             }
             Action::CloseBuffer => self.request(Pending::CloseBuffer, ctx),
+            Action::SaveAndClose => {
+                if !self.active().dirty || self.save(self.active) {
+                    self.finish(Pending::CloseBuffer, ctx);
+                }
+                return;
+            }
             Action::CycleBuffer(back) => {
                 let n = self.buffers.len();
                 let index = if back {

@@ -62,6 +62,26 @@ Um comando cujo módulo está desligado sai dos menus: veja [Módulos](configura
 | **Editar dicionário** | **Arquivo** | As palavras que você aceita. | Não |
 | **Editar snippets** | **Arquivo** | As palavras curtas que viram um texto maior. | Não |
 
+### Vim
+
+Além dos movimentos, dos operadores `d c y > <`, dos objetos de texto, do `.` e dos registradores:
+
+| Teclas | O que fazem |
+| --- | --- |
+| `:w` `:q` `:q!` | Salvar; fechar a aba; sair sem salvar. |
+| `:wq` `:x` | Salvar e fechar a aba. |
+| `:42` `:$` | Ir a uma linha, ou à última. |
+| `/` `?` `n` `N` | Buscar para baixo ou para cima, e de novo no mesmo sentido ou no outro. |
+| `*` `#` | O lugar seguinte ou o anterior da palavra sob o cursor. |
+| `:s/a/b/` `:%s/a/b/g` | Substituir na linha, nas linhas selecionadas ou no documento inteiro. `:2,5s` e `:.,$s` dizem as linhas; as opções são `g`, `i` e `I`. |
+| `f` `t` `F` `T` `;` `,` | Achar uma letra na linha, e de novo no mesmo sentido ou no outro. |
+| `dj` `dk` `dG` `d}` `d{` | Apagar as linhas para baixo, para cima ou até o fim, ou até o fim ou o começo do parágrafo. O mesmo com `c` e `y`. |
+| `>>` `<<` `>j` `<G` | Aumentar e diminuir o recuo de linhas. |
+
+A busca é uma expressão regular, escrita como no Vim: `\(a\|b\)`, `x\+`, `\<palavra\>`, ou `(a|b)` depois de
+`\v`. Na substituição, `&` é o que foi achado, `\1` o primeiro grupo e `\r` uma linha nova. O que não acha nada
+como expressão é procurado como foi digitado, e assim `/\section` e `/\begin{` acham os comandos.
+
 ## Inserir
 
 | Recurso | Como abrir | O que faz | Usa a rede? |

@@ -8,6 +8,7 @@
 - **Suggestions of others are told by name,** and reviewed one after the other in the comparison itself.
 - **The terminal style** has its symbol, `[∫_]`, search, equation, table and references in the menu bar, and SOURCE / FAST beside the mode.
 - **[Every command](docs/en/commands.md)** in one page: what it does, how to open it and whether it goes online.
+- **More of Vim:** `:wq`, `:x`, `:42`, `:s` and `:%s`, `?`, `*`, `#`, searches with regular expressions, `;` and `,`, `dj`, `dG`, `d}` and `<<`.
 
 ### Changed
 

@@ -116,11 +116,7 @@ impl Texterm {
                 .inner;
         }
         if command {
-            let prompt = if self.vim.searching {
-                &self.strings.search_prompt
-            } else {
-                &self.strings.command_prompt
-            };
+            let prompt = self.vim.prompt();
             let row = r.with_max_y(r.top() + 22.);
             ui.painter().rect_filled(row, 0., C::from_black_alpha(218));
             label(
