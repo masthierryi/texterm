@@ -32,6 +32,7 @@
 - [x] The drawing at the cursor (TikZ, CeTZ) opened in another program, and back
 - [x] Equation numbering from `\label`
 - [x] Fast Mode "Page View": on a sheet in place of the code or beside it, with the page and column breaks of the text and no line numbers
+- [ ] Page View closer to the print: the page breaks of the last compiled PDF (from SyncTeX), its margins and paper size, and floats where TeX puts them
 - [x] Rendered symbols in autocomplete, searched by name or synonym; citations, labels, files and own commands of the project
 - [x] Markdown in Fast Mode: headings, lists, tasks, quotes, tables, code, formulas, notes and citations
 

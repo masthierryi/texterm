@@ -1378,15 +1378,15 @@ fn line_ends(rope: &Rope, source: &str) -> Vec<usize> {
     }
     ends
 }
+/// `section` of `\section{…}`, or nothing.
+fn command_name(s: &str) -> &str {
+    let name = s.strip_prefix('\\').unwrap_or_default();
+    let end = name.find(|c: char| !c.is_ascii_alphabetic());
+    &name[..end.unwrap_or(name.len())]
+}
 fn preamble_command(s: &str) -> bool {
-    let name = s
-        .strip_prefix('\\')
-        .unwrap_or_default()
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or_default();
     matches!(
-        name,
+        command_name(s),
         "documentclass"
             | "usepackage"
             | "newcommand"
@@ -1401,6 +1401,74 @@ fn preamble_command(s: &str) -> bool {
             | "definecolor"
             | "pagestyle"
     )
+}
+
+/// How many lines, from the first of these, TeX reads and does not print: comments and
+/// settings. The empty lines after them go along when there was one before.
+fn unprinted(lines: &[&str], cleaned: &[&str], after_blank: bool) -> usize {
+    let mut end = 0;
+    while end < lines.len() {
+        let line = cleaned[end].trim();
+        end += if line.is_empty() && !lines[end].trim().is_empty() {
+            1
+        } else if line.starts_with(r"\begin{comment}") {
+            let close = lines[end..]
+                .iter()
+                .position(|l| l.contains(r"\end{comment}"));
+            let Some(close) = close else { break };
+            close + 1
+        } else if let Some(count) = setting(&cleaned[end..]) {
+            count
+        } else {
+            break;
+        };
+    }
+    if end > 0 && after_blank {
+        end += lines[end..]
+            .iter()
+            .take_while(|line| line.trim().is_empty())
+            .count();
+    }
+    end
+}
+
+/// How many lines a command that only sets something takes. Nothing when text comes after
+/// it on the same line: that text is printed.
+fn setting(lines: &[&str]) -> Option<usize> {
+    let first = lines[0].trim();
+    let name = command_name(first);
+    let is_setting = preamble_command(first)
+        || matches!(
+            name,
+            "setcounter"
+                | "addtocounter"
+                | "addtolength"
+                | "thispagestyle"
+                | "newenvironment"
+                | "renewenvironment"
+                | "captionsetup"
+                | "lstset"
+                | "tikzset"
+                | "usetikzlibrary"
+                | "makeatletter"
+                | "makeatother"
+        );
+    if !is_setting {
+        return None;
+    }
+    // A definition of many lines; what never closes stays as it is.
+    (1..=lines.len().min(40)).find_map(|count| {
+        let text = lines[..count].join("\n");
+        let mut rest = text.trim()[1 + name.len()..].trim_start_matches('*').trim();
+        // `\newcommand\x{…}`, without braces around the name.
+        if !command_name(rest).is_empty() {
+            rest = rest[1 + command_name(rest).len()..].trim_start();
+        }
+        while let Some((_, next)) = group(rest, '{', '}').or_else(|| group(rest, '[', ']')) {
+            rest = next.trim_start();
+        }
+        rest.is_empty().then_some(count)
+    })
 }
 
 fn preamble(lines: &[&str]) -> Option<(usize, usize)> {
@@ -2161,7 +2229,15 @@ impl Parser {
                     key.push_str(body);
                 }
             }
-            let read = |_: &str| Some(markdown::kind(&lines[range.clone()], range.start, &notes));
+            let is_note = self.is_reading
+                && lines[range.start].trim_start().starts_with("<!--")
+                && lines[range.end - 1].trim_end().ends_with("-->");
+            let read = |_: &str| match is_note {
+                true => Some(Kind::PreambleHidden {
+                    line_count: range.len(),
+                }),
+                false => Some(markdown::kind(&lines[range.clone()], range.start, &notes)),
+            };
             let Some(kind) = remembered(&mut self.cache, &mut cache, key.into(), read) else {
                 continue;
             };
@@ -2258,7 +2334,8 @@ impl Parser {
             let start = i;
             let s = cleaned[i].trim();
             i += 1;
-            if s.is_empty() {
+            let is_note = self.is_reading && !lines[start].trim().is_empty();
+            if s.is_empty() && !is_note {
                 continue;
             }
             if s.starts_with(r"\twocolumn") {
@@ -2267,7 +2344,23 @@ impl Parser {
             if s == r"\onecolumn" {
                 two = false;
             }
-            let kind = if let Some(cut) = Cut::of(s, two) {
+            // The settings before the document are a block of their own.
+            let setup = hidden.map_or(0, |(first, _)| first);
+            let limit = if start < setup { setup } else { lines.len() };
+            let skipped = match self.is_reading && (hidden.is_none() || start != setup) {
+                true => unprinted(
+                    &lines[start..limit],
+                    &cleaned[start..limit],
+                    start == 0 || lines[start - 1].trim().is_empty(),
+                ),
+                false => 0,
+            };
+            let kind = if skipped > 0 {
+                i = start + skipped;
+                Arc::new(Kind::PreambleHidden {
+                    line_count: skipped,
+                })
+            } else if let Some(cut) = Cut::of(s, two) {
                 Arc::new(Kind::Divider(cut))
             } else if let Some(tail) = s.strip_prefix(r"\printbibliography") {
                 let (opts, _) = options(tail);
@@ -2386,16 +2479,23 @@ impl Parser {
                 let is_paragraph =
                     self.is_reading && env.is_none() && i == start + 1 && is_prose(s);
                 if is_paragraph {
-                    let goes_on = |line: &&&str| {
-                        let line = line.trim();
+                    let goes_on = |&at: &usize| {
+                        let line = cleaned[at].trim();
                         let is_title = [r"\paragraph", r"\subparagraph"];
-                        is_prose(line) && !is_title.iter().any(|title| line.starts_with(title))
+                        // A comment in the middle does not end the paragraph.
+                        line.is_empty() && !lines[at].trim().is_empty()
+                            || is_prose(line)
+                                && !is_title.iter().any(|title| line.starts_with(title))
                     };
-                    i += cleaned[i..].iter().take_while(goes_on).count();
+                    i += (i..lines.len()).take_while(goes_on).count();
                 }
                 // Almost every block is a single line, and it is already done in `raw`.
                 let mut key: Cow<str> = match &raw[start..i] {
                     [line] => (*line).into(),
+                    several if is_paragraph => {
+                        let printed = several.iter().filter(|line| !line.trim().is_empty());
+                        printed.copied().collect::<Vec<_>>().join("\n").into()
+                    }
                     several => several.join("\n").into(),
                 };
                 if matches!(env, Some(("minipage", _)))
@@ -2406,7 +2506,7 @@ impl Parser {
                     key.to_mut().truncate(length);
                 }
                 if env.is_none()
-                    && !is_paragraph
+                    && !self.is_reading
                     && i == start + 1
                     && lines[start] != cleaned[start]
                     && !s.starts_with("$$")
@@ -2607,6 +2707,52 @@ f
             matches!(&spans[..], [InlineSpan::Text(a), InlineSpan::Styled(..), InlineSpan::Text(b)]
             if a == "Uma linha 🙂 " && b.contains("ação") && b.ends_with("e o fim."))
         );
+    }
+    /// The sheet shows what TeX prints: not the comments nor the settings.
+    #[test]
+    fn a_page_hides_what_tex_does_not_print() {
+        let text = "% topo 🙂\n\\documentclass{article}\n\\title{É}\n\\begin{document}\nUma\n% nota\nlinha.\n\n% só ação\n%\n\nDuas \\% certas.\n\\newcommand{\\x}[1]{%\n  #1}\n\\setlength\\parindent{0pt}\n\\setcounter{page}{2} Texto\n\\begin{comment}\nnada\n\\end{comment}\n\\begin{verbatim}\n% fica\n\\end{verbatim}\n\\section{Fim} % nota";
+        let rope = Rope::from_str(text);
+        let mut parser = Parser {
+            is_reading: true,
+            ..Default::default()
+        };
+        let blocks = parser.parse(&rope);
+        let hidden: Vec<_> = blocks
+            .iter()
+            .filter(|b| matches!(&*b.kind, Kind::PreambleHidden { .. }))
+            .map(|b| (b.start_line, b.end_line))
+            .collect();
+        assert_eq!(hidden, [(0, 0), (1, 2), (8, 10), (12, 14), (16, 18)]);
+        let printed = format!("{blocks:?}");
+        for gone in ["nota", "só ação", "parindent", "nada", "topo"] {
+            assert!(!printed.contains(gone), "{gone}: {printed}");
+        }
+        for kept in ["Uma linha.", "certas", "Texto", "% fica", "Fim"] {
+            assert!(printed.contains(kept), "{kept}: {printed}");
+        }
+        // In the editor, each comment is still a line to change.
+        let mut parser = Parser::default();
+        assert!(format!("{:?}", parser.parse(&rope)).contains("Uma"));
+        assert_eq!(
+            unprinted(
+                &["\\newcommand{\\x}{", "sem fim 🙂"],
+                &["\\newcommand{\\x}{", "sem fim 🙂"],
+                true
+            ),
+            0
+        );
+        let mut parser = Parser {
+            is_reading: true,
+            format: Some(Format::Markdown),
+            ..Default::default()
+        };
+        let blocks = parser.parse(&Rope::from_str("# É\n\n<!-- nota\n🙂 -->\n\nTexto"));
+        assert!(matches!(
+            &*blocks[1].kind,
+            Kind::PreambleHidden { line_count: 2 }
+        ));
+        assert_eq!(blocks.len(), 3);
     }
     #[test]
     fn a_figure_keeps_every_picture() {

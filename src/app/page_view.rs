@@ -85,7 +85,7 @@ impl Texterm {
         let font = FontId::new(self.config.editor_font_size + 1., self.ui_font.clone());
         let mono = FontId::new(self.config.editor_font_size, self.font.clone());
         let buffer = &mut self.buffers[self.active];
-        let mut view = Projection::new(buffer);
+        let mut view = Projection::unfolded(buffer);
         let mut style = editor_view::preview_style(
             &self.config,
             &self.project,

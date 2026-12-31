@@ -5177,6 +5177,48 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
     }
 }
 
+/// The sheet beside the code shows neither comments nor settings, and a block folded in the
+/// code is whole on it, drawn as code and not as text.
+#[test]
+fn the_page_beside_shows_only_what_goes_to_the_paper() {
+    use crate::config::PageView;
+    let text = "\\documentclass{article}\n\\usepackage{a}\n\\begin{document}\n% segredo 🌊\nAção.\n\n\\begin{lstlisting}\nx = 1\n\\end{lstlisting}\n\nFim é aqui.\n\\end{document}\n";
+    for style in crate::ui::styles::names() {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.clone(),
+            ..Default::default()
+        });
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(0, false);
+        app.action(Action::Sheet(PageView::Beside), &ctx);
+        app.buffers[0].collapsed.insert(6);
+        for _ in 0..4 {
+            draw(&ctx, &mut app, vec2(1200., 700.), vec![]);
+        }
+        assert!(app.active().collapsed.contains(&6), "{style}");
+        let edge = app.editor_rect.right();
+        let output = frame_output(&ctx, &mut app, vec2(1200., 700.), vec![]);
+        let mut page = String::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.pos.x > edge
+                && shape.clip_rect.left() >= edge
+            {
+                page += &format!("{}\n", text.galley.text());
+            }
+        }
+        // Each word is a drawing of its own.
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        for shown in ["Ação.", "x = 1", "Fim é aqui."] {
+            assert!(page.contains(shown), "{style} {shown}: {page}");
+        }
+        for hidden in ["segredo", "usepackage", "lstlisting"] {
+            assert!(!page.contains(hidden), "{style} {hidden}: {page}");
+        }
+    }
+}
+
 /// Another style brings other letters: the ones of the drawings kept from before are not
 /// where they were, and the strip showed any others.
 #[test]
