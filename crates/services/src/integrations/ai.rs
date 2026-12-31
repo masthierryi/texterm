@@ -381,7 +381,9 @@ impl Client {
             ..Default::default()
         });
         if status >= 300 {
-            let mut error = message(&s.ai_status_error, "status", &status.to_string());
+            let said = reason(&data).map(|said| format!(": {said}"));
+            let status_text = format!("{status}{}", said.unwrap_or_default());
+            let mut error = message(&s.ai_status_error, "status", &status_text);
             if status == 429 {
                 error.push_str(" Rate limit reached. Try again later.");
             }
@@ -431,9 +433,52 @@ impl Client {
             .iter()
             .map(|m| json!({"role":m.role,"content":m.content}))
             .collect();
-        json!({"model": self.model, "messages":messages,
-            "max_tokens": if inline {400} else {2048}, "temperature":if inline {0.2} else {0.5}})
+        let mut body = json!({"model": self.model, "messages": messages});
+        let is_openai = self.url == PROVIDERS[0].0;
+        let reasons = is_openai && is_reasoning(&self.model);
+        // OpenAI gave the limit another name, which the other services may not know.
+        let limit = match is_openai {
+            true => "max_completion_tokens",
+            false => "max_tokens",
+        };
+        body[limit] = match (reasons, inline) {
+            // The reasoning counts, and with little room no answer is left.
+            (true, true) => json!(4000),
+            (true, false) => json!(8000),
+            (false, true) => json!(400),
+            (false, false) => json!(2048),
+        };
+        if !reasons {
+            body["temperature"] = json!(if inline { 0.2 } else { 0.5 });
+        }
+        body
     }
+}
+
+/// The models of OpenAI that refuse `temperature`: o1, o3…, and GPT-5 and later.
+fn is_reasoning(model: &str) -> bool {
+    let model = model.trim_start_matches("ft:");
+    let number = |text: &str| {
+        let end = text.find(|c: char| !c.is_ascii_digit());
+        text[..end.unwrap_or(text.len())].parse::<u32>().ok()
+    };
+    let gpt = model.strip_prefix("gpt-").and_then(number);
+    gpt.is_some_and(|version| version >= 5) || model.strip_prefix('o').and_then(number).is_some()
+}
+
+/// What the service says of an error, in one short line and without keys.
+fn reason(data: &Value) -> Option<String> {
+    let text = data["error"]["message"]
+        .as_str()
+        .or(data["error"].as_str())?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = crate::privacy::redact(&text);
+    let mut chars = text.trim_end_matches('.').chars();
+    let mut short: String = chars.by_ref().take(200).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    (!short.is_empty()).then_some(short)
 }
 
 type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
@@ -772,5 +817,76 @@ mod tests {
         let data = client.payload(&msgs, true);
         assert_eq!(data["max_tokens"], 400);
         assert_eq!(data["temperature"], 0.2);
+    }
+    #[test]
+    fn each_kind_of_model_receives_the_fields_it_accepts() {
+        let fields = |url: &str, model: &str, inline| {
+            let client = Client {
+                url: url.into(),
+                model: model.into(),
+            };
+            let mut body = client.payload(&[Message::new("user", "ação".into())], inline);
+            let body = body.as_object_mut().unwrap();
+            assert_eq!(body.remove("model").unwrap(), model);
+            assert_eq!(body.remove("messages").unwrap()[0]["content"], "ação");
+            Value::Object(body.clone())
+        };
+        let openai = PROVIDERS[0].0;
+        for model in ["o1", "o4-mini", "gpt-5", "gpt-5.4-mini", "gpt-6.3-astra"] {
+            let chat = fields(openai, model, false);
+            assert_eq!(chat, json!({"max_completion_tokens": 8000}), "{model}");
+            let inline = fields(openai, model, true);
+            assert_eq!(inline, json!({"max_completion_tokens": 4000}));
+        }
+        for model in ["gpt-4.1-mini", "gpt-4o", "chatgpt-4o-latest", "omni"] {
+            let chat = json!({"max_completion_tokens": 2048, "temperature": 0.5});
+            assert_eq!(fields(openai, model, false), chat, "{model}");
+        }
+        for (url, _, _) in &PROVIDERS[1..] {
+            let chat = json!({"max_tokens": 2048, "temperature": 0.5});
+            assert_eq!(fields(url, "gpt-5", false), chat);
+        }
+    }
+
+    #[test]
+    fn an_error_shows_what_the_service_said() {
+        use std::{io::Write, net::TcpListener};
+        let said = |body: String| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(socket.try_clone().unwrap());
+                let (mut line, mut size) = (String::new(), 0);
+                while input.read_line(&mut line).unwrap() > 2 {
+                    let header = line.to_ascii_lowercase();
+                    if let Some(length) = header.strip_prefix("content-length: ") {
+                        size = length.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                input.read_exact(&mut vec![0; size]).unwrap();
+                write!(socket, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let model = "refused".into();
+            let client = Client { url, model };
+            let asked = [Message::new("user", "prompt".into())];
+            let error = client.complete(&Strings::default(), &asked, false);
+            server.join().unwrap();
+            error.unwrap_err()
+        };
+        let long = format!(
+            "Unsupported\n parameter, key sk-{} {}",
+            "a1".repeat(10),
+            "ç🙂".repeat(200)
+        );
+        let error = said(json!({"error": {"message": long}}).to_string());
+        assert!(
+            error.contains("(HTTP 400: Unsupported parameter, key [REDACTED] ç🙂"),
+            "{error}"
+        );
+        assert!(error.contains("…)") && !error.contains("a1a1"));
+        assert!(error.chars().count() < 320, "{error}");
+        assert!(said("not json".into()).contains("(HTTP 400)."));
     }
 }
