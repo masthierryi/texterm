@@ -263,9 +263,10 @@ pub fn recipe_menu(
             let labels = names.chain([s.compile_on_save.as_str()]);
             let width = super::widgets::rows_width(ui, labels) + 12.;
             ui.set_width(width.min(screen.width() - 32.));
+            ui.set_max_height(room.max(32.));
             egui::ScrollArea::vertical()
-                .max_height(room.clamp(32., 360.))
-                .min_scrolled_height(room.clamp(32., 360.))
+                .max_height(room.max(32.))
+                .min_scrolled_height(32.)
                 .show(ui, |ui| {
                     let mut armed = c.auto_compile_on_save;
                     super::widgets::auto_compile(ui, s, &mut armed, c.auto_save);

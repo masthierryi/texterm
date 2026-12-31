@@ -464,11 +464,9 @@ fn searchable_with_default(
                     ui.close();
                 }
             }
-            egui::ScrollArea::vertical().max_height(260.).show_rows(
-                ui,
-                height,
-                shown.len(),
-                |ui, range| {
+            egui::ScrollArea::vertical()
+                .max_height(super::widgets::list_height(ui, &button, 6.))
+                .show_rows(ui, height, shown.len(), |ui, range| {
                     for name in &shown[range] {
                         let family = typefaces
                             .then(|| crate::ui::fonts::preview(ui.ctx(), name))
@@ -491,8 +489,7 @@ fn searchable_with_default(
                             ui.close();
                         }
                     }
-                },
-            );
+                });
             super::widgets::description(
                 ui,
                 if typefaces {

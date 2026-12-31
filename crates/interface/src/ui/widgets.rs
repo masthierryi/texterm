@@ -786,6 +786,18 @@ pub fn list_width(ui: &Ui, width: f32) -> f32 {
     (width + 12.).min(room).max(40.)
 }
 
+/// How tall the list of an open dropdown can be: all the space on the larger side of the
+/// button, less what the popup shows around the list, in rows.
+pub fn list_height(ui: &mut Ui, button: &Response, around: f32) -> f32 {
+    let screen = ui.ctx().content_rect();
+    let below = screen.bottom() - button.rect.bottom();
+    let above = button.rect.top() - screen.top();
+    let room = below.max(above) - 28.;
+    // egui gives 400 points to a popup that does not ask for more.
+    ui.set_max_height(room);
+    (room - around * row_height(ui)).max(64.)
+}
+
 /// Choose a row with the mouse or with the arrows and Enter.
 pub fn options_popup(
     button: &Response,
@@ -829,7 +841,7 @@ pub fn options_popup(
         ui.data_mut(|d| d.insert_temp(cursor_id, keyboard));
         ui.set_width(inner);
         egui::ScrollArea::vertical()
-            .max_height(240.)
+            .max_height(list_height(ui, button, 3.))
             .show(ui, |ui| {
                 ui.set_width((inner - 12.).max(32.));
                 for (index, label) in labels.iter().enumerate() {
@@ -1090,11 +1102,9 @@ impl Models {
             }
             let mut preview = model.clone();
             let default = crate::config::Config::default().ai_model;
-            egui::ScrollArea::vertical().max_height(220.).show_rows(
-                ui,
-                row_height(ui),
-                self.models.len(),
-                |ui, range| {
+            egui::ScrollArea::vertical()
+                .max_height(list_height(ui, &button, 6.))
+                .show_rows(ui, row_height(ui), self.models.len(), |ui, range| {
                     for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
                         let name = badge(id, Some(*free));
                         let row = described_row(ui, &name, *id == default, id == model, None, None);
@@ -1107,8 +1117,7 @@ impl Models {
                             ui.close();
                         }
                     }
-                },
-            );
+                });
             description(
                 ui,
                 format!("Send AI requests to the configured provider using {preview}."),
@@ -1254,6 +1263,40 @@ pub fn background_around(
         });
     });
     Shape::Vec(shapes)
+}
+
+#[test]
+fn a_long_list_uses_the_free_height_of_the_window() {
+    let ctx = egui::Context::default();
+    let names: Vec<_> = (0..60).map(|i| format!("Option {i}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let tall = |height: f32, space: f32| {
+        let mut popup = egui::Rect::NOTHING;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., height));
+        for _ in 0..4 {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add_space(space);
+                    let button = dropdown_button(ui, "Select", 240.);
+                    egui::Popup::open_id(ui.ctx(), dropdown(&button).get_id());
+                    options_popup(&button, &names, Some(0), None, |_| "About".into());
+                    popup = dropdown(&button).get_popup_rect().unwrap_or(popup);
+                },
+            )
+            .textures_delta
+            .clear();
+        }
+        assert!(screen.contains_rect(popup), "{popup:?}");
+        popup.height()
+    };
+    assert!(tall(900., 20.) > 700.);
+    // Below there is no space: the list goes above the button.
+    assert!(tall(900., 800.) > 600.);
+    assert!(tall(300., 20.) < 280.);
 }
 
 #[test]

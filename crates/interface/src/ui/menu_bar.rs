@@ -444,6 +444,7 @@ pub fn show(
 
                         let room = (ui.ctx().content_rect().bottom() - button.rect.bottom() - 24.)
                             .max(32.);
+                        ui.set_max_height(room);
                         egui::ScrollArea::vertical()
                             .max_height(room)
                             .min_scrolled_height(32.)
