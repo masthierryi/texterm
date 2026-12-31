@@ -44,7 +44,8 @@ One file adds one thing:
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
 | An icon | A line in `crates/interface/data/icons/line.txt` |
 | A tool window button | A `Tool` in `left_bar` or `right_bar` of `src/app/shell.rs` |
-| An interface style | A file with a `Skin` in `crates/interface/src/ui/styles/` and its name in `SKINS` of `graphic.rs`, or a `.toml` in the user's `styles` folder |
+| An interface style | A folder in `styles/`, as `RICING.md` says, then `python3 tools/styles.py` and its pictures (`UPDATE_SNAPSHOTS=1 cargo test pictures`) |
+| What a style can draw | A layer in `styles/package/paint.rs` or a setting in `styles/package.rs`; never a condition with the name of a style |
 | A template of the gallery | A folder in `gallery/`, then `python3 tools/gallery.py` |
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |
 
@@ -72,5 +73,5 @@ Test helpers used by another crate go behind `#[cfg(any(test, feature = "testing
 
 ## Hard Technical Invariants
 - **egui 0.36.2 RwLock Deadlock:** Never call `ctx.load_texture`, `ctx.fonts_mut`, `ctx.set_fonts`, or `ctx.set_pixels_per_point` inside `ctx.data_mut(...)` or `ctx.fonts(...)` closures.
-- **UI Parity (`UiStyle`):** Both `TUI` and `Modern GUI` render on `egui` via `UiStyle`. Preserve resize dividers and floating card spacing.
+- **UI Parity (`UiStyle`):** Both `TUI` and the graphical styles render on `egui` via `UiStyle`. Preserve resize dividers and floating card spacing.
 - **Locked CI Builds:** GitHub Actions runs with `--locked`. Whenever `Cargo.toml` changes, run `cargo test` so `Cargo.lock` stays synced.

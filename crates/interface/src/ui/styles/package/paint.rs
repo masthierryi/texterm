@@ -322,7 +322,7 @@ pub struct Layer {
 }
 
 /// The keys of each kind, whose first says which kind it is.
-const KINDS: [&[&str]; 9] = [
+pub(super) const KINDS: [&[&str]; 9] = [
     &["fill", "cut", "flare"],
     &[
         "border", "shade", "width", "side", "sides", "dash", "cut", "marks",

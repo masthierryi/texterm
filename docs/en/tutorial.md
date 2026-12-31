@@ -145,8 +145,8 @@ relay choices, port details and security considerations.
 - `F1` to `F4` hide the left, bottom, top and right panels, as `h j k l` in Vim. **Settings >
   Layout** changes the side of each one.
 - `Alt+Shift+T` changes the colors, shown on the whole window while you choose.
-- **Settings > Appearance** changes the style: Modern, Orchard, Studio, Blocks, Doll, the terminal
-  one (TUI), or one of yours.
+- **Settings > Appearance** changes the style: Code, the terminal one (TUI), or a package you
+  import, such as Modern, Orchard, Studio, Blocks and Doll.
 - **Settings > Modules** puts to sleep what you do not use.
 
 ![Changing the style](../../assets/screenshots/styles.gif)

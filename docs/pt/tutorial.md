@@ -129,8 +129,8 @@ aprovação do anfitrião antes de selecionar **Permitir**. Consulte
 - `F1` a `F4` escondem os painéis da esquerda, de baixo, de cima e da direita, como `h j k l` no
   Vim. **Configurações > Disposição** muda o lado de cada um.
 - `Alt+Shift+T` troca as cores, mostradas na janela inteira enquanto se escolhe.
-- **Configurações > Aparência** troca o estilo: Modern, Orchard, Studio, Blocks, Doll, o de terminal
-  (TUI) ou um seu.
+- **Configurações > Aparência** troca o estilo: Code, o de terminal (TUI) ou um pacote importado, como
+  Modern, Orchard, Studio, Blocks e Doll.
 - **Configurações > Módulos** põe para dormir o que não se usa.
 
 ![Troca de estilo](../../assets/screenshots/styles.gif)

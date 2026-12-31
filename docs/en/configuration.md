@@ -116,29 +116,32 @@ follow the system.
 ![Changing the style](../../assets/screenshots/styles.gif)
 
 A style is the shape of the interface: corners, spaces, buttons, icons and letters. Each one opens
-with a dark and a light theme made for it, and remembers its own options.
+with a dark and a light theme made for it, and remembers its own options. Code and TUI come with the
+program. The others are packages: download the ZIP from [`styles/`](https://github.com/masthierryi/texterm/tree/main/styles)
+and choose **Settings > Appearance > Import Style…**. Who used one of them before keeps the choice, and
+sees Code until the import.
 
 | Style | |
 | --- | --- |
-| Modern | Neutral gray and thin rules; color is left for what has a meaning |
+| Code | The arrangement of the usual code editors: curved tabs, compact menus, the project in the middle of the bar |
+| TUI | A terminal, like Neovim and zathura |
+| Modern (`modern_gui.zip`) | Neutral gray and thin rules; color is left for what has a meaning |
 | Orchard | Glass, soft surfaces and space |
 | Studio | A drafting table: straight corners and compact |
 | Blocks | A room of oak and stone, with the tools in an inventory, a heart for each two errors and the lines you wrote as experience |
 | Doll | A toy box: pink, round and shiny |
-| Code | The arrangement of the usual code editors: curved tabs, compact menus, the project in the middle of the bar |
-| TUI | A terminal, like Neovim and zathura |
 
-To make another, **Settings > Appearance** exports a guide (`STYLE_SPEC.md`) with every option and a
-template. Copy it to `styles/my-style.toml`:
+To change the options of one and keep the result with a name, **Settings > Appearance** exports a guide
+(`STYLE_SPEC.md`) with every option and a template. Copy it to `styles/my-style.toml`:
 
 ```toml
-base_style = "modern_gui"
+base_style = "code"            # tui, code or an installed package
 corner_radius = 4
 icons_dir = "my-style/icons"   # SVG; what is missing comes from the program
 ```
 
-To make one from a screenshot, by hand or with an AI assistant, there is
-[a guide of its own](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md).
+To change how each piece is drawn, or to copy a screenshot by hand or with an AI assistant, make a package:
+[RICING.md](https://github.com/masthierryi/texterm/blob/main/RICING.md) has the whole format.
 
 ## Panels
 

@@ -25,8 +25,8 @@ Each layer uses only the ones below it. The heavy dependencies stay where they a
 compile the editor again.
 
 Plain data and free functions. An abstraction only exists when the third case appears. Three were
-left: `UiStyle`, what an interface style paints; `Skin`, how a graphical style makes each piece; and
-`Panel`, a window of the Insert menu. `tools/loc.py --check` measures the lines of each module and
+left: `UiStyle`, what an interface style paints, with the terminal and the graphical ones as its two
+painters; `Layer`, what a style package draws a piece with; and `Panel`, a window of the Insert menu. `tools/loc.py --check` measures the lines of each module and
 fails over the limit: raising it is a decision that shows in the review.
 
 ## A frame
@@ -152,7 +152,8 @@ One door for each, so checking the promise is reading one file:
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |
 | A module | A line in `LIST` (`modules.rs`) |
 | A language of the interface | `crates/core/locales/<code>.toml` and a line in `SHIPPED` (`i18n.rs`) |
-| An interface style | A `Skin` in `ui/styles/`, or a `.toml` in the folder of the person |
+| An interface style | A folder in `styles/`, then `tools/styles.py` ([format](https://github.com/masthierryi/texterm/blob/main/RICING.md)) |
+| What a style can draw | A kind of layer in `ui/styles/package/paint.rs`, or a setting in `package.rs`, never a condition with the name of a style |
 | A template of the gallery | A folder in `gallery/`, then `tools/gallery.py` |
 
 ## Tests

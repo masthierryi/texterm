@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Styles are packages:** a ZIP of text files and pictures, imported in Settings with a preview, without compiling. [RICING.md](RICING.md) has the format, and `styles/` the ones to download.
+
+### Changed
+
+- **Only Code and TUI come with the program,** and new people start with Code. Modern, Orchard, Studio, Blocks and Doll are ZIPs. Who used one of them, or its theme, icons or font, keeps the choice, sees Code and is told which file to import; the options come back with it. The styles made from them (`styles/*.toml`) too.
+- The ruler of Studio has no numbers, and the clouds of Doll repeat in two sizes.
+
 ## 0.6.1-beta.1
 
 Install over the earlier version. The first opening moves your keys from `secrets.toml` to the credential store of the system and deletes that file.
@@ -17,7 +28,7 @@ Install over the earlier version. The first opening moves your keys from `secret
 - **A drawing in its own program:** the TikZ or CeTZ at the cursor opens in TikZiT, KTikZ or another, and each save there comes back.
 - **Outline** of the document across its files (`Ctrl+Shift+O`), and a selection that becomes a file of its own (`Ctrl+Shift+X`).
 - **Checks between files:** references and citations that nothing defines, and commands whose package is missing, added with one click. Colors and completion in `.bib`.
-- **Code,** a style with the arrangement of the usual code editors, and [a guide](CUSTOMIZING.md) to make an interface of your own from a screenshot.
+- **Code,** a style with the arrangement of the usual code editors, and a guide to make an interface of your own from a screenshot.
 - **Aged paper** for the PDF, only on the screen: the file does not change.
 - **Packages for macOS,** Apple Silicon and Intel, built by the release workflow. Nobody has opened them on a real Mac yet.
 

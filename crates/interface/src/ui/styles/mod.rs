@@ -1359,6 +1359,9 @@ mod tests {
     #[test]
     #[ignore = "in a process that `who_used_a_moved_style_gets_it_back` opens"]
     fn an_upgrade() {
+        if std::env::var_os("TEXTERM_ONLY_BUILTIN_STYLES").is_none() {
+            return;
+        }
         let zips = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles");
         refresh();
         assert_eq!(names(), [TUI, CODE]);

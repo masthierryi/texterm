@@ -144,6 +144,50 @@ fn a_layer_without_its_picture_is_left_out() {
     );
 }
 
+/// The package of `RICING.md` works as it is written there, and the page names every piece,
+/// every item of the bar and every layer.
+#[test]
+fn the_guide_is_true() {
+    let guide = include_str!("../../../../../../RICING.md").replace("\r\n", "\n");
+    let mut files = Files::new();
+    for name in ["style.toml", "look.toml", "paint.toml", "themes.toml"] {
+        let (_, text) = guide
+            .split_once(&format!("\n`{name}`\n\n```toml\n"))
+            .unwrap();
+        let (text, _) = text.split_once("```").unwrap();
+        files.insert(name.into(), text.into());
+    }
+    let (_, bar) = guide.split_once("```toml\n[bar]").unwrap();
+    let bar = format!("[bar]{}", bar.split_once("```").unwrap().0);
+    files.insert("layout.toml".into(), bar.into());
+    let paper = Package::read(&files).unwrap();
+    assert_eq!(paper.warnings, Vec::<String>::new());
+    assert_eq!((paper.look.id, paper.look.tab), ("paper_desk", 30.));
+    assert_eq!((paper.themes.len(), paper.look.place.end.len()), (2, 4));
+    let items = PARTS.iter().map(|(name, _)| *name);
+    for name in PIECES.into_iter().chain(items) {
+        assert!(guide.contains(&format!("`{name}`")), "{name}");
+    }
+    for keys in paint::KINDS {
+        for key in keys {
+            let is_said = [format!("`{key}"), format!("{key} = ")];
+            assert!(is_said.iter().any(|said| guide.contains(said)), "{key}");
+        }
+    }
+}
+
+/// What the first version of the format said is understood by every later one. These files
+/// are never written again.
+#[test]
+fn packages_of_version_1_still_open() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/styles-v1");
+    for id in ["modern_gui", "orchard", "studio", "blocks", "doll"] {
+        let style = install::Incoming::open(&folder.join(format!("{id}.zip"))).unwrap();
+        assert_eq!(style.id(), id);
+        assert_eq!(style.package.warnings, Vec::<String>::new());
+    }
+}
+
 /// The files people download open without a warning, and draw what their folder says.
 #[test]
 fn the_styles_to_download_are_understood() {
