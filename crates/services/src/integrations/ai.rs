@@ -161,11 +161,13 @@ fn usage_path() -> Option<std::path::PathBuf> {
 static STATS: LazyLock<Mutex<Ledger>> = LazyLock::new(|| {
     Mutex::new(
         usage_path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice(&v).ok())
+            .and_then(|path| saved(&path))
             .unwrap_or_default(),
     )
 });
+fn saved(path: &Path) -> Option<Ledger> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
 static PRICES: Mutex<BTreeMap<(String, String), bool>> = Mutex::new(BTreeMap::new());
 
 pub fn usage(model: &str) -> Usage {
@@ -396,7 +398,14 @@ impl Client {
     }
 
     fn record(&self, delta: Usage) {
-        let mut stats = STATS.lock().unwrap();
+        self.record_in(&mut STATS.lock().unwrap(), usage_path().as_deref(), delta);
+    }
+
+    fn record_in(&self, stats: &mut Ledger, path: Option<&Path>, delta: Usage) {
+        // Another window may have added its own since the last time.
+        if let Some(saved) = path.and_then(saved) {
+            *stats = saved;
+        }
         let item = stats
             .entry(crate::calendar::today())
             .or_default()
@@ -414,11 +423,11 @@ impl Client {
         {
             item.is_free = *free;
         }
-        if let Some(path) = usage_path()
+        if let Some(path) = path
             && fs::create_dir_all(path.parent().unwrap()).is_ok()
         {
-            let _ = crate::files::write_file(&path, |file| {
-                serde_json::to_writer(file, &*stats).map_err(std::io::Error::other)
+            let _ = crate::files::write_file(path, |file| {
+                serde_json::to_writer(file, stats).map_err(std::io::Error::other)
             });
         }
     }
@@ -795,6 +804,29 @@ mod tests {
         );
         assert_eq!(totals.rate_limit_remaining, Some(48));
         assert_eq!(totals.rate_limit_limit, Some(60));
+    }
+
+    #[test]
+    fn two_windows_add_to_the_same_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_usage.json");
+        let client = Client::new(&Config::default(), "ação");
+        let (mut one, mut other) = (Ledger::new(), Ledger::new());
+        let add = |window: &mut Ledger| {
+            let delta = Usage {
+                requests: 1,
+                prompt_tokens: 10,
+                ..Default::default()
+            };
+            client.record_in(window, Some(&path), delta);
+        };
+        add(&mut one);
+        add(&mut other);
+        add(&mut one);
+        for ledger in [one, saved(&path).unwrap()] {
+            let usage = &ledger[&crate::calendar::today()]["ação"];
+            assert_eq!((usage.requests, usage.prompt_tokens), (3, 30));
+        }
     }
 
     #[test]
