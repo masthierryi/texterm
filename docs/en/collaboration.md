@@ -71,8 +71,8 @@ itself use a relay when a direct network path is unavailable.
 
 ### Direct setup
 
-1. On the host select **Direct**. Set **Relay** to `public` for the default n0 relay, `none` to
-   disable relaying, or the URL of a separately operated relay.
+1. On the host select **Direct**. Set **Relay** to **Public** for the default n0 relay, **None** to
+   disable relaying, or **Own address** for a separately operated relay.
 2. Start the session and send the invite privately. The guest needs texterm with direct collaboration
    support and internet access for the public relay. A build made with `--no-default-features` omits
    direct sessions.
@@ -80,7 +80,7 @@ itself use a relay when a direct network path is unavailable.
    session can reuse the previous admission.
 
 The relay can see network addresses, timing and traffic volume. It cannot read the end-to-end
-encrypted text. The public relay is operated by n0 and has no service guarantee. With `none`, iroh
+encrypted text. The public relay is operated by n0 and has no service guarantee. With **None**, iroh
 must establish a direct path. Restrictive firewalls or NATs may prevent this. A custom relay or
 Tailscale may help when the public path is blocked.
 
@@ -99,7 +99,7 @@ contains a Docker Compose configuration. It requires a public server and a DNS n
    docker compose up -d
    ```
 
-4. On the host set **Relay** to the HTTPS URL, for example `https://relay.example.org`. Start a new
+4. On the host set **Relay** to **Own address** and write the HTTPS URL, for example `https://relay.example.org`. Start a new
    session and share its new invite. The invite carries the host's relay address to the guest.
 
 A relay forwards encrypted traffic and does not host the project. To keep the whole session on a
@@ -156,7 +156,7 @@ stored in the session database.
 - **This computer:** The invite works only on the host computer. Choose Tailscale or Direct for a remote guest.
 - **Tailscale:** Check both devices' connection status, sharing permissions, access rules and the
   host firewall for the chosen TCP port.
-- **Direct:** Check the host's approval dialog and compare the code. If `none` fails, try `public`.
+- **Direct:** Check the host's approval dialog and compare the code. If **None** fails, try **Public**.
   Restrictive networks may require Tailscale or a reachable custom relay.
 - **Invite rejected:** Ask the host for the current invite. Replacing an invite revokes the old one.
 

@@ -752,12 +752,14 @@ fn collaboration(
                     "Only devices of your Tailscale network can join, and Tailscale encrypts the traffic."
                 }
                 CollabBindMode::Direct => {
-                    text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
-                    "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists."
+                    "Participants on any network join with the invite, and each one waits for approval. The text is encrypted from end to end."
                 }
             };
             if query(ui).is_empty() {
                 ui.add(egui::Label::new(egui::RichText::new(tr(who)).weak()).wrap());
+            }
+            if c.collab_bind_mode == CollabBindMode::Direct {
+                relay(ui, &mut c.collab_relay);
             }
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
@@ -1696,6 +1698,56 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
             slider(ui, &mut c.fast_comment_opacity, 0.15..=1.0);
         });
     });
+}
+
+/// The computer in the middle of a direct session: which one, when it is needed and what it
+/// sees.
+fn relay(ui: &mut Ui, relay: &mut String) {
+    let kinds = [
+        ("public", "Public"),
+        ("none", "None"),
+        ("https://", "Own address"),
+    ];
+    // Anything that is not one of the two words is an address.
+    let kind = |relay: &str| match relay.trim() {
+        "public" => "public",
+        "none" => "none",
+        _ => "https://",
+    };
+    let old = kind(relay);
+    let mut now = old.to_owned();
+    choice(
+        ui,
+        "Relay",
+        &mut now,
+        &kinds.map(|(id, name)| (id, tr(name))),
+    );
+    if now != old {
+        *relay = now.clone();
+    }
+    let why = match now.as_str() {
+        "public" => {
+            "The relay of n0, the makers of iroh. Free, without an account and without a guarantee of service."
+        }
+        "none" => {
+            "Only a direct connection. The most private choice; it may fail behind a firewall or a mobile network."
+        }
+        _ => {
+            text_row(
+                ui,
+                "Address of the relay",
+                relay,
+                "https://relay.example.org",
+            );
+            "A relay on an own server. The invite carries the address, and the guests need no setting."
+        }
+    };
+    if query(ui).is_empty() {
+        let what = "A relay is a server that helps two computers find each other, and passes the encrypted traffic on when no direct path exists. It sees the network addresses, the times and the volume, never the text.";
+        for text in [why, what] {
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+        }
+    }
 }
 
 /// What only TeX has.
