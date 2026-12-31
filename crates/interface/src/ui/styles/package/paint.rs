@@ -26,6 +26,8 @@ pub enum Ink {
     Mixed(Box<Ink>, Box<Ink>, f32),
     Faded(Box<Ink>, f32),
     Solid(Box<Ink>),
+    /// As transparent as the window.
+    Clear(Box<Ink>),
     /// Black or white, whichever reads better over it.
     On(Box<Ink>),
     /// One for the dark themes and one for the light ones.
@@ -66,7 +68,7 @@ impl Ink {
         let part = |key: &str| Self::read(table.get(key)?, inks).map(Box::new);
         let share = |key: &str| Some(number(table.get(key)?)?.clamp(0., 1.));
         let known = [
-            "dark", "light", "on", "color", "mix", "by", "alpha", "solid",
+            "dark", "light", "on", "color", "mix", "by", "alpha", "solid", "clear",
         ];
         if !table.keys().all(|key| known.contains(&key.as_str())) {
             return None;
@@ -87,6 +89,9 @@ impl Ink {
         if table.get("solid").and_then(Value::as_bool) == Some(true) {
             ink = Self::Solid(Box::new(ink));
         }
+        if table.get("clear").and_then(Value::as_bool) == Some(true) {
+            ink = Self::Clear(Box::new(ink));
+        }
         Some(ink)
     }
 
@@ -99,6 +104,7 @@ impl Ink {
             Self::Mixed(a, b, by) => of(a).lerp_to_gamma(of(b), *by),
             Self::Faded(ink, alpha) => of(ink).gamma_multiply(*alpha),
             Self::Solid(ink) => of(ink).to_opaque(),
+            Self::Clear(ink) => of(ink).gamma_multiply(f32::from(given.a()) / 255.),
             Self::On(ink) => super::contrast(of(ink)),
             Self::Shade(dark, light) => of(if p.is_dark() { dark } else { light }),
         }
@@ -113,14 +119,14 @@ enum Length {
 }
 
 impl Length {
-    fn read(value: &Value) -> Option<Self> {
+    fn read(value: &Value, low: f32, high: f32) -> Option<Self> {
         if let Some(share) = value.as_str().and_then(|text| text.strip_suffix('%')) {
             let share: f32 = share.trim().parse().ok()?;
             return (0. ..=400.)
                 .contains(&share)
                 .then_some(Self::Share(share / 100.));
         }
-        Some(Self::Points(number(value)?.clamp(0., 4096.)))
+        Some(Self::Points(number(value)?.clamp(low, high)))
     }
     fn of(self, whole: f32) -> f32 {
         match self {
@@ -143,7 +149,7 @@ enum Radius {
 #[derive(Clone, Copy, Debug)]
 struct Place {
     /// From the left, the top, the right and the bottom; below zero it goes out.
-    inset: [f32; 4],
+    inset: [Length; 4],
     size: [Option<Length>; 2],
     at: Align2,
     offset: Vec2,
@@ -152,9 +158,10 @@ struct Place {
 impl Place {
     fn of(&self, piece: Rect) -> Rect {
         let [left, top, right, bottom] = self.inset;
+        let (width, height) = (piece.width(), piece.height());
         let mut room = piece;
-        room.min += vec2(left, top);
-        room.max -= vec2(right, bottom);
+        room.min += vec2(left.of(width), top.of(height));
+        room.max -= vec2(right.of(width), bottom.of(height));
         if !room.is_positive() {
             return Rect::from_min_size(room.min, Vec2::ZERO);
         }
@@ -279,17 +286,43 @@ enum Kind {
         ink: Ink,
         size: f32,
     },
+    /// A picture repeated, which empties by steps: `images` go from the empty one to the
+    /// full one.
+    Meter {
+        count: Count,
+        images: Vec<Arc<Picture>>,
+        pictures: usize,
+        is_reversed: bool,
+    },
+    /// How far the count is from the next `of`.
+    Progress {
+        count: Count,
+        of: usize,
+        ink: Ink,
+        rest: Ink,
+        segments: usize,
+        gap: f32,
+    },
+    /// How many times the count went over `of`.
+    Number {
+        count: Count,
+        of: usize,
+        ink: Ink,
+        size: f32,
+    },
 }
 
 #[derive(Clone, Debug)]
 pub struct Layer {
     place: Place,
     radius: Radius,
+    /// Only over a window that is clear, or only over a solid one.
+    when: Option<bool>,
     kind: Kind,
 }
 
 /// The keys of each kind, whose first says which kind it is.
-const KINDS: [&[&str]; 6] = [
+const KINDS: [&[&str]; 9] = [
     &["fill", "cut", "flare"],
     &[
         "border", "shade", "width", "side", "sides", "dash", "cut", "marks",
@@ -298,8 +331,39 @@ const KINDS: [&[&str]; 6] = [
     &["gradient", "over"],
     &["image", "part", "tint", "tile", "mirror", "nine", "over"],
     &["icon", "tint", "points"],
+    &["meter", "images", "count", "reverse"],
+    &["progress", "of", "tint", "rest", "segments", "gap"],
+    &["number", "of", "tint", "points"],
 ];
-const PLACE: [&str; 5] = ["inset", "size", "at", "offset", "radius"];
+
+/// What the program counts, for the pieces that show it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Values {
+    pub errors: usize,
+    pub warnings: usize,
+    pub project_lines: usize,
+}
+
+type Count = fn(&Values) -> usize;
+
+fn count(name: &str) -> Option<Count> {
+    Some(match name {
+        "errors" => |values| values.errors,
+        "warnings" => |values| values.warnings,
+        "project_lines" => |values| values.project_lines,
+        _ => return None,
+    })
+}
+
+/// How full the picture `index` of a meter is: each unit that is counted takes one step, from
+/// the last picture to the first.
+fn steps_left(counted: usize, index: usize, pictures: usize, steps: usize) -> usize {
+    (pictures * steps)
+        .saturating_sub(counted)
+        .saturating_sub(steps * index)
+        .min(steps)
+}
+const PLACE: [&str; 6] = ["inset", "size", "at", "offset", "radius", "when"];
 
 const EDGES: [&str; 4] = ["left", "top", "right", "bottom"];
 const ANCHORS: [(&str, Align2); 9] = [
@@ -443,6 +507,41 @@ impl Layer {
                     is_over_window,
                 }
             }
+            kind @ ("meter" | "progress" | "number") => {
+                let count = table[kind].as_str().and_then(count);
+                let count = count.ok_or_else(|| wrong(kind))?;
+                let of = amount("of", 1., 1., 1e6)? as usize;
+                let white = Ink::Fixed(Color32::WHITE);
+                match kind {
+                    "meter" => {
+                        let names = table.get("images").and_then(Value::as_array);
+                        let names = names.filter(|names| (2..=9).contains(&names.len()));
+                        let images = names.ok_or_else(|| wrong("images"))?.iter();
+                        let find = |name: &Value| pictures.get(name.as_str()?).cloned();
+                        let images: Option<Vec<_>> = images.map(find).collect();
+                        Kind::Meter {
+                            count,
+                            images: images.ok_or("there is no such image")?,
+                            pictures: amount("count", 10., 1., 40.)? as usize,
+                            is_reversed: flag("reverse")?,
+                        }
+                    }
+                    "progress" => Kind::Progress {
+                        count,
+                        of,
+                        ink: ink("tint")?.unwrap_or(white),
+                        rest: ink("rest")?.unwrap_or(Ink::Fixed(Color32::TRANSPARENT)),
+                        segments: amount("segments", 1., 1., 100.)? as usize,
+                        gap: amount("gap", 0., 0., 16.)?,
+                    },
+                    _ => Kind::Number {
+                        count,
+                        of,
+                        ink: ink("tint")?.unwrap_or(white),
+                        size: amount("points", 13., 4., 64.)?,
+                    },
+                }
+            }
             _ => {
                 let name = table["icon"].as_str().unwrap_or_default();
                 if !crate::ui::icons::is_known(name) {
@@ -456,14 +555,24 @@ impl Layer {
             }
         };
         let inset = match table.get("inset") {
-            None => [0.; 4],
+            None => [Length::Points(0.); 4],
             Some(value) => {
-                let all = number(value).map(|all| [all; 4]);
-                let sides = numbers::<2>(value).map(|[x, y]| [x, y, x, y]);
-                let read = all.or(sides).or_else(|| numbers::<4>(value));
-                let read = read.ok_or_else(|| wrong("inset"))?;
-                read.map(|value| value.clamp(-64., 512.))
+                let one = std::slice::from_ref(value);
+                let list = value.as_array().map_or(one, Vec::as_slice);
+                let sides = list.iter().map(|side| Length::read(side, -64., 512.));
+                match sides.collect::<Option<Vec<_>>>().as_deref() {
+                    Some([all]) => [*all; 4],
+                    Some([x, y]) => [*x, *y, *x, *y],
+                    Some([left, top, right, bottom]) => [*left, *top, *right, *bottom],
+                    _ => return Err(wrong("inset")),
+                }
             }
+        };
+        let when = match table.get("when").map(|value| value.as_str()) {
+            None => None,
+            Some(Some("clear")) => Some(true),
+            Some(Some("solid")) => Some(false),
+            Some(_) => return Err(wrong("when")),
         };
         let size = match table.get("size") {
             None => [None; 2],
@@ -472,7 +581,9 @@ impl Layer {
                 let list = list.ok_or_else(|| wrong("size"))?;
                 let side = |value: &Value| match value.as_str() {
                     Some("full") => Ok(None),
-                    _ => Length::read(value).map(Some).ok_or_else(|| wrong("size")),
+                    _ => Length::read(value, 0., 4096.)
+                        .map(Some)
+                        .ok_or_else(|| wrong("size")),
                 };
                 [side(&list[0])?, side(&list[1])?]
             }
@@ -510,6 +621,7 @@ impl Layer {
                 offset: offset.map(|value| value.clamp(-512., 512.)).into(),
             },
             radius,
+            when,
             kind,
         })
     }
@@ -565,6 +677,7 @@ pub struct Scope<'a> {
     pub window: Rect,
     /// How much of the piece is seen, while it appears or goes.
     pub seen: f32,
+    pub values: Values,
 }
 
 impl Scope<'_> {
@@ -631,11 +744,23 @@ fn corner_marks(rect: Rect, length: f32, line: Stroke) -> Vec<Shape> {
     marks.collect()
 }
 
-/// The chosen edges, each one a band of the width of the line.
-fn edges(rect: Rect, sides: [bool; 4], width: f32) -> impl Iterator<Item = (usize, Rect)> {
+/// The chosen edges, each one a band of the width of the line. With `is_lit` the first two
+/// leave the corners to the other two.
+fn edges(
+    rect: Rect,
+    sides: [bool; 4],
+    width: f32,
+    is_lit: bool,
+) -> impl Iterator<Item = (usize, Rect)> {
+    let light = if is_lit {
+        rect.with_max_x(rect.right() - width)
+            .with_max_y(rect.bottom() - width)
+    } else {
+        rect
+    };
     let bands = [
-        rect.with_max_x(rect.left() + width),
-        rect.with_max_y(rect.top() + width),
+        light.with_max_x(rect.left() + width),
+        light.with_max_y(rect.top() + width),
         rect.with_min_x(rect.right() - width),
         rect.with_min_y(rect.bottom() - width),
     ];
@@ -667,7 +792,8 @@ pub fn draw(layers: &[Layer], scope: &Scope, piece: Rect) -> Vec<Shape> {
     let mut shapes = vec![];
     for layer in layers {
         let rect = layer.place.of(piece);
-        if !rect.is_positive() {
+        let is_clear = scope.given.a() < 255;
+        if !rect.is_positive() || layer.when.is_some_and(|clear| clear != is_clear) {
             continue;
         }
         let corners = match layer.radius {
@@ -713,7 +839,7 @@ pub fn draw(layers: &[Layer], scope: &Scope, piece: Rect) -> Vec<Shape> {
                 } else if *cut > 0. {
                     shapes.push(Shape::closed_line(cut_corner(rect, *cut), line));
                 } else if let Some([length, gap]) = dash {
-                    for (i, band) in edges(rect, *sides, *width) {
+                    for (i, band) in edges(rect, *sides, *width, false) {
                         let points = match i {
                             0 | 2 => [band.center_top(), band.center_bottom()],
                             _ => [band.left_center(), band.right_center()],
@@ -724,9 +850,8 @@ pub fn draw(layers: &[Layer], scope: &Scope, piece: Rect) -> Vec<Shape> {
                     shapes.push(Shape::rect_stroke(rect, corners, line, *side));
                 } else {
                     let shade = shade.as_ref().map_or(color, |ink| scope.color(ink));
-                    // The light goes over the shade where they meet.
-                    let bands: Vec<_> = edges(rect, *sides, *width).collect();
-                    for (i, band) in bands.into_iter().rev() {
+                    let is_lit = shade != color;
+                    for (i, band) in edges(rect, *sides, *width, is_lit) {
                         let color = if i > 1 { shade } else { color };
                         shapes.push(Shape::rect_filled(band, 0., color));
                     }
@@ -816,9 +941,76 @@ pub fn draw(layers: &[Layer], scope: &Scope, piece: Rect) -> Vec<Shape> {
                     scope.ctx, rect, name, *size, color,
                 ));
             }
+            Kind::Meter {
+                count,
+                images,
+                pictures,
+                is_reversed,
+            } => {
+                let counted = count(&scope.values);
+                let width = rect.width() / *pictures as f32;
+                for i in 0..*pictures {
+                    let left = steps_left(counted, i, *pictures, images.len() - 1);
+                    let place = if *is_reversed { pictures - 1 - i } else { i };
+                    let place = rect.min + vec2(width * place as f32, 0.);
+                    let place = Rect::from_min_size(place, vec2(width, rect.height()));
+                    let wrap = TextureWrapMode::ClampToEdge;
+                    let texture = images[left].texture(scope.ctx, None, wrap);
+                    let tint = scope.color(&Ink::Fixed(Color32::WHITE));
+                    shapes.push(Shape::image(texture.id(), place, *WHOLE, tint));
+                }
+            }
+            Kind::Progress {
+                count,
+                of,
+                ink,
+                rest,
+                segments,
+                gap,
+            } => {
+                let share = (count(&scope.values) % of) as f32 / *of as f32;
+                let step = (rect.width() + gap) / *segments as f32;
+                for i in 0..*segments {
+                    let left = rect.left() + step * i as f32;
+                    let segment = rect.with_min_x(left).with_max_x(left + step - gap);
+                    shapes.push(Shape::rect_filled(segment, corners, scope.color(rest)));
+                    let part = (share * *segments as f32 - i as f32).clamp(0., 1.);
+                    if part > 0. {
+                        let full = segment.with_max_x(left + segment.width() * part);
+                        shapes.push(Shape::rect_filled(full, corners, scope.color(ink)));
+                    }
+                }
+            }
+            Kind::Number {
+                count,
+                of,
+                ink,
+                size,
+            } => {
+                let text = (count(&scope.values) / of).to_string();
+                // Four digits take the room of three.
+                let size = size * (3. / text.len() as f32).min(1.);
+                let font = crate::ui::fonts::strong(scope.ctx, size);
+                let color = scope.color(ink);
+                shapes.push(scope.ctx.fonts_mut(|fonts| {
+                    let at = Align2::CENTER_CENTER;
+                    Shape::text(fonts, rect.center(), at, text, font, color)
+                }));
+            }
         }
     }
     shapes
+}
+
+#[test]
+fn each_problem_takes_one_step_of_a_meter() {
+    for counted in 0..=25 {
+        let left: usize = (0..10).map(|i| steps_left(counted, i, 10, 2)).sum();
+        assert_eq!(left, 20usize.saturating_sub(counted));
+        assert!((0..10).all(|i| steps_left(counted, i, 10, 2) <= 2));
+    }
+    assert_eq!(steps_left(1, 9, 10, 2), 1);
+    assert_eq!(steps_left(19, 0, 10, 2), 1);
 }
 
 #[test]

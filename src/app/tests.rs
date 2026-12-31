@@ -206,7 +206,9 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
         let text = "ç ã é 🙂";
         let out = run(vec![Event::Paste(text.into())]);
         let mut v = ctx.global_style().visuals.clone();
-        ui::styles::named(style).skin().menu_visuals(&mut v);
+        ui::styles::named(style)
+            .skin()
+            .menu_visuals(&mut v, crate::theme::palette(&Config::default()));
         let stroke = v.text_cursor.stroke;
         assert!(stroke.width >= 1. && stroke.color.a() == 255);
         let light = |c: egui::Color32| {

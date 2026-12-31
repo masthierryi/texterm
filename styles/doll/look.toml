@@ -1,0 +1,73 @@
+themes = ["Doll Night", "Doll Day"]
+opens = "light"
+font = "Nunito"
+
+[measures]
+radius = 16
+button_radius = 14
+gap = 10
+bar = 64
+side = 54
+tool = 38
+button = 32
+title = 28
+row = 28
+nav = 34
+tab = 44
+status = 28
+window_button = 32
+menu_gap = 0
+tool_icon = 0
+switch = [42, 23]
+switch_knob = [19, 19]
+
+[options]
+switch_first = false
+
+[colors]
+press = { color = "fg", alpha = 0.12 }
+hover = { color = "fg", alpha = 0.07 }
+# The pink of the plastic, lighter than the accent color, and the darker base under it.
+candy = { dark = { color = "accent", mix = "#FFAAD6", by = 0.2 }, light = { color = "accent", mix = "#FFAAD6", by = 0.55 } }
+paper = { dark = { color = "panel", mix = "accent", by = 0.25, solid = true }, light = "white" }
+candy_base = { color = "candy", mix = "#780A46", by = 0.35 }
+paper_base = { color = "paper", mix = "#780A46", by = 0.35 }
+accent_base = { color = "accent", mix = "#780A46", by = 0.35 }
+accent_light = { color = "accent", mix = "white", by = 0.2 }
+soft_candy = { color = "paper", mix = "candy", by = 0.45 }
+soft_candy_light = { color = "soft_candy", mix = "white", by = 0.2 }
+tag = { dark = { color = "panel", mix = "accent", by = 0.45, solid = true }, light = { color = "candy", mix = "white", by = 0.25, solid = true } }
+soft_candy_base = { color = "soft_candy", mix = "#780A46", by = 0.35 }
+soft_candy_light_base = { color = "soft_candy_light", mix = "#780A46", by = 0.35 }
+accent_light_base = { color = "accent_light", mix = "#780A46", by = 0.35 }
+raised_base = { color = "raised", mix = "#780A46", by = 0.35 }
+tag_base = { color = "tag", mix = "#780A46", by = 0.35 }
+shine = { color = "white", alpha = 0.431 }
+row = { color = "candy", alpha = 0.55 }
+thread = { color = { on = "accent" }, alpha = 0.75 }
+
+[icons]
+name = "stickers"
+line = 2.5
+tinted_files = false
+
+[icon_colors]
+
+[fonts]
+Nunito = "assets/Nunito-SemiBold.ttf"
+
+[frames]
+button_padding = [10, 4]
+menu_margin = 6
+modal = "panel"
+modal_margin = 20
+window_line = "candy"
+window_line_width = 2
+pane_line = "candy"
+pane_line_width = 2
+field = "bg"
+field_line_width = 1
+focus_line_width = 2
+finder_field = "none"
+finder_radius = 0
+finder_line_width = 0

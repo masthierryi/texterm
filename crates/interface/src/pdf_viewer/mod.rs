@@ -1462,7 +1462,11 @@ impl PdfView {
             book && is_desk && !continuous && matches!(self.position.fit, Fit::Width | Fit::Page);
         if bound {
             painter.rect_filled(area, 0., tint);
-            style.skin().binding(&painter, area);
+            let brush = crate::ui::styles::graphic::Brush {
+                painter: &painter,
+                p: theme,
+            };
+            style.skin().binding(brush, area);
         } else if is_desk {
             desk(&painter, area, corners, theme);
             if self.image.is_none() {

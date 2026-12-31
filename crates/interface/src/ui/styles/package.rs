@@ -35,7 +35,7 @@ mod paint;
 mod read;
 
 use files::Files;
-use paint::{Ink, Layer, Picture, Pictures, Scope, draw};
+use paint::{Ink, Layer, Picture, Pictures, Scope, Values, draw};
 use read::{Inks, Reader, number};
 
 pub const CODE: &str = "code";
@@ -47,7 +47,7 @@ const PIXELS: u64 = 64_000_000;
 const DRAWING: usize = 256 * 1024;
 
 /// The pieces a style draws, by the name they have in `paint.toml`.
-const PIECES: [&str; 43] = [
+const PIECES: [&str; 50] = [
     "window",
     "scene",
     "top_bar",
@@ -79,6 +79,7 @@ const PIECES: [&str; 43] = [
     "finder_row",
     "divider",
     "dropdown",
+    "own_dropdown",
     "tabs",
     "tab",
     "window_button",
@@ -91,7 +92,21 @@ const PIECES: [&str; 43] = [
     "settings_page",
     "window_shadow",
     "menu_shadow",
+    "floor",
+    "plain_floor",
+    "west",
+    "east",
+    "gauges",
+    "binding",
 ];
+
+/// The inks of the menus and of the settings, when they are not the ones of the theme.
+const OWN: [&str; 9] = [
+    "text", "weak", "field", "faint", "link", "chosen", "control", "button", "line",
+];
+
+/// The gauges are drawn as if they were this wide, and take the size of their place.
+const GAUGES: f32 = 362.;
 
 /// What fills a piece in each state, and the ink of what is written over it.
 #[derive(Clone, Debug, Default)]
@@ -117,6 +132,16 @@ struct Chrome {
     finder: Ink,
     finder_radius: f32,
     finder_line: (Ink, f32),
+    /// Where it is not said, as egui makes them from the ones above.
+    modal_line: Option<(Ink, f32)>,
+    menu: Option<Ink>,
+    menu_line: Option<(Ink, f32)>,
+    settings: Option<Ink>,
+    settings_line: Option<(Ink, f32)>,
+    lit: Option<Ink>,
+    menu_name: Option<(Ink, Ink)>,
+    /// By the order of `OWN`.
+    own: Option<[Ink; OWN.len()]>,
 }
 
 #[derive(Clone)]
@@ -336,7 +361,7 @@ fn pack_of(set: Set) -> Pack {
     }
 }
 
-fn read_layout(look: &mut Look, mut r: Reader) {
+fn read_layout(look: &mut Look, mut r: Reader, files: &Files) {
     let place = &mut look.place;
     if let Some(side) = r.choice("tools", &["side", "bottom"]) {
         place.are_tools_below = side == 1;
@@ -373,7 +398,8 @@ fn read_layout(look: &mut Look, mut r: Reader) {
         for command in icons.keys() {
             let known = |value: &Value| {
                 let icon = value.as_str()?;
-                crate::ui::icons::is_known(icon).then(|| keep(icon))
+                let is_own = files.contains_key(&format!("icons/{icon}.svg"));
+                (is_own || crate::ui::icons::is_known(icon)).then(|| keep(icon))
             };
             if let Some(icon) = icons.take(&command, known) {
                 list.push((keep(&command), icon));
@@ -593,7 +619,7 @@ impl Package {
         package.fonts = vec![];
 
         let layout = Reader::new(open("layout.toml"), "layout.toml", &mut warnings);
-        read_layout(&mut look, layout);
+        read_layout(&mut look, layout, files);
         let reader = Reader::new(open("look.toml"), "look.toml", &mut warnings);
         let inks = package.read_look(&mut look, reader, files)?;
         let mut paint = Reader::new(open("paint.toml"), "paint.toml", &mut warnings);
@@ -615,6 +641,7 @@ impl Package {
         // Code is plain: what a package puts behind the panes, the person may turn off.
         let has = |name: &str| paint_names.iter().any(|known| known == name);
         look.is_decorated = base.is_some() && ["window", "panel", "scene"].into_iter().any(has);
+        look.detail.has_binding = package.pieces.contains_key("binding");
         package.look = Box::leak(Box::new(look));
         package.warnings = warnings;
         Ok(package)
@@ -644,6 +671,14 @@ impl Package {
                 finder: Ink::Fixed(Color32::TRANSPARENT),
                 finder_radius: 0.,
                 finder_line: none(),
+                modal_line: None,
+                menu: None,
+                menu_line: None,
+                settings: None,
+                settings_line: None,
+                lit: None,
+                menu_name: None,
+                own: None,
             },
             icon_inks: vec![],
             button_radius: 6.,
@@ -722,6 +757,8 @@ impl Package {
         self.is_switch_first = o.flag("switch_first", self.is_switch_first);
         self.does_switch_jump = o.flag("switch_jumps", self.does_switch_jump);
         self.is_title_upper = o.flag("upper_titles", self.is_title_upper);
+        look.detail.are_rows_full = o.flag("full_rows", look.detail.are_rows_full);
+        look.detail.are_frames_whole = o.flag("whole_frames", look.detail.are_frames_whole);
         o.finish();
 
         // A name may lead to another one: each turn reads the ones whose names are known.
@@ -804,7 +841,36 @@ impl Package {
         ] {
             *width = c.number(key, *width, 0., 8.);
         }
+        for (key, ink) in [
+            ("menu", &mut chrome.menu),
+            ("settings", &mut chrome.settings),
+            ("lit", &mut chrome.lit),
+        ] {
+            *ink = c.ink(key, &inks).or(ink.take());
+        }
+        for (key, line) in [
+            ("modal_line", &mut chrome.modal_line),
+            ("menu_line", &mut chrome.menu_line),
+            ("settings_line", &mut chrome.settings_line),
+        ] {
+            let width = c.number(&format!("{key}_width"), 1., 0., 8.);
+            *line = c.ink(key, &inks).map(|ink| (ink, width)).or(line.take());
+        }
+        let name = c
+            .ink("menu_name", &inks)
+            .zip(c.ink("menu_name_line", &inks));
+        chrome.menu_name = name.or(chrome.menu_name.take());
         c.finish();
+        if r.has("own") {
+            let mut o = r.table("own");
+            let own: Option<Vec<Ink>> = OWN.iter().map(|key| o.ink(key, &inks)).collect();
+            chrome.own = own.and_then(|own| own.try_into().ok());
+            if chrome.own.is_none() {
+                o.warn("", "every ink of this table is needed");
+            }
+            o.finish();
+        }
+        look.detail.has_own_ink = chrome.own.is_some();
         r.finish();
         Ok(inks)
     }
@@ -839,6 +905,7 @@ impl Package {
             is_straight: false,
             window: ctx.content_rect(),
             seen: 1.,
+            values: Values::default(),
         }
     }
 
@@ -888,6 +955,22 @@ impl Package {
             return Stroke::NONE;
         }
         Stroke::new(*width, ink.color(&p, p.frame))
+    }
+
+    fn framed(
+        &self,
+        frame: egui::Frame,
+        p: Palette,
+        fill: &Option<Ink>,
+        line: &Option<(Ink, f32)>,
+    ) -> egui::Frame {
+        let fill = fill
+            .as_ref()
+            .map_or(frame.fill, |ink| ink.color(&p, p.frame));
+        let line = line
+            .as_ref()
+            .map_or(frame.stroke, |line| self.line(p, line));
+        frame.fill(fill).stroke(line)
     }
 
     fn shadow(&self, name: &str, p: Palette) -> Option<egui::Shadow> {
@@ -1133,7 +1216,101 @@ impl Skin for Package {
     }
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         let fill = self.chrome.modal.color(&p, p.frame);
-        window_frame(style, fill).inner_margin(self.chrome.modal_margin)
+        let frame = window_frame(style, fill).inner_margin(self.chrome.modal_margin);
+        match &self.chrome.modal_line {
+            Some(line) => frame.stroke(self.line(p, line)),
+            None => frame,
+        }
+    }
+    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        self.framed(
+            egui::Frame::menu(style),
+            p,
+            &self.chrome.menu,
+            &self.chrome.menu_line,
+        )
+    }
+    fn settings_frame(&self, frame: egui::Frame, p: Palette) -> egui::Frame {
+        let chrome = &self.chrome;
+        self.framed(frame, p, &chrome.settings, &chrome.settings_line)
+    }
+    fn menu_visuals(&self, v: &mut egui::Visuals, p: Palette) {
+        let Some(own) = &self.chrome.own else {
+            return;
+        };
+        let own = own.each_ref().map(|ink| ink.color(&p, p.frame));
+        let [
+            text,
+            weak,
+            field,
+            faint,
+            link,
+            chosen,
+            control,
+            button,
+            line,
+        ] = own;
+        v.override_text_color = Some(text);
+        v.dark_mode = contrast(field) == Color32::WHITE;
+        v.weak_text_color = Some(weak);
+        v.extreme_bg_color = field;
+        v.faint_bg_color = faint;
+        v.text_cursor.stroke.color = text;
+        v.hyperlink_color = link;
+        v.selection.stroke.color = text;
+        v.selection.bg_fill = chosen;
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.open,
+        ] {
+            w.bg_fill = control;
+            w.weak_bg_fill = button;
+            w.fg_stroke.color = text;
+            w.bg_stroke.color = line;
+        }
+    }
+    fn menu_name(&self, button: egui::Button<'static>, p: Palette) -> egui::Button<'static> {
+        match &self.chrome.menu_name {
+            Some((fill, line)) => button
+                .fill(fill.color(&p, p.frame))
+                .stroke((1., line.color(&p, p.frame))),
+            None => button,
+        }
+    }
+    fn floor(&self, b: Brush, rect: Rect, alpha: u8, is_decorated: bool) {
+        let scope = Scope {
+            given: Color32::from_white_alpha(alpha),
+            ..self.scope(b.painter.ctx(), b.p)
+        };
+        let name = if is_decorated { "floor" } else { "plain_floor" };
+        b.painter
+            .extend(self.shapes(&scope, name, rect, Touch::Rest));
+    }
+    fn outside(&self, b: Brush, rect: Rect, is_right: bool) {
+        let name = if is_right { "east" } else { "west" };
+        self.paint(b, name, rect, Touch::Rest);
+    }
+    fn gauges(&self, b: Brush, rect: Rect, warnings: usize, errors: usize, lines: usize) {
+        let scale = rect.width() / GAUGES;
+        let scope = Scope {
+            values: Values {
+                errors,
+                warnings,
+                project_lines: lines,
+            },
+            ..self.scope(b.painter.ctx(), b.p)
+        };
+        let whole = Rect::from_min_size(egui::Pos2::ZERO, rect.size() / scale);
+        let place = egui::emath::TSTransform::new(rect.min.to_vec2(), scale);
+        let mut shapes = self.shapes(&scope, "gauges", whole, Touch::Rest);
+        shapes.iter_mut().for_each(|shape| shape.transform(place));
+        b.painter.extend(shapes);
+    }
+    fn binding(&self, b: Brush, rect: Rect) {
+        self.paint(b, "binding", rect, Touch::Rest);
     }
     fn pdf_bar(
         &self,
@@ -1162,7 +1339,12 @@ impl Skin for Package {
     fn finder_row(&self, b: Brush, behind: ShapeIdx, rect: Rect) {
         let scope = self.scope(b.painter.ctx(), b.p);
         let shapes = self.shapes(&scope, "finder_row", rect, Touch::Rest);
-        b.painter.set(behind, whole(shapes));
+        // A full row would hide what is behind it.
+        if self.look.detail.are_rows_full {
+            b.painter.extend(shapes);
+        } else {
+            b.painter.set(behind, whole(shapes));
+        }
     }
     fn settings(&self, b: Brush, rect: Rect) {
         self.paint(b, "settings", rect, Touch::Rest);
@@ -1173,8 +1355,13 @@ impl Skin for Package {
     fn settings_page(&self, b: Brush, rect: Rect) {
         self.paint(b, "settings_page", rect, Touch::Rest);
     }
-    fn dropdown(&self, b: Brush, rect: Rect, _is_light: bool, is_down: bool, is_lit: bool) {
-        self.paint(b, "dropdown", rect, Touch::of(is_down && !is_lit, is_lit));
+    fn dropdown(&self, b: Brush, rect: Rect, is_own: bool, is_down: bool, is_lit: bool) {
+        let name = if is_own && self.pieces.contains_key("own_dropdown") {
+            "own_dropdown"
+        } else {
+            "dropdown"
+        };
+        self.paint(b, name, rect, Touch::of(is_down, is_lit));
     }
     fn divider(&self, b: Brush, rect: Rect) {
         self.paint(b, "divider", rect, Touch::Rest);
@@ -1192,6 +1379,9 @@ impl Skin for Package {
         v.window_stroke = self.line(p, &chrome.window_line);
         v.window_shadow = self.shadow("window_shadow", p).unwrap_or_default();
         v.popup_shadow = self.shadow("menu_shadow", p).unwrap_or_default();
+        if let Some(lit) = &chrome.lit {
+            v.widgets.hovered.weak_bg_fill = lit.color(&p, p.frame);
+        }
     }
 }
 

@@ -1,0 +1,42 @@
+file_actions = "bars"
+search_tool = false
+menu = "chosen"
+menu_below = false
+window_buttons = "symbols"
+
+[bar]
+start = ["menu", { item = "project", yields = true }]
+center = []
+end = [
+  [{ item = "search_box", from = 1080, width = 210 }, "search"],
+  { item = "gap", from = 1080 },
+  { item = "compile_on_save", from = 560 },
+  [{ item = "recipe", from = 980 }, { item = "recipe_arrow", from = 560 }],
+  [{ item = "compile", from = 480 }, "compile_icon"],
+  [{ item = "modes", from = 480 }, "fast_icon"],
+  "gap",
+  "chat",
+  "ai",
+  "pdf",
+  "settings",
+]
+
+[settings]
+size = [920, 0]
+gap = 4
+stacked = false
+search_bar = false
+
+[finder]
+top = 0
+air = 9
+plain = false
+
+[tree]
+tight = false
+bare_folders = false
+
+[tabs]
+gap = 3
+small = false
+dot_in_close = false

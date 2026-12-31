@@ -532,8 +532,8 @@ impl Skin for Blocks {
     fn pdf_bar(&self, ctx: &Context, rect: Rect, _: egui::CornerRadius, p: Palette, _: C) -> Shape {
         wood(ctx, rect, p.is_dark())
     }
-    fn binding(&self, painter: &Painter, rect: Rect) {
-        binding(painter, rect);
+    fn binding(&self, b: Brush, rect: Rect) {
+        binding(b.painter, rect);
     }
     fn modal_head(&self, b: Brush, rect: Rect, _: u8) {
         b.painter.add(wood(b.painter.ctx(), rect, b.p.is_dark()));
@@ -546,7 +546,7 @@ impl Skin for Blocks {
         b.painter
             .rect_stroke(rect, 0., (2., C::WHITE), StrokeKind::Inside);
     }
-    fn settings_frame(&self, frame: egui::Frame) -> egui::Frame {
+    fn settings_frame(&self, frame: egui::Frame, _: Palette) -> egui::Frame {
         frame.fill(SILVER).stroke((2., INK))
     }
     fn settings(&self, b: Brush, rect: Rect) {
@@ -558,7 +558,7 @@ impl Skin for Blocks {
     fn settings_page(&self, b: Brush, rect: Rect) {
         bevel(b.painter, rect, C::from_gray(177), true);
     }
-    fn menu_visuals(&self, v: &mut egui::Visuals) {
+    fn menu_visuals(&self, v: &mut egui::Visuals, _: Palette) {
         settings_visuals(v);
     }
     fn menu_name(&self, button: egui::Button<'static>, p: Palette) -> egui::Button<'static> {
@@ -601,7 +601,7 @@ impl Skin for Blocks {
             .stroke((3., IRON))
             .shadow(style.visuals.window_shadow)
     }
-    fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
+    fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
         egui::Frame::menu(style)
             .fill(SILVER)
             .stroke((2., INK))

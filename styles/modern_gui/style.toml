@@ -1,0 +1,7 @@
+format = 1
+id = "modern_gui"
+name = "Modern"
+version = "1.0"
+authors = ["Texterm"]
+about = "Neutral gray and thin rules; color is reserved for meaning"
+base = "code"

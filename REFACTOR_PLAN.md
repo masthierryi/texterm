@@ -7,7 +7,7 @@ This file is temporary: phase 8 deletes it. Each run continues from the first op
 - [x] 3. Separate features from the interface
 - [x] 4. Loader and first styles
 - [x] 5. Import in Settings
-- [ ] 6. Convert the other styles: Orchard, Modern GUI, Doll, Blocks
+- [x] 6. Convert the other styles: Orchard, Modern GUI, Doll, Blocks
 - [ ] 7. Migration and removal
 - [ ] 8. Documentation
 

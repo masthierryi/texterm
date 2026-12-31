@@ -2251,7 +2251,7 @@ pub fn show(
         let [width, height] = look.size;
         wanted = egui::vec2(width, if height > 0. { height } else { tall });
         (margin, pad) = (look.margin, look.pad);
-        frame = skin.settings_frame(frame);
+        frame = skin.settings_frame(frame, p);
         // The column of the tabs goes to the edge of the window.
         frame.inner_margin = egui::Margin::ZERO;
     }
@@ -2278,7 +2278,7 @@ pub fn show(
             if is_graphic {
                 skin.settings(b, whole);
                 whole = whole.shrink(look.inset);
-                skin.menu_visuals(ui.visuals_mut());
+                skin.menu_visuals(ui.visuals_mut(), p);
             }
             let search = (is_graphic && look.has_search_bar).then(|| {
                 let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));

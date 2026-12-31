@@ -1,0 +1,60 @@
+tools = "bottom"
+sides = [1.0, 0.83]
+problems = "float"
+underline_problems = false
+file_actions = "bars"
+search_tool = false
+menu = "shown"
+menu_below = true
+pdf_bar = "top"
+window_buttons = "own"
+chat_width = 244
+pdf_share = 0.55
+
+[menu_icons]
+compile = "run"
+toggle_preview = "bolt"
+page_view = "eye"
+page_beside = "book"
+compile_on_save = "switch"
+
+[bar]
+start = [{ item = "menu", width = 416 }, { item = "project", yields = true }]
+center = [{ item = "search_box", from = 1140, width = 280 }]
+end = [
+  [{ item = "gap", from = 1140 }, "search"],
+  [{ item = "modes", from = 825 }, { item = "fast_icon", icon = "bolt" }],
+  [{ item = "recipe", from = 1320 }, { item = "recipe_arrow", from = 560 }],
+  [{ item = "compile", from = 540 }, "compile_icon"],
+  "gap",
+  "chat",
+  { item = "ai", from = 1050 },
+  { item = "pdf", from = 800 },
+]
+
+[settings]
+size = [890, 705]
+margin = 12
+pad = 5
+footer = 24
+inset = 9
+gap = 4
+stacked = false
+search_bar = false
+
+[finder]
+top = 0
+air = 9
+plain = false
+
+[tree]
+tight = true
+bare_folders = false
+tools_below = true
+plain_mark = true
+veil = 0.75
+
+[tabs]
+gap = 3
+small = false
+dot_in_close = false

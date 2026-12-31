@@ -1,0 +1,7 @@
+format = 1
+id = "orchard"
+name = "Orchard"
+version = "1.0"
+authors = ["Texterm"]
+about = "Glass over a soft light, floating panes and a dock of colored tiles"
+base = "code"

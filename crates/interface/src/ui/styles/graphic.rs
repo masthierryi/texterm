@@ -626,7 +626,7 @@ pub trait Skin: Sync {
     fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
         window_frame(style, p.panel)
     }
-    fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
+    fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
         egui::Frame::menu(style)
     }
     /// The surface under the controls of the PDF.
@@ -641,7 +641,7 @@ pub trait Skin: Sync {
         Shape::rect_filled(rect, corners, fill)
     }
     /// Around a page of aged paper, with `has_binding`.
-    fn binding(&self, _: &Painter, _: Rect) {}
+    fn binding(&self, _: Brush, _: Rect) {}
     /// Behind the title of a window over the others.
     fn modal_head(&self, _: Brush, _: Rect, _radius: u8) {}
     /// The field of the finder, and its chosen row; `behind` goes under the words.
@@ -653,7 +653,7 @@ pub trait Skin: Sync {
             .set(behind, Shape::rect_filled(rect, 6., press_fill(b.p)));
     }
     /// The settings: the frame, the whole surface, the column of the pages and one page.
-    fn settings_frame(&self, frame: egui::Frame) -> egui::Frame {
+    fn settings_frame(&self, frame: egui::Frame, _: Palette) -> egui::Frame {
         frame
     }
     fn settings(&self, _: Brush, _: Rect) {}
@@ -662,13 +662,13 @@ pub trait Skin: Sync {
     }
     fn settings_page(&self, _: Brush, _: Rect) {}
     /// The colours of the menus and of the settings, with `has_own_ink`.
-    fn menu_visuals(&self, _: &mut egui::Visuals) {}
+    fn menu_visuals(&self, _: &mut egui::Visuals, _: Palette) {}
     /// The name of a menu in the bar on top.
     fn menu_name(&self, button: egui::Button<'static>, _: Palette) -> egui::Button<'static> {
         button
     }
     /// The button of a list, over its fill.
-    fn dropdown(&self, _: Brush, _: Rect, _is_light: bool, _is_down: bool, _is_lit: bool) {}
+    fn dropdown(&self, _: Brush, _: Rect, _is_own: bool, _is_down: bool, _is_lit: bool) {}
     /// The line between two groups of a menu.
     fn divider(&self, b: Brush, rect: Rect) {
         b.painter
@@ -976,8 +976,8 @@ impl UiStyle for Graphic {
         self.0.modal_frame(style, p)
     }
     /// The same as the menus of the bar (the menu frame of egui, made by `visuals`).
-    fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
-        self.0.popup_frame(style)
+    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        self.0.popup_frame(style, p)
     }
     fn row_height(&self, c: &Config) -> f32 {
         unit(c, self.0.look().row).max(20.)

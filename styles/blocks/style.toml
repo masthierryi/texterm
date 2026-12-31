@@ -1,0 +1,7 @@
+format = 1
+id = "blocks"
+name = "Blocks"
+version = "1.0"
+authors = ["Texterm"]
+about = "A world of cubes: oak, stone, an inventory and a health bar"
+base = "code"

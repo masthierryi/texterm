@@ -1398,7 +1398,7 @@ pub fn dropdown(button: &Response) -> egui::Popup<'_> {
         .frame(frame)
         .style(move |own: &mut egui::Style| {
             egui::containers::menu::menu_style(own);
-            style.skin().menu_visuals(&mut own.visuals);
+            style.skin().menu_visuals(&mut own.visuals, p);
         })
 }
 pub fn dropdown_spacing(ui: &mut Ui) {

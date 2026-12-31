@@ -11,6 +11,7 @@ use super::*;
 use egui_kittest::Harness;
 use image::{RgbaImage, imageops};
 
+/// A style, or half of its pictures: `blocks`, `blocks:dark`.
 const STYLE: &str = "TEXTERM_PICTURE";
 const WIDE: egui::Vec2 = vec2(1100., 680.);
 const NARROW: egui::Vec2 = vec2(600., 420.);
@@ -154,9 +155,11 @@ fn compare(now: &RgbaImage, name: &str) -> Option<String> {
 #[test]
 #[ignore = "one style, in a process that `pictures_of_every_style` opens"]
 fn pictures_of_a_style() {
-    let Ok(style) = std::env::var(STYLE) else {
+    let Ok(asked) = std::env::var(STYLE) else {
         return;
     };
+    let (style, half) = asked.split_once(':').unwrap_or((&asked, ""));
+    let style = style.to_owned();
     // A style that is a package is seen as who imports it sees it.
     let package = Path::new("styles").join(&style);
     if package.is_dir() {
@@ -196,6 +199,9 @@ fn pictures_of_a_style() {
     let mut different = vec![];
     let mut look = |harness, name: String| different.extend(compare(&settled(harness), &name));
     for (shade, theme) in [("dark", dark), ("light", light)] {
+        if !half.is_empty() && half != shade {
+            continue;
+        }
         for (width, size) in [("wide", WIDE), ("narrow", NARROW)] {
             for scene in [
                 Scene::Editor,
@@ -210,15 +216,17 @@ fn pictures_of_a_style() {
             }
         }
     }
-    let harness = picture(Scene::Editor, dressed(dark), &root, NARROW, 1.5);
-    look(harness, format!("{style}/scaled"));
-    let clear = Config {
-        window_backdrop: config::WindowBackdrop::PlainAlpha,
-        window_opacity: 0.5,
-        ..dressed(dark)
-    };
-    let harness = picture(Scene::Editor, clear, &root, NARROW, 1.);
-    look(harness, format!("{style}/translucent"));
+    if half != "light" {
+        let harness = picture(Scene::Editor, dressed(dark), &root, NARROW, 1.5);
+        look(harness, format!("{style}/scaled"));
+        let clear = Config {
+            window_backdrop: config::WindowBackdrop::PlainAlpha,
+            window_opacity: 0.5,
+            ..dressed(dark)
+        };
+        let harness = picture(Scene::Editor, clear, &root, NARROW, 1.);
+        look(harness, format!("{style}/translucent"));
+    }
     assert!(different.is_empty(), "{}", different.join("\n"));
 }
 
@@ -227,6 +235,7 @@ fn pictures_of_every_style() {
     let program = std::env::current_exe().unwrap();
     let running: Vec<_> = ui::styles::names()
         .into_iter()
+        .flat_map(|style| ["dark", "light"].map(|half| format!("{style}:{half}")))
         .map(|style| {
             let child = std::process::Command::new(&program)
                 .args([
