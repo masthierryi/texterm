@@ -30,6 +30,7 @@ use std::{
 use toml::{Table, Value};
 
 pub mod files;
+pub mod install;
 mod paint;
 mod read;
 

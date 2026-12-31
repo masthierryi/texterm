@@ -597,6 +597,11 @@ impl Texterm {
                     ctx.request_repaint();
                     return;
                 }
+                SettingsAction::StylesChanged => {
+                    self.next_fonts = Some(crate::ui::fonts::load(ctx, &self.config));
+                    ctx.request_repaint();
+                    return;
+                }
                 SettingsAction::Save => {
                     let draft = draft.clone();
                     self.persist(draft, ctx);

@@ -115,4 +115,5 @@ jobs:
       - run: python3 tools/notices.py --check
       - run: python3 tools/loc.py --check
       - run: python3 tools/gallery.py --check
+      - run: python3 tools/styles.py --check
       - run: shellcheck packaging/*.sh packaging/linux/*.sh

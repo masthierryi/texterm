@@ -143,3 +143,21 @@ fn a_layer_without_its_picture_is_left_out() {
         mine.warnings
     );
 }
+
+/// The files people download open without a warning, and draw what their folder says.
+#[test]
+fn the_styles_to_download_are_understood() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles");
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "zip") {
+            let style = install::Incoming::open(&path).unwrap();
+            assert_eq!(Some(style.id()), path.file_stem().unwrap().to_str());
+            assert_eq!(style.package.warnings, Vec::<String>::new());
+            assert!(!style.package.version.is_empty() && !style.package.authors.is_empty());
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+}

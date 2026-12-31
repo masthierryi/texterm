@@ -497,6 +497,9 @@ impl Style {
     pub fn package(&self) -> Option<&'static Package> {
         self.package.as_ref()?.as_ref().ok().copied()
     }
+    pub fn is_package(&self) -> bool {
+        self.package.is_some()
+    }
     /// Why its package cannot be used.
     pub fn problem(&self) -> Option<&str> {
         let problem = self.package.as_ref()?.as_ref().err();

@@ -8,6 +8,7 @@
 //! In: `Config`. Out: the draft and a `SettingsAction`.
 mod layout_page;
 mod modules_page;
+mod packages;
 mod synonyms;
 #[cfg(test)]
 mod tests;
@@ -932,6 +933,8 @@ pub enum SettingsAction {
     /// Saves and goes on to a file that is edited as text.
     Then(Action),
     Notice(String),
+    /// The installed styles changed, and their fonts with them.
+    StylesChanged,
 }
 
 /// The two switches of the network and, folded, the list of what uses it. The list comes
@@ -1269,6 +1272,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
         }
+        packages::show(ui, c, result);
         if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
@@ -2430,6 +2434,7 @@ pub fn show(
             d.remove_temp::<Option<String>>(Id::new("new_style_name"));
             d.remove::<bool>(Id::new(IP_VISIBLE));
         });
+        packages::forget(ctx);
     }
     if result.is_some() || *tab != Tab::Ai {
         *models = Default::default();

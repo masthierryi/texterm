@@ -27,6 +27,12 @@ const COMMANDS: &[Command] = &[
         run: |args| collab::run(args).map_err(|error| error.to_string()),
     },
     Command {
+        name: "--reset-style",
+        takes: "",
+        help: "Goes back to the Code style, when another one cannot be used",
+        run: |_| reset_style(),
+    },
+    Command {
         name: "--install-dictionary",
         takes: "LANGUAGE",
         help: "Downloads a spelling dictionary: pt, pt-PT, en, en-GB, es, fr, de or it",
@@ -118,6 +124,22 @@ fn file(args: Args) -> Result<PathBuf, String> {
         .ok_or_else(|| "expected the path of a file".into())
 }
 
+fn reset_style() -> Result<(), String> {
+    let mut config = config::Config::load().map_err(|error| error.to_string())?.0;
+    ui::styles::refresh();
+    go_to_code(&mut config);
+    ui::styles::commit(&mut config)
+        .and_then(|()| config.save())
+        .map_err(|error| error.to_string())?;
+    println!("The style is Code. The other styles are still installed.");
+    Ok(())
+}
+
+fn go_to_code(config: &mut config::Config) {
+    let old = std::mem::replace(&mut config.ui_style, ui::styles::package::CODE.into());
+    ui::styles::switch(config, &old);
+}
+
 fn install_dictionary(args: Args) -> Result<(), String> {
     let language = args.next().unwrap_or_default();
     let known = spelling::LANGUAGES.iter().map(|(code, _)| *code);
@@ -158,6 +180,12 @@ fn the_help_lists_every_command_and_a_path_is_opened() {
     assert_eq!(read([path.clone().into()].into_iter()), Some(path));
     assert_eq!(read(["não existe.tex".into()].into_iter()), None);
     assert_eq!(read(std::iter::empty()), None);
+    let mut config = config::Config {
+        ui_style: "doll".into(),
+        ..Default::default()
+    };
+    go_to_code(&mut config);
+    assert_eq!((&*config.ui_style, &*config.theme), ("code", "Code Dark"));
     let mut none = std::iter::empty();
     assert!(install_dictionary(&mut none).is_err_and(|error| error.contains("pt-PT")));
 }

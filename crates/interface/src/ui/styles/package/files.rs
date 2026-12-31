@@ -127,6 +127,15 @@ pub fn unzip(bytes: &[u8]) -> Result<Files, String> {
     Ok(without_folder(gathered.files))
 }
 
+/// Reads no more of the file than a package may have.
+pub fn open_zip(path: &Path) -> Result<Files, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    unzip(&bytes)
+}
+
 /// A ZIP made from a folder usually has the folder itself, and the package is inside it.
 fn without_folder(files: Files) -> Files {
     let first = files.keys().next().and_then(|name| name.split_once('/'));
