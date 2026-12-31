@@ -1209,7 +1209,9 @@ impl PdfView {
             area.max.y = (area.max.y - style.tab_height(c)).max(area.min.y);
         }
         if has_strip {
-            area.max.y = (area.max.y - status_height).max(area.min.y);
+            // The line on top is part of the height, as in the panels beside.
+            let height = status_height - ui.visuals().widgets.noninteractive.bg_stroke.width;
+            area.max.y = (area.max.y - height).max(area.min.y);
         }
         let header = if is_on_top {
             bounds.with_max_y(area.min.y)
@@ -1611,6 +1613,10 @@ impl PdfView {
             if background.a() < 255 {
                 painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), strip, c));
             }
+            // The line that the other bars of the row have above them.
+            let line = ui.visuals().widgets.noninteractive.bg_stroke;
+            ui.painter()
+                .hline(strip.x_range(), strip.top() + line.width / 2., line);
             let mut right = strip.right() - 8.;
             if self.document.is_some() {
                 let name = tr(if c.pdf_window { "dock" } else { "window" });

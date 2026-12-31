@@ -100,8 +100,35 @@ fn typst_reads_what_the_windows_write() {
     }
 }
 
-/// A button that says what it does: an icon where the style draws icons, and the name in
-/// the terminal style.
+/// What the terminal writes in the place of an icon.
+fn sign(icon: &str) -> &'static str {
+    match icon {
+        "undo" => "<-",
+        "redo" => "->",
+        "align_left" => "|--",
+        "align_center" => "-|-",
+        "align_right" => "--|",
+        "merge" => ">-<",
+        "split" => "<|>",
+        "add_row" | "delete_row" => "==",
+        "add_column" | "delete_column" => "||",
+        "palette" => "##",
+        "more" => "...",
+        _ => "",
+    }
+}
+
+/// `== + Row` in the terminal, and only the name in the other styles.
+fn signed(config: &Config, sign: &str, name: &str) -> String {
+    let name = crate::i18n::tr(name);
+    if sign.is_empty() || !crate::ui::styles::active(config).is_terminal() {
+        return name.into();
+    }
+    format!("{sign} {name}")
+}
+
+/// A button that says what it does: an icon where the style draws icons, and a sign with
+/// the name in the terminal style.
 fn tool_button(
     ui: &mut egui::Ui,
     config: &Config,
@@ -115,7 +142,8 @@ fn tool_button(
     if !styles::active(config).is_terminal() {
         shell::icon_button(ui, config, icon, tip, is_on)
     } else {
-        widgets::choice_button(ui, config, name, is_on).on_hover_text(tip)
+        let label = signed(config, sign(icon), name);
+        widgets::choice_button(ui, config, &label, is_on).on_hover_text(tip)
     }
 }
 

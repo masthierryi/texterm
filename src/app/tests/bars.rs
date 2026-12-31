@@ -196,3 +196,32 @@ fn the_terminal_has_its_symbol_and_the_tools_in_the_menu() {
         assert!(text.contains(expected), "{expected}: {text}");
     }
 }
+
+/// Side by side, the bars below the tree, the text and the page are one line.
+#[test]
+fn the_bars_below_the_panels_have_the_same_height() {
+    for ui_font_size in [11., 13., 14., 18.] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("main.tex"), "Ação 😀").unwrap();
+        let (ctx, mut app) = bare_app(Config {
+            ui_font_size,
+            ..styled("tui")
+        });
+        app.open_folder(dir.path().to_owned(), false);
+        app.open_project_file(dir.path().join("main.tex"));
+        app.show_pdf = true;
+        frame_output(&ctx, &mut app, SIZE, vec![]);
+        let output = frame_output(&ctx, &mut app, SIZE, vec![]);
+        let lines = output.shapes.iter().filter_map(|shape| match shape.shape {
+            egui::Shape::LineSegment { points: [a, b], .. }
+                if a.y == b.y && a.y > SIZE.y - 60. && b.x - a.x > 100. =>
+            {
+                Some((a.y, a.x, b.x))
+            }
+            _ => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), 3, "{ui_font_size}: {lines:?}");
+        assert!(lines.iter().all(|line| line.0 == lines[0].0), "{lines:?}");
+    }
+}
