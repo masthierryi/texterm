@@ -34,6 +34,8 @@ pub enum Goal {
     /// A line of a file, or of the current document when it has no name yet.
     Line(Option<PathBuf>, usize),
     Command(Action),
+    /// Compiles with this recipe.
+    Recipe(String),
     ChooseFolder,
     /// A setting, by its name in the window.
     Setting(String),
@@ -63,7 +65,9 @@ impl Entry {
     /// The names of the program are found in any way they are typed.
     fn exact(&self, exact: Exact) -> Exact {
         match self.goal {
-            Goal::Command(_) | Goal::Setting(_) | Goal::ChooseFolder => Exact::NOTHING,
+            Goal::Command(_) | Goal::Recipe(_) | Goal::Setting(_) | Goal::ChooseFolder => {
+                Exact::NOTHING
+            }
             Goal::File(_) | Goal::Line(..) => exact,
         }
     }
@@ -72,6 +76,7 @@ impl Entry {
         match (&self.goal, self.filter) {
             (Goal::Command(action), _) => super::menu_bar::icon_of(*action).unwrap_or("right"),
             (Goal::Setting(_), _) => "sliders",
+            (Goal::Recipe(_), _) => "play",
             (Goal::ChooseFolder, _) => "folder",
             (_, Some('#')) => "list",
             (_, Some('@')) => "reference",
@@ -134,6 +139,16 @@ impl Finder {
             let chord = keys.chord(action).to_owned();
             Entry::new(Some('>'), label, chord, Goal::Command(action))
         }));
+        let format = buffers[active].path.as_deref();
+        if format.map_or_else(Format::untitled, Format::of) == Format::Latex {
+            let automatic = (crate::recipes::AUTO_RECIPE, tr("Automatic"));
+            let named = config.recipes.iter().map(|r| (&*r.name, &*r.name));
+            entries.extend([automatic].into_iter().chain(named).map(|(name, label)| {
+                let text = format!("{}: {label}", tr("Compile with"));
+                let goal = Goal::Recipe(name.to_owned());
+                Entry::new(Some('>'), text, tr("Recipe").into(), goal)
+            }));
+        }
         let settings = super::settings_modal::labels(config, s).into_iter();
         entries.extend(settings.map(|name| {
             let goal = Goal::Setting(name.clone());
@@ -501,6 +516,10 @@ mod tests {
                 ("@disc", Goal::Line(Some(chapter.clone()), 1)),
                 ("# tela", Goal::Line(Some(root.join("main.tex")), 0)),
                 ("> draft run", Goal::Command(Action::DraftRun)),
+                (
+                    "compile with automatic",
+                    Goal::Recipe(crate::recipes::AUTO_RECIPE.into()),
+                ),
             ] {
                 finder.query = query.into();
                 finder.search();

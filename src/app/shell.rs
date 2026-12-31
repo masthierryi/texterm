@@ -19,7 +19,6 @@ use ui::{
 const ROOM_FOR_SEARCH: f32 = 1080.;
 const ROOM_FOR_RECIPE: f32 = 980.;
 const ROOM_FOR_MODES: f32 = 760.;
-const ROOM_FOR_BRANCH: f32 = 700.;
 const ROOM_FOR_EXTRAS: f32 = 560.;
 
 /// What was clicked in the bar on top.
@@ -28,6 +27,18 @@ struct Asked {
     action: Option<Action>,
     way: Option<ui::status_bar::Way>,
     talk: bool,
+}
+
+/// The branch, what is ahead of the remote and how many files changed.
+fn branch_label(repo: &crate::integrations::git::Repository) -> String {
+    let mut text = repo.branch.clone();
+    if repo.ahead > 0 {
+        text += &format!("  ↑{}", repo.ahead);
+    }
+    if repo.count > 0 {
+        text += &format!("  •{}", repo.count);
+    }
+    text
 }
 
 fn in_line(ui: &mut Ui, place: Rect, show: impl FnOnce(&mut Ui)) -> Rect {
@@ -88,6 +99,10 @@ impl Texterm {
         let p = crate::theme::palette(&config);
         let paint = |ui: &Ui, which: Bar| {
             let painter = ui.painter();
+            let p = match which {
+                Bar::Status => ui::styles::status_palette(&config),
+                _ => p,
+            };
             skin.bar(Brush { painter, p }, ui.max_rect(), which);
         };
         let height = shell::toolbar_height(&config);
@@ -287,13 +302,14 @@ impl Texterm {
                 if document {
                     self.toolbar_mode(ui, width, asked);
                 }
-                if simple && Action::DraftRun.fits(self.format()) && width > 560. {
+                let compiles = self.shows_compile();
+                if compiles && simple && Action::DraftRun.fits(self.format()) && width > 560. {
                     ui.add_enabled_ui(self.build.is_none() && self.can_compile(), |ui| {
                         self.bar_button(ui, "draft", Action::DraftRun, false, asked);
                     });
                 }
                 self.compile_button(ui, width < 480., recipe, asked);
-                if recipe.is_some() && (!simple || width > 900.) && !self.is_fast() {
+                if compiles && recipe.is_some() && (!simple || width > 900.) {
                     self.save_and_compile_button(ui, asked);
                 }
             }
@@ -313,7 +329,7 @@ impl Texterm {
                 return;
             }
             if !simple {
-                asked.action = asked.action.or(self.project_names(ui, width));
+                asked.action = asked.action.or(self.project_name(ui));
             }
         });
     }
@@ -371,8 +387,17 @@ impl Texterm {
         self.active().kind == BufferKind::Document && self.format().compiles()
     }
 
+    /// In Fast Mode the text is already drawn: the buttons of the compilation leave, and the
+    /// one that stops it stays while one runs.
+    fn shows_compile(&self) -> bool {
+        !self.is_fast() || self.build.is_some()
+    }
+
     /// `is_small` leaves only the icon.
     fn compile_button(&self, ui: &mut Ui, is_small: bool, recipe: Option<bool>, asked: &mut Asked) {
+        if !self.shows_compile() {
+            return;
+        }
         let is_running = self.build.is_some();
         let label = tr(if is_running { "Stop" } else { "Compile" });
         let tip = match is_running {
@@ -488,10 +513,13 @@ impl Texterm {
         }
     }
 
-    /// The project and its branch.
-    fn project_names(&self, ui: &mut Ui, width: f32) -> Option<Action> {
+    /// The project, which the head of the tree already says while the tree is in sight.
+    fn project_name(&self, ui: &mut Ui) -> Option<Action> {
         let c = &self.config;
         let s = &self.strings;
+        if c.show_project_tree && self.sees(Panel::Tree) {
+            return None;
+        }
         let root = self.project.project_root.as_deref();
         let name = root
             .and_then(Path::file_name)
@@ -519,23 +547,6 @@ impl Texterm {
                 ui.add(egui::Label::new(text).truncate());
             }
         });
-        if let Some(repo) = self.git.as_ref().and_then(|git| git.repo.as_ref())
-            && c.has(Module::Git)
-            && width > ROOM_FOR_BRANCH
-        {
-            let mut text = repo.branch.clone();
-            if repo.ahead > 0 {
-                text.push_str(&format!("  ↑{}", repo.ahead));
-            }
-            if repo.count > 0 {
-                text.push_str(&format!("  •{}", repo.count));
-            }
-            let branch = shell::name_button(ui, c, Some("branch"), &text, false, 200.);
-            let tip = self.tip(Action::Git, &s.git_title);
-            if branch.on_hover_text(tip).clicked() {
-                chosen = Some(Action::Git);
-            }
-        }
         chosen
     }
 
@@ -561,29 +572,35 @@ impl Texterm {
         }
     }
 
-    /// What the compilation says, or what is wrong in the text, or that everything is
-    /// right: the color of the dot and the sentence.
-    fn document_state(&self) -> (egui::Color32, String) {
+    /// What the compilation says: the color of the dot and the sentence.
+    fn build_state(&self) -> Option<(egui::Color32, String)> {
         let p = crate::theme::palette(&self.config);
-        if let Some(status) = &self.build_status {
-            let (mark, rest) = status.split_once(' ').unwrap_or(("", status));
+        let status = self.build_status.as_ref()?;
+        let (mark, rest) = status.split_once(' ').unwrap_or(("", status));
+        let (color, name) = match mark {
+            "✓" => (p.success, "Build completed"),
+            "✗" => (p.error, "Build failed"),
+            "●" => (p.accent, "Build in progress"),
+            "■" => return Some((p.warning, tr("Build canceled").into())),
+            _ => return Some((p.warning, status.clone())),
+        };
+        // How many steps ran stays in the log of the compilation.
+        let time = match mark {
+            "✓" | "✗" => rest.rsplit(" · ").next().unwrap_or(rest),
+            _ => rest,
+        };
+        Some((color, format!("{}  ·  {time}", tr(name))))
+    }
 
-            let (color, name) = match mark {
-                "✓" => (p.success, "Build completed"),
-                "✗" => (p.error, "Build failed"),
-                "●" => (p.accent, "Build in progress"),
-                "■" => return (p.warning, tr("Build canceled").into()),
-                _ => return (p.warning, status.clone()),
-            };
-            // How many steps ran stays in the log of the compilation.
-            let time = match mark {
-                "✓" | "✗" => rest.rsplit(" · ").next().unwrap_or(rest),
-                _ => rest,
-            };
-            return (color, format!("{}  ·  {time}", tr(name)));
-        }
+    /// What the compilation says or, without one, what is wrong in the text.
+    fn document_state(&self) -> String {
         let warnings = self.issues.iter().filter(|d| d.warning).count();
-        let errors = self.issues.len() - warnings;
+        let words = || Self::issues_in_words(self.issues.len() - warnings, warnings);
+        self.build_state().map_or_else(words, |(_, text)| text)
+    }
+
+    /// The errors and the warnings of the text, in a sentence.
+    fn issues_in_words(errors: usize, warnings: usize) -> String {
         let count = |n: usize, one: &str, many: &str| match n {
             0 => None,
             1 => Some(tr(one).to_owned()),
@@ -593,13 +610,10 @@ impl Texterm {
             count(errors, "1 error", "{n} errors"),
             count(warnings, "1 warning", "{n} warnings"),
         ];
-        let color = match (errors, warnings) {
-            (1.., _) => p.error,
-            (_, 1..) => p.warning,
-            _ => return (p.success, tr("No problems").into()),
-        };
-        let text = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        (color, text)
+        match errors + warnings {
+            0 => tr("No problems").into(),
+            _ => parts.into_iter().flatten().collect::<Vec<_>>().join(", "),
+        }
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {
@@ -630,8 +644,17 @@ impl Texterm {
                 } else {
                     "LF"
                 };
-                item(ui, ending, None);
-                item(ui, "UTF-8", None);
+                // These two only say how the file is written: they are words, not buttons.
+                let ink = style.skin().status_ink(ui::styles::status_palette(c));
+                for (text, tip) in [
+                    (ending, "Line ending of the file"),
+                    ("UTF-8", "Encoding of every file"),
+                ] {
+                    let text = RichText::new(text).small().color(ink);
+                    let word = ui.add(egui::Label::new(text).selectable(false));
+                    word.on_hover_text(tr(tip));
+                    ui.add_space(10.);
+                }
             }
             item(ui, &self.mode_name(), Some(Action::SetVim(!is_vim)));
             if buffer.kind == BufferKind::Document {
@@ -658,23 +681,36 @@ impl Texterm {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;
                 }
-                // Code has the branch and the recipe here; the path is over the text.
-                if style.code()
-                    && c.has(Module::Git)
+                if c.has(Module::Git)
                     && let Some(repo) = self.git.as_ref().and_then(|git| git.repo.as_ref())
-                    && style.badge(ui, c, &repo.branch).clicked()
+                    && style
+                        .badge(ui, c, &branch_label(repo))
+                        .on_hover_text(self.tip(Action::Git, &s.git_title))
+                        .clicked()
                 {
                     chosen = Some(Action::Git);
                 }
                 if buffer.kind == BufferKind::Document {
-                    let (color, text) = self.document_state();
-                    let state = shell::state_label(ui, c, color, &text, &s.problems);
-                    show_problems = state.clicked();
+                    let warnings = self.issues.iter().filter(|d| d.warning).count();
+                    let errors = self.issues.len() - warnings;
+                    let words = Self::issues_in_words(errors, warnings);
+                    let counts = shell::issue_counts(ui, c, errors, warnings);
+                    counts.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &words)
+                    });
+                    let tip = self.tip(Action::Problems, &s.problems);
+                    show_problems = counts.on_hover_text(format!("{words}\n{tip}")).clicked();
+                    if let Some((color, text)) = self.build_state() {
+                        let state = shell::state_label(ui, c, color, &text, &s.problems);
+                        show_problems |= state.clicked();
+                    }
                     ui.add_space(8.);
                 }
+                // Code has the recipe here; the path is over the text.
                 if style.code() {
                     let format = self.format();
-                    if self.can_compile() && ui.available_width() > 160. {
+                    let compiles = self.can_compile() && self.shows_compile();
+                    if compiles && ui.available_width() > 160. {
                         let name = ui::status_bar::way_label(c, format);
                         let badge = style.badge(ui, c, &name).on_hover_text(&s.run_recipe);
                         let menu = ui::status_bar::recipe_menu(&badge, s, c, true, format);
@@ -682,7 +718,7 @@ impl Texterm {
                         recipe = menu.1;
                     }
                 } else if ui.available_width() > 120. {
-                    let ink = style.skin().status_ink(crate::theme::palette(c));
+                    let ink = style.skin().status_ink(ui::styles::status_palette(c));
                     shell::breadcrumbs(ui, c, &self.file_trail(), ink);
                     if buffer.dirty {
                         ui.add_space(4.);

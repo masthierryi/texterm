@@ -11,6 +11,7 @@ fn collaboration_host_child() -> io::Result<()> {
     ui::collaboration::test_host_child()
 }
 
+mod bars;
 mod failures;
 mod monkey;
 mod multiple;

@@ -113,7 +113,10 @@ impl Texterm {
             ("split", Action::TogglePdf, self.show_pdf),
             ("bolt", Action::CompileOnSave, c.auto_compile_on_save),
         ] {
-            let is_there = action.is_awake(c.modules) && action.fits(self.format());
+            let compiles = [Action::Compile, Action::DraftRun, Action::CompileOnSave];
+            let is_there = action.is_awake(c.modules)
+                && action.fits(self.format())
+                && (self.shows_compile() || !compiles.contains(&action));
             if !is_there || ui.available_width() < unit(c, 32.) {
                 continue;
             }

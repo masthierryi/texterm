@@ -12,6 +12,7 @@ impl Texterm {
         match goal {
             Goal::File(path) => self.project_request(Request::Open(path)),
             Goal::Command(action) => self.action(action, ctx),
+            Goal::Recipe(name) => self.build_as(ctx, ui::status_bar::Way::Recipe(name)),
             Goal::ChooseFolder => self.choose_folder(),
             Goal::Setting(name) => {
                 self.action(Action::Settings, ctx);

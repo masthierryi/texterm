@@ -549,6 +549,8 @@ impl Texterm {
                     self.notices = Some(self.strings.need_path.clone());
                 }
             }
+            // In Code the menu is always there.
+            Action::ToggleMenu if ui::styles::active(&config).code() => return,
             Action::ToggleMenu => {
                 let mode = if ui::styles::menu_mode(&config) == "always" {
                     "hidden"

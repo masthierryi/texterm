@@ -91,7 +91,7 @@ impl Texterm {
         let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
             // A narrow window has the menu in a line of its own.
             if !self.menu_button(ui, show_menu && is_wide, most) && !show_menu {
-                asked.action = asked.action.or(self.project_names(ui, width));
+                asked.action = asked.action.or(self.project_name(ui));
             }
         });
         let free = Rect::from_x_y_ranges(left_edge + 8.0..=right_edge - 8., bar.y_range());
@@ -451,7 +451,7 @@ impl Texterm {
                             format!("{}  {}", d.location(None), crate::i18n::tr_message(text)),
                         )
                     } else if text.is_empty() {
-                        (tr("System"), WHITE, self.document_state().1)
+                        (tr("System"), WHITE, self.document_state())
                     } else {
                         let found = self
                             .issues

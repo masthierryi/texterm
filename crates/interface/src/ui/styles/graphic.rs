@@ -572,11 +572,11 @@ impl UiStyle for Graphic {
         unbracket(label).to_owned()
     }
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        let ink = self.0.status_ink(crate::theme::palette(c));
+        let ink = self.0.status_ink(super::status_palette(c));
         status_item(ui, c, &unbracket(text).replace("] [", " "), ink)
     }
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        let ink = self.0.status_ink(crate::theme::palette(c));
+        let ink = self.0.status_ink(super::status_palette(c));
         status_item(ui, c, text, ink)
     }
     /// The name on the left and the switch on the right edge; in a row with other things

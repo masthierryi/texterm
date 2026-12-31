@@ -196,6 +196,7 @@ pub fn show(
             .copied()
             .filter(|&a| {
                 a.is_awake(c.modules)
+                    && !(a == ToggleMenu && super::styles::active(c).code())
                     && !(running && a == DraftRun
                         || a == SetMain && !main.0
                         || a == ClearMain && !main.1)

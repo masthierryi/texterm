@@ -661,10 +661,52 @@ pub fn breadcrumbs(ui: &mut Ui, c: &Config, parts: &[String], ink: Color32) {
     }
 }
 
+/// How many errors and warnings there are, each after its sign, in the color of its kind.
+pub fn issue_counts(ui: &mut Ui, c: &Config, errors: usize, warnings: usize) -> Response {
+    let line = super::styles::status_palette(c);
+    let ink = super::styles::active(c).skin().status_ink(line);
+    let is_plain = ink == line.soft;
+    let height = ui.available_height();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let side = font.size * 1.15;
+    let counts = [
+        ("error", errors, line.error),
+        ("problems", warnings, line.warning),
+    ]
+    .map(|(icon, count, color)| {
+        // Over a bar with a color of its own, the ink of the bar is the one that is read.
+        let color = if is_plain && count > 0 { color } else { ink };
+        let text = ui
+            .painter()
+            .layout_no_wrap(count.to_string(), font.clone(), ink);
+        (icon, text, color)
+    });
+    let width = counts.iter().map(|(_, text, _)| side + text.size().x + 10.);
+    let size = vec2(width.sum::<f32>() + 6., height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        let radius = f32::from(super::styles::active(c).button_radius(c));
+        let place = rect.shrink2(vec2(0., 3.));
+        ui.painter()
+            .rect_filled(place, radius, ink.gamma_multiply(0.12));
+    }
+    let mut at = rect.left_center() + vec2(6., 0.);
+    for (icon, text, color) in counts {
+        let place = Rect::from_center_size(at + vec2(side / 2., 0.), vec2(side, side));
+        icons::paint(ui.painter(), place, icon, side, color);
+        at.x += side + 3.;
+        let (wide, tall) = (text.size().x, text.size().y);
+        ui.painter().galley(at - vec2(0., tall / 2.), text, ink);
+        at.x += wide + 7.;
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// The state of the document: a dot in the color of what there is and the text.
 pub fn state_label(ui: &mut Ui, c: &Config, color: Color32, text: &str, tip: &str) -> Response {
     let p = theme::palette(c);
-    let ink = super::styles::active(c).skin().status_ink(p);
+    let line = super::styles::status_palette(c);
+    let ink = super::styles::active(c).skin().status_ink(line);
     let font = egui::TextStyle::Small.resolve(ui.style());
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
     let room = (ui.available_width() - 30.).max(20.);
