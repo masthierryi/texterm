@@ -452,18 +452,18 @@ pub fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::TextEdit<
 /// A field with a path. The name of the person in it appears only while it is edited.
 pub fn path_field(
     ui: &mut Ui,
-    salt: &str,
+    name: &str,
     path: &mut String,
     look: impl for<'t> FnOnce(egui::TextEdit<'t>) -> egui::TextEdit<'t>,
 ) -> Response {
-    let is_edited = ui.memory(|m| m.has_focus(ui.make_persistent_id(salt)));
+    let is_edited = ui.memory(|m| m.has_focus(ui.make_persistent_id(name)));
     let shown = crate::privacy::shown(&*path);
     let mut read_only = shown.as_str();
     let text: &mut dyn egui::TextBuffer = match is_edited {
         true => path,
         false => &mut read_only,
     };
-    let edit = look(field(ui, text)).id_salt(salt);
+    let edit = look(field(ui, text)).id_salt(name);
     ui.add(edit)
 }
 
