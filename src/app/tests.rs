@@ -17,6 +17,8 @@ mod failures;
 mod monkey;
 mod multiple;
 mod overlays;
+#[cfg(windows)]
+mod pictures;
 mod proposals;
 mod speed;
 mod vim;

@@ -90,6 +90,11 @@ struct More {
 
 impl Home {
     pub fn new(page: Page) -> Self {
+        Self::at(page, documents())
+    }
+
+    /// The new projects go to `place`.
+    pub fn at(page: Page, place: PathBuf) -> Self {
         let written = templates::install();
         let mut home = Self {
             page,
@@ -100,7 +105,7 @@ impl Home {
             chosen: 0,
             format: None,
             name: String::new(),
-            place: documents(),
+            place,
             error: written.err().map(|e| e.to_string()).unwrap_or_default(),
             covers: Covers::default(),
             more: More::default(),
