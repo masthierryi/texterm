@@ -159,9 +159,10 @@ estiver ativa. Convites e chat não são armazenados no banco da sessão.
 ## Sugestões de mudança
 
 Selecione um trecho e escolha **Editar > Sugerir uma mudança**. O documento não muda: a sugestão
-espera até que alguém a revise. Um aviso diz quem sugeriu algo: **Revisar sugestões** abre a primeira
-como uma comparação, com o autor e o motivo, e **Aceitar**, **Recusar** e **Próxima sugestão** ao lado.
-**Editar > Sugestões** lista todas.
+espera até que alguém a revise. Um aviso diz quem sugeriu algo: **Revisar sugestões**, ou
+**Editar > Sugestões**, vai direto à comparação, com o autor, o arquivo e o motivo acima dela.
+**Aceitar** e **Recusar** passam à seguinte, e **Pular** a deixa esperando. **1 de 5** abre a lista, para
+ir a outra; os arquivos de sugestões que não puderam ser lidos aparecem ali.
 
 Na primeira vez, o texterm pergunta o nome que os outros verão.
 
@@ -169,8 +170,8 @@ Na primeira vez, o texterm pergunta o nome que os outros verão.
   pessoa, e duas pessoas nunca entram em conflito.
 - **Em uma sessão**, a sugestão é uma conversa na margem.
 
-Aceitar só funciona enquanto o texto ainda é aquele para o qual ela foi feita. Se ele mudou, a
-sugestão diz isso em vez de adivinhar.
+Aceitar só funciona enquanto as palavras que a sugestão troca ainda existem. Quando elas somem, a
+comparação mostra só a sugestão, que então só pode ser recusada.
 
 ## Git
 

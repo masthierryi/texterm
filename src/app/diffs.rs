@@ -467,9 +467,7 @@ impl Texterm {
             (Source::Proposal(_), DiffAction::Apply) => self.accept_proposal(i),
             (Source::Proposal(_), DiffAction::Abort) => self.close_diff(i),
             (Source::Proposal(_), DiffAction::Refuse) => self.refuse_suggestion(),
-            (Source::Proposal(_), DiffAction::Another(forward)) => {
-                self.another_suggestion(forward);
-            }
+            (Source::Proposal(_), DiffAction::Go(to)) => self.go_to_suggestion(to),
             (Source::Session, DiffAction::Apply) => {
                 match self.collaboration.apply_session_diff(doc) {
                     Ok(()) => (),

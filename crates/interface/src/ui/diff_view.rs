@@ -44,17 +44,79 @@ pub enum Action {
     Restore(Option<usize>),
     /// Takes the suggestion of someone out of the list, without writing it.
     Refuse,
-    /// The suggestion after this one, or before.
-    Another(bool),
+    Go(Go),
+}
+
+/// Another suggestion of the ones that wait.
+#[derive(Clone, Copy)]
+pub enum Go {
+    Previous,
+    Next,
+    /// Leaves this one waiting. After the last one, the review ends.
+    Skip,
+    To(usize),
 }
 
 /// Who suggested what a comparison shows, and which of the waiting ones it is.
+#[derive(Default)]
 pub struct About {
     pub author: String,
     pub date: String,
+    pub file: String,
     pub reason: String,
-    /// From 1, and how many there are.
-    pub place: (usize, usize),
+    /// Why it can only be rejected.
+    pub blocked: Option<String>,
+    /// Which of the waiting ones it is, from 0.
+    pub at: usize,
+    /// The author with the file, and the reason, of each.
+    pub waiting: Vec<(String, String)>,
+    /// What is wrong with the files that could not be read.
+    pub broken: Vec<String>,
+}
+
+impl About {
+    /// Who, why and where, and `1 of 5`, which opens the list.
+    fn show(&self, ui: &mut Ui, c: &Config) -> Option<Go> {
+        let mut to = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.;
+            ui.strong(&self.author);
+            let when = [self.file.as_str(), &self.date];
+            let when = when.into_iter().filter(|text| !text.is_empty());
+            ui.weak(when.collect::<Vec<_>>().join(" · "));
+            let count = self.waiting.len();
+            let place = tr("{at} of {count}").replace("{at}", &(self.at + 1).to_string());
+            let mut place = place.replace("{count}", &count.to_string());
+            if !self.broken.is_empty() {
+                place += " (!)";
+            }
+            let list = widgets::tool_text(ui, c, &place).on_hover_text(tr("All the suggestions"));
+            let names = self.waiting.iter().enumerate();
+            let names: Vec<_> = names
+                .map(|(i, (name, _))| format!("{}. {name}", i + 1))
+                .collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            let describe = |i: usize| {
+                let reason = self.waiting.get(i).map(|(_, reason)| reason.clone());
+                let lines = reason.into_iter().filter(|reason| !reason.is_empty());
+                let lines: Vec<_> = lines.chain(self.broken.iter().cloned()).collect();
+                lines.join("\n")
+            };
+            let picked = widgets::options_popup(&list, &names, Some(self.at), None, describe);
+            to = picked.map(Go::To);
+            if count > 1 {
+                for (label, go) in [("Previous", Go::Previous), ("Next", Go::Next)] {
+                    if widgets::tool_text(ui, c, label).clicked() {
+                        to = Some(go);
+                    }
+                }
+            }
+        });
+        if !self.reason.is_empty() {
+            ui.add(egui::Label::new(&self.reason).wrap());
+        }
+        to
+    }
 }
 
 struct BinaryPreview {
@@ -273,7 +335,11 @@ impl DiffView {
         let blocked = self
             .stale
             .then_some("Reload the changed file first.")
-            .or(blocked);
+            .or(blocked)
+            .or(self
+                .about
+                .as_ref()
+                .and_then(|about| about.blocked.as_deref()));
         let doc = &mut self.document;
         let snapshot = matches!(self.source, Source::GitSnapshot(_));
         let history = matches!(self.source, Source::History(_)) || snapshot;
@@ -297,19 +363,25 @@ impl DiffView {
             .or((pending > 0).then_some("Resolve all pending hunks before applying."));
         // Outside the project the name is the whole path.
         let name = crate::privacy::shown(&doc.relative_path);
+        if let Some(about) = &self.about {
+            action = about.show(ui, c).map(Action::Go).or(action);
+        }
+        let is_of_person = self.about.is_some();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
-            ui.add(egui::Label::new(RichText::new(&name).strong()).wrap())
-                .on_hover_text(&name);
-            ui.label(
-                RichText::new(format!(" {title} "))
-                    .background_color(p.accent.gamma_multiply(0.16))
-                    .color(p.fg),
-            );
+            if !is_of_person {
+                ui.add(egui::Label::new(RichText::new(&name).strong()).wrap())
+                    .on_hover_text(&name);
+                ui.label(
+                    RichText::new(format!(" {title} "))
+                        .background_color(p.accent.gamma_multiply(0.16))
+                        .color(p.fg),
+                );
+            }
             if !history && !is_proposal {
                 ui.label(format!("{}/{} resolved", total - pending, total));
             }
-            if count > 0 || !history {
+            if !is_of_person && (count > 0 || !history) {
                 for (label, forward) in [("Prev hunk", false), ("Next hunk", true)] {
                     if widgets::tool_text(ui, c, label).clicked() {
                         action = Some(Action::Step(forward));
@@ -361,12 +433,14 @@ impl DiffView {
                     action = Some(Action::Apply);
                 }
                 if is_proposal {
-                    let (label, answer) = match self.about {
-                        Some(_) => ("Refuse", Action::Refuse),
-                        None => ("Discard", Action::Abort),
+                    let answers = match is_of_person {
+                        true => vec![("Reject", Action::Refuse), ("Skip", Action::Go(Go::Skip))],
+                        false => vec![("Discard", Action::Abort)],
                     };
-                    if widgets::tool_text(ui, c, label).clicked() {
-                        action = Some(answer);
+                    for (label, answer) in answers {
+                        if widgets::tool_text(ui, c, label).clicked() {
+                            action = Some(answer);
+                        }
                     }
                 }
                 if matches!(self.source, Source::Git(_))
@@ -381,27 +455,6 @@ impl DiffView {
                 }
             }
         });
-        if let Some(about) = &self.about {
-            let (at, count) = about.place;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.;
-                ui.strong(&about.author);
-                ui.weak(&about.date);
-                if count > 1 {
-                    ui.weak(format!("{at}/{count}"));
-                    for (label, forward) in
-                        [("Previous suggestion", false), ("Next suggestion", true)]
-                    {
-                        if widgets::tool_text(ui, c, label).clicked() {
-                            action = Some(Action::Another(forward));
-                        }
-                    }
-                }
-            });
-            if !about.reason.is_empty() {
-                ui.add(egui::Label::new(&about.reason).wrap());
-            }
-        }
         if let Some(msg) = doc.error.or(blocked.filter(|_| !self.stale)).or(doc.notice) {
             ui.colored_label(p.warning, tr(msg));
         }

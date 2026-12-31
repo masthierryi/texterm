@@ -71,19 +71,24 @@ impl Texterm {
         let name = path
             .and_then(Path::file_name)
             .unwrap_or_default()
-            .to_string_lossy();
-        let old_text = old.to_string();
-        let new_text = new.to_string();
-        let source = format!("proposal {}", crate::files::sha256_hex(new_text.as_bytes()));
-        let document = DiffDocument::proposal(&name, source, &old_text, &new_text);
-        if document.hunks.is_empty() && document.non_textual_reason.is_none() {
+            .to_string_lossy()
+            .into_owned();
+        if old == new {
             self.notices = Some(tr("The suggestion is equal to the current text.").into());
             return false;
         }
+        self.open_proposal(&name, &old.to_string(), &new.to_string());
+        true
+    }
+
+    /// In the place of the proposal that was on the screen.
+    pub(super) fn open_proposal(&mut self, name: &str, old: &str, new: &str) {
+        let source = format!("proposal {}", crate::files::sha256_hex(new.as_bytes()));
+        let document = DiffDocument::proposal(name, source, old, new);
+        let base = self.active().rope().clone();
         self.diffs
             .remove(|view| matches!(view.source, Source::Proposal(_)));
-        self.diffs.open(document, Source::Proposal(old));
-        true
+        self.diffs.open(document, Source::Proposal(base));
     }
 
     /// Whether the text a proposal was made for is still the one of the open document.

@@ -13,7 +13,7 @@ use crate::{
     suggestions::{self, Suggestion},
 };
 use std::time::{Duration, Instant};
-use ui::diff_view::{About, Source};
+use ui::diff_view::{About, Go, Source};
 
 /// A suggestion being written.
 pub(super) struct Writing {
@@ -48,7 +48,7 @@ impl Waiting {
     }
 }
 
-/// The list on the screen.
+/// The ones that wait, and the files that nobody can read.
 pub(super) struct Listing {
     pub(super) all: Vec<Waiting>,
     broken: Vec<String>,
@@ -72,6 +72,10 @@ fn in_words(names: &[String]) -> String {
         [one] => one.clone(),
         [first @ .., last] => format!("{} {} {last}", first.join(", "), tr("and")),
     }
+}
+
+fn unreadable(name: &str) -> String {
+    message(tr("{file} could not be read."), "file", name)
 }
 
 impl Texterm {
@@ -110,7 +114,7 @@ impl Texterm {
             return;
         };
         let modal = modal_shell(ctx, &self.config, "suggest", "Suggest a change", |ui| {
-            let text = "The document stays as it is. Your suggestion appears beside it, for someone to accept or refuse.";
+            let text = "The document stays as it is. Your suggestion appears beside it, for someone to accept or reject.";
             ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
             ui.add_space(4.);
             let field = egui::TextEdit::multiline(&mut writing.after)
@@ -207,8 +211,18 @@ impl Texterm {
         Listing { all, broken }
     }
 
+    /// Straight to the comparison: the one that was open, or the first.
     pub(super) fn open_suggestions(&mut self) {
-        self.suggestions = Some(self.waiting());
+        let Listing { mut all, broken } = self.waiting();
+        if all.is_empty() {
+            let mut lines = vec![tr("No suggestion waits in this project.").to_owned()];
+            lines.extend(broken.iter().map(|name| unreadable(name)));
+            self.notices = Some(lines.join("\n"));
+            return;
+        }
+        let now = self.reviewing.as_ref();
+        let at = now.and_then(|now| all.iter().position(|own| own.is(now)));
+        self.review(all.remove(at.unwrap_or(0)));
     }
 
     /// Looks for suggestions of others that were not told yet: when the files of the project
@@ -242,6 +256,7 @@ impl Texterm {
             self.told.notice = (!others.is_empty()).then_some((names, others.len()));
         }
         self.told.known = others;
+        self.describe_suggestion();
     }
 
     /// The notice in the corner, until it is answered.
@@ -288,67 +303,6 @@ impl Texterm {
         }
     }
 
-    pub(super) fn suggestions_dialog(&mut self, ctx: &Context) {
-        use ui::dialogs::*;
-        let Some(listing) = &self.suggestions else {
-            return;
-        };
-        let (mut compare, mut refuse) = (None, None);
-        let c = &self.config;
-        let modal = modal_shell(ctx, c, "suggestions", "Suggestions", |ui| {
-            if listing.all.is_empty() {
-                ui.weak(tr("No suggestion waits in this project."));
-            }
-            for name in &listing.broken {
-                let text = message(tr("{file} could not be read."), "file", name);
-                ui.colored_label(crate::theme::palette(c).warning, text);
-            }
-            egui::ScrollArea::vertical()
-                .max_height(380.)
-                .show(ui, |ui| {
-                    for (i, Waiting { one, .. }) in listing.all.iter().enumerate() {
-                        card(ui, c).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.strong(&one.author);
-                                let when = [one.file.as_str(), &one.date];
-                                let when = when.into_iter().filter(|text| !text.is_empty());
-                                ui.weak(when.collect::<Vec<_>>().join(" · "));
-                            });
-                            if !one.reason.is_empty() {
-                                ui.add(egui::Label::new(&one.reason).wrap());
-                            }
-                            ui.horizontal(|ui| {
-                                if ui::widgets::tool_text(ui, c, "Compare").clicked() {
-                                    compare = Some(i);
-                                }
-                                if ui::widgets::tool_text(ui, c, "Refuse").clicked() {
-                                    refuse = Some(i);
-                                }
-                            });
-                        });
-                    }
-                });
-            Footer {
-                cancel: "Close",
-                ..Default::default()
-            }
-            .modal_footer(ui, c)
-        });
-        let is_closed = modal.inner.is_some() || modal.should_close();
-        if let Some(i) = compare {
-            let own = self.suggestions.take().unwrap().all.remove(i);
-            self.review(own);
-        } else if let Some(i) = refuse {
-            let own = self.suggestions.take().unwrap().all.remove(i);
-            self.settle(&own);
-            self.open_suggestions();
-        } else if is_closed {
-            self.suggestions = None;
-            self.focus_editor = true;
-        }
-    }
-
     /// Accepted or refused: it leaves its file, or its thread closes.
     fn settle(&mut self, own: &Waiting) {
         if let Some(thread) = &own.thread {
@@ -384,17 +338,25 @@ impl Texterm {
         self.finish_suggestion();
     }
 
-    pub(super) fn another_suggestion(&mut self, forward: bool) {
+    pub(super) fn go_to_suggestion(&mut self, to: Go) {
         let mut all = self.waiting().all;
-        if all.is_empty() {
-            return;
-        }
-        let Some(now) = &self.reviewing else {
-            return;
+        let now = self.reviewing.as_ref();
+        let now = now.and_then(|now| all.iter().position(|own| own.is(now)));
+        let (now, count) = (now.unwrap_or(0), all.len());
+        let next = match to {
+            Go::Previous => now.checked_sub(1).unwrap_or(count.saturating_sub(1)),
+            Go::Next if now + 1 == count => 0,
+            Go::Next | Go::Skip => now + 1,
+            Go::To(at) => at,
         };
-        let now = all.iter().position(|own| own.is(now)).unwrap_or(0);
-        let step = if forward { 1 } else { all.len() - 1 };
-        self.review(all.remove((now + step) % all.len()));
+        if next < count {
+            return self.review(all.remove(next));
+        }
+        // After the last one the review ends, and what was skipped goes on waiting.
+        self.diffs
+            .remove(|view| matches!(view.source, Source::Proposal(_)));
+        self.reviewing = None;
+        self.focus_editor = true;
     }
 
     /// Compares again when the text changed under the suggestion on the screen. Whether it
@@ -425,8 +387,38 @@ impl Texterm {
         self.review(Waiting { one, thread: None });
     }
 
+    /// What does not fit in the text any more opens too, so that it can be rejected.
     pub(super) fn review(&mut self, own: Waiting) {
         let Waiting { one, thread } = &own;
+        let blocked = match self.place_of(one, thread.as_deref()) {
+            Ok(range) => {
+                if !self.show_proposal(range, &one.after) {
+                    return;
+                }
+                None
+            }
+            Err(reason) => {
+                self.open_proposal(&one.file, &one.before, &one.after);
+                Some(reason)
+            }
+        };
+        self.reviewing = Some(own);
+        if let Some(view) = self.diffs.views.last_mut() {
+            view.about = Some(About {
+                blocked,
+                ..Default::default()
+            });
+        }
+        self.describe_suggestion();
+    }
+
+    /// Opens the document of a suggestion and finds its words, in characters. Or says why
+    /// it cannot be accepted.
+    fn place_of(
+        &mut self,
+        one: &Suggestion,
+        thread: Option<&str>,
+    ) -> Result<std::ops::Range<usize>, String> {
         // The file came from someone else: it may only name a document of this project.
         let root = self.project.project_root.clone().unwrap_or_default();
         let path = confined_path(&root, Path::new(&one.file)).ok();
@@ -435,39 +427,44 @@ impl Texterm {
             self.active().path.as_ref() == Some(&path) || self.open_project_file(path)
         });
         if !is_open {
-            let text = message(
-                tr("{file} is not a document of this project."),
-                "file",
-                &one.file,
-            );
-            self.notices = Some(text);
-            return;
+            let text = tr("{file} is not a document of this project.");
+            return Err(message(text, "file", &one.file));
         }
-        let rope = self.active().rope().clone();
-        let span = thread.as_ref().and_then(|thread| {
+        let rope = self.active().rope();
+        let span = thread.and_then(|thread| {
             let mut threads = self.active().reviews().into_iter();
-            threads.find(|own| own.id == *thread)?.span
+            threads.find(|own| own.id == thread)?.span
         });
-        let span = span.map(|span| rope.char_to_byte(span.start)..rope.char_to_byte(span.end));
-        let Some(place) = span.or_else(|| one.place(&rope.to_string())) else {
-            let text = "The words this suggestion replaces are no longer in the document.";
-            self.notices = Some(tr(text).into());
+        let found = span.or_else(|| {
+            let place = one.place(&rope.to_string())?;
+            Some(rope.byte_to_char(place.start)..rope.byte_to_char(place.end))
+        });
+        let range = found.ok_or_else(|| {
+            tr("The words this suggestion replaces are no longer in the document.").to_owned()
+        })?;
+        if rope.slice(range.clone()) == one.after.as_str() {
+            return Err(tr("The suggestion is equal to the current text.").into());
+        }
+        Ok(range)
+    }
+
+    /// Writes above the comparison whose suggestion it is, and the list of the ones that wait.
+    fn describe_suggestion(&mut self) {
+        let Some(own) = &self.reviewing else { return };
+        let Listing { all, broken } = self.waiting();
+        let views = &mut self.diffs.views;
+        let Some(about) = views.iter_mut().find_map(|view| view.about.as_mut()) else {
             return;
         };
-        let range = rope.byte_to_char(place.start)..rope.byte_to_char(place.end);
-        if self.show_proposal(range, &one.after) {
-            let all = self.waiting().all;
-            let at = all.iter().position(|other| other.is(&own)).unwrap_or(0);
-            let about = About {
-                author: one.author.clone(),
-                date: one.date.clone(),
-                reason: one.reason.clone(),
-                place: (at + 1, all.len()),
-            };
-            self.reviewing = Some(own);
-            if let Some(view) = self.diffs.views.last_mut() {
-                view.about = Some(about);
-            }
-        }
+        about.author.clone_from(&own.one.author);
+        about.date.clone_from(&own.one.date);
+        about.file.clone_from(&own.one.file);
+        about.reason.clone_from(&own.one.reason);
+        about.at = all.iter().position(|other| other.is(own)).unwrap_or(0);
+        about.waiting = all
+            .into_iter()
+            .map(|Waiting { one, .. }| (format!("{} · {}", one.author, one.file), one.reason))
+            .collect();
+        about.broken = broken.iter().map(|name| unreadable(name)).collect();
     }
 }

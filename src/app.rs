@@ -195,7 +195,6 @@ pub struct Texterm {
     drawing: Option<drawing::Drawing>,
     naming: Option<naming::Naming>,
     suggesting: Option<suggestions::Writing>,
-    suggestions: Option<suggestions::Listing>,
     /// The suggestion whose comparison is open.
     reviewing: Option<suggestions::Waiting>,
     told: suggestions::Told,
@@ -431,7 +430,6 @@ impl Texterm {
             drawing: None,
             naming: None,
             suggesting: None,
-            suggestions: None,
             reviewing: None,
             told: Default::default(),
             versions: None,

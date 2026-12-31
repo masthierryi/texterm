@@ -127,7 +127,7 @@ expression is looked for as it was typed, so `/\section` and `/\begin{` find the
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
 | **Suggest a change...** | **Edit** | A change to the selection, for someone to accept. The first time, it asks for the name that the others will see. | In a session, to its participants. Out of it, only when you send the project by Git or a cloud folder |
-| **Suggestions...** | **Edit**, or **Review suggestions** in the notice | A notice says who suggested something. Each one opens as a comparison, with **Accept**, **Refuse** and the next one. | As above |
+| **Suggestions...** | **Edit**, or **Review suggestions** in the notice | A notice says who suggested something. Opens the comparison, with **Accept**, **Reject**, **Skip** and the one before or after. **1 of 5** lists them all. | As above |
 | **Host / Collaboration Settings** | **Tools** | Opens this project to others, who write at the same time. The module comes asleep. | Yes, to the participants: Tailscale, or a direct connection that may use a relay |
 | **Join Hosted Project...** | **Tools** | Enters the session of someone else, with the invite. | Yes, to the host |
 | **Session chat** | **Tools**, during a session | Messages between the participants. | Yes, to the participants |

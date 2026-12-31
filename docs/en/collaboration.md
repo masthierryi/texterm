@@ -164,8 +164,10 @@ stored in the session database.
 
 Select a stretch and choose **Edit > Suggest a change**. The document does not change: the
 suggestion waits until someone reviews it. A notice tells who suggested something: **Review
-suggestions** opens the first one as a comparison, with its author and reason, and **Accept**, **Refuse**
-and **Next suggestion** beside. **Edit > Suggestions** lists all of them.
+suggestions**, or **Edit > Suggestions**, goes straight to the comparison, with the author, the file and
+the reason above it. **Accept** and **Reject** go on to the next one, and **Skip** leaves it waiting.
+**1 of 5** opens the list, to jump to another; the files of suggestions that could not be read are told
+there.
 
 The first time, texterm asks for the name that the others will see.
 
@@ -173,8 +175,8 @@ The first time, texterm asks for the name that the others will see.
   person, so two people never conflict.
 - **In a session**, a suggestion is a conversation in the margin.
 
-Accept only works while the text still is the one the suggestion was made for. If it changed, the
-suggestion says so instead of guessing.
+Accept only works while the words that the suggestion replaces still exist. When they are gone, the
+comparison shows the suggestion alone, and it can only be rejected.
 
 ## Git
 

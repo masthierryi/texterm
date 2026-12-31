@@ -293,8 +293,6 @@ impl Texterm {
             self.extraction_dialog(ctx);
         } else if self.suggesting.is_some() {
             self.suggest_dialog(ctx);
-        } else if self.suggestions.is_some() {
-            self.suggestions_dialog(ctx);
         }
     }
 
@@ -1105,7 +1103,6 @@ impl Texterm {
             || self.diffs.discard.is_some()
             || self.naming.is_some()
             || self.suggesting.is_some()
-            || self.suggestions.is_some()
             || self.collaboration.dialog.is_some()
             || self.finder.is_some()
             || self.themes.is_some()

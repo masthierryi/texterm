@@ -127,7 +127,7 @@ como expressão é procurado como foi digitado, e assim `/\section` e `/\begin{`
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
 | **Sugerir uma mudança...** | **Editar** | Uma mudança na seleção, para alguém aceitar. Na primeira vez, pede o nome que os outros verão. | Em uma sessão, para os participantes. Fora dela, só quando você envia o projeto pelo Git ou por uma pasta na nuvem |
-| **Sugestões...** | **Editar** ou **Revisar sugestões** no aviso | Um aviso diz quem sugeriu algo. Cada uma abre como uma comparação, com **Aceitar**, **Recusar** e a próxima. | Como acima |
+| **Sugestões...** | **Editar** ou **Revisar sugestões** no aviso | Um aviso diz quem sugeriu algo. Abre a comparação, com **Aceitar**, **Recusar**, **Pular** e a anterior ou a próxima. **1 de 5** lista todas. | Como acima |
 | **Hospedar / Configurar colaboração** | **Ferramentas** | Abre este projeto a outras pessoas, que escrevem ao mesmo tempo. O módulo vem desligado. | Sim, para os participantes: Tailscale ou uma conexão direta, que pode usar um relay |
 | **Entrar em um projeto...** | **Ferramentas** | Entra na sessão de outra pessoa, com o convite. | Sim, para o anfitrião |
 | **Conversa da sessão** | **Ferramentas**, durante uma sessão | Mensagens entre os participantes. | Sim, para os participantes |
